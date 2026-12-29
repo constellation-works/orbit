@@ -1808,7 +1808,131 @@ fn host_routing_contracts_2() {
         routed_tool_run_carries_the_declared_model_to_the_owner,
         host_flag_forwards_retired_workspace_names_with_a_warning,
         a_plugin_verb_routes_like_the_raw_tool_call,
+        routed_experiment_conclude_validates_arm_and_reason,
     );
+}
+
+fn routed_experiment_conclude_validates_arm_and_reason() {
+    let routed = Routed::new();
+    let bravo_config = routed.bravo.repo().join(".orbit/config.toml");
+    let mut config = fs::read_to_string(&bravo_config).unwrap_or_default();
+    config.push_str("\n[experiments]\nenabled = true\n");
+    fs::write(&bravo_config, config).expect("enable experiments on bravo");
+
+    let ws = routed.bravo_selector();
+    let mut client = StdioClient::spawn(
+        &routed.fleet,
+        &[
+            "mcp",
+            "serve",
+            "--mode",
+            "federated",
+            "--operator",
+            "--toolset",
+            "experiments",
+        ],
+    );
+    let start_fresh = |client: &mut StdioClient, name: &str| -> String {
+        let created = client.call_ok(
+            "orbit_experiment_create",
+            json!({
+                "workspace": &ws,
+                "name": name,
+                "arms": [
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ],
+                "primary_metric": "total_tokens",
+            }),
+        );
+        let id = created["id"].as_str().expect("experiment id").to_string();
+        let started = client.call_ok(
+            "orbit_experiment_start",
+            json!({ "workspace": &ws, "id": &id, "reason": "start" }),
+        );
+        assert_eq!(started["status"], json!("running"), "{started}");
+        id
+    };
+    let task_count = |client: &mut StdioClient| -> usize {
+        client.call_ok("orbit_task_list", json!({ "workspace": &ws }))["tasks"]
+            .as_array()
+            .expect("tasks array")
+            .len()
+    };
+    let assert_unchanged = |client: &mut StdioClient, id: &str, expected_tasks: usize| {
+        let shown = client.call_ok(
+            "orbit_experiment_show",
+            json!({ "workspace": &ws, "id": id }),
+        );
+        assert_eq!(shown["status"], json!("running"), "{shown}");
+        assert!(shown["concluded_arm"].is_null(), "{shown}");
+        assert!(
+            shown["events"]
+                .as_array()
+                .expect("events")
+                .iter()
+                .all(|event| event["kind"] != "concluded"),
+            "{shown}"
+        );
+        assert_eq!(task_count(client), expected_tasks);
+    };
+
+    let base_tasks = task_count(&mut client);
+    let refuse_id = start_fresh(&mut client, "routed-refuse");
+    for blank_arm in ["", "   "] {
+        let refused = client.call_err(
+            "orbit_experiment_conclude",
+            json!({ "workspace": &ws, "id": &refuse_id, "arm": blank_arm, "reason": "done" }),
+        );
+        assert_eq!(refused["code"], "invalid_input", "{refused}");
+        has(
+            refused["message"].as_str().unwrap_or_default(),
+            "`arm` must not be empty",
+            "routed blank arm",
+        );
+        assert_unchanged(&mut client, &refuse_id, base_tasks);
+    }
+    let blank_reason = client.call_err(
+        "orbit_experiment_conclude",
+        json!({ "workspace": &ws, "id": &refuse_id, "reason": "   " }),
+    );
+    assert_eq!(blank_reason["code"], "invalid_input", "{blank_reason}");
+    has(
+        blank_reason["message"].as_str().unwrap_or_default(),
+        "conclude needs a reason; it is recorded with the decision",
+        "routed blank reason",
+    );
+    assert_unchanged(&mut client, &refuse_id, base_tasks);
+
+    let null_id = start_fresh(&mut client, "routed-null");
+    let nulled = client.call_ok(
+        "orbit_experiment_conclude",
+        json!({ "workspace": &ws, "id": &null_id, "arm": Value::Null, "reason": "  null win  " }),
+    );
+    assert_eq!(nulled["status"], json!("concluded"));
+    assert!(nulled["concluded_arm"].is_null());
+    assert_eq!(
+        nulled["events"].as_array().unwrap().last().unwrap()["reason"],
+        json!("null win")
+    );
+    assert_eq!(task_count(&mut client), base_tasks);
+
+    let win_id = start_fresh(&mut client, "routed-win");
+    let won = client.call_ok(
+        "orbit_experiment_conclude",
+        json!({
+            "workspace": &ws,
+            "id": &win_id,
+            "arm": "  treatment  ",
+            "reason": "  clear win  ",
+        }),
+    );
+    assert_eq!(won["status"], json!("concluded"));
+    assert_eq!(won["concluded_arm"], json!("treatment"));
+    let event = won["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(event["reason"], json!("clear win"));
+    assert!(event["detail"]["promotion_task"].is_string());
+    assert_eq!(task_count(&mut client), base_tasks + 1);
 }
 
 #[test]

@@ -15,8 +15,8 @@ use std::collections::BTreeSet;
 
 use super::branch::{BranchPartition, partition_branch_failures};
 use super::{
-    DEFAULT_MAX_TASKS, MAX_MAX_TASKS, OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_DEFERRED,
-    OUTCOME_HINT_RATE_LIMITED,
+    DEFAULT_MAX_TASKS, FilingDeferral, FilingOutcome, MAX_MAX_TASKS,
+    OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_DEFERRED, OUTCOME_HINT_RATE_LIMITED,
 };
 use crate::app::task::TaskAddParams;
 use crate::runtime::Stored;
@@ -44,7 +44,7 @@ use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 /// A prepared snapshot, or the outcome that ends the filing before any
 /// cluster is formed.
 pub(super) enum SnapshotPreparation {
-    Finished(Value),
+    Finished(Box<FilingOutcome>),
     Ready(Box<FilingSnapshot>),
 }
 
@@ -113,25 +113,36 @@ where
         let not_before = rate_limit
             .and_then(|limit| limit.not_before.as_deref())
             .unwrap_or("the reset");
-        return Ok(SnapshotPreparation::Finished(json!({
-            "outcome": OUTCOME_DEFERRED,
-            "capability": capability,
-            "rate_limit": rate_limit,
-            "clusters": 0,
-            "filed_count": 0,
-            "filed": [],
-            "pilot_candidate_count": 0,
-            "pilot_candidates": [],
-            "skipped_existing": [],
-            "withheld": [],
-            "skipped_over_cap": [],
-            "deferred_count": 0,
-            "deferred": [],
-            "audit": audit,
-            "detail": format!(
-                "GitHub rate-limited this host's reads, so the sweep is deferred until \
-                 {not_before}; no task was filed and this is not a CI pass"
-            ),
+        return Ok(SnapshotPreparation::Finished(Box::new(FilingOutcome {
+            report: json!({
+                "outcome": OUTCOME_DEFERRED,
+                "capability": capability,
+                "rate_limit": rate_limit,
+                "clusters": 0,
+                "filed_count": 0,
+                "filed": [],
+                "pilot_candidate_count": 0,
+                "pilot_candidates": [],
+                "skipped_existing": [],
+                "withheld": [],
+                "skipped_over_cap": [],
+                "deferred_count": 0,
+                "deferred": [],
+                "audit": audit,
+                "detail": format!(
+                    "GitHub rate-limited this host's reads, so the sweep is deferred until \
+                     {not_before}; no task was filed and this is not a CI pass"
+                ),
+            }),
+            deferral: Some(match rate_limit {
+                Some(rate_limit) => FilingDeferral::RateLimited {
+                    rate_limit: rate_limit.clone(),
+                },
+                None => FilingDeferral::RunEvidenceIncomplete {
+                    deferred_count: 0,
+                    run_ids: vec![],
+                },
+            }),
         })));
     }
     // The collection stage could not look. Every list below would be empty and
@@ -139,20 +150,26 @@ where
     // queries this host never ran.
     if !evidence.collected {
         let audit = audit_summary(&evidence, &[]);
-        return Ok(SnapshotPreparation::Finished(json!({
-            "outcome": OUTCOME_CAPABILITY_UNAVAILABLE,
-            "capability": capability,
-            "clusters": 0,
-            "filed_count": 0,
-            "filed": [],
-            "pilot_candidate_count": 0,
-            "pilot_candidates": [],
-            "skipped_existing": [],
-            "withheld": [],
-            "skipped_over_cap": [],
-            "deferred": [],
-            "audit": audit,
-            "detail": "no CI evidence was gathered, so no task was filed; this is not a CI pass",
+        return Ok(SnapshotPreparation::Finished(Box::new(FilingOutcome {
+            report: json!({
+                "outcome": OUTCOME_CAPABILITY_UNAVAILABLE,
+                "capability": capability,
+                "clusters": 0,
+                "filed_count": 0,
+                "filed": [],
+                "pilot_candidate_count": 0,
+                "pilot_candidates": [],
+                "skipped_existing": [],
+                "withheld": [],
+                "skipped_over_cap": [],
+                "deferred": [],
+                "audit": audit,
+                "detail": concat!(
+                    "no CI evidence was gathered, so no task was filed; ",
+                    "this is not a CI pass"
+                ),
+            }),
+            deferral: None,
         })));
     }
 
@@ -227,25 +244,31 @@ where
         // payload the retryable error used to carry, and file nothing.
         let mut held_audit = audit.clone();
         held_audit["retryable_errors"] = json!(retryable_errors.len());
-        return Ok(SnapshotPreparation::Finished(json!({
-            "outcome": OUTCOME_DEFERRED,
-            "stage": "collection_or_investigation",
-            "capability": capability,
-            "clusters": 0,
-            "filed_count": 0,
-            "filed": [],
-            "pilot_candidate_count": 0,
-            "pilot_candidates": [],
-            "skipped_existing": [],
-            "withheld": [],
-            "skipped_over_cap": [],
-            "deferred_count": 0,
-            "deferred": [],
-            "retryable_errors": retryable_errors,
-            "audit": held_audit,
-            "detail": "collection was incomplete because of retryable errors, so the \
-                       sweep is deferred to a later sweep; no task was filed from this \
-                       incomplete snapshot and this is not a CI pass",
+        return Ok(SnapshotPreparation::Finished(Box::new(FilingOutcome {
+            report: json!({
+                "outcome": OUTCOME_DEFERRED,
+                "stage": "collection_or_investigation",
+                "capability": capability,
+                "clusters": 0,
+                "filed_count": 0,
+                "filed": [],
+                "pilot_candidate_count": 0,
+                "pilot_candidates": [],
+                "skipped_existing": [],
+                "withheld": [],
+                "skipped_over_cap": [],
+                "deferred_count": 0,
+                "deferred": [],
+                "retryable_errors": retryable_errors,
+                "audit": held_audit,
+                "detail": "collection was incomplete because of retryable errors, so the \
+                           sweep is deferred to a later sweep; no task was filed from this \
+                           incomplete snapshot and this is not a CI pass",
+            }),
+            deferral: Some(FilingDeferral::CollectionIncomplete {
+                retryable_errors,
+                audit: held_audit,
+            }),
         })));
     }
     // A landing failure collection could not evidence across its retry window

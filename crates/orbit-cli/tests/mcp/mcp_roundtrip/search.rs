@@ -1230,3 +1230,233 @@ fn has_status_note(response: &Value, hidden: &str) -> bool {
         .iter()
         .any(|note| note.as_str().unwrap().contains(&expected))
 }
+
+/// The friction-curation inventory walks `scope: "workspace"` open records in
+/// pages without a tag filter, so untagged records past page one are reached,
+/// resolved controls stay excluded, equal-`created_at` pairs keep one stable
+/// order across page boundaries, and a peer workspace's record stays hidden.
+#[test]
+fn friction_curation_paging_walks_untagged_open_records_in_workspace_scope() {
+    let workspace = McpWorkspace::init();
+    let other = workspace.scratch("friction-paging-peer");
+    crate::git_repo::run(&other, &["init", "--quiet"]);
+    cli_ok(
+        &other,
+        &workspace.home,
+        &["workspace", "init", "--name", "friction-paging-peer"],
+    );
+    cli_ok(
+        &other,
+        &workspace.home,
+        &[
+            "friction",
+            "add",
+            "--body",
+            "peer workspace open friction",
+            "--model",
+            "codex",
+            "--json",
+        ],
+    );
+
+    let add_friction = |body: &str, tag: Option<&str>| -> Value {
+        let mut args = vec!["friction", "add", "--body", body, "--model", "codex"];
+        if let Some(tag) = tag {
+            args.extend(["--tag", tag]);
+        }
+        args.push("--json");
+        let output = cli_ok(&workspace.work, &workspace.home, &args);
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+
+    let tagged_open = add_friction("tagged open page one", Some("tooling"));
+    let resolved_control = add_friction("resolved control record", None);
+    let untagged_a = add_friction("untagged open boundary first", None);
+    let untagged_b = add_friction("untagged open boundary second", None);
+
+    orbit_ok(workspace.cmd().args([
+        "friction",
+        "resolve",
+        resolved_control["id"].as_str().unwrap(),
+    ]));
+
+    // Fix deterministic timestamps with an exact created_at tie across the page
+    // boundary and the resolved control sitting chronologically in the middle.
+    // `orbit friction add` assigns default tag `other`; clear tags on the two
+    // boundary rows so they are truly untagged and unreachable by any tag filter.
+    let db = rusqlite::Connection::open(workspace.home.join(".orbit/orbit.db")).unwrap();
+    for (record, timestamp) in [
+        (&tagged_open, "2026-12-01T11:00:00.000000000Z"),
+        (&resolved_control, "2026-12-01T11:30:00.000000000Z"),
+        (&untagged_a, "2026-12-01T12:00:00.000000000Z"),
+        (&untagged_b, "2026-12-01T12:00:00.000000000Z"),
+    ] {
+        db.execute(
+            "UPDATE friction_records SET created_at = ?1 WHERE friction_id = ?2",
+            rusqlite::params![timestamp, record["id"].as_str().unwrap()],
+        )
+        .unwrap();
+    }
+    for record in [&untagged_a, &untagged_b] {
+        let friction_id = record["id"].as_str().unwrap();
+        let workspace_id = record["workspace_id"].as_str().unwrap();
+        db.execute(
+            "UPDATE friction_records SET tags_json = '[]' WHERE workspace_id = ?1 AND friction_id = ?2",
+            rusqlite::params![workspace_id, friction_id],
+        )
+        .unwrap();
+        db.execute(
+            "DELETE FROM friction_record_tags WHERE workspace_id = ?1 AND friction_id = ?2",
+            rusqlite::params![workspace_id, friction_id],
+        )
+        .unwrap();
+    }
+    drop(db);
+
+    let expected_ids = vec![
+        tagged_open["canonical_id"].as_str().unwrap().to_string(),
+        untagged_a["canonical_id"].as_str().unwrap().to_string(),
+        untagged_b["canonical_id"].as_str().unwrap().to_string(),
+    ];
+    let own_workspace_id = tagged_open["workspace_id"].as_str().unwrap();
+    let resolved_id = resolved_control["id"].as_str().unwrap();
+
+    // Verify both an operator-granted server (which could widen `scope: "shared"`)
+    // and a managed-run session (which runs curation with only `orbit.search`).
+    let mut operator = workspace.serve_with_args(&["--operator"]);
+    let mut managed = workspace.serve_with_args_and_env(
+        &[],
+        &[
+            ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+            ("ORBIT_RUN_ID", "jrun-friction-paging-test"),
+            ("ORBIT_AGENT_NAME", "codex"),
+            ("ORBIT_AGENT_MODEL", "gpt-6-sol"),
+            ("ORBIT_TASK_ACTOR_KIND", "agent"),
+            ("ORBIT_ACTIVITY_TOOLS", "orbit.search"),
+        ],
+    );
+
+    for (label, client) in [("operator", &mut operator), ("managed", &mut managed)] {
+        // Tag narrowing drops every untagged record.
+        let tagged_only = client.call_tool_ok(
+            "orbit_search",
+            json!({
+                "kind": "friction",
+                "status": "friction:open",
+                "scope": "workspace",
+                "tag": ["tooling"],
+                "limit": 2,
+                "offset": 0,
+                "model": "codex"
+            }),
+        );
+        assert_eq!(
+            tagged_only["results"].as_array().unwrap().len(),
+            1,
+            "{label}: tag filter should drop untagged rows: {tagged_only}"
+        );
+
+        let page1 = client.call_tool_ok(
+            "orbit_search",
+            json!({
+                "kind": "friction",
+                "status": "friction:open",
+                "scope": "workspace",
+                "limit": 2,
+                "offset": 0,
+                "model": "codex"
+            }),
+        );
+        let page1_hits = page1["results"].as_array().unwrap();
+        assert_eq!(page1_hits.len(), 2, "{label}: page 1: {page1}");
+        assert!(
+            page1["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|note| note.as_str().unwrap().contains("truncated at 2 records")),
+            "{label}: page 1 must report truncation: {page1}"
+        );
+
+        let page2 = client.call_tool_ok(
+            "orbit_search",
+            json!({
+                "kind": "friction",
+                "status": "friction:open",
+                "scope": "workspace",
+                "limit": 2,
+                "offset": 2,
+                "model": "codex"
+            }),
+        );
+        let page2_hits = page2["results"].as_array().unwrap();
+        assert_eq!(page2_hits.len(), 1, "{label}: page 2: {page2}");
+        assert!(
+            page2["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|note| !note.as_str().unwrap().contains("truncated")),
+            "{label}: final page must omit truncation note: {page2}"
+        );
+        assert_eq!(
+            page2_hits[0]["record"]["tags"],
+            json!([]),
+            "{label}: later page must return the untagged open record: {page2}"
+        );
+
+        let mut collected = Vec::new();
+        for hit in page1_hits.iter().chain(page2_hits.iter()) {
+            assert_eq!(
+                hit["workspace"]["workspace_id"], own_workspace_id,
+                "{label}: scope=workspace must not widen: {hit}"
+            );
+            assert_ne!(
+                hit["id"], resolved_id,
+                "{label}: resolved control record must stay excluded: {hit}"
+            );
+            let canonical_id = hit["canonical_id"].as_str().unwrap();
+            assert_eq!(hit["record"]["canonical_id"], canonical_id);
+            collected.push(canonical_id.to_string());
+        }
+        assert_eq!(
+            collected, expected_ids,
+            "{label}: paged walk must match canonical order with no gaps or duplicates"
+        );
+
+        // Single-row paging across the exact created_at tie matches the two-row walk.
+        let mut single_page_ids = Vec::new();
+        for offset in 0..3 {
+            let page = client.call_tool_ok(
+                "orbit_search",
+                json!({
+                    "kind": "friction",
+                    "status": "friction:open",
+                    "scope": "workspace",
+                    "limit": 1,
+                    "offset": offset,
+                    "model": "codex"
+                }),
+            );
+            let hits = page["results"].as_array().unwrap();
+            assert_eq!(hits.len(), 1, "{label}: offset {offset}: {page}");
+            single_page_ids.push(hits[0]["canonical_id"].as_str().unwrap().to_string());
+        }
+        assert_eq!(single_page_ids, expected_ids, "{label}: 1-row paging order");
+    }
+
+    // Confirm the resolved control record still exists outside the open inventory.
+    let resolved_view = operator.call_tool_ok(
+        "orbit_search",
+        json!({
+            "kind": "friction",
+            "status": "friction:resolved",
+            "scope": "workspace",
+            "limit": 10,
+            "offset": 0,
+            "model": "codex"
+        }),
+    );
+    assert_eq!(resolved_view["results"].as_array().unwrap().len(), 1);
+    assert_eq!(resolved_view["results"][0]["id"], resolved_id);
+}

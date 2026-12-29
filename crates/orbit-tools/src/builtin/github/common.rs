@@ -39,10 +39,12 @@ pub(crate) fn quota_caller(ctx: &ToolContext) -> crate::github_quota::GithubCall
     }
 }
 
-/// The `read_run_log_guarded` guard that admits each `gh` subprocess of a
-/// `github.*` tool call against the host's quota. It returns the request with
-/// only the timeout budget left after admission, or the typed timeout when
-/// admission spent it all.
+/// The `read_run_log_guarded` guard that admits each read of a `github.*` tool
+/// call against the host's quota. An older-CLI retry without
+/// `--allow-escape-sequences` reuses the admitted request and remaining
+/// deadline without another guard call; a 401 replacement is admitted again.
+/// It returns the request with only the timeout budget left after admission,
+/// or the typed timeout when admission spent it all.
 pub(crate) fn quota_admission(
     ctx: &ToolContext,
 ) -> impl Fn(&ExecRequest) -> Result<ExecRequest, OrbitError> {

@@ -23,12 +23,25 @@ export function isLongCriteria(criteria) {
 }
 
 // The warning above the tabs sends nothing itself: its button opens the
-// Delivery tab and presses the section's own, which asks for the reason.
+// Delivery tab and presses the section's own (a reason dialog for claim actions,
+// or read recovery after a failed read).
 export function pressDeliveryAction(detail, action) {
   detail.activateTab("delivery");
-  const button = detail.querySelector(`.delivery-attempt .delivery-button[data-action="${action}"]`);
-  button?.scrollIntoView({ block: "center" });
-  button?.click();
+  const selector = action === "read-retry"
+    ? `.delivery-panel .delivery-button[data-action="${action}"]`
+    : `.delivery-attempt .delivery-button[data-action="${action}"]`;
+  const button = detail.querySelector(selector);
+  if (button) {
+    button.scrollIntoView({ block: "center" });
+    button.click();
+    return;
+  }
+  const fallback = detail.querySelector(".delivery-panel button.delivery-button, .delivery-panel .delivery-feedback, .delivery-panel .delivery-dim");
+  if (fallback) {
+    if (!fallback.matches("a, button")) fallback.tabIndex = -1;
+    fallback.scrollIntoView({ block: "center" });
+    fallback.focus();
+  }
 }
 
 // The five facts an operator needs before deciding what to do with a blocked
