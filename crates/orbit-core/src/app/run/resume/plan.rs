@@ -1,4 +1,4 @@
-use orbit_common::OrbitError;
+use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_store::contract::JobRunQuery;
 use orbit_types::record::OrbitEvent;
 use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry, TaskStatus};
@@ -124,7 +124,7 @@ impl ResumePlan {
                     || scoped
                         .as_ref()
                         .is_some_and(|task_ids| !task_ids.contains(&task.id))
-                    || delivery_accepts_task_status(task.status)
+                    || task.status.accepts_delivery_handoff()
                 {
                     continue;
                 }
@@ -794,7 +794,7 @@ pub(crate) fn reconcile_resume_task_ownership(
                     let current_status = task::get_task(rt, &task.id)
                         .map(|current| current.status)
                         .unwrap_or(task.status);
-                    if !delivery_accepts_task_status(current_status) {
+                    if !current_status.accepts_delivery_handoff() {
                         tracing::warn!(
                             target: "orbit.core.job_run",
                             run_id = resumed_run_id,
@@ -830,15 +830,6 @@ pub(crate) fn reconcile_resume_task_ownership(
     }
 
     Ok(reconciled)
-}
-
-/// Whether delivery handoff steps (`pr_open`, `pr_promote`, `pr_complete`)
-/// accept `status` (mirrors `load_handoff_context` in `orbit-engine`).
-fn delivery_accepts_task_status(status: TaskStatus) -> bool {
-    matches!(
-        status,
-        TaskStatus::InProgress | TaskStatus::Review | TaskStatus::Done
-    )
 }
 
 fn reclaim_status_event(restored: Option<TaskStatus>) -> &'static str {
@@ -951,7 +942,9 @@ fn unreconcilable_readmission_error(
     pre_insert: bool,
 ) -> OrbitError {
     let detail = match error {
-        OrbitError::InvalidInput(message) => message.clone(),
+        OrbitError::InvalidInput(message) | OrbitError::ClaimRefused { message, .. } => {
+            message.clone()
+        }
         other => other.to_string(),
     };
     let outcome = if pre_insert {
@@ -959,7 +952,7 @@ fn unreconcilable_readmission_error(
     } else {
         "No step was started."
     };
-    let clearance = if detail.contains("task footprint overlaps an execution claim") {
+    let clearance = if error.claim_refusal() == Some(ClaimRefusalKind::FootprintOverlap) {
         format!(
             "Wait for the holding run to finish (or recover its execution claim), then retry \
              `orbit job resume {source_run_id}`."
