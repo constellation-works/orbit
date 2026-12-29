@@ -232,13 +232,25 @@ pub(super) fn host_read_grants(environment: &[(String, String)]) -> Vec<Landlock
     let home = env_pair(environment, env_vars::HOME)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
-    for dir in path_directories(environment, home.as_deref()) {
-        push_existing_dir(&mut grants, &dir);
+    for dir in path_directories(environment) {
+        if let Some(dir) = resolve_narrow(&dir, home.as_deref()) {
+            push_existing_dir(&mut grants, &dir);
+        }
     }
     for path in tool_state_paths(environment, home.as_deref()) {
-        push_tool_state(&mut grants, &path);
+        if let Some(path) = resolve_narrow(&path, home.as_deref()) {
+            push_tool_state(&mut grants, &path);
+        }
     }
     grants
+}
+
+/// The variables, apart from `PATH`, that host grants are compiled from. Each
+/// names a path, which the boundary requires to be absolute.
+pub(super) fn state_root_variables() -> impl Iterator<Item = &'static str> {
+    [env_vars::HOME, env_vars::XDG_CONFIG_HOME]
+        .into_iter()
+        .chain(TOOL_STATE.iter().map(|entry| entry.variable))
 }
 
 /// The directories the child's `PATH` resolves executables out of.
@@ -246,14 +258,16 @@ pub(super) fn host_read_grants(environment: &[(String, String)]) -> Vec<Landlock
 /// A shipped allowlist names programs, not locations: `rg` may live in
 /// `~/.local/bin` and `cargo` in `~/.cargo/bin`. `PATH` is the operator's own
 /// statement of where those programs are, so it is what the grants follow.
-fn path_directories(environment: &[(String, String)], home: Option<&Path>) -> Vec<PathBuf> {
+///
+/// A relative entry is skipped: it would resolve against this process's working
+/// directory.
+fn path_directories(environment: &[(String, String)]) -> Vec<PathBuf> {
     let Some(search_path) = env_pair(environment, env_vars::PATH).filter(|value| !value.is_empty())
     else {
         return Vec::new();
     };
     std::env::split_paths(search_path)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .filter(|dir| is_narrow_enough(dir, home))
+        .filter(|dir| dir.is_absolute())
         .collect()
 }
 
@@ -284,9 +298,6 @@ fn tool_state_paths(environment: &[(String, String)], home: Option<&Path>) -> Ve
         paths.extend(XDG_TOOL_STATE.iter().map(|tool| config.join(tool)));
     }
     paths
-        .into_iter()
-        .filter(|path| is_narrow_enough(path, home))
-        .collect()
 }
 
 /// Resolve a table default: absolute as written, relative against `$HOME`.
@@ -306,28 +317,32 @@ fn xdg_config_home(environment: &[(String, String)], home: Option<&Path>) -> Opt
         .or_else(|| Some(home?.join(".config")))
 }
 
-/// Reject a tool state path broad enough to defeat the point of the table:
-/// the filesystem root, `$HOME`, or any ancestor of `$HOME`.
-fn is_narrow_enough(path: &Path, home: Option<&Path>) -> bool {
-    if path.parent().is_none() {
-        return false;
+/// The resolved form of `path`, unless it is broad enough to defeat the point of
+/// the table: the filesystem root, `$HOME`, or any ancestor of `$HOME`. Links
+/// and `..` are followed first, so a path is judged by what its grant reaches.
+fn resolve_narrow(path: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let resolved = path.canonicalize().ok()?;
+    resolved.parent()?;
+    if let Some(home) = home {
+        let resolved_home = home.canonicalize().ok();
+        if [Some(home), resolved_home.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|home| home.starts_with(&resolved))
+        {
+            return None;
+        }
     }
-    match home {
-        Some(home) => !home.starts_with(path),
-        None => true,
-    }
+    Some(resolved)
 }
 
-/// Grant one tool state path with its credential files carved back out.
+/// Grant one resolved tool state path with its credential files carved back out.
 ///
 /// A directory that cannot be walked is skipped rather than granted whole: the
 /// carve-out is what makes granting it acceptable in the first place.
 fn push_tool_state(grants: &mut Vec<LandlockPathGrant>, path: &Path) {
-    let Ok(canonical) = path.canonicalize() else {
-        return;
-    };
-    let credentials = top_level_credential_files(&canonical);
-    if let Ok(carved) = cw_sandbox::landlock::carve_out(&canonical, &credentials) {
+    let credentials = top_level_credential_files(path);
+    if let Ok(carved) = cw_sandbox::landlock::carve_out(path, &credentials) {
         grants.extend(carved);
     }
 }
@@ -352,8 +367,12 @@ fn resolve_program(program: &str, environment: &[(String, String)]) -> Option<Pa
     if program.contains('/') {
         return Path::new(program).canonicalize().ok();
     }
-    let search_path = env_pair(environment, env_vars::PATH).filter(|value| !value.is_empty())?;
-    find_in_colon_path(program, search_path)?
+    let search_path = env_pair(environment, env_vars::PATH)?
+        .split(':')
+        .filter(|entry| Path::new(entry).is_absolute())
+        .collect::<Vec<_>>()
+        .join(":");
+    find_in_colon_path(program, &search_path)?
         .canonicalize()
         .ok()
 }

@@ -8,12 +8,12 @@
 
 use orbit_common::OrbitError;
 use orbit_exec::{
-    EnvironmentMode, ExecRequest, LandlockBoundary, NETWORK_LANDLOCK_ABI, StdinMode,
-    WRITE_LANDLOCK_ABI, grants_read, linux_landlock_boundary_grants, probe_landlock,
+    EnvironmentMode, ExecRequest, LandlockBoundary, LandlockPathGrant, NETWORK_LANDLOCK_ABI,
+    StdinMode, WRITE_LANDLOCK_ABI, grants_read, linux_landlock_boundary_grants, probe_landlock,
     spawn_under_linux_landlock_boundary,
 };
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -1396,5 +1396,141 @@ fn a_relative_state_root_refuses_the_spawn_before_a_child_starts() {
             matches!(error, OrbitError::InvalidInput(_)),
             "expected InvalidInput before any {variable} child starts, got: {error:?}"
         );
+    }
+}
+
+/// Grants for a child whose environment is `variables`, with only the
+/// workspace in the boundary, so any other read comes from a host grant.
+fn grants_for(
+    fixture: &Fixture,
+    variables: &[(&str, String)],
+) -> Result<Vec<LandlockPathGrant>, OrbitError> {
+    let request = ExecRequest {
+        program: "sentinel-tool".to_string(),
+        environment_mode: EnvironmentMode::ClearAndSet(
+            variables
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.clone()))
+                .collect(),
+        ),
+        ..fixture_request(fixture)
+    };
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
+}
+
+/// `path` as this process's working directory would spell it.
+fn relative_to_working_directory(path: &Path) -> String {
+    let depth = std::env::current_dir()
+        .expect("working directory")
+        .components()
+        .count()
+        - 1;
+    let from_root = path.strip_prefix("/").expect("absolute path");
+    format!("{}{}", "../".repeat(depth), from_root.display())
+}
+
+#[test]
+fn a_relative_path_entry_yields_no_grant_and_the_child_still_starts() {
+    let mut fixture = Fixture::new();
+    let tools = fixture.host_root().join("tools");
+    let tool = tools.join("sentinel-tool");
+    fs::create_dir_all(&tools).expect("create tools");
+    fs::write(&tool, "#!/bin/sh\n").expect("write tool");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("make executable");
+    let search_path = format!("{}:/usr/bin:/bin", relative_to_working_directory(&tools));
+
+    let grants = grants_for(&fixture, &[("PATH", search_path.clone())])
+        .expect("a relative entry is skipped");
+    assert!(!grants_read(&grants, &tool), "{grants:?}");
+
+    let absolute = format!("{}:/usr/bin:/bin", tools.display());
+    let grants = grants_for(&fixture, &[("PATH", absolute)]).expect("compile");
+    assert!(grants_read(&grants, &tool), "{grants:?}");
+
+    if unenforceable() {
+        return;
+    }
+    fixture.environment = vec![("PATH".to_string(), search_path)];
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    let output = spawn_bounded(&fixture, &boundary, "echo STARTED");
+    output.assert_returned("STARTED");
+}
+
+#[test]
+fn a_relative_temporary_directory_or_tool_state_variable_is_refused() {
+    let fixture = Fixture::new();
+    for variable in [
+        "TMPDIR",
+        "RUSTUP_HOME",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GH_CONFIG_DIR",
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE",
+        "NVM_DIR",
+        "NPM_CONFIG_PREFIX",
+        "NODE_PATH",
+        "VIRTUAL_ENV",
+        "ORBIT_ROOT",
+        "ORBIT_REGISTRY_ROOT",
+        "ORBIT_BIN",
+    ] {
+        let error =
+            grants_for(&fixture, &[(variable, "relative/state".to_string())]).expect_err(variable);
+        assert!(
+            matches!(&error, OrbitError::InvalidInput(message) if message.contains(variable)),
+            "expected {variable} to be refused by name, got: {error:?}"
+        );
+        grants_for(&fixture, &[(variable, String::new())]).expect("an empty value is unset");
+    }
+}
+
+#[test]
+fn a_host_grant_is_judged_on_the_path_it_resolves_to() {
+    let fixture = Fixture::new();
+    let home = fixture.host_root().join("home");
+    let secret = home.join(".ssh/id_ed25519");
+    let beside_home = fixture.host_root().join("elsewhere/notes");
+    let narrow = fixture.host_root().join("narrow/config");
+    for path in [&secret, &beside_home, &narrow] {
+        fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
+        fs::write(path, "SENTINEL").expect("write file");
+    }
+    fs::create_dir(home.join("sub")).expect("create sub");
+    let link = |name: &str, target: &Path| {
+        let link = fixture.host_root().join(name);
+        symlink(target, &link).expect("create link");
+        link.display().to_string()
+    };
+    let broad = [
+        format!("{}/sub/..", home.display()),
+        format!("{}/elsewhere/..", fixture.host_root().display()),
+        link("home-link", &home),
+        link("root-link", Path::new("/")),
+    ];
+    let narrow_link = link("narrow-link", narrow.parent().expect("parent"));
+    let home = ("HOME", home.display().to_string());
+
+    for value in &broad {
+        for variable in ["PATH", "CARGO_HOME", "TMPDIR"] {
+            let grants =
+                grants_for(&fixture, &[home.clone(), (variable, value.clone())]).expect("compile");
+            assert!(
+                !grants_read(&grants, &secret) && !grants_read(&grants, &beside_home),
+                "{variable}={value}: {grants:?}"
+            );
+        }
+    }
+    for variable in ["PATH", "CARGO_HOME", "TMPDIR"] {
+        let grants = grants_for(&fixture, &[home.clone(), (variable, narrow_link.clone())])
+            .expect("compile");
+        assert!(grants_read(&grants, &narrow), "{variable}: {grants:?}");
     }
 }
