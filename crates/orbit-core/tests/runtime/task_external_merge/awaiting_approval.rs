@@ -26,6 +26,7 @@ crate::scenario_table!(
     an_approved_handoff_loses_the_label,
     a_revoked_handoff_before_first_authorization_loses_the_label,
     a_revoked_handoff_with_a_hold_loses_the_label,
+    a_held_stopped_landing_omits_awaiting_approval_when_cache_is_unavailable,
     a_shared_pull_request_keeps_its_label_while_a_sibling_task_is_unread,
     a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head,
     an_operators_link_approves_its_head_and_a_sessions_link_does_not,
@@ -750,6 +751,171 @@ fn a_revoked_handoff_with_a_hold_loses_the_label() {
         "a revoked handoff no longer waits for approval even with a hold"
     );
     assert_eq!(labels(), [REMOVED], "revocation takes the label off");
+    fx.assert_status(&handoff.task, Review, "the task stays in review");
+}
+
+fn a_held_stopped_landing_omits_awaiting_approval_when_cache_is_unavailable() {
+    let fx = Fixture::with_config("[workflow]\ndistributed_completion = \"done\"\n");
+    let head = "a".repeat(40);
+    let by_session = |session: &str, event: &str| {
+        let mut entry = TaskHistoryEntry::new(Utc::now(), "claude", event);
+        entry.actor = Some(Box::new(agent_session(session)));
+        entry
+    };
+    let mut started = by_session(AUTHOR, "status_changed");
+    started.to_status = Some(InProgress);
+    let mut returned = by_session(AUTHOR, "status_changed");
+    returned.from_status = Some(InProgress);
+    returned.to_status = Some(TaskStatus::Backlog);
+    let accepted = by_session(REVIEWER, REVIEW_VERDICT_RECORDED_EVENT).with_decision(Some(
+        TaskDecision::ReviewVerdict(RecordedReviewVerdict {
+            decision: DesktopReviewDecision::Accept,
+            head: head.clone(),
+            pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+            reviewer: "codex".into(),
+        }),
+    ));
+    let hold = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT).with_decision(
+        Some(TaskDecision::CompletionHeld(CompletionHold {
+            rule: "guarded".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "shared.txt".into(),
+            matched: "shared.txt".into(),
+            matched_task_id: None,
+            run_id: "jrun-held".into(),
+        })),
+    );
+    *fx.update_before_claim.borrow_mut() = Some(TaskAutomationUpdate {
+        append_history: vec![started, returned, accepted],
+        implemented_by: Some("claude".into()),
+        ..TaskAutomationUpdate::default()
+    });
+    let handoff = fx.handed_off(LAND_PR, Authority::Authorized);
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    );
+    mutate(
+        &fx,
+        &operator,
+        "dispatch",
+        ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: Some("jrun-held".into()),
+        },
+    )
+    .expect("the owner dispatches the landing");
+    mutate(
+        &fx,
+        &operator,
+        "record-hold",
+        ClaimMutation::RecordLandingCompletionHold {
+            handoff_id: handoff.handoff_id.clone(),
+            history: hold,
+            comment: "held for review".into(),
+        },
+    )
+    .expect("the owner records the completion hold");
+    mutate(
+        &fx,
+        &operator,
+        "stop-hold",
+        ClaimMutation::StopLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            reason: "held by completion.hold".into(),
+            disposition: orbit_store::contract::LandingStopDisposition::Hold,
+        },
+    )
+    .expect("the owner stops the held landing");
+
+    let console_claim = || {
+        orbit_core::app::review::distributed_claim_console(&fx.runtime).unwrap()["claims"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|claim| claim["claim_id"].as_str() == Some(handoff.claim_id.as_str()))
+            .cloned()
+            .expect("handed-off claim in console")
+    };
+    let pill = || {
+        let row = task::get_task_row(fx.runtime.stored(), &handoff.task).unwrap();
+        task::cached_awaited_approval(&fx.runtime, &row.task, &row.history)
+    };
+    let labels_path = fx
+        .runtime
+        .base()
+        .paths()
+        .state_dir
+        .join("awaiting-approval-labels.json");
+
+    // 1. Missing cache (before first refresh): omit awaiting_approval and show no pill.
+    assert!(!labels_path.exists());
+    let claim = console_claim();
+    assert_eq!(claim["handoff"]["landing"]["state"], "stopped");
+    assert_eq!(claim["handoff"]["landing"]["job_run_id"], "jrun-held");
+    assert!(
+        claim.get("awaiting_approval").is_none(),
+        "missing cache must omit awaiting_approval instead of emitting null: {claim}"
+    );
+    assert_eq!(pill(), None, "missing cache must not show pill");
+
+    // 2. Unreadable cache: omit awaiting_approval and show no pill.
+    std::fs::create_dir_all(labels_path.parent().unwrap()).unwrap();
+    std::fs::write(&labels_path, "{not-json").unwrap();
+    let claim = console_claim();
+    assert!(
+        claim.get("awaiting_approval").is_none(),
+        "unreadable cache must omit awaiting_approval instead of emitting null: {claim}"
+    );
+    assert_eq!(pill(), None, "unreadable cache must not show pill");
+    std::fs::remove_file(&labels_path).unwrap();
+
+    // 3. Failed forge read (Answer::Unread): omit awaiting_approval and show no pill.
+    fx.forge.move_head(&head);
+    fx.forge
+        .script_land(&handoff.task, LANDING, &[Unknown], Mergeable);
+    task::refresh_awaiting_approval(&fx.runtime, Utc::now()).unwrap();
+    let claim = console_claim();
+    assert!(
+        claim.get("awaiting_approval").is_none(),
+        "unread forge observation must omit awaiting_approval instead of emitting null: {claim}"
+    );
+    assert_eq!(pill(), None, "unread forge observation must not show pill");
+
+    // 4. Green checks and accepted verdict: emit matching hold payload in both places.
+    fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
+    task::refresh_awaiting_approval(&fx.runtime, Utc::now() + chrono::Duration::minutes(6))
+        .unwrap();
+    let expected = json!({
+        "pull_request": LAND_PR,
+        "head": head,
+        "way": "hold",
+    });
+    assert_eq!(console_claim()["awaiting_approval"], expected);
+    assert_eq!(pill(), Some(expected));
+
+    // 5. Revoked/invalidated attempt: omit awaiting_approval and retain revoked classification.
+    orbit_core::app::review::revoke_handoff_as_operator(
+        fx.runtime.host(),
+        &handoff.handoff_id,
+        &orbit_core::app::review::ExpectedCandidate {
+            candidate_commit: head,
+            base_commit: "c".repeat(40),
+        },
+        "operator",
+        "no longer landing",
+        "operator-revoke",
+        "revoke",
+    )
+    .expect("the operator revokes the held handoff");
+    let claim = console_claim();
+    assert_eq!(claim["handoff"]["authority"]["state"], "revoked");
+    assert!(
+        claim.get("awaiting_approval").is_none(),
+        "revoked handoff must omit awaiting_approval: {claim}"
+    );
+    assert_eq!(pill(), None, "revoked handoff must not show pill");
     fx.assert_status(&handoff.task, Review, "the task stays in review");
 }
 
