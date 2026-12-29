@@ -3,7 +3,7 @@ title: Design Doc Conventions
 type: context
 summary: "How feature design docs are laid out, named, staged and kept current under docs/design/."
 owner: human
-updated_date: 2026-12-23
+updated_date: 2026-12-29
 last_validated: 2026-11-28
 status: Accepted
 created_date: 2026-04-21
@@ -243,7 +243,11 @@ Two kinds of rule apply. The generator gate is mechanical. Everything else is re
 - an entry doc Git sees, active or archived, has an `id` that is missing, malformed or already held by another design (STD-06@8 §R18). An archived folder's entry doc is its `1_overview.md`, else its `1_scope.md`.
 - a design folder other than `0-orbit/` has a name starting `0-` or carries `DS-00`, or `0-orbit/` carries another id or has no Git-visible `3_vision.md` (STD-06@8 §R2, §R18).
 - `docs/design/FEATURES.md` or `docs/INDEX.md` is stale against what the generator renders (STD-06@8 §R9).
+- In `--check` mode only (plain write mode only regenerates), a Git-visible Markdown file under `docs/` is not reachable through rendered Markdown links (inline or used reference links, ignoring code examples, HTML comments and closed YAML frontmatter) from `docs/INDEX.md` or `docs/design/FEATURES.md` (STD-09 §R16, §R33).
+- In `--check` mode only, a covered Git-visible Markdown file under `docs/` lacks complete YAML frontmatter (opening and closing `---` fences) carrying non-null `type` and `summary` values (STD-09 §R15).
 - `git ls-files` fails under `docs/`, so Git's view of the docs tree is unknown. The generator then exits before it renders or writes either file, in write mode and in `--check` mode alike.
+
+The reachability and frontmatter audit exempts `docs/standards/`, `docs/agents/corpus/`, `docs/design/_templates/`, files under `docs/design/<feature>/` and `docs/design/_archived/<feature>/` beyond their entry doc, `docs/INDEX.md`, `docs/design/_archived/README.md`, `docs/config/AGENTS.md`, `docs/config/CLAUDE.md`, `docs/runbooks/README.md` and `docs/runbooks/_template*`. `docs/design/FEATURES.md` is exempt from the frontmatter check only. Files outside `docs/` (including root `wiki/`) are outside this audit.
 
 The generator checks nothing else about feature folders. A missing `next` or `owner` renders as `—` on the board, and a missing `2_design.md` or `4_decisions.md` is not reported.
 

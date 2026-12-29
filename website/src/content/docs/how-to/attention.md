@@ -61,25 +61,27 @@ the task's history. `detail.code` says why the merged PR did not settle the task
   head. Read the merged PR head, then approve that head by linking it with
   `orbit task update <id> --delivery-pr <number> --delivery-head <head>`. Only the
   operator's own link approves the head that merged.
-- `approval_insufficient`: a session link stands where higher approval is required. What
-  clears it depends on what stands against it:
-  - a recorded completion hold: answer it by approving the task with
-    `orbit task update <id> --approve`. Once the hold is no longer active, retry with
-    `orbit task settle-merged <id>`.
-  - an open operator decision: inspect and answer it with `orbit decision show <id>` and
-    `orbit decision answer <id> '<option>'`, then settle with
-    `orbit task settle-merged <id>` once the decision is answered.
-  - a matched `completion.hold` rule, with no active recorded hold or open decision: read
-    the merged PR head, then approve that head by linking it with
-    `orbit task update <id> --delivery-pr <number> --delivery-head <head>`.
-  - a missing review certificate: inspect the merged PR with
-    `gh pr view <number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`.
+- `approval_insufficient`: a session link stands where higher approval is required. The
+  recorded refusal reason selects the remedy:
+  - a recorded completion hold (when active and named in the refusal reason): answer it by
+    approving the task with `orbit task update <task-id> --approve`. Once the hold is no
+    longer active, retry with `orbit task settle-merged <task-id>`.
+  - an open operator decision (when named in the refusal reason): inspect and answer it
+    using the decision request ID with `orbit decision show <request-id>` and
+    `orbit decision answer <request-id> '<option>'`, then settle the task with
+    `orbit task settle-merged <task-id>` once the decision is answered.
+  - a matched `completion.hold` rule (when the refusal reason reports `held for review:`
+    and does not name an active recorded hold or open operator decision): read the merged
+    PR head, then approve that head by linking it with
+    `orbit task update <task-id> --delivery-pr <number> --delivery-head <head>`.
+  - a missing review certificate (when named in the refusal reason): inspect the merged PR
+    with `gh pr view <number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`.
     Linking again does not clear it. Approve the task directly with
-    `orbit task update <id> --approve` (this certifies no head), or settle with
-    `orbit task settle-merged <id>` once Orbit's review certificate covers the head.
+    `orbit task update <task-id> --approve` (this certifies no head), or settle with
+    `orbit task settle-merged <task-id>` once Orbit's review certificate covers the head.
   - any other `approval_insufficient` refusal: inspect the task and the merged PR refusal
-    with `orbit task show <id>`, then settle with `orbit task settle-merged <id>` once the
-    refusal clears.
+    with `orbit task show <task-id>`, then settle with `orbit task settle-merged <task-id>`
+    once the refusal clears.
 - `unmet_criteria_held`: for an eligible review task, approval or acceptance of an eligible
   partial shortfall completes the task. If the unmet-criteria report is unreadable, inspect
   it before approving or returning the task to work. If a protected handed-off claim holds
@@ -105,9 +107,11 @@ the task's history. `detail.code` says why the merged PR did not settle the task
     with `orbit task update <id> --approve`, or retry `orbit task settle-merged <id>` once
     verified check evidence is available.
   - a recorded completion hold, an open operator decision, or a missing review
-    certificate: use the same remedies as `approval_insufficient` above (approve with
-    `orbit task update <id> --approve`; inspect and answer the decision with
-    `orbit decision show` and `orbit decision answer`; inspect the merged PR with
+    certificate (when named in the refusal reason): use the same remedies as
+    `approval_insufficient` above (approve with `orbit task update <task-id> --approve`;
+    inspect and answer the decision using its request ID with
+    `orbit decision show <request-id>` and `orbit decision answer <request-id> '<option>'`,
+    then settle with `orbit task settle-merged <task-id>`; inspect the merged PR with
     `gh pr view` and approve directly).
   - any other refusal: inspect the task with `orbit task show <id>`, resolve the refusal,
     then retry with `orbit task settle-merged <id>` only while the task remains eligible
