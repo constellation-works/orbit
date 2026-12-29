@@ -18,13 +18,14 @@ use orbit_types::task::{TaskArtifact, TaskComplexity, TaskHistoryEntry, TaskStat
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::child_guard::ChildGuard;
 use crate::git_repo;
 use crate::host_dashboard::Dashboard;
 use crate::host_fleet::{Fleet, Install};
@@ -333,6 +334,68 @@ impl Drop for StdioClient {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Bound both process exit and stdout EOF, including when a descendant holds the pipe.
+fn closed_stderr_output(command: &mut Command, args: &[String], timeout: Duration) -> Output {
+    let mut child = ChildGuard::spawn(command).expect("spawn orbit");
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = sender.send(result);
+    });
+    let deadline = Instant::now() + timeout;
+    let mut status = None;
+    let mut output = None;
+    loop {
+        if status.is_none() {
+            status = child.try_wait().expect("poll orbit");
+        }
+        if output.is_none() {
+            match receiver.try_recv() {
+                Ok(result) => output = Some(result.expect("read orbit stdout")),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(error) => panic!("stdout reader failed for {args:?}: {error}"),
+            }
+        }
+        if let Some(status) = status
+            && let Some(stdout) = output.take()
+        {
+            return Output {
+                status,
+                stdout,
+                stderr: Vec::new(),
+            };
+        }
+        assert!(
+            Instant::now() < deadline,
+            "stalled invocation {args:?} after {timeout:?}; {}",
+            orbit_common::test_env::host_load()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn closed_stderr_command_deadline_reports_stall() {
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", "exec sleep 30"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let args = vec!["stalled fixture command".to_string()];
+    let started = Instant::now();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        closed_stderr_output(&mut command, &args, Duration::from_millis(100));
+    }))
+    .expect_err("stalled command must time out");
+    let message = panic.downcast_ref::<String>().expect("timeout diagnostic");
+    assert!(message.contains("stalled fixture command"), "{message}");
+    assert!(message.contains("host load average"), "{message}");
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 /// The argv words of a whitespace-separated command line.
@@ -1860,11 +1923,11 @@ fn routed_task_update_prints_the_owners_advisories() {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::from(writer));
-        let output = command
-            .spawn()
-            .expect("spawn orbit")
-            .wait_with_output()
-            .expect("wait for orbit");
+        let output = closed_stderr_output(
+            &mut command,
+            &args,
+            orbit_common::test_env::FIXTURE_STEP_DEADLINE,
+        );
         let output = expect_ok(output, &strs(&args));
         let after_history = task::get_task_history(routed.remote_runtime.stored(), remote_id)
             .expect("remote history after");
