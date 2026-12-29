@@ -18,13 +18,16 @@ import {
 } from './attention-actions.js';
 import { answerIsRefused, answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
 import { approvalCard, forgetDeliveries, mergeCard, mergedCard, startOverChoice } from './for-you-delivery.js';
-import { nobodyOnDuty, waitsMerged } from './for-you-words.js';
+import { asSentence, nobodyOnDuty, waitsMerged } from './for-you-words.js';
+
+// The most characters of a refusal that stand open on a card.
+const LONG_REASON = 240;
 
 // The answer that asks once more, by item: its choice and the words typed so far.
 const asking = new Map();
 // Items whose answer is on its way.
 const sending = new Set();
-// Requests whose calls the operator unfolded.
+// What the operator unfolded: the calls of a request, the reason of a refusal.
 const unfolded = new Set();
 // Why the last answer to an item was refused.
 const refusals = new Map();
@@ -81,14 +84,18 @@ const UNSTATED = { state: "not_stated", sentence: "This Orbit does not say wheth
 
 /// Everything a press would run, as Orbit reads it.
 function accountNode(request) {
-  const details = el("details", { class: "for-you-account" }, [
+  return keepsFold(el("details", { class: "for-you-account" }, [
     el("summary", { text: "See exactly what would run" }),
     buildActAccount(request),
-  ]);
-  details.open = unfolded.has(request.id);
+  ]), request.id);
+}
+
+/// A fold that stays as the operator left it when the card is drawn again.
+function keepsFold(details, key) {
+  details.open = unfolded.has(key);
   details.addEventListener("toggle", () => {
-    if (details.open) unfolded.add(request.id);
-    else unfolded.delete(request.id);
+    if (details.open) unfolded.add(key);
+    else unfolded.delete(key);
   });
   return details;
 }
@@ -297,7 +304,9 @@ async function answer(item, choice, words, hooks) {
   }
   sending.delete(item.id);
   if (!visit.isCurrent()) return;
-  if (refused || choice.local || result?.closed === true) hooks.redrawDetail();
+  // The pressed button is switched off now, and would take the focus with it.
+  if (refused) hooks.redrawDetail({ focus: ".for-you-card" });
+  else if (choice.local || result?.closed === true) hooks.redrawDetail();
   else hooks.answered(item, typeof choice.done === "function" ? choice.done(result) : choice.done, choice.takeBack);
 }
 
@@ -353,10 +362,14 @@ function choiceNode(item, choice, hooks) {
 }
 
 /// `lost` is an answer that was sent and got no reply: what it did is not known.
-function refusalNode({ text, lost, label }) {
-  return el("div", { class: "for-you-told bad", role: "alert" }, [
-    el("p", {}, [lost ? null : el("b", { text: label ? `“${label}” was refused. Nothing changed.` : "Nothing changed." }), lost ? text : ` ${text.replace(/^Refused( \([^)]*\))?: /, "")}`].filter(Boolean)),
-  ]);
+/// A long reason is written for a terminal, with paths and commands, and folds.
+function refusalNode({ text, lost, label }, key) {
+  if (lost) return el("div", { class: "for-you-told bad", role: "alert" }, [el("p", { text })]);
+  const reason = asSentence(text.replace(/^Refused( \([^)]*\))?: /, "").replace(/ Nothing was changed\./, ""));
+  const head = el("b", { text: label ? `“${label}” was refused. Nothing changed.` : "Nothing changed." });
+  return el("div", { class: "for-you-told bad", role: "alert" }, reason.length > LONG_REASON
+    ? [el("p", {}, [head]), keepsFold(el("details", { class: "for-you-causes" }, [el("summary", { text: "Why" }), el("p", { text: reason })]), key)]
+    : [el("p", {}, [head, ` ${reason}`])]);
 }
 
 /// What a card says and offers for one item: the reason, the answers, and what
@@ -369,7 +382,7 @@ export function cardBody(item, action, hooks) {
   return [
     ...(content.why || []).filter((parts) => parts.some(Boolean)).map((parts) => el("p", { class: "for-you-why" }, parts)),
     content.pending ? el("p", { class: "for-you-why for-you-pending", role: "status", text: content.pending }) : null,
-    refused ? refusalNode(refused) : null,
+    refused ? refusalNode(refused, `refusal ${item.id}`) : null,
     ...(content.before || []),
     readOnly ? answerReadOnlyNote(readOnly) : null,
     content.reread ? el("div", { class: "for-you-ask-acts" }, [button("Read it again", "", content.reread)]) : null,

@@ -59,6 +59,16 @@ export function waitsMerged(item) {
   return item.kind === "review_waiting" && item.detail?.waiting_on === "unmet_criteria_held" && item.detail.landed === true;
 }
 
+/// What stands against closing a merged task. The run that reported the criteria
+/// is on the task; here it would be a code.
+export function againstClosing(item) {
+  const criteria = item.detail?.waiting_on === "unmet_criteria_held" && Array.isArray(item.detail.criteria) ? item.detail.criteria : [];
+  if (!criteria.length) return asSentence(item.reason_full || item.reason);
+  const how = item.detail.partial_only ? "only partly met" : "not fully met";
+  if (criteria.length === 1) return `Its worker reported criterion ${criteria[0]} as ${how}.`;
+  return `Its worker reported criteria ${criteria.slice(0, -1).join(", ")} and ${criteria.at(-1)} as ${how}.`;
+}
+
 /// Whether no resident of a workspace can wake, so nobody takes what agents
 /// would settle there.
 export function nobodyOnDuty(item) {
@@ -81,6 +91,7 @@ function requestSentence(item) {
   return attentionSentence(item);
 }
 
+const PROPOSAL = "Needs your answer before it can start";
 const STOPPED = "Choose how a stopped task goes on";
 
 const SENTENCES = {
@@ -103,6 +114,7 @@ export function forYouStepSentence(item, count) {
   const one = forYouSentence(item);
   if (one === STOPPED) return `Choose how ${count} stopped tasks go on`;
   if (one === MERGED) return `Decide whether ${count} merged tasks are done`;
+  if (one === PROPOSAL) return `${count} proposals need your answer before they can start`;
   const counted = one
     .replace(/^An? (pull request|finished change|agent) (waits|has a|asks)/, (_all, what, verb) => {
       const verbs = { "waits": "wait", "has a": "have a", "asks": "ask" };

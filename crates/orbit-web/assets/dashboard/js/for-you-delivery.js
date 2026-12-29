@@ -10,7 +10,7 @@
 import { captureWorkspaceVisit, el, fetchJson, formatClock, isHttpUrl, patchJson, postJson } from './common.js';
 import { itemEndpoint } from './attention-actions.js';
 import { handoffApprovalRequest, newRequestId, taskConsole } from './distributed.js';
-import { asSentence } from './for-you-words.js';
+import { againstClosing, asSentence } from './for-you-words.js';
 import { claimActions, currentClaim, deliveryState } from './delivery-state.js';
 
 // What an open card has read, by item.
@@ -167,7 +167,7 @@ export function mergedCard(item) {
   const url = pullRequestPage(item);
   const task = (step) => itemEndpoint(item, `/api/tasks/${encodeURIComponent(taskId)}/${step}`);
   return {
-    why: [[`It is merged, and Orbit did not close it by itself. ${asSentence(item.reason_full || item.reason)}`]],
+    why: [[`It is merged, and Orbit did not close it by itself. ${againstClosing(item)}`]],
     choices: [
       {
         id: "close",
