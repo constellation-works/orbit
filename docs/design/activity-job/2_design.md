@@ -4,7 +4,7 @@ type: design
 title: "Activity / Job — Design"
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-12-25
+updated_date: 2026-12-29
 last_validated: 2026-12-09
 status: Draft
 feature: activity-job
@@ -2046,19 +2046,25 @@ refresh ran:
 
 - Every required failure is red-then-fixed on the base branch since the PR's base:
   `base_tip_check_evidence` reads, along the base branch's first-parent history
-  from its current tip, the newest commit whose same job ran to a result, and
-  classes the set as `base_refresh`. A newer commit still running the job does not
-  hide that result when it is green on a commit that contains every base commit
-  recorded red for the head and the fork point's red one, and that the head lacks. That means each failed job passed on that
-  newer base commit, no required sibling fails on the base the same way
-  (`known_red_base`), and the base tip is not already in the head. The
-  `base_refresh` class alone does not need the fork point to have failed; this
-  trigger does. The head's fork point must have conclusively failed each failed
-  job (`fork_point_failed`): the newest success or failure of that job on its
-  first-parent history, searching at most eight commits including the fork
-  point and reading past commits whose job was skipped. If the search finds no
-  decisive result within those eight commits, or the result is pending,
-  ambiguous or unreadable, the refresh is held.
+  from its current tip, the newest commit whose same job ran to success or failure
+  (at most eight commits where the job is not running, including the starting commit
+  and the decisive result, and at most 20 commits total including commits where the
+  same job is still running), and classes the set as `base_refresh`. A newer commit
+  still running the job does not hide a green result behind it when that green commit
+  contains every base commit recorded red for the head and the fork point's red commit
+  when known, at least one of those red commits is known, and the head lacks that green
+  commit. A red result behind a still-running job is no evidence yet. That means each
+  failed job passed on that newer base commit, no required sibling fails on the base
+  the same way (`known_red_base`), and the base tip is not already in the head. The
+  `base_refresh` class alone does not need the fork point to have failed; this trigger
+  does. The head's fork point must have conclusively failed each failed job
+  (`fork_point_failed`): using the same bounds (at most eight non-running commits
+  including the fork point and the decisive result, and at most 20 commits total
+  including commits whose job is still running), reading past silent commits (missing,
+  cancelled, skipped or neutral) and running commits, and rejecting any decisive result
+  behind a newer running job. If the search finds no decisive result within those
+  bounds, or the newest decisive result is behind a newer running job, ambiguous or
+  unreadable, the refresh is held.
 - No failure is the candidate's: no failed required job's log cites a path the
   candidate changed against its fork point (`cites_changed_candidate`, the same
   attribution check landing recovery uses). An unreadable log or a stopped job

@@ -14,6 +14,7 @@ use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_revie
 use super::{history, value};
 use crate::app;
 use crate::app::run::read_run_state;
+use crate::app::run::review_hold::delivery_hold_next_step;
 use crate::app::run::stale_owner_base_cleared;
 use crate::app::run::{run_display_steps, run_error_step};
 use crate::app::task;
@@ -199,7 +200,7 @@ pub(crate) fn delivery_hold(run: &JobRun) -> Option<Value> {
         .to_string()
     } else {
         workflow::DeliveryRefusal::from_error_code(code)
-            .map(|refusal| refusal.operator_next_step(&run.run_id))
+            .map(|refusal| delivery_hold_next_step(run, refusal))
             .unwrap_or_else(|| {
                 format!(
                     "Inspect run {} before starting another attempt.",

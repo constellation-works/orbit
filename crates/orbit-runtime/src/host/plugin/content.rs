@@ -16,9 +16,9 @@
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     LoadedPlugin, PluginBackendSpec, PluginFileGuard, PluginProgramGrants, PluginProgramStatus,
-    manifest_digest, plugin_program_digest, plugin_tree_digest,
+    follow_step, manifest_digest, plugin_program_digest, plugin_tree_digest,
 };
-use orbit_types::plugin::{InstalledPlugin, MANIFEST_FILE_NAME};
+use orbit_types::plugin::{InstalledPlugin, MANIFEST_FILE_NAME, escape_terminal_control};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -232,8 +232,22 @@ fn check_files(
 /// What the doctor reports about the code one enabled plugin's grant covers,
 /// each entry naming the step that settles it. A row that is refused at load
 /// has its own finding and yields nothing here. `inspected` is what each of
-/// `programs` would run now.
+/// `programs` would run now. Names, paths and causes come from outside Orbit,
+/// so control characters are shown escaped.
 pub fn plugin_content_findings(
+    global_root: &Path,
+    installed: &InstalledPlugin,
+    plugin: &LoadedPlugin,
+    programs: &PluginProgramGrants,
+    inspected: &[PluginProgramStatus],
+) -> Vec<String> {
+    raw_content_findings(global_root, installed, plugin, programs, inspected)
+        .iter()
+        .map(|finding| escape_terminal_control(finding).into_owned())
+        .collect()
+}
+
+fn raw_content_findings(
     global_root: &Path,
     installed: &InstalledPlugin,
     plugin: &LoadedPlugin,
@@ -248,19 +262,28 @@ pub fn plugin_content_findings(
     }
     let name = &installed.name;
     let content = recorded_content(global_root, name).unwrap_or_default();
-    let mut findings: Vec<String> = inspected
+    let followed = inspected
         .iter()
-        .filter(|status| status.follow_link.is_some())
+        .filter(|status| status.follow_link.is_some());
+    let mut findings: Vec<String> = followed
+        .clone()
         .filter_map(|status| {
             if let Some(problem) = &status.problem {
                 return Some(problem.clone());
             }
             let path = status.path.as_deref()?;
             plugin_program_digest(path).err().map(|error| {
+                let fix = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                    "give read access only to the user that runs Orbit"
+                } else {
+                    "fix the read error"
+                };
                 format!(
-                    "plugin '{name}' cannot read followed program '{}' at {}: {error}",
+                    "plugin '{name}' cannot read followed program '{}' at {}: {error}. Check that \
+                     it is the program you expect and {fix}, then {} to record it",
                     status.name,
-                    path.display()
+                    path.display(),
+                    follow_step(name, followed.clone().map(|status| status.name.as_str())),
                 )
             })
         })

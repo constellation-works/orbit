@@ -1,4 +1,4 @@
-use orbit_common::OrbitError;
+use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_store::contract::JobRunQuery;
 use orbit_types::record::OrbitEvent;
 use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry, TaskStatus};
@@ -15,6 +15,7 @@ use super::binding::{
     resume_binding_task_ids, review_checkpoints, task_ids_from_input,
 };
 use super::completion_repair::{grant_completion_repair, rewind_to_completion};
+use super::quota_scope::{quota_delivery_task_ids, read_resume_state};
 use crate::app::run::auto_fix_stopped;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::handed_back_hold;
@@ -37,7 +38,7 @@ use crate::runtime::run_input::carried_task_ids;
 /// Maximum `retry_source_run_id` hops walked upward from the resume source.
 /// A lineage this deep is pathological; the bound keeps a corrupted cycle from
 /// turning resume planning into an unbounded scan.
-const RESUME_LINEAGE_MAX_HOPS: usize = 64;
+pub(super) const RESUME_LINEAGE_MAX_HOPS: usize = 64;
 
 /// How many of the job's most recent runs are scanned for lineage descendants.
 pub(super) const RESUME_LINEAGE_SCAN_LIMIT: usize = 500;
@@ -58,6 +59,8 @@ pub(crate) struct ResumePlan {
     /// The batch id the reused checkpoints will keep handing to delivery steps.
     /// `None` when nothing is reused (`worktree_setup` re-runs and re-claims).
     pub(crate) checkpoint_batch_id: Option<String>,
+    /// Delivery targets recorded by holds in the reused checkpoint ancestry.
+    pub(super) quota_delivery_task_ids: BTreeSet<String>,
     /// Audit required before an automatically recovered merge can run.
     pub(crate) merge_quota_recovery: Option<super::submit::MergeQuotaRecovery>,
     /// Definition pinned beside the source run. `None` for a catalog-backed
@@ -111,7 +114,7 @@ impl ResumePlan {
         {
             return Ok(());
         }
-        let scoped = task_ids_from_input(&self.input);
+        let scoped = self.scoped_task_ids();
         let mut visited = BTreeSet::new();
         for lineage_run_id in &self.lineage {
             if lineage_run_id != &self.source.run_id
@@ -125,7 +128,7 @@ impl ResumePlan {
                     || scoped
                         .as_ref()
                         .is_some_and(|task_ids| !task_ids.contains(&task.id))
-                    || delivery_accepts_task_status(task.status)
+                    || task.status.accepts_delivery_handoff()
                 {
                     continue;
                 }
@@ -147,6 +150,18 @@ impl ResumePlan {
             }
         }
         Ok(())
+    }
+
+    /// Tasks this resume scopes readmission and ownership checks to: the run
+    /// input's own `task_ids`, extended with any recorded `pr_open` GraphQL
+    /// quota-hold `delivery_task_ids` when the input names tasks. `None` means
+    /// the input named no task list, so all lineage-owned tasks are in scope.
+    fn scoped_task_ids(&self) -> Option<BTreeSet<String>> {
+        let mut scoped = task_ids_from_input(&self.input);
+        if let Some(scoped) = scoped.as_mut() {
+            scoped.extend(self.quota_delivery_task_ids.iter().cloned());
+        }
+        scoped
     }
 }
 
@@ -224,6 +239,18 @@ fn observe_resumable_with_mode(
             RunResumableCheck::NotResumable(error.to_string())
         }
         Err(error) => RunResumableCheck::Unavailable(error.to_string()),
+    }
+}
+
+/// [`observe_job_run_resumable`] for integration tests: `Err` carries the
+/// verdict's reason.
+#[cfg(feature = "test-support")]
+pub fn observe_job_run_resumable_for_test(rt: &Run, source_run_id: &str) -> Result<(), String> {
+    match observe_job_run_resumable(rt, source_run_id) {
+        RunResumableCheck::Resumable => Ok(()),
+        RunResumableCheck::NotResumable(reason) | RunResumableCheck::Unavailable(reason) => {
+            Err(reason)
+        }
     }
 }
 
@@ -356,7 +383,7 @@ fn plan_resume(
     // resumption (an evidence hold queues a fresh review on receipt).
     let forge_held = source.state == JobRunState::Held
         && (held_refusal(&source) == Some(DeliveryRefusal::ForgeObservationUnavailable)
-            || read_run_state(rt.stored(), &source.run_id)?
+            || read_resume_state(rt.stored(), &source.run_id)?
                 .is_some_and(|state| state.pull_drain.forge_hold.is_some()));
     // Completion can safely re-observe the PR after a failed-job log
     // became unreadable. The typed refusal also covers throttled reads;
@@ -480,7 +507,7 @@ fn plan_resume(
     // step succeeded: it carries the frozen definitions, the admission
     // time and deadline, task bindings and succeeded branches, which a
     // resume must preserve rather than remint or reset.
-    let mut resume_state = read_run_state(rt.stored(), &source.run_id)?.filter(|state| {
+    let mut resume_state = read_resume_state(rt.stored(), &source.run_id)?.filter(|state| {
         state.auto_task.is_some()
             || state
                 .step_states
@@ -545,6 +572,10 @@ fn plan_resume(
         }
     }
     let checkpoint_batch_id = resume_state.as_ref().and_then(checkpoint_ownership_id);
+    let quota_delivery_task_ids = match resume_state.as_ref() {
+        Some(state) => quota_delivery_task_ids(rt.stored(), &definition, &source, state)?,
+        None => BTreeSet::new(),
+    };
     let attempt = source.attempt.saturating_add(1);
     // Before the plan exists, so neither submission path can seed
     // checkpoints or start a step for a binding this lineage does not own.
@@ -554,6 +585,7 @@ fn plan_resume(
         &input,
         resume_state.as_ref(),
         &lineage,
+        &quota_delivery_task_ids,
         mode.is_observational(),
     )?;
 
@@ -566,6 +598,7 @@ fn plan_resume(
         ancestors,
         review_checkpoints,
         checkpoint_batch_id,
+        quota_delivery_task_ids,
         merge_quota_recovery: None,
         pinned_definition,
         completion_repair: repair.is_some(),
@@ -703,10 +736,13 @@ fn refuse_foreign_resume_binding(
     input: &Value,
     resume_state: Option<&PipelineState>,
     lineage: &BTreeSet<String>,
+    quota_delivery_task_ids: &BTreeSet<String>,
     observational: bool,
 ) -> Result<(), OrbitError> {
     let mut refused = Vec::new();
-    for task_id in resume_binding_task_ids(input, resume_state) {
+    let mut task_ids = resume_binding_task_ids(input, resume_state);
+    task_ids.extend(quota_delivery_task_ids.iter().cloned());
+    for task_id in task_ids {
         let task_result = if observational {
             task::observe_task(rt, &task_id)
         } else {
@@ -760,7 +796,8 @@ fn resume_binding_is_lineage(
 ///
 /// Scope is deliberately narrow: only tasks currently stamped with a run id
 /// from `plan.lineage`, further intersected with the run input's own
-/// `task_ids` when it names any, and never a task still owned by a
+/// `task_ids` and recorded quota-hold delivery tasks when input names any,
+/// and never a task still owned by a
 /// *live* run in that lineage (an earlier resume that is still executing
 /// keeps its claim). Per-task write failures are logged and skipped — one
 /// task must not strand the rest of the bundle — and the downstream
@@ -774,7 +811,7 @@ pub(crate) fn reconcile_resume_task_ownership(
     plan: &ResumePlan,
     resumed_run_id: &str,
 ) -> Result<Vec<String>, OrbitError> {
-    let scoped = task_ids_from_input(&plan.input);
+    let scoped = plan.scoped_task_ids();
     let mut visited = BTreeSet::new();
     let mut reconciled = Vec::new();
 
@@ -808,7 +845,7 @@ pub(crate) fn reconcile_resume_task_ownership(
                     let current_status = task::get_task(rt, &task.id)
                         .map(|current| current.status)
                         .unwrap_or(task.status);
-                    if !delivery_accepts_task_status(current_status) {
+                    if !current_status.accepts_delivery_handoff() {
                         tracing::warn!(
                             target: "orbit.core.job_run",
                             run_id = resumed_run_id,
@@ -844,15 +881,6 @@ pub(crate) fn reconcile_resume_task_ownership(
     }
 
     Ok(reconciled)
-}
-
-/// Whether delivery handoff steps (`pr_open`, `pr_promote`, `pr_complete`)
-/// accept `status` (mirrors `load_handoff_context` in `orbit-engine`).
-fn delivery_accepts_task_status(status: TaskStatus) -> bool {
-    matches!(
-        status,
-        TaskStatus::InProgress | TaskStatus::Review | TaskStatus::Done
-    )
 }
 
 fn reclaim_status_event(restored: Option<TaskStatus>) -> &'static str {
@@ -965,7 +993,9 @@ fn unreconcilable_readmission_error(
     pre_insert: bool,
 ) -> OrbitError {
     let detail = match error {
-        OrbitError::InvalidInput(message) => message.clone(),
+        OrbitError::InvalidInput(message) | OrbitError::ClaimRefused { message, .. } => {
+            message.clone()
+        }
         other => other.to_string(),
     };
     let outcome = if pre_insert {
@@ -973,7 +1003,7 @@ fn unreconcilable_readmission_error(
     } else {
         "No step was started."
     };
-    let clearance = if detail.contains("task footprint overlaps an execution claim") {
+    let clearance = if error.claim_refusal() == Some(ClaimRefusalKind::FootprintOverlap) {
         format!(
             "Wait for the holding run to finish (or recover its execution claim), then retry \
              `orbit job resume {source_run_id}`."

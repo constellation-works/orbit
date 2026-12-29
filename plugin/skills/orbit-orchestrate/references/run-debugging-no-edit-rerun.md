@@ -21,9 +21,12 @@ whether the failure is inherited from the base.
 - A missing job or one ended cancelled, skipped or neutral is silent. A running job is
   passed without counting toward eight. A duplicate listing, a completed job without a
   verdict, unreadable history or listings, or exhausted bounds yields no result.
-- A fork-point result behind a newer running job is rejected. A fork-point success makes
-  the check candidate-owned and adds no refresh evidence. An unavailable or undecided
-  fork-point result does not establish candidate ownership.
+- Every failed required check has a decisive fork-point failure (not behind a newer
+  running job). A fork-point result behind a newer running job is rejected. A fork-point
+  success makes the check candidate-owned and skips refresh. An unavailable, undecided,
+  ambiguous or unreadable fork-point result does not establish candidate ownership, and it
+  does not satisfy the no-edit refresh requirement either: the run holds without
+  refreshing or reserving a base update.
 - A passing base result at the tip counts directly. An older passing result counts only
   when its commit contains every red commit recorded for this head.
 - A passing result behind a still-running base job counts only as proof the base was

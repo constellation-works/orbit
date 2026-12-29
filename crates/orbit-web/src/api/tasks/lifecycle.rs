@@ -88,7 +88,11 @@ pub(super) fn recovery_refusal(error: orbit_common::OrbitError, code: &'static s
             })),
         )
             .into_response(),
-        orbit_common::OrbitError::InvalidInput(message) => (
+        orbit_common::OrbitError::InvalidInput(message)
+        | orbit_common::OrbitError::ClaimRefused {
+            kind: orbit_common::ClaimRefusalKind::FootprintOverlap,
+            message,
+        } => (
             StatusCode::CONFLICT,
             Json(json!({ "error": message, "code": code })),
         )

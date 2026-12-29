@@ -1,8 +1,9 @@
 // --- Definition-artifact health [ORB-10800] ---------------------------------
 
 mod artifacts {
-    use super::*;
     use std::path::PathBuf;
+
+    use super::*;
 
     fn init_workspace(root: &Path) -> (PathBuf, PathBuf) {
         let global_root = root.join("global");

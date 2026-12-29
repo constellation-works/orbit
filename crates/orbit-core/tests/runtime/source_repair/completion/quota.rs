@@ -701,3 +701,121 @@ pub(crate) fn declined_quota_record_holds_the_run_without_a_record() {
         );
     }
 }
+
+/// Source-repair runs whose completion holds on a transport failure or on the
+/// exhausted local `graphql` guard get one-attempt guidance, naming a reset
+/// only for the quota hold. Ordinary runs keep their resume guidance.
+pub(crate) fn source_repair_observation_holds_adapt_guidance() {
+    use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
+
+    for (kind, source_repair) in [
+        ("transport", false),
+        ("transport", true),
+        ("graphql", false),
+        ("graphql", true),
+    ] {
+        let (mut f, _, account) = quota_fixture(false);
+        let label = format!("{kind}/source_repair={source_repair}");
+        let mut history = Vec::new();
+        if source_repair {
+            f.source.input.as_mut().unwrap()[SOURCE_REPAIR_KEY] = json!({});
+            published_owner::save_run(&f, &f.source);
+            history.push(TaskHistoryEntry::new(
+                Utc::now(),
+                "system",
+                SOURCE_REPAIR_RESERVED,
+            ));
+        } else if kind == "transport" {
+            // Mark the publication repaired so `observation_failure` holds on
+            // the first transport error rather than retrying once.
+            history.push(
+                TaskHistoryEntry::new(Utc::now(), "system", PR_COMPLETION_MUTATION_STARTED_EVENT)
+                    .with_note(Some(json!({ "operation": "rebase" }).to_string())),
+            );
+        }
+        if !history.is_empty() {
+            f.runtime
+                .stored()
+                .stores()
+                .task_history()
+                .update_task_history(
+                    &f.task,
+                    TaskHistoryUpdateParams {
+                        actor: "system".into(),
+                        append_history: history,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let reset = u64::try_from(Utc::now().timestamp()).unwrap() + 600;
+        let result = if kind == "transport" {
+            std::fs::remove_file(f._root.path().join("lost-read")).unwrap();
+            run_tail(&f).0
+        } else {
+            let store = GithubQuotaStore::new(f._root.path().join("graphql-quota-records"));
+            let policy = GithubQuotaPolicy::default();
+            store.record_throttle(
+                &policy,
+                &account,
+                github_quota::RESOURCE_GRAPHQL,
+                &orbit_common::ProviderReadThrottle {
+                    reset_epoch_seconds: Some(reset),
+                    ..Default::default()
+                },
+                reset - 600,
+            );
+            github_quota::with_scoped_guard(store, policy, || run_tail(&f)).0
+        };
+
+        let Err(orbit_engine::DispatchError::DeliveryRefused {
+            refusal: DeliveryRefusal::ForgeObservationUnavailable,
+            message,
+            ..
+        }) = result
+        else {
+            panic!("{label}: {result:?}");
+        };
+        if source_repair {
+            assert!(
+                message.contains("operator source-repair authority covers one attempt only"),
+                "{label}: {message}"
+            );
+            assert!(
+                message.contains(&format!(
+                    "`orbit job resume {}` is refused",
+                    f.source.run_id
+                )),
+                "{label}: {message}"
+            );
+            assert!(
+                message.contains("`orbit task settle-merged <task-id>`"),
+                "{label}: {message}"
+            );
+            assert!(
+                !message.contains("resuming the held run reads the forge again"),
+                "{label}: {message}"
+            );
+            if kind == "transport" {
+                assert!(
+                    !message.contains("reset"),
+                    "{label}: transport hold must not mention a quota reset: {message}"
+                );
+            } else {
+                assert!(
+                    message.contains("after the reset, inspect and submit"),
+                    "{label}: {message}"
+                );
+            }
+        } else {
+            assert!(
+                message.contains("resuming the held run reads the forge again"),
+                "{label}: {message}"
+            );
+            assert!(
+                !message.contains("operator source-repair authority covers one attempt only"),
+                "{label}: {message}"
+            );
+        }
+    }
+}

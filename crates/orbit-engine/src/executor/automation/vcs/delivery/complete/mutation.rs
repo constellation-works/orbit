@@ -3,9 +3,9 @@
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use orbit_types::workflow::{
-    DeliveryRefusal, POST_HANDOFF_EVIDENCE_FIELD, PR_COMPLETION_MUTATION_STARTED_EVENT,
-    RunCompletion, is_claimed_run, pr_completion_has_merge_provenance,
-    pr_completion_has_mutation_provenance, run_completion,
+    DeliveryRefusal, HeldStepCause, POST_HANDOFF_EVIDENCE_FIELD,
+    PR_COMPLETION_MUTATION_STARTED_EVENT, RunCompletion, is_claimed_run,
+    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance, run_completion,
 };
 use serde_json::{Value, json};
 
@@ -97,7 +97,7 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
         return match completion_history(host, input) {
             Ok(CompletionHistory::ReadOnly | CompletionHistory::Repaired) => {
                 OrbitError::DeliveryRefused {
-                    cause: None,
+                    cause: Some(HeldStepCause::CompletionQuotaObservation),
                     refusal: DeliveryRefusal::ForgeObservationUnavailable,
                     message: forge_observation_hold_message(&error.to_string()),
                 }
@@ -226,25 +226,45 @@ pub(super) fn base_read_failure<H: RunLifecycle + ?Sized>(
     }
     match completion_history(host, input) {
         Ok(CompletionHistory::ReadOnly | CompletionHistory::Repaired) => {
-            operations::process::carry_read_hold(
+            let has_reset = throttle
+                .and_then(|throttle| throttle.reset_epoch_seconds)
+                .is_some_and(|reset| reset > 0);
+            let error = operations::process::carry_read_hold(
                 throttle,
                 OrbitError::Execution(forge_observation_hold_message(&format!(
                     "completion_observation_unavailable: {error}"
                 ))),
                 DeliveryRefusal::ForgeObservationUnavailable,
-            )
+            );
+            match error {
+                OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal,
+                    message,
+                } if has_reset => OrbitError::DeliveryRefused {
+                    cause: Some(HeldStepCause::CompletionQuotaObservation),
+                    refusal,
+                    message,
+                },
+                other => other,
+            }
         }
         Ok(CompletionHistory::Mutated) | Err(_) => error,
     }
 }
 
-fn source_repair_hold_suffix(run_id: &str) -> String {
+fn source_repair_hold_suffix(run_id: &str, after_reset: bool) -> String {
+    let recovery = if after_reset {
+        "after the reset, inspect and submit a new explicit source-repair request"
+    } else {
+        "inspect and submit a new explicit source-repair request"
+    };
     format!(
         "; no merge or auto-merge request was sent; the task stays in review; generic \
          `orbit job resume {run_id}` is refused because operator source-repair authority covers \
-         one attempt only; after the reset, inspect and submit a new explicit source-repair \
-         request (if this attempt published a new head), review and merge the pull request and \
-         run `orbit task settle-merged <task-id>`, or discard it back to backlog"
+         one attempt only; {recovery} (if this attempt published a new head), review and merge \
+         the pull request and run `orbit task settle-merged <task-id>`, or discard it back to \
+         backlog"
     )
 }
 
@@ -258,28 +278,35 @@ pub(crate) fn forge_observation_hold_message(cause: &str) -> String {
     )
 }
 
-/// The diagnostic of an explicit source-repair run held because completion's
-/// local `core` quota guard refused a read-only forge observation; `cause` is
-/// the failure's original text. Generic resume rejects `SOURCE_REPAIR_KEY`
-/// before examining the hold, so this names one-attempt recovery guidance
-/// instead of promising resume.
-pub(crate) fn source_repair_forge_observation_hold_message(run_id: &str, cause: &str) -> String {
+/// The diagnostic of an explicit source-repair run held because completion
+/// could not read the forge before sending a merge or auto-merge request;
+/// `cause` is the failure's original text. Generic resume rejects
+/// `SOURCE_REPAIR_KEY` before examining the hold, so this names one-attempt
+/// recovery guidance instead of promising resume. Set `after_reset` only when
+/// a quota guard with a reset caused the hold.
+pub(crate) fn source_repair_forge_observation_hold_message(
+    run_id: &str,
+    cause: &str,
+    after_reset: bool,
+) -> String {
     format!(
         "{}: completion could not read the forge before sending a merge or auto-merge request ({cause}){}",
         DeliveryRefusal::ForgeObservationUnavailable.error_code(),
-        source_repair_hold_suffix(run_id),
+        source_repair_hold_suffix(run_id, after_reset),
     )
 }
 
 /// Replace [`forge_observation_hold_message`]'s generic-resume guidance with
 /// one-attempt source-repair guidance when the step input did not carry
-/// `SOURCE_REPAIR_KEY`.
+/// `SOURCE_REPAIR_KEY`. Set `after_reset` only when a quota guard with a reset
+/// caused the hold.
 pub(crate) fn adapt_forge_observation_hold_for_source_repair(
     run_id: &str,
     message: String,
+    after_reset: bool,
 ) -> String {
     match message.strip_suffix(FORGE_OBSERVATION_HOLD_SUFFIX) {
-        Some(prefix) => format!("{prefix}{}", source_repair_hold_suffix(run_id)),
+        Some(prefix) => format!("{prefix}{}", source_repair_hold_suffix(run_id, after_reset)),
         None => message,
     }
 }

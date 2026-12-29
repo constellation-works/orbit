@@ -65,6 +65,7 @@ pub struct WorktreeGcOptions {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct WorktreeGcReport {
+    #[serde(serialize_with = "display_path")]
     pub path: PathBuf,
     pub run_id: Option<String>,
     pub run_state: Option<JobRunState>,
@@ -148,6 +149,12 @@ pub struct WorktreeGcResult {
     /// error after `failed:`.
     pub failed: usize,
     pub reports: Vec<WorktreeGcReport>,
+}
+
+/// Reports use the same lossy display as human output, while checks retain
+/// the original path bytes. A non-UTF-8 entry must not fail JSON serialization.
+fn display_path<S: serde::Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path.to_string_lossy())
 }
 
 /// Task statuses that settle the work as done — the only statuses that

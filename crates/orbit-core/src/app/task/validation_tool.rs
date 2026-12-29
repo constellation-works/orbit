@@ -196,7 +196,7 @@ pub(crate) fn positive_validation_sentences(task: &Task) -> Vec<(usize, String)>
 ///
 /// Blanking preserves length and line structure so the sentence split below
 /// still sees the surrounding prose as the author wrote it.
-fn blank_quoted_regions(text: &str) -> String {
+pub(in crate::app::task) fn blank_quoted_regions(text: &str) -> String {
     const FENCE: &str = "```";
 
     let mut blanked = String::with_capacity(text.len());
@@ -239,7 +239,7 @@ fn blank(character: char) -> char {
 /// Split into sentences at a terminator followed by whitespace, or at a line
 /// break. Requiring the trailing whitespace keeps a canonical tool name's own
 /// dots inside one sentence.
-fn sentences(text: &str) -> Vec<&str> {
+pub(in crate::app::task) fn sentences(text: &str) -> Vec<&str> {
     let mut split = Vec::new();
     let mut start = 0;
     for (index, character) in text.char_indices() {

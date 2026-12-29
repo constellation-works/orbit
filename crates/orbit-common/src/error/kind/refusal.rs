@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// Why the owner refused a distributed-execution claim or handoff mutation.
+/// Why the owner refused a distributed-execution claim or handoff mutation, or
+/// a write that a live claim forbids.
 ///
 /// Every kind is reported as the invalid-input refusal it has always been;
 /// the kind lets callers decide how to answer it without reading its text.
@@ -26,6 +27,8 @@ pub enum ClaimRefusalKind {
     UnresolvedMergeIntent,
     /// A merge-intent replay needs reconciliation before it can proceed.
     MergeIntentReplayUnreconciled,
+    /// The write would start work on files another live claim holds.
+    FootprintOverlap,
 }
 
 impl ClaimRefusalKind {
@@ -41,6 +44,7 @@ impl ClaimRefusalKind {
             Self::HandoffAlreadyLanded => "handoff has already landed",
             Self::UnresolvedMergeIntent => "unresolved external merge intent",
             Self::MergeIntentReplayUnreconciled => "merge intent replay requires reconciliation",
+            Self::FootprintOverlap => "task footprint overlaps an execution claim",
         }
     }
 }

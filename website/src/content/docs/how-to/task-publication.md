@@ -98,6 +98,69 @@ exists and is not this workspace's publication, publishing refuses and
 changes nothing. Orbit does not check the rest of the repository, so keep it
 dedicated to publications.
 
+## Replace a publication binding
+
+Use `rebind` when a workspace already has a binding and you deliberately
+want to replace its lineage: the publication repository was replaced or
+moved, or the binding points at the wrong repository, branch, or
+publication ID. It swaps the binding in one step, so publication stays
+configured. `rebind` requires an existing binding and refuses without one,
+telling you to run `bind` first. To leave a workspace with no binding —
+for example before a source-remote rebind — use
+`orbit workspace publication remove --confirm` instead, as in
+[Rebind a moved source Git remote](/how-to/workspace-maintenance/#rebind-a-moved-source-git-remote).
+
+From the workspace's owner checkout, check the current binding, then
+rebind:
+
+```bash
+orbit workspace publication show
+orbit workspace publication rebind \
+  --remote git@example.com:backups/my-tasks.git \
+  --publication-id pub_my_tasks_v2 \
+  --branch ws/my-workspace
+orbit task publication publish
+orbit task publication status
+```
+
+`--remote` and `--publication-id` are required. `--branch` is optional
+and defaults to `main`; give a short branch name or its `refs/heads/`
+form. Orbit refuses any other ref.
+
+Rebind applies the same checks as `bind`:
+
+- Run it from the workspace's owner checkout on the declared owner
+  machine. A replica checkout is refused.
+- The workspace needs its registered source remote. Rebind re-records
+  that source identity and the owner authority with the new binding.
+- The remote must be a credential-free Git URL over SSH or HTTPS, as in
+  [What you need](#what-you-need). A local path, a checkout-local alias,
+  or a URL with credentials is refused, as is a remote equivalent to the
+  workspace's source repository.
+- The publication ID must be unused by any other workspace on this
+  machine. If you change `--remote` to a different (non-equivalent)
+  repository after any prior `orbit task publication publish` attempt
+  — including a failed first publish, before any snapshot lands —
+  you must use a fresh `--publication-id`, because `publish`
+  initializes and pins the local bare publication cache to the bound
+  remote before it contacts that remote, and the next `publish`
+  refuses a mismatched remote. Reusing the ID is fine before any
+  publish attempt, when only `--branch` changes, or when changing
+  `--remote` to an equivalent spelling (for example SSH versus
+  HTTPS) of the same repository, because Orbit updates the cached
+  `origin` URL to the new spelling.
+- The branch must be an ordinary `refs/heads/*` branch.
+
+`rebind` changes only this machine's record. It contacts no remote,
+needs no confirmation, and deletes or rewrites nothing in either the old
+or the new repository — old snapshots stay where they are. It clears the
+last-success generation and commit, so `status` no longer reports the
+old lineage as `current` and the next `publish` starts a new lineage.
+Point `rebind` at a branch that is absent from the target repository, or
+that already holds this workspace's new lineage: publishing to a branch
+that already exists and is not this workspace's publication refuses and
+changes nothing.
+
 ## Authenticate unattended HTTPS publication
 
 Publication ignores system and global Git configuration, including helpers

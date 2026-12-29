@@ -68,6 +68,8 @@ impl Forge {
             }),
             merged: None,
             merged_checks: None,
+            check_reads: 0,
+            coverage: None,
             merge_refusal: None,
             merge_commit: MERGE.into(),
             merges: 0,
@@ -142,7 +144,31 @@ impl TaskPrForge for Forge {
         if let Some(hook) = ON_MERGED_CHECKS.with(|slot| slot.borrow_mut().take()) {
             hook();
         }
-        Ok(self.state().merged_checks.clone())
+        let mut state = self.state();
+        state.check_reads += 1;
+        Ok(state.merged_checks.clone())
+    }
+
+    fn hosted_bubblewrap_tests(
+        &self,
+        _: &Path,
+        _: u64,
+        head: &str,
+        _: bool,
+    ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
+        Ok(self
+            .state()
+            .coverage
+            .as_ref()
+            .filter(|(sha, _)| sha == head)
+            .map(|(_, test)| {
+                let mut evidence = orbit_types::workflow::ObservedEvidence::new(
+                    orbit_types::workflow::PostHandoffEvidence::BubblewrapTests,
+                    "hosted CI passed",
+                );
+                evidence.bubblewrap_tests.push(test.clone());
+                evidence
+            }))
     }
 
     fn lease_pull_request(
@@ -210,6 +236,8 @@ struct ForgeState {
     pull: Option<HandoffLandingPullRequest>,
     merged: Option<MergedPullRequest>,
     merged_checks: Option<PullRequestBlockers>,
+    check_reads: usize,
+    coverage: Option<(String, String)>,
     merge_refusal: Option<String>,
     /// The commit the next merge reports.
     merge_commit: String,
@@ -1592,6 +1620,141 @@ fn assert_replacement_requires_checks(f: &Fixture, forge: &Forge) {
     forge.state().merged_checks = Some(green);
 }
 
+/// A stopped completion with a replacement can discharge a check-owed shortfall.
+fn replacement_settlement_reads_owed_checks() {
+    const TEST: &str = "orbit-core::runtime boundary::first";
+    for (case, kind, status, state) in [
+        (
+            "auto-fix",
+            "required_checks",
+            TaskStatus::Review,
+            JobRunState::Success,
+        ),
+        (
+            "review",
+            "required_checks",
+            TaskStatus::Blocked,
+            JobRunState::Failed,
+        ),
+        (
+            "auto-fix",
+            "bubblewrap_tests",
+            TaskStatus::Review,
+            JobRunState::Timeout,
+        ),
+        (
+            "review",
+            "bubblewrap_tests",
+            TaskStatus::Review,
+            JobRunState::Success,
+        ),
+    ] {
+        let (mut f, checkout) = stopped_review_publication_in(state);
+        let head = resolve_conflict(&f, &checkout);
+        if case == "auto-fix" {
+            published_owner::record_auto_fix_push(&f, "system", &f.head, &head, &f.source.run_id);
+        } else {
+            record_review_certificate(&f, &head, |_, _| {});
+        }
+        let mut criterion =
+            json!({"criterion": 1, "status": "partial", "reason": "checks", "owed_to": kind});
+        if kind == "bubblewrap_tests" {
+            criterion["bubblewrap_tests"] = json!([TEST]);
+        }
+        let report = json!({"run_id": f.source.run_id, "criteria": [criterion]});
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    status: Some(status),
+                    append_history: vec![
+                        TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
+                        )
+                        .with_note(Some(report.to_string())),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
+        forge.state().coverage = Some((head.clone(), TEST.into()));
+        assert_replacement_requires_checks(&f, &forge);
+        settle(&f).unwrap_or_else(|error| panic!("{case} {kind} {status:?}: {error}"));
+        assert_status(&f, TaskStatus::Done, case);
+        let met: Vec<_> = history(&f)
+            .into_iter()
+            .filter(|entry| {
+                entry.event == orbit_types::workflow::UNMET_CRITERIA_MET_BY_PIPELINE_EVENT
+            })
+            .collect();
+        assert_eq!(met.len(), 1, "{case} {kind}");
+        let note: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
+        assert_eq!(note["criteria"][0]["owed_to"], kind);
+    }
+}
+
+/// Other holds remain effective, and exact-head deliveries do not read checks.
+fn replacement_check_anticipation_preserves_holds() {
+    for case in ["ordinary", "post deploy", "exact head"] {
+        let (mut f, checkout) = stopped_review_publication();
+        let head = if case == "exact head" {
+            f.head.clone()
+        } else {
+            let head = resolve_conflict(&f, &checkout);
+            published_owner::record_auto_fix_push(&f, "system", &f.head, &head, &f.source.run_id);
+            head
+        };
+        let mut criteria = vec![
+            json!({"criterion": 1, "status": "partial", "reason": "checks",
+                "owed_to": "required_checks"}),
+        ];
+        if case == "ordinary" {
+            criteria.push(json!({"criterion": 2, "status": "partial", "reason": "work remains"}));
+        }
+        let mut entries = vec![
+            TaskHistoryEntry::new(
+                Utc::now(),
+                "system",
+                orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
+            )
+            .with_note(Some(
+                json!({"run_id": f.source.run_id, "criteria": criteria}).to_string(),
+            )),
+        ];
+        if case == "post deploy" {
+            let owed = json!({"run_id": f.source.run_id, "criteria": [
+                {"criterion": 2, "host": "deployment", "command": "measure", "target": "pass"}
+            ]});
+            entries.push(
+                TaskHistoryEntry::new(
+                    Utc::now(),
+                    "system",
+                    orbit_types::workflow::POST_DEPLOY_OWED_EVENT,
+                )
+                .with_note(Some(owed.to_string())),
+            );
+        }
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    append_history: entries,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
+        assert!(settle(&f).is_err(), "{case}");
+        assert_status(&f, TaskStatus::Review, case);
+        if case == "exact head" {
+            assert_eq!(forge.state().check_reads, 0);
+        }
+    }
+}
+
 /// A hand-resolved conflict replaces the published head. It settles on a
 /// recorded auto-fix push or an accepted review, once the required checks
 /// pass; a misbound or superseded review settles nothing.
@@ -2149,6 +2312,8 @@ fn an_interrupted_publication_refreshed_clean_lands_through_land() {
 
 crate::scenario_table!(
     handoff_landing_regressions,
+    replacement_settlement_reads_owed_checks,
+    replacement_check_anticipation_preserves_holds,
     a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review,
     a_stopped_completion_settles_only_on_a_provable_merged_head,
     owner_lands_green_handoff_and_refusals_change_nothing,

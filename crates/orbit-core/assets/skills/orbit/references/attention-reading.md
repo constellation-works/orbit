@@ -2,7 +2,8 @@
 
 ## What attention lists
 
-`orbit attention` / `orbit.attention` is a read-only derived view. Task-level
+`orbit attention` (CLI; MCP-advertised as `orbit_attention`, canonical id
+`orbit.attention`) is a read-only derived view. Task-level
 kinds are `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`,
 `review_waiting`, `review_delivery_stalled`, `merge_settlement_refused`,
 `held_ready`, `provider_limit_wait`, `final_recovery_wait`, `parked_lock`,
@@ -48,9 +49,13 @@ While its home workspace has a pending task commit, the cycle cannot verify its 
 
 ## Tool surface and filters
 
-MCP advertises `orbit.attention` in `tasks-read`, included by the default surface and every role: operator, manager, resident, agent and reader. A role selects the tool surface; it grants no operator capability and never widens a bound workspace.
+MCP advertises `orbit_attention` (canonical id `orbit.attention`) in `tasks-read`, included by the default surface and every role: operator, manager, resident, agent and reader. A role selects the tool surface; it grants no operator capability and never widens a bound workspace.
 
 Filters are `workspace`, `all`, `host`, `kind`, `exclude_kind`, `awaits`, `severity`, `status`, `tag`, `task`, `crew`, `orchestrator`, `older_than`, `since`, `limit`. CLI flags use kebab-case. Repeated tool filters accept strings or arrays. Filters combine AND across fields, OR within a field; exclusions win. Task filters exclude taskless items. Durations accept `90m`, `36h`, `3d`. The public page defaults to 100, maximum 500.
+
+Over MCP, agents call the advertised `orbit_attention` tool with the same filter names — for example `{"kind": ["pilot_hold", "blocked"]}` for task kinds, or `{"exclude_kind": ["ci_red"]}` to read healthy items while `ci_red` is degraded (see [red CI](attention-kinds-ci.md)).
+
+The shell forms below assume an operator shell holding the Operator capability (an interactive terminal supplies it): a shell with neither capability is refused with `capability_denied` before filtering, so a sandboxed agent uses the MCP tool, or `orbit tool run orbit.attention`, which carries the session's provenance.
 
 ```sh
 orbit attention --kind pilot_warning --status proposed --json
@@ -77,7 +82,7 @@ Resolved items disappear; there is no resolved-items feed. A cursor is stateless
 
 ## Waiting without a model turn
 
-To wait without spending a model turn, mint a grant on a read and block in the shell. Call `orbit.attention` with `wait_grant: true` over MCP, then run `ORBIT_ATTENTION_WAIT_TOKEN=<wait_grant.token> orbit attention wait --since '<cursor.next>' --workspace <ws> --timeout 30m`.
+To wait without spending a model turn, mint a grant on a read and block in the shell. Call `orbit_attention` with `wait_grant: true` over MCP, then run `ORBIT_ATTENTION_WAIT_TOKEN=<wait_grant.token> orbit attention wait --since '<cursor.next>' --workspace <ws> --timeout 30m`.
 
 The grant lasts two hours, covers only the workspaces that read named, and gives agent-level reads (operator kinds stay `degraded`); a shell without one is refused with `capability_denied`, and so is a plain `orbit attention` that names `--workspace`, `--host` or `--all`: a selector is not a capability.
 

@@ -5,16 +5,14 @@
 /// another process may commit to while this process only observes it.
 #[cfg(unix)]
 mod read_only_observation {
+    use orbit_common::StorageLayer;
+    use orbit_common::storage::sqlite::{ObservationCurrency, open_private, sqlite_error};
+    use rusqlite::Connection;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
-
-    use rusqlite::Connection;
-
-    use orbit_common::StorageLayer;
-    use orbit_common::storage::sqlite::{ObservationCurrency, open_private, sqlite_error};
 
     const SQLITE_FILE_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
 
@@ -1095,4 +1093,133 @@ fn new_database_is_owner_only_under_permissive_umask_child() {
             );
         }
     }
+}
+
+#[test]
+fn apply_default_pragmas_sets_busy_timeout_inside_sqlite_deadline() {
+    use orbit_common::storage::sqlite;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("store.db");
+    let private_path = dir.path().join("private.db");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+
+    sqlite::with_sqlite_deadline(deadline, || {
+        let external = rusqlite::Connection::open(&path).expect("open external");
+        sqlite::apply_default_pragmas(&external).expect("apply default pragmas");
+        let busy_timeout: i64 =
+            sqlite::pragma::get(&external, "busy_timeout").expect("read external busy_timeout");
+        assert_eq!(busy_timeout, i64::from(sqlite::sqlite_busy_timeout_ms()));
+
+        let opened = sqlite::open_private(&private_path).expect("open private");
+        let private_busy_timeout: i64 = sqlite::pragma::get(&opened.connection, "busy_timeout")
+            .expect("read private busy_timeout");
+        assert_eq!(
+            private_busy_timeout, 0,
+            "open_private retains its custom deadline busy handler"
+        );
+    });
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn sqlite_deadline_bounds_each_busy_wait_and_preserves_tighter_outer_deadline() {
+    use std::time::{Duration, Instant};
+
+    use orbit_common::storage::sqlite;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("deadline.db");
+    let init = sqlite::open_private(&path).expect("init private");
+    init.connection
+        .execute_batch("CREATE TABLE items (value INTEGER);")
+        .expect("create table");
+    drop(init);
+    let lock = rusqlite::Connection::open(&path).expect("open lock");
+
+    let busy_timeout = Duration::from_millis(80);
+    sqlite::with_sqlite_busy_timeout(80, || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        sqlite::with_sqlite_deadline(deadline, || {
+            let opened = sqlite::open_private(&path).expect("open deadline conn");
+
+            // First contended write is capped at one busy-timeout interval, not the 5s deadline.
+            lock.execute_batch("BEGIN IMMEDIATE").expect("lock first");
+            let first_started = Instant::now();
+            let first_err = opened
+                .connection
+                .execute("INSERT INTO items (value) VALUES (1)", [])
+                .expect_err("first write hits lock");
+            let first_elapsed = first_started.elapsed();
+            lock.execute_batch("ROLLBACK").expect("unlock first");
+            assert!(
+                sqlite::is_lock_busy_sqlite_error(&first_err),
+                "expected lock busy error, got {first_err}"
+            );
+            assert!(
+                first_elapsed >= busy_timeout,
+                "first wait ended too early: {first_elapsed:?} < {busy_timeout:?}"
+            );
+            assert!(
+                first_elapsed < Duration::from_secs(2),
+                "first wait exceeded per-wait cap: {first_elapsed:?}"
+            );
+
+            // Simulate uncontended work longer than one busy timeout while deadline remains.
+            std::thread::sleep(Duration::from_millis(120));
+
+            lock.execute_batch("BEGIN IMMEDIATE").expect("lock second");
+            let second_started = Instant::now();
+            let second_err = opened
+                .connection
+                .execute("INSERT INTO items (value) VALUES (2)", [])
+                .expect_err("second write hits lock");
+            let second_elapsed = second_started.elapsed();
+            lock.execute_batch("ROLLBACK").expect("unlock second");
+            assert!(
+                sqlite::is_lock_busy_sqlite_error(&second_err),
+                "expected lock busy error, got {second_err}"
+            );
+            assert!(
+                second_elapsed >= busy_timeout,
+                "second wait after >1 busy timeout ended too early: \
+                 {second_elapsed:?} < {busy_timeout:?}"
+            );
+            assert!(
+                second_elapsed < Duration::from_secs(2),
+                "second wait exceeded per-wait cap: {second_elapsed:?}"
+            );
+        });
+    });
+
+    // Nested scopes keep the tighter outer deadline even when inner limits are larger.
+    sqlite::with_sqlite_busy_timeout(4_000, || {
+        let outer_deadline = Instant::now() + Duration::from_millis(150);
+        sqlite::with_sqlite_deadline(outer_deadline, || {
+            sqlite::with_sqlite_deadline(Instant::now() + Duration::from_secs(10), || {
+                let opened = sqlite::open_private(&path).expect("open nested conn");
+                lock.execute_batch("BEGIN IMMEDIATE").expect("lock nested");
+                let nested_started = Instant::now();
+                let nested_err = opened
+                    .connection
+                    .execute("INSERT INTO items (value) VALUES (3)", [])
+                    .expect_err("nested write hits lock");
+                let finished = Instant::now();
+                let nested_elapsed = nested_started.elapsed();
+                lock.execute_batch("ROLLBACK").expect("unlock nested");
+                assert!(
+                    sqlite::is_lock_busy_sqlite_error(&nested_err),
+                    "expected lock busy error, got {nested_err}"
+                );
+                assert!(
+                    finished >= outer_deadline,
+                    "nested wait ended before outer deadline: {finished:?} < {outer_deadline:?}"
+                );
+                assert!(
+                    nested_elapsed < Duration::from_secs(2),
+                    "nested wait ignored tighter outer deadline: {nested_elapsed:?}"
+                );
+            });
+        });
+    });
 }

@@ -209,8 +209,11 @@ fn owner_coordination_rows(pair: &Pair) -> Vec<(String, String, String)> {
 }
 
 /// The owner's stored state a refused report must leave untouched.
-fn owner_state(pair: &Pair) -> (Vec<(String, String, String)>, Vec<Value>) {
-    (owner_coordination_rows(pair), pair.owner_claims())
+fn owner_state(pair: &Pair) -> (Vec<(String, String, String)>, Value) {
+    (
+        owner_coordination_rows(pair),
+        crate::claim_read::without_age(pair.owner_claims()),
+    )
 }
 
 /// A leaf settled without an effort counts as effort unknown on the owner;

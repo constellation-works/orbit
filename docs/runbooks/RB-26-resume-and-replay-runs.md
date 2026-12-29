@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery, debugging]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job, auditability]
 related_artifacts: [ORB-10070, ORB-17179]
-last_validated: 2026-12-09
+last_validated: 2026-12-29
 created_date: 2026-12-10
 ---
 
@@ -103,6 +103,19 @@ Resume refuses in the cases below, usually before it creates a run. Each case na
 A resume reuses the worktree its checkpoints recorded. When that worktree no longer exists, the resume is refused before the task or the run lineage changes. The steps it would rerun cannot start there.
 
 A blocked task whose run published a pull request is requeued instead (`orbit task requeue`). Its next run sets up a fresh worktree on the published branch.
+
+### A blocked task cannot be readmitted
+
+A resume has to move a task that a run in its lineage left `blocked` back to a status delivery accepts. When it cannot, the resume is refused. The usual cause is that the task's footprint, the files it declares, overlaps an execution claim held by another run.
+
+The check normally runs before the resumed run is created, and the refusal ends `Nothing was changed.` If the obstacle appears only after the run is created, the refusal ends `No step was started.`
+
+The refusal names the blocked task and what prevented readmission.
+
+- For a footprint overlap, it also names the holding task and run. Wait for that run to finish, or [recover its execution claim](./RB-38-claim-recovery.md), then run `orbit job resume <run_id>` again.
+- For any other cause, resolve what the refusal reports, then run the same command again.
+
+A task already in `in-progress`, `review` or `done` does not cause this refusal.
 
 ### The leaf run is claimed
 

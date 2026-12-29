@@ -10,20 +10,19 @@ mod worker;
 
 #[cfg(unix)]
 mod unix {
-    use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
-
-    use crate::workflow_gate::WorkflowGate;
     use assert_cmd::assert::OutputAssertExt;
     use assert_cmd::cargo::cargo_bin_cmd;
     use orbit_common::test_env;
     use serde_json::{Value, json};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
     use tempfile::{TempDir, tempdir};
 
     use super::fixture_crew;
     use super::worker::DetachedWorkers;
     use crate::child_guard::ChildGuard;
+    use crate::workflow_gate::WorkflowGate;
 
     /// Declared fields drop after [`Drop::drop`], so `temp` outlives the
     /// worker settling below and is removed only once every worker has stopped.

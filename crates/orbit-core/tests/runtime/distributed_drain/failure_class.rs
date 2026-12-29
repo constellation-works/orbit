@@ -867,8 +867,10 @@ fn an_upgrade_quiesced_leaf_settles_outside_the_failure_count() {
     );
 }
 
-/// A provider-limit release is a designed wait only when the leaf recorded
-/// the typed root cause. Other provider errors and missing evidence fail closed.
+/// A provider-limit release keeps its specific outcome only when the leaf
+/// recorded the `provider_limit` root code. Without that root code, an
+/// authenticated `provider_unavailable` provider release projects
+/// `provider_unavailable_hold`.
 fn provider_limit_settlement_accounting_uses_recorded_root() {
     let ctx = Claimed::sol();
     ctx.end_settle(
@@ -914,19 +916,215 @@ fn provider_limit_settlement_accounting_uses_recorded_root() {
     assert_eq!(unrecorded.run_evidence.root_cause_state, "unrecorded");
     assert_acct(
         &unrecorded,
-        "failure",
-        true,
-        "settlement_failure",
-        "deleted evidence",
+        "provider_unavailable_hold",
+        false,
+        "provider_unavailable",
+        "deleted run evidence keeps authenticated provider_unavailable release held",
     );
 
     let (pair, _, _) = a_released_failure(UNAUTHORIZED, "provider");
     assert_acct(
         &only_settlement(&pair),
+        "provider_unavailable_hold",
+        false,
+        "provider_unavailable",
+        "401",
+    );
+}
+
+/// An authenticated `provider_unavailable` release with no attempted work and
+/// an absent root code is accounted as `provider_unavailable_hold` while
+/// keeping the task in backlog and excluding the crew. Malformed kinds,
+/// incompatible classes, absent typed evidence, legacy records, and unrelated
+/// candidate failures stay counted failures.
+fn provider_unavailable_settlement_accounting_uses_typed_evidence() {
+    let ctx = Claimed::sol();
+    let error = "[provider_unavailable] grok provider authentication failure (HTTP 401)";
+    ctx.end_settle(
+        (0, "implement_one"),
+        JobRunState::Failed,
+        None,
+        error.into(),
+    );
+    assert_eq!(ctx.status(), "backlog");
+    let exclusion = sol_exclusion(&ctx.pair, &ctx.drain)
+        .expect("provider_unavailable excludes the crew for the drain window");
+    assert_eq!(exclusion.source, CrewExclusionSource::ProviderUnavailable);
+
+    let record = ctx.only_settlement();
+    assert_eq!(record.kind, Some(ClaimSettlementKind::Release));
+    assert_eq!(record.evidence, "provider_unavailable");
+    assert_eq!(record.failure_class, Some(ClaimFailureClass::Provider));
+    assert_eq!(record.run_evidence.root_cause_state, "recorded");
+    assert!(
+        record
+            .run_evidence
+            .root_cause
+            .as_ref()
+            .unwrap()
+            .code
+            .is_none(),
+        "root code is absent: {:?}",
+        record.run_evidence.root_cause
+    );
+    assert_acct(
+        &record,
+        "provider_unavailable_hold",
+        false,
+        "provider_unavailable",
+        "provider_unavailable release with absent root code",
+    );
+
+    let rewrite_settlement = |value: Value| {
+        let conn = ctx
+            .pair
+            .wire
+            .owner
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .connection();
+        let updated = conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE task_coordination_rows \
+                 SET payload_json = json_set(payload_json, '$.settlement', json(?1)) \
+                 WHERE kind = 'distributed-claim-lifecycle-v1' \
+                 AND json_extract(payload_json, '$.settlement') IS NOT NULL",
+                [value.to_string()],
+            )
+            .unwrap();
+        assert_eq!(updated, 1, "one settled claim rewritten");
+    };
+    let settled_at = record.settled_at.clone();
+
+    // Older typed settlement records without newer optional fields remain
+    // compatible and stay held when their typed fields authenticate the hold.
+    rewrite_settlement(json!({
+        "kind": "release",
+        "evidence": "provider_unavailable",
+        "failure_class": "provider",
+        "reason": "provider unavailable",
+        "settled_at": settled_at,
+    }));
+    assert_acct(
+        &ctx.only_settlement(),
+        "provider_unavailable_hold",
+        false,
+        "provider_unavailable",
+        "legacy typed provider_unavailable release",
+    );
+
+    // Negative cases: incompatible kind/class, absent typed evidence,
+    // unrelated candidate failure, or pending-decision flag stay failures.
+    for (case, settlement, outcome, reason) in [
+        (
+            "fail kind with provider_unavailable evidence",
+            json!({
+                "kind": "fail", "evidence": "provider_unavailable",
+                "failure_class": "provider", "reason": "provider unavailable",
+                "settled_at": settled_at,
+            }),
+            "failure",
+            "settlement_failure",
+        ),
+        (
+            "transient class with provider_unavailable evidence",
+            json!({
+                "kind": "release", "evidence": "provider_unavailable",
+                "failure_class": "transient", "reason": "provider unavailable",
+                "settled_at": settled_at,
+            }),
+            "failure",
+            "settlement_failure",
+        ),
+        (
+            "candidate class with provider_unavailable evidence",
+            json!({
+                "kind": "release", "evidence": "provider_unavailable",
+                "failure_class": "candidate", "reason": "provider unavailable",
+                "settled_at": settled_at,
+            }),
+            "failure",
+            "candidate_failure",
+        ),
+        (
+            "missing failure_class with provider_unavailable evidence",
+            json!({
+                "kind": "release", "evidence": "provider_unavailable",
+                "reason": "provider unavailable", "settled_at": settled_at,
+            }),
+            "failure",
+            "settlement_failure",
+        ),
+        (
+            "provider release without typed provider_unavailable evidence",
+            json!({
+                "kind": "release", "evidence": "failure",
+                "failure_class": "provider", "reason": "provider unavailable",
+                "settled_at": settled_at,
+            }),
+            "failure",
+            "settlement_failure",
+        ),
+        (
+            "unrelated candidate failure",
+            json!({
+                "kind": "fail", "evidence": "failure",
+                "failure_class": "candidate", "reason": "tests failed",
+                "settled_at": settled_at,
+            }),
+            "failure",
+            "candidate_failure",
+        ),
+        (
+            "pending decision flag on provider_unavailable release",
+            json!({
+                "kind": "release", "evidence": "provider_unavailable",
+                "failure_class": "provider", "review_decision_pending": true,
+                "reason": "provider unavailable", "settled_at": settled_at,
+            }),
+            "failure",
+            "review_decision_pending_without_candidate_failure",
+        ),
+    ] {
+        rewrite_settlement(settlement);
+        assert_acct(&ctx.only_settlement(), outcome, true, reason, case);
+    }
+
+    // Legacy claim with no settlement record stays counted as
+    // legacy_release_class when only a pre-settlement release record exists,
+    // and as unrecorded when neither record exists.
+    let cleared = owner_sql(
+        &ctx.pair,
+        "UPDATE task_coordination_rows \
+         SET payload_json = json_remove(payload_json, '$.settlement') \
+         WHERE kind = 'distributed-claim-lifecycle-v1' \
+         AND json_extract(payload_json, '$.settlement') IS NOT NULL",
+    );
+    assert_eq!(cleared, 1, "one settlement removed");
+    assert_acct(
+        &ctx.only_settlement(),
         "failure",
         true,
-        "settlement_failure",
-        "401",
+        "legacy_release_class",
+        "legacy provider release without settlement record",
+    );
+    let cleared_release = owner_sql(
+        &ctx.pair,
+        "UPDATE task_coordination_rows \
+         SET payload_json = json_remove(payload_json, '$.release') \
+         WHERE kind = 'distributed-claim-lifecycle-v1' \
+         AND json_extract(payload_json, '$.release') IS NOT NULL",
+    );
+    assert_eq!(cleared_release, 1, "one release record removed");
+    assert_acct(
+        &ctx.only_settlement(),
+        "unrecorded",
+        true,
+        "unrecorded",
+        "legacy claim without settlement or release record",
     );
 }
 
@@ -3439,6 +3637,7 @@ crate::scenario_table!(
     a_lost_owner_route_during_envelope_loading_fails_as_owner_route,
     a_provider_limit_releases_the_claim_outside_the_release_budget,
     provider_limit_settlement_accounting_uses_recorded_root,
+    provider_unavailable_settlement_accounting_uses_typed_evidence,
     git_object_link_hold_releases_without_failure_and_suppresses_host,
     legacy_complete_no_diff_settlement_accounting_reads_owner_history
 );

@@ -24,6 +24,7 @@
 
 #[cfg(unix)]
 mod lent {
+    use fs2::FileExt;
     use std::fmt::Write as _;
     use std::fs::File;
     use std::os::fd::{AsRawFd, FromRawFd, RawFd};
@@ -31,8 +32,6 @@ mod lent {
     use std::os::unix::process::CommandExt;
     use std::path::Path;
     use std::process::Command;
-
-    use fs2::FileExt;
 
     use super::LENT_FENCE_ENV;
     use crate::fs::generation;

@@ -1,7 +1,7 @@
 ---
 id: RB-35-distributed-drain-setup
 type: runbook
-summary: Set up a distributed drain: keep one owner, register followers as replicas, transfer tasks, open SSH owner access, probe the owner, verify the setup and roll it back.
+summary: "Set up a distributed drain: keep one owner, register followers as replicas, transfer tasks, open SSH owner access, probe the owner, verify the setup and roll it back."
 reader: "an operator making one host the owner of a repository and the others its followers"
 question: "how do I set up one owner and its followers, check the setup, and undo it?"
 tags: [operations, distributed-drain, multi-host]

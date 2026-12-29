@@ -6,11 +6,10 @@
 
 #[cfg(target_os = "macos")]
 mod attribution {
+    use orbit_common::process::ancestry::{process_start_and_parent, process_tree};
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
-
-    use orbit_common::process::ancestry::{process_start_and_parent, process_tree};
 
     use crate::app::run::pipeline::worker::usage::tree::{TreeSampler, session_tree_reader};
     use crate::runtime::host_resource::{RESOURCE_SAMPLE_INTERVAL, read_host_usage};
