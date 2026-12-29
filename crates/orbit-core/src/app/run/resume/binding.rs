@@ -138,6 +138,11 @@ pub(super) fn resume_binding_task_ids(
     let Some(state) = resume_state else {
         return ids;
     };
+    // The typed hold records the delivery's admitted targets, which can differ
+    // from the submitted job's task set. Check their bindings before reuse.
+    if let Some(hold) = &state.pull_drain.pr_open_graphql_quota_hold {
+        ids.extend(hold.delivery_task_ids.iter().cloned());
+    }
     if checkpoint_ownership_id(state).is_none() {
         return ids;
     }

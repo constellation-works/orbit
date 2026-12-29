@@ -2074,6 +2074,113 @@ fn the_clock_resumes_a_pr_open_graphql_quota_hold_once_after_reset_and_not_befor
 }
 
 #[test]
+fn split_delivery_task_survives_two_quota_windows_and_respects_takeover() {
+    if run_isolated_test(
+        "forge_hold_resume::split_delivery_task_survives_two_quota_windows_and_respects_takeover",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let held_at = Utc::now();
+    let first_reset = held_at + Duration::minutes(30);
+    let second_reset = held_at + Duration::minutes(60);
+    let mut children = Vec::new();
+    for _ in 0..2 {
+        let mut input = serde_json::Map::new();
+        let submitted = task::add_task(
+            &fx.runtime,
+            TaskAddParams {
+                title: "Submitted task".into(),
+                description: "Separate from delivery".into(),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        input.insert("task_ids".into(), json!([submitted]));
+        let (task, source) = fx.held_pr_open_quota_delivery(
+            input,
+            Some(PrOpenGraphqlQuotaHold {
+                reset_epoch_seconds: u64::try_from(first_reset.timestamp()).unwrap(),
+                held_at,
+                delivery_task_ids: Vec::new(),
+            }),
+            DeliveryRefusal::ForgeObservationUnavailable,
+        );
+        children.push((task, source));
+    }
+    fx.tick_at(first_reset);
+    let mut held_children = Vec::new();
+    for (task, source) in children {
+        assert_eq!(fx.retries(&source), 1);
+        let child = fx.jobs.job_run_retries(&source, 1).unwrap()[0]
+            .run_id
+            .clone();
+        let mut worker = Command::new("true").spawn().unwrap();
+        worker.wait().unwrap();
+        fx.jobs
+            .mark_job_run_running(&child, Utc::now(), worker.id())
+            .unwrap();
+        let mut state = fx.jobs.read_run_state(&child).unwrap().unwrap();
+        state.pull_drain.pr_open_graphql_quota_hold = Some(PrOpenGraphqlQuotaHold {
+            reset_epoch_seconds: u64::try_from(second_reset.timestamp()).unwrap(),
+            held_at: first_reset,
+            delivery_task_ids: vec![task.clone()],
+        });
+        fx.jobs.write_run_state(&child, &state).unwrap();
+        let now = Utc::now();
+        fx.jobs
+            .complete_job_run_step(
+                &child,
+                &JobRunStepParams {
+                    lock_wait_ms: None,
+                    step_index: 1,
+                    target_type: JobTargetType::Activity,
+                    target_id: "diagnostic".into(),
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: Some(1),
+                    exit_code: None,
+                    agent_response_json: None,
+                    state: JobRunState::Held,
+                    error_code: Some(
+                        DeliveryRefusal::ForgeObservationUnavailable
+                            .error_code()
+                            .into(),
+                    ),
+                    error_message: Some("held".into()),
+                },
+            )
+            .unwrap();
+        fx.jobs
+            .finalize_job_run(&child, JobRunState::Held, now, None)
+            .unwrap();
+        held_children.push((task, child));
+    }
+    fx.admit_unrelated_run(&held_children[1].0);
+    fx.tick_at(second_reset - Duration::seconds(1));
+    assert_eq!(fx.retries(&held_children[0].1), 0);
+    fx.tick_at(second_reset);
+    assert_eq!(
+        fx.retries(&held_children[0].1),
+        1,
+        "second hold resumes after reset"
+    );
+    assert_eq!(
+        fx.retries(&held_children[1].1),
+        0,
+        "taken-over task stays excluded"
+    );
+    fx.tick_at(second_reset + Duration::minutes(1));
+    assert_eq!(
+        fx.retries(&held_children[0].1),
+        1,
+        "second hold resumes only once"
+    );
+}
+
+#[test]
 fn pr_open_graphql_quota_clock_resume_skips_claimed_source_repair_other_holds_and_moved_tasks() {
     if run_isolated_test(
         "forge_hold_resume::pr_open_graphql_quota_clock_resume_skips_claimed_source_repair_other_holds_and_moved_tasks",
