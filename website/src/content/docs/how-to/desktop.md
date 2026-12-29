@@ -71,7 +71,11 @@ A count that could not be read shows `Drains unavailable` or `failures unavailab
 
 ## Updates
 
-The app checks GitHub releases one minute after launch and every 24 hours.
+The dashboard comes from your `orbit` CLI. After `orbit update`, the server
+switches to the new version and the window follows by itself.
+
+The app updates only its own window and tray. It checks GitHub releases one
+minute after launch and every 24 hours.
 **Check for Updates…** checks at once.
 
 - The app verifies the release's signed checksum manifest against the Orbit
