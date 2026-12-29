@@ -42,7 +42,7 @@ fn assert_descriptors_arrive(
             .create_new(true)
             .open(cwd.join(name))
             .expect("create a source");
-        write!(file, "skipped {name}\n").expect("fill a source");
+        writeln!(file, "skipped {name}").expect("fill a source");
         file.seek(SeekFrom::Start("skipped ".len() as u64))
             .expect("move the read position");
         file

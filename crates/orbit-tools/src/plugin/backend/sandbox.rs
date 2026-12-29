@@ -110,41 +110,6 @@ impl PluginSandboxProfile {
         }
     }
 
-    fn is_denied(&self, path: &Path) -> bool {
-        self.read_denies
-            .iter()
-            .any(|denied| path.starts_with(denied))
-    }
-
-    /// The seatbelt view of this boundary.
-    ///
-    /// Not gated on the host OS: the macOS spawn path compiles it, and a
-    /// Linux test compiles it to check the two platforms express the same
-    /// write set. Directories become `subpath` roots (`<dir>/**`); a named
-    /// file is emitted literally, so `orbit.db` never widens into the global
-    /// root that holds it. A calling agent's read exclusions and replayed
-    /// `modify` rules follow every grant, so they win under last-match-wins.
-    pub fn macos_fs_rules(&self) -> ResolvedFsProfile {
-        ResolvedFsProfile {
-            name: "plugin".to_string(),
-            read: self
-                .read
-                .iter()
-                .map(|path| {
-                    format!(
-                        "{}/**",
-                        orbit_common::fs::physical::physical_with_missing_tail(path).display()
-                    )
-                })
-                .chain(negated(&self.caller_read_exclusions))
-                .collect(),
-            modify: self
-                .macos_write_rules()
-                .chain(self.caller_write_rules.iter().cloned())
-                .collect(),
-        }
-    }
-
     /// Confine the child with the platform's provider: Landlock on Linux,
     /// `sandbox-exec` on macOS. Anywhere else the only way to run is the
     /// `unsandboxed` grant; there is no unconfined fallback (§4.9). The child
@@ -211,6 +176,41 @@ impl PluginSandboxProfile {
             return orbit_exec::spawn_with_inherited_fds(req, inherited_fds);
         }
         spawn_confined(self, req, inherited_fds)
+    }
+
+    fn is_denied(&self, path: &Path) -> bool {
+        self.read_denies
+            .iter()
+            .any(|denied| path.starts_with(denied))
+    }
+
+    /// The seatbelt view of this boundary.
+    ///
+    /// Not gated on the host OS: the macOS spawn path compiles it, and a
+    /// Linux test compiles it to check the two platforms express the same
+    /// write set. Directories become `subpath` roots (`<dir>/**`); a named
+    /// file is emitted literally, so `orbit.db` never widens into the global
+    /// root that holds it. A calling agent's read exclusions and replayed
+    /// `modify` rules follow every grant, so they win under last-match-wins.
+    pub fn macos_fs_rules(&self) -> ResolvedFsProfile {
+        ResolvedFsProfile {
+            name: "plugin".to_string(),
+            read: self
+                .read
+                .iter()
+                .map(|path| {
+                    format!(
+                        "{}/**",
+                        orbit_common::fs::physical::physical_with_missing_tail(path).display()
+                    )
+                })
+                .chain(negated(&self.caller_read_exclusions))
+                .collect(),
+            modify: self
+                .macos_write_rules()
+                .chain(self.caller_write_rules.iter().cloned())
+                .collect(),
+        }
     }
 
     /// The plugin's own write rules, written from the paths that were checked.
