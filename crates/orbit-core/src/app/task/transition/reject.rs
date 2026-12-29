@@ -30,23 +30,21 @@ pub fn reject_task(
     reject_task_with_identity(rt, id, note, comment, None, None)
 }
 
-/// Reject a `blocked` task on the operator's answer to its block-triage
-/// decision. The public reject refuses `blocked`, but that request is
-/// bound to the blocked status, so an offered reject option would never
-/// settle. The answer holds the task's write lock from its status check
+/// Reject a task on the operator's answer to a decision request (`blocked` when
+/// `allow_blocked` is true, otherwise `proposed`, `review`, `backlog`, or
+/// `in-progress`). The answer holds the task's write lock from its status check
 /// through this write, so the status written here is the one validated.
-/// A live local run that still owns the task refuses the reject, as it
-/// refuses the archive and requeue answers on the same request.
 ///
 /// `answered` is written in the same store update as the status, so an
 /// interruption leaves either neither or both. The returned effects close
 /// the task's pull requests and must run after the caller releases the
 /// task lock; a forge call is not part of the answer's atomic write.
-pub(crate) fn reject_blocked_task_for_triage_decision(
+pub(crate) fn reject_task_for_decision(
     rt: &Stored,
     id: &str,
     note: String,
     comment: Option<String>,
+    allow_blocked: bool,
     answered: Vec<TaskHistoryEntry>,
 ) -> Result<DeferredApprovalEffects, OrbitError> {
     let (task, previous_status, reason) = reject_task_recording(
@@ -57,7 +55,7 @@ pub(crate) fn reject_blocked_task_for_triage_decision(
             comment,
             agent: None,
             model: None,
-            allow_blocked: true,
+            allow_blocked,
             append_history: answered,
         },
     )?;
