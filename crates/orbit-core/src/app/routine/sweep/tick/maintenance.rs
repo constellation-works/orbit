@@ -17,6 +17,7 @@ use crate::app::run::auto_resume_upgrade_interrupted_runs;
 use crate::app::run::run_standing_drain_keeper_tick;
 use crate::app::run::wake_parked_job_runs;
 use crate::app::task;
+use crate::app::task::TaskRecords;
 use crate::unit::backlog_forecast::submit_due_backlog_forecast;
 use crate::unit::pull_drain;
 
@@ -92,6 +93,14 @@ pub(super) fn run_pre_admission_maintenance(
         Some("sweep.external_merge_settlement_failed"),
         (&mut *timer, SweepStep::ExternalMerges),
         |workspace, runtime| {
+            if let Err(error) = runtime
+                .stored()
+                .stores()
+                .task_records()
+                .repair_search(Some(deadline))
+            {
+                tracing::warn!(workspace = %workspace.name, %error, "search repair pass failed");
+            }
             let settled = task::settle_externally_merged_tasks(runtime)?;
             report
                 .external_merge_settlements

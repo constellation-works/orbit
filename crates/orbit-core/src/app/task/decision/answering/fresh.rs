@@ -115,9 +115,9 @@ pub(in crate::app::task) fn with_derived_answer(
     local
 }
 
-/// The refusal when the local evidence a derived answer was judged on
-/// changed before it could apply.
-fn inputs_changed(request_id: &str, task_id: &str, answer_id: &str) -> OrbitError {
+/// The refusal when the local evidence an unlocked preflight was judged on
+/// changed before it could apply under the task's write lock.
+pub(super) fn inputs_changed(request_id: &str, task_id: &str, answer_id: &str) -> OrbitError {
     OrbitError::decision_refused(
         DecisionRefusalCode::AnswerNotApplicable,
         format!(

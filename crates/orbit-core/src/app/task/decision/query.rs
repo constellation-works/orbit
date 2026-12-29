@@ -41,6 +41,10 @@ struct ArtifactReads<'a> {
     /// A local projection folds the same requests without them.
     derive: bool,
     pilot_evidence: PilotEvidencePolicy,
+    /// Preserve `recommended` on a published block-triage requeue refused only
+    /// for red/pending checks or a conflicting pull request (resident source
+    /// repair admission).
+    keep_checks_or_conflict_recommendation: bool,
 }
 
 /// A digest of the local records that decide derived answer eligibility:
@@ -185,6 +189,7 @@ pub(super) fn get_task_decision_requests_for_scan(
                 manifest: Some(&row.artifacts),
                 derive,
                 pilot_evidence,
+                keep_checks_or_conflict_recommendation: false,
             },
             &|receipt| {
                 task_pilot_audit_with_reader(rt.base(), id, receipt, &|path| match row
@@ -223,6 +228,34 @@ pub(crate) fn task_decision_requests_in(
         comments,
         now,
         PilotEvidencePolicy::Strict,
+    )?
+    .requests)
+}
+
+/// [`task_decision_requests_in`] for resident delivery-recovery admission:
+/// preserves `recommended` when a published block-triage requeue is refused
+/// solely for red/pending required checks or a conflicting pull request, since
+/// source repair is the route for those stops.
+pub(crate) fn resident_recovery_decision_requests_in(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    comments: &[TaskComment],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<DecisionRequest>, OrbitError> {
+    Ok(task_decision_requests_with_audit(
+        rt,
+        task,
+        history,
+        comments,
+        now,
+        ArtifactReads {
+            manifest: None,
+            derive: true,
+            pilot_evidence: PilotEvidencePolicy::Strict,
+            keep_checks_or_conflict_recommendation: true,
+        },
+        &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
     )?
     .requests)
 }
@@ -266,6 +299,7 @@ fn derived_task_decision_requests(
             manifest: None,
             derive: true,
             pilot_evidence,
+            keep_checks_or_conflict_recommendation: false,
         },
         &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
     )
@@ -307,6 +341,7 @@ fn read_local_task_decision_requests(
             manifest: None,
             derive: false,
             pilot_evidence,
+            keep_checks_or_conflict_recommendation: false,
         },
         &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
     )?;
@@ -336,6 +371,7 @@ pub(crate) fn observe_local_task_decision_requests_in(
             manifest: Some(artifacts),
             derive: false,
             pilot_evidence: PilotEvidencePolicy::DegradeUnreadable,
+            keep_checks_or_conflict_recommendation: false,
         },
         &|receipt| observe_task_pilot_audit(rt.stored(), &task.id, receipt),
     )
@@ -356,6 +392,7 @@ fn task_decision_requests_with_audit(
         manifest,
         derive,
         pilot_evidence,
+        keep_checks_or_conflict_recommendation,
     } = reads;
     let mut degraded_pilot_error = None;
     let has_pilot_hold = if task.status == TaskStatus::Backlog {
@@ -415,6 +452,8 @@ fn task_decision_requests_with_audit(
     super::raise::refresh_plugin_decision_states(rt.stored(), &mut requests)?;
     if !derive {
         super::handoff_landing::strip_stored_landing_answers(&mut requests);
+        super::admissibility::mark_undo(&mut requests, &|| None);
+        super::admissibility::mark_unchecked_recommendations(&mut requests);
         return Ok(ProjectedDecisionRequests {
             requests,
             unreadable_pilot_evidence,
@@ -429,7 +468,16 @@ fn task_decision_requests_with_audit(
         manifest,
         &mut requests,
     )?;
-    super::admissibility::recheck_open_decision_requests(rt, task, history, &mut requests);
+    super::admissibility::mark_undo(&mut requests, &|| {
+        task::finished_change_at_stake(rt, task, history)
+    });
+    super::admissibility::recheck_open_decision_requests_with(
+        rt,
+        task,
+        history,
+        &mut requests,
+        keep_checks_or_conflict_recommendation,
+    );
     Ok(ProjectedDecisionRequests {
         requests,
         unreadable_pilot_evidence,

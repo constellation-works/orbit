@@ -15,6 +15,7 @@ use super::review::desktop_current_pull_request;
 use super::validation::invalid;
 use crate::app::port::TaskReview;
 use crate::app::task::TaskReviewPort;
+use crate::app::task::record_json::visible_history;
 use crate::app::task::task_status_transition_allowed;
 use crate::runtime::Run;
 
@@ -74,6 +75,9 @@ pub(crate) fn desktop_task_snapshot_page(
             ),
             Err(error) => (None, Some(error.to_string())),
         };
+    // Sealed entries leave the pages and the total alike. Judged here, before
+    // the task and notes are clipped for transport.
+    let history = visible_history(&task, &history);
     let comments_total = comments.len();
     let history_total = history.len();
     let artifacts_total = artifacts.len();
@@ -104,9 +108,10 @@ pub(crate) fn desktop_task_snapshot_page(
         })
         .collect();
     let history = history
-        .into_iter()
+        .iter()
         .skip(history_offset)
         .take(limit)
+        .cloned()
         .enumerate()
         .map(|(index, mut history)| {
             if let Some(note) = &mut history.note {

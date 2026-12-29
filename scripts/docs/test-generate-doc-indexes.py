@@ -11,7 +11,10 @@ generation and --check with a Git diagnostic and leave the generated
 files untouched. A different tracked path that contains a newline must
 not make that ignored notes directory, or an ignored overview, look
 visible. Every Git child runs without the host's Git configuration, so an
-inherited global hook or ignore setting cannot change the result. Exercises
+inherited global hook or ignore setting cannot change the result. A Git-visible
+Markdown file under docs/ that no rendered index reaches (for example in a new
+folder the generator does not read) fails --check and is named, as does a covered
+file without type or summary frontmatter; vendored standards are excepted. Exercises
 the public generator script rather than its shell internals.
 """
 import os
@@ -30,6 +33,8 @@ GENERATOR = ROOT / "scripts/docs/generate-doc-indexes.sh"
 
 VALID_OVERVIEW = """\
 ---
+type: design
+summary: Fixture feature.
 id: DS-01
 stage: building
 next: Ship it.
@@ -89,7 +94,7 @@ def write_design(repo, folder, design_id, entry="1_overview.md"):
     directory.mkdir(parents=True, exist_ok=True)
     id_line = "" if design_id is None else f"id: {design_id}\n"
     (directory / entry).write_text(
-        f"---\ntitle: {directory.name}\n{id_line}stage: shipped\n---\n",
+        f"---\ntitle: {directory.name}\ntype: design\nsummary: Fixture design.\n{id_line}stage: shipped\n---\n",
         encoding="utf-8",
     )
     return directory
@@ -175,6 +180,71 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             result = run_generator(repo, "--check")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("invalid runbook filename", result.stderr)
+
+    def test_unindexed_file_in_new_folder_fails_check(self):
+        with tempfile.TemporaryDirectory(
+            prefix="doc-indexes-uncovered-", dir=SCRATCH_ROOT
+        ) as directory:
+            repo = make_repo(directory)
+            new_area = repo / "docs/new-area"
+            new_area.mkdir()
+            page = new_area / "page.md"
+            page.write_text(
+                "---\ntype: context\nsummary: New area page.\n---\n\n# New Area\n",
+                encoding="utf-8",
+            )
+            # Write mode still regenerates the known folders; it does not index
+            # the new folder, which is why --check must report it.
+            written = run_generator(repo)
+            self.assertEqual(
+                written.returncode, 0, written.stdout + written.stderr
+            )
+            self.assertNotIn(
+                "new-area", (repo / "docs/INDEX.md").read_text(encoding="utf-8")
+            )
+            result = run_generator(repo, "--check")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("docs/new-area/page.md", result.stderr)
+            self.assertIn("not covered", result.stderr)
+
+    def test_covered_file_without_type_or_summary_fails_check(self):
+        cases = [
+            ("missing type",
+             "---\nsummary: Fixture guide.\n---\n\n# Guide\n", "type"),
+            ("missing summary",
+             "---\ntype: context\n---\n\n# Guide\n", "summary"),
+        ]
+        for name, content, key in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory(
+                prefix="doc-indexes-frontmatter-", dir=SCRATCH_ROOT
+            ) as directory:
+                repo = make_repo(directory)
+                patterns = repo / "docs/design-patterns"
+                patterns.mkdir()
+                (patterns / "guide.md").write_text(content, encoding="utf-8")
+                written = run_generator(repo)
+                self.assertEqual(
+                    written.returncode, 0, written.stdout + written.stderr
+                )
+                result = run_generator(repo, "--check")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("docs/design-patterns/guide.md", result.stderr)
+                self.assertIn(f"missing: {key}", result.stderr)
+
+    def test_vendored_standards_file_is_excepted(self):
+        with tempfile.TemporaryDirectory(
+            prefix="doc-indexes-vendored-", dir=SCRATCH_ROOT
+        ) as directory:
+            repo = make_repo(directory)
+            vendored = repo / "docs/standards/example"
+            vendored.mkdir(parents=True)
+            (vendored / "page.md").write_text("# Vendored\n", encoding="utf-8")
+            written = run_generator(repo)
+            self.assertEqual(
+                written.returncode, 0, written.stdout + written.stderr
+            )
+            result = run_generator(repo, "--check")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_ignored_notes_change_nothing(self):
         with tempfile.TemporaryDirectory(
@@ -320,7 +390,7 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             before_board = board.read_bytes()
             before_index = index.read_bytes()
 
-            stage_newline_decoy(repo, "docs/design/visible/1_overview.md")
+            decoy = stage_newline_decoy(repo, "docs/design/visible/1_overview.md")
             still_ignored = subprocess.run(
                 ["git", "check-ignore", "-q",
                  "docs/design/visible/1_overview.md"],
@@ -331,9 +401,17 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             for args in (("--check",), ()):
                 with self.subTest(mode=args or ("write",)):
                     result = run_generator(repo, *args)
-                    self.assertEqual(
-                        result.returncode, 0, result.stdout + result.stderr
-                    )
+                    if args:
+                        # The decoy itself is a Git-visible Markdown-named file
+                        # with no frontmatter or index coverage, so --check names
+                        # it as one whole path; the ignored overview behind it
+                        # must still not become visible.
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn(decoy, result.stderr)
+                    else:
+                        self.assertEqual(
+                            result.returncode, 0, result.stdout + result.stderr
+                        )
                     self.assertNotIn("needs stage", result.stderr)
                     self.assertEqual(board.read_bytes(), before_board)
                     self.assertEqual(index.read_bytes(), before_index)
@@ -598,7 +676,7 @@ class GenerateDocIndexesFixture(unittest.TestCase):
                     target_path = repo / target_rel
                     before_bytes = target_path.read_bytes()
                     (repo / "docs/design/valid-feature/1_overview.md").write_text(
-                        "---\nid: DS-01\nstage: building\nnext: Ship next.\nowner: Fixture\n"
+                        "---\ntype: design\nid: DS-01\nstage: building\nnext: Ship next.\nowner: Fixture\n"
                         "summary: Updated summary.\n---\n\n# Renamed Feature\n",
                         encoding="utf-8",
                     )

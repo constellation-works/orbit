@@ -522,6 +522,20 @@ pub struct AttentionCounts {
     /// Matching items already seen; present only in accepted delta mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unchanged: Option<usize>,
+    /// The workspaces, or hosts, of items the public page limit omitted;
+    /// named only on a read that selects `awaits`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cut_places: Vec<String>,
+}
+
+/// What a read that selects `awaits` left to the other parties.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AttentionOthers {
+    /// Items that pass every other filter, by kind.
+    pub by_kind: std::collections::BTreeMap<AttentionKind, usize>,
+    /// The open incident notices among them, whole: a reader that asked for
+    /// its own items still shows that an incident is open.
+    pub incidents: Vec<AttentionItem>,
 }
 
 /// A stateless continuation token and its disposition.
@@ -550,6 +564,9 @@ pub struct AttentionEnvelope {
     pub filters: Value,
     /// The ordered public page.
     pub items: Vec<AttentionItem>,
+    /// What the `awaits` filter left out; absent on a read without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others: Option<AttentionOthers>,
     /// Page and delta counts.
     pub counts: AttentionCounts,
     /// Stateless delta continuation.

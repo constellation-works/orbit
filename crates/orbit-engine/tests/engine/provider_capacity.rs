@@ -1098,6 +1098,10 @@ fn unrecorded_completion_core_quota_holds_only_unsent_publications() {
                     "{label}: {message}"
                 );
                 assert!(
+                    message.contains("`orbit task settle-merged <task-id>`"),
+                    "{label}: {message}"
+                );
+                assert!(
                     !message.contains("resuming the held run reads the forge again"),
                     "{label}: {message}"
                 );

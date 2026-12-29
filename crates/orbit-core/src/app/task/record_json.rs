@@ -2,12 +2,14 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    Task, TaskComment, TaskStatus, serialize_task_artifacts, task_artifact_manifest_json,
-    task_base_json, task_show_record_field_json, task_show_reference_field_json,
-    unknown_task_show_field_message,
+    ACT_COUNCIL_BALLOT_EVENT, ActCouncilBallot, DecisionGate, DecisionRequestState, Task,
+    TaskComment, TaskHistoryEntry, TaskStatus, decision_requests_from_history,
+    serialize_task_artifacts, task_artifact_manifest_json, task_base_json,
+    task_show_record_field_json, task_show_reference_field_json, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{TaskOsReadout, TaskRow};
 use crate::app::port::TaskAutomation;
@@ -207,10 +209,7 @@ fn task_record_json_with_pilot(
     };
     object.insert("pilot_warnings".into(), serde_json::json!(warnings));
     object.insert("comments".to_string(), comments_json(&row.comments)?);
-    object.insert(
-        "history".to_string(),
-        serde_json::to_value(&row.history).map_err(serialize_error("history"))?,
-    );
+    object.insert("history".to_string(), history_json(task, &row.history)?);
     object.insert(
         "artifacts".to_string(),
         task_artifact_manifest_json(&row.artifacts),
@@ -440,9 +439,8 @@ pub(crate) fn task_show_field_json_with_row(
             None => comments_json(&task::get_task_comments(runtime.stored(), &task.id)?),
         },
         "history" => match row {
-            Some(row) => serde_json::to_value(&row.history).map_err(serialize_error("history")),
-            None => serde_json::to_value(task::get_task_history(runtime.stored(), &task.id)?)
-                .map_err(serialize_error("history")),
+            Some(row) => history_json(task, &row.history),
+            None => history_json(task, &task::get_task_history(runtime.stored(), &task.id)?),
         },
         "artifacts" => match row {
             Some(row) => Ok(serialize_task_artifacts(&row.artifacts)),
@@ -465,6 +463,62 @@ pub(crate) fn task_show_field_json_with_row(
 
 fn serialize_error(label: &'static str) -> impl FnOnce(serde_json::Error) -> OrbitError {
     move |error| OrbitError::Execution(format!("serialize task {label}: {error}"))
+}
+
+/// The `history` projection of a task record: [`visible_history`], with each
+/// entry serialized as stored.
+fn history_json(task: &Task, history: &[TaskHistoryEntry]) -> Result<Value, OrbitError> {
+    serde_json::to_value(visible_history(task, history)).map_err(serialize_error("history"))
+}
+
+/// The entries of `history` a task read may show, for every view that serves,
+/// pages or counts it. Act-council ballots stay sealed while their request is
+/// open, so `act_council_ballot` entries for open act requests are withheld
+/// until that request closes.
+///
+/// Request state is read from the history itself: pass the stored task and its
+/// whole history, before paging or clipping either.
+pub(super) fn visible_history<'a>(
+    task: &Task,
+    history: &'a [TaskHistoryEntry],
+) -> Cow<'a, [TaskHistoryEntry]> {
+    if !history
+        .iter()
+        .any(|entry| entry.event == ACT_COUNCIL_BALLOT_EVENT)
+    {
+        return Cow::Borrowed(history);
+    }
+    let requests = decision_requests_from_history(task, history, None, chrono::Utc::now());
+    let open_act_requests: BTreeSet<&str> = requests
+        .iter()
+        .filter(|request| {
+            request.gate == DecisionGate::ActRequest && request.state == DecisionRequestState::Open
+        })
+        .map(|request| request.id.as_str())
+        .collect();
+    if open_act_requests.is_empty() {
+        return Cow::Borrowed(history);
+    }
+    history
+        .iter()
+        .filter(|entry| {
+            if entry.event != ACT_COUNCIL_BALLOT_EVENT {
+                return true;
+            }
+            let sealed = match entry.operation_id.as_deref().filter(|id| !id.is_empty()) {
+                Some(id) => open_act_requests.contains(id),
+                None => entry
+                    .note
+                    .as_deref()
+                    .and_then(|note| serde_json::from_str::<ActCouncilBallot>(note).ok())
+                    .is_none_or(|ballot| {
+                        open_act_requests.contains(ballot.ballot.request_id.as_str())
+                    }),
+            };
+            !sealed
+        })
+        .cloned()
+        .collect()
 }
 
 /// The `comments` projection of a task record. A task-pilot receipt keeps its

@@ -214,6 +214,62 @@ impl RoutedSession for Route {
     }
 }
 
+#[derive(Clone)]
+struct SkewProbe {
+    snapshots: HashMap<String, DestinationSnapshot>,
+}
+
+impl DestinationProbe for SkewProbe {
+    fn probe(&self, destination: &Destination) -> Result<DestinationSnapshot, OrbitError> {
+        Ok(self.snapshots[&destination.machine_id].clone())
+    }
+
+    fn open_route(&self, destination: &Destination) -> Result<Box<dyn RoutedSession>, OrbitError> {
+        Ok(Box::new(SkewRoute {
+            snapshot: self.snapshots[&destination.machine_id].clone(),
+        }))
+    }
+}
+
+struct SkewRoute {
+    snapshot: DestinationSnapshot,
+}
+
+impl RoutedSession for SkewRoute {
+    fn snapshot(&mut self) -> Result<DestinationSnapshot, OrbitError> {
+        Ok(self.snapshot.clone())
+    }
+
+    fn advertised_tools(&mut self) -> Result<Vec<String>, OrbitError> {
+        Ok(vec![
+            "orbit_workspace_list".to_string(),
+            mcp_advertised_tool_name("orbit.attention"),
+        ])
+    }
+
+    fn supports_tool_argument(&mut self, _name: &str, _argument: &str) -> Result<bool, OrbitError> {
+        Ok(false)
+    }
+
+    fn call_tool(
+        &mut self,
+        name: &str,
+        _arguments: Value,
+        _session_context: ToolSessionContext,
+    ) -> Result<Value, OrbitError> {
+        assert_eq!(name, "orbit.attention");
+        let mut body = candidate_read(vec![]);
+        body["filters"]["workspace"] = json!(
+            self.snapshot
+                .workspaces
+                .iter()
+                .map(|ws| json!({"id": ws.id, "name": ws.name}))
+                .collect::<Vec<_>>()
+        );
+        Ok(body)
+    }
+}
+
 /// The workspaces a [`Behaviour::StallsAfterFirst`] destination lists, in
 /// the order it is read: two full batches, then a third of two.
 fn stalling_workspaces() -> Vec<String> {
@@ -345,6 +401,12 @@ fn an_item_from_an_older_host_waits_for_the_operator() {
         let response = attention(&mux, json!({"all": true, "awaits": [awaits]}));
         assert_eq!(kinds(&response), [kind], "{response}");
         assert_eq!(response["items"][0]["awaits"], awaits, "{response}");
+        let others = response["others"]["by_kind"].as_object().unwrap();
+        assert_eq!(
+            others.len(),
+            1,
+            "the other party's item is counted: {response}"
+        );
     }
     let hops = fleet.hops.lock().unwrap();
     assert!(hops.iter().all(|(_, call)| call.get("awaits").is_none()));
@@ -432,6 +494,10 @@ fn an_owner_that_drops_out_and_returns_does_not_reinject_seen_items() {
         "the owner of an in-scope workspace: {blind}"
     );
     assert_eq!(unhealthy["detail"]["cause"], "unreachable_destination");
+    assert_eq!(
+        unhealthy["awaits"], "operator",
+        "the work of the owner's workspace stands still: {blind}"
+    );
     assert_eq!(unhealthy["host"]["name"], "dk-server-2");
     assert_eq!(unhealthy["workspace"], json!({"id": null, "name": null}));
     assert!(
@@ -490,6 +556,22 @@ fn unreadable_destinations_become_items_within_the_budget() {
         assert_eq!(response["items"][0]["detail"]["cause"], cause, "{response}");
         assert_eq!(response["degraded"][0]["code"], cause, "{response}");
     }
+
+    // A host that owns nothing in scope leaves no work standing.
+    fleet.set(OWNER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Down);
+    let from_owner = FederatedMcpHost::new(
+        vec![
+            Destination::local(OWNER_MACHINE, "dk-server-2"),
+            Destination::ssh("follower.example", FOLLOWER_MACHINE),
+        ],
+        Arc::new(fleet.clone()),
+    );
+    let response = attention(&from_owner, json!({}));
+    assert_eq!(kinds(&response), ["host_unhealthy"], "{response}");
+    assert_eq!(response["items"][0]["awaits"], "agent", "{response}");
+    assert_eq!(response["degraded"][0]["awaits"], "operator", "{response}");
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
 
     fleet.set(OWNER_MACHINE, Behaviour::Slow(Duration::from_secs(5)));
     let started = Instant::now();
@@ -1763,4 +1845,151 @@ fn missing_workspace_echo_falls_back_to_planned_scope() {
             .any(|entry| entry["code"] == "source_timeout"),
         "degradation must survive the fallback: {response}"
     );
+}
+
+fn skew_snapshot(
+    machine_id: &str,
+    binary_version: &str,
+    protocol_fingerprint: &str,
+    workspaces: Vec<orbit_types::workspace::Workspace>,
+) -> DestinationSnapshot {
+    DestinationSnapshot {
+        machine_id: machine_id.to_string(),
+        host: orbit_mcp::HostFacts {
+            machine_id: machine_id.to_string(),
+            binary_version: Some(binary_version.to_string()),
+            protocol_fingerprint: Some(protocol_fingerprint.to_string()),
+            ..Default::default()
+        },
+        workspaces,
+        ..Default::default()
+    }
+}
+
+fn skew_mux(local: DestinationSnapshot, remote: DestinationSnapshot) -> FederatedMcpHost {
+    let local_id = local.machine_id.clone();
+    let remote_id = remote.machine_id.clone();
+    let snapshots = HashMap::from([(local_id.clone(), local), (remote_id.clone(), remote)]);
+    FederatedMcpHost::new(
+        vec![
+            Destination::local(&local_id, "local"),
+            Destination::ssh("peer.example", &remote_id),
+        ],
+        Arc::new(SkewProbe { snapshots }),
+    )
+    .with_attention_fanout(AttentionFanout {
+        budget: Duration::from_secs(20),
+        host_names: BTreeMap::from([(remote_id, "peer".to_string())]),
+        host_registry_root: None,
+    })
+}
+
+/// A `version_skew` between independent owners (neither host follows a
+/// workspace owned by the other) must not mark work as stopped or wait for
+/// the operator; only an owner/follower pair with differing pull protocols
+/// sets `work_stopped: true` and `awaits: operator`.
+#[test]
+fn version_skew_marks_work_stopped_only_for_owner_and_follower_with_differing_protocols() {
+    // 1. Independent owners with differing binary and protocol: agent waits.
+    let independent = skew_mux(
+        skew_snapshot(
+            FOLLOWER_MACHINE,
+            "1.0.0",
+            "proto_a",
+            vec![workspace("ws_local", Some(FOLLOWER_MACHINE))],
+        ),
+        skew_snapshot(
+            OWNER_MACHINE,
+            "2.0.0",
+            "proto_b",
+            vec![workspace("ws_remote", Some(OWNER_MACHINE))],
+        ),
+    );
+    let response = attention(&independent, json!({"all": true}));
+    let skew = response["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["detail"]["cause"] == "version_skew")
+        .unwrap_or_else(|| panic!("expected version_skew item: {response}"));
+    assert_eq!(skew["detail"]["work_stopped"], false, "{response}");
+    assert_eq!(skew["awaits"], "agent", "{response}");
+    assert_eq!(skew["severity"], "critical", "{response}");
+
+    // 2. Local follows remote owner with differing protocol: operator waits.
+    let local_follows = skew_mux(
+        skew_snapshot(
+            FOLLOWER_MACHINE,
+            "1.0.0",
+            "proto_a",
+            vec![workspace("ws_shared", Some(OWNER_MACHINE))],
+        ),
+        skew_snapshot(
+            OWNER_MACHINE,
+            "2.0.0",
+            "proto_b",
+            vec![workspace("ws_shared", Some(OWNER_MACHINE))],
+        ),
+    );
+    let response = attention(&local_follows, json!({"all": true}));
+    let skew = response["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["detail"]["cause"] == "version_skew")
+        .unwrap_or_else(|| panic!("expected version_skew item: {response}"));
+    assert_eq!(skew["detail"]["work_stopped"], true, "{response}");
+    assert_eq!(skew["awaits"], "operator", "{response}");
+    assert_eq!(skew["severity"], "critical", "{response}");
+
+    // 3. Remote follows local owner with differing protocol: operator waits.
+    let remote_follows = skew_mux(
+        skew_snapshot(
+            FOLLOWER_MACHINE,
+            "1.0.0",
+            "proto_a",
+            vec![workspace("ws_owned", Some(FOLLOWER_MACHINE))],
+        ),
+        skew_snapshot(
+            OWNER_MACHINE,
+            "2.0.0",
+            "proto_b",
+            vec![workspace("ws_owned", Some(FOLLOWER_MACHINE))],
+        ),
+    );
+    let response = attention(&remote_follows, json!({"all": true}));
+    let skew = response["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["detail"]["cause"] == "version_skew")
+        .unwrap_or_else(|| panic!("expected version_skew item: {response}"));
+    assert_eq!(skew["detail"]["work_stopped"], true, "{response}");
+    assert_eq!(skew["awaits"], "operator", "{response}");
+    assert_eq!(skew["severity"], "high", "{response}");
+
+    // 4. Owner/follower pair with differing binary only (same protocol): agent waits.
+    let same_proto = skew_mux(
+        skew_snapshot(
+            FOLLOWER_MACHINE,
+            "1.0.0",
+            "proto_a",
+            vec![workspace("ws_shared", Some(OWNER_MACHINE))],
+        ),
+        skew_snapshot(
+            OWNER_MACHINE,
+            "2.0.0",
+            "proto_a",
+            vec![workspace("ws_shared", Some(OWNER_MACHINE))],
+        ),
+    );
+    let response = attention(&same_proto, json!({"all": true}));
+    let skew = response["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["detail"]["cause"] == "version_skew")
+        .unwrap_or_else(|| panic!("expected version_skew item: {response}"));
+    assert_eq!(skew["detail"]["work_stopped"], false, "{response}");
+    assert_eq!(skew["awaits"], "agent", "{response}");
 }

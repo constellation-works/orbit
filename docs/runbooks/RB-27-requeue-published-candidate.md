@@ -171,7 +171,7 @@ A final-recovery requeue preserves a run's own publication only when the run is 
 
 Otherwise it blocks the task instead of admitting a successor that would fail before implementation: the diagnosis names the failed predicate, and a `final_recovery_unresumable_publication` history entry records it as `reason` (`source_machine`, `task_machine`, `claimed_input`, `task_set`, `local_pull`, `execution_claim`, `job_kind`, `local_identity_missing`, `pr_checkpoint_missing` or `publication_binding`).
 
-For identity refusals other than `publication_binding`, when the read-only check says the stopped run is resumable, use `orbit job resume <run>` to continue that same run from its checkpoints. If the check is unavailable or says it cannot resume, inspect the run first. To start over instead, discard the candidate (`orbit task update <task-id> --status backlog --discard-candidate`). Explicit source repair is a separate route subject to its own admission limits.
+For identity refusals other than `publication_binding`, when the read-only check says the stopped run is resumable, `orbit job resume <run>` [creates a new run in the stopped run's retry lineage](./RB-26-resume-and-replay-runs.md#another-run-already-resumes-the-lineage), using the named run's checkpoints. If the check is unavailable or says it cannot resume, inspect the run first. To start over instead, discard the candidate (`orbit task update <task-id> --status backlog --discard-candidate`), which does not resume the stopped run. Explicit source repair is a separate route subject to its own admission limits.
 
 `publication_binding` means the task is not bound to the publishing run, or that run is not the task's newest delivery, so the publication is not the one the task owns. Its decision offers only `Keep blocked` (answer `dismiss`), not a discard. Keep the task blocked until every attempt has stopped and claims have cleared. Then verify the open pull request and its recorded head. If only the base needs updating, use `orbit.workflow` action `refresh` on the task to update that pull request, as the decision directs.
 
@@ -179,9 +179,9 @@ Owner-source refusals end with the same reason code, except `local_identity_miss
 
 That block is the requeue guard and is unchanged. `pr_checkpoint_missing` means the run pushed without an authenticated successful `pr_open` checkpoint, so the successor has no authenticated pull request to adopt.
 
-For an initial publication without inherited source-repair input, neither requeue nor explicit source repair can adopt it. Resume the same stopped run from its checkpoints when the read-only check permits it; to start over, discard the candidate and retry fresh.
+Ordinary publication requeue always needs that checkpoint. When the read-only check permits it, `orbit job resume <run>` creates a new run in the stopped run's retry lineage, using the named run's checkpoints. To start over instead, discard the candidate and implement fresh.
 
-The failed-open exception is limited to a failed `pr_open` whose failed source already carries operator source-repair input and whose failed attempt is authenticated.
+The failed-open exception applies only to explicit source repair. It is limited to a failed `pr_open` whose failed source already carries operator source-repair input and whose failed attempt is authenticated.
 
 It does not widen source-repair admission.
 

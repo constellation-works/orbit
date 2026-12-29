@@ -2,7 +2,7 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-26
+updated_date: 2026-12-29
 last_validated: 2026-12-20
 status: Accepted
 feature: human-decision-channel
@@ -246,7 +246,7 @@ the plugin stays a pure transport.
 | `id` | Opaque request id (`dr-<random>`); the token binds to it, mail subjects carry it |
 | `task_id` | The held task |
 | `gate` | `block_triage` \| `pilot_admission` \| `proposed_approval` \| `review_approval` \| `agent_request` \| `resident_authority` \| `script_grant` \| `plugin_request` \| `act_request`; retired, read-only: `model_answer_review` (nothing raises it since [ORB-22808]; §11.3), `consensus_call`, `consensus_decision` (resident consensus removed in v0.62.0) — see `DecisionGate` in `crates/orbit-types/src/task/decision/request/gates.rs` |
-| `answers[]` | Allowed answers (the request's options): stable `id`, short `label`, one-line `consequence` (rendered in mail and dashboard); per-answer `risk_tier` (§11.1) |
+| `answers[]` | Allowed answers (the request's options): stable `id`, short `label`, one-line `consequence` (rendered in mail and dashboard); per-answer `risk_tier`, and the derived `undo` mark (§11.1) |
 | `risk_tier`, `category` | The most severe answer tier (§11.1), `unknown` when undeclared; the stored category the request is measured under |
 | `binding` | Stale-guard binding (§5): per gate, the episode/operation/revision the request was raised against |
 | `raised_by`, `raised_at` | The mechanism that raised it (`block_triage`, `task_pilot`, `digest`, `agent_request`) and when |
@@ -355,7 +355,8 @@ per request:
 - **Agent request** ([ORB-20736], `orbit.decision` action `raise`): an agent puts a multiple-choice question
   on a task assigned to a human crew. It carries two to four plain answers `1`..`4` (one-line
   label and consequence), the one the agent recommends first as `1`, and no rewrite or action.
-  It is task-scoped: no store, table or precedent lookup; the record is the task's history.
+  It is task-scoped: no separate store or table; the record is the task's history, and a
+  matching current operator-approved corpus rule can auto-answer it as precedent.
   Raising is bounded: the same open question (case- and spacing-insensitive, same topic)
   returns the existing request, a task holds one open request, and all open agent-raised
   requests—plain requests and act requests—are capped independently at 20 per workspace and
@@ -1112,6 +1113,35 @@ The digest no longer returns `model_answered` or `assist_demoted`.
   omitted the answer is `unknown`. Only `routine` and `reversible` requests can
   ever be answered by the model. `irreversible`, `authority`, `spend` and
   `unknown` always go to the human.
+- **Undo mark.** The tier names a risk, not whether an answer can be taken back. While
+  a request is open, each served answer also carries `undo`: `state` (`yes`, `no` or
+  `not_stated`) and one `sentence`. It is worked out at the read
+  (`crates/orbit-types/src/task/decision/request/mark.rs`) and never stored, so a stored
+  request cannot claim it. An answer that gives up a finished change is `no`; a candidate
+  that a stopped run holds without a pull request is one. `not_stated`, which a surface
+  treats as final, marks a call or plugin whose effect Orbit does not know (a started
+  repair pushes commits), a rewrite that may outgrow a finished change, one whose effect
+  could not be read, a choice an agent offers without a tier, and a request recorded
+  before categories and tiers. A choice that only gets recorded is `yes` when Orbit's own
+  code raised it (`raised_by: orbit_request`). The filer is a name the caller gives
+  itself, so no mark reads it.
+- **Recommendation source.** `recommended` names an answer; `recommendation` says what
+  that is worth. Its `source` is `orbit_checked` (Orbit's own answer, which it would take
+  now, with `reason` and `checked_at`), `agent_opinion` (the pick of the agent that wrote
+  the options) or `not_checked` (Orbit's own, not checked or not checkable, or a request
+  too old to say). Only `orbit_checked` may be shown as recommended. Approving a review or
+  landing a pull request is never recommended. Advice to keep a task blocked holds only
+  while no other answer can go through, and checking those can read the forge. So only
+  `show` makes that check, ending at the first failed read; everywhere else the advice is
+  `not_checked`, and no list waits for the forge on its account. `show` first confirms, on
+  the records it judges the other answers against, that the request is still open and
+  keeping the task blocked still applies; otherwise it shows no recommendation. A press of
+  that advised answer makes the check again before the task lock: once another answer can go
+  through, the press is refused with the reason, records nothing and leaves the request open.
+  Keeping the task blocked then means leaving the request unanswered. A check that cannot be
+  made refuses nothing.
+- **Neither widens authority.** Who may answer a request, a resident included, is decided
+  from `risk_tier` and `recommended` as before; no rule reads `undo` or `recommendation`.
 - **Category.** Derived and stored at raise: `<workspace_id>/<gate>`, or
   `<workspace_id>/agent_request/<topic file>` (`untopiced` without a topic).
   Measurement, enablement and demotion are per category.

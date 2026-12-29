@@ -112,16 +112,34 @@ with `unknown` ranking above `spend`. So no precedent rule and no resident
 answers an act request.
 
 It counts toward the per-workspace, per-filer and per-MCP-session caps, and needs
-an identified filer. The same acts raised again by the same filer return the
-open request.
+an identified filer.
 
-The acts are compared answer by answer, in answer order, and the question
-wording and `topic` are ignored. With `task_id`, the match is limited
-to that holder, and a supplied `task_id` that already holds a different open
+A raise returns the open request only when the filer, the ordered act digests
+and the target bindings all match. Acts are compared answer by answer, in answer
+order; the question wording and `topic` are ignored. The bindings record, at the
+raise, each named task's revision and status and each written setting's value.
+With `task_id`, the match is limited to that holder.
+
+Without `task_id`, Orbit returns a current exact match before scanning for
+stale requests. Any stale request with the same filer and ordered act digests
+stays open when that match is reused.
+
+When the filer and act digests match an open request but its bindings have moved:
+
+- With `task_id` naming its holder, the new request replaces it on that holder,
+  only when every open agent-raised request there is a stale act request from
+  the same filer with the same ordered act digests.
+- Without `task_id`, Orbit supersedes the stale requests on holders it filed
+  itself, archives each of those holders whose requests have all been superseded
+  or have expired, and then checks admission for a new holder. Caps and the
+  requirement for a configured human crew can refuse that holder after the
+  stale requests have been superseded. A stale request on any other task stays
+  open.
+
+Otherwise, a supplied `task_id` that already holds a different open
 `agent_request` or `act_request` refuses the raise until it is answered. An open
 digest approval (`proposed_approval` or `review_approval`) on that holder does
-not refuse it. Without `task_id`, Orbit files a new holder only when no open act
-request matches.
+not refuse it.
 
 Open act requests appear in `orbit attention` as `act_open` across every
 registered host, naming the request id and linking to `orbit decision show
@@ -145,6 +163,9 @@ The raise is refused, naming the act, when:
 - the tool is not registered, is a read, or is `orbit.decision.answer`;
 - the input fails the tool's own validation, or carries a field it does not take;
 - a task the input names is not in this workspace's store;
+- an `orbit.task.update` call returning a `blocked` or `review` task to `backlog`
+  is refused by the task's held delivery (for example, an unauthenticated
+  published candidate or a run held on a forge observation);
 - the act repeats another act of the same option;
 - a `script` act's script is not in the catalogue, its input fails the
   manifest's input schema, its granted interpreter changed
@@ -210,6 +231,11 @@ description, acceptance criteria and status at the raise. If any of those has
 changed when the operator answers, the answer is refused `request_superseded`,
 naming what changed, and nothing is called. Raise the acts again.
 
+The operator's answer is refused the same way, and the request stays open, when
+a call can no longer be made as approved: a tool that no longer admits it, script bytes or a
+grant that changed, a checkout not at `at_head`, a directory that is gone, or an
+`env` name that left `acts.env_pass`.
+
 An accepted answer is final at once. Orbit then calls each tool once, in order,
 as the operator, and stops at the first call a tool refuses. The request's
 `resolution.act_apply.rows` holds one row for each act:
@@ -226,7 +252,7 @@ as the operator, and stops at the first call a tool refuses. The request's
 A `script` act's row gains the run's `run_id` at the press. When the run ends,
 the row reads `applied` with the script's JSON `output`, or `failed` with the
 script step's code, such as `grant_stale` when the script's bytes changed after
-the raise, in which case nothing ran.
+the answer was admitted, in which case nothing ran.
 
 A `free_form` act's row gains its `run_id` the same way. When the run ends it
 reads `applied` with `output` `{"exit_code": 0, …}`, or `failed` with

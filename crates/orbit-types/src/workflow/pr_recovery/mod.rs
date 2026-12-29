@@ -29,7 +29,7 @@ pub use base_suspect_reclassified::{
 pub use base_update::{
     PR_BASE_UPDATE_BUDGET_SPENT, PR_BASE_UPDATE_RESERVED_EVENT, PrBaseUpdateAdmission,
     PrBaseUpdateRefusal, PrBaseUpdateReservation, decide_pr_base_update,
-    pr_base_update_reservations,
+    latest_pr_base_update_reservation, pr_base_update_reservations,
 };
 pub use ci_failure::{
     CI_FAILURE_RECLASSIFIED_EVENT, CI_FAILURE_RECORDED_EVENT, CI_FAILURE_SCHEMA_VERSION,

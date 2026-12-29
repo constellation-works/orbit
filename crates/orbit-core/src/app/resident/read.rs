@@ -711,20 +711,10 @@ fn open_decisions_json_for(
     Value::Array(values)
 }
 
-/// Push one decision as the card renders it. A decision that cannot be
-/// serialized is skipped with a warning, so `open_decisions` never holds a
-/// stray `null`.
+/// Push one decision as the card renders it, using the same projection as the
+/// decision surfaces so open act-council ballots and shadow tallies stay sealed.
 fn push_card_decision(values: &mut Vec<Value>, request: &orbit_types::task::DecisionRequest) {
-    match serde_json::to_value(request) {
-        Ok(value) => values.push(value),
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                decision = %request.id,
-                "resident card skipped a decision it could not render"
-            );
-        }
-    }
+    values.push(task::decision_request_json(request));
 }
 
 /// The cycle a card's `cycle_authority` describes: the live cycle when one is

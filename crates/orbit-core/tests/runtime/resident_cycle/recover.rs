@@ -936,3 +936,524 @@ fn a_resident_pipeline_invoke_with_default_input_is_refused() {
         "a floor-refused invoke takes no action key"
     );
 }
+
+#[cfg(unix)]
+#[cfg(unix)]
+#[test]
+fn delivery_recovery_proceeds_when_recommended_requeue_is_refused_only_for_checks_or_conflict() {
+    use orbit_core::runtime::task_pr_forge::{ForgePullRequest, PullRequestBlockers, TaskPrForge};
+    use orbit_types::task::{
+        DecisionAction, DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption,
+        DecisionRequest, ExternalRef,
+    };
+
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::recover::delivery_recovery_proceeds_when_recommended_requeue_is_refused_only_for_checks_or_conflict",
+    ) {
+        return;
+    }
+
+    struct BlockerForge(PullRequestBlockers);
+    impl TaskPrForge for BlockerForge {
+        fn open_pull_requests(
+            &self,
+            _: &std::path::Path,
+        ) -> Result<Vec<ForgePullRequest>, orbit_common::OrbitError> {
+            Ok(vec![self.0.pull.clone()])
+        }
+
+        fn authenticated_login(
+            &self,
+            _: &std::path::Path,
+        ) -> Result<String, orbit_common::OrbitError> {
+            Ok(self.0.pull.author.clone())
+        }
+
+        fn close_pull_request(
+            &self,
+            _: &std::path::Path,
+            _: u64,
+            _: &str,
+        ) -> Result<(), orbit_common::OrbitError> {
+            Ok(())
+        }
+
+        fn pull_request_blockers(
+            &self,
+            _: &std::path::Path,
+            number: u64,
+        ) -> Result<Option<PullRequestBlockers>, orbit_common::OrbitError> {
+            Ok((number == 17).then(|| self.0.clone()))
+        }
+    }
+
+    let make_blockers = |head: &str,
+                         branch: &str,
+                         conflicting: bool,
+                         failed: &[&str],
+                         pending: &[&str],
+                         passed: &[&str]| {
+        PullRequestBlockers {
+            pull: ForgePullRequest {
+                number: 17,
+                head_branch: branch.to_string(),
+                body: String::new(),
+                author: "orbit-bot".into(),
+            },
+            head_sha: head.to_string(),
+            conflicting,
+            failed_required_checks: failed.iter().map(|s| (*s).to_string()).collect(),
+            pending_required_checks: pending.iter().map(|s| (*s).to_string()).collect(),
+            passed_required_checks: passed.iter().map(|s| (*s).to_string()).collect(),
+            inconclusive_required_checks: Vec::new(),
+            unreported_required_checks: Vec::new(),
+            requires_status_checks: Some(true),
+            policy_read_failure: None,
+            merged_proof_gap: None,
+            merge_base: None,
+        }
+    };
+
+    for (case, conflicting, failed, pending, passed, expect_refused, human_action, add_reject) in [
+        (
+            "failed_required_check",
+            false,
+            &["Check/Clippy/Test"][..],
+            &[][..],
+            &[][..],
+            false,
+            None,
+            false,
+        ),
+        (
+            "pending_required_check",
+            false,
+            &[][..],
+            &["Test shard 1"][..],
+            &[][..],
+            false,
+            None,
+            false,
+        ),
+        (
+            "conflicting_pr",
+            true,
+            &[][..],
+            &[][..],
+            &["Check/Clippy/Test"][..],
+            false,
+            None,
+            false,
+        ),
+        (
+            "human_action_still_refused",
+            true,
+            &[][..],
+            &[][..],
+            &[][..],
+            true,
+            Some("Rotate the secret first."),
+            false,
+        ),
+        (
+            "higher_risk_answer_still_refused",
+            true,
+            &[][..],
+            &[][..],
+            &[][..],
+            true,
+            None,
+            true,
+        ),
+    ] {
+        let mut fx = fixture();
+        orbit_core::bootstrap::init::init_workspace_at_root(
+            &orbit_common::Env::capture(),
+            &fx.global,
+            orbit_core::bootstrap::init::InitOptions {
+                global_only: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let task_id = fx.task(&format!("Published blocked task ({case})"));
+        let branch = format!("orbit/{task_id}-01234567");
+        let pipeline_yaml: serde_yaml::Value =
+            serde_yaml::from_str(include_str!("../../../assets/jobs/task_pr_pipeline.yaml"))
+                .unwrap();
+        let step_index = |step_id: &str| -> u32 {
+            pipeline_yaml["spec"]["steps"]
+                .as_sequence()
+                .unwrap()
+                .iter()
+                .position(|step| step["id"].as_str() == Some(step_id))
+                .unwrap_or_else(|| panic!("task_pr_pipeline.yaml missing step `{step_id}`"))
+                as u32
+        };
+        let repo_head = String::from_utf8(
+            crate::git_test_support::command()
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&fx.repo)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        let bare_remote = fx._root.path().join("origin.git");
+        assert!(
+            crate::git_test_support::command()
+                .args(["init", "--bare", "-q", bare_remote.to_str().unwrap()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let instead_of = format!("url.{}.insteadOf", bare_remote.display());
+        for args in [
+            vec!["branch", &branch, "HEAD"],
+            vec!["remote", "add", "origin", "https://github.com/o/r.git"],
+            vec!["config", &instead_of, "https://github.com/o/r.git"],
+            vec!["push", "-q", "origin", "HEAD:refs/heads/main"],
+            vec!["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")],
+            vec!["fetch", "-q", "origin"],
+        ] {
+            assert!(
+                crate::git_test_support::command()
+                    .args(args)
+                    .current_dir(&fx.repo)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let pr_json = fx._root.path().join("pr.json");
+        std::fs::write(
+            &pr_json,
+            json!({
+                "number": 17,
+                "state": "OPEN",
+                "headRefName": branch,
+                "headRefOid": repo_head,
+                "baseRefName": "main",
+                "url": "https://github.com/o/r/pull/17",
+                "autoMergeRequest": null,
+                "mergedAt": null,
+                "mergeCommit": null,
+                "mergeable": if conflicting { "CONFLICTING" } else { "MERGEABLE" },
+                "mergeStateStatus": if conflicting { "DIRTY" } else { "BLOCKED" },
+                "statusCheckRollup": [],
+                "reviewDecision": "",
+                "isDraft": true,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let bin = fx._root.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let gh = bin.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n[ \"$1 $2 $3\" = \"pr view 17\" ] || exit 99\ncat '{}'\n",
+                pr_json.display()
+            ),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path_val = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .unwrap();
+        let mut env_vars: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+            orbit_common::Env::capture()
+                .vars()
+                .filter(|(k, _)| *k != "PATH")
+                .map(|(k, v)| (k.to_os_string(), v.to_os_string()))
+                .collect();
+        env_vars.push((std::ffi::OsString::from("PATH"), path_val));
+        let test_env = orbit_common::Env::from_vars(env_vars);
+        let forge = Arc::new(BlockerForge(make_blockers(
+            &repo_head,
+            &branch,
+            conflicting,
+            failed,
+            pending,
+            passed,
+        )));
+        fx.runtime = orbit_core::test_support::with_runtime_env(
+            orbit_core::runtime::with_automation_execution_location(
+                orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge),
+                Some(orbit_types::task::ExecutionLocation {
+                    machine_id: "hm_fixture".into(),
+                    machine_name: None,
+                }),
+            ),
+            test_env,
+        );
+
+        let workspace = fx.runtime.base().workspace_id().unwrap();
+        let source_run = orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .insert_job_run(
+                "task_pr_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({"task_id": task_id, "task_ids": [task_id]})),
+                None,
+            )
+            .unwrap();
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .mark_job_run_running(&source_run.run_id, Utc::now(), 999_999_999)
+            .unwrap();
+        let task_spec = task::get_task(fx.runtime.stored(), &task_id)
+            .unwrap()
+            .spec_digest();
+        let mut pipeline = orbit_types::workflow::PipelineState::new(
+            source_run.run_id.clone(),
+            source_run.job_id.clone(),
+            json!({"task_id": task_id, "task_ids": [task_id]}),
+        );
+        for (id, output) in [
+            (
+                "worktree",
+                json!({
+                    "head_ref": branch,
+                    "base_sha": repo_head,
+                    "job_run_id": source_run.run_id,
+                }),
+            ),
+            (
+                "commit",
+                json!({
+                    "phase": "commit",
+                    "decision": "performed",
+                    "committed": true,
+                    "task_id": task_id,
+                    "job_run_id": source_run.run_id,
+                    "base_sha": repo_head,
+                    "commit_sha": repo_head,
+                }),
+            ),
+            (
+                "prepare_branch",
+                json!({
+                    "phase": "prepare",
+                    "base": "main",
+                    "base_ref": "origin/main",
+                    "base_sha": repo_head,
+                    "head": branch,
+                    "head_sha": repo_head,
+                    "remote_sha": null,
+                    "sync_required": true,
+                }),
+            ),
+            (
+                "sync_base",
+                json!({
+                    "phase": "rebase",
+                    "base": "main",
+                    "base_ref": "origin/main",
+                    "base_sha": repo_head,
+                    "head": branch,
+                    "head_sha_before": repo_head,
+                    "head_sha": repo_head,
+                    "rewritten": false,
+                    "remote_sha_before": null,
+                }),
+            ),
+            (
+                "push",
+                json!({
+                    "phase": "push",
+                    "local_sha": repo_head,
+                    "branch": branch,
+                    "remote_sha_before": null,
+                }),
+            ),
+            (
+                "pr_open",
+                json!({
+                    "phase": "pr_open",
+                    "pr_number": "17",
+                    "head": branch,
+                    "base": "main",
+                    "base_ref": "origin/main",
+                    "base_sha": repo_head,
+                    "pr_url": "https://github.com/o/r/pull/17",
+                }),
+            ),
+        ] {
+            let index = step_index(id);
+            pipeline.record_step(index, JobRunState::Success, Some(output.clone()), None);
+            pipeline.record_pipeline_output(id, output);
+            orbit_core::test_support::EngineHost::new(&fx.runtime)
+                .complete_job_run_step(
+                    &source_run.run_id,
+                    &orbit_store::JobRunStepParams {
+                        step_index: index as usize,
+                        target_type: orbit_types::workflow::JobTargetType::Activity,
+                        target_id: id.into(),
+                        state: JobRunState::Success,
+                        started_at: source_run.created_at,
+                        finished_at: Utc::now(),
+                        duration_ms: Some(1),
+                        exit_code: Some(0),
+                        lock_wait_ms: None,
+                        agent_response_json: None,
+                        error_code: None,
+                        error_message: None,
+                    },
+                )
+                .unwrap();
+        }
+        orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+            &fx.runtime,
+            &source_run.run_id,
+            JobRunState::Failed,
+            Utc::now(),
+            Some(1),
+            orbit_store::TaskReservationReleaseReason::RunTerminal,
+        )
+        .unwrap();
+        pipeline.record_failure_activity(
+            "pr_failure_handoff".into(),
+            "complete_pr".into(),
+            json!({
+                "decision": "review_completion_failure",
+                "candidate_preserved": true,
+                "failed_step_id": "complete_pr",
+                "handoff_run_id": source_run.run_id,
+                "task_id": task_id,
+                "task_spec_digest": task_spec,
+                "pr_number": "17",
+            }),
+        );
+        orbit_core::app::run::write_run_state(fx.runtime.stored(), &source_run.run_id, &pipeline)
+            .unwrap();
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                &task_id,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Blocked),
+                    status_note: Some("PR checks failed or conflicted".into()),
+                    job_run_id: Some(source_run.run_id.clone()),
+                    external_refs: vec![ExternalRef {
+                        system: "github-pr".into(),
+                        id: "17".into(),
+                        url: Some("https://github.com/o/r/pull/17".into()),
+                    }],
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .unwrap();
+        let episode = task::get_task_history(fx.runtime.stored(), &task_id)
+            .unwrap()
+            .into_iter()
+            .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
+            .unwrap();
+        let mut requeue_opt = DecisionAnswer::plain("requeue", "Requeue", "Return to backlog");
+        requeue_opt.option = Some(DecisionOption {
+            summary: "Requeue".into(),
+            rewrite: None,
+            action: Some(DecisionAction::Requeue),
+        });
+        let mut answers = vec![requeue_opt];
+        if add_reject {
+            let mut reject_opt = DecisionAnswer::plain("reject", "Reject", "Drop the task");
+            reject_opt.option = Some(DecisionOption {
+                summary: "Reject".into(),
+                rewrite: None,
+                action: Some(DecisionAction::Reject),
+            });
+            answers.push(reject_opt);
+        }
+        let mut request = DecisionRequest::new(
+            task_id.clone(),
+            DecisionGate::BlockTriage,
+            answers,
+            DecisionBinding::BlockEpisode {
+                episode: episode
+                    .at
+                    .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+            },
+            "final_recovery".into(),
+            Utc::now(),
+        )
+        .with_summary("Published candidate stopped".into(), Some("requeue".into()));
+        if let Some(action) = human_action {
+            request.human_action = Some(action.into());
+        }
+        fx.runtime
+            .stored()
+            .stores()
+            .task_history()
+            .update_task_history(
+                &task_id,
+                orbit_store::contract::TaskHistoryUpdateParams {
+                    actor: "system".into(),
+                    append_history: vec![request.history_entry("system")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        // Confirm the requeue is refused specifically for checks or conflict.
+        let requeue_err = task::update_task_as_human(
+            &fx.runtime,
+            &task_id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+            "human:operator".into(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            requeue_err.contains("required checks")
+                || requeue_err.contains("conflicts with its base"),
+            "{case}: expected checks/conflict requeue refusal, got: {requeue_err}"
+        );
+
+        // Normal derived reads still clear `recommended` when requeue is refused.
+        let derived = task::get_task_decision_requests(&fx.runtime, &task_id).unwrap();
+        let shown = derived.iter().find(|r| r.id == request.id).unwrap();
+        assert_eq!(
+            shown.recommended, None,
+            "{case}: derived read clears refused requeue recommendation"
+        );
+
+        let mandate = fx.mandate(&task_id);
+        fx.grant(&mandate, &["recover"]);
+        let cycle = fx.cycle_run(&mandate, &format!("recover-checks-{case}"));
+        fx.begin_cycle(&cycle, Utc::now());
+        fx.as_brokered_cycle(&mandate, &cycle, || {
+            let error = fx
+                .agent_call(
+                    "orbit.task.resume_delivery",
+                    json!({
+                        "id": task_id,
+                        "run_id": "jrun-unobserved",
+                        "diagnosis": "Repair failing checks or conflict",
+                        "workspace": workspace,
+                    }),
+                )
+                .unwrap_err();
+            if expect_refused {
+                assert!(
+                    error.contains("resident_recovery_decision_refused"),
+                    "{case}: expected decision refusal, got: {error}"
+                );
+            } else {
+                assert!(
+                    !error.contains("resident_recovery_decision_refused")
+                        && error.contains("source run missing"),
+                    "{case}: recovery must proceed past open requeue decision, got: {error}"
+                );
+            }
+        });
+    }
+}

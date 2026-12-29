@@ -16,12 +16,14 @@ use crate::app::task::ActFailure;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::decision::act::checked_write_call;
 use crate::app::task::decision::act::operator_session;
+use crate::app::task::decision::admissibility::ensure_waiting_advice_holds;
 use crate::app::task::decision::answering::act::{
-    ActCalled, complete_when_every_act_applied, preflight_backlog_returns, run_act_apply,
+    ActCalled, complete_when_every_act_applied, preflight_acts, run_act_apply,
 };
 #[cfg(feature = "test-support")]
 use crate::app::task::decision::answering::answer_checkpoint;
 use crate::app::task::decision::answering::fresh::{admit_derived_answer, evaluate_derived_answer};
+use crate::app::task::decision::answering::option::OptionBacklogPreflight;
 use crate::app::task::decision::answering::plugin_apply::run_plugin_decision_apply;
 use crate::app::task::decision::answering::resident::resident_triage_refusal;
 use crate::app::task::decision::answering::{decision_comment, ensure_request_answerable, option};
@@ -30,7 +32,7 @@ use crate::app::task::decision::council::council_call_session;
 use crate::app::task::decision::handoff_landing::admit_handoff_landing;
 use crate::app::task::decision::handoff_landing::handoff_answer_refused;
 use crate::app::task::decision::listing::find_decision_request;
-use crate::app::task::decision::query::local_task_decision_requests;
+use crate::app::task::decision::query::{DecisionInputs, local_task_decision_requests};
 use crate::app::task::get_decision_request;
 use crate::app::task::get_task_decision_requests;
 use crate::app::task::{TaskDispatchPort, TaskRecords, TaskReviewPort};
@@ -47,13 +49,17 @@ pub(super) struct AnswerAuthor {
 }
 
 /// What an answer's apply step takes besides the request: the history its
-/// own status update records, and the backlog returns the delivery refused
-/// when read before the lock.
-pub(super) struct AnswerAdmission {
-    pub(super) resolution_history: Vec<TaskHistoryEntry>,
-    pub(super) backlog_refusals: Vec<String>,
+/// own status update records, the calls that would be refused when read
+/// before the lock, the local inputs observed under the lock, and any
+/// block-triage backlog-return preflight captured ahead of the lock.
+pub(in crate::app::task::decision::answering) struct AnswerAdmission {
+    pub(in crate::app::task::decision::answering) resolution_history: Vec<TaskHistoryEntry>,
+    pub(in crate::app::task::decision::answering) act_refusals: Vec<String>,
+    pub(in crate::app::task::decision::answering) inputs: DecisionInputs,
+    pub(in crate::app::task::decision::answering) backlog_preflight: Option<OptionBacklogPreflight>,
 }
 
+/// Apply `answer_id` to `request_id` on behalf of the human
 /// `actor_label`, returning the request as it then reads (`answered`).
 ///
 /// `provenance` names the surface the answer arrived through (for
@@ -289,6 +295,9 @@ pub(super) fn answer_decision_request_admitted(
     if provenance.as_deref() == Some("dashboard") {
         admit(&located)?;
     }
+    // Orbit's advice to keep the task blocked is checked again at the press:
+    // another answer may have become possible since it was shown.
+    ensure_waiting_advice_holds(rt, &located, answer_id)?;
     // An answer derived from candidate, review or forge evidence is judged
     // eligible from fresh evidence now, with no lock held, whatever the
     // caller last saw; the lock below admits it only on unchanged inputs.
@@ -314,7 +323,17 @@ pub(super) fn answer_decision_request_admitted(
     };
     // An act's backlog return is judged against the forge and the remote
     // now, with no lock held; the lock below only reads what this found.
-    let backlog_refusals = preflight_backlog_returns(rt, &located, answer_id, &actor_label)?;
+    let act_refusals = preflight_acts(rt, &located, answer_id, &actor_label)?;
+    // A block-triage option's rewrite candidate-stranding and published
+    // backlog-return authentication read the forge and remote Git now, with
+    // no lock held; the lock below admits them only on unchanged local inputs.
+    let mut backlog_preflight = option::preflight_option_backlog_return(
+        rt,
+        &task_id,
+        request_id,
+        answer_id,
+        derived.as_ref(),
+    )?;
     #[cfg(feature = "test-support")]
     answer_checkpoint::notify();
     let note = note
@@ -322,6 +341,7 @@ pub(super) fn answer_decision_request_admitted(
         .filter(|value| !value.is_empty());
     let mut answered = None;
     let mut deferred = None;
+    let mut deferred_update = None;
     let mut plugin_apply = None;
     let mut act_apply = None;
     let mut landing = None;
@@ -415,13 +435,17 @@ pub(super) fn answer_decision_request_admitted(
                     .find(|candidate| candidate.id == request.id);
                 return Ok(());
             }
-            // A blocked task's reject option commits its status and this
-            // answer's resolution in one store update, so the resolution
-            // is composed before the apply step instead of after it.
-            let rejects_blocked = request.gate == DecisionGate::BlockTriage
-                && chosen_option
-                    .is_some_and(|option| option.action == Some(DecisionAction::Reject));
-            let early = rejects_blocked.then(|| vec![compose(&request.id, None, None).1]);
+            // Every decision reject commits its status and this answer's
+            // resolution in one store update, so the resolution is composed
+            // before the apply step instead of after it.
+            let rejects_decision = chosen_option
+                .is_some_and(|option| option.action == Some(DecisionAction::Reject))
+                || (matches!(
+                    request.gate,
+                    DecisionGate::ProposedApproval | DecisionGate::ReviewApproval
+                ) && chosen_option.is_none()
+                    && answer_id == "reject");
+            let early = rejects_decision.then(|| vec![compose(&request.id, None, None).1]);
             let effects = apply_decision_answer(
                 rt,
                 &request,
@@ -431,10 +455,13 @@ pub(super) fn answer_decision_request_admitted(
                 provenance.as_deref(),
                 AnswerAdmission {
                     resolution_history: early.clone().unwrap_or_default(),
-                    backlog_refusals: backlog_refusals.clone(),
+                    act_refusals: act_refusals.clone(),
+                    inputs,
+                    backlog_preflight: backlog_preflight.take(),
                 },
             )?;
             deferred = effects.deferred_approval;
+            deferred_update = effects.deferred_update;
             plugin_apply = effects.plugin_apply;
             act_apply = effects.act_apply;
             if early.is_none() {
@@ -480,10 +507,13 @@ pub(super) fn answer_decision_request_admitted(
             .find(|candidate| candidate.id == request_id);
     }
     after_commit();
-    // A review approval's effects on other records run only once this
-    // task's lock is released.
+    // An approval, rejection or task update's effects on other records and
+    // the forge run only once this task's lock is released.
     if let Some(effects) = deferred {
         task::run_deferred_approval_effects(rt, effects);
+    }
+    if let Some(effects) = deferred_update {
+        task::run_deferred_task_update_effects(rt, effects);
     }
     if let Some(call) = plugin_apply {
         let task_id = call.task_id.clone();

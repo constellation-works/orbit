@@ -316,6 +316,42 @@ fn base_without_required_checks_is_green_only_when_reported_checks_pass() {
         assert_eq!(answer.tip_sha, tip, "{rollup}");
         assert_eq!(answer.green, green, "{rollup}");
     }
+
+    use orbit_engine::CheckState::{Failed, Passed, Pending};
+
+    for conclusion in ["SKIPPED", "NEUTRAL"] {
+        for (ancestor_conclusion, ancestor_state) in [("FAILURE", Failed), ("SUCCESS", Passed)] {
+            for required in [&[][..], &["test"][..]] {
+                let scratch = TempDir::new().unwrap();
+                let tip = "a".repeat(40);
+                let ancestor = "b".repeat(40);
+                let tip_rollup = rollup(&[("test", "COMPLETED", Some(conclusion))]);
+                let ancestor_rollup = rollup(&[("test", "COMPLETED", Some(ancestor_conclusion))]);
+                let target = serde_json::json!({"oid": tip, "statusCheckRollup": tip_rollup,
+                "history": {"nodes": [
+                    {"oid": tip, "statusCheckRollup": tip_rollup,
+                        "parents": {"nodes": [{"oid": ancestor}]}},
+                    {"oid": ancestor, "statusCheckRollup": ancestor_rollup,
+                        "parents": {"nodes": []}}
+                ]}});
+                let checks = with_base_ref(scratch.path(), &target, required, |forge, deadline| {
+                    forge.base_branch_checks(scratch.path(), "agent-main", deadline)
+                })
+                .unwrap();
+                assert!(
+                    !checks.green,
+                    "{conclusion}, {ancestor_conclusion}, {required:?}"
+                );
+                let history =
+                    with_base_ref(scratch.path(), &target, required, |forge, deadline| {
+                        forge.base_branch_history(scratch.path(), "agent-main", deadline)
+                    })
+                    .unwrap();
+                assert_eq!(history[0].state, Some(Pending));
+                assert_eq!(history[1].state, Some(ancestor_state));
+            }
+        }
+    }
 }
 
 /// The base history follows first parents from the tip. Only an explicit

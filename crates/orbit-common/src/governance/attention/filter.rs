@@ -1,7 +1,9 @@
 //! Shared validation and AND-across / OR-within item filters.
 
 use orbit_types::task::TaskStatus;
-use orbit_types::tool::{AttentionAwaits, AttentionItem, AttentionKind, AttentionSeverity};
+use orbit_types::tool::{
+    AttentionAwaits, AttentionItem, AttentionKind, AttentionOthers, AttentionSeverity,
+};
 use serde_json::Value;
 use std::str::FromStr;
 
@@ -126,8 +128,12 @@ impl AttentionFilter {
 
     /// Whether a derived item passes every item filter (AND across, OR within).
     pub fn matches(&self, item: &AttentionItem) -> bool {
+        self.matches_awaits(item) && self.matches_but_awaits(item)
+    }
+
+    /// Whether a derived item passes every item filter other than `awaits`.
+    pub fn matches_but_awaits(&self, item: &AttentionItem) -> bool {
         if !self.selected(item.kind)
-            || !self.matches_awaits(item)
             || self.severity.is_some_and(|min| item.severity < min)
             || self
                 .older_than
@@ -141,6 +147,28 @@ impl AttentionFilter {
     /// Whether `item` waits for one of the selected parties.
     pub fn matches_awaits(&self, item: &AttentionItem) -> bool {
         self.awaits.is_empty() || self.awaits.contains(&item.awaits)
+    }
+
+    /// The summary of what `awaits` leaves out, for a read that selects it.
+    pub fn others(&self) -> Option<AttentionOthers> {
+        (!self.awaits.is_empty()).then(AttentionOthers::default)
+    }
+
+    /// Keep the items that wait for a selected party and count the rest in
+    /// `others`. The items have passed every other filter.
+    pub fn set_apart_others(&self, items: &mut Vec<AttentionItem>, others: &mut AttentionOthers) {
+        items.retain(|item| {
+            let selected = self.matches_awaits(item);
+            if !selected {
+                *others.by_kind.entry(item.kind).or_default() += 1;
+                if item.kind == AttentionKind::NoticeOpen
+                    && item.detail["notice_kind"] == "incident"
+                {
+                    others.incidents.push(item.clone());
+                }
+            }
+            selected
+        });
     }
 
     /// Apply the task filters before reading a task-backed source.

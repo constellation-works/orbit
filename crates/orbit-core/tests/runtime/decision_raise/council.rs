@@ -312,6 +312,67 @@ impl Council {
             .remove(0)
     }
 
+    /// The number of history entries stored for `task_id`.
+    fn history_len(&self, task_id: &str) -> usize {
+        task::get_task_row(self.fx.runtime.stored(), task_id)
+            .unwrap()
+            .history
+            .len()
+    }
+
+    /// The versioned snapshot, the bounded view paged one entry at a time and
+    /// the dashboard summary row of `holder` all serve `visible` history
+    /// entries, with the ballot carrying `note` among them only when
+    /// `unsealed`.
+    fn assert_paged_history(&self, holder: &str, note: &str, visible: usize, unsealed: bool) {
+        let workspace = self.fx.runtime.base().workspace_id().unwrap();
+        let show = |input: Value| {
+            orbit_core::adapter::tool_execution::run_tool(
+                &self.fx.runtime,
+                "orbit.task.show",
+                input,
+            )
+            .unwrap()
+        };
+
+        let snapshot = show(json!({"id": holder, "workspace": workspace, "snapshot": true}));
+        assert_eq!(snapshot["history_total"], visible, "{snapshot}");
+        assert_eq!(snapshot["history"].as_array().unwrap().len(), visible);
+        assert_eq!(snapshot.to_string().contains(note), unsealed, "{snapshot}");
+
+        let mut paged = Vec::new();
+        for offset in 0..visible {
+            let page = show(json!({
+                "id": holder,
+                "workspace": workspace,
+                "view": "bounded",
+                "history_offset": offset,
+                "limit": 1,
+            }));
+            assert_eq!(page["history_total"], visible, "{page}");
+            let next = Some(offset + 1).filter(|next| *next < visible);
+            assert_eq!(
+                page["history_pagination"]["next_offset"],
+                json!(next),
+                "{page}"
+            );
+            paged.extend(page["history"].as_array().unwrap().clone());
+        }
+        assert_eq!(Value::Array(paged), snapshot["history"]);
+
+        let row = task::get_task_row(self.fx.runtime.stored(), holder).unwrap();
+        let rows = task::exec(
+            &core_for_command(self.fx.operator()),
+            Command::Read(task::Read::Rows(Box::new(task::RowsRead {
+                rows: vec![row],
+                riskiness: None,
+            }))),
+        )
+        .and_then(task::Outcome::into_rows)
+        .unwrap();
+        assert_eq!(rows[0]["history_count"], visible, "{}", rows[0]);
+    }
+
     fn status(&self, task_id: &str) -> TaskStatus {
         task::get_task(self.fx.runtime.stored(), task_id)
             .unwrap()
@@ -2351,7 +2412,236 @@ crate::scenario_table!(
     an_effort_the_workspace_crew_cannot_run_is_never_seated,
     a_raiser_on_one_effort_of_a_crew_sits_out_for_the_family,
     doctor_checks_each_council_member_for_inspection,
+    open_council_ballots_stay_sealed_on_task_reads_and_resident_cards,
 );
+
+fn open_council_ballots_stay_sealed_on_task_reads_and_resident_cards() {
+    let council = Council::new("machine_approval = \"shadow\"\norbit = \"quorum\"\n");
+    let (holder, request) = council.raise_chore("sealed-ballot-chore");
+    let run = council.council_run(&holder, "council-sealed-reads");
+    assert_eq!(council.seat(&run, &holder)["seated"], true);
+
+    let distinctive_note = "unique-sealed-ballot-rationale-98234";
+    council
+        .ballot_with(
+            &run,
+            GEM,
+            json!({
+                "id": request,
+                "answer": "approve",
+                "checked": [{"id": request, "confirmed": "Checked call card."}],
+                "note": distinctive_note,
+            }),
+        )
+        .unwrap();
+
+    // 1. Raiser calling `orbit.task.show` (full) must not see open council ballots.
+    let task_full = orbit_core::adapter::tool_execution::run_tool(
+        &council.fx.runtime,
+        "orbit.task.show",
+        json!({"id": holder}),
+    )
+    .unwrap();
+    let full_text = task_full.to_string();
+    assert!(
+        !full_text.contains(distinctive_note) && !full_text.contains("act_council_ballot"),
+        "full task show must not expose open council ballots: {full_text}"
+    );
+
+    // 2. Raiser calling `orbit.task.show` with `fields: ["history"]` or `field: "history"`.
+    for input in [
+        json!({"id": holder, "fields": ["history"]}),
+        json!({"id": holder, "field": "history"}),
+    ] {
+        let hist = orbit_core::adapter::tool_execution::run_tool(
+            &council.fx.runtime,
+            "orbit.task.show",
+            input,
+        )
+        .unwrap();
+        let hist_text = hist.to_string();
+        assert!(
+            !hist_text.contains(distinctive_note) && !hist_text.contains("act_council_ballot"),
+            "task show history projection must not expose open council ballots: {hist_text}"
+        );
+    }
+
+    // 3. Raiser calling `orbit.task.list` with `fields: ["history"]`.
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &council.fx.runtime,
+        "orbit.task.list",
+        json!({"fields": ["history"]}),
+    )
+    .unwrap();
+    let list_text = listed.to_string();
+    assert!(
+        !list_text.contains(distinctive_note) && !list_text.contains("act_council_ballot"),
+        "task list history projection must not expose open council ballots: {list_text}"
+    );
+
+    // 3b. The versioned and bounded pages and the summary row leave the ballot
+    // out of their entries and their counts.
+    let stored = council.history_len(&holder);
+    council.assert_paged_history(&holder, distinctive_note, stored - 1, false);
+
+    // 4. Residents page card (`resident::Command::Card`)
+    // referencing the open act request must seal its ballots and tally.
+    let mandate = task::add_task(
+        &council.fx.runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "Resident watching acts".into(),
+            description: "Watch open act requests.".into(),
+            acceptance_criteria: vec!["Watches.".into()],
+            complexity: TaskComplexity::Low,
+            tags: vec!["resident".into()],
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let checkpoint = orbit_types::workflow::ResidentComment::Checkpoint(Box::new(
+        orbit_types::workflow::ResidentCheckpoint {
+            schema: 1,
+            mandate: mandate.clone(),
+            cycle: "c-1".into(),
+            run_id: "jrun-resident-1".into(),
+            crew: "sol".into(),
+            recovery_of: None,
+            wake: orbit_types::workflow::ResidentCheckpointWake {
+                reasons: vec!["heartbeat".into()],
+                digest: format!("sha256:{}", "a".repeat(64)),
+            },
+            authority: orbit_types::workflow::ResidentCheckpointAuthority {
+                rights: Vec::new(),
+                observe_only: true,
+                narrowed_by: None,
+            },
+            actions: Vec::new(),
+            decisions: Vec::new(),
+            consensus_decisions: Vec::new(),
+            requests: vec![orbit_types::workflow::ResidentCheckpointRequest {
+                id: "req-1".into(),
+                decision_request: request.clone(),
+                task: holder.clone(),
+                blocking: true,
+            }],
+            costs: Vec::new(),
+            notes: "watching".into(),
+            next_wake: orbit_types::workflow::ResidentNextWake {
+                reason: "heartbeat".into(),
+                not_before: Utc::now() + Duration::hours(1),
+            },
+            continuity: "off".into(),
+            continuity_reason: None,
+            outcome: "waiting".into(),
+            probe: false,
+            error: None,
+            conversation_ref: None,
+        },
+    ));
+    let mandate_body = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Watch open act requests.",
+        "exit_criteria": ["All watched requests settled."],
+        "workspaces": [council.fx.runtime.base().workspace_id().unwrap()],
+        "watch": {"tasks": [holder], "tags": []},
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120},
+    });
+    let scratch = council.fx.repo.join(".orbit/tmp");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let mandate_source = scratch.join("mandate.json");
+    std::fs::write(&mandate_source, mandate_body.to_string()).unwrap();
+    let (tool_name, tool_input) = orbit_types::tool::tool_family_call(
+        "orbit.task.artifact.put",
+        json!({
+            "id": mandate,
+            "path": "resident/mandate.json",
+            "source_path": mandate_source.display().to_string(),
+        }),
+    );
+    let env = orbit_common::Env::capture();
+    let put_rt = orbit_core::test_support::with_runtime_env(council.fx.operator(), env.clone());
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        &put_rt,
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name: &tool_name,
+            input: tool_input,
+            agent_override: None,
+            model_override: None,
+            entry_point: orbit_core::adapter::command::ToolEntryPoint::Mcp,
+            session_context: ToolSessionContext {
+                effective_capabilities: [McpCapability::Operator].into(),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    orbit_engine::RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&council.fx.runtime),
+        &mandate,
+        orbit_engine::TaskAutomationUpdate {
+            append_comments: vec![orbit_types::task::TaskComment {
+                actor: None,
+                at: Utc::now(),
+                by: "resident".into(),
+                message: serde_json::to_string(&checkpoint).unwrap(),
+                operation_id: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let card = orbit_core::app::resident::exec(
+        &core_for_command(council.fx.operator()),
+        orbit_core::app::resident::Command::Card {
+            task_id: mandate.clone(),
+            operator: true,
+        },
+    )
+    .unwrap()
+    .into_value();
+    let card_text = card.to_string();
+    assert!(
+        !card_text.contains(distinctive_note),
+        "resident card must not expose open council ballots: {card_text}"
+    );
+    let open_dec = card["open_decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == request)
+        .expect("resident card includes the open act request");
+    assert_eq!(
+        open_dec["act_council"]["panel"]["votes_cast"], 1,
+        "{open_dec}"
+    );
+    assert!(
+        open_dec["act_council"]["panel"].get("ballots").is_none(),
+        "resident card must seal ballots while open: {open_dec}"
+    );
+    assert!(
+        open_dec["act_council"]["panel"].get("tally").is_none(),
+        "resident card must seal shadow tally while open: {open_dec}"
+    );
+
+    // 5. Once the operator closes the request, task history and decision show unseal the ballot.
+    council.answer(&request, "2").unwrap();
+    let closed_hist = orbit_core::adapter::tool_execution::run_tool(
+        &council.fx.runtime,
+        "orbit.task.show",
+        json!({"id": holder, "field": "history"}),
+    )
+    .unwrap();
+    assert!(
+        closed_hist.to_string().contains(distinctive_note),
+        "closed request unseals ballots in task history: {closed_hist}"
+    );
+    let stored = council.history_len(&holder);
+    council.assert_paged_history(&holder, distinctive_note, stored, true);
+}
 
 fn doctor_checks_each_council_member_for_inspection() {
     use orbit_core::app::doctor::{WorkspaceDoctorStatus, doctor_report_probes};

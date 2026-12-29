@@ -253,6 +253,14 @@ impl TaskCommitBoundary {
         Ok(boundary)
     }
 
+    /// Whether this thread is currently inside any partition's boundary section.
+    ///
+    /// Callers taking a separate lock outside the boundary use this to avoid
+    /// blocking while already holding a boundary lock.
+    pub fn in_boundary_section() -> bool {
+        BoundaryDepth::any()
+    }
+
     /// Run a status-only observation whose ordinary sections on this thread
     /// pass a queued admission, recovery or commit instead of waiting behind
     /// it at the turnstile.

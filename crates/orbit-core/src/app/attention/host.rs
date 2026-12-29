@@ -14,7 +14,7 @@ use orbit_types::tool::{
 };
 use serde_json::json;
 
-use super::awaited_party::is_sign_in_check;
+use super::awaited_party::{check_stops_work, is_sign_in_check};
 use super::source::{attention_reason_full, attention_reason_parts};
 use crate::runtime::Run;
 
@@ -107,6 +107,9 @@ fn doctor_item(
             "checks": failing.iter().take(DETAIL_CHECK_CAP).collect::<Vec<_>>(),
             "checks_truncated": failing.len() > DETAIL_CHECK_CAP,
             "sign_in_needed": failing.iter().any(|check| is_sign_in_check(&check.check)),
+            "work_stopped": failing
+                .iter()
+                .any(|check| check_stops_work(&check.check, &check.status)),
         }),
         next,
         cause: None,

@@ -67,7 +67,7 @@ pub(super) use delivery::{
     git_merge, pr_checks_watch, pr_complete, pr_failure_handoff, pr_open, pr_promote,
     ship_done_attribution,
 };
-pub use delivery::{handoff_land, landing_wait_gate_cleared};
+pub use delivery::{handoff_land, landing_merged_past_head, landing_wait_gate_cleared};
 pub use git::fetch_remote_base;
 pub(crate) use git::orbit_committer_identity;
 pub use operations::process::{

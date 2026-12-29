@@ -81,9 +81,9 @@ pub(crate) use authentication::{
 };
 pub use candidate::task_has_discardable_candidate;
 pub(crate) use candidate::{
-    guard_uncommitted_requeue, handoff_receipt, held_candidate_requeue, kept_claim_requeue,
-    preserved_candidate_bound_with, refused_pr_candidate_requeue, rewrite_strands_candidate,
-    rewrite_strands_candidate_with, run_published_through_pipeline,
+    finished_change_at_stake, guard_uncommitted_requeue, handoff_receipt, held_candidate_requeue,
+    kept_claim_requeue, preserved_candidate_bound_with, refused_pr_candidate_requeue,
+    rewrite_strands_candidate, rewrite_strands_candidate_with, run_published_through_pipeline,
 };
 pub use operator::{OperatorRequeueDisposition, requeue_task_as_operator};
 pub(crate) use operator::{

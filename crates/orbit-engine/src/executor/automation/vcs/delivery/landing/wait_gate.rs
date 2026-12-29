@@ -26,6 +26,26 @@ use crate::executor::automation::vcs::pr::{
 use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
 use crate::executor::automation::vcs::worktree::fetched_origin_tip;
 
+/// Whether the pull request merged at a head past `reserved_head`. A new
+/// attempt can still prove and settle that delivery after the base-update
+/// reservation on `reserved_head` expired. A read that fails proves nothing.
+pub fn landing_merged_past_head<H: HostEnvironment + ?Sized>(
+    host: &H,
+    context: &HandoffLandingContext,
+    reserved_head: &str,
+) -> bool {
+    let HandoffDelivery::PullRequest { number } = context.candidate.delivery else {
+        return false;
+    };
+    read_pr_status(host, &context.workspace_path, &number.to_string()).is_ok_and(|status| {
+        matches!(classify_pr_state(&status), PrMergeState::Merged)
+            && status
+                .head_sha
+                .as_deref()
+                .is_some_and(|head| head != reserved_head)
+    })
+}
+
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks
 /// every gate and identity before it may merge.

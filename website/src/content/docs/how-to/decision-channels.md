@@ -104,13 +104,34 @@ normalized question (case- and whitespace-insensitive), topic, and equal
 option count: each plain answer carries an empty act digest, and digests are
 compared per answer in order, so `[[], []]` does not match `[[], [], []]`.
 Retrying the same question and topic with a different number of options on the
-occupied holder is refused until the open request is answered. Act requests
-reuse by act digests (compared per answer in order) and filer; question
-wording is ignored. Supplying `--task` limits an act-request match to that
-holder. The same filer can retry the same acts with a revised question and get
-the existing request. If that holder already has a different open agent or act
-request — for example, the same question with changed acts — the raise is
-refused until it is answered. An approval request that the
+occupied holder is refused until the open request is answered.
+
+An act request is reused only when the filer, the ordered act digests (compared
+per answer, in order) and the target bindings all match. The bindings record, at
+the raise, each named task's revision and status and each written setting's
+value. Question wording is ignored, and `--task` limits the match to that
+holder. The same filer can therefore retry unchanged acts with a revised
+question and get the existing request.
+
+If the filer and act digests match but the bindings have moved, the open request
+is stale:
+
+- Without `--task`, Orbit first returns any current exact match. A stale request
+  with the same filer and ordered act digests remains open when that current
+  request is reused.
+- With `--task` naming its holder, the new request replaces it on that holder,
+  only when every open agent-raised request there is a stale act request from
+  the same filer with the same ordered act digests.
+- Without `--task`, Orbit supersedes the stale requests on holders it filed
+  itself, archives each of those holders whose requests have all been superseded
+  or have expired, then checks admission for a new holder. The request caps and
+  configured-human-crew requirement can refuse it after the stale requests have
+  been superseded, leaving no new holder. A stale request on any other task
+  stays open.
+
+Otherwise, if the holder already has a different open agent or act request — for
+example, the same question with changed acts — the raise is refused until it is
+answered. An approval request that the
 [digest](#request-an-approval-digest) raised on that holder does not block it.
 
 Agent-raised requests have three independent caps, each checked before a new
@@ -143,7 +164,19 @@ A matching command alone is insufficient.
 ### Answer a raised decision
 
 `orbit decision show '<request-id>'` lists each option with its answer ID. The
-recommended option is always `1`:
+raiser's recommended option is always `1`. While the request is open, the JSON
+output also says:
+
+- `undo` on each answer: `state` is `yes`, `no` or `not_stated`, with one
+  `sentence`. Treat `not_stated` as final.
+- `recommendation`: the recommended answer and its `source`. `orbit_checked` means
+  Orbit recommends the answer and has just checked it, with a `reason` and
+  `checked_at`. `agent_opinion` is the pick of the agent that asked.
+  `not_checked` means Orbit could not check it, or has not: a list never checks
+  advice to keep a task blocked, but `show` does. Answering with that advised option
+  checks again: once another answer can go through, Orbit refuses it, says why and
+  keeps the request open.
+
 
 ```bash
 orbit decision answer '<request-id>' 1 --note 'Confirmed with billing.'
@@ -151,8 +184,9 @@ orbit decision answer '<request-id>' 1 --note 'Confirmed with billing.'
 
 You can also press the matching button on the task's dashboard detail.
 Answering records the selected option. If it has no acts, the holder completes
-immediately and unblocks any task waiting on it. If it carries acts, the
-request is recorded as answered while Orbit runs them, but the holder completes
+immediately and unblocks any task waiting on it. If one of its acts can no longer
+run as approved, Orbit refuses the answer, says why and keeps the request open.
+Otherwise, if it carries acts, the request is recorded as answered while Orbit runs them, but the holder completes
 and unblocks dependents only after every selected act succeeds. If an act
 fails, the holder task stays incomplete and dependent tasks stay blocked. Use
 `orbit decision show` to inspect the recorded result of each act. If the task
@@ -171,7 +205,7 @@ above. These commands are CLI only:
 | Command | Effect |
 |---|---|
 | `orbit decision rule-auto <rule> <on\|off>` | Turns auto on or off for one current rule in the workspace's decision corpus. `<rule>` is `topic/rule` or a unique rule ID. The command rewrites that rule's file. Commit the change. |
-| `orbit decision reverse <id>` | Re-opens a request that a precedent, model or peer answered, and restores the task status that answer recorded. Operator only. |
+| `orbit decision reverse <id>` | Re-opens a request that a precedent or model answered, and restores the task status that answer recorded. Operator only. |
 
 ## Existing plugin requests
 

@@ -6,7 +6,6 @@
 import { el, isAggregateView, isCurrentHostToken, workspaceDisplayName } from './common.js';
 import { acknowledgedOf, degradedEntries, unansweredHosts } from './attention.js';
 import { bindItemNavLink } from './attention-actions.js';
-import { attentionSubjectKey } from './attention-words.js';
 import { drainRead } from './operations-drain.js';
 import { drainSentence, drainUnansweredWords, refreshDrainSentenceFacts } from './operations-drain-phone.js';
 import { selectedWorkspace } from './operations-shared.js';
@@ -49,15 +48,27 @@ function drainNode(read, repaint) {
   return closingLine("for-you-drain", where ? `${where}: ${text}` : text, "Drain", "#tasks?dock=drain");
 }
 
-// Whether the reads cover all that a line counts: every host and workspace
-// answered whole, and no source `hides` names was left out.
-function covers(read, hides) {
-  if (read.pending || read.lost) return false;
-  return read.bodies.every((body) => !body.counts?.truncated && !acknowledgedOf(body).length
-    && !unansweredHosts(body).length && !degradedEntries(body).some(hides));
+// Whether one read covers every host, workspace and source `hides` names. A cut
+// list leaves the others uncounted only on a host that ignores `awaits`.
+function bodyCovers(body, hides) {
+  return Boolean(body)
+    && (Boolean(body.others) || !body.counts?.truncated)
+    && !acknowledgedOf(body).length
+    && !unansweredHosts(body).length
+    && !degradedEntries(body).some(hides);
 }
 
-const isIncident = (item) => item.kind === "notice_open" && item.detail?.notice_kind === "incident";
+// Whether one read has complete open-incident notice evidence.
+export function bodyCoversIncidents(body) {
+  return bodyCovers(body, mayHideIncident);
+}
+
+// Whether the reads cover all that a line counts: every host and workspace
+// answered whole, and no source `hides` names was left out.
+function covers(read, hides, bodies = read.bodies) {
+  if (read.pending || read.lost) return false;
+  return bodies.every((body) => bodyCovers(body, hides));
+}
 
 // Kinds whose every item waits for the operator (awaited_party.rs Rule::All(Operator)).
 // Every ByDetail kind, kind "all", empty or unknown kind may hide agent or held items.
@@ -97,7 +108,7 @@ function incidentNode(read) {
   const line = (text, item = null) => closingLine("for-you-incidents", text, "Notices", "#notices", item);
   if (read.failure) return line("Open incidents not read.");
   if (!read.known) return line("Reading open incidents…");
-  const found = [...new Map(read.items.filter(isIncident).map((item) => [item.refs?.notice_id || item.id, item])).values()];
+  const found = [...new Map(read.others.incidents.map((item) => [item.refs?.notice_id || item.id, item])).values()];
   const whole = covers(read, mayHideIncident);
   // "Not all read" is for reads that have ended.
   if (!found.length && !whole) return line(read.pending ? "Reading open incidents…" : "Open incidents not all read.");
@@ -110,28 +121,24 @@ function incidentNode(read) {
   return line(words, found.length === 1 ? found[0] : null);
 }
 
-// What is open and needs nothing from the operator, by subject as the lines
-// above are. Incidents have their own line.
-function othersNode(read, mine) {
+// What is open and needs nothing from the operator. Incidents have their own
+// line, and host warnings that need nobody are on Health only.
+function othersNode(read) {
   const line = (text) => closingLine("for-you-rest", text, "Attention", "#attention");
   if (read.failure) return line("What agents hold was not read.");
   if (!read.known) return line("Reading what agents hold…");
-  const shown = new Set(mine.flatMap((entry) => entry.items.map(attentionSubjectKey)));
-  const count = new Set(read.items
-    .filter((item) => (item.awaits === "agent" || item.awaits === "held") && !isIncident(item))
-    .map(attentionSubjectKey)
-    .filter((key) => !shown.has(key))).size;
-  const whole = covers(read, mayHideOtherItem);
+  const { count, body } = read.others;
+  const whole = covers(read, mayHideOtherItem, body ? [body] : read.bodies);
   if (!count && !whole) return line(read.pending ? "Reading what agents hold…" : "What agents hold was not all read.");
   if (!count) return line("Nothing else is with agents or on hold.");
   const items = count === 1 ? "1 open item is" : `${count} open items are`;
   return line(`${whole ? items : `At least ${items}`} with agents or on hold.`);
 }
 
-/// The three closing lines, as one block. `mine` is For you's lines of the
-/// operator's items; `repaint` draws the page again when a later read lands.
-export function closingNode(read, mine, repaint) {
-  const lines = [drainNode(read, repaint), incidentNode(read), othersNode(read, mine)];
+/// The three closing lines, as one block. `repaint` draws the page again when a
+/// later read lands.
+export function closingNode(read, repaint) {
+  const lines = [drainNode(read, repaint), incidentNode(read), othersNode(read)];
   const block = el("nav", { class: "for-you-closing", "aria-label": "How the rest is doing" }, lines);
   block.dataset.key = "for-you-closing";
   block.dataset.hash = JSON.stringify(lines.map((line) => line.dataset.hash));

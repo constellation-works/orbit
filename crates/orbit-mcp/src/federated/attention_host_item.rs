@@ -3,6 +3,7 @@
 //! such a destination cannot report on itself.
 
 use orbit_common::governance::attention::cursor;
+use orbit_common::governance::attention::host::host_unhealthy;
 use orbit_types::tool::{
     ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionHost, AttentionItem,
     AttentionKind, AttentionNext, AttentionSeverity, AttentionWorkspace,
@@ -21,7 +22,9 @@ fn severity(owns: bool) -> AttentionSeverity {
 }
 
 /// The item the aggregator builds for a destination it could not read: the
-/// destination cannot report on itself.
+/// destination cannot report on itself. Work stands still only when it `owns`
+/// an in-scope workspace; the transport's failure never says a sign-in would
+/// mend it.
 pub(super) fn unhealthy_item(
     host: &AttentionHost,
     cause: &str,
@@ -49,19 +52,26 @@ pub(super) fn unhealthy_item(
         host,
         cause,
         format!("{} {failure}: {first_line}", host.name),
-        json!({"cause": cause, "message": attention_line(message)}),
+        json!({
+            "cause": cause,
+            "message": attention_line(message),
+            "sign_in_needed": false,
+            "work_stopped": owns,
+        }),
         severity(owns),
         also,
     )
 }
 
 /// A reachable host whose binary or pull protocol differs from this one's,
-/// as `orbit host list` reports skew.
+/// as `orbit host list` reports skew. Work stands still when one of the two
+/// `pulls` from the other and they do not report the same pull protocol.
 pub(super) fn skew_item(
     host: &AttentionHost,
     snapshot: &DestinationSnapshot,
     local: Option<&crate::HostFacts>,
     owns: bool,
+    pulls: bool,
 ) -> Option<AttentionItem> {
     let local = local?;
     if snapshot.machine_id == local.machine_id {
@@ -87,6 +97,8 @@ pub(super) fn skew_item(
     if fields.is_empty() {
         return None;
     }
+    let same_protocol = snapshot.host.protocol_fingerprint.is_some()
+        && snapshot.host.protocol_fingerprint == local.protocol_fingerprint;
     Some(host_item(
         host,
         "version_skew",
@@ -95,6 +107,8 @@ pub(super) fn skew_item(
             "cause": "version_skew",
             "binary_version": snapshot.host.binary_version,
             "protocol_fingerprint": snapshot.host.protocol_fingerprint,
+            "sign_in_needed": false,
+            "work_stopped": pulls && !same_protocol,
         }),
         severity(owns),
         vec![next_step(
@@ -117,7 +131,7 @@ fn host_item(
     let mut item = AttentionItem {
         id: cursor::attention_item_id(kind, &host.machine_id, "", &json!(cause)),
         kind,
-        awaits: Default::default(),
+        awaits: host_unhealthy(&detail),
         severity,
         workspace: AttentionWorkspace::none(),
         host: host.clone(),

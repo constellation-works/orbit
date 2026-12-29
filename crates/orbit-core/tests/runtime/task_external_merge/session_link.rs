@@ -9,7 +9,8 @@ use orbit_core::app::config::{ConfigScope, ConfigWriteInit};
 use orbit_core::runtime::task_pr_forge::MergedPullRequest;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::task::{
-    DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+    DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
+    DecisionGate, DecisionRequest,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::McpTransport;
@@ -30,7 +31,8 @@ crate::scenario_table!(
     a_session_link_stands_over_no_hold_decision_or_review,
     a_session_link_is_held_by_a_hold_rule_that_matches_its_diff,
     a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt,
-    a_recorded_task_hold_keeps_a_session_link_open
+    a_recorded_task_hold_keeps_a_session_link_open,
+    an_answered_decision_re_surfaces_the_refusal_under_since
 );
 
 /// Turn the host setting on, in the file the owner host reads.
@@ -538,21 +540,7 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
 
     let fx = Fixture::new();
     let task = session_linked(&fx, "Waiting on a decision");
-    let bound = task::get_task(fx.runtime.stored(), &task).unwrap();
-    let request = DecisionRequest::new(
-        task.to_string(),
-        DecisionGate::AgentRequest,
-        vec![
-            DecisionAnswer::plain("accept", "Accept", "Proceed"),
-            DecisionAnswer::plain("hold", "Hold", "Keep held"),
-        ],
-        DecisionBinding::for_task(&bound, None),
-        "agent_request".into(),
-        Utc::now(),
-    );
-    let request_id = request.id.clone();
-    let note = serde_json::to_string(&request).unwrap();
-    append_history(&fx, &task, DECISION_REQUESTED_EVENT, note);
+    let request_id = raise_decision(&fx, &task);
     merge_linked(&fx);
     let why = "an operator decision is still open";
     assert_doubt(&fx, &task, code, why, "an open decision");
@@ -589,6 +577,107 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
     }
     let case = "operator link under an open decision";
     assert_operator_refusal(&fx, &task, "open_decision", case);
+}
+
+/// Records an open agent request on `task`, returning its id.
+fn raise_decision(fx: &Fixture, task: &str) -> String {
+    let bound = task::get_task(fx.runtime.stored(), task).unwrap();
+    let request = DecisionRequest::new(
+        task.to_string(),
+        DecisionGate::AgentRequest,
+        vec![
+            DecisionAnswer::plain("accept", "Accept", "Proceed"),
+            DecisionAnswer::plain("hold", "Hold", "Keep held"),
+        ],
+        DecisionBinding::for_task(&bound, None),
+        "agent_request".into(),
+        Utc::now(),
+    );
+    let request_id = request.id.clone();
+    let note = serde_json::to_string(&request).unwrap();
+    append_history(fx, task, DECISION_REQUESTED_EVENT, note);
+    request_id
+}
+
+/// The `merge_settlement_refused` attention read for `task` since `cursor`:
+/// only items that changed after it come back.
+fn since_refusal(fx: &Fixture, task: &str, cursor: &str) -> Value {
+    settlement_refusal::query_attention(
+        fx,
+        json!({"kind": "merge_settlement_refused", "task": task, "since": cursor}),
+    )
+}
+
+/// An operator's link under an open decision carries `operator_act`, which
+/// holds the item with the operator. Answering that decision clears it while
+/// the task stays in review, so `--since` re-surfaces the item as the agent's
+/// to settle; a new open decision puts it back on the operator the same way.
+fn an_answered_decision_re_surfaces_the_refusal_under_since() {
+    let fx = Fixture::new();
+    let task = open_review_task(&fx, "Decision answered in review");
+    let_sessions_link(&fx);
+    agent_link(&fx, &task, REVIEW_HEAD).expect("the session links");
+    let request_id = raise_decision(&fx, &task);
+    merge_linked(&fx);
+    link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the operator links the head");
+    for route in Route::ALL {
+        route.refusal(&fx, &task, "the decision holds an operator's link");
+    }
+    let case = "operator link under an open decision";
+    let open = assert_operator_refusal(&fx, &task, "open_decision", case);
+    let cursor = settlement_refusal::query_attention(
+        &fx,
+        json!({"kind": "merge_settlement_refused", "task": task}),
+    )["cursor"]["next"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The operator answers; no sweep runs, so the refusal stands as recorded.
+    append_history(
+        &fx,
+        &task,
+        DECISION_ANSWERED_EVENT,
+        json!({
+            "request_id": request_id,
+            "answer_id": "accept",
+            "answered_by": "operator",
+            "answered_at": Utc::now(),
+        })
+        .to_string(),
+    );
+    let answered = since_refusal(&fx, &task, &cursor);
+    let items = answered["items"].as_array().expect("attention items");
+    assert_eq!(
+        items.len(),
+        1,
+        "the answer re-surfaces the item: {answered}"
+    );
+    let item = &items[0];
+    assert!(item["detail"]["operator_act"].is_null(), "{item}");
+    assert_eq!(item["awaits"], "agent", "{item}");
+    assert_ne!(item["fingerprint"], open["fingerprint"], "{item}");
+    let cmd = item["next"]["command"].as_str().unwrap();
+    assert!(
+        cmd.contains(&format!("task settle-merged {task}")),
+        "{item}"
+    );
+
+    // Read again from the new cursor, nothing has changed.
+    let cursor = answered["cursor"]["next"].as_str().unwrap().to_string();
+    let quiet = since_refusal(&fx, &task, &cursor);
+    assert!(quiet["items"].as_array().unwrap().is_empty(), "{quiet}");
+
+    // A new open decision holds the same refusal with the operator again.
+    raise_decision(&fx, &task);
+    let back = since_refusal(&fx, &task, &cursor);
+    let items = back["items"].as_array().expect("attention items");
+    assert_eq!(items.len(), 1, "the new decision re-surfaces it: {back}");
+    assert_eq!(
+        items[0]["detail"]["operator_act"], "open_decision",
+        "{back}"
+    );
+    assert_eq!(items[0]["awaits"], "operator", "{back}");
 }
 
 /// A workspace with a `paths` hold rule on `guarded`, whose pull request
