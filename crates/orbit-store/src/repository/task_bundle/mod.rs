@@ -25,7 +25,8 @@ pub(crate) use artifact_paths::{normalize_v2_artifact_path, resolve_v2_artifact_
 pub(crate) use creation_grant::{creation_state, make_creation_grant};
 pub(crate) use envelope_cache::{EnvelopeCache, persisted_file_stamp};
 pub(crate) use event::{
-    event_row, guard_reopened, history_entry_row, pending_done_resolves, tags_changed_event,
+    StatusWrite, event_row, guard_reopened, history_entry_row, pending_done_resolves,
+    tags_changed_event,
 };
 pub(crate) use index::{IndexScope, IndexUsable, TaskIndexSelector};
 pub(crate) use materialize::{

@@ -51,14 +51,19 @@ fn answer_with(
 }
 
 fn append(runtime: &Run, id: &str, event: &str, note: Value) {
+    append_entry(
+        runtime,
+        id,
+        TaskHistoryEntry::new(Utc::now(), "system", event).with_note(Some(note.to_string())),
+    );
+}
+
+fn append_entry(runtime: &Run, id: &str, entry: TaskHistoryEntry) {
     orbit_engine::RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(runtime),
         id,
         orbit_engine::TaskAutomationUpdate {
-            append_history: vec![
-                TaskHistoryEntry::new(Utc::now(), "system", event)
-                    .with_note(Some(note.to_string())),
-            ],
+            append_history: vec![entry],
             ..Default::default()
         },
     )
@@ -148,6 +153,28 @@ fn a_listed_close_refuses_what_needs_a_look_of_its_own() {
             "reason": "nobody reviewed the merged head",
         }),
     );
+    let on_hold = merged_in_review(&fx, 90);
+    cli_upd(
+        &fx,
+        &on_hold,
+        json!({"hold": {"reason": "waits for the release", "until": "Monday"}}),
+    )
+    .unwrap();
+    let for_a_person = merged_in_review(&fx, 91);
+    let rule = CompletionHold {
+        rule: "security-paths".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "src/auth/**".into(),
+        matched: "src/auth/session.rs".into(),
+        matched_task_id: None,
+        run_id: "jrun-held".into(),
+    };
+    append_entry(
+        &fx.runtime,
+        &for_a_person,
+        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+            .with_decision(Some(TaskDecision::CompletionHeld(rule))),
+    );
     let unmerged = fx.add_task("Not merged", Review, &[86]);
     let no_change = fx.add_task("Delivers no change", Review, &[]);
     cli_upd(&fx, &no_change, json!({"tags": ["no-diff-expected"]})).unwrap();
@@ -159,6 +186,8 @@ fn a_listed_close_refuses_what_needs_a_look_of_its_own() {
         (&open_criterion, true, "criterion 1 unmet"),
         (&unreadable, true, "unreadable"),
         (&unchecked, true, "nobody reviewed the merged head"),
+        (&on_hold, true, "it is on hold: waits for the release"),
+        (&for_a_person, true, "rule security-paths"),
         (&unmerged, true, "no merge is known"),
         (&no_change, true, "no merge is known"),
         (&claimed, true, "still has a claim"),

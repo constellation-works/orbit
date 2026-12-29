@@ -50,15 +50,15 @@ The per-task **Settle merged PR** action (`POST /api/tasks/{id}/settle-merged`) 
 
 **Reopen** (`POST /api/tasks/{id}/reopen`, operator only) takes back the operator's own close to `done`, for the "For you" page. It is allowed while that close is the task's newest status change and no task that depends on it has started since; a refusal names that task. A close that also ended a worker's claim, a settlement from a merge and a forced change cannot be taken back. The task returns to `review`; the frictions it resolved, the notices it closed and the runs it stopped stay as they are, and the page says so.
 
-A reopened task is held for the operator, because its merged pull request would otherwise settle it again on the next pass. While the newest status change is `operator_task_reopened`, the store refuses every other writer's status change (`reopening_holds` in `crates/orbit-types/src/task/reopening.rs`), the settlement pass skips the task, and the owner's landing merges nothing for it. The operator's next close or other status change ends the hold.
+A reopened task is held for the operator, because its merged pull request would otherwise settle it again on the next pass. While the newest status change is `operator_task_reopened`, the store refuses every other writer's status change (`reopening_holds` in `crates/orbit-types/src/task/reopening.rs`; no task write begins without stating its status, `StatusWrite`), the settlement pass skips the task, and the owner's landing merges nothing for it. The operator's next close or other status change ends the hold.
 
 **One answer for several tasks** (`POST /api/tasks/answer`, operator only) gives each listed task the same answer: `{"answer": …, "tasks": [{"id": …, "version": …}]}`, for 1 to 100 tasks. `version` is the `updated_at` the page showed. The two answers are `close_merged` and `start_proposal`; any other answer, or a malformed entry, refuses the whole list, so an answer that cannot be taken back is never given to several tasks at once.
 
 Each task goes through the single answer's own path and leaves the same record. A list shows only names, so it admits less than a single answer does. The conditions are read under the task's lock, before the write (`crates/orbit-core/src/app/task/transition/listed.rs`):
 
 - Both: the task is unchanged since it was shown. A list sent twice therefore does nothing the second time.
-- `close_merged`: a merge is known; no criterion is open on the newest report; settlement has not refused the merge; the operator has not reopened the task; no worker has a claim on it; no run is active.
-- `start_proposal`: the task pilot's result is current and has no warning, not even advice. Nothing keeps the task for a person: `no-auto-approve`, `no-drain`, a tag in `workflow.approval_hold_tags`, a breaking change that waits for sign-off, or an open question.
+- `close_merged`: a merge is known; no criterion is open on the newest report; settlement has not refused the merge; the operator has not reopened the task; the task has no hold, and Attention shows no review hold for it (`current_review_hold`), such as a completion rule; no worker has a claim on it; no run is active.
+- `start_proposal`: the task pilot's result is current and has no warning, not even advice. Nothing keeps the task for a person: `no-auto-approve`, `no-drain` (which every held task has), a tag in `workflow.approval_hold_tags`, a breaking change that waits for sign-off, or an open question.
 
 The reply is `{"results": [{"id": …, "done": true, "status": …} | {"id": …, "done": false, "reason": …}]}` in the order sent. One refusal changes nothing for the others.
 
