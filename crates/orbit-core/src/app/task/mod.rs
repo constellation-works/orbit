@@ -299,7 +299,7 @@ pub(crate) use operation::parse_task_status;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use os_readout::TaskOsReadout;
 pub(crate) use owner_source_identity::{
-    OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct,
+    OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct, RunResumableCheck,
 };
 pub(crate) use params::TaskRecordUpdateParams;
 pub(crate) use paths::ContextCreationAuthorization;
@@ -432,9 +432,9 @@ pub(crate) use records::{
 pub(crate) use requeue::{
     CandidateRequeue, HandoffReceipt, authenticate_published_backlog_return,
     authenticate_published_backlog_return_with, current_run_requeue_stands, handoff_receipt,
-    is_requeue_record, preserved_candidate_bound_with, requeue_blocked_task_as_resident,
-    rewrite_strands_candidate, rewrite_strands_candidate_with, run_published_through_pipeline,
-    unsettled_run, unsettled_run_with, write_candidate_requeue,
+    is_requeue_record, job_resume_command, preserved_candidate_bound_with,
+    requeue_blocked_task_as_resident, rewrite_strands_candidate, rewrite_strands_candidate_with,
+    run_published_through_pipeline, unsettled_run, unsettled_run_with, write_candidate_requeue,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use requeue::{

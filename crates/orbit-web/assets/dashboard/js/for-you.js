@@ -44,7 +44,10 @@ import {
   bindItemNavLink,
   buildAttentionDetailParts,
   buildNextPressButton,
+  canDismissCardWithoutOpenRequest,
   clearDecisionCardCache,
+  dismissClosedItem,
+  isDismissedClosedItem,
   isNextPressActive,
   isWriteNext,
   itemAgeText,
@@ -82,6 +85,48 @@ let openItemId = null;
 const wholeGroups = new Set();
 // Raised when a press or a decision load changes what an item shows.
 let redraws = 0;
+// One-line transient status shown when a stale decision card closes or goes away.
+let staleNotice = null;
+let staleNoticeTimer = null;
+const STALE_NOTICE_MS = 15_000;
+
+function clearForYouNotice() {
+  clearTimeout(staleNoticeTimer);
+  staleNoticeTimer = null;
+  if (staleNotice !== null) {
+    staleNotice = null;
+    renderForYou();
+  }
+}
+
+function showForYouNotice(item, line) {
+  const prefix = item?.refs?.task_id ? `${item.refs.task_id}: ` : "";
+  staleNotice = `${prefix}${line}`;
+  clearTimeout(staleNoticeTimer);
+  staleNoticeTimer = setTimeout(() => {
+    staleNoticeTimer = null;
+    staleNotice = null;
+    renderForYou();
+  }, STALE_NOTICE_MS);
+  renderForYou();
+}
+
+function staleNoticeNode(text) {
+  const dismiss = el("button", {
+    class: "doctor-copy",
+    type: "button",
+    text: "dismiss",
+    "aria-description": "Hide this notice",
+  });
+  dismiss.addEventListener("click", clearForYouNotice);
+  const node = el("div", { class: "for-you-notice", role: "status" }, [
+    el("span", { class: "for-you-notice-text", text }),
+    dismiss,
+  ]);
+  node.dataset.key = "for-you-notice";
+  node.dataset.hash = text;
+  return node;
+}
 
 // The read of all workspaces for one host. It outlives a workspace switch, as
 // its answer does not depend on the selection.
@@ -271,19 +316,27 @@ function isOpenLine(line) {
 /// What a press or an answer of `item` calls back. Only the read that holds the
 /// item is made again.
 function itemHooksFor(item) {
+  const refreshItem = () => {
+    if (!hasElsewhere() || item.workspace?.id === getWorkspace()) attentionActionHooks.refresh();
+    else {
+      clearDecisionCardCache();
+      void readElsewhere();
+    }
+  };
   return {
     ...attentionActionHooks,
     keepSelected: (id, settled) => { if (settled) openItemId = id; },
     pressTitle,
     pressLabel,
     omitEmptyChoice: true,
-    refresh: () => {
-      if (!hasElsewhere() || item.workspace?.id === getWorkspace()) attentionActionHooks.refresh();
-      else {
-        clearDecisionCardCache();
-        void readElsewhere();
-      }
+    onStaleDecision: (staleItem, line) => showForYouNotice(staleItem, line),
+    onDismissItem: (dismissed) => {
+      if (openItemId === dismissed.id) openItemId = null;
+      redraws += 1;
+      renderForYou();
+      refreshItem();
     },
+    refresh: refreshItem,
   };
 }
 
@@ -404,18 +457,34 @@ function factNodes(item, prefix, more) {
 }
 
 function detailNode(item) {
-  const { head, facts, reason, decision, next } = buildAttentionDetailParts(item, itemHooksFor(item));
+  const hooks = itemHooksFor(item);
+  const { head, facts, reason, decision, next } = buildAttentionDetailParts(item, hooks);
   // The card of an open request asks the question itself, so the item's copy of
   // it stands only until the card is read. Its buttons are the next step; where
   // it has none to offer, the task's own controls are what is left.
   const asked = decision?.querySelector(".decision-fields") && (item.kind === "decision_open" || item.kind === "act_open" || !attentionAsksChoice(item));
+  const detailActions = [];
+  if (decision && !attentionAsksChoice(item) && item.refs?.task_id) {
+    detailActions.push(actionNode(item, { label: "Open task", hash: `#tasks/${encodeURIComponent(item.refs.task_id)}` }));
+  }
+  if (canDismissCardWithoutOpenRequest(item)) {
+    const dismiss = el("button", {
+      class: "action for-you-action",
+      type: "button",
+      text: "Dismiss",
+      "aria-description": "Remove this card from the list",
+    });
+    dismiss.addEventListener("click", (event) => {
+      event.stopPropagation();
+      dismissClosedItem(item, hooks);
+    });
+    detailActions.push(dismiss);
+  }
   return el("div", { class: "for-you-detail" }, [
     asked ? null : reason,
     decision,
     decision ? null : next,
-    decision && !attentionAsksChoice(item) && item.refs?.task_id
-      ? actionNode(item, { label: "Open task", hash: `#tasks/${encodeURIComponent(item.refs.task_id)}` })
-      : null,
+    detailActions.length ? el("div", { class: "for-you-detail-actions" }, detailActions) : null,
     facts,
     head,
   ].filter(Boolean));
@@ -718,10 +787,11 @@ export function renderForYou() {
     syncNodes(body, nodes);
     return;
   }
-  const mine = byCause(linesOf(read.items.filter(waitsForOperator)));
+  const mine = byCause(linesOf(read.items.filter((item) => waitsForOperator(item) && !isDismissedClosedItem(item))));
   const groups = groupsOf(mine);
   if (!mine.some(isOpenLine)) openItemId = null;
   const gaps = gapsOf(read);
+  if (staleNotice) nodes.push(staleNoticeNode(staleNotice));
   if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(":scope > .for-you-gaps")));
   if (mine.length) nodes.push(...groups.map((group) => (group.lines.length > 1 ? groupNode(group) : lineNode(group.lines[0]))));
   else nodes.push(emptyNode(read, gaps));
