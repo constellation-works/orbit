@@ -565,10 +565,11 @@ call to a running server [ORB-40900].
 - *Files changed outside `add` and `upgrade`.* The plugin is inactive and its diagnostic names
   both digests. A runtime that already loaded it refuses the call the same way and ends its
   `mcp` servers. `orbit plugin enable <ns>` grants the files as they are; when `plugin.yaml`
-  itself changed, reinstall first. The dashboard's re-enable refuses changed files.
-- *Files changed by `add` or `upgrade`.* The command is the grant for the new files when they
-  ask for no more permissions, and it reports the change with both digests (`code_change` in
-  JSON). A widening leaves the new files ungranted until `enable`. A running `mcp` server
+  itself changed, reinstall first. The dashboard's re-enable refuses changed or explicitly ungranted files.
+- *Files changed by `add` or `upgrade`.* The command grants the new files when they
+  ask for no more permissions and the previous files were granted (or a legacy plugin without a
+  file record was enabled). It reports the change with both digests (`code_change` in JSON). A
+  widening or ungranted previous files leave the new files ungranted until `enable`. A running `mcp` server
   started from the old files is replaced on the next call.
 - *Programs outside the folder*, such as one in `~/.cargo/bin`: a `requires.programs` entry or
   an absolute `backend.command`. The witness records their digests at each consent. A changed
