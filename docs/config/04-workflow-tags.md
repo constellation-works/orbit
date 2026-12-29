@@ -520,6 +520,8 @@ A recorded hold, one with a reason and a release condition, also stops the merge
 
 A hold comes too late for a merge that Orbit has already sent. It also does not reach a merge that someone makes on the forge itself, such as GitHub's automatic merge. Switch that off on the pull request.
 
+The reason and the release condition stay in the task's history. A workspace that [publishes its tasks](../runbooks/RB-19-task-publication.md) exports them with it, so write nothing there that its readers should not see.
+
 ### How `orbit attention` reports a hold
 
 Orbit leaves the hold in place until a writer releases it. To wait for a date, use `not_before`. To wait for other tasks, use dependencies.
