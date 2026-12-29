@@ -44,6 +44,13 @@ Severity starts medium, rising on age thresholds. The item names PR, head, and b
 (`not_approved`, `approval_insufficient`, `unmet_criteria_held`, `unverified_merged_head` or `settlement_refused`),
 `pr_number`, `head_sha` and optional `merge_commit`.
 
+A `settlement_refused` item also carries optional `detail.operator_act` when an operator step stands against it:
+`check_proof` (required or hosted checks lack passing proof), `completion_hold` (a recorded completion hold is active),
+`open_decision` (an open decision awaits the operator) or `review_certificate` (no review certificate covers the merged head).
+
+While `detail.operator_act` is present, `awaits` is `operator`. When it clears, for example after the decision is answered,
+`awaits` is `agent` and `next` settles the merged task; that change re-surfaces the item under `--since`.
+
 Severity starts at medium and follows the regular age thresholds. For `not_approved` (a session link recorded after merge), `next` suggests reading the merged head and linking it (`orbit task update <id> --delivery-pr <pr_number> --delivery-head <head_sha>`, with `orbit.task.show` in `also`).
 
 For `approval_insufficient`, `next` matches what actually clears the refusal:
