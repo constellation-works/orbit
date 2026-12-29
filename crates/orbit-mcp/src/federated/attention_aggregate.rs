@@ -293,16 +293,25 @@ impl FederatedMcpHost {
                     .filter_map(|workspace| workspace.owner_machine_id.clone())
             })
             .collect::<BTreeSet<_>>();
-        let local_facts = destinations
+        let (local_facts, local_follows_owners) = destinations
             .iter()
             .zip(&outcomes)
             .find_map(|(destination, outcome)| match outcome {
                 HopOutcome::Answered { snapshot, .. } | HopOutcome::OutOfScope { snapshot }
                     if destination.is_local() =>
                 {
-                    Some(snapshot.host.clone())
+                    let follows = snapshot
+                        .workspaces
+                        .iter()
+                        .filter(|workspace| in_scope(&selectors, &snapshot.machine_id, workspace))
+                        .filter_map(|workspace| workspace.owner_machine_id.clone())
+                        .collect::<BTreeSet<_>>();
+                    Some((snapshot.host.clone(), follows))
                 }
                 _ => None,
+            })
+            .map_or((None, BTreeSet::new()), |(facts, follows)| {
+                (Some(facts), follows)
             });
 
         let mut every_destination_answered = acknowledged.is_empty();
@@ -332,15 +341,17 @@ impl FederatedMcpHost {
                 name: settings.host_name(destination, outcome_snapshot(&outcome)),
             };
             let owns = owners.contains(&destination.machine_id);
+            let local_follows = local_follows_owners.contains(&destination.machine_id);
             // A skewed build stops work only between an owner and its
-            // follower: this host is the other side when it owns a workspace
-            // the destination follows.
+            // follower: this host follows a workspace the destination owns,
+            // or the destination follows a workspace this host owns.
             let pulls = |snapshot: &DestinationSnapshot| {
-                owns || snapshot.workspaces.iter().any(|workspace| {
-                    in_scope(&selectors, &snapshot.machine_id, workspace)
-                        && workspace.owner_machine_id.as_deref() == local_id
-                        && local_id.is_some()
-                })
+                local_follows
+                    || snapshot.workspaces.iter().any(|workspace| {
+                        in_scope(&selectors, &snapshot.machine_id, workspace)
+                            && workspace.owner_machine_id.as_deref() == local_id
+                            && local_id.is_some()
+                    })
             };
             match outcome {
                 HopOutcome::Failed {

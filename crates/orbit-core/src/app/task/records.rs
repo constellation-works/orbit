@@ -1,7 +1,11 @@
 //! Coordinated task document, history, artifact, and search-index writes.
 
-use orbit_common::{NotFoundKind, OrbitError};
+use orbit_common::fs::io::{
+    FileLockOptions, try_with_exclusive_file_lock, with_exclusive_file_lock_options,
+};
+use orbit_common::{NotFoundKind, OrbitError, StorageLayer};
 use orbit_search::TaskSidecarSearchText;
+use orbit_store::TaskCommitBoundary;
 use orbit_store::contract::{
     TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams, TaskHistoryUpdateParams,
     TaskRow,
@@ -10,6 +14,8 @@ use orbit_store::{
     TaskArtifactRepository, TaskDocumentRepository, TaskHistoryRepository, TaskV2Store,
 };
 use orbit_types::task::Task;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use super::params::TaskRecordUpdateParams;
 use crate::runtime::Host;
@@ -45,53 +51,122 @@ pub(crate) struct TaskRecordService<'a> {
 }
 
 impl TaskRecordService<'_> {
-    pub(crate) fn repair_search(&self) -> Result<(), OrbitError> {
+    pub(crate) fn repair_search(&self, deadline: Option<Instant>) -> Result<(), OrbitError> {
+        if self.stores.lexical_index()?.is_read_only() {
+            return Ok(());
+        }
         for id in self.stores.task_coordination().pending_search_repairs()? {
-            if self.store.get_task_row_uncached(&id)?.is_none() {
-                self.stores.task_coordination().settle_search_repair(&id)?;
-                continue;
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                orbit_common::tracing::debug!(
+                    target: "orbit.search.indexer",
+                    "search repair pass stopped at the tick deadline"
+                );
+                break;
             }
             if let Err(error) = self.index_current_task(&id) {
+                let busy = error.is_lock_busy();
                 orbit_common::tracing::warn!(
                     task_id = %id, %error, "search repair failed; retrying on the next pass"
                 );
+                // While the search database is contended, avoid spending one
+                // busy timeout per remaining pending task on this tick.
+                if busy {
+                    break;
+                }
             }
         }
         Ok(())
     }
 
-    /// Index the saved state while excluding task writes, so an older indexing
-    /// attempt cannot overwrite a later task revision.
+    /// Index the saved state serialized by a per-task search-index lock rather
+    /// than holding the task-commit boundary or bundle lock during the index
+    /// write, so an older attempt cannot overwrite newer text and SQLite
+    /// contention cannot stall unrelated reads or admission sections.
     fn index_current_task(&self, id: &str) -> Result<bool, OrbitError> {
-        self.store.with_task_read_lock(id, || {
-            let index = self.stores.lexical_index()?;
-            if index.is_read_only() {
-                return Ok(false);
+        let index = self.stores.lexical_index()?;
+        if index.is_read_only() {
+            return Ok(false);
+        }
+        let lock_target = search_lock_target(self.stores.search_index_path(), id);
+        if TaskCommitBoundary::in_boundary_section() {
+            // A caller already inside the boundary cannot block on this lock
+            // without risking a cycle against an indexer that briefly enters
+            // the boundary to read the task or settle its repair mark.
+            match try_with_exclusive_file_lock(&lock_target, "task search index", || {
+                self.index_current_task_locked(id, index)
+            })? {
+                Some(settled) => Ok(settled),
+                None => Err(OrbitError::StorageLockBusy {
+                    layer: StorageLayer::Store,
+                    message: format!("search index lock for task {id} is busy"),
+                }),
             }
-            match self.store.get_task_row_uncached(id) {
-                Ok(Some(row)) => {
-                    let sidecars = TaskSidecarSearchText {
-                        comments: row.comments.into_iter().map(|c| c.message).collect(),
-                        artifact_paths: row.artifacts.into_iter().map(|a| a.path).collect(),
-                    };
-                    index
-                        .store()?
-                        .index_task_with_sidecar_text(&row.task, &sidecars)?;
+        } else {
+            with_exclusive_file_lock_options(
+                &lock_target,
+                "task search index",
+                FileLockOptions::default(),
+                || self.index_current_task_locked(id, index),
+            )
+        }
+    }
+
+    fn index_current_task_locked(
+        &self,
+        id: &str,
+        index: &orbit_search::LexicalIndex,
+    ) -> Result<bool, OrbitError> {
+        const MAX_RETRIES: usize = 3;
+        for _ in 0..MAX_RETRIES {
+            // Observe the repair token before reading the bundle so a newer
+            // pending mark written concurrently can never be cleared below.
+            let repair_state = self.stores.task_coordination().search_repair_state(id)?;
+            let row = match self.store.get_task_row_uncached(id) {
+                Ok(Some(row)) => row,
+                Ok(None) => {
+                    self.stores
+                        .task_coordination()
+                        .settle_search_repair_if_unchanged(id, repair_state.as_deref())?;
+                    return Ok(true);
                 }
-                _ => {
+                Err(row_error) => {
                     // Retain task-only indexing if sidecars cannot be read,
-                    // but fetch the current task while its lock is held.
-                    let task = self
-                        .store
-                        .get_task(id)?
-                        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, id.to_owned()))?;
-                    index.store()?.index_task(&task)?;
-                    return Ok(false);
+                    // keeping any pending repair due.
+                    return match self.store.get_task(id) {
+                        Ok(Some(task)) => {
+                            index.store()?.index_task(&task)?;
+                            orbit_common::tracing::warn!(
+                                task_id = %id, error = %row_error,
+                                "search repair indexed task fields only; sidecars unreadable, retrying on the next pass"
+                            );
+                            Ok(false)
+                        }
+                        Ok(None) => {
+                            self.stores
+                                .task_coordination()
+                                .settle_search_repair_if_unchanged(id, repair_state.as_deref())?;
+                            Ok(true)
+                        }
+                        Err(_) => Err(row_error),
+                    };
                 }
+            };
+            let sidecars = TaskSidecarSearchText {
+                comments: row.comments.into_iter().map(|c| c.message).collect(),
+                artifact_paths: row.artifacts.into_iter().map(|a| a.path).collect(),
+            };
+            index
+                .store()?
+                .index_task_with_sidecar_text(&row.task, &sidecars)?;
+            if self
+                .stores
+                .task_coordination()
+                .settle_search_repair_if_unchanged(id, repair_state.as_deref())?
+            {
+                return Ok(true);
             }
-            self.stores.task_coordination().settle_search_repair(id)?;
-            Ok(true)
-        })
+        }
+        Ok(false)
     }
 }
 
@@ -104,11 +179,17 @@ impl TaskRecordService<'_> {
                     .task_coordination()
                     .set_search_repair_pending(&task.id, true)
                 {
-                    Ok(()) => orbit_common::tracing::warn!(task_id = %task.id, %error,
-                        "task saved; search will catch up automatically"),
+                    Ok(()) if scheduled_search_repair_active(self.stores.global_root()) => {
+                        orbit_common::tracing::warn!(task_id = %task.id, %error,
+                            "task saved; search will catch up automatically");
+                    }
+                    Ok(()) => {
+                        orbit_common::tracing::warn!(task_id = %task.id, %error,
+                            "task saved but search indexing was busy and no scheduled sweep is active; run orbit search reindex to repair");
+                    }
                     Err(mark_error) => {
                         orbit_common::tracing::warn!(task_id = %task.id, %error, %mark_error,
-                        "task saved but search indexing failed; run orbit search reindex to repair")
+                            "task saved but search indexing failed; run orbit search reindex to repair");
                     }
                 }
             } else if error.is_readonly_or_access_failure() {
@@ -569,4 +650,16 @@ fn mutate_execution_claim_inner(
         rt.stored().stores().task_records().index_task(&task);
     }
     Ok(outcome)
+}
+
+fn search_lock_target(search_index_path: &Path, task_id: &str) -> PathBuf {
+    let parent = search_index_path.parent().unwrap_or(search_index_path);
+    let shard = blake3::hash(task_id.as_bytes()).as_bytes()[0];
+    parent
+        .join(".search-index-locks")
+        .join(format!("shard-{shard:02x}"))
+}
+
+fn scheduled_search_repair_active(global_root: &Path) -> bool {
+    orbit_clock::clock_status(global_root).is_ok_and(|status| status.enabled && status.schedulable)
 }

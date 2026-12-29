@@ -188,7 +188,7 @@ fn digest_of(name: &str, digest: &str) -> CorpusDigest {
 fn precedent_requires_a_current_unexpired_rule_and_matching_digests() {
     let digest = corpus_content_digest(b"pub fn price() {}\n");
     let digests = [digest_of("src/lib.rs", &digest)];
-    let current = rule_doc("1", "current", FUTURE, true, &digest);
+    let current = rule_doc("Raise the price 10%", "current", FUTURE, true, &digest);
     assert_eq!(citable_decision_rules(&current, TODAY, &digests).len(), 1);
     assert!(citable_decision_rules(&current, TODAY, &[]).is_empty());
     for (status, review_by) in [
@@ -196,7 +196,7 @@ fn precedent_requires_a_current_unexpired_rule_and_matching_digests() {
         ("stale", FUTURE),
         ("superseded", FUTURE),
     ] {
-        let markdown = rule_doc("1", status, review_by, true, &digest);
+        let markdown = rule_doc("Raise the price 10%", status, review_by, true, &digest);
         assert!(citable_decision_rules(&markdown, TODAY, &digests).is_empty());
     }
 }
@@ -204,7 +204,13 @@ fn precedent_requires_a_current_unexpired_rule_and_matching_digests() {
 fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     let fx = Fixture::new();
     let digest = corpus_content_digest(b"pub fn price() {}\n");
-    fx.write_rules_committed(&rule_doc("1", "current", FUTURE, false, &digest));
+    fx.write_rules_committed(&rule_doc(
+        "Raise the price 10%",
+        "current",
+        FUTURE,
+        false,
+        &digest,
+    ));
 
     let waiting = fx.task("Waiting on a price");
     let open = fx
@@ -448,37 +454,49 @@ fn non_auto_stale_and_ambiguous_rules_do_not_answer() {
     let digest = corpus_content_digest(b"pub fn price() {}\n");
     let cases = [
         (
-            rule_doc("1", "current", FUTURE, false, &digest),
+            rule_doc("Raise the price 10%", "current", FUTURE, false, &digest),
             Some("pricing/sign-off"),
             "auto off",
         ),
         (
-            rule_doc("1", "stale", FUTURE, true, &digest),
+            rule_doc("Raise the price 10%", "stale", FUTURE, true, &digest),
             Some("pricing/sign-off"),
             "stale",
         ),
         (
-            rule_doc("1", "superseded", FUTURE, true, &digest),
+            rule_doc("Raise the price 10%", "superseded", FUTURE, true, &digest),
             Some("pricing/sign-off"),
             "superseded",
         ),
         (
-            rule_doc("1", "current", "2020-01-01", true, &digest),
+            rule_doc(
+                "Raise the price 10%",
+                "current",
+                "2020-01-01",
+                true,
+                &digest,
+            ),
             Some("pricing/sign-off"),
             "past review",
         ),
         (
-            rule_doc("1", "current", FUTURE, true, "not-the-digest"),
+            rule_doc(
+                "Raise the price 10%",
+                "current",
+                FUTURE,
+                true,
+                "not-the-digest",
+            ),
             Some("pricing/sign-off"),
             "changed dependency",
         ),
         (
-            rule_doc("9", "current", FUTURE, true, &digest),
+            rule_doc("Ship free forever", "current", FUTURE, true, &digest),
             Some("pricing/sign-off"),
             "option not offered",
         ),
         (
-            rule_doc("1", "current", FUTURE, true, &digest),
+            rule_doc("Raise the price 10%", "current", FUTURE, true, &digest),
             None,
             "no topic",
         ),
@@ -504,15 +522,18 @@ fn non_auto_stale_and_ambiguous_rules_do_not_answer() {
     }
 
     let ambiguous = format!(
-        "{}\n```yaml\nid: \"drop-model\"\nquestion: \"Drop it?\"\nanswer: \"3\"\nwhy: \"Also approved.\"\ncitations: []\ndepends_on: []\nstatus: \"current\"\nreview_by: \"{FUTURE}\"\nauto: true\nauto_set_by: \"operator\"\n```\n",
-        rule_doc("1", "current", FUTURE, true, &digest)
+        "{}\n```yaml\nid: \"drop-model\"\nquestion: \"Drop it?\"\nanswer: \"Drop the model\"\nwhy: \"Also approved.\"\ncitations: []\ndepends_on: []\nstatus: \"current\"\nreview_by: \"{FUTURE}\"\nauto: true\nauto_set_by: \"operator\"\n```\n",
+        rule_doc("Raise the price 10%", "current", FUTURE, true, &digest)
     );
     // `sign-off` names an auto rule in pricing.md and another in shipping.md,
     // so the bare id is ambiguous and keeps the request open. `drop-model` is
     // unique in the same corpus and answers, so the open request comes from
     // the collision rather than from an unreadable file.
     fx.write_rules_committed(&ambiguous);
-    fx.write_decision_file_committed("shipping", &rule_doc("1", "current", FUTURE, true, &digest));
+    fx.write_decision_file_committed(
+        "shipping",
+        &rule_doc("Raise the price 10%", "current", FUTURE, true, &digest),
+    );
     let task = fx.task("ambiguous topic");
     let raised = fx
         .raise_as(
@@ -538,7 +559,13 @@ fn uncommitted_auto_rule_and_dependency_do_not_answer() {
     let digest = corpus_content_digest(b"pub fn price() {}\n");
     // An auto rule that exists only in the working tree (never committed,
     // as on an unmerged branch checkout) must not answer.
-    fx.write_rules(&rule_doc("1", "current", FUTURE, true, &digest));
+    fx.write_rules(&rule_doc(
+        "Raise the price 10%",
+        "current",
+        FUTURE,
+        true,
+        &digest,
+    ));
     let uncommitted = fx.task("Uncommitted rule");
     let raised = fx
         .raise(raise_input(
@@ -593,7 +620,13 @@ fn bare_file_stem_topic_does_not_auto_answer() {
     // borrow that file's only auto rule, even when the question is different.
     let fx = Fixture::new();
     let digest = corpus_content_digest(b"pub fn price() {}\n");
-    fx.write_rules_committed(&rule_doc("1", "current", FUTURE, true, &digest));
+    fx.write_rules_committed(&rule_doc(
+        "Raise the price 10%",
+        "current",
+        FUTURE,
+        true,
+        &digest,
+    ));
 
     let by_stem = fx.task("Stem topic");
     let raised = fx
@@ -641,8 +674,17 @@ fn bare_rule_id_in_two_files_does_not_auto_answer() {
     // a second file is ambiguous, whatever that second rule's auto flag.
     let fx = Fixture::new();
     let digest = corpus_content_digest(b"pub fn price() {}\n");
-    fx.write_rules_committed(&rule_doc("1", "current", FUTURE, true, &digest));
-    fx.write_decision_file_committed("shipping", &rule_doc("1", "current", FUTURE, true, &digest));
+    fx.write_rules_committed(&rule_doc(
+        "Raise the price 10%",
+        "current",
+        FUTURE,
+        true,
+        &digest,
+    ));
+    fx.write_decision_file_committed(
+        "shipping",
+        &rule_doc("Raise the price 10%", "current", FUTURE, true, &digest),
+    );
     let both_auto = fx.task("Two auto rules");
     let raised = fx
         .raise(raise_input(
@@ -661,7 +703,7 @@ fn bare_rule_id_in_two_files_does_not_auto_answer() {
 
     fx.write_decision_file_committed(
         "shipping",
-        &rule_doc("1", "current", FUTURE, false, &digest),
+        &rule_doc("Raise the price 10%", "current", FUTURE, false, &digest),
     );
     let auto_and_manual = fx.task("Auto and non-auto rule");
     let raised = fx
@@ -776,6 +818,123 @@ fn unclosed_final_rule_fence_stays_parseable_after_edits() {
     assert!(parse_decision_rules(&rewritten_crlf)[0].auto);
 }
 
+fn precedent_matches_approved_choice_not_position_and_rejects_invalid_dependencies() {
+    let fx = Fixture::new();
+    let digest = corpus_content_digest(b"pub fn price() {}\n");
+
+    // 1. A bare positional rule (`answer: "1"`) must not answer an agent request
+    // whose options carry different labels, because option 1 changes with the
+    // raiser's recommendation.
+    fx.write_rules_committed(&rule_doc("1", "current", FUTURE, true, &digest));
+    let positional = fx.task("Positional rule check");
+    let flipped_options = json!([
+        {"label": "Keep the price", "consequence": "No change.", "recommended": true},
+        {"label": "Raise the price 10%", "consequence": "Edits the price table."},
+        {"label": "Drop the model", "consequence": "Removes the entry."},
+    ]);
+    let res = fx
+        .raise(json!({
+            "task_id": positional,
+            "question": "Which price do we ship?",
+            "topic": "pricing/sign-off",
+            "options": flipped_options,
+        }))
+        .unwrap();
+    assert_eq!(
+        res["state"], "open",
+        "positional `1` must not auto-answer the opposite choice: {res}"
+    );
+
+    // 2. A rule naming the approved choice ("Raise the price 10%") answers
+    // option `2` when another agent recommends "Keep the price" first, answers
+    // option `1` when it is recommended first, and answers nothing when that
+    // choice is not offered.
+    fx.write_rules_committed(&rule_doc(
+        "Raise the price 10%",
+        "current",
+        FUTURE,
+        true,
+        &digest,
+    ));
+    let flipped = fx.task("Flipped recommendation");
+    let answered_flipped = fx
+        .raise_as(
+            "codex",
+            json!({
+                "task_id": flipped,
+                "question": "Which price do we ship?",
+                "topic": "pricing/sign-off",
+                "options": flipped_options,
+            }),
+        )
+        .unwrap();
+    assert_eq!(answered_flipped["state"], "answered", "{answered_flipped}");
+    assert_eq!(
+        answered_flipped["resolution"]["answer_id"], "2",
+        "must pick the matching option label (id 2), not positional 1: {answered_flipped}"
+    );
+
+    let unoffered = fx.task("Choice not offered");
+    let stays_open = fx
+        .raise_as(
+            "gemini",
+            json!({
+                "task_id": unoffered,
+                "question": "Which price do we ship?",
+                "topic": "pricing/sign-off",
+                "options": [
+                    {"label": "Keep the price", "consequence": "No change.", "recommended": true},
+                    {"label": "Drop the model", "consequence": "Removes the entry."},
+                ],
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        stays_open["state"], "open",
+        "unoffered approved choice must leave request open: {stays_open}"
+    );
+}
+
+fn malformed_rule_dependency_is_not_citable_and_answers_nothing() {
+    let fx = Fixture::new();
+    let digest = corpus_content_digest(b"pub fn price() {}\n");
+    let digests = [digest_of("src/lib.rs", &digest)];
+    for (case, bad_dep) in [
+        (
+            "unsupported_kind",
+            format!("  - kind: \"env\"\n    name: \"PRICE\"\n    digest: \"{digest}\""),
+        ),
+        (
+            "traversal_path",
+            format!("  - kind: \"path\"\n    name: \"../escape.rs\"\n    digest: \"{digest}\""),
+        ),
+        (
+            "bad_config_name",
+            format!("  - kind: \"config\"\n    name: \"bad name!\"\n    digest: \"{digest}\""),
+        ),
+    ] {
+        let invalid_doc = format!(
+            "---\ntype: decision\napplies_to: [agent_implement]\nstatus: active\nlinks: []\n---\n\n# Pricing\n\n## Rules\n\n```yaml\nid: \"sign-off\"\nquestion: \"Which price do we ship?\"\nanswer: \"Raise the price 10%\"\nwhy: \"The operator chose this option.\"\ncitations: []\ndepends_on:\n  - kind: \"path\"\n    name: \"src/lib.rs\"\n    digest: \"{digest}\"\n{bad_dep}\nstatus: \"current\"\nreview_by: \"{FUTURE}\"\nauto: true\nauto_set_by: \"operator\"\n```\n"
+        );
+        assert!(
+            citable_decision_rules(&invalid_doc, TODAY, &digests).is_empty(),
+            "{case}: rule with malformed dependency must not be citable"
+        );
+        fx.write_rules_committed(&invalid_doc);
+        let held = fx.task(&format!("Invalid dep {case}"));
+        let raised = fx
+            .raise_as(
+                "grok",
+                raise_input(&held, "Which price do we ship?", Some("pricing/sign-off")),
+            )
+            .unwrap();
+        assert_eq!(
+            raised["state"], "open",
+            "{case}: malformed dependency must keep request open: {raised}"
+        );
+    }
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     an_operator_approved_auto_rule_answers_and_can_be_reversed,
@@ -785,4 +944,6 @@ crate::scenario_table!(
     bare_rule_id_in_two_files_does_not_auto_answer,
     rule_edits_preserve_unparsed_content_and_crlf,
     unclosed_final_rule_fence_stays_parseable_after_edits,
+    precedent_matches_approved_choice_not_position_and_rejects_invalid_dependencies,
+    malformed_rule_dependency_is_not_citable_and_answers_nothing,
 );

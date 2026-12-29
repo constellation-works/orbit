@@ -1,6 +1,7 @@
 //! Parse curated corpus decision rules and match operator-approved precedent.
 
 use chrono::NaiveDate;
+use orbit_types::task::DecisionAnswer;
 use serde::Deserialize;
 
 use crate::app::task::corpus_path;
@@ -63,7 +64,7 @@ pub struct CorpusDecisionRule {
     pub id: String,
     /// Question pattern this rule answers.
     pub question: String,
-    /// Option id the rule chooses.
+    /// Option label the rule chooses.
     pub answer: String,
     /// Why that option is the rule.
     pub why: String,
@@ -165,16 +166,17 @@ pub fn citable_decision_rules(
         .collect()
 }
 
-/// The unique current operator-approved auto rule `topic` names, when its
-/// answer is one of `option_ids`. Anything ambiguous, stale, non-auto, or
-/// not an offered option is `None`.
+/// The unique current operator-approved auto rule `topic` names, paired with
+/// the `id` of the single offered option whose label matches the rule's
+/// approved choice. Anything ambiguous, stale, non-auto, or not matching an
+/// offered option label uniquely is `None`.
 pub fn match_auto_decision_rule(
     documents: &[CorpusDecisionDocument],
     topic: &str,
-    option_ids: &[String],
+    answers: &[DecisionAnswer],
     today: &str,
     digests: &[CorpusDigest],
-) -> Option<CorpusDecisionRule> {
+) -> Option<(CorpusDecisionRule, String)> {
     let candidates: Vec<(&str, CorpusDecisionRule)> = documents
         .iter()
         .flat_map(|document| {
@@ -221,10 +223,20 @@ pub fn match_auto_decision_rule(
             None
         }
     }?;
-    option_ids
+    let wanted = choice_key(&rule.answer);
+    let mut matching = answers
         .iter()
-        .any(|option| option == &rule.answer)
-        .then_some(rule)
+        .filter(|answer| choice_key(&answer.label) == wanted);
+    let chosen = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let answer_id = chosen.id.clone();
+    Some((rule, answer_id))
+}
+
+fn choice_key(value: &str) -> String {
+    collapse(value).to_lowercase()
 }
 
 fn rule_is_citable(rule: &CorpusDecisionRule, today: &str, digests: &[CorpusDigest]) -> bool {
@@ -241,8 +253,9 @@ fn rule_is_citable(rule: &CorpusDecisionRule, today: &str, digests: &[CorpusDige
         return false;
     }
     rule.depends_on.iter().all(|dependency| {
-        digest_of(digests, &dependency.kind, &dependency.name)
-            .is_some_and(|digest| digest == dependency.digest)
+        dependency_name_ok(&dependency.kind, &dependency.name)
+            && digest_of(digests, &dependency.kind, &dependency.name)
+                .is_some_and(|digest| digest == dependency.digest)
     })
 }
 
@@ -323,10 +336,9 @@ fn parse_rule_yaml(body: &str) -> Option<CorpusDecisionRule> {
     let depends_on = parsed
         .depends_on
         .into_iter()
-        .filter(|dependency| dependency_name_ok(&dependency.kind, &dependency.name))
         .map(|dependency| CorpusRuleDependency {
-            kind: dependency.kind,
-            name: dependency.name,
+            kind: dependency.kind.trim().to_string(),
+            name: dependency.name.trim().to_string(),
             digest: dependency.digest.trim().to_string(),
         })
         .collect();
@@ -355,7 +367,7 @@ fn parse_rule_yaml(body: &str) -> Option<CorpusDecisionRule> {
     })
 }
 
-fn dependency_name_ok(kind: &str, name: &str) -> bool {
+pub(super) fn dependency_name_ok(kind: &str, name: &str) -> bool {
     match kind {
         "path" => {
             !name.is_empty()

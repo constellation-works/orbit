@@ -56,6 +56,10 @@ pub(super) enum AnswerCheck {
     Accepted,
     /// Orbit would refuse the answer now. The answer itself says why.
     Refused,
+    /// Orbit would refuse a published block-triage requeue only because the
+    /// candidate's required checks failed/have not finished or its pull request
+    /// conflicts with its base — the exact stop resident source repair fixes.
+    RefusedByChecksOrConflict,
     /// A read the check needs failed, so it says nothing about the answer.
     NotChecked,
 }
@@ -84,12 +88,16 @@ impl AnswerCheck {
 ///   unavailable without side effects),
 /// - clear `recommended` whenever Orbit's own check refuses the recommended
 ///   answer right now, or when it would discard a candidate whose run can
-///   still be resumed.
-pub(super) fn recheck_open_decision_requests(
+///   still be resumed. When `keep_checks_or_conflict_recommendation` is true
+///   (resident delivery-recovery admission), a published block-triage requeue
+///   refused solely for red/pending checks or a conflicting pull request keeps
+///   its recommendation so source repair can proceed.
+pub(super) fn recheck_open_decision_requests_with(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     requests: &mut [DecisionRequest],
+    keep_checks_or_conflict_recommendation: bool,
 ) {
     let missing_receipt = missing_receipt_resume_check(rt, task, history);
     for request in requests
@@ -103,10 +111,18 @@ pub(super) fn recheck_open_decision_requests(
         }
         if let Some(rec_id) = request.recommended.clone() {
             let check = check_answer(rt, task, history, request, &rec_id);
-            if matches!(check, AnswerCheck::Refused) {
-                request.recommended = None;
-            } else {
-                request.marks.recommendation = recommendation(request, &rec_id, &check);
+            match check {
+                AnswerCheck::Refused => {
+                    request.recommended = None;
+                }
+                AnswerCheck::RefusedByChecksOrConflict => {
+                    if !keep_checks_or_conflict_recommendation {
+                        request.recommended = None;
+                    }
+                }
+                AnswerCheck::Accepted | AnswerCheck::NotChecked => {
+                    request.marks.recommendation = recommendation(request, &rec_id, &check);
+                }
             }
         }
     }
@@ -267,7 +283,7 @@ pub(super) fn check_waiting_recommendation(
     let mut checked = AnswerCheck::Accepted;
     for other in request.answers.iter().filter(|other| other.id != "dismiss") {
         match check_answer(rt, task, history, request, &other.id) {
-            AnswerCheck::Refused => {}
+            AnswerCheck::Refused | AnswerCheck::RefusedByChecksOrConflict => {}
             AnswerCheck::Accepted => {
                 checked = AnswerCheck::Refused;
                 break;
@@ -279,7 +295,9 @@ pub(super) fn check_waiting_recommendation(
         }
     }
     match (checked, request.marks.recommendation.as_mut()) {
-        (AnswerCheck::Refused, _) => request.marks.recommendation = None,
+        (AnswerCheck::Refused | AnswerCheck::RefusedByChecksOrConflict, _) => {
+            request.marks.recommendation = None;
+        }
         (AnswerCheck::Accepted, Some(found)) => mark_checked(
             found,
             "No other answer can go through now, and this one changes nothing.",
@@ -468,7 +486,7 @@ fn check_answer(
         || AnswerCheck::refused_if(!rt.host().is_human_crew(task.crew.as_deref()));
     match request.gate {
         DecisionGate::BlockTriage => check_block_triage_answer(rt, task, history, answer),
-        DecisionGate::ProposedApproval => check_proposed_approval_answer(rt, task, answer),
+        DecisionGate::ProposedApproval => check_proposed_approval_answer(rt, task, request, answer),
         DecisionGate::PilotAdmission => check_pilot_admission_answer(rt, task, answer_id),
         DecisionGate::AgentRequest => not_held_by_a_person(),
         DecisionGate::ActRequest => match not_held_by_a_person() {
@@ -583,6 +601,13 @@ fn check_block_triage_answer(
     }
     match task::authenticate_published_backlog_return_with(rt, &preview, Some(history), true) {
         Ok(_) => AnswerCheck::Accepted.unless_unread(unread),
+        Err(ref error)
+            if !rewrites
+                && matches!(option.action, Some(DecisionAction::Requeue))
+                && is_checks_or_conflict_requeue_refusal(error) =>
+        {
+            AnswerCheck::RefusedByChecksOrConflict
+        }
         Err(
             OrbitError::InvalidInput(_)
             | OrbitError::SourceRepairRunStateRefused { .. }
@@ -594,6 +619,21 @@ fn check_block_triage_answer(
     }
 }
 
+/// Whether `error` is a refusal from `require_green_required_checks` solely
+/// because required checks failed, have not finished/reported, or the pull
+/// request conflicts with its base — stops that source repair resolves.
+fn is_checks_or_conflict_requeue_refusal(error: &OrbitError) -> bool {
+    let message = match error {
+        OrbitError::InvalidInput(msg) | OrbitError::JobValidation(msg) => msg.as_str(),
+        _ => return false,
+    };
+    message.contains("conflicts with its base")
+        || message.contains("required checks failed on the recorded head:")
+        || message.contains("required checks have not finished on the recorded head:")
+        || message.contains("the recorded head reports no required check, so none has passed")
+        || message.contains("required checks have not reported on the recorded head:")
+}
+
 fn check_proposal_admissible(rt: &Run, task: &Task) -> AnswerCheck {
     match ensure_proposal_admissible(rt.host(), &task.id) {
         Ok(()) => AnswerCheck::Accepted,
@@ -602,7 +642,12 @@ fn check_proposal_admissible(rt: &Run, task: &Task) -> AnswerCheck {
     }
 }
 
-fn check_proposed_approval_answer(rt: &Run, task: &Task, answer: &DecisionAnswer) -> AnswerCheck {
+fn check_proposed_approval_answer(
+    rt: &Run,
+    task: &Task,
+    request: &DecisionRequest,
+    answer: &DecisionAnswer,
+) -> AnswerCheck {
     if task.status != TaskStatus::Proposed {
         return AnswerCheck::Refused;
     }
@@ -640,7 +685,21 @@ fn check_proposed_approval_answer(rt: &Run, task: &Task, answer: &DecisionAnswer
             )
         );
         return if approves {
-            check_proposal_admissible(rt, task)
+            match task::warning_approval::binding(rt.stored(), request, &answer.id) {
+                Ok(Some(binding)) => match binding.resolve(
+                    rt.host(),
+                    request,
+                    "human",
+                    "Checking whether this approval can be offered.",
+                ) {
+                    Ok(_) => AnswerCheck::Accepted,
+                    Err(OrbitError::DecisionRefused { .. }) => AnswerCheck::Refused,
+                    Err(_) => AnswerCheck::NotChecked,
+                },
+                Ok(None) => check_proposal_admissible(rt, task),
+                Err(OrbitError::DecisionRefused { .. }) => AnswerCheck::Refused,
+                Err(_) => AnswerCheck::NotChecked,
+            }
         } else {
             AnswerCheck::Accepted
         }

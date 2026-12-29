@@ -51,9 +51,9 @@ function drainNode(read, repaint) {
 // Whether the reads cover all that a line counts: every host and workspace
 // answered whole, and no source `hides` names was left out. A cut list leaves
 // the others uncounted only on a host that ignores `awaits`.
-function covers(read, hides) {
+function covers(read, hides, bodies = read.bodies) {
   if (read.pending || read.lost) return false;
-  return read.bodies.every((body) => (body.others || !body.counts?.truncated) && !acknowledgedOf(body).length
+  return bodies.every((body) => (body.others || !body.counts?.truncated) && !acknowledgedOf(body).length
     && !unansweredHosts(body).length && !degradedEntries(body).some(hides));
 }
 
@@ -114,8 +114,8 @@ function othersNode(read) {
   const line = (text) => closingLine("for-you-rest", text, "Attention", "#attention");
   if (read.failure) return line("What agents hold was not read.");
   if (!read.known) return line("Reading what agents hold…");
-  const { count } = read.others;
-  const whole = covers(read, mayHideOtherItem);
+  const { count, body } = read.others;
+  const whole = covers(read, mayHideOtherItem, body ? [body] : read.bodies);
   if (!count && !whole) return line(read.pending ? "Reading what agents hold…" : "What agents hold was not all read.");
   if (!count) return line("Nothing else is with agents or on hold.");
   const items = count === 1 ? "1 open item is" : `${count} open items are`;

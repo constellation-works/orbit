@@ -230,6 +230,16 @@ fn human_accepts_only_the_reviewed_footprint_once() {
             .unwrap()
             .pop()
             .unwrap();
+        assert_eq!(
+            request.recommended.as_deref(),
+            Some("1"),
+            "pilot-warning approval whose binding resolves the hold must read back as recommended: {request:?}"
+        );
+        let shown = task::decision_request_shown(&fx.runtime, &request.id, Some(&id)).unwrap();
+        assert_eq!(
+            shown["recommended"], "1",
+            "shown pilot-warning card must keep recommended option 1: {shown}"
+        );
         assert!(
             request
                 .answer("1")
@@ -253,6 +263,15 @@ fn human_accepts_only_the_reviewed_footprint_once() {
         assert_eq!(history(), before);
         if replace {
             footprint_receipt(&fx, &id, "e", "Replacement finding", false);
+            let replaced_request =
+                task::list_decision_requests(&fx.runtime, None, Some(&id), false)
+                    .unwrap()
+                    .pop()
+                    .unwrap();
+            assert_eq!(
+                replaced_request.recommended, None,
+                "once the reviewed assessment changes, recommended must be cleared: {replaced_request:?}"
+            );
             let before = history();
             assert!(answer("human:operator").is_err());
             assert_eq!(history(), before);

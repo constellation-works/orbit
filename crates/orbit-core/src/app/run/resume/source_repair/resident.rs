@@ -193,7 +193,7 @@ pub(super) fn submit_resident_quota_completion(
 pub(super) fn check_resident_quota_decisions(rt: &Run, task_id: &str) -> Result<(), OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
     let history = task::get_task_history(rt.stored(), task_id)?;
-    refuse_open_resident_decisions(rt, &task, &history, Utc::now(), |_| false)?;
+    refuse_open_resident_decisions(rt, &task, &history, Utc::now(), false, |_| false)?;
     if task.status != TaskStatus::Review
         || task
             .tags
@@ -245,7 +245,7 @@ pub(super) fn check_resident_delivery_recovery(
                 .into(),
         ));
     }
-    refuse_open_resident_decisions(rt, &task, &entries, now, permits_resident_recovery)
+    refuse_open_resident_decisions(rt, &task, &entries, now, true, permits_resident_recovery)
 }
 
 /// A resident may repair a delivery that is still in review only when the
@@ -291,15 +291,15 @@ fn refuse_open_resident_decisions(
     task: &orbit_types::task::Task,
     history: &[orbit_types::task::TaskHistoryEntry],
     now: chrono::DateTime<Utc>,
+    allow_checks_or_conflict_requeue: bool,
     permits: impl Fn(&DecisionRequest) -> bool,
 ) -> Result<(), OrbitError> {
-    let requests = task::task_decision_requests_in(
-        rt,
-        task,
-        history,
-        &task::get_task_comments(rt.stored(), &task.id)?,
-        now,
-    )?;
+    let comments = task::get_task_comments(rt.stored(), &task.id)?;
+    let requests = if allow_checks_or_conflict_requeue {
+        task::resident_recovery_decision_requests_in(rt, task, history, &comments, now)?
+    } else {
+        task::task_decision_requests_in(rt, task, history, &comments, now)?
+    };
     if let Some(request) = requests
         .iter()
         .find(|request| request.state == DecisionRequestState::Open && !permits(request))
