@@ -174,6 +174,11 @@ fn authenticated_adoption_checkpoint(
 /// Resolve the adopting owner run and its bounded same-job retry chain
 /// `[run, ..., owner]` when `run` is either the task's bound run itself or a
 /// retry descendant of that bound run.
+///
+/// Resume admission allows one live run per lineage. A replay also names its
+/// source as retry source but skips that check, so it can be live beside a
+/// resumed run. It starts without checkpoints, so the caller finds no binding
+/// in it and never asks for its owner.
 fn resolve_active_adoption_owner(
     rt: &Host,
     run: &JobRun,

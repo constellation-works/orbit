@@ -393,6 +393,7 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
 
     let pushed = f.action("git_push", push_input);
     assert_eq!(pushed["force_with_lease"], true);
+    published_owner::checkpoint(&f, repair_id, 4, "push", pushed);
     let repaired_head = git(&checkout, &["rev-parse", "HEAD"]);
     set_pr_head(&f, &repaired_head);
     let opened = f.action(

@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use crate::context::retry_wait::fixed_wait;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::candidate::publication_admission;
 use crate::executor::automation::vcs::candidate::publication_hold::{Pause, ReadHold};
+use crate::executor::automation::vcs::candidate::{publication_admission, published_head_in_run};
 use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::git::{exact_remote_ref_sha, git_output, remote_ref_output};
 use crate::executor::automation::vcs::operations;
@@ -93,6 +93,13 @@ struct PushCheckpoint {
 /// including convergence, reapplies authority, identity and merge predicates.
 /// A read GitHub quota refused shows no identity at all, so `reads` holds it
 /// until the reset and the loop then repeats every check.
+///
+/// Checkout and pull request agreeing on a head does not show who published
+/// it. A head other than the adopted one therefore needs this delivery's own
+/// record on every look: its recorded push, or an auto-fix push reached from
+/// it ([`published_head_in_run`]). A failure handoff's push is no such record.
+/// The pipeline pushes before it opens the pull request, so a resume after a
+/// handoff records that head itself.
 pub(in crate::executor::automation::vcs) fn verify_publication<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
@@ -147,6 +154,24 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
                     }
                 }));
             }
+        }
+        if published_head != binding.head_sha
+            && !published_head_in_run(
+                host,
+                input,
+                &binding.branch,
+                &binding.pull_request,
+                published_head,
+            )?
+        {
+            differences.push(json!({
+                "field": "recorded_head",
+                "expected": "the adopted head or a head this delivery recorded publishing",
+                "observed": {
+                    "presence": "unrecorded",
+                    "value": identity::redacted_bounded_text(published_head)
+                }
+            }));
         }
         // Read immutable admission again after each provider observation. The
         // explicit operator route also checks current task ownership/scope and

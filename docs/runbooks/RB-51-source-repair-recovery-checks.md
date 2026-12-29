@@ -249,6 +249,8 @@ History: the timeout branch is present in the quota-hold implementation introduc
 
 If publication refuses the PR identity after pushing, the task history holds `source_repair_publication_refused` entries. Each entry retains a versioned JSON record. The record names the `mismatches`, each with its `field`, `expected` and `observed` values.
 
+The field `recorded_head` means that the checked-out head is neither the adopted head nor one that this delivery recorded publishing, by its push step or by an auto-fix push that follows from it. The PR can name the same head and still be refused.
+
 The record also holds the admitted source and task digests, the binding hash and the checked-out `published_head`. It holds the PR read's operation, selector and timestamps.
 
 `successful_push` quotes only a matching successful step or checkpoint from this run. A null value means that provenance could not be confirmed. The record never infers publication from caller input. Entries are retained per refused read, even when the ordinary handoff comment for that run and phase already exists.
