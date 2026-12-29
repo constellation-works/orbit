@@ -82,6 +82,10 @@ const OWNER_PULL_REQUEST_SETTINGS_INPUT_KEY: &str = "owner_pull_request_settings
 
 const PASS_FAILURE_THRESHOLD: u32 = 3;
 
+/// The remedy every settings-drift warning carries once: copy the owner's
+/// values into this replica's own config.
+const CONFIG_COPY_REMEDY: &str = "copy the owner's values into this replica's `.orbit/config.toml`";
+
 /// Every option a pull drain refuses beside `--pull`, in refusal order. A
 /// local drain's settings have no meaning on a claim the owner decides.
 const PULL_START_CONFLICTS: [PullStartConflict; 10] = [
@@ -474,7 +478,6 @@ pub fn pull_gate_drift(rt: &Stored, run_id: &str) -> Result<Option<String>, Orbi
 }
 
 fn gate_drift(rt: &Base, input: Option<&Value>) -> Option<String> {
-    const REMEDY: &str = "copy the owner's values into this replica's `.orbit/config.toml`";
     let input = input?;
     let mut gate_diffs = Vec::new();
     if let Some(recorded) = input.get(OWNER_GATES_INPUT_KEY) {
@@ -484,7 +487,7 @@ fn gate_drift(rt: &Base, input: Option<&Value>) -> Option<String> {
                     "the owner reported no validation gates (an older build), so claimed leaves \
                          it admits validate against this replica's \
                          `workflow.required_validation_commands` and `review.baseline_commands`, \
-                         which may differ from the owner's; upgrade the owner, or {REMEDY}"
+                         which may differ from the owner's; upgrade the owner, or {CONFIG_COPY_REMEDY}"
                 ));
             }
             value => {
@@ -499,30 +502,37 @@ fn gate_drift(rt: &Base, input: Option<&Value>) -> Option<String> {
         parts.push(format!(
             "this replica's validation gates differ from the owner's: {}. Claimed leaves \
                  validate against the owner's gates each claim captures, but this copy is what \
-                 a leaf of an older owner falls back to; {REMEDY}",
+                 a leaf of an older owner falls back to; {CONFIG_COPY_REMEDY}",
             gate_diffs.join("; ")
         ));
     }
-    parts.extend(pull_request_drift(rt, input));
+    // The validation-gate part already carries the copy remedy, so the
+    // pull-request part carries it only when no gate part did.
+    parts.extend(pull_request_drift(rt, input, gate_diffs.is_empty()));
     (!parts.is_empty()).then(|| parts.join(". Also, "))
 }
 
 /// How this replica's own `[pr]` settings differ from the ones the owner
 /// decides. An owner that reports only its required fields captures none of
-/// the settings, so its leaves still read this replica's list.
-fn pull_request_drift(rt: &Base, input: &Value) -> Option<String> {
+/// the settings, so its leaves still read this replica's list. `include_remedy`
+/// carries the shared copy remedy when no validation-gate part already did.
+fn pull_request_drift(rt: &Base, input: &Value, include_remedy: bool) -> Option<String> {
     if let Some(owner) = input
         .get(OWNER_PULL_REQUEST_SETTINGS_INPUT_KEY)
         .and_then(|value| serde_json::from_value::<PullRequestSettings>(value.clone()).ok())
     {
         let diffs = local_pull_request_settings(rt).drift_from(&owner);
         return (!diffs.is_empty()).then(|| {
-            format!(
+            let mut warning = format!(
                 "this replica's pull request settings differ from the owner's: {}. Claimed \
                      leaves open their pull requests with the owner's values, so these values \
                      apply only to a leaf of an older owner",
                 diffs.join("; ")
-            )
+            );
+            if include_remedy {
+                warning.push_str(&format!("; {CONFIG_COPY_REMEDY}"));
+            }
+            warning
         });
     }
     let owner = input
