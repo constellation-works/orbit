@@ -72,16 +72,19 @@ pub(in crate::executor::automation::vcs::operations) fn add_labels(
     }
     let mut applied = Vec::new();
     if !ready.is_empty() {
-        let mut args = vec!["pr".into(), "edit".into(), pr.into()];
+        // This endpoint adds to the labels the pull request already has. The
+        // same edit through `gh pr edit` fails on older `gh` versions, whose
+        // GraphQL read names a field GitHub retired.
+        let mut args = vec![
+            "api".into(),
+            format!("repos/{{owner}}/{{repo}}/issues/{pr}/labels"),
+            "--method".into(),
+            "POST".into(),
+            "--silent".into(),
+        ];
         for label in &ready {
-            args.push("--add-label".into());
-            // gh parses this flag as CSV; quote names with commas or quotes
-            // so one configured label cannot expand into unrequested labels.
-            args.push(if label.contains([',', '"']) {
-                format!("\"{}\"", label.replace('"', "\"\""))
-            } else {
-                label.clone()
-            });
+            args.push("--raw-field".into());
+            args.push(format!("labels[]={label}"));
         }
         match execute_with_transient_retry(
             process_env,

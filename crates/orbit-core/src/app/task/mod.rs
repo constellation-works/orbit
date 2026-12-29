@@ -223,8 +223,8 @@ pub(crate) use external_merge::{
     LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
     audited_forge_merge, audited_private_vcs_merge, confirm_forge_merge_base,
     current_merge_settlement_refusal, delivery_target_branch, incomplete_required_checks_reason,
-    open_recorded_pull_requests, preflight_handoff_landing, recorded_pull_requests,
-    refresh_held_delivery_pull_request, refresh_run_delivery_pull_request,
+    inspect_pull_request_command, open_recorded_pull_requests, preflight_handoff_landing,
+    recorded_pull_requests, refresh_held_delivery_pull_request, refresh_run_delivery_pull_request,
     settle_externally_merged_task_as,
 };
 #[cfg(not(feature = "test-support"))]

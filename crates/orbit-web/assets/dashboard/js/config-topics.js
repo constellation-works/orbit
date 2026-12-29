@@ -364,10 +364,12 @@ function valueNodes(row) {
 }
 // A mark between two choices closes its line, so a wrapped one starts with a word.
 const barsCloseLines = (summary) => String(summary).replaceAll(' | ', '\u00a0| ');
+// A list of rules holds objects. It is never printed on the row.
+const isRuleList = (v) => Array.isArray(v) && v.some(isObject);
 // An overridden list of rules is counted, not printed: it would run as long
 // as the value above it. The editor lists every layer in full.
 function metaValue(v) {
-  if (!Array.isArray(v) || !v.some(isObject)) return el('span', { class: 'mono', text: display(v) });
+  if (!isRuleList(v)) return el('span', { class: 'mono', text: display(v) });
   return `${v.length} ${v.length === 1 ? 'entry' : 'entries'}`;
 }
 /// The muted line under a value: what the key accepts [ORB-22809], then the
@@ -376,7 +378,12 @@ function valueMeta(row) {
   const parts = [];
   const a = row.allowed;
   if (a?.summary) parts.push([el('span', { class: a.kind === 'format' ? '' : 'mono', title: `Accepts: ${a.summary}`, text: barsCloseLines(a.summary) })]);
-  const lower = (row.shadowed_by || []).map((s) => (s.note ? [s.note] : [`${settingsLayerLabel(s.layer)}: `, metaValue(s.value)]));
+  // A rule list is counted whatever note came with it: an older server sends the rules inline.
+  // Only an override shadows a rule list, so it reads as the server's own note.
+  const lower = (row.shadowed_by || []).map((s) => {
+    if (s.note && !isRuleList(s.value)) return [s.note];
+    return isRuleList(s.value) ? [`overrides ${s.layer}: `, metaValue(s.value)] : [`${settingsLayerLabel(s.layer)}: `, metaValue(s.value)];
+  });
   if (!lower.length && row.state === 'set' && row.fallback && hasValue(row.fallback.value)) {
     lower.push([`${settingsLayerLabel(row.fallback.layer)}: `, metaValue(row.fallback.value)]);
   }

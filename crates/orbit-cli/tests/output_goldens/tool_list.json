@@ -4138,13 +4138,19 @@
       },
       {
         "name": "delivery_pr",
-        "description": "Operator only: link a manual PR; needs delivery_head and no description, criteria, run or artifact edit.",
+        "description": "Gated: link a PR; needs delivery_head.",
         "param_type": "integer",
         "required": false
       },
       {
         "name": "delivery_head",
         "description": "Full PR head SHA.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "delivery_reading",
+        "description": "Reading reference.",
         "param_type": "string",
         "required": false
       },

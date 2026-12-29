@@ -71,7 +71,7 @@ the task's history. `detail.code` says why the merged PR did not settle the task
   on the owner, then submit the reconciliation with
   `orbit task reconcile-review submit <id> --request <key>` and check it with
   `orbit task reconcile-review status <id>`. For an unclaimed task, review the merged PR
-  with `gh pr view`, compare its merged head with the run's publication and review
+  with `gh pr view <number> --json url,state,headRefOid`, compare its merged head with the run's publication and review
   records, and confirm the exact head's required checks pass. Once that proof exists,
   retry `orbit task settle-merged <id>`. If the identity or the checks cannot be
   established, keep the task open for operator review.

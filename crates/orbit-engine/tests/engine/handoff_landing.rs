@@ -431,6 +431,7 @@ struct ForgeState {
     extra_unanswered_check: bool,
     observations: VecDeque<Value>,
     policies: VecDeque<Value>,
+    rest_policy: Option<Value>,
     gates: VecDeque<Value>,
     /// Scripted transient `pr.required_checks` read failures remaining [ORB-29163].
     required_check_transients: u32,
@@ -738,7 +739,7 @@ impl_test_host! {
                     if s.budget_expired_policy_read == Some(s.required_policy_reads) {
                         return Err(budget_expired());
                     }
-                    Ok(no_branch_policy())
+                    Ok(s.rest_policy.clone().unwrap_or_else(no_branch_policy))
                 }
                 "pr.required_checks" => {
                     s.required_graphql_reads += 1;
@@ -764,8 +765,32 @@ impl_test_host! {
                             report_base(policy, &c.base_branch, moved)
                         });
                     }
-                    let st = pick(s.jobs.contains_key(&s.head), "COMPLETED", "IN_PROGRESS");
+                    let rollup_clippy = s.last_rollup.as_array().and_then(|items| {
+                        items.iter().find(|item| {
+                            item.get("name").and_then(Value::as_str) == Some("clippy")
+                        })
+                    });
+                    let (st, conc) = if let Some(entry) = rollup_clippy {
+                        (
+                            entry
+                                .get("status")
+                                .and_then(Value::as_str)
+                                .unwrap_or("COMPLETED"),
+                            entry
+                                .get("conclusion")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default(),
+                        )
+                    } else {
+                        match s.jobs.get(&s.head).map(|j| j.conclusion) {
+                            None if s.queued_rerun => ("COMPLETED", "FAILURE"),
+                            None => ("IN_PROGRESS", ""),
+                            Some("success") => ("COMPLETED", "SUCCESS"),
+                            Some(_) => ("COMPLETED", "FAILURE"),
+                        }
+                    };
                     let mut policy = pending_policy(&s.head, st, true);
+                    policy_first(&mut policy)["conclusion"] = json!(conc);
                     if s.aggregate.is_some() {
                         policy_nodes(&mut policy).as_array_mut().unwrap().push(json!({
                             "__typename":"CheckRun",
@@ -775,6 +800,16 @@ impl_test_host! {
                             "isRequired":true,
                             "databaseId":7001,
                             "checkSuite":{"app":{"databaseId":57789},"workflowRun":null},
+                        }));
+                    }
+                    if s.extra_unanswered_check {
+                        policy_nodes(&mut policy).as_array_mut().unwrap().push(json!({
+                            "__typename":"CheckRun",
+                            "name":"optional",
+                            "status":"COMPLETED",
+                            "conclusion":"FAILURE",
+                            "isRequired":false,
+                            "checkSuite":{"workflowRun":{"workflow":{"name":"Extra"}}},
                         }));
                     }
                     Ok(report_base(
@@ -2468,6 +2503,7 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
             }
             "optional_failed_required_pending" => {
                 patch["statusCheckRollup"] = json!([{"name":"clippy","workflowName":"CI","status":"IN_PROGRESS"},{"name":"coverage","status":"COMPLETED","conclusion":"FAILURE"}]);
+                (exp_waits, reason) = (2, "within 10s");
             }
             "administrative" => policy = pending_policy(&head, "COMPLETED", true),
             "review" => patch["reviewDecision"] = json!("REVIEW_REQUIRED"),
@@ -2573,8 +2609,7 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
         let (result, waits) = land_poll(&forge, 10, 5);
         assert_eq!(waits.len(), exp_waits, "{case}: {result:?}");
         forge.assert_none(NO_RERUN_OR_UPDATE, case);
-        let jobs_n = usize::from(case == "optional_failed_required_pending");
-        forge.assert_sent("ci.commit_jobs", jobs_n, case);
+        forge.assert_sent("ci.commit_jobs", 0, case);
         forge.assert_sent("pr.merge", usize::from(merges), case);
         if merges {
             assert_landed(result, case);
@@ -2613,6 +2648,20 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
             "optional_failed_required_pending" => {
                 assert_eq!(obs["pr"]["rollup"]["items"][1]["state"], "Failed");
                 assert_eq!(req["outcome"], "parsed");
+                assert_eq!(obs["classification"]["value"], "pending");
+                assert_eq!(obs["checks"]["state"], "collected");
+                assert_eq!(obs["checks"]["policy"], "branch_rules");
+                assert_eq!(
+                    obs["checks"]["required"]["items"][0]["name"]["value"],
+                    "clippy"
+                );
+                assert_eq!(obs["checks"]["required"]["items"][0]["state"], "Pending");
+                assert_eq!(
+                    obs["checks"]["optional"]["items"][0]["name"]["value"],
+                    "coverage"
+                );
+                assert_eq!(obs["checks"]["optional"]["items"][0]["state"], "Failed");
+                assert_eq!(obs["checks"]["review_owed"]["original_count"], 0);
             }
             "auth" => assert_eq!(req["outcome"], "read_error"),
             "missing_policy" | "truncated" => assert_eq!(req["outcome"], "parse_error"),
@@ -2672,7 +2721,7 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
             "timeout" | "changing_checks_timeout" | "null_rollup" | "optional" | "owed_foreign" => {
                 exp_waits
             }
-            "head_changed" | "base_changed" => 1,
+            "head_changed" | "base_changed" | "optional_failed_required_pending" => 1,
             _ => exp_waits + 1,
         };
         forge.assert_sent("pr.required_checks", reads, case);
@@ -3443,7 +3492,8 @@ fn an_unreadable_log_and_a_spent_transient_rerun_hold_the_landing() {
     forge.assert_step(STOP, "unreadable log");
     forge.assert_none(NO_RERUN_UPDATE_OR_MERGE, "unreadable log");
 
-    let (_sb, forge, cand, _) = forge_fixture(false, false);
+    let (_sb, mut forge, cand, _) = forge_fixture(false, false);
+    forge.context.owed_hosted_checks = vec!["Extra / optional".into()];
     forge.job(&cand, failed(1, 11, NETWORK_FLAKE));
     forge.with_state(|s| s.extra_unanswered_check = true);
     let err = land_now(&forge).expect_err("a spent transient rerun stays in review");
@@ -3880,6 +3930,7 @@ scenario_family! {
         owner_landing_pending_evidence_never_extends_refusal_or_merge_authority,
         cached_pending_reused_poll_applies_not_owed_pending,
         landing_poll_uses_the_completion_clock_for_elapsed_provider_time,
+        optional_check_failure_is_consistent_across_event_orders_and_preserves_gating_checks,
 }
 
 scenario_family! {
@@ -5402,5 +5453,865 @@ fn handoff_merge_in_progress_contracts() {
                 .any(|step| matches!(step, ResolveIntent { merged: false, .. })),
             "the intent resolves as unmerged after that read"
         );
+    }
+}
+
+/// Replays both observed Formation event orders under fixed head, base and
+/// branch policy (`ci (ubuntu-latest)` and `ci (macos-latest)` required,
+/// `Test evidence / evidence` optional), verifies identical landing treatment
+/// regardless of check completion order (including lagging BLOCKED and
+/// admin-token classic protection), distinguishes optional, required and
+/// review-owed checks in landing records, and preserves required/owed failure
+/// refusal and single-rerun recovery.
+fn optional_check_failure_is_consistent_across_event_orders_and_preserves_gating_checks() {
+    let check_names = |section: &Value| -> Vec<(String, String)> {
+        section["items"]
+            .as_array()
+            .expect("check category items")
+            .iter()
+            .map(|item| {
+                (
+                    item["name"]["value"]
+                        .as_str()
+                        .expect("check name")
+                        .to_string(),
+                    item["state"].as_str().expect("check state").to_string(),
+                )
+            })
+            .collect()
+    };
+    let formation_policy = |head: &str,
+                            ubuntu: (&str, &str, bool),
+                            macos: (&str, &str, bool),
+                            evidence: (&str, &str)|
+     -> Value {
+        json!({
+            "pull_request": {
+                "headRefOid": head,
+                "commits": {"nodes": [{"commit": {
+                    "oid": head,
+                    "statusCheckRollup": {"contexts": {
+                        "pageInfo": {"hasNextPage": false},
+                        "nodes": [
+                            {
+                                "__typename": "CheckRun",
+                                "name": "ci (ubuntu-latest)",
+                                "status": ubuntu.0,
+                                "conclusion": ubuntu.1,
+                                "isRequired": ubuntu.2,
+                                "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}
+                            },
+                            {
+                                "__typename": "CheckRun",
+                                "name": "ci (macos-latest)",
+                                "status": macos.0,
+                                "conclusion": macos.1,
+                                "isRequired": macos.2,
+                                "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}
+                            },
+                            {
+                                "__typename": "CheckRun",
+                                "name": "evidence",
+                                "status": evidence.0,
+                                "conclusion": evidence.1,
+                                "isRequired": false,
+                                "checkSuite": {
+                                    "workflowRun": {
+                                        "workflow": {"name": "Test evidence"}
+                                    }
+                                }
+                            },
+                        ]
+                    }}
+                }}]}
+            }
+        })
+    };
+    let formation_rest_policy = || {
+        json!({
+            "effective_rules": [],
+            "classic_protection": {
+                "required_status_checks": {
+                    "checks": [
+                        {"context": "ci (ubuntu-latest)", "app_id": null},
+                        {"context": "ci (macos-latest)", "app_id": null},
+                    ]
+                }
+            }
+        })
+    };
+
+    // 1. Order A (optional fails while required checks are pending, rerun stays
+    //    failed, then required checks succeed -> merges) vs Order B (required
+    //    checks pass first, then optional fails under UNSTABLE/CLEAN -> same
+    //    merge outcome, zero reruns or recovery loops).
+    for (label, observations, policy_rows) in [
+        (
+            "optional_fails_before_required_finish",
+            vec![
+                json!({
+                    "mergeStateStatus": "BLOCKED",
+                    "statusCheckRollup": [
+                        check_run("ci (ubuntu-latest)", "CI", "IN_PROGRESS", ""),
+                        check_run("ci (macos-latest)", "CI", "IN_PROGRESS", ""),
+                        check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                    ]
+                }),
+                json!({
+                    "mergeStateStatus": "BLOCKED",
+                    "statusCheckRollup": [
+                        check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("ci (macos-latest)", "CI", "IN_PROGRESS", ""),
+                        check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                    ]
+                }),
+                json!({
+                    "mergeStateStatus": "UNSTABLE",
+                    "statusCheckRollup": [
+                        check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("ci (macos-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                    ]
+                }),
+            ],
+            vec![
+                (("IN_PROGRESS", ""), ("IN_PROGRESS", "")),
+                (("COMPLETED", "SUCCESS"), ("COMPLETED", "SUCCESS")),
+            ],
+        ),
+        (
+            "optional_fails_after_required_pass_clean",
+            vec![json!({
+                "mergeStateStatus": "CLEAN",
+                "statusCheckRollup": [
+                    check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                    check_run("ci (macos-latest)", "CI", "COMPLETED", "SUCCESS"),
+                    check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                ]
+            })],
+            vec![(("COMPLETED", "SUCCESS"), ("COMPLETED", "SUCCESS"))],
+        ),
+        // The status read still saw the check running; the required-check
+        // read after it saw it pass, and the record says so.
+        (
+            "required_finishes_between_the_two_reads",
+            vec![json!({
+                "mergeStateStatus": "UNSTABLE",
+                "statusCheckRollup": [
+                    check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                    check_run("ci (macos-latest)", "CI", "IN_PROGRESS", ""),
+                    check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                ]
+            })],
+            vec![(("COMPLETED", "SUCCESS"), ("COMPLETED", "SUCCESS"))],
+        ),
+        (
+            "lagging_blocked_after_required_pass_beside_optional_failure",
+            vec![
+                json!({
+                    "mergeStateStatus": "BLOCKED",
+                    "statusCheckRollup": [
+                        check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("ci (macos-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                    ]
+                }),
+                json!({
+                    "mergeStateStatus": "CLEAN",
+                    "statusCheckRollup": [
+                        check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("ci (macos-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                    ]
+                }),
+            ],
+            vec![
+                (("COMPLETED", "SUCCESS"), ("COMPLETED", "SUCCESS")),
+                (("COMPLETED", "SUCCESS"), ("COMPLETED", "SUCCESS")),
+            ],
+        ),
+    ] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        let policies: Vec<Value> = policy_rows
+            .into_iter()
+            .map(|(ubuntu, macos)| {
+                formation_policy(
+                    &head,
+                    (ubuntu.0, ubuntu.1, true),
+                    (macos.0, macos.1, true),
+                    ("COMPLETED", "FAILURE"),
+                )
+            })
+            .collect();
+        forge.with_state(|s| {
+            s.observations = observations.into();
+            s.policies = policies.into();
+            s.rest_policy = Some(formation_rest_policy());
+        });
+        let (result, _waits) = land_poll(&forge, 30, 5);
+        let landed = result.unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+        assert_eq!(landed["phase"], "landed", "{label}");
+        forge.assert_none(
+            &["ci.commit_jobs", "ci.rerun_failed", "pr.update_branch"],
+            label,
+        );
+        forge.assert_sent("pr.merge", 1, label);
+        let checks = &landed["evidence"]["checks"];
+        assert_eq!(checks["state"], "collected", "{label}: {checks}");
+        assert_eq!(checks["policy"], "branch_rules", "{label}: {checks}");
+        assert_eq!(
+            check_names(&checks["required"]),
+            vec![
+                ("ci (ubuntu-latest)".into(), "Passed".into()),
+                ("ci (macos-latest)".into(), "Passed".into()),
+            ],
+            "{label}: {checks}"
+        );
+        assert!(
+            check_names(&checks["review_owed"]).is_empty(),
+            "{label}: {checks}"
+        );
+        assert_eq!(
+            check_names(&checks["optional"]),
+            vec![("evidence".into(), "Failed".into())],
+            "{label}: {checks}"
+        );
+    }
+
+    // 2. Admin-token classic protection shape: GraphQL flags every check
+    //    `isRequired: false`, while `ci.current_gates` + REST classic protection
+    //    require `ci (ubuntu-latest)` and `ci (macos-latest)`. Optional failure
+    //    before required checks finish still waits and lands without recovery.
+    {
+        let label = "admin_token_classic_protection_optional_failure";
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([
+                json!({
+                    "mergeStateStatus": "BLOCKED",
+                    "statusCheckRollup": [
+                        check_run("ci (ubuntu-latest)", "CI", "IN_PROGRESS", ""),
+                        check_run("ci (macos-latest)", "CI", "IN_PROGRESS", ""),
+                        check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                    ]
+                }),
+                json!({
+                    "mergeStateStatus": "CLEAN",
+                    "statusCheckRollup": [
+                        check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("ci (macos-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                    ]
+                }),
+            ]);
+            s.policies = VecDeque::from([
+                formation_policy(
+                    &head,
+                    ("IN_PROGRESS", "", false),
+                    ("IN_PROGRESS", "", false),
+                    ("COMPLETED", "FAILURE"),
+                ),
+                formation_policy(
+                    &head,
+                    ("COMPLETED", "SUCCESS", false),
+                    ("COMPLETED", "SUCCESS", false),
+                    ("COMPLETED", "FAILURE"),
+                ),
+            ]);
+            s.gates = VecDeque::from([json!({
+                "gates_passed": false,
+                "required": [
+                    {"context": "ci (ubuntu-latest)"},
+                    {"context": "ci (macos-latest)"},
+                ],
+                "missing": [],
+                "checks": [
+                    {"name": "ci (ubuntu-latest)", "status": "in_progress", "conclusion": null},
+                    {"name": "ci (macos-latest)", "status": "in_progress", "conclusion": null},
+                    {"name": "evidence", "status": "completed", "conclusion": "failure"},
+                ],
+            })]);
+            s.rest_policy = Some(formation_rest_policy());
+        });
+        let (result, waits) = land_poll(&forge, 30, 5);
+        let landed = result.unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+        assert_eq!(landed["phase"], "landed", "{label}");
+        assert_eq!(
+            waits.len(),
+            1,
+            "{label}: waited one poll for required checks"
+        );
+        forge.assert_none(
+            &["ci.commit_jobs", "ci.rerun_failed", "pr.update_branch"],
+            label,
+        );
+        forge.assert_sent("pr.merge", 1, label);
+        let checks = &landed["evidence"]["checks"];
+        assert_eq!(
+            check_names(&checks["required"]),
+            vec![
+                ("ci (ubuntu-latest)".into(), "Passed".into()),
+                ("ci (macos-latest)".into(), "Passed".into()),
+            ],
+            "{label}: {checks}"
+        );
+        assert_eq!(
+            check_names(&checks["optional"]),
+            vec![("evidence".into(), "Failed".into())],
+            "{label}: {checks}"
+        );
+    }
+
+    // 3. Persistently BLOCKED PR where all required checks passed and only an
+    //    optional check failed: stops as RequirementsUnsatisfied without
+    //    running check recovery or blaming the optional check as required.
+    {
+        let label = "persistently_blocked_optional_only_failure";
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([json!({
+                "mergeStateStatus": "BLOCKED",
+                "statusCheckRollup": [
+                    check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                    check_run("ci (macos-latest)", "CI", "COMPLETED", "SUCCESS"),
+                    check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                ]
+            })]);
+            s.policies = VecDeque::from([formation_policy(
+                &head,
+                ("COMPLETED", "SUCCESS", true),
+                ("COMPLETED", "SUCCESS", true),
+                ("COMPLETED", "FAILURE"),
+            )]);
+            s.rest_policy = Some(formation_rest_policy());
+        });
+        let (result, waits) = land_poll(&forge, 60, 5);
+        let err = result.expect_err("persistently BLOCKED must stop");
+        assert!(
+            matches!(
+                err,
+                OrbitError::DeliveryRefused {
+                    refusal: DeliveryRefusal::RequirementsUnsatisfied,
+                    ..
+                }
+            ),
+            "{label}: {err}"
+        );
+        assert_eq!(waits.len(), 4, "{label}: bounded lagging grace then stop");
+        forge.assert_none(
+            &[
+                "ci.commit_jobs",
+                "ci.rerun_failed",
+                "pr.update_branch",
+                "pr.merge",
+            ],
+            label,
+        );
+        forge.assert_step(STOP, label);
+        let ev = evidence_of(&forge);
+        let reason = ev["reason"]["value"].as_str().unwrap();
+        assert!(
+            reason.contains("only optional check(s) failed: Test evidence / evidence"),
+            "{label}: {reason}"
+        );
+        let checks = &ev["observation"]["checks"];
+        assert_eq!(
+            check_names(&checks["required"]),
+            vec![
+                ("ci (ubuntu-latest)".into(), "Passed".into()),
+                ("ci (macos-latest)".into(), "Passed".into()),
+            ],
+            "{label}: {checks}"
+        );
+        assert_eq!(
+            check_names(&checks["optional"]),
+            vec![("evidence".into(), "Failed".into())],
+            "{label}: {checks}"
+        );
+    }
+
+    // A later poll reuses the first required-check answer while one check is
+    // still pending. The status read is the newer one then, and the record
+    // follows it.
+    {
+        let label = "a_reused_required_read_is_the_older_one";
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        let blocked = |ubuntu: (&str, &str)| {
+            json!({
+                "mergeStateStatus": "BLOCKED",
+                "statusCheckRollup": [
+                    check_run("ci (ubuntu-latest)", "CI", ubuntu.0, ubuntu.1),
+                    check_run("ci (macos-latest)", "CI", "IN_PROGRESS", ""),
+                ]
+            })
+        };
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([
+                blocked(("IN_PROGRESS", "")),
+                blocked(("COMPLETED", "SUCCESS")),
+            ]);
+            s.policies = VecDeque::from([formation_policy(
+                &head,
+                ("IN_PROGRESS", "", true),
+                ("IN_PROGRESS", "", true),
+                ("COMPLETED", "SUCCESS"),
+            )]);
+            s.rest_policy = Some(formation_rest_policy());
+        });
+        let (result, _waits) = land_poll(&forge, 10, 5);
+        result.expect_err("a check that stays pending ends the wait");
+        forge.assert_sent("pr.required_checks", 1, label);
+        let observation = evidence_of(&forge)["observation"].clone();
+        assert_eq!(
+            observation["required_checks"]["reused"], true,
+            "{label}: {observation}"
+        );
+        let checks = &observation["checks"];
+        assert_eq!(
+            check_names(&checks["required"]),
+            vec![
+                ("ci (ubuntu-latest)".into(), "Passed".into()),
+                ("ci (macos-latest)".into(), "Pending".into()),
+            ],
+            "{label}: {checks}"
+        );
+    }
+
+    // Two apps report a check under one name, and only the first is required.
+    // The required-checks read says which is which, also where the status read
+    // names no app: the required one passed, so the landing goes on and the
+    // other's failure is recorded as optional.
+    for (label, apps_reported) in [
+        ("same_name_from_an_optional_app", true),
+        ("same_name_with_apps_only_in_the_required_read", false),
+    ] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        let done = ("COMPLETED", "SUCCESS", true);
+        let mut policy = formation_policy(&head, done, done, ("COMPLETED", "FAILURE"));
+        let commit = &mut policy["pull_request"]["commits"]["nodes"][0]["commit"];
+        commit["statusCheckRollup"]["contexts"]["nodes"] = json!([
+            check_node("Test", Some(1), true, "SUCCESS"),
+            check_node("Test", Some(2), false, "FAILURE"),
+        ]);
+        let reported = |app: u64, conclusion: &str| {
+            let mut row = check_run("Test", "CI", "COMPLETED", conclusion);
+            if apps_reported {
+                row["checkSuite"] = json!({"app": {"databaseId": app}});
+            }
+            row
+        };
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([json!({
+                "mergeStateStatus": "UNSTABLE",
+                "statusCheckRollup": [reported(1, "SUCCESS"), reported(2, "FAILURE")],
+            })]);
+            s.policies = VecDeque::from([policy]);
+            s.rest_policy = Some(json!({
+                "effective_rules": [],
+                "classic_protection": {
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                }
+            }));
+        });
+        let (result, _waits) = land_poll(&forge, 30, 5);
+        let landed = result.unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+        let checks = &landed["evidence"]["checks"];
+        for (category, app, state) in [("required", 1, "Passed"), ("optional", 2, "Failed")] {
+            let entries = checks[category]["items"].as_array().expect("entries");
+            assert_eq!(entries.len(), 1, "{label} {category}: {checks}");
+            assert_eq!(entries[0]["app_id"], app, "{label} {category}: {checks}");
+            assert_eq!(entries[0]["state"], state, "{label} {category}: {checks}");
+        }
+        forge.assert_sent("pr.merge", 1, label);
+    }
+
+    // The same on a lagging BLOCKED status, which names no app: the other
+    // app's failure starts no recovery, and the landing goes on when GitHub
+    // catches up. When the required app's check failed, it still gates.
+    for (label, required_conclusion) in [
+        ("optional_app_failed_on_a_blocked_head", "SUCCESS"),
+        ("required_app_failed_on_a_blocked_head", "FAILURE"),
+    ] {
+        let (_sb, forge, head, base) = forge_fixture(false, false);
+        forge.job(&head, failed(1, 11, CANDIDATE_ERROR));
+        forge.job(&base, passed(2, 21));
+        forge.set_after_rerun(failed(1, 12, CANDIDATE_ERROR));
+        let done = ("COMPLETED", "SUCCESS", true);
+        let mut policy = formation_policy(&head, done, done, ("COMPLETED", "FAILURE"));
+        let commit = &mut policy["pull_request"]["commits"]["nodes"][0]["commit"];
+        commit["statusCheckRollup"]["contexts"]["nodes"] = json!([
+            check_node("Test", Some(1), true, required_conclusion),
+            check_node("Test", Some(2), false, "FAILURE"),
+        ]);
+        let observed = |merge_state: &str| {
+            json!({
+                "mergeStateStatus": merge_state,
+                "statusCheckRollup": [
+                    check_run("Test", "CI", "COMPLETED", required_conclusion),
+                    check_run("Test", "CI", "COMPLETED", "FAILURE"),
+                ],
+            })
+        };
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([observed("BLOCKED"), observed("UNSTABLE")]);
+            s.policies = VecDeque::from([policy]);
+            s.rest_policy = Some(json!({
+                "effective_rules": [],
+                "classic_protection": {
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                }
+            }));
+        });
+        let (result, _waits) = land_poll(&forge, 30, 5);
+        if required_conclusion == "SUCCESS" {
+            result.unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+            forge.assert_none(NO_RERUN_OR_UPDATE, label);
+            forge.assert_sent("pr.merge", 1, label);
+        } else {
+            let error = result.expect_err(label).to_string();
+            assert!(error.contains("Test"), "{label}: {error}");
+            forge.assert_none(&["pr.merge"], label);
+        }
+    }
+
+    // 4. Still-failing required check beside an optional failure: preserves the
+    //    required gate, classifies and requeues only on the required check, and
+    //    distinguishes required vs optional in the refusal record.
+    {
+        let label = "still_failing_required_check_beside_optional_failure";
+        let (_sb, forge, head, base) = forge_fixture(false, false);
+        forge.job(&head, failed(1, 11, CANDIDATE_ERROR));
+        forge.job(&base, passed(2, 21));
+        forge.set_after_rerun(failed(1, 12, CANDIDATE_ERROR));
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([json!({
+                "mergeStateStatus": "BLOCKED",
+                "statusCheckRollup": [
+                    check_run("clippy", "CI", "COMPLETED", "FAILURE"),
+                    check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                ]
+            })]);
+            s.policies = VecDeque::from([json!({
+                "pull_request": {
+                    "headRefOid": head,
+                    "commits": {"nodes": [{"commit": {
+                        "oid": head,
+                        "statusCheckRollup": {"contexts": {
+                            "pageInfo": {"hasNextPage": false},
+                            "nodes": [
+                                {
+                                    "__typename": "CheckRun",
+                                    "name": "clippy",
+                                    "status": "COMPLETED",
+                                    "conclusion": "FAILURE",
+                                    "isRequired": true,
+                                    "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}
+                                },
+                                {
+                                    "__typename": "CheckRun",
+                                    "name": "evidence",
+                                    "status": "COMPLETED",
+                                    "conclusion": "FAILURE",
+                                    "isRequired": false,
+                                    "checkSuite": {
+                                    "workflowRun": {
+                                        "workflow": {"name": "Test evidence"}
+                                    }
+                                }
+                                },
+                            ]
+                        }}
+                    }}]}
+                }
+            })]);
+        });
+        let err = land_now(&forge).expect_err("failed required check must not merge");
+        assert!(
+            matches!(
+                err,
+                OrbitError::DeliveryRefused {
+                    refusal: DeliveryRefusal::LandingRepairRequeue,
+                    ..
+                }
+            ),
+            "{label}: {err}"
+        );
+        forge.assert_sent("ci.rerun_failed", 1, label);
+        forge.assert_none(&["pr.merge", "pr.update_branch"], label);
+        forge.assert_step(StopForRequeue, label);
+        let ev = evidence_of(&forge);
+        let checks = &ev["observation"]["checks"];
+        assert_eq!(
+            check_names(&checks["required"]),
+            vec![("clippy".into(), "Failed".into())],
+            "{label}: {checks}"
+        );
+        assert!(check_names(&checks["review_owed"]).is_empty());
+        assert_eq!(
+            check_names(&checks["optional"]),
+            vec![("evidence".into(), "Failed".into())],
+            "{label}: {checks}"
+        );
+    }
+
+    // 5. Review-owed check failure beside passing required checks and an
+    //    optional failure (under both BLOCKED and CLEAN): preserves the owed
+    //    gate, requeues on the owed check, and distinguishes all three
+    //    categories in the refusal record.
+    for merge_state in ["BLOCKED", "CLEAN"] {
+        let label = format!("owed_check_failure_beside_optional_{merge_state}");
+        let (_sb, mut forge, head, base) = forge_fixture(false, false);
+        forge.context.owed_hosted_checks = vec!["CI / clippy".into()];
+        forge.job(&head, failed(1, 11, CANDIDATE_ERROR));
+        forge.job(&base, passed(2, 21));
+        forge.set_after_rerun(failed(1, 12, CANDIDATE_ERROR));
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([json!({
+                "mergeStateStatus": merge_state,
+                "statusCheckRollup": [
+                    check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                    check_run("clippy", "CI", "COMPLETED", "FAILURE"),
+                    check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                ]
+            })]);
+            s.policies = VecDeque::from([json!({
+                "pull_request": {
+                    "headRefOid": head,
+                    "commits": {"nodes": [{"commit": {
+                        "oid": head,
+                        "statusCheckRollup": {"contexts": {
+                            "pageInfo": {"hasNextPage": false},
+                            "nodes": [
+                                {
+                                    "__typename": "CheckRun",
+                                    "name": "ci (ubuntu-latest)",
+                                    "status": "COMPLETED",
+                                    "conclusion": "SUCCESS",
+                                    "isRequired": true,
+                                    "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}
+                                },
+                                {
+                                    "__typename": "CheckRun",
+                                    "name": "clippy",
+                                    "status": "COMPLETED",
+                                    "conclusion": "FAILURE",
+                                    "isRequired": false,
+                                    "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}
+                                },
+                                {
+                                    "__typename": "CheckRun",
+                                    "name": "evidence",
+                                    "status": "COMPLETED",
+                                    "conclusion": "FAILURE",
+                                    "isRequired": false,
+                                    "checkSuite": {
+                                    "workflowRun": {
+                                        "workflow": {"name": "Test evidence"}
+                                    }
+                                }
+                                },
+                            ]
+                        }}
+                    }}]}
+                }
+            })]);
+        });
+        let err = land_now(&forge).expect_err("failed owed check must not merge");
+        assert!(
+            matches!(
+                err,
+                OrbitError::DeliveryRefused {
+                    refusal: DeliveryRefusal::LandingRepairRequeue,
+                    ..
+                }
+            ),
+            "{label}: {err}"
+        );
+        forge.assert_sent("ci.rerun_failed", 1, &label);
+        forge.assert_none(&["pr.merge", "pr.update_branch"], &label);
+        forge.assert_step(StopForRequeue, &label);
+        let ev = evidence_of(&forge);
+        let checks = &ev["observation"]["checks"];
+        assert_eq!(
+            check_names(&checks["required"]),
+            vec![("ci (ubuntu-latest)".into(), "Passed".into())],
+            "{label}: {checks}"
+        );
+        assert_eq!(
+            check_names(&checks["review_owed"]),
+            vec![("clippy".into(), "Failed".into())],
+            "{label}: {checks}"
+        );
+        assert_eq!(
+            check_names(&checks["optional"]),
+            vec![("evidence".into(), "Failed".into())],
+            "{label}: {checks}"
+        );
+    }
+
+    // 6. Successful recovery of a failed required check (and separately a
+    //    failed review-owed check) while an optional check remains failed:
+    //    reruns once, avoids extra reruns or recovery loops, merges, and
+    //    distinguishes all check categories in the landing completion record.
+    for owed_only in [false, true] {
+        let label = pick(
+            owed_only,
+            "successful_owed_recovery_beside_optional_failure",
+            "successful_required_recovery_beside_optional_failure",
+        );
+        let (_sb, mut forge, head, _) = forge_fixture(false, false);
+        if owed_only {
+            forge.context.owed_hosted_checks = vec!["CI / clippy".into()];
+        }
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.set_after_rerun(passed(1, 12));
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([
+                json!({
+                    "mergeStateStatus": pick(owed_only, "CLEAN", "BLOCKED"),
+                    "statusCheckRollup": [
+                        check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("clippy", "CI", "COMPLETED", "FAILURE"),
+                        check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                    ]
+                }),
+                json!({
+                    "mergeStateStatus": "UNSTABLE",
+                    "statusCheckRollup": [
+                        check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("clippy", "CI", "COMPLETED", "SUCCESS"),
+                        check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                    ]
+                }),
+            ]);
+            s.policies = VecDeque::from([
+                json!({
+                    "pull_request": {
+                        "headRefOid": head,
+                        "commits": {"nodes": [{"commit": {
+                            "oid": head,
+                            "statusCheckRollup": {"contexts": {
+                                "pageInfo": {"hasNextPage": false},
+                                "nodes": [
+                                    {
+                                        "__typename": "CheckRun",
+                                        "name": "ci (ubuntu-latest)",
+                                        "status": "COMPLETED",
+                                        "conclusion": "SUCCESS",
+                                        "isRequired": true,
+                                        "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}
+                                    },
+                                    {
+                                        "__typename": "CheckRun",
+                                        "name": "clippy",
+                                        "status": "COMPLETED",
+                                        "conclusion": "FAILURE",
+                                        "isRequired": !owed_only,
+                                        "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}
+                                    },
+                                    {
+                                        "__typename": "CheckRun",
+                                        "name": "evidence",
+                                        "status": "COMPLETED",
+                                        "conclusion": "FAILURE",
+                                        "isRequired": false,
+                                        "checkSuite": {
+                                    "workflowRun": {
+                                        "workflow": {"name": "Test evidence"}
+                                    }
+                                }
+                                    },
+                                ]
+                            }}
+                        }}]}
+                    }
+                }),
+                json!({
+                    "pull_request": {
+                        "headRefOid": head,
+                        "commits": {"nodes": [{"commit": {
+                            "oid": head,
+                            "statusCheckRollup": {"contexts": {
+                                "pageInfo": {"hasNextPage": false},
+                                "nodes": [
+                                    {
+                                        "__typename": "CheckRun",
+                                        "name": "ci (ubuntu-latest)",
+                                        "status": "COMPLETED",
+                                        "conclusion": "SUCCESS",
+                                        "isRequired": true,
+                                        "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}
+                                    },
+                                    {
+                                        "__typename": "CheckRun",
+                                        "name": "clippy",
+                                        "status": "COMPLETED",
+                                        "conclusion": "SUCCESS",
+                                        "isRequired": !owed_only,
+                                        "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}
+                                    },
+                                    {
+                                        "__typename": "CheckRun",
+                                        "name": "evidence",
+                                        "status": "COMPLETED",
+                                        "conclusion": "FAILURE",
+                                        "isRequired": false,
+                                        "checkSuite": {
+                                    "workflowRun": {
+                                        "workflow": {"name": "Test evidence"}
+                                    }
+                                }
+                                    },
+                                ]
+                            }}
+                        }}]}
+                    }
+                }),
+            ]);
+        });
+        let (result, _waits) = land_poll(&forge, 30, 5);
+        let landed = result.unwrap_or_else(|e| panic!("{label}: recovery must merge: {e}"));
+        assert_eq!(landed["phase"], "landed", "{label}");
+        forge.assert_sent("ci.rerun_failed", 1, label);
+        forge.assert_sent("pr.merge", 1, label);
+        forge.assert_none(&["pr.update_branch"], label);
+        assert!(
+            landed["evidence"]["check_recovery"]
+                .as_array()
+                .is_some_and(|actions| actions.len() == 1),
+            "{label}: {landed}"
+        );
+        let checks = &landed["evidence"]["checks"];
+        assert_eq!(checks["state"], "collected", "{label}: {checks}");
+        assert_eq!(
+            check_names(&checks["optional"]),
+            vec![("evidence".into(), "Failed".into())],
+            "{label}: {checks}"
+        );
+        if owed_only {
+            assert_eq!(
+                check_names(&checks["required"]),
+                vec![("ci (ubuntu-latest)".into(), "Passed".into())],
+                "{label}: {checks}"
+            );
+            assert_eq!(
+                check_names(&checks["review_owed"]),
+                vec![("clippy".into(), "Passed".into())],
+                "{label}: {checks}"
+            );
+        } else {
+            assert_eq!(
+                check_names(&checks["required"]),
+                vec![
+                    ("ci (ubuntu-latest)".into(), "Passed".into()),
+                    ("clippy".into(), "Passed".into()),
+                ],
+                "{label}: {checks}"
+            );
+            assert!(
+                check_names(&checks["review_owed"]).is_empty(),
+                "{label}: {checks}"
+            );
+        }
     }
 }

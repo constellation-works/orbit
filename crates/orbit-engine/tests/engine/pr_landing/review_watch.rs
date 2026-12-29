@@ -179,7 +179,8 @@ fn assert_no_mutation(fx: &Fixture) {
         .filter(|call| {
             [
                 "pr merge",
-                "pr edit",
+                "PATCH ",
+                "POST ",
                 "pr close",
                 "pr comment",
                 "pr ready",
@@ -844,9 +845,16 @@ fn assert_no_pr_or_branch_mutation(fx: &Fixture) {
         .forge_calls()
         .into_iter()
         .filter(|call| {
-            ["pr merge", "pr edit", "pr close", "pr comment", "pr ready"]
-                .iter()
-                .any(|verb| call.starts_with(verb))
+            [
+                "pr merge",
+                "PATCH ",
+                "POST ",
+                "pr close",
+                "pr comment",
+                "pr ready",
+            ]
+            .iter()
+            .any(|verb| call.starts_with(verb))
         })
         .collect();
     assert!(mutating.is_empty(), "the watch mutated: {mutating:?}");

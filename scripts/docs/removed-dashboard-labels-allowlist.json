@@ -48,5 +48,15 @@
     "label": "Open pull request",
     "doc": "*",
     "reason": "Prose naming open pull requests, not the removed warning link."
+  },
+  {
+    "label": "capped at",
+    "doc": "*",
+    "reason": "Ordinary phrase for a limit reached, not the Resources tooltip label; the tooltip still says it as the interpolated 'capped at minute N' and 'capped at +Nm'."
+  },
+  {
+    "label": "ended at",
+    "doc": "*",
+    "reason": "Ordinary phrase for something that stopped, not the Resources tooltip label; the tooltip still says it as the interpolated 'ended at minute N'."
   }
 ]

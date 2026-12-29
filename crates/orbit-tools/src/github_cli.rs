@@ -87,3 +87,6 @@ pub use crate::builtin::github::{
     strip_ansi_sequences,
 };
 pub use crate::gh_request::gh_exec_request;
+
+#[cfg(feature = "test-support")]
+pub use crate::builtin::github::logs::with_older_cli_log_retry_budget;

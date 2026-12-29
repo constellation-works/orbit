@@ -600,7 +600,8 @@ outcome from a pull request number.
 - **Location:** `<Orbit data root>/state/github-run-logs/` (`$ORBIT_ROOT` when set, else `~/.orbit`), a `0700` directory holding `0600` files.
 - **Atomic writes:** each file is written through a staging file and renamed into place, so a partial download is never read as an entry.
 - **Sandbox isolation:** every agent sandbox masks the cache directory, so an agent reads a cached log only through the tool's bounded, redacted response.
-- **Redacted before storing:** before any byte is written (staging files included), every span the response redactor would rewrite is overwritten with `*` bytes of the same length. Byte and line coordinates stay identical to GitHub's log.
+- **Terminal control sequences removed:** every log read drops escape sequences and control characters (tab, carriage return and line feed stay) before anything is returned or stored. Byte and line coordinates, `total_bytes` included, count the log without them.
+- **Redacted before storing:** before any byte is written (staging files included), every span the response redactor would rewrite is overwritten with `*` bytes of the same length, so redaction does not move those coordinates.
 - **Consistent reads:** every read of a completed log, including the read that fills the cache, renders from that masked copy so cold and warm reads match.
 - **Legacy cleanup:** earlier releases stored unredacted logs in `cache/github-run-logs/`. Orbit never reads that directory and removes it when the cache is next opened or an agent sandbox is prepared.
 

@@ -8,13 +8,14 @@ question: "what machine settings can I set on this host, and what does each key 
 
 # Machine configuration
 
-This page lists the global-only `[machine]` settings for one Orbit host, for someone setting up its identity, dashboard access, MCP roles, capability labels, worker containment, script ceilings, forecast admission or GitHub API quota. Every key here lives in `~/.orbit/config.toml` and is edited with `orbit config set --global`.
+This page lists the global-only `[machine]` settings for one Orbit host, for someone setting up its identity, dashboard access, MCP roles, capability labels, worker containment, script ceilings, forecast admission, GitHub API quota or delivery links. Every key here lives in `~/.orbit/config.toml` and is edited with `orbit config set --global`.
 
 **On this page**
 
 - [Set this machine's identity](#set-this-machines-identity)
 - [Expose the dashboard over Tailscale Serve](#expose-the-dashboard-over-tailscale-serve)
 - [Choose MCP roles and toolsets](#choose-mcp-roles-and-toolsets)
+- [Let agent sessions link pull requests](#let-agent-sessions-link-pull-requests)
 - [Declare capability labels for this machine](#declare-capability-labels-for-this-machine)
 - [Bound detached workers with worker containment](#bound-detached-workers-with-worker-containment)
 - [Cap sandboxed scripts](#cap-sandboxed-scripts)
@@ -150,6 +151,18 @@ The bound local `tools/list` response also has compact JSON byte budgets (includ
 | `agent` role | 32,000 bytes |
 | `manager` role | 29,000 bytes |
 | `--toolset all --operator` | 80,000 bytes |
+
+## Let agent sessions link pull requests
+
+| Key | Default | What it sets |
+|---|---|---|
+| `machine.delivery.agent_link` | `false` | Whether an identified agent session may link a pull request opened by hand to its task before the merge |
+
+With the key off, only an operator links. With it on, an agent session that reports its agent and model may also link, on the tasks this host owns. It gains no other operator operation. A managed run, a routine and Orbit's own writers never link. Only the operator's own command changes this key: `orbit config set` from a session, a tool call, the dashboard or an agent's shell is refused, so no agent admits itself that way. An agent that can write `~/.orbit/config.toml` directly can still change it, as it can any setting. [Who may link and what the link then closes](../runbooks/RB-33-settle-merged-delivery-prs.md#a-session-the-host-lets-link) is in the settlement runbook.
+
+```bash
+orbit config set --global machine.delivery.agent_link true
+```
 
 <a id="capability-labels-machinelabels-and-requires_labels"></a>
 

@@ -118,6 +118,29 @@ impl MachineWebSettings {
     }
 }
 
+/// `[machine.delivery]`, admitted on its own, from the global file only: what
+/// this host lets a caller do with a hand-built delivery.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MachineDeliverySettings {
+    /// `machine.delivery.agent_link` — whether an identified agent session
+    /// may link a pull request to a task.
+    pub agent_link: bool,
+}
+
+impl MachineDeliverySettings {
+    /// Admit `[machine.delivery]` from one already-parsed document.
+    pub(crate) fn admit(document: &toml::Value, config_path: &Path) -> Result<Self, OrbitError> {
+        Ok(Self {
+            agent_link: config_document::read_typed_config_value(
+                document,
+                "machine.delivery.agent_link",
+                config_path,
+            )?
+            .unwrap_or(false),
+        })
+    }
+}
+
 /// The `[machine]` table, admitted on its own.
 ///
 /// Identity is resolved on every runtime open and by `orbit init` before the

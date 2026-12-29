@@ -327,8 +327,9 @@ source of the value (**Default**, **Unset**, **Workspace**, **Global**, or
 **Read-only** with the reason.
 
 The muted line beneath a row's effective value shows its accepted form and
-lower-layer values. A structured lower-layer value, such as a rule table, is
-summarized by its entry count; **Edit** opens the full values at each layer
+lower-layer values. Only a lower-layer list of rules is summarized by its
+entry count; other lower-layer values, including key/value tables, are
+printed in full on the row. **Edit** opens the full values at each layer
 and the value you would get if the setting were removed.
 
 Table values show their first three rules in the row, with **N more** for the
