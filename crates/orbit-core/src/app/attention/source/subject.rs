@@ -25,6 +25,7 @@ use crate::app::task::TriageCandidacy;
 use crate::app::task::pilot::observe_held_pilot_warnings;
 use crate::app::task::pilot::pilot_admission_hold_in;
 use crate::app::task::pilot::{self, PilotAdmissionHold};
+use crate::app::task::shown_answer;
 use crate::app::task::triage_candidacy;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -310,7 +311,7 @@ pub(super) fn decision_answers(
     offered_answers(request)
         .into_iter()
         .map(|answer| AttentionNext {
-            summary: answer.label.clone(),
+            summary: shown_answer(request, answer).0.into_owned(),
             tool: None,
             input: None,
             command: format!(
@@ -864,6 +865,7 @@ fn derive_settled_review_certificate(
         }),
         next,
     );
+    item::name_pull_request(&mut item, task);
     let mut state = json!({
         "waiting_on": waiting_on,
         "review_id": certificate.attempt_id,

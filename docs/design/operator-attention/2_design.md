@@ -180,6 +180,10 @@ and `others.incidents` carries the open incident notices. The dashboard passes `
 merged items itself. An older dashboard ignores the query and returns every item, which **For you**
 filters.
 
+A `decision_open` item about a proposal carries `detail.listed_start` with the task's `version` when
+one answer for several proposals would start it now. The list's own conditions decide that
+(`may_start_in_a_list`), and they are read again when the answer is given.
+
 ## 5. Configuration
 
 The bounds below were an `[attention]` table of optional keys. [ORB-22808] fixed each at its

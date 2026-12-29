@@ -44,6 +44,19 @@ pub struct ListedTask {
     pub request: String,
 }
 
+/// Whether a list may start `task` by answering `request`, judged as the list
+/// itself judges it. A failed read is no.
+pub(crate) fn may_start_in_a_list(rt: &Run, task: &Task, request: &DecisionRequest) -> bool {
+    let entry = ListedTask {
+        id: task.id.clone(),
+        version: task.updated_at,
+        request: request.id.clone(),
+    };
+    request.state == DecisionRequestState::Open
+        && request.gate == DecisionGate::ProposedApproval
+        && admit_listed(rt, &entry, ListedAnswer::StartProposal, request).is_ok()
+}
+
 /// Refuse `entry` when it needs an answer of its own. `request` is the one the
 /// entry names, as it is read now.
 pub(in crate::app::task) fn admit_listed(
