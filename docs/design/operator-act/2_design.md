@@ -731,9 +731,13 @@ Stage 4 in core and on the command line ([ORB-34930]), and on the dashboard ([OR
 raise binds `cwd` to its physical path and refuses one outside every checkout and linked
 worktree registered on the host: the workspace the request lives in, and each checkout in the
 host's workspace registry. It refuses an `env` name that is not in the global `acts.env_pass`,
-and any `ORBIT_*` name. The approval starts one run of `decision_act_pipeline`, bound as a
-`script` act's is. The step loads the line from the approved request and checks the binding,
-the directory, `acts.env_pass` and `at_head` again; a failed check is the row's `failed` code
+and any `ORBIT_*` name. An operator's press is checked before anything is recorded: a task
+or setting binding that moved, or a call this host can no longer make as approved — a checkout
+off `at_head`, a directory that is gone, an `env` name no longer in `acts.env_pass` — refuses
+the approval with nothing applied and the request still open. The approval then starts one run
+of `decision_act_pipeline`, bound as a `script` act's is. The step loads the line from the
+approved request and checks the binding, the directory, `acts.env_pass` and `at_head` again;
+a change that lands only after the press-time check fails as the row's `failed` code
 (`script_act_unavailable`, `script_root_unavailable`, `script_act_head_moved`) and nothing runs.
 The line then runs as `/bin/sh -c <line>` under no profile, in its own session with no stdin,
 with the allowlisted baseline and the act's `env` names and every `ORBIT_*` name removed. The
@@ -946,8 +950,10 @@ word, and doctor runs again.
 - an agent caller approving an act request is refused on the command line and on the dashboard;
 - a raise naming an unknown tool, a read, an input with an unknown field or a directory outside
   a registered checkout is refused;
-- a `script` act on a granted script runs once with its input and records the output, and one
-  whose bytes changed after the raise fails as `grant_stale` with nothing run;
+- a `script` act on a granted script runs once with its input and records the output; one
+  whose bytes changed after the raise is refused at the operator's press, with nothing
+  recorded and the request still open, and one whose bytes change only after that check fails
+  as `grant_stale` with nothing run;
 - "Grant and run" writes a grant with the operator as grantor, and a council cannot approve it;
 - an approved line runs once in its directory with only the named environment, and a killed
   worker leaves the request `unknown` with no second run;

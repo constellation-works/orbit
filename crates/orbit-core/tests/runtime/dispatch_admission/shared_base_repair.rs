@@ -20,7 +20,8 @@ use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{
     AgentDecisionOptionInput, CiFailureIdentity, CiFailureSource, ContextWideningStep,
-    DecisionGate, DecisionRequest, DecisionRequestState, Task, TaskDecision, TaskHistoryEntry,
+    DecisionGate, DecisionRecommendationSource, DecisionRequest, DecisionRequestState, Task,
+    TaskDecision, TaskHistoryEntry,
 };
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{
@@ -301,6 +302,24 @@ fn a_red_pr_and_its_shared_base_repair_name_their_cycle_once() {
             detail.contains(&request.task_id) && detail.contains(&request.id),
             "pass {pass}: the detail names the decision to answer: {detail}"
         );
+        // Orbit wrote the options and its pick, but nothing has checked
+        // the pick: the provenance is Orbit's, the source is not_checked.
+        assert_eq!(request.raised_by, "orbit_request", "{request:?}");
+        let recommendation = request
+            .marks
+            .recommendation
+            .as_ref()
+            .expect("the arbitration carries a recommendation");
+        assert_eq!(recommendation.answer, "1", "{recommendation:?}");
+        assert_eq!(
+            recommendation.source,
+            DecisionRecommendationSource::NotChecked,
+            "{recommendation:?}"
+        );
+        assert_eq!(recommendation.checked_at, None, "{recommendation:?}");
+        let shown = task::decision_request_shown(&runtime, &request.id, None).unwrap();
+        assert_eq!(shown["recommendation"]["answer"], "1", "{shown}");
+        assert_eq!(shown["recommendation"]["source"], "not_checked", "{shown}");
     }
     assert_eq!(recorded_waits(&runtime, &unrelated.id), 0);
     assert_eq!(recorded_waits(&runtime, &ordinary.id), 0);
@@ -445,6 +464,17 @@ fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
             .undo
             .values()
             .all(|undo| undo.state == orbit_types::task::DecisionUndoState::Yes)
+    );
+    let recommendation = request
+        .marks
+        .recommendation
+        .as_ref()
+        .expect("the arbitration carries a recommendation");
+    assert_eq!(recommendation.answer, "1", "{recommendation:?}");
+    assert_eq!(
+        recommendation.source,
+        DecisionRecommendationSource::NotChecked,
+        "{recommendation:?}"
     );
 
     append(
