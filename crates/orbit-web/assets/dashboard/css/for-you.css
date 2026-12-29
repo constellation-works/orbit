@@ -106,6 +106,19 @@
    above already holds the age. */
 .for-you-detail > .attention-detail-head { display: flex; }
 .for-you-detail .for-you-action { align-self: flex-start; }
+.for-you-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.for-you-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-16);
+  border-bottom: 1px solid var(--hair);
+  background: var(--bg-sunk);
+  color: var(--fg-soft);
+  font: var(--text-sm)/1.4 var(--font-sans);
+}
+.for-you-notice-text { min-width: 0; overflow-wrap: anywhere; }
 .for-you-other { display: flex; flex-direction: column; gap: var(--space-8); padding-top: var(--space-12); border-top: 1px solid var(--hair); }
 .for-you-other > .for-you-sentence { margin: 0; }
 .for-you-detail .attention-detail-age { display: none; }
@@ -157,7 +170,7 @@
   .for-you-foot { flex-wrap: wrap; row-gap: var(--space-8); min-height: 44px; padding: 0 var(--space-12) var(--space-6) var(--space-14); }
   .for-you-foot > .for-you-action { margin-left: auto; }
   .for-you-open { min-height: 44px; padding: var(--space-12) var(--space-14) 0; }
-  .for-you-state, .for-you-rest, .for-you-gaps, .for-you-more { padding-inline: var(--space-14); }
+  .for-you-state, .for-you-rest, .for-you-gaps, .for-you-more, .for-you-notice { padding-inline: var(--space-14); }
   .for-you-group > .for-you-head { padding: var(--space-12) var(--space-14) 0; }
   /* A row's title may be one line: its target reaches down over the facts, so
      it needs no empty space of its own. The action lies above it. */

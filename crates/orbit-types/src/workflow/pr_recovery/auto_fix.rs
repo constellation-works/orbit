@@ -75,6 +75,11 @@ pub struct PrAutoFixBaseRed {
     pub failed_head: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The base commit a minimal poll hold found failing the same way. Rich
+    /// base-tip evidence names it per check, as `base_commit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_base: Option<String>,
+    /// The base tip the hold was read at, which need not have finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed_base: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +99,7 @@ impl PrAutoFixBaseRed {
         Self {
             failed_head,
             reason: Some(reason),
+            red_base: None,
             landed_base: None,
             base_branch: None,
             source: None,
@@ -147,6 +153,28 @@ impl PrAutoFixBaseRed {
         names.sort_unstable();
         names.dedup();
         names
+    }
+
+    /// The base commits this hold recorded as red, sorted and without repeats:
+    /// each proven-red check's `base_commit`, else [`Self::red_base`]. A hold
+    /// written before that field named only the tip it was read at. The red
+    /// commit is that tip or behind it, so the tip stands in for it: whatever
+    /// contains the tip contains the red commit too.
+    #[must_use]
+    pub fn red_commits(&self) -> Vec<&str> {
+        let mut commits: Vec<&str> = self
+            .checks
+            .iter()
+            .flatten()
+            .filter(|check| check.get("passing_job").is_none())
+            .filter_map(|check| check["base_commit"].as_str())
+            .collect();
+        if commits.is_empty() {
+            commits.extend(self.red_base.as_deref().or(self.landed_base.as_deref()));
+        }
+        commits.sort_unstable();
+        commits.dedup();
+        commits
     }
 
     /// Whether the record names a check the base-tip evidence proved red on

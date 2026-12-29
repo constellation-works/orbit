@@ -57,13 +57,15 @@
 //! workspace base branch.
 //!
 //! A pull request opened by hand carries none of those proofs, so it
-//! settles a task only through an operator's link ([`manual_link`]): a task
+//! settles a task only through a link ([`manual_link`]): a task
 //! update stating `delivery_pr` and `delivery_head` records the workspace,
 //! repository, pull request, exact head, base, run lineage and the writer's
-//! authority in history. Only a caller holding operator capability writes
-//! it (the operator's own command, or a session the operator served with
-//! operator authority), never over a delivery Orbit recorded, and only for
-//! a pull request into the task's own delivery branch. The sweep and the
+//! authority in history. A caller holding operator capability writes it (the
+//! operator's own command, or a session the operator served with operator
+//! authority), or, where the host setting allows, an identified agent
+//! session, whose link is held to more ([`session_link`]); never over a
+//! delivery Orbit recorded, and only for a pull request into the task's own
+//! delivery branch. The sweep and the
 //! targeted settlement then require the linked pull request merged at
 //! exactly that head into that base, a link that still stands (same
 //! repository, run, delivery branch and task contract, never shelved
@@ -125,6 +127,7 @@ mod persistence;
 mod refresh;
 mod refusal;
 mod rescued;
+mod session_link;
 mod waiting;
 
 use crate::runtime::task_pr_forge::MergedPullRequest;
@@ -133,7 +136,7 @@ use model::SETTLEABLE_STATUSES;
 use refusal::refused;
 
 pub use auto_land::land_completion_authorized_tasks;
-pub(crate) use candidate::delivery_target_branch;
+pub(crate) use candidate::{delivery_target_branch, recorded_pull_requests};
 pub(crate) use close_refusal::{
     ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
 };
@@ -161,9 +164,9 @@ pub(crate) use refresh::{
     audited_delivery_refreshes, refresh_held_delivery_pull_request,
     refresh_run_delivery_pull_request,
 };
-pub(crate) use refusal::current_merge_settlement_refusal;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode};
+pub(crate) use refusal::{current_merge_settlement_refusal, inspect_pull_request_command};
 pub use rescued::settle_recovered_claim_merge;
 pub(crate) use waiting::{offer_completion_wait, pending_operator_merge};
 

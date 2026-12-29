@@ -21,7 +21,22 @@ use orbit_types::workflow::{
 use std::path::Path;
 
 use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::executor::automation::vcs::checks::fetch_merged_pull;
 use crate::executor::automation::vcs::worktree::Checkout;
+
+/// The merged pull request whose diff [`merged_pull_completion_hold`] reads.
+pub struct MergedPullDiff<'a> {
+    /// The merged head.
+    pub head_sha: &'a str,
+    /// The commit the pull request merged as.
+    pub merge_commit: &'a str,
+    /// The branch it merged into.
+    pub base_branch: &'a str,
+    /// Its head branch.
+    pub head_branch: &'a str,
+    /// Its number.
+    pub pull_request: u64,
+}
 
 /// What a hold's `paths` rules are matched against.
 pub(crate) enum ChangedPaths {
@@ -314,6 +329,39 @@ pub fn candidate_completion_hold(
 ) -> Result<Option<orbit_types::workflow::CompletionHold>, orbit_common::OrbitError> {
     let checkout = Checkout::local(process_env, workspace);
     let changed = pull_request_changed_paths(&checkout, Some(base), false, Some(candidate));
+    evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
+}
+
+/// Evaluate completion holds on a merged pull request no run published, so
+/// no base commit was pinned for it: the base is the merge commit's first
+/// parent. A base moved forward to the head leaves no such commit, and a
+/// `paths` rule holds on the unread diff.
+pub fn merged_pull_completion_hold(
+    process_env: &dyn VcsEnvironment,
+    rules: &[CompletionHoldRule],
+    task: &Task,
+    workspace: &Path,
+    merged: &MergedPullDiff<'_>,
+    run_id: &str,
+) -> Result<Option<CompletionHold>, OrbitError> {
+    fetch_merged_pull(
+        process_env,
+        workspace,
+        merged.base_branch,
+        merged.head_sha,
+        merged.head_branch,
+        merged.pull_request,
+    )?;
+    let checkout = Checkout::local(process_env, workspace);
+    let changed = if merged.merge_commit == merged.head_sha {
+        ChangedPaths::Unreadable("the base was moved forward to the head".to_string())
+    } else {
+        candidate_commit_changed_paths(
+            &checkout,
+            &format!("{}^", merged.merge_commit),
+            merged.head_sha,
+        )
+    };
     evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
 }
 

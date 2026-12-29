@@ -7,10 +7,13 @@ use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::FinalRecoveryAct;
 
 use super::FINAL_RECOVERY_UNRESUMABLE_PUBLICATION_EVENT;
-use super::plan::{Plan, RaisedDecision, START_OVER};
+use super::plan::{Plan, RESUME_STEP, RaisedDecision, START_OVER};
 use super::request::FinalRecoveryRequest;
 use crate::app::port::TaskJob;
-use crate::app::task::{OwnerSourceIdentityRefusal, SYSTEM_ACTOR_LABEL, TaskPublicationPort};
+use crate::app::task::requeue::job_resume_command;
+use crate::app::task::{
+    OwnerSourceIdentityRefusal, RunResumableCheck, SYSTEM_ACTOR_LABEL, TaskPublicationPort,
+};
 use crate::runtime::Run;
 
 /// The escalation a requeue of `task` (by `step`) takes instead when the
@@ -73,32 +76,120 @@ pub(super) fn unresumable_publication(
             request.run_id, task.id
         ))
     } else {
-        let (summary, route) = if reason == OwnerSourceIdentityRefusal::PrCheckpointMissing {
-            (
-                "The run pushed its change but opened no pull request, so a new run cannot go on \
-                 from it.",
-                format!(
-                    "Discard the candidate (orbit task update {} --status backlog --discard-candidate) \
-             so the next run implements fresh. This push has no authenticated pull request. \
-             Without inherited source-repair input, explicit source repair cannot adopt it; \
-             the failed-open exception applies only to a source already carrying operator \
-             source-repair input and an authenticated failed pr_open attempt.",
-                    task.id
-                ),
-            )
-        } else {
-            (
-                "A new run cannot go on from the change this run published.",
-                format!(
-                    "Discard the candidate (orbit task update {} --status backlog --discard-candidate) \
-             so the next run implements fresh, or repair the published candidate through \
-             explicit source repair.",
-                    task.id
-                ),
-            )
-        };
-        RaisedDecision::asking_action(summary, Some(FinalRecoveryAct::Reversible), START_OVER)
-            .with_route(route)
+        let resumable = TaskJob(rt).observe_run_resumable_for_final_recovery(&request.run_id);
+        let resume_cmd = job_resume_command(&request.run_id);
+        let (summary, human_action, route, clear_recommendation) =
+            if reason == OwnerSourceIdentityRefusal::PrCheckpointMissing {
+                let summary = "The run pushed its change but opened no pull request, so a new run \
+                               cannot go on from it.";
+                match resumable {
+                    RunResumableCheck::Resumable => (
+                        summary,
+                        format!(
+                            "The run can still be resumed with its change. To continue with that \
+                             change, {RESUME_STEP}. Only if you want to start over, press \
+                             \"Discard and re-implement\" on this task."
+                        ),
+                        format!(
+                            "Run {} pushed a branch with no authenticated pull request, so a \
+                             requeue cannot adopt it, but it can still be resumed from its \
+                             checkpoints with `{resume_cmd}`. Without inherited source-repair \
+                             input, explicit source repair cannot adopt it; the failed-open \
+                             exception applies only to a source already carrying operator \
+                             source-repair input and an authenticated failed pr_open attempt. \
+                             Only if you want to start over instead, discard the candidate \
+                             (orbit task update {} --status backlog --discard-candidate) so the \
+                             next run implements fresh.",
+                            request.run_id, task.id
+                        ),
+                        false,
+                    ),
+                    RunResumableCheck::Unavailable(why) => (
+                        summary,
+                        "Orbit could not check without side effects whether this run can be \
+                         resumed. Inspect the run before discarding its change."
+                            .to_string(),
+                        format!(
+                            "Run {} pushed a branch with no authenticated pull request, and Orbit \
+                             could not check without side effects whether `{resume_cmd}` can \
+                             resume it ({why}). Without inherited source-repair input, explicit \
+                             source repair cannot adopt it; the failed-open exception applies \
+                             only to a source already carrying operator source-repair input and \
+                             an authenticated failed pr_open attempt. Inspect the run before \
+                             discarding the candidate (orbit task update {} --status backlog \
+                             --discard-candidate).",
+                            request.run_id, task.id
+                        ),
+                        true,
+                    ),
+                    RunResumableCheck::NotResumable(_) => (
+                        summary,
+                        START_OVER.to_string(),
+                        format!(
+                            "Discard the candidate (orbit task update {} --status backlog \
+                             --discard-candidate) so the next run implements fresh. This push has \
+                             no authenticated pull request. Without inherited source-repair input, \
+                             explicit source repair cannot adopt it; the failed-open exception \
+                             applies only to a source already carrying operator source-repair \
+                             input and an authenticated failed pr_open attempt.",
+                            task.id
+                        ),
+                        false,
+                    ),
+                }
+            } else {
+                let summary = "A new run cannot go on from the change this run published.";
+                match resumable {
+                    RunResumableCheck::Resumable => (
+                        summary,
+                        format!(
+                            "The run can still be resumed with its change. To continue with that \
+                             change, {RESUME_STEP}. Only if you want to start over, press \
+                             \"Discard and re-implement\" on this task."
+                        ),
+                        format!(
+                            "Resume run {} from its checkpoints with `{resume_cmd}` to continue \
+                             with its candidate, or repair the published candidate through \
+                             explicit source repair. Only if you want to start over, discard the \
+                             candidate (orbit task update {} --status backlog \
+                             --discard-candidate) so the next run implements fresh.",
+                            request.run_id, task.id
+                        ),
+                        false,
+                    ),
+                    RunResumableCheck::Unavailable(why) => (
+                        summary,
+                        "Orbit could not check without side effects whether this run can be \
+                         resumed. Inspect the run before discarding its change."
+                            .to_string(),
+                        format!(
+                            "Orbit could not check without side effects whether `{resume_cmd}` \
+                             can resume run {} ({why}). Inspect the run or repair the published \
+                             candidate through explicit source repair before discarding \
+                             (orbit task update {} --status backlog --discard-candidate).",
+                            request.run_id, task.id
+                        ),
+                        true,
+                    ),
+                    RunResumableCheck::NotResumable(_) => (
+                        summary,
+                        START_OVER.to_string(),
+                        format!(
+                            "Discard the candidate (orbit task update {} --status backlog \
+                             --discard-candidate) so the next run implements fresh, or repair the \
+                             published candidate through explicit source repair.",
+                            task.id
+                        ),
+                        false,
+                    ),
+                }
+            };
+        let mut decision =
+            RaisedDecision::keep_blocked(summary, human_action, Vec::new()).with_route(route);
+        if clear_recommendation {
+            decision.recommended = None;
+        }
+        decision
     }
     .with_finding(&diagnosis);
     let note = serde_json::json!({

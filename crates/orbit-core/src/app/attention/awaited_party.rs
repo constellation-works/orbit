@@ -105,7 +105,9 @@ fn rule(kind: AttentionKind) -> Rule {
                 Ok(MergeSettlementRefusalCode::SettlementRefused) => Agent,
                 Ok(
                     MergeSettlementRefusalCode::UnmetCriteriaHeld
-                    | MergeSettlementRefusalCode::UnverifiedMergedHead,
+                    | MergeSettlementRefusalCode::UnverifiedMergedHead
+                    | MergeSettlementRefusalCode::NotApproved
+                    | MergeSettlementRefusalCode::ApprovalInsufficient,
                 )
                 | Err(_) => Operator,
             }

@@ -6,7 +6,7 @@
 //! sandbox masked. The registered `github.run.logs` tool runs here against a
 //! stand-in `gh` in an isolated child, with its own `ORBIT_ROOT`.
 
-use orbit_tools::github_cli::{MAX_EVIDENCE_LINES, StreamedLogCollector};
+use orbit_tools::github_cli::{MAX_EVIDENCE_LINES, StreamedLogCollector, strip_ansi_sequences};
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::json;
 use std::path::Path;
@@ -664,6 +664,65 @@ fn a_cli_without_the_escape_flag_still_yields_a_clean_job_log() {
             "api --method GET repos/acme/orbit/actions/jobs/9/logs",
         ]
     );
+}
+
+#[test]
+fn c1_string_terminator_ends_control_strings_and_preserves_following_text() {
+    // Whole-buffer `strip_ansi_sequences`: every C1 control-string introducer
+    // terminated by C1 ST (U+009C), plus a non-ST `0xc2 0xa9` inside a string.
+    for (input, expected) in [
+        (
+            "\u{9d}0;title\u{9c}FAIL [0.1s] crate test\n",
+            "FAIL [0.1s] crate test\n",
+        ),
+        (
+            "\x1b]8;;https://example.test\u{9c}link\x1b]8;;\u{9c} done\n",
+            "link done\n",
+        ),
+        ("\u{90}dcs\u{9c}after-dcs\n", "after-dcs\n"),
+        ("\u{98}sos\u{9c}after-sos\n", "after-sos\n"),
+        ("\u{9e}pm\u{9c}after-pm\n", "after-pm\n"),
+        ("\u{9f}apc\u{9c}after-apc\n", "after-apc\n"),
+        ("\u{9d}title \u{a9} inside\u{9c}visible\n", "visible\n"),
+    ] {
+        assert_eq!(strip_ansi_sequences(input), expected, "{input:?}");
+    }
+
+    let collect = |bytes: &[u8], chunk: usize| {
+        let mut collector = StreamedLogCollector::new(4096, MAX_EVIDENCE_LINES);
+        bytes.chunks(chunk).for_each(|piece| collector.push(piece));
+        let log = collector.finish();
+        (log.text, log.total_bytes)
+    };
+
+    // Whole-buffer and byte-by-byte streamed reads agree, and a `0xc2`/`0x9c`
+    // pair split between chunks still terminates the string. A non-ST
+    // `0xc2 0xa9` inside the string stays stripped with it.
+    let styled = "\u{9d}0;title\u{9c}FAIL [0.1s] crate test\n\
+                  \x1b]8;;https://example.test\u{9c}link\x1b]8;;\u{9c} done\n\
+                  \u{90}dcs\u{9c}after-dcs\n\
+                  \u{98}sos\u{9c}after-sos\n\
+                  \u{9e}pm\u{9c}after-pm\n\
+                  \u{9f}apc\u{9c}after-apc\n\
+                  \u{9d}title \u{a9} inside\u{9c}visible\n";
+    let expected = "FAIL [0.1s] crate test\nlink done\nafter-dcs\nafter-sos\nafter-pm\n\
+                    after-apc\nvisible\n";
+    let whole = collect(styled.as_bytes(), usize::MAX);
+    assert_eq!(whole.0, expected, "{whole:?}");
+    assert_eq!(collect(styled.as_bytes(), 1), whole);
+
+    // Raw bytes: a lone `0xc2` inside a control string followed by `\n`
+    // terminates the string, preserves the newline, and leaks no lead byte.
+    let raw: &[u8] = b"\xc2\x9d0;title\xc2\nnext line\n\xc2\x9d0;again\xc2\xa9more\xc2\x9cshown\n";
+    let raw_whole = collect(raw, usize::MAX);
+    assert_eq!(raw_whole.0, "\nnext line\nshown\n", "{raw_whole:?}");
+    assert_eq!(collect(raw, 1), raw_whole);
+
+    // `0xc2` and `0x9c` in separate chunks.
+    let mut collector = StreamedLogCollector::new(4096, MAX_EVIDENCE_LINES);
+    collector.push(b"\xc2\x9d0;title\xc2");
+    collector.push(b"\x9cFAIL\n");
+    assert_eq!(collector.finish().text, "FAIL\n");
 }
 
 #[test]

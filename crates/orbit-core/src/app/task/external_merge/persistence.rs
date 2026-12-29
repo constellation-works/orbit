@@ -53,8 +53,15 @@ pub(super) enum SettlementNote<'a> {
 /// Comparing them under the write lock needs no Git or forge call.
 #[derive(PartialEq, Eq)]
 pub(super) struct OwnerPublicationRevision {
+    publisher: Option<String>,
     run: blake3::Hash,
     history: String,
+}
+
+impl OwnerPublicationRevision {
+    fn publisher(&self) -> Option<&str> {
+        self.publisher.as_deref()
+    }
 }
 
 pub(super) fn owner_publication_revision(
@@ -80,7 +87,11 @@ pub(super) fn owner_publication_revision(
             blake3::hash(&history).to_hex().to_string()
         }
     };
-    Ok(Some(OwnerPublicationRevision { run, history }))
+    Ok(Some(OwnerPublicationRevision {
+        publisher: publisher.map(str::to_owned),
+        run,
+        history,
+    }))
 }
 
 /// Settle `candidate` from `landing`, through its revoked handoff's claim
@@ -494,10 +505,13 @@ fn write_external_merge_settlement_checked(
             )
             .map_err(|reason| refusal::refused(id, &reason))?;
             let matches_landing = match current.backlog_delivery {
-                Some(BacklogDelivery::OwnerPublication(_)) => {
-                    owner_revision.is_some()
-                        && owner_publication_revision(rt, &task, None)?.as_ref() == owner_revision
-                }
+                Some(BacklogDelivery::OwnerPublication(_)) => match owner_revision {
+                    Some(revision) => {
+                        owner_publication_revision(rt, &task, revision.publisher())?.as_ref()
+                            == Some(revision)
+                    }
+                    None => false,
+                },
                 Some(BacklogDelivery::FailureHandoff(_)) => {
                     let handoff = delivery.and_then(|d| d.handoff.as_ref());
                     handoff.is_some()

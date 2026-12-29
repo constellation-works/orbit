@@ -46,9 +46,9 @@ the same flag.
 | `orbit host remove <host>` | Remove a [remote Orbit host](/how-to/multi-host/). |
 | `orbit plugin list\|show <name>\|doctor` \| `validate <dir>` | [Inspect plugins](/how-to/plugins/) or check a plugin source without installing it. |
 | `orbit plugin add <source>` \| `scaffold <namespace>` \| `migrate <binary>` | [Install a plugin](/how-to/plugins/), generate a starter, or convert v1 tool sidecars ([manifest reference](/reference/plugin-manifest/)). |
-| `orbit plugin test <dir>` \| `sync` \| `upgrade\|enable\|disable <name>` | Test conformance cases, sync pinned plugins, upgrade, enable, or disable a plugin. |
+| `orbit plugin test <dir>` \| `sync` \| `upgrade <name> <source>` \| `enable\|disable <name>` | Test conformance cases, sync pinned plugins, upgrade, enable, or disable a plugin. |
 | `orbit plugin secret list <plugin>` \| `set\|rm <plugin> <name>` | Manage a plugin's [declared secrets](/how-to/plugins/#set-secrets); values are never shown. |
-| `orbit plugin remove <name>` | Uninstall a plugin. |
+| `orbit plugin remove <name> --confirm` | Uninstall a plugin. Requires `--confirm`. |
 | `orbit migrate` | List pending `.orbit` migrations; `--confirm` applies them. The `--backfill-*` and `--adopt-authority` options are [repairs](/how-to/workspace-maintenance/#inspect-and-apply-migrations). |
 | `orbit completions <bash\|zsh\|fish>` | Print a static completion script for Orbit's built-in commands to stdout. See the [installation guide](/getting-started/install/#shell-completions) to load the zsh script. |
 
@@ -333,7 +333,7 @@ operator's approval.
 | `orbit routine breaker reset\|bypass <name>` | [Reset or bypass a routine's host-local circuit breaker](/how-to/recurring-work/#recover-a-tripped-routine). |
 | `orbit auto-task list` \| `show <name>` | List auto-task definitions, or show one. |
 | `orbit auto-task add --name <name> --title <title>` \| `mint <name>` | Define an auto-task template, or mint a task now ignoring schedule, dedupe, and `enabled`. |
-| `orbit auto-task update <name>` \| `enable\|disable <name>` | Edit a definition, or enable/disable it. Switching off a [review Orbit ships](/how-to/recurring-work/#change-turn-off-or-remove) is operator only. |
+| `orbit auto-task update <name>` \| `enable\|disable <name>` | Edit a definition, or enable/disable it. Any change to a [review Orbit ships](/how-to/recurring-work/#change-turn-off-or-remove) that does not tighten it is operator only. |
 | `orbit auto-task restore <name>` \| `recover\|reset <name>` \| `remove <name>` | Reinstate a removed shipped default, preview or apply an [audited repair](/how-to/recurring-work/#repair-a-delivery-triggered-definition) of a delivery-triggered definition, or remove a definition. |
 | `orbit automation explain <definition>` | Show what a routine's or auto-task's [condition trigger](/reference/scheduling-yaml/#condition-triggers) matches over live state, writing nothing. |
 | `orbit automation clear-stall <definition> --reason <text>` | Clear a stalled condition on the workspace owner. |

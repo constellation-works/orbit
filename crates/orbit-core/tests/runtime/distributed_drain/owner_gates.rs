@@ -387,10 +387,12 @@ fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
         .unwrap();
     assert!(drift.contains("reported no validation gates"), "{drift}");
 
-    // `pr.required_fields` drift alone: warns accurately that leaves read it
-    // from this replica's config, not from the claim.
-    let owner_with_fields =
-        format!("{OWNER_GATES}[pr]\nrequired_fields = [\"Cases\", \"Validation\"]\n");
+    // Pull request settings alone: names each one the owner overrides, and
+    // no key that stays this host's own.
+    let owner_with_fields = format!(
+        "{OWNER_GATES}[pr]\nrequired_fields = [\"Cases\", \"Validation\"]\n\
+         labels = [\"owned\"]\ndelivery_authors = [\"owner-login\"]\n"
+    );
     let fields_drifted = Pair::with_configs(&owner_with_fields, OWNER_GATES, &[]);
     let drain = run_windowless_drain(&fields_drifted, 1, &[]);
     let drift =
@@ -402,16 +404,20 @@ fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
         "{drift}"
     );
     assert!(
-        drift.contains("from this replica's `.orbit/config.toml`, not from the claim"),
+        drift.contains("`pr.labels` is [] here but [`owned`] on the owner")
+            && drift.contains("open their pull requests with the owner's values")
+            && drift.contains("copy the owner's values into this replica's `.orbit/config.toml`"),
         "{drift}"
     );
     assert!(
         !drift.contains("workflow.required_validation_commands")
-            && !drift.contains("review.baseline_commands"),
+            && !drift.contains("review.baseline_commands")
+            && !drift.contains("pr.delivery_authors")
+            && !drift.contains("pr.title_template"),
         "{drift}"
     );
 
-    // Matching `pr.required_fields` (and validation gates) warns about nothing.
+    // Matching pull request settings (and validation gates) warns about nothing.
     let fields_matched = Pair::with_configs(&owner_with_fields, &owner_with_fields, &[]);
     let drain = run_windowless_drain(&fields_matched, 1, &[]);
     assert_eq!(
@@ -432,13 +438,21 @@ fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
          [`make owner-check`] on the owner",
         "`review.baseline_commands` is [] here but [`make owner-affected`] on the owner",
         "`pr.required_fields` is [] here but [`Cases`, `Validation`] on the owner",
-        "from this replica's `.orbit/config.toml`",
+        "into this replica's `.orbit/config.toml`",
     ] {
         assert!(drift.contains(expected), "missing {expected:?}: {drift}");
     }
+    assert_eq!(
+        drift
+            .matches("copy the owner's values into this replica's `.orbit/config.toml`")
+            .count(),
+        1,
+        "combined drift should carry the copy remedy once: {drift}"
+    );
 
-    // Legacy drain record omitting `owner_pr_required_fields` while validation
-    // gates match must not report a new warning.
+    // An owner that reported only its required fields captures no settings,
+    // so its leaves read this replica's list. A record with neither, while
+    // validation gates match, reports nothing.
     let legacy = Pair::with_configs(&owner_with_fields, OWNER_GATES, &[]);
     let drain = run_windowless_drain(&legacy, 1, &[]);
     let run = legacy
@@ -450,33 +464,46 @@ fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
         .unwrap()
         .unwrap();
     let mut input = run.input.unwrap();
-    assert!(
-        input
-            .as_object_mut()
+    for (key, reported) in [
+        (
+            "owner_pull_request_settings",
+            Some("from this replica's `.orbit/config.toml`, not from the claim"),
+        ),
+        ("owner_pr_required_fields", None),
+    ] {
+        assert!(
+            input.as_object_mut().unwrap().remove(key).is_some(),
+            "drain should record {key} when the owner probe reports it"
+        );
+        legacy
+            .follower
+            .stored()
+            .sqlite_store()
             .unwrap()
-            .remove("owner_pr_required_fields")
-            .is_some(),
-        "drain should record owner_pr_required_fields when the owner probe reports it"
-    );
-    legacy
-        .follower
-        .stored()
-        .sqlite_store()
-        .unwrap()
-        .with_transaction(|tx| {
-            tx.connection()
-                .execute(
-                    "UPDATE job_runs SET input_json = ?1 WHERE run_id = ?2",
-                    [input.to_string(), drain.clone()],
-                )
+            .with_transaction(|tx| {
+                tx.connection()
+                    .execute(
+                        "UPDATE job_runs SET input_json = ?1 WHERE run_id = ?2",
+                        [input.to_string(), drain.clone()],
+                    )
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap();
+        let drift =
+            orbit_core::unit::distributed::pull_gate_drift(legacy.follower.stored(), &drain)
                 .unwrap();
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(
-        orbit_core::unit::distributed::pull_gate_drift(legacy.follower.stored(), &drain).unwrap(),
-        None
-    );
+        match reported {
+            Some(text) => {
+                let drift = drift.unwrap();
+                assert!(
+                    drift.contains(text) && !drift.contains("pr.labels"),
+                    "{drift}"
+                );
+            }
+            None => assert_eq!(drift, None),
+        }
+    }
 }
 
 // Related boundary scenarios share the isolated table fixture.

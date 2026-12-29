@@ -17,7 +17,7 @@
 // carries one, and a ballot is never shown. After the press, each act's row says how its call ended, with a
 // script act's run and output and a line's exit code, the run linked.
 
-import { bindRunLink, el, pinnedInfoHint } from './common.js';
+import { bindRunLink, copyWithFeedback, el, pinnedInfoHint } from './common.js';
 
 function answers(request) {
   return Array.isArray(request?.answers) ? request.answers : [];
@@ -38,6 +38,103 @@ export function answerRefusal(request) {
 // Shown once above the disabled answers, its reason behind the info icon.
 export function answerReadOnlyNote(reason) {
   return el("div", { class: "decision-read-only" }, ["Read-only", pinnedInfoHint(reason)]);
+}
+
+// Whether a decision answer refusal means the request is no longer open
+// (superseded, expired, already answered, or gone).
+export function isStaleDecisionRefusal(error) {
+  return error?.code === "request_superseded"
+    || error?.code === "request_expired"
+    || error?.code === "request_not_found";
+}
+
+// One plain line describing why an answer to a closed request was refused.
+export function staleDecisionLine(error, requestState = "") {
+  if (requestState === "answered" || /already answered/i.test(error?.message || "")) {
+    return "This decision was already answered — nothing was applied.";
+  }
+  if (requestState === "expired" || error?.code === "request_expired") {
+    return "This decision expired — nothing was applied.";
+  }
+  if (requestState === "superseded" || error?.code === "request_superseded") {
+    return "This decision was superseded — nothing was applied.";
+  }
+  return "This decision is no longer open — nothing was applied.";
+}
+
+// One plain line for a decision card whose request is no longer open.
+export function closedDecisionLine(state) {
+  if (state === "answered") return "This decision was already answered.";
+  if (state === "expired") return "This decision expired.";
+  if (state === "superseded") return "This decision was superseded.";
+  return "This decision is no longer open.";
+}
+
+// Whether an attached act card says Orbit refuses the call right now.
+export function actCardRefused(card) {
+  if (!card || typeof card !== "object") return false;
+  if (card.admission?.allowed === false) return true;
+  if (card.unavailable) return true;
+  if (card.bytes_changed === true) return true;
+  if (card.at_head_matches === false) return true;
+  if (card.args !== undefined && !Array.isArray(card.args)) return true;
+  return false;
+}
+
+// Whether any act on `answer` is currently refused by Orbit's own check.
+export function answerIsRefused(answer) {
+  return actsOf(answer).some((act) => actCardRefused(act?.card));
+}
+
+// The recommended answer id when Orbit's own check has not refused it; null
+// otherwise. Never marks a refused answer as recommended.
+export function effectiveRecommended(request) {
+  const recommended = request?.recommended;
+  if (typeof recommended !== "string" || !recommended) return null;
+  const answer = answers(request).find((candidate) => String(candidate.id) === recommended);
+  if (!answer || answerIsRefused(answer)) return null;
+  return recommended;
+}
+
+// Resume guidance for a blocked run whose requeue lacks a failure-handoff
+// receipt, or a clear notice when resumability could not be checked without
+// side effects.
+export function buildDecisionResumeHint(request) {
+  const check = request?.resume_check;
+  if (!check || typeof check !== "object") return null;
+  if (check.state === "resumable" && typeof check.command === "string" && check.command.trim()) {
+    const command = check.command.trim();
+    const copy = el("button", {
+      class: "doctor-copy",
+      type: "button",
+      text: "copy",
+      "aria-label": `Copy command ${command}`,
+      "aria-description": `Copy: ${command}`,
+    });
+    copy.setAttribute("aria-live", "polite");
+    copy.addEventListener("click", (event) => {
+      event.stopPropagation();
+      copyWithFeedback(copy, command);
+    });
+    return el("div", { class: "decision-resume-hint" }, [
+      el("span", { class: "decision-resume-label", text: "Resume the run" }),
+      el("div", { class: "decision-resume-row" }, [
+        el("code", { class: "mono", text: command }),
+        copy,
+      ]),
+    ]);
+  }
+  if (check.state === "unavailable") {
+    const reason = typeof check.reason === "string" && check.reason.trim()
+      ? `: ${check.reason.trim()}`
+      : ".";
+    return el("p", {
+      class: "decision-resume-unavailable",
+      role: "status",
+      text: `Orbit could not check without side effects whether this run can be resumed${reason}`,
+    });
+  }
+  return null;
 }
 
 // Whether any option of `request` carries an act.
@@ -389,8 +486,9 @@ function raiserNode(request) {
   const list = el("dl", { class: "act-raiser-fields" });
   if (request.summary) list.append(...row("Question", request.summary));
   if (request.topic) list.append(...row("Topic", request.topic));
+  const recommendedId = effectiveRecommended(request);
   answers(request).forEach((answer, index) => {
-    const recommended = request.recommended === answer.id ? " · recommended" : "";
+    const recommended = recommendedId === String(answer.id) ? " · recommended" : "";
     list.append(...row(`Option ${index + 1}${recommended}`, answer.label || String(answer.id)));
     if (answer.consequence) list.append(...row("Consequence", answer.consequence));
     actsOf(answer).forEach((act, position) => {

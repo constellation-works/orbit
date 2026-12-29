@@ -15,7 +15,7 @@ The standard starts from the owner's direction in the chief's chat on 2026-11-21
 - **R9 (no link-only sections).** Orbit's README has three headings (crews and complexity routing, MCP and authority, where state lives) whose bodies are one or two sentences of links, and a table row that links to one of them, which then links onward.
 - **R10 (learn more).** Linking to important docs is the owner's third point. A bare link list does not tell the reader which doc answers the question in hand.
 - **R11 (closing sections).** Contributors and licence checkers look at the end of the page. Orbit has a `SECURITY.md` that its README does not link.
-- **R12 (links resolve).** A README links more files than any other doc, so a renamed doc or heading breaks the front page silently. Orbit's `scripts/docs/check-doc-links.py` checks Markdown links and heading anchors in CI. It does not read HTML attributes, so the logo and demo sources in the centered header are unchecked.
+- **R12 (links resolve).** A README links more files than any other doc, so a renamed doc or heading breaks the front page silently. Orbit's `scripts/docs/check-doc-links.py` checks Markdown links and heading anchors in CI. It reads HTML attributes too, because the logo and demo in the centered header are linked from HTML.
 - **R13 (no ageing figures).** Orbit's demo alt text states that 6,894 tasks were done in 30 days, 47 auto-task definitions and 11,190 tasks, as of the day it was recorded. Each figure is wrong a day later and none is regenerated.
 - **R14 (status once).** Orbit says it is pre-1.0 only in the changelog bullet of its last list, where a reader deciding whether to adopt will not look.
 - **R15.** Scribe standard-9: the shared-docs cluster of the project-docs widening; the README joins a group of common docs that share one front matter (scribe standard-9, ORB-27809).
@@ -27,7 +27,7 @@ The feature board provides the entry point to feature designs without duplicatin
 - **R17.** Scribe standard-9: links resolve across the group, not only in the README (extends §R12) (scribe standard-9, ORB-27809).
 - **R18.** Scribe standard-9: one changelog shape across the group (scribe standard-9, ORB-27809).
 - **R19.** Scribe standard-9: a breaking change carries its migration in the changelog itself (scribe standard-9, ORB-27809).
-- **R20.** Scribe standard-9: the changelog reflects merged work, not task bookkeeping (scribe standard-9, ORB-27809).
+- **R20.** Scribe standard-9: the changelog reflects merged work, not task bookkeeping (scribe standard-9, ORB-27809) (ORB-41101, ORB-34277).
 - **R21.** Scribe standard-9: one architecture map per repository, with its edges in one place (scribe standard-9, ORB-27809).
 
 Scribe standard-40: R21 named what the root file must hold but not what it must not, so canon's root `ARCHITECTURE.md` grew to 378 lines (template v43) with a module tree per crate, duplicating the per-component pages R23 already requires; Daniel's correction was that the root file should be a slim overview that references `docs/architecture/` (scribe standard-40).

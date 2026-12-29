@@ -5,6 +5,8 @@
 //! (`BR`) reached through the fake `ssh` (see `host_fleet`). Everything B
 //! reports — its workspace, its refusals — is what B's own binary answered.
 
+mod handoff_revocation;
+
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
@@ -1808,7 +1810,131 @@ fn host_routing_contracts_2() {
         routed_tool_run_carries_the_declared_model_to_the_owner,
         host_flag_forwards_retired_workspace_names_with_a_warning,
         a_plugin_verb_routes_like_the_raw_tool_call,
+        routed_experiment_conclude_validates_arm_and_reason,
     );
+}
+
+fn routed_experiment_conclude_validates_arm_and_reason() {
+    let routed = Routed::new();
+    let bravo_config = routed.bravo.repo().join(".orbit/config.toml");
+    let mut config = fs::read_to_string(&bravo_config).unwrap_or_default();
+    config.push_str("\n[experiments]\nenabled = true\n");
+    fs::write(&bravo_config, config).expect("enable experiments on bravo");
+
+    let ws = routed.bravo_selector();
+    let mut client = StdioClient::spawn(
+        &routed.fleet,
+        &[
+            "mcp",
+            "serve",
+            "--mode",
+            "federated",
+            "--operator",
+            "--toolset",
+            "experiments",
+        ],
+    );
+    let start_fresh = |client: &mut StdioClient, name: &str| -> String {
+        let created = client.call_ok(
+            "orbit_experiment_create",
+            json!({
+                "workspace": &ws,
+                "name": name,
+                "arms": [
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ],
+                "primary_metric": "total_tokens",
+            }),
+        );
+        let id = created["id"].as_str().expect("experiment id").to_string();
+        let started = client.call_ok(
+            "orbit_experiment_start",
+            json!({ "workspace": &ws, "id": &id, "reason": "start" }),
+        );
+        assert_eq!(started["status"], json!("running"), "{started}");
+        id
+    };
+    let task_count = |client: &mut StdioClient| -> usize {
+        client.call_ok("orbit_task_list", json!({ "workspace": &ws }))["tasks"]
+            .as_array()
+            .expect("tasks array")
+            .len()
+    };
+    let assert_unchanged = |client: &mut StdioClient, id: &str, expected_tasks: usize| {
+        let shown = client.call_ok(
+            "orbit_experiment_show",
+            json!({ "workspace": &ws, "id": id }),
+        );
+        assert_eq!(shown["status"], json!("running"), "{shown}");
+        assert!(shown["concluded_arm"].is_null(), "{shown}");
+        assert!(
+            shown["events"]
+                .as_array()
+                .expect("events")
+                .iter()
+                .all(|event| event["kind"] != "concluded"),
+            "{shown}"
+        );
+        assert_eq!(task_count(client), expected_tasks);
+    };
+
+    let base_tasks = task_count(&mut client);
+    let refuse_id = start_fresh(&mut client, "routed-refuse");
+    for blank_arm in ["", "   "] {
+        let refused = client.call_err(
+            "orbit_experiment_conclude",
+            json!({ "workspace": &ws, "id": &refuse_id, "arm": blank_arm, "reason": "done" }),
+        );
+        assert_eq!(refused["code"], "invalid_input", "{refused}");
+        has(
+            refused["message"].as_str().unwrap_or_default(),
+            "`arm` must not be empty",
+            "routed blank arm",
+        );
+        assert_unchanged(&mut client, &refuse_id, base_tasks);
+    }
+    let blank_reason = client.call_err(
+        "orbit_experiment_conclude",
+        json!({ "workspace": &ws, "id": &refuse_id, "reason": "   " }),
+    );
+    assert_eq!(blank_reason["code"], "invalid_input", "{blank_reason}");
+    has(
+        blank_reason["message"].as_str().unwrap_or_default(),
+        "conclude needs a reason; it is recorded with the decision",
+        "routed blank reason",
+    );
+    assert_unchanged(&mut client, &refuse_id, base_tasks);
+
+    let null_id = start_fresh(&mut client, "routed-null");
+    let nulled = client.call_ok(
+        "orbit_experiment_conclude",
+        json!({ "workspace": &ws, "id": &null_id, "arm": Value::Null, "reason": "  null win  " }),
+    );
+    assert_eq!(nulled["status"], json!("concluded"));
+    assert!(nulled["concluded_arm"].is_null());
+    assert_eq!(
+        nulled["events"].as_array().unwrap().last().unwrap()["reason"],
+        json!("null win")
+    );
+    assert_eq!(task_count(&mut client), base_tasks);
+
+    let win_id = start_fresh(&mut client, "routed-win");
+    let won = client.call_ok(
+        "orbit_experiment_conclude",
+        json!({
+            "workspace": &ws,
+            "id": &win_id,
+            "arm": "  treatment  ",
+            "reason": "  clear win  ",
+        }),
+    );
+    assert_eq!(won["status"], json!("concluded"));
+    assert_eq!(won["concluded_arm"], json!("treatment"));
+    let event = won["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(event["reason"], json!("clear win"));
+    assert!(event["detail"]["promotion_task"].is_string());
+    assert_eq!(task_count(&mut client), base_tasks + 1);
 }
 
 #[test]
@@ -2609,4 +2735,692 @@ fn routed_task_writes_match_local_identity_and_empty_update_checks() {
         dialed.iter().any(|line| line.contains("--operator")),
         "routed artifact put without declared identity keeps operator authority: {dialed:?}"
     );
+}
+
+fn seed_live_running_claim(runtime: &Run, task_id: &str, claim_id: &str) {
+    use orbit_core::test_support::fixture_store::contract::ExecutionClaimPhase;
+
+    seed_live_claim(runtime, task_id, claim_id, ExecutionClaimPhase::Running);
+}
+
+/// Seed a running or handed-off claim with its task status, bound run, and pull history.
+fn seed_live_claim(
+    runtime: &Run,
+    task_id: &str,
+    claim_id: &str,
+    phase: orbit_core::test_support::fixture_store::contract::ExecutionClaimPhase,
+) {
+    use orbit_core::test_support::fixture_store;
+    use orbit_core::test_support::fixture_store::contract::{
+        AdmissionRunContext, ClaimInspection, ClaimRun, ExecutionClaim, ExecutionClaimPhase,
+        TaskDocumentUpdateParams,
+    };
+    use orbit_core::test_support::fixture_store::maintenance::task_registry::{
+        TaskRegistryStore, task_registry_path,
+    };
+    use orbit_types::task::ExecutionLocation;
+
+    let follower_machine_id = "hm_follower000001";
+    let bound_run_id = format!("jrun-{claim_id}");
+    task::update_task_as_human(
+        runtime,
+        task_id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            plan: Some("Fixture claim recovery plan".into()),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .expect("move fixture task to backlog");
+    task::update_task_as_human(
+        runtime,
+        task_id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .expect("move fixture task to in-progress");
+
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
+    let store = runtime.stored().sqlite_store().expect("sqlite store");
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
+    let documents = fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        registry,
+        workspace_id.clone(),
+        store.clone(),
+    )
+    .unwrap()
+    .task
+    .document;
+    documents
+        .update_task_document(
+            task_id,
+            TaskDocumentUpdateParams {
+                actor: "fixture".into(),
+                job_run_id: Some(Some(bound_run_id.clone())),
+                job_run_machine: Some(Some(ExecutionLocation {
+                    machine_id: follower_machine_id.into(),
+                    machine_name: Some("follower".into()),
+                })),
+                ..Default::default()
+            },
+        )
+        .expect("bind task leaf run");
+
+    let mut pulled = TaskHistoryEntry::new(chrono::Utc::now(), "fixture", "pulled_by");
+    pulled.note = Some(json!({ "claim_id": claim_id }).to_string());
+    orbit_core::test_support::EngineHost::new(runtime)
+        .apply_task_automation_update(
+            task_id,
+            TaskAutomationUpdate {
+                status: (phase == ExecutionClaimPhase::HandedOff).then_some(TaskStatus::Review),
+                append_history: vec![pulled],
+                ..Default::default()
+            },
+        )
+        .expect("record pulled_by history");
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let claim = ExecutionClaim {
+        claim_id: claim_id.into(),
+        task_id: task_id.into(),
+        request_id: format!("req-{claim_id}"),
+        executed_on: ExecutionLocation {
+            machine_id: follower_machine_id.into(),
+            machine_name: Some("follower".into()),
+        },
+        run_context: AdmissionRunContext {
+            run_id: bound_run_id.clone(),
+            job_name: "task_claimed_pipeline".into(),
+            machine_name: Some("follower".into()),
+        },
+        footprint: vec!["file:src/main.rs".into()],
+        reservation_id: format!("res-{claim_id}"),
+        reservation_expires_at: now.clone(),
+        phase,
+        repair: None,
+    };
+    let inspection = ClaimInspection {
+        claim: claim.clone(),
+        bound_run: Some(ClaimRun {
+            machine_id: follower_machine_id.into(),
+            run_id: bound_run_id,
+        }),
+        created_at: now.clone(),
+        updated_at: now.clone(),
+        last_event: "claim_bound".into(),
+        age_seconds: Some(0),
+        unresolved_merge_intent: None,
+        landing_invalidated: false,
+        release: None,
+        preserved_candidate: None,
+        settlement: None,
+        steering: None,
+        leaf_run_evidence: None,
+        late_leaf_effort: None,
+        late_leaf_model: None,
+        leaf_observation: None,
+        leaf_invocations: None,
+    };
+    let claim_json = serde_json::to_string(&claim).expect("serialize claim");
+    let inspection_json = serde_json::to_string(&inspection).expect("serialize inspection");
+    let connection = store.connection();
+    let connection = connection.lock().expect("sqlite connection");
+    for (kind, payload) in [
+        ("distributed-execution-claim-v1", claim_json),
+        ("distributed-claim-lifecycle-v1", inspection_json),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO task_coordination_rows \
+                 (workspace_id, kind, row_id, payload_json, journal_id, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, 'fixture', ?5)",
+                (&workspace_id, kind, claim_id, &payload, &now),
+            )
+            .expect("insert claim row");
+    }
+}
+
+fn coordination_row_count(runtime: &Run) -> i64 {
+    let store = runtime.stored().sqlite_store().expect("sqlite store");
+    let connection = store.connection();
+    let connection = connection.lock().expect("sqlite connection");
+    connection
+        .query_row("SELECT COUNT(*) FROM task_coordination_rows", [], |row| {
+            row.get(0)
+        })
+        .expect("count coordination rows")
+}
+
+fn claim_phase_in(
+    runtime: &Run,
+    claim_id: &str,
+) -> orbit_core::test_support::fixture_store::contract::ExecutionClaimPhase {
+    let claim = task::resolve_execution_claims(runtime.stored())
+        .expect("resolve claims")
+        .into_iter()
+        .find(|entry| entry.claim.claim_id == claim_id)
+        .unwrap_or_else(|| panic!("missing claim {claim_id}"));
+    claim.claim.phase
+}
+
+#[test]
+fn routed_claim_recovery_reaches_selected_owner_with_parity_and_refusals() {
+    if crate::isolated_test::run_in_child(
+        "host_routing::routed_claim_recovery_reaches_selected_owner_with_parity_and_refusals",
+    ) {
+        return;
+    }
+
+    use orbit_core::test_support::fixture_store::contract::ExecutionClaimPhase;
+
+    let claim_id = "claim-live-1";
+    let reason = "follower host lost";
+    let request_key = "recover-live-1";
+    let expected_core_reply = json!({
+        "claim_id": claim_id,
+        "phase": "revoked",
+        "task_status": "backlog",
+        "redactions_applied": false,
+        "redactions": [],
+    });
+
+    // 1. Isolated copies of the two-host fixture compare owner effects across
+    // both native selector spellings, generic tool CLI, and federated MCP.
+    let mut effects = Vec::new();
+    let mut native_replies = Vec::new();
+    for route in [
+        "native_host_flag",
+        "native_qualified_workspace",
+        "generic_tool_cli",
+        "federated_mcp",
+    ] {
+        let routed = Routed::new();
+        let remote_id = routed.remote_task.as_str();
+        let local_id = routed.local_task.as_str();
+        let selector = routed.bravo_selector();
+        seed_live_running_claim(&routed.remote_runtime, remote_id, claim_id);
+
+        let local_status_before = task::get_task(routed.local_runtime.stored(), local_id)
+            .expect("local task")
+            .status;
+        let local_history_before = history_len(&routed.local_runtime, local_id);
+        let local_rows_before = coordination_row_count(&routed.local_runtime);
+        let owner_history_before = history_len(&routed.remote_runtime, remote_id);
+        let owner_rows_before = coordination_row_count(&routed.remote_runtime);
+
+        let invoke = || -> Value {
+            match route {
+                "native_host_flag" => routed.json_with(
+                    &cmd!(
+                        "task recover-claim {claim_id} --host bravo --workspace bravo-ws \
+                         --phase running --status backlog --request {request_key} --json --reason",
+                        reason
+                    ),
+                    OPERATOR,
+                ),
+                "native_qualified_workspace" => routed.json_with(
+                    &cmd!(
+                        "task recover-claim {claim_id} --workspace {selector} \
+                         --phase running --status backlog --request {request_key} --json --reason",
+                        reason
+                    ),
+                    OPERATOR,
+                ),
+                "generic_tool_cli" => {
+                    let input = json!({
+                        "workspace": selector,
+                        "claim_id": claim_id,
+                        "expected_phase": "running",
+                        "status": "backlog",
+                        "reason": reason,
+                        "request_key": request_key,
+                    });
+                    routed.json_with(
+                        &cmd!("tool run orbit.task.recover_claim --json --input", input),
+                        OPERATOR,
+                    )
+                }
+                "federated_mcp" => {
+                    let mut client = StdioClient::spawn(&routed.fleet, FEDERATED_OPERATOR);
+                    client.call_ok(
+                        "orbit_task_recover",
+                        json!({
+                            "action": "recover_claim",
+                            "workspace": selector,
+                            "claim_id": claim_id,
+                            "expected_phase": "running",
+                            "status": "backlog",
+                            "reason": reason,
+                            "request_key": request_key,
+                        }),
+                    )
+                }
+                _ => unreachable!(),
+            }
+        };
+
+        let first = invoke();
+        let owner_status_after = task::get_task(routed.remote_runtime.stored(), remote_id)
+            .expect("owner task after recovery")
+            .status;
+        let owner_phase_after = claim_phase_in(&routed.remote_runtime, claim_id);
+        let owner_history_after = history_len(&routed.remote_runtime, remote_id);
+        let owner_rows_after = coordination_row_count(&routed.remote_runtime);
+
+        assert_eq!(owner_status_after, TaskStatus::Backlog, "{route}: {first}");
+        assert_eq!(
+            owner_phase_after,
+            ExecutionClaimPhase::Revoked,
+            "{route}: {first}"
+        );
+        assert_eq!(
+            owner_history_after,
+            owner_history_before + 1,
+            "{route}: exactly one owner task history entry"
+        );
+        assert_eq!(
+            owner_rows_after,
+            owner_rows_before + 1,
+            "{route}: exactly one owner receipt row written"
+        );
+
+        // Preserve machine-readable reply envelopes on each surface.
+        if route.starts_with("native_") {
+            assert_eq!(first["host"]["name"], "bravo", "{route}: {first}");
+            assert_eq!(
+                first["host"]["machine_id"], routed.bravo.machine_id,
+                "{route}: {first}"
+            );
+            let mut core_reply = first.clone();
+            core_reply
+                .as_object_mut()
+                .expect("object reply")
+                .remove("host");
+            assert_eq!(core_reply, expected_core_reply, "{route}: {first}");
+            native_replies.push(core_reply);
+        } else {
+            assert_eq!(first, expected_core_reply, "{route}: {first}");
+        }
+
+        // Identical reply on replay with no second owner write.
+        let replay = invoke();
+        assert_eq!(replay, first, "{route}: replay reply must be identical");
+        assert_eq!(
+            history_len(&routed.remote_runtime, remote_id),
+            owner_history_after,
+            "{route}: replay must not add history"
+        );
+        assert_eq!(
+            coordination_row_count(&routed.remote_runtime),
+            owner_rows_after,
+            "{route}: replay must not add coordination rows"
+        );
+
+        // No local write on host A.
+        assert_eq!(
+            task::get_task(routed.local_runtime.stored(), local_id)
+                .expect("local task")
+                .status,
+            local_status_before,
+            "{route}: local task status unchanged"
+        );
+        assert_eq!(
+            history_len(&routed.local_runtime, local_id),
+            local_history_before,
+            "{route}: local history unchanged"
+        );
+        assert_eq!(
+            coordination_row_count(&routed.local_runtime),
+            local_rows_before,
+            "{route}: no local coordination writes"
+        );
+
+        effects.push((
+            owner_status_after,
+            owner_phase_after,
+            owner_history_after - owner_history_before,
+            owner_rows_after - owner_rows_before,
+        ));
+    }
+    assert!(
+        effects.windows(2).all(|pair| pair[0] == pair[1]),
+        "all routes must produce identical owner effects: {effects:?}"
+    );
+    assert_eq!(
+        native_replies[0], native_replies[1],
+        "both native selector spellings must produce identical replies"
+    );
+
+    // 2. Local selectors (`--host` naming this machine and local-qualified
+    // `--workspace`) keep normal local dispatch without dialing any remote.
+    {
+        let routed = Routed::new();
+        let local_first = routed.local_task.clone();
+        let local_second = add_task(&routed.local_runtime, "second local claim");
+        let local_ws_id = routed
+            .local_runtime
+            .base()
+            .workspace_id()
+            .expect("local workspace id");
+        let local_qualified = format!("{}/{local_ws_id}", routed.fleet.local.machine_id);
+        seed_live_running_claim(&routed.local_runtime, &local_first, "claim-local-host");
+        seed_live_running_claim(
+            &routed.local_runtime,
+            &local_second,
+            "claim-local-qualified",
+        );
+
+        routed.take_remote_argv();
+        let by_local_host = routed.json_with(
+            &cmd!(
+                "task recover-claim claim-local-host --host local-box --workspace local-ws \
+                 --phase running --status backlog --request local-k1 --json --reason",
+                reason
+            ),
+            OPERATOR,
+        );
+        assert_eq!(
+            by_local_host,
+            json!({
+                "claim_id": "claim-local-host",
+                "phase": "revoked",
+                "task_status": "backlog",
+                "redactions_applied": false,
+                "redactions": [],
+            })
+        );
+        let by_local_qualified = routed.json_with(
+            &cmd!(
+                "task recover-claim claim-local-qualified --workspace {local_qualified} \
+                 --phase running --status backlog --request local-k2 --json --reason",
+                reason
+            ),
+            OPERATOR,
+        );
+        assert_eq!(
+            by_local_qualified,
+            json!({
+                "claim_id": "claim-local-qualified",
+                "phase": "revoked",
+                "task_status": "backlog",
+                "redactions_applied": false,
+                "redactions": [],
+            })
+        );
+        routed.assert_nothing_dialed("local selectors must stay local");
+        assert_eq!(
+            task::get_task(routed.local_runtime.stored(), &local_first)
+                .unwrap()
+                .status,
+            TaskStatus::Backlog
+        );
+        assert_eq!(
+            task::get_task(routed.local_runtime.stored(), &local_second)
+                .unwrap()
+                .status,
+            TaskStatus::Backlog
+        );
+    }
+
+    // 3. Stale observed phase, missing/unknown destinations, non-operator
+    // admission, and HTTP dashboard enforcement + envelope.
+    {
+        let routed = Routed::new();
+        let remote_id = routed.remote_task.as_str();
+        let local_id = routed.local_task.as_str();
+        let selector = routed.bravo_selector();
+        let stale_claim = "claim-stale-1";
+        let http_claim = "claim-http-1";
+        seed_live_running_claim(&routed.remote_runtime, remote_id, stale_claim);
+        seed_live_running_claim(&routed.local_runtime, local_id, http_claim);
+
+        let owner_history_before = history_len(&routed.remote_runtime, remote_id);
+        let owner_rows_before = coordination_row_count(&routed.remote_runtime);
+
+        // Stale observed phase rejected by owner check on native spellings,
+        // generic tool CLI, and federated MCP.
+        for args in [
+            cmd!(
+                "task recover-claim {stale_claim} --host bravo --workspace bravo-ws \
+                 --phase claimed --status backlog --request stale-1 --json --reason",
+                reason
+            ),
+            cmd!(
+                "task recover-claim {stale_claim} --workspace {selector} \
+                 --phase claimed --status backlog --request stale-2 --json --reason",
+                reason
+            ),
+            cmd!(
+                "tool run orbit.task.recover_claim --json --input",
+                json!({
+                    "workspace": selector,
+                    "claim_id": stale_claim,
+                    "expected_phase": "claimed",
+                    "status": "backlog",
+                    "reason": reason,
+                    "request_key": "stale-3",
+                })
+            ),
+        ] {
+            let (code, message) = routed.refused_with(&args, OPERATOR);
+            assert_eq!(code, "invalid_input", "{args:?}: {message}");
+            has(&message, "stale_claim", "owner stale phase check");
+        }
+        {
+            let mut client = StdioClient::spawn(&routed.fleet, FEDERATED_OPERATOR);
+            let refusal = client.call_err(
+                "orbit_task_recover",
+                json!({
+                    "action": "recover_claim",
+                    "workspace": selector,
+                    "claim_id": stale_claim,
+                    "expected_phase": "claimed",
+                    "status": "backlog",
+                    "reason": reason,
+                    "request_key": "stale-4",
+                }),
+            );
+            assert_eq!(refusal["code"], "invalid_input", "{refusal}");
+            has(
+                refusal["message"].as_str().unwrap_or_default(),
+                "stale_claim",
+                "federated MCP owner stale phase check",
+            );
+        }
+
+        // Missing or unknown destination refuses before mutation.
+        let missing_bravo_ws = format!("{}/ws_missing000001", routed.bravo.machine_id);
+        for (args, expected_code, must_not_dial) in [
+            (
+                cmd!(
+                    "task recover-claim {stale_claim} --host nowhere --workspace bravo-ws \
+                     --phase running --status backlog --request bad-1 --json --reason",
+                    reason
+                ),
+                "unknown_host",
+                true,
+            ),
+            (
+                cmd!(
+                    "task recover-claim {stale_claim} --host bravo --workspace no-such-ws \
+                     --phase running --status backlog --request bad-2 --json --reason",
+                    reason
+                ),
+                "stale_route",
+                false,
+            ),
+            (
+                cmd!(
+                    "task recover-claim {stale_claim} --host bravo \
+                     --phase running --status backlog --request bad-3 --json --reason",
+                    reason
+                ),
+                "invalid_input",
+                true,
+            ),
+            (
+                cmd!(
+                    "task recover-claim {stale_claim} --workspace hm_unknown000001/ws_unknown000001 \
+                     --phase running --status backlog --request bad-4 --json --reason",
+                    reason
+                ),
+                "unknown_selector",
+                true,
+            ),
+            (
+                cmd!(
+                    "task recover-claim {stale_claim} --workspace {missing_bravo_ws} \
+                     --phase running --status backlog --request bad-5 --json --reason",
+                    reason
+                ),
+                "stale_route",
+                false,
+            ),
+        ] {
+            routed.take_remote_argv();
+            let (code, message) = routed.refused_with(&args, OPERATOR);
+            assert_eq!(code, expected_code, "{args:?}: {message}");
+            if must_not_dial {
+                routed.assert_nothing_dialed(&format!("{args:?} must refuse without dialing"));
+            }
+        }
+
+        // Existing owner operator admission still rejects non-operators.
+        let denied = ["capability_denied", "capability_refused"];
+        for (args, env) in [
+            (
+                cmd!(
+                    "task recover-claim {stale_claim} --host bravo --workspace bravo-ws \
+                     --phase running --status backlog --request nonop-1 --json --reason",
+                    reason
+                ),
+                &[][..],
+            ),
+            (
+                cmd!(
+                    "task recover-claim {stale_claim} --workspace {selector} \
+                     --phase running --status backlog --request nonop-2 --json --reason",
+                    reason
+                ),
+                OPERATOR_AGENT,
+            ),
+        ] {
+            routed.take_remote_argv();
+            let (code, message) = routed.refused_with(&args, env);
+            assert!(
+                denied.contains(&code.as_str()),
+                "non-operator refused: {code}: {message}"
+            );
+            let dialed = routed.take_remote_argv();
+            assert!(
+                !dialed.is_empty() && dialed.iter().all(|line| !line.contains("--operator")),
+                "non-operator must never dial with --operator: {dialed:?}"
+            );
+        }
+
+        // None of the stale, unknown-destination, or non-operator refusals
+        // mutated bravo's live claim or task.
+        assert_eq!(
+            claim_phase_in(&routed.remote_runtime, stale_claim),
+            ExecutionClaimPhase::Running
+        );
+        assert_eq!(
+            task::get_task(routed.remote_runtime.stored(), remote_id)
+                .unwrap()
+                .status,
+            TaskStatus::InProgress
+        );
+        assert_eq!(
+            history_len(&routed.remote_runtime, remote_id),
+            owner_history_before
+        );
+        assert_eq!(
+            coordination_row_count(&routed.remote_runtime),
+            owner_rows_before
+        );
+
+        // HTTP dashboard enforces the same stale observed phase check and
+        // preserves its `{ok, result}` envelope on success and replay.
+        let local_ws_id = routed
+            .local_runtime
+            .base()
+            .workspace_id()
+            .expect("local workspace id");
+        let dashboard = Dashboard::start(&routed.fleet, true);
+        let uri = format!("/api/distributed/claims/{http_claim}/recover?workspace={local_ws_id}");
+        let local_history_before = history_len(&routed.local_runtime, local_id);
+        let local_rows_before = coordination_row_count(&routed.local_runtime);
+
+        let (stale_status, stale_body) = dashboard.send(
+            "POST",
+            &uri,
+            Some(json!({
+                "expected_phase": "claimed",
+                "status": "backlog",
+                "reason": reason,
+                "request_id": "http-stale-1",
+            })),
+        );
+        assert_eq!(stale_status, 409, "HTTP stale phase: {stale_body}");
+        assert_eq!(stale_body["code"], "stale_claim", "{stale_body}");
+        assert_eq!(
+            claim_phase_in(&routed.local_runtime, http_claim),
+            ExecutionClaimPhase::Running
+        );
+
+        let live_body = json!({
+            "expected_phase": "running",
+            "status": "backlog",
+            "reason": reason,
+            "request_id": "http-live-1",
+        });
+        let (ok_status, ok_body) = dashboard.send("POST", &uri, Some(live_body.clone()));
+        assert_eq!(ok_status, 200, "HTTP live recovery: {ok_body}");
+        assert_eq!(
+            ok_body,
+            json!({
+                "ok": true,
+                "result": {
+                    "claim_id": http_claim,
+                    "phase": "revoked",
+                    "task_status": "backlog",
+                }
+            })
+        );
+        assert_eq!(
+            claim_phase_in(&routed.local_runtime, http_claim),
+            ExecutionClaimPhase::Revoked
+        );
+        assert_eq!(
+            task::get_task(routed.local_runtime.stored(), local_id)
+                .unwrap()
+                .status,
+            TaskStatus::Backlog
+        );
+        assert_eq!(
+            history_len(&routed.local_runtime, local_id),
+            local_history_before + 1
+        );
+        assert_eq!(
+            coordination_row_count(&routed.local_runtime),
+            local_rows_before + 1
+        );
+
+        let (replay_status, replay_body) = dashboard.send("POST", &uri, Some(live_body));
+        assert_eq!(replay_status, 200, "HTTP replay: {replay_body}");
+        assert_eq!(replay_body, ok_body, "HTTP replay reply must be identical");
+        assert_eq!(
+            history_len(&routed.local_runtime, local_id),
+            local_history_before + 1
+        );
+        assert_eq!(
+            coordination_row_count(&routed.local_runtime),
+            local_rows_before + 1
+        );
+    }
 }

@@ -192,24 +192,25 @@ icon. A start that returned neither has no icon, and its receipt shows only the
 run and its link.
 
 A replica whose `workflow.required_validation_commands`,
-`review.baseline_commands` or `pr.required_fields` differ from the owner's gets
-a validation-gate `Warning:` that names each setting that differs. The two
-command lists are captured in each claim, but claimed leaves read
-`pr.required_fields` from the replica's `.orbit/config.toml`. Copy the owner's
-values into that file and start a new pull. Read the values on the owner with:
+`review.baseline_commands` or owner-decided `pr.*` settings differ from the
+owner's gets a `Warning:` that names each setting that differs. Each claim
+captures the owner's values and its leaf uses those; the replica's own apply
+only to a claim from an older owner. To clear the warning, copy the owner's
+values into the replica's `.orbit/config.toml` and start a new pull. Read the
+values on the owner, one key at a time:
 
 ```bash
 orbit config get workflow.required_validation_commands
 orbit config get review.baseline_commands
-orbit config get pr.required_fields
+orbit config get pr.title_template
 ```
 
 `orbit doctor` on the replica reports the same comparison for the latest drain
 in its `pull-gates` check. Older records report less: if the owner reports no
 validation gates, the warning says to upgrade the owner or make the same copy,
-and no setting is compared. If a drain recorded no owner `pr.required_fields`
-(from an older owner or follower build), it compares only the two command
-lists; no warning does not show that `pr.required_fields` matches. The
+and no setting is compared. If a drain recorded no owner `pr.*` settings (from
+an older owner or follower build), it compares at most `pr.required_fields`
+beside the two command lists; no warning does not show that the others match. The
 [distributed drain guide](/how-to/distributed-drain/#how-it-fits-together)
 describes why a replica runs the owner's checks.
 
@@ -327,8 +328,9 @@ source of the value (**Default**, **Unset**, **Workspace**, **Global**, or
 **Read-only** with the reason.
 
 The muted line beneath a row's effective value shows its accepted form and
-lower-layer values. A structured lower-layer value, such as a rule table, is
-summarized by its entry count; **Edit** opens the full values at each layer
+lower-layer values. Only a lower-layer list of rules is summarized by its
+entry count; other lower-layer values, including key/value tables, are
+printed in full on the row. **Edit** opens the full values at each layer
 and the value you would get if the setting were removed.
 
 Table values show their first three rules in the row, with **N more** for the

@@ -18,6 +18,7 @@ use crate::app::task::DeferredApprovalEffects;
 pub(crate) use act::{as_dashboard_press, complete_when_every_act_applied, record_act_row};
 pub(in crate::app::task) use admission::{decision_comment, ensure_request_answerable};
 pub(in crate::app::task) use fresh::{DerivedAnswer, admit_derived_answer, with_derived_answer};
+pub(super) use option::ensure_proposal_admissible;
 pub(crate) use option::option_returns_blocked_task_to_backlog;
 pub use record::answer_decision_request_as_human;
 pub(crate) use record::{

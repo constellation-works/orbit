@@ -42,6 +42,13 @@ macro_rules! with_housekeeping_keys {
         allowed: format("http or https origin without a path, query, or fragment"),
         resolve: |raw: Option<String>| resolve_web_public_url(raw),
     },
+    machine_delivery_agent_link: bool => bool {
+        key: "machine.delivery.agent_link", value_type: "bool",
+        description: "Let an agent session link a hand-built pull request to its task.",
+        section: ConfigSection::Machine, order: 90,
+        tier: ConfigKeyTier::Advanced,
+        resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(false)),
+    },
     decision_channel_enabled: bool => bool {
         key: "decision_channel.enabled", value_type: "bool",
         description: "Raise decision requests for work held on a human decision.",

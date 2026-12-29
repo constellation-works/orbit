@@ -201,6 +201,42 @@ fn blocked_workflow_writers_record_typed_failure_and_capture_elided_launcher() {
         "{secret_failure:?}"
     );
 
+    // Credential-shaped text in the typed fields is redacted like the message.
+    let coded = blocked_workflow_failure_update(&secret, RUN_ID, Some(&secret), None);
+    let persisted = format!("{:?} {:?}", coded.status_decision, coded.status_note);
+    assert!(!persisted.contains(&secret), "{persisted}");
+
+    // Recognised codes are recorded as they are.
+    for code in [
+        "owner_route_unavailable",
+        "worktree_metadata_unavailable",
+        "owner_signoff_required",
+        "footprint_unavailable",
+        "claimed_primary_checkout_moved",
+        "muse_model_access_refused",
+        "antigravity_model_access_refused",
+        "inspection_crew_unavailable",
+        "source_inspection_fetch_timeout",
+        "image_not_seen",
+        "baseline_red",
+        "provider_limit",
+        "upgrade_pending",
+        "task_blocked_by_agent",
+        "review_gate_blocked",
+        "delivery_source_repair_decision",
+    ] {
+        let update = blocked_workflow_failure_update(JOB_ID, RUN_ID, Some(code), None);
+        let Some(TaskDecision::RunTransition {
+            failure: Some(failure),
+            ..
+        }) = update.status_decision
+        else {
+            panic!("expected typed RunFailureBlock");
+        };
+        assert_eq!(failure.error_code.as_deref(), Some(code));
+        assert_eq!(failure.job_id, JOB_ID);
+    }
+
     // Owner sign-off hold keeps `workflow run held:` note, `workflow_run_failed` event,
     // and typed `error_code`.
     let signoff = blocked_workflow_held_update(
@@ -254,6 +290,26 @@ fn blocked_workflow_writers_record_typed_failure_and_capture_elided_launcher() {
     );
 }
 
+/// A code Orbit defines is recorded as it is, even where a sensitive value
+/// occurs inside it. Any other text is still masked.
+fn a_defined_code_survives_a_value_inside_it() {
+    let _env = orbit_common::test_env::scoped([("EXAMPLE_TOKEN", Some("repair"))]);
+    let recorded = |code: &str| {
+        let update = blocked_workflow_held_update(JOB_ID, RUN_ID, Some(code), None);
+        let Some(TaskDecision::RunTransition {
+            failure: Some(failure),
+            ..
+        }) = update.status_decision
+        else {
+            panic!("expected typed RunFailureBlock");
+        };
+        failure.error_code.expect("a code is recorded")
+    };
+    let defined = "delivery_source_repair_decision";
+    assert_eq!(recorded(defined), defined);
+    assert_eq!(recorded("custom_repair_code"), "custom_[REDACTED_ENV]_code");
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn history_note_contracts_1() {
@@ -274,6 +330,10 @@ fn history_note_contracts_1() {
             (
                 "blocked_workflow_writers_record_typed_failure_and_capture_elided_launcher",
                 blocked_workflow_writers_record_typed_failure_and_capture_elided_launcher,
+            ),
+            (
+                "a_defined_code_survives_a_value_inside_it",
+                a_defined_code_survives_a_value_inside_it,
             ),
         ]);
     });

@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::app::automation::{active_task_pilot_preparations, expiring_frozen_batch_tasks};
 use crate::app::port::{DistributedAdmission, DistributedAutoTask, DistributedExperiment};
 use crate::app::run::PublishedResume;
+use crate::app::run::local_pull_request_settings;
 use crate::app::run::{published_resume, task_delivery_job_ids};
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
@@ -408,6 +409,7 @@ pub(crate) fn admit_pull_request(
             census,
             expiring_tasks,
             gates: Some(owner_validation_gates(rt.base())),
+            pull_request_settings: Some(local_pull_request_settings(rt.base())),
             tag_instructions: Some(captured_tag_instructions(rt.base(), &request.ship)),
             executor_host_os: rt.host().executor_host_os_limits()?,
             tag_label_requirements: rt.base().tag_label_requirements().clone(),

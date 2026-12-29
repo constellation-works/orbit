@@ -32,6 +32,7 @@ import {
   buildSecondaryAttentionDetail,
   clearDecisionCardCache,
   isActItem,
+  isDismissedClosedItem,
   isWriteNext,
   itemAgeText,
   primaryRef,
@@ -76,6 +77,48 @@ let selectedKey = null;
 let groupsByKey = new Map();
 // Maps any condition item id to its owning group key.
 let groupKeyByItemId = new Map();
+// One-line transient status when a stale decision card closes or goes away.
+let staleNotice = null;
+let staleNoticeTimer = null;
+const STALE_NOTICE_MS = 15_000;
+
+function clearAttentionNotice() {
+  clearTimeout(staleNoticeTimer);
+  staleNoticeTimer = null;
+  if (staleNotice !== null) {
+    staleNotice = null;
+    renderBody();
+  }
+}
+
+function showAttentionNotice(item, line) {
+  const prefix = item?.refs?.task_id ? `${item.refs.task_id}: ` : "";
+  staleNotice = `${prefix}${line}`;
+  clearTimeout(staleNoticeTimer);
+  staleNoticeTimer = setTimeout(() => {
+    staleNoticeTimer = null;
+    staleNotice = null;
+    renderBody();
+  }, STALE_NOTICE_MS);
+  renderBody();
+}
+
+function attentionNoticeNode(text) {
+  const dismiss = el("button", {
+    class: "doctor-copy",
+    type: "button",
+    text: "dismiss",
+    "aria-description": "Hide this notice",
+  });
+  dismiss.addEventListener("click", clearAttentionNotice);
+  const node = el("div", { class: "for-you-notice", role: "status" }, [
+    el("span", { class: "for-you-notice-text", text }),
+    dismiss,
+  ]);
+  node.dataset.key = "attention-notice";
+  node.dataset.hash = text;
+  return node;
+}
 
 // Views that show the same read (For you) repaint with this page.
 const readListeners = new Set();
@@ -109,6 +152,9 @@ onWorkspaceChange(() => {
   selectedKey = null;
   groupsByKey = new Map();
   groupKeyByItemId = new Map();
+  clearTimeout(staleNoticeTimer);
+  staleNoticeTimer = null;
+  staleNotice = null;
   resetAttentionActionState();
   setAttentionRailCount(null);
   tellReadListeners();
@@ -348,7 +394,7 @@ function setAttentionRailCount(body) {
     setBadgeDescription(node, "");
     return;
   }
-  const items = body.items;
+  const items = body.items.filter((item) => !isDismissedClosedItem(item));
   const rows = groupAttentionItems(items);
   const degraded = degradedEntries(body);
   if (rows.length === 0 && degraded.length === 0) {
@@ -392,7 +438,7 @@ function renderMeta() {
     return;
   }
   const body = current.body;
-  const items = Array.isArray(body.items) ? body.items : [];
+  const items = (Array.isArray(body.items) ? body.items : []).filter((item) => !isDismissedClosedItem(item));
   const rows = groupAttentionItems(items);
   const conditions = conditionSummary(items, rows.length, body.counts);
   const readAt = new Date(current.receivedAt);
@@ -436,6 +482,12 @@ function redrawDetail() {
 export const attentionActionHooks = {
   redrawDetail,
   keepSelected: (id) => { selectedKey = groupKeyByItemId.get(id) || id; },
+  onStaleDecision: (item, line) => showAttentionNotice(item, line),
+  onDismissItem: (item) => {
+    if (selectedKey && groupKeyByItemId.get(item.id) === selectedKey) selectedKey = null;
+    renderAttention();
+    void load("refresh");
+  },
   refresh: () => { void load("refresh"); },
 };
 
@@ -771,9 +823,13 @@ function renderBody() {
   }
 
   const envelope = current.body;
-  const items = Array.isArray(envelope.items) ? envelope.items : [];
+  const items = (Array.isArray(envelope.items) ? envelope.items : []).filter((item) => !isDismissedClosedItem(item));
   const degraded = degradedEntries(envelope);
   const acknowledged = acknowledgedOf(envelope);
+
+  if (staleNotice) {
+    nodes.push(attentionNoticeNode(staleNotice));
+  }
 
   if (degraded.length > 0) {
     const previous = body.querySelector(":scope > .attention-degraded");

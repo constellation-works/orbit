@@ -64,8 +64,11 @@ pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recove
 pub(crate) use forge_hold_resume::auto_resume_forge_held_runs;
 pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
 pub(crate) use plan::ResumePlan;
+pub(crate) use plan::{
+    observe_job_run_resumable, observe_job_run_resumable_for_final_recovery, plan_job_run_resume,
+    reconcile_resume_task_ownership,
+};
 pub(super) use plan::{plan_completion_repair_resume, resume_lineage_run_ids};
-pub(crate) use plan::{plan_job_run_resume, reconcile_resume_task_ownership};
 pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
@@ -79,9 +82,10 @@ pub(crate) use source_repair::PublishedResume;
 pub(crate) use source_repair::{
     DeliveryRecoveryAuthority, authenticate_published_completion, classify_published_completion,
     desktop_native_publication_proof, escalated_publication_local_gate,
-    escalated_publication_requeue_record_with, failure_handoff_local_gate,
-    failure_handoff_requeue_record_with, held_forge_observation_source, owner_publication_binding,
-    owner_published_candidate, pipeline_conflict_source_repair_route, preservation_to_append_with,
+    escalated_publication_local_gate_with, escalated_publication_requeue_record_with,
+    failure_handoff_local_gate, failure_handoff_requeue_record_with, footprint_held_adopted_source,
+    held_forge_observation_source, owner_publication_binding, owner_published_candidate,
+    pipeline_conflict_source_repair_route, preservation_to_append_with,
     published_completion_policy, published_owner_requeue_record, published_owner_requeue_refusal,
     published_resume, read_owner_publication_binding, record_completion_core_quota_hold,
     source_repair_request, source_repair_retained_patch, stopped_native_settlement_proof,

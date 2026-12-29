@@ -334,3 +334,281 @@ pub(super) fn completion_retry_cannot_requeue_under_a_different_publication_owne
         "{action}"
     );
 }
+
+/// [ORB-43189] A blocked run whose pipeline pushed without a failure-handoff
+/// receipt keeping its pull request (such as a failure at `pr_open`) refuses
+/// requeue, but when `orbit job resume <run>` can still resume it:
+/// - the requeue refusal names `orbit job resume <run>`,
+/// - the final-recovery decision names `orbit job resume <run>` and does not
+///   recommend discarding or a refused requeue,
+/// - even an already-raised `"Done — requeue"` or discarding-rewrite request
+///   clears `recommended` and exposes `resume_check` without side effects,
+/// - once the worktree is removed so resume cannot run, the refusal no longer
+///   claims the run is resumable and the refused requeue still stays
+///   unrecommended.
+pub(super) fn missing_receipt_resumable_run_names_resume_and_never_recommends_refused_or_discard() {
+    use orbit_types::task::{
+        DecisionAction, DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption,
+        DecisionRequest, DecisionRewrite,
+    };
+
+    let mut f = Fixture::new();
+    let checkout = publication(&mut f);
+    // Simulate a `pr_open` failure: `push` succeeded, no `pr_open` checkpoint,
+    // no failure-handoff receipt keeping its PR, and the run ended `Failed`
+    // while its worktree is still on disk.
+    let mut state = f.state.clone();
+    assert!(state.pipeline.get("push").is_some_and(|v| !v.is_null()));
+    state.pipeline.as_object_mut().unwrap().remove("pr_open");
+    state.failure_activity_checkpoint = None;
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
+    f.source.state = JobRunState::Failed;
+    f.source.pid = None;
+    f.source.finished_at = Some(Utc::now());
+    save_run(&f, &f.source);
+
+    let run_id = f.source.run_id.clone();
+    let resume_cmd = format!("orbit job resume {run_id}");
+
+    // 1) Final-recovery escalation on this failed run without receipt names
+    //    `orbit job resume <run>`, keeps the card plain, and does not
+    //    recommend discarding or a refused requeue.
+    super::failed_publication::escalate(&f, &run_id);
+    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
+    assert_eq!(requests.len(), 1);
+    let raised = &requests[0];
+    assert_card_is_plain(raised);
+    assert_eq!(raised.answers.len(), 1);
+    assert_eq!(raised.answers[0].id, "dismiss");
+    assert!(
+        raised
+            .operator_detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains(&resume_cmd)),
+        "decision must name exact resume command `{resume_cmd}`: {:?}",
+        raised.operator_detail
+    );
+    assert!(
+        raised
+            .human_action
+            .as_deref()
+            .is_some_and(|action| action.contains("Resume")),
+        "decision human_action must lead with Resume, not discard: {:?}",
+        raised.human_action
+    );
+
+    // 2) Requeue refusal names the missing receipt AND `orbit job resume <run>`.
+    let refusal = task::requeue_task_as_operator(
+        &f.runtime,
+        &f.task,
+        "try requeue",
+        task::OperatorRequeueDisposition::Resume,
+        Some("operator"),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refusal.contains("the run's failure handoff recorded no receipt keeping its pull request")
+            && refusal.contains(&resume_cmd),
+        "requeue refusal must name missing receipt and exact resume command: {refusal}"
+    );
+
+    // 3) Even for an already-stored open request offering "Done — requeue"
+    //    marked `recommended: "done"` and advising "Discard and re-implement",
+    //    reading/showing it clears `recommended`, exposes `resume_check`,
+    //    and leaves the run and task untouched (side-effect-free).
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let blocked_at = history
+        .iter()
+        .rev()
+        .find(|entry| entry.to_status == Some(TaskStatus::Blocked))
+        .unwrap()
+        .at;
+    let binding = DecisionBinding::BlockEpisode {
+        episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+    };
+    let mut legacy_requeue = DecisionRequest::new(
+        f.task.clone(),
+        DecisionGate::BlockTriage,
+        vec![DecisionAnswer {
+            risk_tier: Default::default(),
+            id: "done".into(),
+            label: "Done — requeue".into(),
+            consequence: "Returns the task to backlog.".into(),
+            option: Some(DecisionOption {
+                summary: "Done — requeue".into(),
+                rewrite: None,
+                action: Some(DecisionAction::Requeue),
+            }),
+            acts: Vec::new(),
+        }],
+        binding.clone(),
+        "final_recovery".into(),
+        Utc::now(),
+    );
+    legacy_requeue.recommended = Some("done".into());
+    legacy_requeue.human_action =
+        Some("To start over, press \"Discard and re-implement\" on this task.".into());
+
+    // Also raise a `Decide` request whose recommended option is a changing
+    // rewrite (which discards the candidate).
+    let mut discard_decide = DecisionRequest::new(
+        f.task.clone(),
+        DecisionGate::BlockTriage,
+        vec![
+            DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "1".into(),
+                label: "Rewrite and retry".into(),
+                consequence: "Rewrites the task and requeues.".into(),
+                option: Some(DecisionOption {
+                    summary: "Rewrite and retry".into(),
+                    rewrite: Some(DecisionRewrite {
+                        description: Some("Rewritten task description".into()),
+                        acceptance_criteria: None,
+                    }),
+                    action: Some(DecisionAction::Requeue),
+                }),
+                acts: Vec::new(),
+            },
+            DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "2".into(),
+                label: "Keep blocked".into(),
+                consequence: "Stays blocked.".into(),
+                option: None,
+                acts: Vec::new(),
+            },
+        ],
+        binding,
+        "final_recovery".into(),
+        Utc::now(),
+    );
+    discard_decide.recommended = Some("1".into());
+
+    // 3a) Test `legacy_requeue` while it is the active open request for this
+    //     block episode (before a newer `block_triage` request supersedes it).
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: vec![legacy_requeue.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let run_before =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run_id).unwrap();
+    let task_before = task::get_task(f.runtime.stored(), &f.task).unwrap();
+
+    let shown =
+        task::decision_request_shown(&f.runtime, &legacy_requeue.id, Some(&f.task)).unwrap();
+    assert_eq!(shown["state"], "open", "{shown}");
+    assert!(
+        shown["recommended"].is_null(),
+        "refused `Done — requeue` must never be marked recommended: {shown}"
+    );
+    assert_eq!(shown["resume_check"]["state"], "resumable", "{shown}");
+    assert_eq!(shown["resume_check"]["command"], resume_cmd, "{shown}");
+    assert!(
+        shown["operator_detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains(&resume_cmd)),
+        "shown operator_detail must name exact resume command: {shown}"
+    );
+    assert!(
+        shown["human_action"]
+            .as_str()
+            .is_some_and(|action| action.contains("Resume")),
+        "shown human_action must not advise only discard while resumable: {shown}"
+    );
+
+    // Confirm side-effect-free read: run and task unchanged.
+    let run_after =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run_id).unwrap();
+    let task_after = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(run_before.state, run_after.state);
+    assert_eq!(task_before.status, task_after.status);
+    assert_eq!(task_before.updated_at, task_after.updated_at);
+
+    // 3b) Append `discard_decide` (a newer open request for this episode) and
+    //     confirm discarding is never recommended while the run is resumable.
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: vec![discard_decide.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let shown_discard =
+        task::decision_request_shown(&f.runtime, &discard_decide.id, Some(&f.task)).unwrap();
+    assert_eq!(shown_discard["state"], "open", "{shown_discard}");
+    assert!(
+        shown_discard["recommended"].is_null(),
+        "discarding a candidate must never be recommended while the run is resumable: {shown_discard}"
+    );
+
+    // 4) Remove the reused worktree so the run can no longer be resumed.
+    git(
+        &f.repo,
+        &["worktree", "remove", "--force", checkout.to_str().unwrap()],
+    );
+    let refusal_unresumable = task::requeue_task_as_operator(
+        &f.runtime,
+        &f.task,
+        "try requeue after worktree gone",
+        task::OperatorRequeueDisposition::Resume,
+        Some("operator"),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        !refusal_unresumable.contains("can still be resumed"),
+        "non-resumable run must not claim it can still be resumed: {refusal_unresumable}"
+    );
+    let shown_discard_now =
+        task::decision_request_shown(&f.runtime, &discard_decide.id, Some(&f.task)).unwrap();
+    assert_eq!(shown_discard_now["state"], "open", "{shown_discard_now}");
+    assert_eq!(
+        shown_discard_now["recommended"], "1",
+        "once the run is no longer resumable, an admissible rewrite option keeps its recommendation: {shown_discard_now}"
+    );
+    assert!(
+        shown_discard_now.get("resume_check").is_none(),
+        "non-resumable run omits resume_check: {shown_discard_now}"
+    );
+    // A fresh refused `Done — requeue` request still stays unrecommended when
+    // the run is not resumable.
+    let mut legacy_after = DecisionRequest::new(
+        f.task.clone(),
+        DecisionGate::BlockTriage,
+        legacy_requeue.answers.clone(),
+        legacy_requeue.binding.clone(),
+        "final_recovery".into(),
+        Utc::now(),
+    );
+    legacy_after.recommended = Some("done".into());
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: vec![legacy_after.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let shown_unresumable =
+        task::decision_request_shown(&f.runtime, &legacy_after.id, Some(&f.task)).unwrap();
+    assert_eq!(shown_unresumable["state"], "open", "{shown_unresumable}");
+    assert!(
+        shown_unresumable["recommended"].is_null(),
+        "refused requeue remains unrecommended even when unresumable: {shown_unresumable}"
+    );
+    assert!(
+        shown_unresumable.get("resume_check").is_none(),
+        "non-resumable run omits resume_check: {shown_unresumable}"
+    );
+}

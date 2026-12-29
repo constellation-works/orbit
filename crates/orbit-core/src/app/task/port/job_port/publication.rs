@@ -14,6 +14,7 @@ use orbit_types::workflow::{JobRun, SourceRepairBinding};
 
 use crate::app::task::{
     ConflictSourceRepairRoute, OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct,
+    RunResumableCheck,
 };
 
 /// The authenticated identity of the pull request a task's own native run
@@ -64,6 +65,22 @@ pub(crate) trait TaskPublicationPort {
     /// pipeline publication of its stopped run. Contacts neither remotes nor
     /// the forge; `Err` carries the refusal a requeue reports.
     fn check_escalated_publication_requeue(&self, task: &Task) -> Result<(), OrbitError>;
+
+    /// Observational counterpart of [`Self::check_escalated_publication_requeue`]
+    /// over already-loaded `history`.
+    fn check_escalated_publication_requeue_observed(
+        &self,
+        task: &Task,
+        history: &[TaskHistoryEntry],
+    ) -> Result<(), OrbitError>;
+
+    /// Side-effect-free check of whether `orbit job resume <run_id>` would be
+    /// admitted right now.
+    fn observe_run_resumable(&self, run_id: &str) -> RunResumableCheck;
+
+    /// [`Self::observe_run_resumable`] for `final_recovery`, before finalization
+    /// flips the failing run's state from `Running` to `Failed`.
+    fn observe_run_resumable_for_final_recovery(&self, run_id: &str) -> RunResumableCheck;
 
     /// The run `task`'s candidate-preserving next step resumes: its newest
     /// delivery, stopped `held` on a read-only forge observation, an exact

@@ -118,12 +118,18 @@ pub(in crate::executor::automation::vcs::delivery) fn record_base_red<H: RunLife
         Some(TaskDecision::PrAutoFixBaseRed(record.clone())),
         &|entry| {
             PrAutoFixBaseRed::from_entry(entry).is_some_and(|held| {
-                (held.same_hold(record) && held.covers_failures(record))
-                    || (held.failed_head == record.failed_head
-                        && held.landed_base.is_some()
-                        && held.landed_base == record.landed_base
-                        && (!record.retains_failure_evidence()
-                            || (held.retains_failure_evidence() && held.covers_failures(record))))
+                let names_red_base = record
+                    .red_base
+                    .as_deref()
+                    .is_none_or(|red| held.red_commits().contains(&red));
+                names_red_base
+                    && ((held.same_hold(record) && held.covers_failures(record))
+                        || (held.failed_head == record.failed_head
+                            && held.landed_base.is_some()
+                            && held.landed_base == record.landed_base
+                            && (!record.retains_failure_evidence()
+                                || (held.retains_failure_evidence()
+                                    && held.covers_failures(record)))))
             })
         },
     )

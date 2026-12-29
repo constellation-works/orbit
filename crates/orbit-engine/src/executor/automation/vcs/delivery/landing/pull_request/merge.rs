@@ -14,7 +14,9 @@ use crate::executor::automation::vcs::delivery::base::refresh::{
     self as base_refresh, BaseRefreshOwner, RefreshStep,
 };
 use crate::executor::automation::vcs::delivery::landing::intent::reconcile_intent;
-use crate::executor::automation::vcs::delivery::landing::observe::observe_candidate;
+use crate::executor::automation::vcs::delivery::landing::observe::{
+    ensure_no_earlier_merged_pr, observe_candidate,
+};
 use crate::executor::automation::vcs::delivery::landing::record::{
     behind_base, complete, record, refuse_pr,
 };
@@ -262,6 +264,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         if let Some(actions) = self.recovery.evidence() {
             evidence["check_recovery"] = actions;
         }
+        if let Some((_, checks)) = self
+            .observed_checks
+            .as_ref()
+            .filter(|(head, _)| head.is_some() && head.as_deref() == delivered.head_sha())
+        {
+            evidence["checks"] = checks.clone();
+        }
         // The owner records a partial owed to this evidence met when the
         // completion write lands.
         let task_ids = std::slice::from_ref(&context.task_id);
@@ -384,6 +393,14 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             .as_ref()
             .map(|coverage| PreflightBubblewrap::new(&pr_number, &head, coverage.clone()));
         self.preflight_bubblewrap = preflight.clone();
+        if self.diagnostic["status_observations"].as_u64().unwrap_or(0) > 1 {
+            ensure_no_earlier_merged_pr(
+                host,
+                context,
+                &self.diagnostic,
+                (self.max_wait_seconds > 0).then_some(self.deadline_ms),
+            )?;
+        }
         // The verdict judged a base, its tip and its required-check policy.
         // Reread them now, before the intent is recorded and the merge sent,
         // and refuse with no merge if any moved. GitHub's merge conditions

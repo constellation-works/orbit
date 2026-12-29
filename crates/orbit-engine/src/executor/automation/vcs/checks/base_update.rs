@@ -470,6 +470,23 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
 /// Fetch a provider head the checkout cannot read yet: first its source
 /// branch, then the pull request's retained ref. Fetch failures are not
 /// answers; the caller's later reads refuse an object still missing.
+/// Bring a merged pull request's commits into `workspace`: its base branch
+/// and its head. A workspace with no `origin` already holds what it can.
+pub(in crate::executor::automation::vcs) fn fetch_merged_pull(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    head: &str,
+    head_branch: &str,
+    number: u64,
+) -> Result<(), OrbitError> {
+    if git_command_success(process_env, workspace, &["remote", "get-url", "origin"])? {
+        git::fetch_remote_base(process_env, workspace, base_branch)?;
+        fetch_provider_head(process_env, workspace, head, head_branch, number);
+    }
+    Ok(())
+}
+
 fn fetch_provider_head(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,

@@ -807,6 +807,59 @@ fn the_table_decides_who_approves_and_the_floor_stays_the_operators() {
     }
 }
 
+/// [ORB-43189] An act request never marks an option as recommended once
+/// Orbit's own check refuses its act (for example, a target task moved after
+/// the raise so `moved_bindings` refuses the approval).
+fn refused_act_is_never_marked_recommended() {
+    let fx = Fixture::new();
+    let target = fx.task("Target task", "sol");
+    let holder = fx.task("Approve act", "dk");
+    let raised = raise_acts(&fx, &holder, json!([rejects(&target)])).unwrap();
+    let request_id = raised["id"].as_str().unwrap();
+
+    // While valid, option 1 is recommended and admitted.
+    let before = task::decision_request_shown(&fx.runtime, request_id, Some(&holder)).unwrap();
+    assert_eq!(before["recommended"], "1", "{before}");
+    assert_eq!(
+        before["answers"][0]["acts"][0]["card"]["admission"]["allowed"], true,
+        "{before}"
+    );
+
+    // Move the target task so the act's binding no longer holds.
+    task::update_task_as_human(
+        &fx.runtime,
+        &target,
+        TaskUpdateParams {
+            description: Some("Edited target description after raise".into()),
+            ..Default::default()
+        },
+        "dk".into(),
+    )
+    .unwrap();
+
+    let after = task::decision_request_shown(&fx.runtime, request_id, Some(&holder)).unwrap();
+    assert!(
+        after["recommended"].is_null(),
+        "refused act option must not be marked recommended: {after}"
+    );
+    assert_eq!(
+        after["answers"][0]["acts"][0]["card"]["admission"]["allowed"], false,
+        "act card dry run must report refused when binding moved: {after}"
+    );
+    assert!(
+        after["answers"][0]["acts"][0]["card"]["admission"]["denial"]
+            .as_str()
+            .is_some_and(|denial| denial.contains(&target)),
+        "denial must explain what moved: {after}"
+    );
+    let listed = task::get_task_decision_requests(&fx.runtime, &holder).unwrap();
+    let request = listed.iter().find(|r| r.id == request_id).unwrap();
+    assert_eq!(
+        request.recommended, None,
+        "decision read clears recommended on refused act"
+    );
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     four_approved_acts_run_in_order_and_complete_the_holder,
@@ -819,6 +872,7 @@ crate::scenario_table!(
     a_no_task_single_option_raise_files_holder_adds_leave_it_deduplicates_and_completes,
     unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises,
     the_table_decides_who_approves_and_the_floor_stays_the_operators,
+    refused_act_is_never_marked_recommended,
 );
 
 #[cfg(unix)]

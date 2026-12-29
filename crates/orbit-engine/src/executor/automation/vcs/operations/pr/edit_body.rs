@@ -9,6 +9,8 @@ use crate::executor::automation::vcs::operations::SLOW_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::required_string;
 use crate::executor::automation::vcs::operations::process::execute;
 
+/// Replaces the description through REST. `gh pr edit` first reads the pull
+/// request with a GraphQL field GitHub retired, so older `gh` versions fail.
 pub(in crate::executor::automation::vcs::operations) fn edit_pr_body(
     process_env: &dyn VcsEnvironment,
     input: &Value,
@@ -24,11 +26,15 @@ pub(in crate::executor::automation::vcs::operations) fn edit_pr_body(
         process_env,
         "gh",
         vec![
-            "pr".into(),
-            "edit".into(),
-            pr.into(),
-            "--body".into(),
-            required_string(input, "body")?.into(),
+            "api".into(),
+            format!("repos/{{owner}}/{{repo}}/pulls/{pr}"),
+            "--method".into(),
+            "PATCH".into(),
+            "--silent".into(),
+            // A raw field: `--field` would read a body starting with `@` from
+            // the file it names.
+            "--raw-field".into(),
+            format!("body={}", required_string(input, "body")?),
         ],
         Some(workspace),
         SLOW_TIMEOUT_MS,

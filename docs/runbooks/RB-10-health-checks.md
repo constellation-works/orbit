@@ -88,7 +88,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `job-runs` | Orphaned `pending` or `running` runs with no live worker process | `ok` when none; `warning` for orphans or inspection failures. Follow the named resume or cancel command; see [stuck runs](./RB-18-stuck-job-runs.md). |
 | `build-budget` | Running local and pull drains whose effective concurrency exceeds this checkout's host build slots | `ok` within slots; `warning` on excess (when this checkout ships the wrapper) or unreadable settings. Set `ORBIT_BUILD_SLOTS`, edit `~/.orbit/cache/build-budget/slots`, or lower `orbit run` concurrency ([build budget](./RB-02-build-budget.md)). |
 | `pull-protocol` | Typed protocol skew on the latest follower pull drain, including a failed terminal drain | `skipped` without the pull-drain job (run `orbit init`); `warning` on fingerprint mismatch or error; `ok` otherwise (including never pulled). Deploy matching builds, restart processes and start a new drain ([details](#pull-protocol-and-pull-gates)). |
-| `pull-gates` | Owner `workflow.required_validation_commands`, `review.baseline_commands` and `pr.required_fields` from the latest pull drain's submission probe versus this replica's | `skipped` when the pull-drain job is absent (run `orbit init`) or no pull drain has run; `warning` on difference, missing owner report or error; `ok` when matching. Copy into `.orbit/config.toml` ([details](#pull-protocol-and-pull-gates)). |
+| `pull-gates` | Owner `workflow.required_validation_commands`, `review.baseline_commands` and owner-decided `pr.*` settings from the latest pull drain's submission probe versus this replica's | `skipped` when the pull-drain job is absent (run `orbit init`) or no pull drain has run; `warning` on difference, missing owner report or error; `ok` when matching. Copy into `.orbit/config.toml` ([details](#pull-protocol-and-pull-gates)). |
 | `pull-settlements` | Replica leaf outcomes recorded locally and not yet delivered to the owner, with count and oldest age | `warning` while delivery is owed or inspection fails; `ok` otherwise, including workspaces that never pulled. Once the owner is reachable, run `orbit run auto --stop` ([distributed drain](./RB-38-claim-recovery.md#claim-inspection-and-manual-recovery)). |
 | `hosts` | Registered remote hosts, reachability, version and protocol compatibility, and missing replica-owner entries | `skipped` without machine identity; `error` on invalid registry, `host_file_conflict`, `host_identity_mismatch`, or skew on a pulled-from host; `warning` on unreachable/failed probes, other skew or missing owners; `ok` otherwise. Run `orbit host list` ([details](#hosts)). |
 | `task-reservations` | Active **task reservations** (in-store task locks) whose owner run or terminal task state proves inactivity | `warning` for conclusively stale reservations or inspection failure; `ok` otherwise. Run `orbit doctor --fix-stale-task-locks` ([details](#repair-stale-task-reservations)). |
@@ -150,14 +150,14 @@ An empty workspace with no index file yet reports `ok` with zero counts. Doctor 
 
 On `pull-protocol`, a checkout that has the pull-drain job installed and has never pulled reports `ok`. Deploy matching owner and follower builds, restart long-lived processes, and start a new drain. A newer healthy pull window supersedes an earlier skew warning.
 
-On `pull-gates`, a checkout where no pull drain has run yet reports `skipped`. It names `orbit init` only when the job definition itself is missing. The check warns when either command list or `pr.required_fields` differs (naming both sides), when an older owner reported no validation gates, or when inspection fails. When an older owner or legacy drain recorded no `pr.required_fields`, no warning is reported for that key.
+On `pull-gates`, a checkout where no pull drain has run yet reports `skipped`. It names `orbit init` only when the job definition itself is missing. The check warns when either command list or an owner-decided `pr.*` setting differs (naming both sides), when an older owner reported no validation gates, or when inspection fails. When an older owner or legacy drain recorded no `pr.*` settings, no warning is reported for them.
 
-Claimed leaves already validate against the validation gates each claim captures, but read `pr.required_fields` from this replica's `.orbit/config.toml`. Read the owner's values in the owner's checkout of the workspace:
+Claimed leaves already use the validation gates and [pull request settings](../config/12-delivery.md#which-hosts-settings-apply) each claim captures, so the values named here are ignored except for a claim from an older owner. Read the owner's values in the owner's checkout of the workspace, one key at a time:
 
 ```bash
 orbit config get workflow.required_validation_commands
 orbit config get review.baseline_commands
-orbit config get pr.required_fields
+orbit config get pr.title_template
 ```
 
 Copy them into the replica's `.orbit/config.toml` and start a new drain ([distributed drain](./RB-37-follower-drain.md#compare-validation-gates)).

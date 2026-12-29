@@ -65,6 +65,7 @@ pub use crate::builtin::github::run::view::{
 };
 pub use crate::builtin::github::task_prs::{
     authenticated_login as authenticated_login_request,
+    base_check_history as base_check_history_request,
     base_check_rollup as base_check_rollup_request,
     bound_branch_pull_request as bound_branch_pull_request_request,
     branch_classic_protection as branch_classic_protection_request,
@@ -87,3 +88,6 @@ pub use crate::builtin::github::{
     strip_ansi_sequences,
 };
 pub use crate::gh_request::gh_exec_request;
+
+#[cfg(feature = "test-support")]
+pub use crate::builtin::github::logs::with_older_cli_log_retry_budget;

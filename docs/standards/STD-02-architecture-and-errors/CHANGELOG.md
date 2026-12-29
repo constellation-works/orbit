@@ -2,6 +2,7 @@
 
 Version history of [STD-02](STD-02.md). Adopting repos pin the `version:` in its frontmatter as `STD-02@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-12-28, version unchanged):** `checks/schema_mod.py`, the gate of R53, lists the files with git, as STD-12's `checks/source_style.py` does, instead of walking the whole tree. A folder that git ignores, or that vanishes during the check, no longer fails it. A tracked or new `schema/mod.rs` that exists and cannot be read still exits 2, and so does a run outside a git repository. No rule changed (ORB-41065).
 - **21** (2026-12-23): R10 extended: a decision about a record's state, identity or authority uses evidence that belongs to that record, never free text, a loose prefix or a rendered label (FR-0137, ORB-33319) (ORB-11701, ORB-12792, F2026-09-151, ORB-11802, ORB-12335, ORB-25307, ORB-24723, ORB-25060, ORB-25071)
 - **20** (2026-12-23): R58 (changed): a parent exposes the child subjects that outside callers need and keeps the others private; version 19 asked it to expose every child, against R8
   - R60 (changed): a constructor or an entry function may be handed a universal host, and keeps and passes on only the narrow capabilities it takes from it

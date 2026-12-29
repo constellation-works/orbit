@@ -16,14 +16,12 @@
 //! claimed leaves run no required check, as an owner's own delivery does, and
 //! `orbit run auto` notes the empty list.
 //!
-//! The owner's validation gates and `pr.required_fields`, as its probe reports
-//! them, are recorded on the drain [ORB-15622]. Claimed leaves validate
-//! against the validation gates each claim captures, not this replica's, but
-//! read `pr.required_fields` from this replica's `.orbit/config.toml`; a
-//! replica whose own copy differs is warned at submission and by
+//! The owner's validation gates and the `[pr]` settings it decides, as its
+//! probe reports them, are recorded on the drain [ORB-15622]. Claimed leaves
+//! validate and open pull requests by the values each claim captures, not this
+//! replica's; a replica whose own copy differs is warned at submission and by
 //! `orbit doctor` ([`pull_gate_drift`]): untracked per-host config drifts
-//! silently, and a leaf of an older owner also falls back to its validation
-//! lists.
+//! silently, and a leaf of an older owner falls back to it.
 //!
 //! The resolved destination is persisted on the run, so every iteration, leaf
 //! and retry addresses the same owner and workspace. A destination that later
@@ -47,8 +45,8 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::PullDestination;
 use orbit_types::workflow::{
-    DrainAdmissionPass, DrainPassObservation, JobRunTrigger, PullSinglePass, ResourceThrottle,
-    ValidationGates,
+    DrainAdmissionPass, DrainPassObservation, JobRunTrigger, PullRequestSettings, PullSinglePass,
+    ResourceThrottle, ValidationGates,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -60,8 +58,9 @@ use crate::app::review::pull_review_request_refusal;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::PipelineInvokeResult;
 use crate::app::run::{
-    canonical_allowed_crews, drain_crews_runnable_here, local_validation_gates,
-    record_drain_start_intent, submit_pipeline_run_with_trigger, validate_drain_window,
+    canonical_allowed_crews, drain_crews_runnable_here, local_pull_request_settings,
+    local_validation_gates, record_drain_start_intent, submit_pipeline_run_with_trigger,
+    validate_drain_window,
 };
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -76,7 +75,16 @@ const OWNER_GATES_INPUT_KEY: &str = "owner_validation_gates";
 /// probe reported them at submission. Absent when an older owner reported none.
 const OWNER_PR_REQUIRED_FIELDS_INPUT_KEY: &str = "owner_pr_required_fields";
 
+/// The drain run-input key holding the `[pr]` settings the owner decides, as
+/// its probe reported them at submission. Absent when an older owner reported
+/// none.
+const OWNER_PULL_REQUEST_SETTINGS_INPUT_KEY: &str = "owner_pull_request_settings";
+
 const PASS_FAILURE_THRESHOLD: u32 = 3;
+
+/// The remedy every settings-drift warning carries once: copy the owner's
+/// values into this replica's own config.
+const CONFIG_COPY_REMEDY: &str = "copy the owner's values into this replica's `.orbit/config.toml`";
 
 /// Every option a pull drain refuses beside `--pull`, in refusal order. A
 /// local drain's settings have no meaning on a claim the owner decides.
@@ -157,6 +165,7 @@ const PULL_ARG_USAGE: &str = "--pull <SELECTOR>";
 pub(crate) struct OwnerProbeSettings {
     pub(crate) validation_gates: Option<ValidationGates>,
     pub(crate) pr_required_fields: Option<Vec<String>>,
+    pub(crate) pull_request_settings: Option<PullRequestSettings>,
 }
 
 /// Operator inputs for one follower drain.
@@ -427,6 +436,9 @@ pub fn submit_workspace_pull_run(
     if let Some(fields) = owner_settings.pr_required_fields {
         input[OWNER_PR_REQUIRED_FIELDS_INPUT_KEY] = json!(fields);
     }
+    if let Some(settings) = owner_settings.pull_request_settings {
+        input[OWNER_PULL_REQUEST_SETTINGS_INPUT_KEY] = json!(settings);
+    }
     if let Some(ceiling) = request.max_active_leaf_runs {
         input["max_active_leaf_runs"] = json!(ceiling);
     }
@@ -453,7 +465,7 @@ pub fn pull_drain_checkout_refusal(rt: &Base) -> Option<OrbitError> {
 }
 
 /// [ORB-15622] How this replica's `workflow.required_validation_commands`,
-/// `review.baseline_commands` and `pr.required_fields` differ from the
+/// `review.baseline_commands` and owner-decided `pr.*` values differ from the
 /// owner's, as the pull drain `run_id` recorded them from the owner's probe
 /// at submission. `None` when they match, or when the drain predates the
 /// record. `orbit run auto --pull` and `orbit doctor` report it as a warning.
@@ -466,7 +478,6 @@ pub fn pull_gate_drift(rt: &Stored, run_id: &str) -> Result<Option<String>, Orbi
 }
 
 fn gate_drift(rt: &Base, input: Option<&Value>) -> Option<String> {
-    const REMEDY: &str = "copy the owner's values into this replica's `.orbit/config.toml`";
     let input = input?;
     let mut gate_diffs = Vec::new();
     if let Some(recorded) = input.get(OWNER_GATES_INPUT_KEY) {
@@ -476,7 +487,7 @@ fn gate_drift(rt: &Base, input: Option<&Value>) -> Option<String> {
                     "the owner reported no validation gates (an older build), so claimed leaves \
                          it admits validate against this replica's \
                          `workflow.required_validation_commands` and `review.baseline_commands`, \
-                         which may differ from the owner's; upgrade the owner, or {REMEDY}"
+                         which may differ from the owner's; upgrade the owner, or {CONFIG_COPY_REMEDY}"
                 ));
             }
             value => {
@@ -486,38 +497,56 @@ fn gate_drift(rt: &Base, input: Option<&Value>) -> Option<String> {
             }
         }
     }
-    let field_diff = input
-        .get(OWNER_PR_REQUIRED_FIELDS_INPUT_KEY)
-        .filter(|value| !value.is_null())
-        .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok())
-        .and_then(|owner_fields| {
-            let local_fields = &crate::runtime::pr_config(rt).conventions.required_fields;
-            pr_required_fields_drift(local_fields, &owner_fields)
-        });
-    match (gate_diffs.is_empty(), field_diff) {
-        (true, None) => None,
-        (false, None) => Some(format!(
+    let mut parts = Vec::new();
+    if !gate_diffs.is_empty() {
+        parts.push(format!(
             "this replica's validation gates differ from the owner's: {}. Claimed leaves \
                  validate against the owner's gates each claim captures, but this copy is what \
-                 a leaf of an older owner falls back to; {REMEDY}",
+                 a leaf of an older owner falls back to; {CONFIG_COPY_REMEDY}",
             gate_diffs.join("; ")
-        )),
-        (true, Some(field_diff)) => Some(format!(
-            "this replica's settings differ from the owner's: {field_diff}. Claimed leaves \
-                 read `pr.required_fields` from this replica's `.orbit/config.toml`, not from \
-                 the claim; {REMEDY}"
-        )),
-        (false, Some(field_diff)) => {
-            gate_diffs.push(field_diff);
-            Some(format!(
-                "this replica's settings differ from the owner's: {}. Claimed leaves validate \
-                     against the owner's validation gates each claim captures (this copy is only \
-                     the fallback for an older owner), but they read `pr.required_fields` from \
-                     this replica's `.orbit/config.toml`; {REMEDY}",
-                gate_diffs.join("; ")
-            ))
-        }
+        ));
     }
+    // The validation-gate part already carries the copy remedy, so the
+    // pull-request part carries it only when no gate part did.
+    parts.extend(pull_request_drift(rt, input, gate_diffs.is_empty()));
+    (!parts.is_empty()).then(|| parts.join(". Also, "))
+}
+
+/// How this replica's own `[pr]` settings differ from the ones the owner
+/// decides. An owner that reports only its required fields captures none of
+/// the settings, so its leaves still read this replica's list. `include_remedy`
+/// carries the shared copy remedy when no validation-gate part already did.
+fn pull_request_drift(rt: &Base, input: &Value, include_remedy: bool) -> Option<String> {
+    if let Some(owner) = input
+        .get(OWNER_PULL_REQUEST_SETTINGS_INPUT_KEY)
+        .and_then(|value| serde_json::from_value::<PullRequestSettings>(value.clone()).ok())
+    {
+        let diffs = local_pull_request_settings(rt).drift_from(&owner);
+        return (!diffs.is_empty()).then(|| {
+            let mut warning = format!(
+                "this replica's pull request settings differ from the owner's: {}. Claimed \
+                     leaves open their pull requests with the owner's values, so these values \
+                     apply only to a leaf of an older owner",
+                diffs.join("; ")
+            );
+            if include_remedy {
+                warning.push_str(&format!("; {CONFIG_COPY_REMEDY}"));
+            }
+            warning
+        });
+    }
+    let owner = input
+        .get(OWNER_PR_REQUIRED_FIELDS_INPUT_KEY)
+        .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok())?;
+    let diff = pr_required_fields_drift(
+        &crate::runtime::pr_config(rt).conventions.required_fields,
+        &owner,
+    )?;
+    Some(format!(
+        "this replica's settings differ from the owner's: {diff}. Leaves this older owner \
+             admits read `pr.required_fields` from this replica's `.orbit/config.toml`, not from \
+             the claim; copy the owner's value there, or upgrade the owner"
+    ))
 }
 
 fn pr_required_fields_drift(local: &[String], owner: &[String]) -> Option<String> {
@@ -548,7 +577,7 @@ fn format_setting_list(values: &[&str]) -> String {
 
 /// The owner this replica pulls from, checked against the replica's own
 /// registration and the owner's live answer, with the validation gates and
-/// `pr.required_fields` that answer reported (`None` from an older owner).
+/// `[pr]` settings that answer reported (`None` from an older owner).
 /// Submits nothing; the replica readiness report calls it with a deadline for
 /// its `owner-probe` row.
 pub(crate) fn resolve_pull_destination(
@@ -671,6 +700,10 @@ pub(crate) fn resolve_pull_destination(
         .get("pr_required_fields")
         .cloned()
         .and_then(|fields| serde_json::from_value(fields).ok());
+    let pull_request_settings = report
+        .get("pull_request_settings")
+        .cloned()
+        .and_then(|settings| serde_json::from_value(settings).ok());
     Ok((
         PullDestination {
             owner_machine_id: owner_machine.to_string(),
@@ -681,6 +714,7 @@ pub(crate) fn resolve_pull_destination(
         OwnerProbeSettings {
             validation_gates,
             pr_required_fields,
+            pull_request_settings,
         },
     ))
 }

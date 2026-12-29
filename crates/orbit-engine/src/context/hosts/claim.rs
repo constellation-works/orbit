@@ -86,6 +86,11 @@ pub struct HandoffLandingContext {
     /// under the `review` policy every landing already had a person
     /// approve it, so nothing is held.
     pub owner_distributed_completion_done: bool,
+    /// Other delivery pull requests Orbit recorded for this task (from task
+    /// external refs, released claims, or earlier accepted handoffs), excluding
+    /// this handoff's own pull request. Landing stops when any of these has
+    /// already merged into `candidate.landing_branch`.
+    pub earlier_recorded_pull_requests: Vec<u64>,
 }
 
 /// One durable step of a landing attempt, recorded by the owner store.

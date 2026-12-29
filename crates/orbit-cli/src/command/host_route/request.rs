@@ -9,7 +9,7 @@ use orbit_core::app::task::complete_task_show;
 use orbit_mcp::McpSessionAuthority;
 use orbit_registry::hosts::HostEntry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
-use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::tool::{McpCapability, McpIdRouteDeclaration, McpToolScope, ToolSessionContext};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
@@ -140,6 +140,27 @@ fn task_call(
 ) -> Result<RoutedCall, OrbitError> {
     Ok(match command {
         TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) => {
+            if is_workspace_routed_task(command) {
+                let input = invocation
+                    .spec
+                    .wire_params()
+                    .filter_map(|param| {
+                        invocation
+                            .input
+                            .get(param.name)
+                            .map(|value| (param.name.to_owned(), value.clone()))
+                    })
+                    .collect();
+                return Ok(RoutedCall {
+                    name: invocation.spec.tool_name.into(),
+                    input: Value::Object(input),
+                    render: if invocation.spec.verb == TaskVerb::RecoverClaim {
+                        Render::DocumentWithHost
+                    } else {
+                        Render::Document
+                    },
+                });
+            }
             match invocation.spec.verb {
                 TaskVerb::Show => {
                     let id = invocation.target_id().unwrap_or_default();
@@ -214,7 +235,7 @@ fn task_call(
                 TaskVerb::Repilot => RoutedCall {
                     name: invocation.spec.tool_name.into(),
                     input: without_host(&invocation.input),
-                    render: Render::Pilot,
+                    render: Render::DocumentWithHost,
                 },
                 TaskVerb::Requeue => RoutedCall {
                     name: invocation.spec.tool_name.into(),
@@ -222,8 +243,8 @@ fn task_call(
                     render: Render::Requeue,
                 },
                 TaskVerb::RetryHandoff
-                | TaskVerb::ResumeDelivery
                 | TaskVerb::RecoverClaim
+                | TaskVerb::ResumeDelivery
                 | TaskVerb::RevokeHandoff
                 | TaskVerb::LocksList
                 | TaskVerb::LocksReserve
@@ -241,6 +262,19 @@ fn task_call(
         }
         _ => return Err(not_routable()),
     })
+}
+
+/// A registry operation with `--host` and a required workspace can be
+/// delivered by selector when it has no task-id route.
+pub(super) fn is_workspace_routed_task(command: &TaskSubcommand) -> bool {
+    let TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) = command else {
+        return false;
+    };
+    let spec = invocation.spec;
+    spec.mcp_scope == Some(McpToolScope::WorkspaceRequired)
+        && spec.id_route == McpIdRouteDeclaration::Unspecified
+        && spec.cli_params().any(|(param, _)| param.name == "host")
+        && spec.wire_params().any(|param| param.name == "workspace")
 }
 
 /// A verb's tool input without the CLI-only `--host` it was routed by.

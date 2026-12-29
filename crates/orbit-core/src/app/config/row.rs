@@ -581,6 +581,13 @@ fn render_value(value: &JsonValue) -> String {
         JsonValue::String(text) if text.trim().is_empty() => format!("{text:?}"),
         JsonValue::String(text) => text.clone(),
         JsonValue::Array(items) if items.is_empty() => "[]".to_string(),
+        // A list of rules (an `array<table>`) runs as long as the value above it,
+        // so its note counts the entries. The `value` field keeps every rule.
+        JsonValue::Array(items) if items.iter().any(JsonValue::is_object) => {
+            let count = items.len();
+            let noun = if count == 1 { "entry" } else { "entries" };
+            format!("{count} {noun}")
+        }
         JsonValue::Array(items) => items.iter().map(render_value).collect::<Vec<_>>().join(" "),
         other => other.to_string(),
     }

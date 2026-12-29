@@ -24,8 +24,21 @@ An eligible non-backlog native delivery also settles at the authenticated final
 candidate of an accepted complete review (a replacement, below), and at a
 verified clean base refresh of either starting point (such as
 `gh pr update-branch`), when every commit after that head is only a clean merge
-of target-branch commits. A preserved backlog owner publication settles only at
-its exact published head.
+of target-branch commits.
+
+The preserved backlog routes use different bindings and accepted heads:
+
+| Route | Binding | Accepted merged head |
+|---|---|---|
+| Owner publication | Broad task-meaning digest plus required tools, crew/source and complexity. Unused recovery-added selectors and `no-drain` are neutral; other tag/selector edits stale it. | Exact authenticated current publication head, including a host-authenticated push replacement, on the original landing branch; no clean refresh. |
+| Failure-handoff receipt | Current requeue receipt plus the modern digest of description and criteria. A legacy receipt may also bind selectors. | Receipt head, or a verified clean refresh containing only clean merges from the target branch. |
+
+Both routes need fresh check and review evidence on the merged head: a known
+policy, every required check reported and conclusive with none failed or
+pending, and required review for that head with no open decision. At least one
+required check must pass when the policy requires checks. An authenticated
+owner-publication replacement also needs an explicit success even when the
+policy requires none.
 
 A merge that rests on a commit other than the published head (or its clean base
 refresh) is a replacement. Orbit authenticates one in either of two ways:
@@ -35,25 +48,31 @@ refresh) is a replacement. Orbit authenticates one in either of two ways:
 - an accepted, complete review of that run's final candidate for the same
   repository, base and task.
 
-A replacement needs its own check proof on the exact merged head: a known check
-policy and at least one explicit required success, with no failed, pending,
-unreported, skipped, neutral or missing required check. This applies even when
-the policy does not require checks. A preserved backlog owner publication that a
-host-authenticated push replaced needs the same proof.
+A replacement needs a known check policy and an explicit required success on
+the merged head, even when the policy requires no checks. No required check may
+be failed, pending, unreported, skipped, neutral or missing.
 
-A merged head with any other commit does not, unless it is such a replacement.
+Outside those preserved backlog routes, a merged head with any other commit
+does not count unless it is such a replacement.
 An owed post-deploy measurement still needs the operator's met record.
 
-A PR opened by hand is not a delivery PR, whatever its branch or body says, and
-settlement refuses with `Orbit recorded no delivery pull request for it`. Only
-an operator links it, as part of the handoff: `orbit task update <task-id>
---delivery-pr <number> --delivery-head <commit>`, or `orbit.task.update` with
-`delivery_pr` and `delivery_head` from a session served with `orbit mcp serve
---operator` (alone or with the move to `review`).
+For a preserved backlog refusal, inspect `merge_settlement_refused` in task
+history. Complete missing checks or review on the exact merged head, then retry
+`orbit task settle-merged <task-id>`. If its binding, head or landing branch
+cannot be authenticated, leave the task open for pipeline recovery or operator
+review. A comment cannot prove publication or checks.
 
-Any other session gets `capability_denied`: raise the refused update as an
-`orbit` act for the operator, and never set an authority variable. The PR must
-target the task's delivery branch; no input names another base.
+A PR opened by hand is not a delivery PR, whatever its branch or body says, and
+settlement refuses with `Orbit recorded no delivery pull request for it`. Link
+it at handoff: `orbit task update <task-id> --delivery-pr <number>
+--delivery-head <commit>` (operator), or `orbit.task.update` with `delivery_pr`
+and `delivery_head` from an `orbit mcp serve --operator` session, or any agent
+session where the owner host sets `machine.delivery.agent_link` (that link can
+need an operator to close).
+
+Others get `capability_denied`: raise the update as an `orbit` act for the
+operator, and never set an authority variable. The PR must target the task's
+delivery branch.
 
 Once linked, the same pass and command settle the task from a merge of exactly
 that head, with a readable check policy and no failed, pending, unreported,
@@ -77,57 +96,27 @@ reads complete. Compare both commits against the run's publication and review
 records first. A comment cannot supply that evidence. If the identity or the
 checks cannot be established, keep the task open for independent operator review.
 
-An implementer's unmet-criteria report holds a merged delivery the same way
-unless observed pipeline evidence or an operator merge clears it: a refusal
-leaves the task in its current status (`review`, `blocked`, `in-progress` or
-eligible preserved `backlog`).
+An unmet-criteria report also holds settlement. Requeued deliveries,
+interrupted completions, replacements and linked PRs need fresh check evidence
+on the merged head. Ordinary external settlement observes `merged` only unless
+matching evidence was recorded; `base_ci` is never observed.
 
-Interrupted completions, replacements and linked PRs read fresh check evidence
-on the exact merged head.
+Required-check proof counts only when bound to the exact PR, head and merge
+commit. A retry can reuse durable proof from Orbit's own merge; a failed
+persistence write leaves the criterion held. A `handed_off` claim has no
+recorded proof.
 
-On ordinary external-merge settlement (unclaimed tasks and rescued claims after
-recovery), verifying a merge with no matching recorded observations observes
-`merged` only, never `required_checks` or `base_ci`. A `partial` owed
-to `merged` is recorded met in `unmet_criteria_met_by_pipeline`, so a task
-whose only partials are owed to `merged` settles to `done` unless an
-independent hold such as an outstanding post-deploy measurement still applies.
+Settlement credits `merged`-owed partials once per merge, but refuses while any
+other criterion is unmet, unproved or unreadable.
 
-Orbit observes the required checks on the head before requesting the native
-merge; the `required_checks` proof is persisted only after the forge returns
-the merge commit, as a best-effort write bound to that exact PR, head and
-merge commit.
+An unclaimed `review` task's operator merge releases its report hold only when
+its current report has no `unmet_criteria_held` entry and its newest run never
+carried completion authority; unreadable history and post-deploy criteria still
+hold.
 
-A retry of a merge Orbit's own landing made, after its first post-merge read
-failed (manual land or sweep), reuses that persisted `required_checks` and
-Bubblewrap proof only when it names that exact PR, head and merge commit, and
-records a `required_checks`- or `bubblewrap_tests`-owed partial met.
-`base_ci` is never observed.
-
-When that post-merge persistence write failed or never ran (the process died
-or the store write failed), no durable proof exists and the
-`required_checks`-owed partial stays held.
-
-A `handed_off` claim uses no recorded proof.
-
-When another criterion keeps an ordinary task held (and post-deploy criteria
-are all met), verifying the merge still records each `merged`-owed partial
-once per merge and refuses naming only the remaining criteria.
-
-For an unclaimed `review` task with no `unmet_criteria_held` entry on its
-current report whose newest delivery run (single-task or multi-task) never
-carried completion authority, the operator's merge of the PR releases the
-unmet-criteria hold (unreadable history and outstanding post-deploy criteria
-still hold).
-
-While any `unmet` criterion, `partial` without `owed_to`, or `partial` owed to
-unobserved evidence (`base_ci`, or `required_checks` or `bubblewrap_tests`
-with no recorded proof bound to the merge) remains, settlement
-refuses with a reason naming only the remaining shortfalls (for example,
-`criterion 2 partial`). While the newest report cannot be read, settlement
-refuses with an unreadability reason instead, naming the report — not the
-criteria.
-
-Run `orbit task settle-merged <task-id>` to see the reason on a held task.
+Run `orbit task settle-merged <task-id>` to see the refusal reason. See [the merged
+delivery runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#unmet-criteria-and-settlement)
+for the full evidence rules.
 
 Owner auto-landing and `orbit.workflow` action `land` (operator authority, or
 a resident cycle holding `merge`; MCP and `orbit tool run` only) include a

@@ -14,7 +14,7 @@ use std::path::Path;
 
 use super::request::{
     caller_authority, caller_authority_for_declared_model, carry_declared_model, deliver,
-    input_declared_model,
+    input_declared_model, is_workspace_routed_task,
 };
 use crate::command::attention::AttentionCommand;
 use crate::command::run::RunSubcommand;
@@ -101,6 +101,7 @@ pub(crate) fn preflight(
     }
     if let Commands::Task(task) = &cli.command
         && routed_command_id(&task.command).is_none()
+        && !is_workspace_routed_task(&task.command)
         && let Some(selector) = workspace_value(cli)?
         && let Ok(qualified) = selector.parse::<MachineQualifiedSelector>()
         && !matches!(
@@ -164,7 +165,7 @@ pub(crate) fn preflight(
         *command_changed = true;
     }
     let Some(task_id) = routed_task_id(&cli.command)? else {
-        return deliver_by_selector(cli, global_root, env);
+        return deliver_by_selector(cli, global_root, env, command_changed);
     };
     if let Some(selector) = workspace_value(cli)? {
         let Some(holder) = hosts::selector_remote_host(global_root, &selector)? else {
@@ -532,42 +533,64 @@ fn deliver_notice_aggregate(
     })))
 }
 
-/// A non-id tool call (`orbit tool run`, or a plugin verb) whose selector
-/// names a registered remote host goes there too, as the raw token does.
-fn deliver_by_selector(cli: &Cli, global_root: &Path, env: &Env) -> Result<Preflight, OrbitError> {
-    let Some(args) = tool_call(&cli.command) else {
+/// A non-id call (`orbit tool run`, a plugin verb, or a workspace-routed task
+/// verb) whose selector names a registered remote host goes there too, as the
+/// raw token does.
+fn deliver_by_selector(
+    cli: &mut Cli,
+    global_root: &Path,
+    env: &Env,
+    command_changed: &mut bool,
+) -> Result<Preflight, OrbitError> {
+    let workspace_routed_task = matches!(
+        &cli.command,
+        Commands::Task(task) if is_workspace_routed_task(&task.command)
+    );
+    if let Some(args) = tool_call(&cli.command) {
+        // A workspace-less notice list aggregates every owner, as the CLI verb
+        // does; inside a workspace it stays the local workspace's list.
+        if args.name == "orbit.notice.list"
+            && !args.dry_run
+            && workspace_less(cli, env)?
+            && !orbit_mcp::federated::load_destinations(global_root)?.is_empty()
+        {
+            let mut input = args.prepare_tool_run_input()?;
+            carry_declared_model(
+                args.agent.as_deref(),
+                args.model.as_deref(),
+                &mut input,
+                env,
+            );
+            let shape = args.prepare_tool_run_shape(&mut input)?;
+            return deliver_notice_aggregate(
+                global_root,
+                &args.name,
+                input,
+                AggregateRender::ToolRun(shape),
+                env,
+            );
+        }
+    } else if !workspace_routed_task {
         return Ok(Preflight::Local);
-    };
-    // A workspace-less notice list aggregates every owner, as the CLI verb
-    // does; inside a workspace it stays the local workspace's list.
-    if args.name == "orbit.notice.list"
-        && !args.dry_run
-        && workspace_less(cli, env)?
-        && !orbit_mcp::federated::load_destinations(global_root)?.is_empty()
-    {
-        let mut input = args.prepare_tool_run_input()?;
-        carry_declared_model(
-            args.agent.as_deref(),
-            args.model.as_deref(),
-            &mut input,
-            env,
-        );
-        let shape = args.prepare_tool_run_shape(&mut input)?;
-        return deliver_notice_aggregate(
-            global_root,
-            &args.name,
-            input,
-            AggregateRender::ToolRun(shape),
-            env,
-        );
     }
     let Some(selector) = workspace_value(cli)? else {
         return Ok(Preflight::Local);
     };
-    let Some(holder) = hosts::selector_remote_host(global_root, &selector)? else {
-        return Ok(Preflight::Local);
-    };
-    deliver(cli, global_root, &holder, Some(selector), env)
+    if let Some(holder) = hosts::selector_remote_host(global_root, &selector)? {
+        return deliver(cli, global_root, &holder, Some(selector), env);
+    }
+    if workspace_routed_task && let Ok(qualified) = selector.parse::<MachineQualifiedSelector>() {
+        let local = matches!(
+            inspect_machine_identity(global_root)?,
+            MachineIdentityState::Present(identity) if identity.id == qualified.machine_id()
+        );
+        if !local {
+            return Err(OrbitError::UnknownSelector(selector));
+        }
+        set_workspace_value(cli, qualified.workspace_id().to_string())?;
+        *command_changed = true;
+    }
+    Ok(Preflight::Local)
 }
 
 /// Whether this command needs host preflight, so commands without routing

@@ -252,6 +252,7 @@ pub(super) fn classify_failed_checks<
             mut why,
             tip_passes,
             signature,
+            ..
         } = match classify_logged_job(&mut comparison, job, &log) {
             Ok(classified) => classified,
             Err(deferred) => {
@@ -362,6 +363,7 @@ pub(super) fn classify_failed_checks<
                 head,
                 base,
                 deadline_ms: recovery.deadline_ms,
+                head_jobs: &head_jobs,
             },
             &waiter_logs,
             &mut jobs,

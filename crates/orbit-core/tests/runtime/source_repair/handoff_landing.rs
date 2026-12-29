@@ -1487,7 +1487,10 @@ fn a_refused_merged_publication_records_it_once_and_raises_clearable_attention()
                 .contains("refreshed head could not be verified"),
             "{item}"
         );
-        assert_eq!(item["next"]["command"], "gh pr view 17");
+        assert_eq!(
+            item["next"]["command"],
+            "gh pr view 17 --json url,state,headRefOid,mergeStateStatus,statusCheckRollup"
+        );
         assert!(
             item["next"]["summary"]
                 .as_str()

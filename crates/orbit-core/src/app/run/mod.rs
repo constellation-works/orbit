@@ -87,7 +87,8 @@ pub use catalog_command::{JobCatalog, JobRunsPage};
 pub(crate) use claimed::{
     ClaimedLeaf, authorize_claimed_leaf, captured_final_validation_commands,
     claim_validation_gates, claimed_leaf_admission, claimed_leaf_in_final_recovery,
-    current_claimed_leaf, host_validation_gates, live_claimed_leaf, local_validation_gates,
+    current_claimed_leaf, delivery_pr_config, host_validation_gates, live_claimed_leaf,
+    local_pull_request_settings, local_validation_gates,
 };
 pub(crate) use failure::{failure_root_line, failure_root_sentence};
 pub use history::{
@@ -253,8 +254,10 @@ pub(crate) use resume::{AdoptionAuthority, adopt_orphaned_deliveries};
 pub(crate) use resume::{
     DeliveryRecoveryAuthority, authenticate_published_completion, classify_published_completion,
     desktop_native_publication_proof, escalated_publication_local_gate,
-    escalated_publication_requeue_record_with, failure_handoff_local_gate,
-    failure_handoff_requeue_record_with, held_forge_observation_source, owner_publication_binding,
+    escalated_publication_local_gate_with, escalated_publication_requeue_record_with,
+    failure_handoff_local_gate, failure_handoff_requeue_record_with, footprint_held_adopted_source,
+    held_forge_observation_source, observe_job_run_resumable,
+    observe_job_run_resumable_for_final_recovery, owner_publication_binding,
     owner_published_candidate, pipeline_conflict_source_repair_route, plan_job_run_resume,
     preservation_to_append_with, published_completion_policy, published_owner_requeue_record,
     published_owner_requeue_refusal, published_resume, read_owner_publication_binding,
