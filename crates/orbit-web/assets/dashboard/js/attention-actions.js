@@ -395,6 +395,12 @@ function ensureDecisionLoad(item, decisionId, hooks) {
     .then((result) => {
       if (!visit.isCurrent() || decisionLoads.get(key) !== entry) return;
       decisionLoads.set(key, result);
+      // A refusal kept while the answer's confirmation read failed is stale
+      // once a later read finds the request closed or gone.
+      const closed = result.state === "loaded"
+        ? result.request.state !== "open"
+        : result.code === "request_not_found" || result.status === 404;
+      if (closed && decisionOutcomes.get(key)?.unconfirmed) decisionOutcomes.delete(key);
       hooks.redrawDetail();
     });
   return entry;
@@ -464,7 +470,7 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
       }
       if (!reloaded && !notFound) {
         decisionLoads.set(key, { state: "error", message: readFailure });
-        decisionOutcomes.set(key, { state: "refused", text: refusalText(error) });
+        decisionOutcomes.set(key, { state: "refused", text: refusalText(error), unconfirmed: true });
         hooks.redrawDetail();
         return;
       }
