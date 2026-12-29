@@ -184,17 +184,17 @@ pub(super) fn rescue_rebase_worktree(
         report.detail = Some(reason);
         Ok(report)
     };
-    let put_aside = match autostash::commits(env, path) {
+    let before = match snapshot(env, path, branch) {
+        Ok(value) => value,
+        Err(reason) => return retain(report, format!("rebase recovery refused: {reason}")),
+    };
+    let put_aside = match autostash::commits(env, path, &before.tip) {
         Ok(value) => value,
         Err(reason) => {
             report.action = autostash::UNSAVED_ACTION.into();
             report.detail = Some(reason);
             return Ok(report);
         }
-    };
-    let before = match snapshot(env, path, branch) {
-        Ok(value) => value,
-        Err(reason) => return retain(report, format!("rebase recovery refused: {reason}")),
     };
     let ref_prefix = match rescue_candidate_ref(&run.run_id) {
         Ok(value) => value,
@@ -240,7 +240,7 @@ pub(super) fn rescue_rebase_worktree(
         concat!(
             "Orbit interrupted rebase recovery\n\nRun: {}\nBranch: {}\n",
             "Tree: working files; parents 1-2: detached HEAD and original branch; ",
-            "parents 3-6: index stages 0-3; parent 7, if present: autostashed edits."
+            "parents 3-6: index stages 0-3; parents 7 and up, if present: autostashed edits."
         ),
         run.run_id, branch
     );
@@ -271,7 +271,8 @@ pub(super) fn rescue_rebase_worktree(
     });
     match snapshot(env, path, branch) {
         Ok(current)
-            if current == before && autostash::commits(env, path).as_ref() == Ok(&put_aside) => {}
+            if current == before
+                && autostash::commits(env, path, &before.tip).as_ref() == Ok(&put_aside) => {}
         _ => {
             return retain(
                 report,

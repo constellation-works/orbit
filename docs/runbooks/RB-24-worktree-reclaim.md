@@ -255,8 +255,8 @@ reports `would_remove` without creating the ref.
 
 A rebase run with `--autostash` puts the staged and unstaged edits aside before
 it starts, and records them only in a file under the rebase state directory.
-Collection saves that stash commit as the recovery ref's parent 7. To get the
-edits back, check out the original branch commit and apply it with its index:
+Collection saves that stash commit as the recovery ref's parent 7 (and a second
+one as parent 8, should both backends have left a file). To get the edits back, check out the original branch commit and apply it with its index:
 
 ```bash
 git worktree add --detach <directory> '<ref>^2'
@@ -267,7 +267,8 @@ git -C <directory> stash apply --index '<ref>^7'
 ```
 
 `skipped:autostash_unsaved` keeps a worktree whose put-aside edits are not
-proven saved: the state file cannot be read or does not name a complete commit,
+proven saved: the state file is not a short regular file that can be read, it
+does not name a complete commit,
 or the worktree is back on a branch while the file remains. `detail` says which.
 For a worktree back on its branch, run `git rebase --quit` in it: Git moves the
 edits to the stash list, which the repository keeps, and the next sweep can

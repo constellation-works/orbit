@@ -129,6 +129,26 @@ fn an_autostash_that_cannot_be_proven_saved_keeps_the_worktree() {
         fs::write(&stopped.autostash, "HEAD\n").unwrap();
         stopped.assert_kept("not an object id");
 
+        // Each of these still yields the recorded id to a read that follows
+        // links and takes the whole file.
+        fs::write(&stopped.autostash, format!("{}{}", oid, "\n".repeat(200))).unwrap();
+        stopped.assert_kept("oversized file");
+
+        let elsewhere = stopped.fixture.repo.parent().unwrap().join("elsewhere");
+        fs::write(&elsewhere, &oid).unwrap();
+        fs::remove_file(&stopped.autostash).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &stopped.autostash).unwrap();
+        stopped.assert_kept("symbolic link");
+
+        // Opening a pipe to read blocks until a writer comes.
+        fs::remove_file(&stopped.autostash).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&stopped.autostash)
+            .status()
+            .unwrap();
+        assert!(made.success(), "{made}");
+        stopped.assert_kept("named pipe");
+
         fs::remove_file(&stopped.autostash).unwrap();
         fs::create_dir(&stopped.autostash).unwrap();
         stopped.assert_kept("unreadable file");

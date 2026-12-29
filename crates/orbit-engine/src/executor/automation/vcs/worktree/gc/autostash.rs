@@ -2,28 +2,59 @@
 //! the rebase state directory, which removing the worktree deletes.
 
 use orbit_common::OrbitError;
-use std::fs;
-use std::io::ErrorKind;
+use orbit_common::fs::io::apply_no_follow_flags;
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::{git_output, git_output_bytes};
+use crate::executor::automation::vcs::git::git_output;
 
 /// The action of a worktree kept because such edits are not proven saved.
 pub(super) const UNSAVED_ACTION: &str = "skipped:autostash_unsaved";
 
 const STATE_FILES: [&str; 2] = ["rebase-merge/autostash", "rebase-apply/autostash"];
 
+/// A state file holds one object id and a newline.
+const STATE_FILE_LIMIT: u64 = 128;
+
+/// The text of a state file, `None` when there is none. A worker could write
+/// this directory, so a link, a pipe or a long file is refused unread.
+fn read_state_file(path: &Path) -> std::io::Result<Option<String>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    apply_no_follow_flags(&mut options);
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut text = String::new();
+    file.take(STATE_FILE_LIMIT + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > STATE_FILE_LIMIT {
+        return Err(std::io::Error::other("longer than a commit id"));
+    }
+    Ok(Some(text))
+}
+
 /// The commits holding the put-aside edits, each proven readable in full.
-/// `Err` says why one cannot be proven saved.
-pub(super) fn commits(env: &dyn VcsEnvironment, path: &Path) -> Result<Vec<String>, String> {
+/// `branch_tip` is a commit the recovery already keeps. `Err` says why one
+/// cannot be proven saved.
+pub(super) fn commits(
+    env: &dyn VcsEnvironment,
+    path: &Path,
+    branch_tip: &str,
+) -> Result<Vec<String>, String> {
     let read = |args: &[&str]| git_output(env, path, args).map_err(|error| error.to_string());
     let admin = read(&["rev-parse", "--absolute-git-dir"])?;
     let mut found = Vec::new();
     for name in STATE_FILES {
-        let recorded = match fs::read_to_string(Path::new(&admin).join(name)) {
-            Ok(value) => value,
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+        let recorded = match read_state_file(&Path::new(&admin).join(name)) {
+            Ok(Some(value)) => value,
+            Ok(None) => continue,
             Err(error) => return Err(format!("cannot read {name}: {error}")),
         };
         // Only a full object id: a name such as HEAD resolves to another commit.
@@ -34,24 +65,22 @@ pub(super) fn commits(env: &dyn VcsEnvironment, path: &Path) -> Result<Vec<Strin
         let unreadable = |error| format!("cannot read the commit {name} names: {error}");
         let commit =
             read(&["rev-parse", "--verify", &format!("{oid}^{{commit}}")]).map_err(unreadable)?;
-        // Read as bytes: the listing of a long branch exceeds the text capture.
-        let list = [
+        if commit != oid {
+            return Err(format!("{name} does not name a commit"));
+        }
+        // Git reads every object the commit adds to the branch and fails on
+        // one it cannot. It prints nothing, so a long history costs no memory.
+        read(&[
             "rev-list",
             "--objects",
-            "--missing=print",
+            "--verify-objects",
+            "--quiet",
             oid,
             "--not",
             "HEAD",
-        ];
-        let objects =
-            git_output_bytes(env, path, &list).map_err(|error| unreadable(error.to_string()))?;
-        if commit != oid
-            || objects
-                .split(|byte| *byte == b'\n')
-                .any(|l| l.starts_with(b"?"))
-        {
-            return Err(format!("{name} names a commit that is not complete"));
-        }
+            branch_tip,
+        ])
+        .map_err(unreadable)?;
         found.push(commit);
     }
     Ok(found)
