@@ -2,11 +2,12 @@
 
 #[cfg(unix)]
 mod inherited_pipes {
-    use super::*;
     use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::sync::mpsc;
     use std::time::Instant;
+
+    use super::*;
 
     const SERVER: &str = "server_readiness::inherited_pipes::server_child";
 

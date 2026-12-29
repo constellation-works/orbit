@@ -782,10 +782,11 @@ fn host_lock_for_partition(partition: &Path) -> PathBuf {
 /// partition-scoped section from a host-wide one.
 #[cfg(test)]
 pub(crate) mod section_probe {
-    use crate::repository::task_bundle::{CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS};
     use orbit_common::fs::io::durability_syncs_requested;
     use std::cell::{Cell, RefCell};
     use std::time::{Duration, Instant};
+
+    use crate::repository::task_bundle::{CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS};
 
     thread_local! {
         pub(crate) static STATE_DECODES: Cell<u64> = const { Cell::new(0) };
