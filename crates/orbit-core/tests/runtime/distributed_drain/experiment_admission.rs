@@ -51,7 +51,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         let owner = &pair.wire.owner;
         let actor = ExperimentActor {
             actor: "fixture operator".into(),
-            reason: None,
+            reason: Some("end claimed experiment".into()),
         };
         let experiment = experiment::create_experiment(
             owner.stored(),

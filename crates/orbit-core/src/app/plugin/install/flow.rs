@@ -394,9 +394,13 @@ fn install_plugin_inner(
     // more than before; a first install, or files that were never granted,
     // wait for `orbit plugin enable`.
     let files_granted = options.enable
-        || (existing.is_some()
-            && !asks_for_more
-            && previous_content.files.is_none_or(|files| files.granted));
+        || existing.as_ref().is_some_and(|installed| {
+            !asks_for_more
+                && previous_content
+                    .files
+                    .as_ref()
+                    .map_or(installed.enabled, |files| files.granted)
+        });
     record_installed_files(
         &global_root,
         &name,

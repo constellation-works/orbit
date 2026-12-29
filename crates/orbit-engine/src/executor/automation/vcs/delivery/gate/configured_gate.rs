@@ -141,6 +141,7 @@ pub(super) fn enforce(
     if configured.is_empty() && !observed.checks.is_empty() {
         // Checks the forge already marks required keep today's behaviour,
         // including optional failures beside them.
+        unreported.note_branch_rule_policy(observed.clone(), Vec::new());
         return Ok(PrMergeState::Mergeable);
     }
     // An absent rollup is unreadable evidence, not an empty head that may land.
@@ -156,8 +157,10 @@ pub(super) fn enforce(
         return Ok(PrMergeState::Pending);
     }
     if configured.is_empty() {
+        unreported.note_unrequired_base_policy(observed.clone());
         return judge_every_reported(observed, base, unreported);
     }
+    unreported.note_branch_rule_policy(observed.clone(), configured.clone());
     judge_configured(&configured, observed, unreported)
 }
 

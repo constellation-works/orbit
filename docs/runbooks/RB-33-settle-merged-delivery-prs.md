@@ -147,7 +147,7 @@ The required-check rollup classifier always treats `SKIPPED` and `NEUTRAL` resul
 - **Zero substantive post-merge failures or reruns**: no check run or workflow run on the merged head remained unfinished, was rerun (`run_attempt > 1`) after merge, or concluded `FAILURE`, `CANCELLED`, `TIMED_OUT`, `ACTION_REQUIRED`, `STARTUP_FAILURE`, `STALE`, or `NEUTRAL` after merge (including separate non-close workflow runs such as `ready_for_review` evidence runs).
 - **Authenticated close-only bookkeeping**: every post-merge check run touching a required check belongs to a distinct, first-attempt (`run_attempt == 1`), `pull_request`-triggered workflow run created within the PR-close window at or after `mergedAt`, bound to the same PR, head branch, app, and workflow identity, whose suite and every job concluded `SKIPPED`. Unprovable event identity (such as a non-workflow check run, `workflow_dispatch`, `push`, or missing workflow-run record), truncated history, missing or ambiguous timestamps, or a changed policy requirement fails closed.
 
-When interrupted-completion check verification refuses settlement, the refusal and `merge_settlement_refused` attention item name the missing or inconclusive checks, distinguish genuinely absent pre-merge proof from unproven post-merge activity or an incomplete timeline, and point to a safe recovery action: inspect the merged PR's checks (`gh pr view <pr>`), verify whether the merged head satisfies repository requirements (or land a follow-up fix), and either approve the task (`orbit task update <task-id> --approve`) or retry `orbit task settle-merged <task-id>` if complete forge evidence becomes readable. Repeated sweeps deduplicate identical refusals while the task stays in `review`.
+When interrupted-completion check verification refuses settlement, the refusal and `merge_settlement_refused` attention item name the missing or inconclusive checks, distinguish genuinely absent pre-merge proof from unproven post-merge activity or an incomplete timeline, and point to a safe recovery action: inspect the merged PR's checks (`gh pr view <pr> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`), verify whether the merged head satisfies repository requirements (or land a follow-up fix), and either approve the task (`orbit task update <task-id> --approve`) or retry `orbit task settle-merged <task-id>` if complete forge evidence becomes readable. Repeated sweeps deduplicate identical refusals while the task stays in `review`.
 
 ### What settlement records
 
@@ -172,7 +172,7 @@ Orbit settles a task only from a pull request it can prove is that task's delive
 - The task's run ended held or failed before it published a pull request, and you delivered the fix yourself.
 - The work was done and reviewed outside any Orbit run.
 
-`orbit task settle-merged <task-id>` then refuses with `Orbit recorded no delivery pull request for it`. Link the pull request as part of the normal handoff, before or after the merge. Only an operator links:
+`orbit task settle-merged <task-id>` then refuses with `Orbit recorded no delivery pull request for it`. Link the pull request as part of the normal handoff. An operator links before or after the merge. A [session this host lets link](#a-session-the-host-lets-link) links while the pull request is open. An operator links in one of two ways:
 
 - **You, from a terminal.** Run one of these in the owning workspace's checkout:
 
@@ -183,7 +183,7 @@ Orbit settles a task only from a pull request it can prove is that task's delive
 
 - **A session you served with operator authority** (`orbit mcp serve --operator`), such as a captain's. Its handoff is one `orbit.task.update` call with `delivery_pr` and `delivery_head`, alone or with `status: "review"`. You act once, when you serve the session, not once for each pull request.
 
-`delivery_head` is the full 40-character commit that was reviewed and delivered (`gh pr view <number> --json headRefOid`).
+`delivery_head` is the full 40-character commit that was reviewed and delivered (`gh pr view <number> --json headRefOid`). `delivery_reading` (`--delivery-reading <reference>`) can name where the reading of that head stands, such as a comment or a report on the task. Orbit records it and verifies nothing about it.
 
 No second command closes the task. The owner sweep and `orbit task settle-merged` treat a linked task as any other candidate and complete it once the linked pull request has merged. Orbit never merges or refreshes a linked pull request: a person merges it. Orbit can close a linked pull request you opened by hand when it passes the [three tests](../config/12-delivery.md#which-prs-orbit-may-close). Closure needs a pull request Orbit published for the task or an accepted follower handoff. A link records neither, so a task with only a link closes nothing.
 
@@ -192,9 +192,41 @@ No second command closes the task. The owner sweep and `orbit task settle-merged
 Linking is the governed operation `orbit.task.link_delivery`. Orbit checks it where it checks every tool call and records each decision in the audit log.
 
 - An operator's own command is admitted, as is a session the operator served with operator authority. The link records which it was, and the history entry names its writer: the person, or the session's agent with its seat and model. No agent writes as a person.
-- An agent's own session, a managed run, a runner, automation and any caller nothing identifies are refused with `capability_denied`. A name, a label, a comment or `ORBIT_OPERATOR` in an agent's shell grants nothing.
+- A managed run, a runner, automation and any caller nothing identifies are refused with `capability_denied`, and so is an agent's own session unless [this host lets it link](#a-session-the-host-lets-link). A name, a label, a comment or `ORBIT_OPERATOR` in an agent's shell grants nothing.
 - A session served with operator authority that names no agent is refused with `policy_denied`, because its link could not be attributed to a writer. Link from a session whose client identifies its agent, or from your terminal. Settlement applies the same rule when it reads a link, so no link is recorded that could never settle.
-- An agent without that authority raises the refused update as an `orbit` act with `orbit.decision` (`action: "raise"`). Linking always stays with the operator, whatever the `[acts]` table says.
+- An agent that is refused raises the update as an `orbit` act with `orbit.decision` (`action: "raise"`). The `[acts]` table never lets an agent link.
+
+### A session the host lets link
+
+[`machine.delivery.agent_link`](../config/02-machine.md#let-agent-sessions-link-pull-requests) is off by default. The operator turns it on for the host that owns the tasks, with their own command; a session, a tool call, the dashboard and an agent's shell are refused:
+
+```bash
+orbit config set --global machine.delivery.agent_link true
+```
+
+An agent's own session can then link with `orbit.task.update`, with `delivery_pr` and `delivery_head`. The setting opens that one operation and nothing else. Orbit admits a session only when all of these hold:
+
+- it holds `agent` authority and reports its agent and model;
+- it is bound to no run, and is not a follower's worker, a routine or a plugin backend;
+- the setting is on for the host that owns the task. For a remote session the caller's own setting does not count, and the link records the caller's machine id.
+
+The link records `agent_session` as its authority, the agent and model the session **reported** (Orbit verifies neither), and whether the pull request was open at that head when the link was written. A session's link never replaces an operator's. A session replaces a session's link, the operator replaces either, and each link stays on record.
+
+A session's link closes less than an operator's. The merged pull request leaves the task open, with a recorded `merge_settlement_refused`, in these cases:
+
+| Code | When | What ends it |
+|---|---|---|
+| `not_approved` | The link was not written while the pull request was open. A session that links the same head again after the merge records nothing, so an earlier link still counts. | The operator reads the merged head and links it. A review certificate alone does not end it. |
+| `approval_insufficient` | A [`completion.hold` rule](../config/11-review.md#completionhold--keep-risky-completions-in-review) matches the linked diff. | The operator reads the merged head and links it. |
+| `approval_insufficient` | A hold is recorded on the task. | The operator answers it with `orbit task update <task-id> --approve`. |
+| `approval_insufficient` | A decision request is open. | The operator answers it. A later pass settles. |
+| `approval_insufficient` | A required review does not cover the head. | Orbit's review certificate for that head. |
+
+A recorded hold, an open decision and a required review apply to an operator's link too, so linking the head again ends none of them. A pull request whose required checks were skipped also keeps the task open, for either kind of link.
+
+When Orbit cannot read what a session's link is held to, such as the pull request's commits, it decides and records nothing. The sweep tries again on its next pass, and `settle-merged` says that it could not read.
+
+On mixed versions: a link with a session, a reading or `agent_session` authority cannot be read by an owner binary from before these fields. That binary refuses to settle a task whose newest link carries one (`its manual delivery link cannot be read`). Settle it with a binary that reads the link, and leave the history as it is.
 
 ### What the link checks
 
@@ -206,7 +238,7 @@ Orbit refuses the link unless all of these hold:
 - The forge reports the pull request open or merged in this workspace's repository, at exactly the stated head.
 - The pull request targets the task's delivery branch: the base branch of the task's run, else the workspace base branch. No input names another base, so a link cannot move a delivery to another branch.
 
-A task mention, a URL, a branch name or a comment links nothing. The link is one `manual_delivery_linked` history entry naming the workspace, repository, pull request, head, head branch, base, the task's run (or that it had none), the task's specification digest and how its writer held operator authority. Linking the same delivery again records nothing only when the existing link is unchanged and still stands. Linking another head or pull request — or the same head after the link has gone stale — records a new entry naming the one it replaced.
+A task mention, a URL, a branch name or a comment links nothing. The link is one `manual_delivery_linked` history entry naming the workspace, repository, pull request, head, head branch, base, the task's run (or that it had none), the task's specification digest and how its writer was admitted. Linking the same delivery again records nothing only when the existing link is unchanged and still stands. Linking another head or pull request — or the same head after the link has gone stale — records a new entry naming the one it replaced.
 
 ### What a linked task needs before it settles
 
@@ -218,7 +250,7 @@ Everything under [What a task needs before it settles](#what-a-task-needs-before
 - Any review Orbit requires covers the merged head. See [A link is not a review](#a-link-is-not-a-review).
 - No completion hold or open decision request stands. [Unmet criteria](#unmet-criteria-and-settlement) and post-deploy criteria hold as for any task.
 
-The landing note names who linked which head, how they held operator authority and the run it followed.
+The landing note names who linked which head, how they were admitted and the run it followed.
 
 A merged pull request that differs from its link is recorded once as `merge_settlement_refused`, with code `unverified_merged_head` for another head. See [When a task does not settle](#when-a-task-does-not-settle).
 

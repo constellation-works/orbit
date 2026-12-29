@@ -197,21 +197,28 @@ impl RunLogRequests {
     }
 }
 
-/// `request` for a `gh` that failed with `error` because it does not know
+/// `request` for a `gh` that failed with `diagnostic` because it does not know
 /// [`ALLOW_ESCAPE_SEQUENCES_FLAG`], and so prints the log without it. `None`
-/// for every other failure.
+/// when the failure is anything else, or when `request` does not carry the
+/// flag, so a retry cannot loop.
 pub(super) fn without_unknown_escape_flag(
     request: &ExecRequest,
-    error: &OrbitError,
+    diagnostic: &str,
 ) -> Option<ExecRequest> {
     let unknown = format!("unknown flag: {ALLOW_ESCAPE_SEQUENCES_FLAG}");
-    error.to_string().contains(&unknown).then(|| {
-        let mut request = request.clone();
-        request
+    if !diagnostic.contains(&unknown)
+        || !request
             .args
-            .retain(|arg| arg != ALLOW_ESCAPE_SEQUENCES_FLAG);
-        request
-    })
+            .iter()
+            .any(|arg| arg == ALLOW_ESCAPE_SEQUENCES_FLAG)
+    {
+        return None;
+    }
+    let mut request = request.clone();
+    request
+        .args
+        .retain(|arg| arg != ALLOW_ESCAPE_SEQUENCES_FLAG);
+    Some(request)
 }
 
 fn optional_usize(input: &Value, key: &str) -> Result<Option<usize>, OrbitError> {

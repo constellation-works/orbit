@@ -93,25 +93,18 @@ fn fallback_job_log(
     const LABEL: &str = "gh api job logs";
     let shape = ExcerptShape::TailWeighted;
     let selection = requests.selection.clone();
+    // An older `gh` rejects `--allow-escape-sequences` inside this admitted
+    // read. Retrying `stream_log_source` here would admit the same request twice.
     let download = |keep_source: bool| {
-        let read = |request: &ExecRequest| {
-            stream_log_source(
-                env,
-                request,
-                bounds,
-                (shape, LABEL),
-                selection.clone(),
-                keep_source,
-                guard,
-            )
-        };
-        match read(request) {
-            Err(JobLogFailure::Read(error)) => match without_unknown_escape_flag(request, &error) {
-                Some(older_cli) => read(&older_cli),
-                None => Err(JobLogFailure::Read(error)),
-            },
-            result => result,
-        }
+        stream_log_source(
+            env,
+            request,
+            bounds,
+            (shape, LABEL),
+            selection.clone(),
+            keep_source,
+            guard,
+        )
     };
     let plain = || download(false).map(|(log, _)| log);
     let Some(cache) = &requests.cache else {

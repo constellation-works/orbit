@@ -148,7 +148,7 @@ fn stalled_item(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> Atten
             summary: format!("Inspect and repair PR #{}", stalled.number),
             tool: None,
             input: None,
-            command: format!("gh pr view {}", stalled.number),
+            command: task::inspect_pull_request_command(stalled.number),
             needs: Vec::new(),
             also: vec![subject.show_next()],
         }

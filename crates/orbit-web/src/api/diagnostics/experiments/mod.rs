@@ -109,32 +109,15 @@ pub(in crate::api) async fn diagnostics_experiment_conclude(
             .await;
         }
     };
-    let reason = body.reason.trim().to_string();
-    if reason.is_empty() {
-        return authoring::governed_bad_request(
-            &core,
-            DashboardOperation::Conclude,
-            id,
-            origin,
-            crate::api::bad_request(
-                "conclude needs a reason; it is recorded with the decision".into(),
-            ),
-        )
-        .await;
-    }
-    let arm = body
-        .arm
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
     match crate::api::blocking("experiment conclude", move || {
         experiment::exec(
             &core,
             Command::change_experiment(
                 &id,
-                DashboardChange::Conclude { arm },
+                DashboardChange::Conclude { arm: body.arm },
                 ExperimentActor {
                     actor: "dashboard".into(),
-                    reason: Some(reason),
+                    reason: Some(body.reason),
                 },
                 origin,
             ),

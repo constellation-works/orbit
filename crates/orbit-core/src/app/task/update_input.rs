@@ -91,7 +91,7 @@ pub(crate) struct TaskToolUpdateCaller {
     /// Discard a preserved candidate (`orbit task update --discard-candidate`).
     pub(crate) discard_candidate: bool,
     /// Link a manually opened delivery pull request (`delivery_pr` and
-    /// `delivery_head`), for a caller admitted as an operator.
+    /// `delivery_head`), for a caller admitted to the link operation.
     pub(crate) manual_delivery: Option<ManualDeliveryBind>,
     /// Trusted artifact origin derived from the tool session.
     pub(crate) trusted_artifact_origin: Option<ExecutionLocation>,

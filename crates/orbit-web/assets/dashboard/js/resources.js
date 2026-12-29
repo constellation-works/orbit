@@ -213,7 +213,8 @@ function selectedClass(classes) {
 }
 
 /// One series per profile of `workClass`: complexities in overlay order, or
-/// the template's single profile. Each ends at its horizon.
+/// the template's single profile. Each ends at its horizon, or one minute
+/// before it when every delivery had finished by then (see `plot`).
 function seriesFor(workClass) {
   const profiles = (lastPayload.profiles || []).filter((profile) => profile.key.work_class === workClass);
   const isTemplate = workClass.startsWith(TEMPLATE_PREFIX);
@@ -566,7 +567,7 @@ function charts(visible, u) {
   const min = lastPayload.min_profile_deliveries;
   const chartNotes = [
     `dimmed, hollow end = sparse: fewer than ${min} deliveries, so admission falls back to a wider profile`,
-    "each line ends at its horizon, where fewer than 1 in 10 deliveries still run",
+    "each line ends at its horizon, where fewer than 1 in 10 deliveries still run; when every delivery had finished by then, its end marker sits one minute earlier, on the last minute drawn",
     visible.some((series) => series.capped)
       ? `a line that reaches ${lastPayload.horizon_cap_minutes} minutes ends at that cap with 1 in 10 or more deliveries still running; later minutes are not drawn`
       : null,
@@ -652,6 +653,12 @@ function tipRows(minute, visible) {
   });
 }
 
+/// A capped line's cap minute: the last one drawn, where it still has a
+/// sample, so the tooltip and live region must name the cap there.
+function atCap(series, minute) {
+  return series.capped && minute === series.horizon;
+}
+
 function fillTip(tip, minute, visible, u) {
   const min = lastPayload.min_profile_deliveries;
   const rows = tipRows(minute, visible).map(({ series, point }) => el("div", { class: `rp-tip-series rp-s-${series.key}` }, [
@@ -661,11 +668,12 @@ function fillTip(tip, minute, visible, u) {
         series.label,
         el("span", { class: series.sparse ? "mx-tip-n low" : "mx-tip-n", text: `×${series.deliveries}` }),
       ]),
-      el("span", { class: "mx-tip-value", text: point ? `alive ${fmtPct(point.alive * 100)}` : (series.capped ? `capped at +${series.horizon}m` : `ended +${series.horizon}m`) }),
+      el("span", { class: "mx-tip-value", text: point ? `alive ${fmtPct(point.alive * 100)}` : `ended +${series.horizon}m` }),
     ]),
     point ? el("div", { class: "rp-tip-values" }, [
       el("span", { text: `cpu ${u.cpuText(point.cpu_cores)} ± ${u.cpuText(point.cpu_stddev).replace(/ cores$/, "")}` }),
       el("span", { text: `mem p90 ${u.memText(point.memory_bytes)} · mean ${u.memText(point.memory_mean_bytes)}` }),
+      atCap(series, minute) ? el("span", { text: `capped at +${series.horizon}m` }) : null,
     ]) : null,
   ]));
   const sparse = visible.some((series) => series.sparse);
@@ -679,8 +687,8 @@ function fillTip(tip, minute, visible, u) {
 
 function tipText(minute, visible, u) {
   return `Minute ${minute}. ` + tipRows(minute, visible).map(({ series, point }) => (point
-    ? `${series.label}, ${series.deliveries} deliveries${series.sparse ? ", sparse" : ""}: alive ${fmtPct(point.alive * 100)}, cpu ${u.cpuText(point.cpu_cores)} plus or minus ${u.cpuText(point.cpu_stddev)}, memory p90 ${u.memText(point.memory_bytes)}, mean ${u.memText(point.memory_mean_bytes)}.`
-    : `${series.label}: ${series.capped ? "capped at" : "ended at"} minute ${series.horizon}.`)).join(" ");
+    ? `${series.label}, ${series.deliveries} deliveries${series.sparse ? ", sparse" : ""}: alive ${fmtPct(point.alive * 100)}, cpu ${u.cpuText(point.cpu_cores)} plus or minus ${u.cpuText(point.cpu_stddev)}, memory p90 ${u.memText(point.memory_bytes)}, mean ${u.memText(point.memory_mean_bytes)}${atCap(series, minute) ? `, capped at minute ${series.horizon}` : ""}.`
+    : `${series.label}: ended at minute ${series.horizon}.`)).join(" ");
 }
 
 // ---- table and meta -------------------------------------------------------
