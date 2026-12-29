@@ -104,13 +104,28 @@ normalized question (case- and whitespace-insensitive), topic, and equal
 option count: each plain answer carries an empty act digest, and digests are
 compared per answer in order, so `[[], []]` does not match `[[], [], []]`.
 Retrying the same question and topic with a different number of options on the
-occupied holder is refused until the open request is answered. Act requests
-reuse by act digests (compared per answer in order) and filer; question
-wording is ignored. Supplying `--task` limits an act-request match to that
-holder. The same filer can retry the same acts with a revised question and get
-the existing request. If that holder already has a different open agent or act
-request — for example, the same question with changed acts — the raise is
-refused until it is answered. An approval request that the
+occupied holder is refused until the open request is answered.
+
+An act request is reused only when the filer, the ordered act digests (compared
+per answer, in order) and the target bindings all match. The bindings record, at
+the raise, each named task's revision and status and each written setting's
+value. Question wording is ignored, and `--task` limits the match to that
+holder. The same filer can therefore retry unchanged acts with a revised
+question and get the existing request.
+
+If the filer and act digests match but the bindings have moved, the open request
+is stale:
+
+- With `--task` naming its holder, the new request replaces it on that holder,
+  provided every open agent-raised request there is such a stale one.
+- Without `--task`, Orbit supersedes the stale requests on holders it filed
+  itself, archives each of those holders whose requests have all been superseded
+  or have expired, and files a new holder. A stale request on any other task
+  stays open.
+
+Otherwise, if the holder already has a different open agent or act request — for
+example, the same question with changed acts — the raise is refused until it is
+answered. An approval request that the
 [digest](#request-an-approval-digest) raised on that holder does not block it.
 
 Agent-raised requests have three independent caps, each checked before a new

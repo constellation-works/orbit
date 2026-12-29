@@ -112,16 +112,27 @@ with `unknown` ranking above `spend`. So no precedent rule and no resident
 answers an act request.
 
 It counts toward the per-workspace, per-filer and per-MCP-session caps, and needs
-an identified filer. The same acts raised again by the same filer return the
-open request.
+an identified filer.
 
-The acts are compared answer by answer, in answer order, and the question
-wording and `topic` are ignored. With `task_id`, the match is limited
-to that holder, and a supplied `task_id` that already holds a different open
+A raise returns the open request only when the filer, the ordered act digests
+and the target bindings all match. Acts are compared answer by answer, in answer
+order; the question wording and `topic` are ignored. The bindings record, at the
+raise, each named task's revision and status and each written setting's value.
+With `task_id`, the match is limited to that holder.
+
+When the filer and act digests match an open request but its bindings have moved:
+
+- With `task_id` naming its holder, the new request replaces it on that holder,
+  provided every open agent-raised request there is such a stale one.
+- Without `task_id`, Orbit supersedes the stale requests on holders it filed
+  itself, archives each of those holders whose requests have all been superseded
+  or have expired, and files a new holder. A stale request on any other task
+  stays open.
+
+Otherwise, a supplied `task_id` that already holds a different open
 `agent_request` or `act_request` refuses the raise until it is answered. An open
 digest approval (`proposed_approval` or `review_approval`) on that holder does
-not refuse it. Without `task_id`, Orbit files a new holder only when no open act
-request matches.
+not refuse it.
 
 Open act requests appear in `orbit attention` as `act_open` across every
 registered host, naming the request id and linking to `orbit decision show
