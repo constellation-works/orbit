@@ -787,6 +787,17 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
         let [comment] = held.as_slice() else {
             panic!("expected one held-handoff comment: {comments:?}");
         };
+        let state = fx
+            .jobs
+            .read_run_state(&run_id)
+            .unwrap()
+            .expect("held run keeps pipeline state");
+        let recorded_hold = state
+            .pull_drain
+            .pr_open_graphql_quota_hold
+            .expect("held run persists typed pr_open graphql quota hold");
+        assert_eq!(recorded_hold.reset_epoch_seconds, reset);
+        assert_eq!(recorded_hold.delivery_task_ids, vec![fx.task_id.clone()]);
         let reset = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
             .unwrap()
             .to_rfc3339();
