@@ -30,14 +30,19 @@ pub fn is_redacted_session(id: &str) -> bool {
     id.contains("[REDACTED")
 }
 
+/// Whether a recorded `id` names a session at all: it is neither blank nor
+/// redacted.
+pub fn is_named_session(id: &str) -> bool {
+    !id.trim().is_empty() && !is_redacted_session(id)
+}
+
 /// Whether two recorded IDs name one session. One process can record an ID in
 /// clear and another its digest, so compare with this and never the texts. A
 /// blank or redacted ID names no session.
 pub fn is_same_session(left: &str, right: &str) -> bool {
     let (left, right) = (left.trim(), right.trim());
-    let named = |id: &str| !id.is_empty() && !is_redacted_session(id);
     let form = |id: &str| session_id_digest(id).unwrap_or_else(|| id.to_owned());
-    named(left) && named(right) && form(left) == form(right)
+    is_named_session(left) && is_named_session(right) && form(left) == form(right)
 }
 
 /// Whether two recorded write callers are one. A caller is a session ID, with

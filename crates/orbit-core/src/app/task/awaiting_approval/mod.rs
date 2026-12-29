@@ -12,7 +12,7 @@ mod label;
 use orbit_common::OrbitError;
 use orbit_store::contract::ExecutionClaimPhase;
 use orbit_types::desktop::DesktopReviewDecision;
-use orbit_types::identity::{is_redacted_session, is_same_session};
+use orbit_types::identity::{is_named_session, is_same_session};
 use orbit_types::task::{RecordedReviewVerdict, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::current_completion_hold;
 use orbit_types::workflow::handoff::HandoffDelivery;
@@ -210,8 +210,7 @@ fn independent_of_the_author(
             .actor
             .as_ref()
             .and_then(|actor| actor.session_id.as_deref())
-            // A redacted ID names no particular session.
-            .filter(|session| !is_redacted_session(session))
+            .filter(|session| is_named_session(session))
     }
     let working =
         |status: TaskStatus| matches!(status, TaskStatus::InProgress | TaskStatus::Review);

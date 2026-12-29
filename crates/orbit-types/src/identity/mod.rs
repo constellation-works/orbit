@@ -47,7 +47,8 @@ pub use machine::{
 };
 pub use provenance::{RecordActor, RecordActorKind};
 pub use session::{
-    is_redacted_session, is_same_caller, is_same_session, is_session_id_digest, session_id_digest,
+    is_named_session, is_redacted_session, is_same_caller, is_same_session, is_session_id_digest,
+    session_id_digest,
 };
 pub use workspace::{
     WORKSPACE_ID_PREFIX, canonicalize_workspace_id, validate_workspace_id,
