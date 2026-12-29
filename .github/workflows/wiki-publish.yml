@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: constellation-works/.github/wiki-publish@0000000000000000000000000000000000000000 # agent-main, set after it lands
+      - uses: constellation-works/.github/wiki-publish@1af1f5aa055834d955f70fc26722d1d8c769981e # agent-main
         with:
           adopted: 08b74b460dc2cdf7fb41f22868ceb795ed545a44
           publish: ${{ inputs.publish }}
