@@ -284,7 +284,8 @@ fn apply(
             unnamed(),
         )),
         DashboardAction::Reject { id, note, comment } => screened(
-            task::reject_task(runtime.host(), &id, note, comment).map(ScreenedTaskWrite::from),
+            task::reject_task_with_identity(runtime.host(), &id, note, comment, unnamed())
+                .map(ScreenedTaskWrite::from),
         ),
         DashboardAction::Requeue {
             id,

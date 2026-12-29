@@ -26,8 +26,10 @@ and answered decisions.
 
 The
 lifecycle table does not reopen `done` or `archived`; file a regression as a
-new task with a `regression_from` relation. Only an operator's
-`orbit task update <id> --status <status> --force` restores them.
+new task with a `regression_from` relation. An operator can restore them with
+`orbit task update <id> --status <status> --force`, or take back their own
+close from the dashboard with `POST /api/tasks/{id}/reopen` (which returns the
+task to `review` and holds it for the operator until their next status change).
 
 `orbit task archive <id>` and the UI archive action are not table moves:
 they archive a task in any status, including `done` and `rejected`,
