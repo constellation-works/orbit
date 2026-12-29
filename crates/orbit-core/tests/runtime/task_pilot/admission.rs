@@ -2555,6 +2555,306 @@ fn no_pilot_keeps_every_other_admission_rule() {
     );
 }
 
+/// A task that requires or conditionally delegates raising an owner decision
+/// with no claimed-owner write route holds before promotion and before a
+/// claimed leaf starts; resolving the decision and making the implementation
+/// portable clears the hold, and past-failure/doc/refusal/bridge cases stay clear.
+fn claimed_decision_route_holds_until_resolved_or_rewritten() {
+    // 1. Proposed task shaped like ORB-42832: conditional delegation in the
+    //    description holds promotion and records a host-operational hold so
+    //    approving it to backlog still blocks claimed-leaf admission.
+    let workspace = Workspace::new();
+    let delegated = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
+            title: "Pick the CodeQL toolchain by bundle".into(),
+            description: "If the security owner should decide which query is enough, \
+                ask with `orbit.decision` and deliver the script part."
+                .into(),
+            acceptance_criteria: vec![
+                "The script selects the matching toolchain version.".into(),
+                "RB-04 names the query or links the open decision.".into(),
+            ],
+            plan: "Inspect the script and runbook.".into(),
+            status: Some(TaskStatus::Proposed),
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:README.md".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assess(&workspace, &delegated, None);
+    let audit = last_audit(&workspace, &delegated);
+    let finding = audit["assessment"]["utility_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|warning| warning["hold"] == "claimed_decision_route")
+        .unwrap_or_else(|| panic!("expected claimed_decision_route hold: {audit}"));
+    assert_eq!(finding["holds_promotion"], true, "{finding}");
+    let text = finding["text"].as_str().unwrap();
+    assert!(
+        text.contains("orbit.decision") && text.contains("claimed-owner"),
+        "{text}"
+    );
+    assert!(
+        text.contains("owner handoff") && text.contains("rewrite"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Do not broaden grants") && text.contains("already made"),
+        "{text}"
+    );
+    let comments = task_comments(&workspace, &delegated);
+    let warnings = orbit_core::app::task::task_pilot_warning_findings(
+        workspace.runtime.stored(),
+        &delegated,
+        &comments,
+        &|_| false,
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.kind == "utility_warnings"
+                && warning.text.contains("orbit.decision")),
+        "proposed task must withhold promotion: {warnings:?}"
+    );
+    to_backlog(&workspace, &delegated);
+    assert_admission(&workspace, &delegated, Some("host_operational_handoff"));
+    assert_eq!(
+        event_count(&workspace, &delegated, "host_operational_held"),
+        1
+    );
+    let refused = workflow_refusal(&workspace, &delegated);
+    assert!(
+        refused.contains("host_operational") && refused.contains("orbit.decision"),
+        "{refused}"
+    );
+    // Plan edits leave the hold standing.
+    hu(
+        &workspace,
+        &delegated,
+        TaskUpdateParams {
+            plan: Some("Try splitting the script step.".into()),
+            ..Default::default()
+        },
+    );
+    assert_admission(&workspace, &delegated, Some("host_operational_handoff"));
+
+    // 2. Rewriting the task so the decision is already resolved and the
+    //    implementation is portable clears the hold after re-pilot.
+    hu(
+        &workspace,
+        &delegated,
+        TaskUpdateParams {
+            description: Some(
+                "Decision dr-33633f5bf46b99e8 is already resolved and answers which query \
+                 suffices. Link it in RB-04 and deliver the portable script part."
+                    .into(),
+            ),
+            acceptance_criteria: Some(vec![
+                "The script selects the matching toolchain version.".into(),
+                "RB-04 links the resolved decision.".into(),
+            ]),
+            ..Default::default()
+        },
+    );
+    assert_admission(&workspace, &delegated, Some("pilot_assessment_stale"));
+    assess(&workspace, &delegated, None);
+    let cleared_audit = last_audit(&workspace, &delegated);
+    assert!(
+        cleared_audit["host_operational_hold"].is_null(),
+        "{cleared_audit}"
+    );
+    assert_eq!(
+        cleared_audit["assessment"]["utility_warnings"],
+        json!([]),
+        "{cleared_audit}"
+    );
+    assert_admission(&workspace, &delegated, None);
+    assert_workflow_admitted(&workspace, &delegated);
+
+    // 3. Additional holding shapes: prose-only delegation without tool name,
+    //    negated resolution condition, model-emitted hold marker, and model
+    //    advisory upgraded in place without duplication.
+    for (title, description, extra, expected_text) in [
+        (
+            "Prose delegation",
+            "If needed, raise an owner decision request and deliver the script part.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Negated resolution condition",
+            "If the owner decision is not already resolved, ask with `orbit.decision` \
+             and deliver the script part.",
+            json!({}),
+            "orbit.decision",
+        ),
+        (
+            "Model-emitted routing hold",
+            "Deliver the script part after asking the owner to settle the policy.",
+            json!({"utility_warnings": [{
+                "hold": "claimed_decision_route",
+                "holds_promotion": true,
+                "text": "Action `orbit.decision.raise` has no claimed-owner write route; \
+                    use an authorized owner handoff or rewrite the task."
+            }]}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Upgraded model advisory",
+            "Ask with `orbit.decision` if the owner should choose the query.",
+            json!({"utility_warnings": [{
+                "holds_promotion": false,
+                "text": "Consider checking whether `orbit.decision` is reachable."
+            }]}),
+            "orbit.decision",
+        ),
+    ] {
+        let task_ws = Workspace::new();
+        let task = add_fixture_task(
+            &task_ws,
+            title,
+            description,
+            "The script part is delivered.",
+            TaskStatus::Backlog,
+            TaskComplexity::Low,
+            "file:README.md",
+        );
+        assess_with(&task_ws, &task, None, "selectors", extra);
+        let task_audit = last_audit(&task_ws, &task);
+        let matched = task_audit["assessment"]["utility_warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|warning| warning["hold"] == "claimed_decision_route")
+            .collect::<Vec<_>>();
+        assert_eq!(matched.len(), 1, "{title}: {task_audit}");
+        assert_eq!(matched[0]["holds_promotion"], true, "{title}: {task_audit}");
+        assert!(
+            matched[0]["text"].as_str().unwrap().contains(expected_text),
+            "{title}: {task_audit}"
+        );
+        assert_admission(&task_ws, &task, Some("host_operational_handoff"));
+        assert!(workflow_refusal(&task_ws, &task).contains(expected_text));
+    }
+
+    // 4. Non-holding shapes: already raised & linked, negated, bug narrative,
+    //    doc/subject mention, expected refusal, read-only list action, and
+    //    reachable claimed-owner bridge tool.
+    for (title, description, criterion) in [
+        (
+            "Already raised and linked",
+            "The owner decision has already been raised in dr-33633f5bf46b99e8; \
+             link the open decision and deliver the portable script part.",
+            "The script part is delivered and links the open decision.",
+        ),
+        (
+            "Negated raise",
+            "Do not raise a decision with `orbit.decision`; the query choice is settled.",
+            "The script part is delivered.",
+        ),
+        (
+            "Past failure narrative",
+            "ORB-42832 asked for an owner decision if needed. The claimed attempt \
+             failed after `orbit.decision` could not write through the claimed coordination route.",
+            "The fixture check covers the failure mode.",
+        ),
+        (
+            "Doc subject mention",
+            "The docs describe `orbit.decision` and how it raises owner decision requests.",
+            "The documentation wording matches the tool schema.",
+        ),
+        (
+            "Expected refusal test",
+            "Test that `orbit.decision.raise` is refused in a claimed leaf.",
+            "The regression test asserts the refusal.",
+        ),
+        (
+            "Read-only decision action",
+            "Call `orbit.decision` action `list` to inspect existing requests.",
+            "Existing requests are listed.",
+        ),
+        (
+            "Reachable bridge tool",
+            "If the owner decision is unresolved, call `orbit.task.show` through the \
+             bridge to inspect the task.",
+            "The task snapshot is read through the bridge.",
+        ),
+    ] {
+        let task_ws = Workspace::new();
+        let task = add_fixture_task(
+            &task_ws,
+            title,
+            description,
+            criterion,
+            TaskStatus::Backlog,
+            TaskComplexity::Low,
+            "file:README.md",
+        );
+        assess(&task_ws, &task, None);
+        let task_audit = last_audit(&task_ws, &task);
+        assert!(
+            task_audit["host_operational_hold"].is_null(),
+            "{title}: {task_audit}"
+        );
+        assert_eq!(
+            task_audit["assessment"]["utility_warnings"],
+            json!([]),
+            "{title}: {task_audit}"
+        );
+        assert_admission(&task_ws, &task, None);
+    }
+}
+
+/// A `claimed_decision_route` warning stays held even when its prose cites a
+/// completed task ID or sets `holds_promotion: false`.
+fn claimed_decision_route_hold_ignores_opt_out_and_done_task_id() {
+    let workspace = Workspace::new();
+    let done_task = task_at_status(&workspace, TaskStatus::Proposed);
+    let task = add_fixture_task(
+        &workspace,
+        "Routing hold cannot be waived by prose",
+        "Deliver the script part after asking the owner.",
+        "The script part is delivered.",
+        TaskStatus::Proposed,
+        TaskComplexity::Low,
+        "file:README.md",
+    );
+    assess_with(
+        &workspace,
+        &task,
+        None,
+        "selectors",
+        json!({"utility_warnings": [{
+            "hold": "claimed_decision_route",
+            "holds_promotion": false,
+            "text": format!(
+                "Claimed leaf cannot raise via `orbit.decision.raise` (unlike {}); \
+                 provide an owner handoff or rewrite the task.",
+                done_task.id
+            ),
+        }]}),
+    );
+    let comments = task_comments(&workspace, &task);
+    let warnings = orbit_core::app::task::task_pilot_warning_findings(
+        workspace.runtime.stored(),
+        &task,
+        &comments,
+        &|id| id == done_task.id,
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.kind == "utility_warnings"
+                && warning.text.contains("orbit.decision.raise")),
+        "{warnings:?}"
+    );
+    to_backlog(&workspace, &task);
+    assert_admission(&workspace, &task, Some("host_operational_handoff"));
+}
+
 crate::scenario_table!(
     host_operational_holds_human_approved_work_until_a_current_operator_decision_scenarios,
     host_operational_holds_human_approved_work_until_a_current_operator_decision,
@@ -2563,6 +2863,8 @@ crate::scenario_table!(
     legacy_note_only_host_operational_handoff_is_recovered_and_not_recorded_again,
     latest_pilot_finding_holds_backlog_until_a_clear_assessment,
     changing_pilot_feasibility_rules_holds_old_receipts_until_reassessment,
+    claimed_decision_route_holds_until_resolved_or_rewritten,
+    claimed_decision_route_hold_ignores_opt_out_and_done_task_id,
     human_pilot_decisions_release_only_the_current_assessment,
     an_unresolved_footprint_holds_a_backlog_task_until_a_bounded_assessment_or_decision,
     an_operator_decision_releases_only_the_current_unresolved_footprint

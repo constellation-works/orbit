@@ -1,12 +1,172 @@
 //! The shipped feasibility rules an assessment must cover before reuse.
 
 use orbit_common::security::release::sha256_hex;
-use serde_json::Value;
+use orbit_types::task::Task;
+use orbit_types::tool::is_claimed_owner_tool;
+use serde_json::{Value, json};
 use std::sync::LazyLock;
+
+use crate::app::task::validation_tool::{blank_quoted_regions, names_tool, sentences};
 
 pub(in crate::app::task::pilot) const FEASIBILITY_RULES: &str = "pilot_feasibility_rules";
 
 pub(in crate::app::task::pilot) const SANDBOXED_GIT_METADATA: &str = "sandboxed_git_metadata";
+
+pub(in crate::app::task::pilot) const CLAIMED_DECISION_ROUTE: &str = "claimed_decision_route";
+
+const DECISION_RAISE_TOOL: &str = "orbit.decision.raise";
+
+const DECISION_RAISE_TOOL_MENTIONS: [&str; 3] = [
+    "orbit.decision.raise",
+    "orbit.decision:raise",
+    "orbit.decision",
+];
+
+const NON_RAISE_DECISION_TOOLS: [&str; 5] = [
+    "orbit.decision.submit",
+    "orbit.decision.answer",
+    "orbit.decision.digest",
+    "orbit.decision.list",
+    "orbit.decision.show",
+];
+
+const TOOL_RAISE_CUES: &[&str] = &[
+    "ask",
+    "asks",
+    "raise",
+    "raises",
+    "raising",
+    "open",
+    "opens",
+    "opening",
+    "request",
+    "requests",
+    "requesting",
+    "file",
+    "files",
+    "filing",
+    "escalate",
+    "escalates",
+    "escalating",
+    "delegate",
+    "delegates",
+    "delegating",
+    "use",
+    "uses",
+    "using",
+    "call",
+    "calls",
+    "calling",
+    "invoke",
+    "invokes",
+    "invoking",
+    "run",
+    "runs",
+    "running",
+    "send",
+    "sends",
+    "sending",
+    "create",
+    "creates",
+    "creating",
+];
+
+const PROSE_RAISE_VERBS: &[&str] = &[
+    "raise",
+    "raises",
+    "raising",
+    "open",
+    "opens",
+    "opening",
+    "request",
+    "requests",
+    "requesting",
+    "file",
+    "files",
+    "filing",
+    "escalate",
+    "escalates",
+    "escalating",
+    "create",
+    "creates",
+    "creating",
+];
+
+const DECISION_DENIAL_OR_PAST_PHRASES: &[&str] = &[
+    "could not",
+    "cannot",
+    "can't",
+    "unable to",
+    "failed",
+    "failure",
+    "refused",
+    "refuses",
+    "denied",
+    "denies",
+    "denial",
+    "unavailable",
+    "not granted",
+    "not in the allowlist",
+    "not reachable",
+    "unreachable",
+    "without an owner route",
+    "no claimed-owner",
+    "previously",
+    "earlier",
+];
+
+const DECISION_NEGATION_TOKENS: &[&str] = &["no", "not", "never", "without"];
+
+const DECISION_RESOLVED_PHRASES: &[&str] = &[
+    "already resolved",
+    "already decided",
+    "already answered",
+    "already raised",
+    "already opened",
+    "already open",
+    "has been resolved",
+    "has been decided",
+    "has been answered",
+    "has been raised",
+    "was resolved",
+    "was decided",
+    "was answered",
+    "was raised",
+    "is resolved",
+    "is decided",
+    "is answered",
+    "no decision needed",
+    "no decision is needed",
+    "no decision required",
+    "no decision is required",
+    "no decision raise is required",
+    "no decision raise is needed",
+    "link the open decision",
+    "link the resolved decision",
+];
+
+const DECISION_META_AFTER_NOUNS: &[&str] = &[
+    "flow", "flows", "path", "paths", "route", "routes", "record", "records", "history", "doc",
+    "docs", "fixture", "fixtures", "test", "tests", "warning", "warnings", "hold", "holds",
+    "finding", "findings", "message", "messages", "text", "rule", "rules", "policy", "policies",
+    "sign-off", "signoff",
+];
+
+const DECISION_SUBJECT_PHRASES: &[&str] = &[
+    "docs describe",
+    "doc describes",
+    "documentation describes",
+    "design doc",
+    "help text",
+    "tool description",
+    "test verifies",
+    "tests verify",
+    "test checks",
+    "tests check",
+    "fixture checks",
+    "golden output",
+    "singles out",
+];
 
 /// This follows the installed binary's pilot rules, independently of the
 /// source revision the pilot is inspecting.
@@ -45,4 +205,293 @@ pub(in crate::app::task::pilot) fn sandboxed_git_metadata_warning(
         .iter()
         .find(|finding| finding["hold"] == SANDBOXED_GIT_METADATA)
         .and_then(super::promotion::warning_text)
+}
+
+/// A task requirement or conditional delegation to raise an owner decision
+/// without a claimed-owner write route.
+pub(in crate::app::task::pilot) fn claimed_decision_route_warning(
+    assessment: &Value,
+) -> Option<&str> {
+    assessment["utility_warnings"]
+        .as_array()?
+        .iter()
+        .find(|finding| finding["hold"] == CLAIMED_DECISION_ROUTE)
+        .and_then(super::promotion::warning_text)
+}
+
+/// Attach a holding `claimed_decision_route` finding when the task's
+/// description or acceptance criteria require or conditionally delegate raising
+/// an owner decision and `orbit.decision.raise` has no claimed-owner write route.
+///
+/// An existing finding with the same marker is preserved; an advisory or
+/// unmarked warning that already names `orbit.decision` is stamped so it holds
+/// instead of being duplicated.
+pub(in crate::app::task::pilot) fn attach_claimed_decision_route_warnings(
+    assessment: &mut Value,
+    task: &Task,
+) {
+    if is_claimed_owner_tool(DECISION_RAISE_TOOL) {
+        return;
+    }
+    let Some(action) = unrouted_decision_raise_action(task) else {
+        return;
+    };
+    let Some(object) = assessment.as_object_mut() else {
+        return;
+    };
+    if !object.get("utility_warnings").is_some_and(Value::is_array) {
+        object.insert("utility_warnings".to_string(), json!([]));
+    }
+    let Some(warnings) = object
+        .get_mut("utility_warnings")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    let canonical = json!({
+        "text": format!(
+            "Claimed-leaf decision routing gap: this task requires or conditionally delegates \
+             raising an owner decision via `{action}`, which has no claimed-owner write route \
+             (claimed coordination writes without an owner route are refused, and `{DECISION_RAISE_TOOL}` \
+             is outside the closed claimed-owner bridge). Provide an authorized owner handoff or \
+             rewrite the task to split the owner decision action from portable implementation. \
+             Do not broaden grants or treat the decision as already made."
+        ),
+        "holds_promotion": true,
+        "hold": CLAIMED_DECISION_ROUTE,
+    });
+    if let Some(existing) = warnings
+        .iter_mut()
+        .find(|finding| finding["hold"] == CLAIMED_DECISION_ROUTE)
+    {
+        stamp_decision_route_finding(existing, &canonical);
+        return;
+    }
+    if let Some(existing) = warnings.iter_mut().find(|finding| {
+        super::promotion::warning_text(finding).is_some_and(|text| {
+            let lower = text.to_ascii_lowercase();
+            lower.contains("orbit.decision") && !lower.contains("orbit.decision.submit")
+        })
+    }) {
+        stamp_decision_route_finding(existing, &canonical);
+        return;
+    }
+    warnings.push(canonical);
+}
+
+fn stamp_decision_route_finding(existing: &mut Value, canonical: &Value) {
+    if let Some(object) = existing.as_object_mut() {
+        object.insert("holds_promotion".to_string(), json!(true));
+        object.insert("hold".to_string(), json!(CLAIMED_DECISION_ROUTE));
+        let missing_text = object
+            .get("text")
+            .and_then(Value::as_str)
+            .is_none_or(|text| text.trim().is_empty());
+        if missing_text && let Some(text) = canonical.get("text") {
+            object.insert("text".to_string(), text.clone());
+        }
+    } else {
+        *existing = canonical.clone();
+    }
+}
+
+fn unrouted_decision_raise_action(task: &Task) -> Option<&'static str> {
+    let description = blank_quoted_regions(&task.description);
+    for sentence in sentences(&description) {
+        if let Some(action) = sentence_delegates_decision_raise(sentence) {
+            return Some(action);
+        }
+    }
+    let criteria = task.acceptance_criteria.join("\n");
+    let blanked_criteria = blank_quoted_regions(&criteria);
+    for sentence in sentences(&blanked_criteria) {
+        if let Some(action) = sentence_delegates_decision_raise(sentence) {
+            return Some(action);
+        }
+    }
+    None
+}
+
+fn sentence_delegates_decision_raise(sentence: &str) -> Option<&'static str> {
+    let lower = sentence.to_ascii_lowercase().replace('\u{2019}', "'");
+    if DECISION_SUBJECT_PHRASES
+        .iter()
+        .any(|phrase| lower.contains(phrase))
+    {
+        return None;
+    }
+    if NON_RAISE_DECISION_TOOLS
+        .iter()
+        .any(|tool| names_tool(&lower, tool))
+        && !names_tool(&lower, "orbit.decision.raise")
+        && !names_tool(&lower, "orbit.decision:raise")
+    {
+        return None;
+    }
+    for clause in lower.split(',') {
+        let trimmed = clause.trim();
+        if trimmed.is_empty()
+            || is_denial_or_past_clause(trimmed)
+            || has_affirmed_resolution(trimmed)
+        {
+            continue;
+        }
+        if let Some(tool) = clause_delegates_decision_tool(trimmed) {
+            return Some(tool);
+        }
+        if clause_delegates_prose_decision_raise(trimmed) {
+            return Some(DECISION_RAISE_TOOL);
+        }
+    }
+    // Check full sentence for conditional tool delegation split across a comma,
+    // e.g. "If the owner should decide, ask with `orbit.decision`."
+    if !is_denial_or_past_clause(&lower) && !has_affirmed_resolution(&lower) {
+        if let Some(tool) = clause_delegates_decision_tool(&lower) {
+            return Some(tool);
+        }
+        if clause_delegates_prose_decision_raise(&lower) {
+            return Some(DECISION_RAISE_TOOL);
+        }
+    }
+    None
+}
+
+fn is_denial_or_past_clause(clause: &str) -> bool {
+    DECISION_DENIAL_OR_PAST_PHRASES
+        .iter()
+        .any(|phrase| clause.contains(phrase))
+}
+
+fn has_affirmed_resolution(clause: &str) -> bool {
+    DECISION_RESOLVED_PHRASES.iter().any(|phrase| {
+        clause.match_indices(phrase).any(|(index, _)| {
+            let prefix = clause[..index].trim_end();
+            !prefix.split_whitespace().rev().take(3).any(|word| {
+                matches!(
+                    word.trim_matches(|c: char| !c.is_alphanumeric()),
+                    "not" | "never" | "unless" | "until"
+                )
+            })
+        })
+    })
+}
+
+fn clause_delegates_decision_tool(clause: &str) -> Option<&'static str> {
+    let tool = DECISION_RAISE_TOOL_MENTIONS
+        .iter()
+        .copied()
+        .find(|tool| names_tool(clause, tool))?;
+    if tool == "orbit.decision" && is_read_only_decision_action(clause) {
+        return None;
+    }
+    let words = normalized_words(clause);
+    let cue_at = words
+        .iter()
+        .position(|word| TOOL_RAISE_CUES.contains(&word.as_str()));
+    let has_action_raise = words
+        .windows(2)
+        .any(|pair| pair[0] == "action" && pair[1] == "raise");
+    let Some(cue_idx) = cue_at else {
+        return has_action_raise.then_some(tool);
+    };
+    if is_negated_before(&words, cue_idx) {
+        return None;
+    }
+    Some(tool)
+}
+
+fn is_read_only_decision_action(clause: &str) -> bool {
+    let words = normalized_words(clause);
+    let has_read_action = words
+        .windows(2)
+        .any(|pair| pair[0] == "action" && matches!(pair[1].as_str(), "list" | "show"));
+    let has_raise_action = words
+        .windows(2)
+        .any(|pair| pair[0] == "action" && pair[1] == "raise")
+        || words
+            .iter()
+            .any(|word| matches!(word.as_str(), "raise" | "ask" | "request" | "open"));
+    has_read_action && !has_raise_action
+}
+
+fn clause_delegates_prose_decision_raise(clause: &str) -> bool {
+    let words = normalized_words(clause);
+    for (idx, word) in words.iter().enumerate() {
+        if !PROSE_RAISE_VERBS.contains(&word.as_str())
+            || is_negated_before(&words, idx)
+            || is_open_adjective(&words, idx)
+        {
+            continue;
+        }
+        let rest = &words[idx + 1..words.len().min(idx + 7)];
+        let Some(decision_off) = rest.iter().position(|token| token == "decision") else {
+            continue;
+        };
+        if let Some(after) = rest.get(decision_off + 1)
+            && DECISION_META_AFTER_NOUNS.contains(&after.as_str())
+        {
+            continue;
+        }
+        if rest[..decision_off]
+            .iter()
+            .any(|token| matches!(token.as_str(), "no" | "not" | "never"))
+        {
+            continue;
+        }
+        // Require a request/owner framing or direct object (`raise a decision`,
+        // `request an owner decision`, `open a decision request`).
+        let direct_or_owner = decision_off <= 3
+            || rest[..decision_off]
+                .iter()
+                .any(|token| matches!(token.as_str(), "owner" | "operator"));
+        if direct_or_owner {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_open_adjective(words: &[String], index: usize) -> bool {
+    if words[index] != "open" {
+        return false;
+    }
+    index
+        .checked_sub(1)
+        .and_then(|prev| words.get(prev))
+        .is_some_and(|prev| {
+            matches!(
+                prev.as_str(),
+                "a" | "an"
+                    | "the"
+                    | "this"
+                    | "that"
+                    | "any"
+                    | "each"
+                    | "every"
+                    | "existing"
+                    | "linked"
+                    | "link"
+                    | "links"
+                    | "linking"
+                    | "see"
+                    | "view"
+                    | "read"
+                    | "check"
+            )
+        })
+}
+
+fn is_negated_before(words: &[String], index: usize) -> bool {
+    words[index.saturating_sub(3)..index]
+        .iter()
+        .any(|word| DECISION_NEGATION_TOKENS.contains(&word.as_str()))
+}
+
+fn normalized_words(text: &str) -> Vec<String> {
+    text.replace("n't", " not")
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '-' && ch != '\'')
+        .filter(|word| !word.is_empty())
+        .map(|word| word.trim_matches('\'').to_string())
+        .filter(|word| !word.is_empty())
+        .collect()
 }

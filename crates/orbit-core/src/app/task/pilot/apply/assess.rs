@@ -26,9 +26,9 @@ use crate::app::task::pilot::ui_qa::drop_post_deploy_multi_host_qa_warnings;
 use crate::app::task::pilot::validation_tool::{self, ImplementationLane};
 use crate::app::task::pilot::{
     CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
-    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, named_step,
-    normalize_evidence_gaps, post_deploy, require_explicit_owner_machine, required_machine,
-    required_os, user_facing_ui, validate_recommendations,
+    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, feasibility,
+    named_step, normalize_evidence_gaps, post_deploy, require_explicit_owner_machine,
+    required_machine, required_os, user_facing_ui, validate_recommendations,
 };
 
 pub(super) fn assess_with(
@@ -153,6 +153,7 @@ pub(super) fn assess_with(
     // The description-stated subset of an undecided consequential decision.
     // The activity prompt covers the same choice when only pinned source shows it.
     consequential::attach_undecided_consequential_decisions(&mut assessment, &current.description);
+    feasibility::attach_claimed_decision_route_warnings(&mut assessment, &current);
     attach_host_findings(
         &mut assessment,
         snapshot,
