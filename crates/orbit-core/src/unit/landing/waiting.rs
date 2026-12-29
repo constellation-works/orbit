@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::{
     HandoffDelivery, LandingAttempt, LandingRetryRequest, LandingStopEvidence, LandingWaitGate,
 };
-use orbit_types::workflow::latest_bounded_pr_base_update_reservation;
+use orbit_types::workflow::latest_pr_base_update_reservation;
 
 use super::LandingDispatch;
 use super::context;
@@ -24,9 +24,8 @@ fn has_expired_base_update_reservation(
     };
     let history = get_task_history(rt.stored(), &context.task_id)?;
     let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
-    match latest_bounded_pr_base_update_reservation(&history, &context.candidate.repository, number)
-    {
-        Ok(Some(prior)) => Ok(prior.deadline_ms <= now_ms),
+    match latest_pr_base_update_reservation(&history, &context.candidate.repository, number) {
+        Ok(Some(prior)) => Ok(prior.bounds_later_attempts() && prior.deadline_ms <= now_ms),
         Ok(None) => Ok(false),
         Err(why) => {
             tracing::warn!(

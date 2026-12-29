@@ -8,7 +8,7 @@ use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery};
 use orbit_types::workflow::{
     DeliveryRefusal, PR_BASE_UPDATE_RESERVED_EVENT, PrBaseUpdateReservation,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::executor::automation::vcs::delivery::base::refresh::{
@@ -94,20 +94,28 @@ fn reservation_history(cause: &str, deadline_ms: u64) -> Vec<TaskHistoryEntry> {
 }
 
 fn run_recover(cause: &str, prior_deadline_ms: u64) -> Result<RefreshStep, OrbitError> {
+    let status = json!({
+        "number": PR_NUMBER,
+        "state": "OPEN",
+        "headRefOid": HEAD,
+        "headRefName": "task/example",
+        "baseRefName": "agent-main"
+    });
+    run_recover_on(cause, prior_deadline_ms, status, false)
+}
+
+fn run_recover_on(
+    cause: &str,
+    prior_deadline_ms: u64,
+    pull_request: Value,
+    diagnose: bool,
+) -> Result<RefreshStep, OrbitError> {
     let host = HistoryHost {
         history: reservation_history(cause, prior_deadline_ms),
     };
     let candidate = candidate();
     let tasks = vec!["ORB-1".to_string()];
-    let status = PullRequestStatus::from_status_response(&json!({
-        "pull_request": {
-            "number": PR_NUMBER,
-            "state": "OPEN",
-            "headRefOid": HEAD,
-            "headRefName": "task/example",
-            "baseRefName": "agent-main"
-        }
-    }));
+    let status = PullRequestStatus::from_status_response(&json!({ "pull_request": pull_request }));
     with_prerequisite_clock(
         || NOW_MS,
         |_, _| {},
@@ -124,7 +132,7 @@ fn run_recover(cause: &str, prior_deadline_ms: u64) -> Result<RefreshStep, Orbit
                 },
                 &status,
                 NOW_MS + 60_000,
-                false,
+                diagnose,
             )
         },
     )
@@ -156,4 +164,33 @@ fn expired_skipped_reservation_returns_none_and_non_skipped_expires() {
         ),
         "expected CompletionBudgetExpired, got {err:?}"
     );
+}
+
+/// A reservation that manages its own retries is not a missing one: diagnosing
+/// an absent check is for a pull request that has no reservation at all. The
+/// host here answers no provider call, so reading emission evidence would fail.
+#[test]
+fn a_skipped_reservation_is_never_diagnosed_as_an_absent_check() {
+    for cause in ["base_inherited_refresh", "inherited", "auto_fix_landed"] {
+        for review in ["REVIEW_REQUIRED", "APPROVED"] {
+            let blocked = json!({
+                "number": PR_NUMBER,
+                "state": "OPEN",
+                "headRefOid": HEAD,
+                "headRefName": "task/example",
+                "baseRefName": "agent-main",
+                "mergeStateStatus": "BLOCKED",
+                "reviewDecision": review,
+                "statusCheckRollup": [{
+                    "__typename": "CheckRun",
+                    "name": "ci",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS"
+                }]
+            });
+            let step = run_recover_on(cause, NOW_MS + 60_000, blocked, true)
+                .unwrap_or_else(|error| panic!("{cause}, {review}: {error:?}"));
+            assert!(matches!(step, RefreshStep::None), "{cause}, {review}");
+        }
+    }
 }

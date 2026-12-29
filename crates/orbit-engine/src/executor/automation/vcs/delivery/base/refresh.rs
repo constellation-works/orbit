@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::HandoffCandidate;
 use orbit_types::workflow::{
-    PrBaseUpdateAdmission, PrBaseUpdateReservation, latest_bounded_pr_base_update_reservation,
+    PrBaseUpdateAdmission, PrBaseUpdateReservation, latest_pr_base_update_reservation,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -65,13 +65,18 @@ pub(in crate::executor::automation::vcs) fn recover<
     let primary = tasks.iter().min().ok_or_else(|| refused("no owner task"))?;
     let history = host.get_task_history(primary)?;
     let prior = match status.number {
-        Some(number) => {
-            latest_bounded_pr_base_update_reservation(&history, &candidate.repository, number)
-                .map_err(|why| refused(&why))?
-        }
+        Some(number) => latest_pr_base_update_reservation(&history, &candidate.repository, number)
+            .map_err(|why| refused(&why))?,
         None => None,
     };
     if let Some(prior) = prior {
+        // [ORB-26860] A base-inherited refresh is adopted by the completion
+        // that reserved it, and inherited and auto-fix updates have their own
+        // recovery. Their old deadline never bounds a later round, and they
+        // are never diagnosed below as an absent check.
+        if !prior.bounds_later_attempts() {
+            return Ok(RefreshStep::None);
+        }
         let deadline = Deadline(prior.deadline_ms.min(deadline_ms));
         // An expired mutation/wait budget cannot hide a delivery that already
         // happened. Existing-merge readback still proves the exact parents,
@@ -246,8 +251,9 @@ pub(in crate::executor::automation::vcs) fn recover<
     }
 }
 
-/// Returns the latest bounded persisted base-update reservation for this task,
-/// repository, and pull request when its original deadline has passed.
+/// Returns the latest persisted base-update reservation for this task,
+/// repository, and pull request when its original deadline has passed and
+/// still limits later attempts.
 pub(in crate::executor::automation::vcs) fn expired_reservation<H: RunLifecycle + ?Sized>(
     host: &H,
     task_id: &str,
@@ -255,15 +261,11 @@ pub(in crate::executor::automation::vcs) fn expired_reservation<H: RunLifecycle 
     pr_number: u64,
 ) -> Result<Option<PrBaseUpdateReservation>, OrbitError> {
     let history = host.get_task_history(task_id)?;
-    let Some(prior) = latest_bounded_pr_base_update_reservation(&history, repository, pr_number)
-        .map_err(|why| refused(&why))?
-    else {
-        return Ok(None);
-    };
-    Ok(Deadline(prior.deadline_ms)
-        .remaining()
-        .is_err()
-        .then_some(prior))
+    let prior = latest_pr_base_update_reservation(&history, repository, pr_number)
+        .map_err(|why| refused(&why))?;
+    Ok(prior.filter(|prior| {
+        prior.bounds_later_attempts() && Deadline(prior.deadline_ms).remaining().is_err()
+    }))
 }
 
 fn refused(reason: &str) -> OrbitError {
