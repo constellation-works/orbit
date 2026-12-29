@@ -5,7 +5,7 @@ use orbit_types::task::{CrewSource, DesktopMutationReceipt, TaskDecision};
 use super::*;
 use crate::claim::active_claim_reason;
 use crate::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
-use crate::repository::task_bundle::history_entry_row;
+use crate::repository::task_bundle::{StatusWrite, history_entry_row};
 
 impl TaskV2Store {
     pub fn read_desktop_task(
@@ -107,6 +107,12 @@ impl TaskV2Store {
                 return Ok(AtomicTaskMutationOutcome::Stale);
             }
             let old_status = b.envelope.status;
+            let status = StatusWrite::To {
+                stored: &b,
+                to: p.status.unwrap_or(old_status),
+                answers_reopening: false,
+            };
+            let mut pending = self.bundle_store.begin_pending_write(id, status)?;
             if let Some(v) = &p.fields.title {
                 b.envelope.title = v.clone();
             }
@@ -123,7 +129,6 @@ impl TaskV2Store {
             if let Some(v) = p.status {
                 b.envelope.status = v;
             }
-            let mut pending = self.bundle_store.begin_pending_write(id)?;
             if let Some(v) = &p.fields.description {
                 self.bundle_store
                     .rewrite_document(id, TaskDocumentV2::Description, v)?;

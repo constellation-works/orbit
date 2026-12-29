@@ -5,11 +5,13 @@ use orbit_types::tool::{
     AttentionKind, AttentionNext, AttentionSeverity, AttentionTask, AttentionWorkspace,
 };
 use serde_json::{Value, json};
+use url::Url;
 
 use super::subject::{self, Subject};
 use crate::app::attention::ATTENTION_AGE_BUMP_HOURS;
 use crate::app::attention::awaited_party::DECISION_AWAITS_OPERATOR;
 use crate::app::run::{ReviewHold, ReviewHoldKind};
+use crate::app::task;
 
 /// The task projection every attention item carries.
 pub(in crate::app::attention) fn attention_task(task: &Task) -> AttentionTask {
@@ -137,6 +139,14 @@ pub(in crate::app::attention) fn finalize_attention_item(
             state["act"] = json!(act);
         }
         state["decision_id"] = json!(request.id);
+        if item.kind == AttentionKind::DecisionOpen
+            && task::may_start_in_a_list(subject.runtime, subject.task, request)
+        {
+            item.detail["listed_start"] = json!({ "version": subject.task.updated_at });
+        }
+        if request.gate == DecisionGate::BlockTriage {
+            name_pull_request(&mut item, subject.task);
+        }
         if matches!(item.kind, AttentionKind::Blocked | AttentionKind::PilotHold) {
             item.cause.get_or_insert_default().decision_id = Some(request.id.clone());
         }
@@ -215,6 +225,27 @@ pub(super) fn decision_show_next(
     next
 }
 
+/// Name the task's current pull request, and its page where that is recorded,
+/// so that a reader can open what the item asks a person to judge. A task
+/// record takes any URL, and a page turns this one into a link, so only a web
+/// address is named.
+pub(super) fn name_pull_request(item: &mut AttentionItem, task: &Task) {
+    let Some(number) = task.github_pr_number() else {
+        return;
+    };
+    item.refs["pr_number"] = json!(number);
+    let page = task
+        .external_refs
+        .iter()
+        .rev()
+        .filter(|external_ref| external_ref.id == number)
+        .filter_map(|external_ref| external_ref.url.as_deref())
+        .find(|page| Url::parse(page).is_ok_and(|page| matches!(page.scheme(), "http" | "https")));
+    if let Some(page) = page {
+        item.refs["pr_url"] = json!(page);
+    }
+}
+
 pub(super) fn review_hold_attention_item(
     subject: &Subject<'_>,
     kind: AttentionKind,
@@ -258,9 +289,7 @@ pub(super) fn review_hold_attention_item(
         hold_next,
     );
     item.refs["run_id"] = json!(hold.run_id);
-    if let Some(number) = &hold.pr_number {
-        item.refs["pr_number"] = json!(number);
-    }
+    name_pull_request(&mut item, subject.task);
     if let Some(claim) = &hold.handed_off_claim {
         item.refs["claim_id"] = json!(claim.claim_id);
     }

@@ -965,6 +965,8 @@ pub(super) fn update_task_locked(
                 operator_comment: comment_only
                     && operator_write
                     && !agent_context_declared(&orbit_common::Env::capture()),
+                answers_reopening: operator_write
+                    && !agent_context_declared(&orbit_common::Env::capture()),
                 ..TaskRecordUpdateParams::from(params)
             },
         )?;

@@ -444,5 +444,5 @@ fn plan_ci_rerun_observed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
     } else {
         RerunPurpose::FailedJobs
     };
-    admit_rerun(host, tasks, handoff, pr, &request, plan, purpose)
+    admit_rerun(host, tasks, handoff, &request, plan, purpose)
 }

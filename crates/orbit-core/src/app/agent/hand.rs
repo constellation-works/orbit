@@ -25,7 +25,8 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{InvocationQuery, TaskRow};
 use orbit_types::identity::{crew_reference_base, infer_agent_family_from_model};
 use orbit_types::task::{
-    FINAL_RECOVERY_DECIDED_EVENT, RecordedFinalRecovery, TaskDecision, TaskHistoryEntry, TaskStatus,
+    CLAIM_REVOKED_EVENT, FINAL_RECOVERY_DECIDED_EVENT, RecordedFinalRecovery, TaskDecision,
+    TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 use serde_json::{Map, Value, json};
@@ -50,9 +51,6 @@ const PILOTED: &str = "piloted";
 const REVIEWED: &str = "reviewed";
 
 const RECOVERED: &str = "recovered";
-
-/// Claim recovery's history event: the only claim mutation that records it.
-const CLAIM_REVOKED_EVENT: &str = "claim_revoked";
 
 /// Who a human recovery is shown as.
 const OPERATOR: &str = "operator";

@@ -10,9 +10,11 @@ use orbit_core::app::task;
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
+use orbit_store::contract::ExecutionClaimPhase;
 use std::sync::Arc;
 
 use super::*;
+use crate::attention_observation::{expire_claim, seed_bound_claim};
 
 const RUNTIME_KINDS: [&str; 4] = ["run_failed", "run_stuck", "claim_stale", "host_unhealthy"];
 
@@ -175,6 +177,73 @@ fn a_live_cycle_reads_runtime_attention_for_its_covered_workspace() {
         RUNTIME_KINDS.len(),
         "a run without a live cycle reads nothing extra: {response}"
     );
+}
+
+#[test]
+fn the_stale_claim_item_names_the_claim_inspection_only_to_callers_it_admits() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::attention_read::the_stale_claim_item_names_the_claim_inspection_only_to_callers_it_admits",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let watched = fx.task("Watched");
+    seed_bound_claim(
+        &fx.runtime,
+        &watched,
+        "jrun-gone",
+        ExecutionClaimPhase::Running,
+        "other-host",
+    );
+    expire_claim(&fx.runtime, "claim-jrun-gone");
+    let input = json!({"kind": "claim_stale"});
+    // The further steps of the one stale-claim item `response` holds.
+    let further_steps = |response: &Value| -> Vec<Value> {
+        let items = response["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{response}");
+        assert_eq!(items[0]["next"]["tool"], "orbit.task.recover", "{response}");
+        items[0]["next"]["also"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    let assert_offers_inspection = |response: &Value| {
+        let steps = further_steps(response);
+        assert_eq!(steps.len(), 1, "{response}");
+        assert_eq!(steps[0]["tool"], "orbit.drain.claims", "{response}");
+        let command = steps[0]["command"].as_str().unwrap();
+        assert!(command.starts_with("orbit --workspace "), "{command}");
+    };
+
+    let operator = call(
+        &fx.runtime,
+        "orbit.attention",
+        input.clone(),
+        McpCapability::Operator,
+    )
+    .unwrap();
+    assert_offers_inspection(&operator);
+
+    let plain = attention(&fx, input.clone());
+    assert!(plain["items"].as_array().unwrap().is_empty(), "{plain}");
+
+    let recoverer = fx.mandate(&watched);
+    fx.grant(&recoverer, &["recover"]);
+    let run = fx.cycle_run(&recoverer, "resident-attention-recover");
+    fx.begin_cycle(&run, Utc::now());
+    fx.as_cycle_agent(&run, || {
+        assert_offers_inspection(&attention(&fx, input.clone()));
+    });
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+
+    let dispatcher = fx.mandate(&watched);
+    fx.grant(&dispatcher, &["dispatch"]);
+    let run = fx.cycle_run(&dispatcher, "resident-attention-dispatch");
+    fx.begin_cycle(&run, Utc::now());
+    fx.as_cycle_agent(&run, || {
+        let response = attention(&fx, input.clone());
+        assert!(further_steps(&response).is_empty(), "{response}");
+    });
 }
 
 #[test]

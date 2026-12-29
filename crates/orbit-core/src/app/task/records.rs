@@ -463,6 +463,20 @@ impl TaskRecordService<'_> {
             }
         }
 
+        // The history commit refuses a status change that the operator's
+        // reopening holds. A companion edit must not land before it does.
+        if params.status.is_some()
+            && !params.answers_reopening
+            && (params.has_document_changes() || params.has_artifact_changes())
+            && let Some(row) = self.store.get_task_row(id, true)?
+            && params.status != Some(row.task.status)
+            && orbit_types::task::reopening_holds(&row.history)
+        {
+            return Err(OrbitError::PolicyDenied(
+                orbit_types::task::reopening_hold_reason(id),
+            ));
+        }
+
         // A work-starting write the claim footprint guard will refuse must
         // refuse before any companion artifact, document or history write:
         // the store's in-lock guard stays authoritative, and this pre-flight
@@ -554,6 +568,7 @@ impl TaskRecordService<'_> {
                 append_comments: params.append_comments.clone(),
                 expected_status: params.expected_status.clone(),
                 operator_comment: params.operator_comment,
+                answers_reopening: params.answers_reopening,
                 planned_by: params.planned_by.clone().filter(|_| attribution_in_history),
                 implemented_by: params
                     .implemented_by

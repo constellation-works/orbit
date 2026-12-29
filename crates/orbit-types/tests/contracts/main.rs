@@ -7,6 +7,7 @@
 
 mod plugin;
 mod run_binding;
+mod session;
 mod task;
 mod tool;
 mod workflow;

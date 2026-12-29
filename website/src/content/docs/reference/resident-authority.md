@@ -363,8 +363,12 @@ request; other decision answers stay with the operator.
 
 #### Recover an abandoned drain claim
 
-`recover` also frees a task whose drain claim was abandoned. The cycle reads
-`orbit.drain.claims` for the mandate's own workspace with
+Claim recovery needs a live cycle with `recover`. A cycle without that right
+neither reads `orbit.drain.claims` (it is refused) nor recovers a claim: it asks
+the operator.
+
+With `recover`, a cycle also frees a task whose drain claim was abandoned. It
+reads `orbit.drain.claims` for the mandate's own workspace with
 `state: "active"` (or `task_id` to inspect one task), then calls
 `orbit.task.recover` with action `recover_claim`, `claim_id`, the
 `expected_phase` it read, `status` `blocked` or `backlog`, a `reason` and a

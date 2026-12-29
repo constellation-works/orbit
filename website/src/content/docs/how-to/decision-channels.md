@@ -108,10 +108,27 @@ occupied holder is refused until the open request is answered.
 
 An act request is reused only when the filer, the ordered act digests (compared
 per answer, in order) and the target bindings all match. The bindings record, at
-the raise, each named task's revision and status and each written setting's
-value. Question wording is ignored, and `--task` limits the match to that
-holder. The same filer can therefore retry unchanged acts with a revised
-question and get the existing request.
+the raise:
+
+- for a call to `orbit.task.update`, `orbit.task.repilot`, `orbit.task.reject`,
+  `orbit.task.delete`, `orbit.task.artifact.put`, `orbit.task.review_reset`,
+  `orbit.task.reconcile_review`, `orbit.task.requeue` or
+  `orbit.task.resume_delivery`, the task it targets: its revision (a digest of
+  its description and acceptance criteria) and its status, which Orbit compares
+  as well. The task is the call's `id` input, or `task_id` when `id` is absent;
+  a call with both `id` and `task_id` is refused.
+  `orbit.task.block_triage`, `orbit.workflow.land` and `orbit.workflow.refresh`
+  take a task ID but record no task binding;
+- for an `orbit.config.set` call, the setting's `key` and the value it holds
+  before the write (`unset` when none).
+
+Other task IDs in an act's input, such as a `dependencies` entry on
+`orbit.task.add`, are not bound. Changing one makes a different act, but a
+change to the state of the task that ID names does not supersede the request.
+
+Question wording is ignored, and `--task` limits the match to that holder. The
+same filer can therefore retry unchanged acts with a revised question and get
+the existing request.
 
 If the filer and act digests match but the bindings have moved, the open request
 is stale:
@@ -160,6 +177,75 @@ A single recommended `free_form` act can also settle automatically under the
 operator's [`acts.allow` rules](/reference/config/#task-ids-decisions-seeding-and-housekeeping)
 when no other option carries acts and all pre-approval conditions hold.
 A matching command alone is insufficient.
+
+### Compare the council with your own answers
+
+Before you set `acts.machine_approval` to `"on"`, run the council in
+`shadow` — ballots are recorded while you still decide every request — and
+read how often the council reached your answer:
+
+```bash
+orbit decision council-report
+orbit decision council-report --json
+```
+
+The report is read-only: it approves nothing, runs no act and changes no
+setting. Run it as the operator, in the workspace whose requests you want
+to compare. It is refused from an agent envelope: the ballots it shows
+must stay hidden from a council member while a request is open, and there
+is no MCP action for it.
+
+Only some requests enter the figures. The report scans this workspace's
+`act_request`s, including closed ones, and counts a request only when a
+council sat on it and you answered it yourself:
+
+- a request with no council record, or with no recorded answer yet, is
+  skipped;
+- a request the council itself answered (`act:council`) is counted only
+  in `council_answered`, never in an agreement denominator below, because
+  there is no operator answer to compare it with;
+- a request another automation answer settled — for example a precedent,
+  a model answer or a pre-approved `act:allow` line — is skipped entirely.
+
+For each counted request, the council *approved* when it reached its
+threshold on the option it judged, normally the recommended one. A
+council that was still open when you pressed, that passed the request up
+to you, or that could no longer reach its threshold counts as not
+approving. You approved that judged option when your answer chose it; any
+other answer counts as not approving it. The two sides *agree* when both
+approved it or neither did.
+
+Each row reports `agreed` out of `total` observations, with `share` as
+their fraction (`AGREEMENT` in the table, a percentage to one decimal;
+`null`, rendered `—`, when `total` is 0):
+
+| Row | Observations |
+|---|---|
+| `Requests` | Every request a council sat on that you answered yourself, as defined above. |
+| `Requests in shadow` | The subset of `Requests` whose council sat while `machine_approval` was `shadow`. Use this row as the pre-`"on"` evidence: in shadow the council cannot answer, so every seated request you settle is comparable. |
+| `Requests with a <kind> act` | One row per act kind (`orbit`, `script` or `free_form`) on the option the council judged, counted once per request per kind. A judged option carrying two kinds counts in both rows, so these totals can sum to more than `Requests`; a kind with no counted request has no row. |
+| `Ballots, raiser's model family` / `another model family` / `family unknown` | Individual ballots on counted requests, split by whether the member's model family matched the raiser's when both were known. One request contributes one observation per ballot cast, so ballot totals are not request totals. A ballot agrees when its `approve` verdict matches your approval of the judged option as defined above: `decline` and `pass_up` ballots agree exactly when you did not approve that option. |
+
+The summary line under the table splits the same `Requests` observations
+into four outcomes — both approved, council only, operator only, and
+neither approved — which sum to the `Requests` total. `answered by the
+council` adds the separate `council_answered` count described above.
+Read the split, not just the agreement share: agreement includes
+*neither approved*, so a high share can rest mostly on refusals to
+approve. The disagreement that matters most before turning machine
+approval on is `council only`, where the council would have released acts
+you refused; `operator only` is the opposite miss, and under `"on"` those
+requests still come to you. Check `total` beside every share — a share
+over a handful of observations moves with a single answer, and a `—`
+means nothing was counted there yet. After you set `"on"`, expect
+`council_answered` to grow and the agreement rows to cover only the
+requests you still settle yourself.
+
+In `--json`, the same figures are `requests`, `shadow_requests`,
+`by_kind`, `ballots` (`same_family`, `different_family`, `unknown_family`),
+`outcomes` (`both_approved`, `council_approved_operator_did_not`,
+`operator_approved_council_did_not`, `neither_approved`) and
+`council_answered`.
 
 ### Answer a raised decision
 

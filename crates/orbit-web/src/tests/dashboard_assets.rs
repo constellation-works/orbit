@@ -10,32 +10,48 @@ fn read_dashboard_file(path: &Path) -> String {
         .unwrap_or_else(|error| panic!("dashboard test cannot read {}: {error}", path.display()))
 }
 
-/// First-party dashboard modules (`app.js` plus `js/*.js`) as
-/// `(dashboard-relative name, source)`. Vendor bundles are third-party
-/// (`marked`, `purify`) and out of scope: the real server serves them as
-/// opaque scripts, never as relative ES-module imports.
-fn first_party_dashboard_sources() -> Vec<(String, String)> {
-    let dashboard = dashboard_dir();
-    let mut sources = vec![(
-        "app.js".to_owned(),
-        read_dashboard_file(&dashboard.join("app.js")),
-    )];
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dashboard.join("js"))
-        .expect("dashboard test cannot list js/")
-        .map(|entry| entry.expect("dashboard test cannot read js/ entry").path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "js"))
+fn collect_js_sources(dir: &Path, prefix: &str, sources: &mut Vec<(String, String)>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("dashboard test cannot list {prefix}/: {error}"))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|error| {
+                    panic!("dashboard test cannot read {prefix}/ entry: {error}")
+                })
+                .path()
+        })
         .collect();
     entries.sort();
     for path in entries {
         let name = format!(
-            "js/{}",
+            "{prefix}/{}",
             path.file_name()
-                .expect("js file has a name")
+                .expect("js entry has a name")
                 .to_string_lossy()
         );
-        sources.push((name, read_dashboard_file(&path)));
+        if path.is_dir() {
+            collect_js_sources(&path, &name, sources);
+        } else if path.extension().is_some_and(|ext| ext == "js") {
+            sources.push((name, read_dashboard_file(&path)));
+        }
     }
+}
+
+fn first_party_dashboard_sources_from(dashboard: &Path) -> Vec<(String, String)> {
+    let mut sources = vec![(
+        "app.js".to_owned(),
+        read_dashboard_file(&dashboard.join("app.js")),
+    )];
+    collect_js_sources(&dashboard.join("js"), "js", &mut sources);
     sources
+}
+
+/// First-party dashboard modules (`app.js` plus `js/**/*.js`) as
+/// `(dashboard-relative name, source)`. Vendor bundles are third-party
+/// (`marked`, `purify`) and out of scope: the real server serves them as
+/// opaque scripts, never as relative ES-module imports.
+fn first_party_dashboard_sources() -> Vec<(String, String)> {
+    first_party_dashboard_sources_from(&dashboard_dir())
 }
 
 fn is_word_byte(byte: u8) -> bool {
@@ -344,6 +360,23 @@ fn dashboard_markdown_call_sites_use_sanitizing_wrapper() {
     assert!(
         !by_name("js/plugins.js").contains("innerHTML = source"),
         "plugin source must not be assigned as raw innerHTML"
+    );
+    // Negative check: confirm the recursive walker catches a planted raw
+    // `marked` call placed inside a `js/` subdirectory.
+    let planted = tempfile::tempdir().expect("create temp dashboard fixture");
+    let nested = planted.path().join("js/shared");
+    std::fs::create_dir_all(&nested).expect("create nested js/shared dir");
+    std::fs::write(planted.path().join("app.js"), "").expect("write fixture app.js");
+    std::fs::write(nested.join("planted.js"), "export const x = marked(src);\n")
+        .expect("write fixture planted.js");
+    let fixture_sources = first_party_dashboard_sources_from(planted.path());
+    let planted_entry = fixture_sources
+        .iter()
+        .find(|(name, _)| name == "js/shared/planted.js")
+        .expect("walker must recurse into js/ subdirectories");
+    assert!(
+        calls_raw_marked(&planted_entry.1),
+        "walker must flag a raw marked() call inside a js/ subdirectory"
     );
 }
 

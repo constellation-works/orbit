@@ -838,6 +838,73 @@ fn governed_decision_answers_require_operator_and_missing_is_not_found() {
     );
 }
 
+/// A request final recovery stored is shown with short words, whenever it was
+/// opened. The words of anyone else, and of a closed request, stay.
+#[test]
+fn only_final_recoverys_own_answers_are_shown_in_short_words() {
+    isolated(
+        "decisions::only_final_recoverys_own_answers_are_shown_in_short_words",
+        || {
+            let fixture = Fixture::new();
+            let runtime = &fixture.runtime;
+            let server = fixture.server(true);
+            for (raised_by, id, label, shown) in [
+                ("final_recovery", "done", "Done — requeue", "Try again"),
+                ("final_recovery", "done", "Requeue the task", "Try again"),
+                (
+                    "final_recovery",
+                    "done",
+                    "Requeue the task (candidate is discarded)",
+                    "Try again",
+                ),
+                (
+                    "final_recovery",
+                    "dismiss",
+                    "Keep blocked",
+                    "Leave it stopped",
+                ),
+                ("final_recovery", "1", "Keep blocked", "Keep blocked"),
+                (
+                    "final_recovery",
+                    "done",
+                    "Requeue on crew x",
+                    "Requeue on crew x",
+                ),
+                ("block_triage", "dismiss", "Keep blocked", "Keep blocked"),
+            ] {
+                let mut request = blocked_task_with_request(runtime, label);
+                request.id = format!("{}-own", request.id);
+                request.raised_by = raised_by.into();
+                request.answers[0].id = id.into();
+                request.answers[0].label = label.into();
+                orbit_core::test_support::EngineHost::new(runtime)
+                    .apply_task_automation_update(
+                        &request.task_id,
+                        TaskAutomationUpdate {
+                            append_history: vec![request.history_entry("system")],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                let read = super::support::json_ok(server.get(&format!(
+                    "/api/decisions/{}?task_id={}",
+                    request.id, request.task_id
+                )));
+                let answer = &read["answers"][0];
+                assert_eq!(answer["label"], shown, "{raised_by} {id}: {read}");
+                let kept = answer["consequence"] == request.answers[0].consequence.as_str();
+                assert_eq!(kept, label == shown, "{read}");
+                let sentence = answer["consequence"].as_str().unwrap();
+                assert_eq!(
+                    sentence.ends_with("The reviewed candidate is discarded."),
+                    label.contains("discarded"),
+                    "{read}"
+                );
+            }
+        },
+    );
+}
+
 /// [ORB-43189] Answering a superseded, expired or already-answered request
 /// returns its typed refusal code, `GET /api/decisions/{id}` reports the
 /// closed state so the dashboard can reload or dismiss the card, and open

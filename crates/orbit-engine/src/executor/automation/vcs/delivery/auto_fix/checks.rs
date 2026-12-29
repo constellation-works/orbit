@@ -383,6 +383,9 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
                     reason,
                 });
             }
+            CiRerunStep::SendFailed(reason) => {
+                return Ok(CiRerunRecovery::Stopped(reason));
+            }
             // [ORB-26860] The completion decides whether this failure is
             // base-inherited and refreshes the head once, or holds.
             CiRerunStep::NoEditRerunFailed(reason) => {
@@ -418,7 +421,9 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
             Ok(CiRerunRecovery::Waiting(reason))
         }
         CiRerunStep::Acted { .. } => Ok(CiRerunRecovery::Retried),
-        CiRerunStep::BudgetSpent(reason) => Ok(CiRerunRecovery::Stopped(reason)),
+        CiRerunStep::BudgetSpent(reason) | CiRerunStep::SendFailed(reason) => {
+            Ok(CiRerunRecovery::Stopped(reason))
+        }
         CiRerunStep::NoEditRerunFailed(reason) => Ok(CiRerunRecovery::Held {
             refusal: DeliveryRefusal::RepairDispatched,
             reason,

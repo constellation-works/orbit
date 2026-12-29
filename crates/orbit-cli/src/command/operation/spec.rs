@@ -6,10 +6,7 @@
 //! error suppression. Adding a [`Commands`] variant therefore requires one
 //! new operation arm and the compiler rejects an incomplete registry.
 
-#![expect(
-    clippy::arbitrary_source_item_ordering,
-    reason = "dispatch macros must precede their pub(super) re-export for operation::registry"
-)]
+mod dispatch;
 
 use orbit_common::Env;
 use orbit_common::OrbitError;
@@ -30,18 +27,8 @@ use crate::entry::resolved::Resolved;
 use crate::output::common::sink::OutputMode;
 use crate::plugin_cli::PluginGroupInvocation;
 
+pub(super) use dispatch::{boxed_context_dispatch, core_dispatch, core_env_dispatch};
 pub use orbit_core::app::CommandMeta;
-
-/// Dispatch a command that runs through an app's `exec` and reads the
-/// caller's environment.
-macro_rules! core_env_dispatch {
-    ($variant:ident) => {{
-        |command, context| match command {
-            Commands::$variant(command) => command.execute_with_env(context.core()?, context.env),
-            _ => dispatch_mismatch(stringify!($variant)),
-        }
-    }};
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeNeed {
@@ -331,30 +318,6 @@ impl CommandOperation {
         self
     }
 }
-
-/// Dispatch a command that runs through an app's `exec`, handing it the
-/// opaque `Core` instead of the runtime.
-macro_rules! core_dispatch {
-    ($variant:ident) => {{
-        |command, context| match command {
-            Commands::$variant(command) => ExecuteCore::execute(command, context.core()?),
-            _ => dispatch_mismatch(stringify!($variant)),
-        }
-    }};
-}
-
-/// Dispatch a command whose subcommands read the dispatch context (core and env).
-macro_rules! boxed_context_dispatch {
-    ($variant:ident) => {{
-        |command, context| match command {
-            Commands::$variant(command) => (*command).execute_in(&context),
-            _ => dispatch_mismatch(stringify!($variant)),
-        }
-    }};
-}
-
-// Shared only with the sibling registry; dispatch helpers stay inside operation.
-pub(super) use {boxed_context_dispatch, core_dispatch, core_env_dispatch};
 
 pub(super) fn dispatch_mismatch(variant: &str) -> CommandOut {
     Err(OrbitError::Execution(format!(

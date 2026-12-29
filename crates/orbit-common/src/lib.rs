@@ -38,7 +38,8 @@ pub use error::{
     ArtifactOrigin, ArtifactOriginMode, ArtifactPayloadFault, BoundWorkspace, BoundWorkspaceRemedy,
     CandidateAbsorbed, ClaimRefusalKind, ConflictedFile, DecisionRefusalCode,
     DependencyNotDelivered, ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure,
-    GithubCoreQuotaHold, HostRegistryCode, JSON_RPC_INVALID_PARAMS_CODE, LOCK_BUSY_ERROR_CODE,
+    GithubCoreQuotaHold, HostRegistryCode, JSON_RPC_INVALID_PARAMS_CODE,
+    JSON_RPC_INVALID_REQUEST_CODE, JSON_RPC_METHOD_NOT_FOUND_CODE, LOCK_BUSY_ERROR_CODE,
     McpErrorSurface, NotFoundKind, NoticeRefusalCode, OUTCOME_UNKNOWN_ERROR_CODE, OrbitError,
     PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle,
     REQUEUE_REASON_REQUIRED_MESSAGE, RecoverableVcsConflict, RemoteToolCode,
@@ -46,7 +47,8 @@ pub use error::{
     SourceRepairReaderText, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
     TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
     UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
-    is_lock_busy_message, not_found_guidance, source_repair_reader_text,
+    is_lock_busy_message, json_rpc_peer_request_response, not_found_guidance,
+    source_repair_reader_text,
 };
 pub use model::pricing::derive_cost_usd;
 pub use tracing;

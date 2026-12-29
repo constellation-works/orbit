@@ -5,7 +5,7 @@
 //! rows to the bundle as raw JSON lines.
 
 use orbit_store::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams};
-use orbit_types::task::{TaskComment, TaskHistoryEntry};
+use orbit_types::task::{OPERATOR_TASK_REOPENED_EVENT, TaskComment, TaskHistoryEntry};
 
 use super::*;
 
@@ -117,6 +117,53 @@ fn a_mutation_receipt_is_a_typed_field_and_replays_on_it() {
     );
     assert_eq!(history(&owner, &task.id), events);
     assert_eq!(comments(&owner, &task.id), written);
+}
+
+#[test]
+fn a_mutation_does_not_move_a_task_the_operator_reopened() {
+    if !allocation_admission_isolated(
+        "mutation_receipts::a_mutation_does_not_move_a_task_the_operator_reopened",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    let task = owner.create_task("Reopened");
+    owner
+        .backends
+        .task
+        .history
+        .update_task_history(
+            &task.id,
+            TaskHistoryUpdateParams {
+                actor: "operator".to_string(),
+                status: Some(TaskStatus::Review),
+                status_event: Some(OPERATOR_TASK_REOPENED_EVENT.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut params = mutation(&owner, &task.id, "op-moves");
+    params.status = TaskStatus::Backlog;
+    let before = history(&owner, &task.id);
+    let refused = owner
+        .backends
+        .task
+        .task
+        .apply_atomic_task_mutation(&task.id, &params)
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("the operator reopened task"),
+        "{refused}"
+    );
+    assert_eq!(history(&owner, &task.id), before);
+
+    // A mutation that keeps the status is no answer and stays allowed.
+    params.status = TaskStatus::Review;
+    assert_eq!(
+        apply(&owner, &task.id, &params),
+        AtomicTaskMutationOutcome::Applied
+    );
 }
 
 #[test]

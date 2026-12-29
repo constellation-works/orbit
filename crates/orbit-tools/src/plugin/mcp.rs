@@ -739,7 +739,7 @@ impl McpSession {
             // server ping may carry the very id this request is waiting on.
             // A request of its own carries an id that must be answered; a
             // notification is skipped.
-            if let Some(server_method) = message.get("method").and_then(Value::as_str) {
+            if let Some(server_method) = message.get("method") {
                 if let Some(server_id) = message_id.cloned() {
                     self.answer(&server_id, server_method, deadline)?;
                 }
@@ -775,19 +775,12 @@ impl McpSession {
     /// that never comes, and the call dies at the deadline with the child
     /// killed as unresponsive [ORB-12820]. Orbit declares no capabilities in
     /// `initialize`, so `ping` — which every MCP client owes — is the one
-    /// method it serves and the rest are method-not-found.
-    fn answer(&mut self, id: &Value, method: &str, deadline: Instant) -> Result<(), String> {
-        let response = match method {
-            "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
-            _ => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": {
-                    "code": -32601,
-                    "message": format!("orbit's plugin host does not serve '{method}'"),
-                },
-            }),
-        };
+    /// method it serves, other named methods are method-not-found, and
+    /// non-string methods are invalid requests.
+    fn answer(&mut self, id: &Value, method: &Value, deadline: Instant) -> Result<(), String> {
+        let response = orbit_common::json_rpc_peer_request_response(id, method, |method| {
+            format!("orbit's plugin host does not serve '{method}'")
+        });
         self.send(&response, deadline)
     }
 

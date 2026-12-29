@@ -71,6 +71,7 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
             "/tasks/completion-by-complexity",
             get(tasks::completion_by_complexity),
         )
+        .route("/tasks/answer", post(tasks::answer_task_list))
         .route("/tasks/create", post(tasks::create::create_proposal))
         .route("/tasks/all", get(workspaces::list_all_tasks))
         .route("/tasks/search", get(task_search::search_dashboard_tasks))
@@ -127,6 +128,8 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         .route("/tasks/{id}/reject", post(tasks::reject_task_action))
         .route("/tasks/{id}/archive", post(tasks::archive_task_action))
         .route("/tasks/{id}/close", post(tasks::close_task_action))
+        .route("/tasks/{id}/reopen", post(tasks::reopen_task_action))
+        .route("/tasks/{id}/awaited-approval", get(tasks::awaited_approval))
         .route("/decisions", get(decisions::list_decisions))
         .route("/decisions/{id}", get(decisions::show_decision))
         .route("/decisions/{id}/answer", post(decisions::answer_decision))

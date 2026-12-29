@@ -191,7 +191,7 @@ A release that already carries a Linux-only manifest cannot gain a macOS bundle 
 
 A backfill, a tag-push publish and a rerun for the same tag attach assets one at a time. The active publisher finishes while later attempts stay queued. A waiting run then sees the finished manifest, so a full plan after a Linux-only publish stops before uploading the macOS disk image.
 
-A different tag publishes on its own. Check the release's assets afterwards with the verification commands in [desktop/README.md](../../desktop/README.md#releases).
+A different tag publishes on its own. Check the release's assets afterwards with the [verification commands](./RB-52-desktop-release.md#verify-a-download).
 
 <a id="cursor-marketplace-listing"></a>
 
@@ -323,9 +323,9 @@ The `@orbit-tools` npm scope requires publish-time 2FA. Maintainers publish npm 
 
 GitHub Releases require Actions secret `ORBIT_RELEASE_SIGNING_KEY_PEM`, a PEM-encoded private key whose public half matches [`npm/release-signing.pub`](../../npm/release-signing.pub). The release workflow signs `orbit-checksums.txt` as `orbit-checksums.txt.sig`. `install.sh`, the npm postinstall and `orbit update` verify that signature before trusting release-hosted SHA-256 values.
 
-The same key signs `orbit-desktop-checksums.txt` for the desktop app (Orbit's Tauri dashboard shell). The app verifies that signature before offering an update ([desktop/README.md](../../desktop/README.md#auto-update)).
+The same key signs `orbit-desktop-checksums.txt` for the desktop app (Orbit's Tauri dashboard shell). The app verifies that signature before offering an update. An app older than the release that first ships a successor key rejects that key's first update; update it by hand once.
 
-Desktop release jobs run on every release tag unless repository variable `ORBIT_DESKTOP_RELEASE` is `false`. Linux bundles need no extra secret. The macOS bundle needs six Apple signing and notarization secrets ([desktop/README.md](../../desktop/README.md#one-time-setup)); without all six, the release skips only macOS and warns which secrets are missing.
+Desktop release jobs run on every release tag unless repository variable `ORBIT_DESKTOP_RELEASE` is `false`. Linux bundles need no extra secret. The macOS bundle needs six Apple signing and notarization secrets ([RB-52](./RB-52-desktop-release.md#set-up-apple-signing-one-time)); without all six, the release skips only macOS and warns which secrets are missing.
 
 <a id="signed-release-version"></a>
 
@@ -422,4 +422,4 @@ Missing `npm` or `gh` skips that remote check with a stderr note. Local Cargo, n
 - [RELEASING.md](../../RELEASING.md) — high-level release checklist, branch promotion policy and changelog rules
 - [RB-14-qa-full-sweep.md](./RB-14-qa-full-sweep.md) — full pre-release QA sweep
 - [RB-11-linux-sandbox.md](./RB-11-linux-sandbox.md) — Linux sandbox and bundled Bubblewrap fallback
-- [desktop/README.md](../../desktop/README.md) — desktop app releases, Apple signing setup and auto-update
+- [RB-52-desktop-release.md](./RB-52-desktop-release.md) — desktop app packages, retries and Apple signing setup

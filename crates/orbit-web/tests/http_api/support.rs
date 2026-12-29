@@ -1138,7 +1138,7 @@ pub(super) fn serve_fixture() {
 }
 
 /// Open the fixture workspace registered under `global`.
-fn open_fixture_runtime(global: &Path) -> FixtureRuntime {
+pub(super) fn open_fixture_runtime(global: &Path) -> FixtureRuntime {
     let registry = orbit_registry::workspace_registry::load_registry_from(
         &orbit_registry::workspace_registry::registry_path_for(global),
     )

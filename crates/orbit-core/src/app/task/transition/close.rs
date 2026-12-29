@@ -3,7 +3,7 @@
 use orbit_common::fs::io::{FileLockGuard, try_acquire_exclusive_file_lock};
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_store::contract::{ClaimInspection, ClaimInvocation, ClaimMutation, JobRunQuery};
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{OPERATOR_TASK_CLOSED_EVENT, TaskHistoryEntry};
 use orbit_types::workflow::{JobRunState, is_drain_job};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -357,10 +357,15 @@ pub(in crate::app::task) fn close_from_dashboard(
                     },
                     status_note: note.clone(),
                     append_history: vec![
-                        TaskHistoryEntry::new(chrono::Utc::now(), actor, "operator_task_closed")
-                            .with_note(Some(outcome)),
+                        TaskHistoryEntry::new(
+                            chrono::Utc::now(),
+                            actor,
+                            OPERATOR_TASK_CLOSED_EVENT,
+                        )
+                        .with_note(Some(outcome)),
                     ],
                     expected_status: Some(vec![task.status]),
+                    answers_reopening: true,
                     ..StoreTaskUpdateParams::from(params)
                 },
             )

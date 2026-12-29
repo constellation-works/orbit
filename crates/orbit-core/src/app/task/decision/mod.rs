@@ -39,6 +39,7 @@ mod query;
 pub(super) mod raise;
 mod rendering;
 pub(crate) mod rules;
+mod wording;
 
 pub(crate) use act::{
     call_card, checked_write_call, free_form_act_digest, operator_session, script_act_digest,
@@ -83,6 +84,8 @@ pub(crate) use raise::{
     decision_human_crew, has_open_plugin_decision, is_plugin_decision_holder,
     raise_orbit_decision_request,
 };
+pub(in crate::app::task) use wording::RESUME_PR_LABEL;
+pub(crate) use wording::shown_answer;
 
 #[cfg(feature = "test-support")]
 pub(crate) use answering::answer_checkpoint;
