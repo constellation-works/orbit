@@ -243,9 +243,24 @@ fn pilot_state(generation: u64, members: MemberState) -> AutomationState {
     }
 }
 
+/// Create an old store's file as owner-only (0600) before Orbit opens it. Orbit
+/// repairs an ordinary (0644) store file to 0600 only where it can do so safely,
+/// and refuses elsewhere on purpose (ORB-20977), so the fixture must not depend
+/// on the umask.
+fn create_owner_only_database(path: &Path) {
+    std::fs::File::create(path).expect("create owner-only database fixture");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .expect("restrict database fixture to its owner");
+    }
+}
+
 /// A store as a binary before the member repairs left it: the store ledger
 /// at v48 and automation at v3, holding `state`. `seed` adds other rows.
 fn automation_v3_store(path: &Path, state: &AutomationState, seed: impl FnOnce(&Connection)) {
+    create_owner_only_database(path);
     let conn = Connection::open(path).expect("open fixture database");
     run_store_migrations(&conn, before_absorption(), None).expect("migrate to v48");
     open_feature(&conn, "automation", &registry("automation")[..3]).expect("automation v3");
