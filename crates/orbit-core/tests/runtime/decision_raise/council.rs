@@ -312,6 +312,67 @@ impl Council {
             .remove(0)
     }
 
+    /// The number of history entries stored for `task_id`.
+    fn history_len(&self, task_id: &str) -> usize {
+        task::get_task_row(self.fx.runtime.stored(), task_id)
+            .unwrap()
+            .history
+            .len()
+    }
+
+    /// The versioned snapshot, the bounded view paged one entry at a time and
+    /// the dashboard summary row of `holder` all serve `visible` history
+    /// entries, with the ballot carrying `note` among them only when
+    /// `unsealed`.
+    fn assert_paged_history(&self, holder: &str, note: &str, visible: usize, unsealed: bool) {
+        let workspace = self.fx.runtime.base().workspace_id().unwrap();
+        let show = |input: Value| {
+            orbit_core::adapter::tool_execution::run_tool(
+                &self.fx.runtime,
+                "orbit.task.show",
+                input,
+            )
+            .unwrap()
+        };
+
+        let snapshot = show(json!({"id": holder, "workspace": workspace, "snapshot": true}));
+        assert_eq!(snapshot["history_total"], visible, "{snapshot}");
+        assert_eq!(snapshot["history"].as_array().unwrap().len(), visible);
+        assert_eq!(snapshot.to_string().contains(note), unsealed, "{snapshot}");
+
+        let mut paged = Vec::new();
+        for offset in 0..visible {
+            let page = show(json!({
+                "id": holder,
+                "workspace": workspace,
+                "view": "bounded",
+                "history_offset": offset,
+                "limit": 1,
+            }));
+            assert_eq!(page["history_total"], visible, "{page}");
+            let next = Some(offset + 1).filter(|next| *next < visible);
+            assert_eq!(
+                page["history_pagination"]["next_offset"],
+                json!(next),
+                "{page}"
+            );
+            paged.extend(page["history"].as_array().unwrap().clone());
+        }
+        assert_eq!(Value::Array(paged), snapshot["history"]);
+
+        let row = task::get_task_row(self.fx.runtime.stored(), holder).unwrap();
+        let rows = task::exec(
+            &core_for_command(self.fx.operator()),
+            Command::Read(task::Read::Rows(Box::new(task::RowsRead {
+                rows: vec![row],
+                riskiness: None,
+            }))),
+        )
+        .and_then(task::Outcome::into_rows)
+        .unwrap();
+        assert_eq!(rows[0]["history_count"], visible, "{}", rows[0]);
+    }
+
     fn status(&self, task_id: &str) -> TaskStatus {
         task::get_task(self.fx.runtime.stored(), task_id)
             .unwrap()
@@ -2418,6 +2479,11 @@ fn open_council_ballots_stay_sealed_on_task_reads_and_resident_cards() {
         "task list history projection must not expose open council ballots: {list_text}"
     );
 
+    // 3b. The versioned and bounded pages and the summary row leave the ballot
+    // out of their entries and their counts.
+    let stored = council.history_len(&holder);
+    council.assert_paged_history(&holder, distinctive_note, stored - 1, false);
+
     // 4. Residents page card (`resident::Command::Card`)
     // referencing the open act request must seal its ballots and tally.
     let mandate = task::add_task(
@@ -2573,6 +2639,8 @@ fn open_council_ballots_stay_sealed_on_task_reads_and_resident_cards() {
         closed_hist.to_string().contains(distinctive_note),
         "closed request unseals ballots in task history: {closed_hist}"
     );
+    let stored = council.history_len(&holder);
+    council.assert_paged_history(&holder, distinctive_note, stored, true);
 }
 
 fn doctor_checks_each_council_member_for_inspection() {
