@@ -36,7 +36,7 @@ attempt](#start-a-new-attempt) says how for a task in `review`. Among delivery
 holds, generic `orbit job resume` admits `operator_stopped`,
 `delivery_forge_observation_unavailable`,
 `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
-`base_chase_exhausted`, and a local `review_budget_exhausted` (after
+`delivery_task_held` (once released), `base_chase_exhausted`, and a local `review_budget_exhausted` (after
 an operator review reset). It never admits an explicit source-repair run.
 
 When a held or review PR's red checks come from a base failure the base has
@@ -71,6 +71,7 @@ base has zero required status checks.
 | `delivery_landing_conflict` | Landing needs a conflict repair, fresh validation and a new handoff. | Repair, revalidate, hand off again. |
 | `delivery_completion_conflict` | Completion found the PR branch in merge conflict with no authorized repair (no recovery checkpoint, or the one conflict refresh already ran). The task stays in review. | Repair the conflict, or rebase onto the base and push, then re-ship. |
 | `delivery_merge_in_progress` | GitHub has a merge in flight; landing's allowed read-only observations never saw the pinned head merged. The run holds and sends no other merge. | Check the PR on the forge. If merged, retry landing so merged evidence completes the handoff. Send no merge while one is in progress. Not handed back to completion. |
+| `delivery_task_held` | A delivered task carries a hold, so nothing merged. | Wait for the hold's owner; never release another's hold to get a merge. After the release a single-task PR or accepted handoff lands on the owner's next pass; for a batch or local delivery run `orbit job resume <run_id>`. |
 | `delivery_merge_quota_unsent` | The host's GitHub quota guard refused a merge before sending; the hold names the exhausted resource and reset time. The candidate stays in review; task history records the unsent request. Earlier sent or uncertain attempts keep their provenance. | After the reset, once capacity returns, run `orbit job resume <run_id>` for an owner delivery; a resident with recovery authority can also resume an authenticated core-quota hold. Completion re-reads the PR, required checks, review and merge policy before requesting a merge on the same reviewed head. An early retry or continued exhaustion holds again. |
 | `delivery_requirements_unsatisfied` | Required reviews or checks unsatisfied, none failed. Pending-only owner landings keep waiting within their check-wait budget; non-auto-fix completion with readable policy holds even when only a non-required check runs. Neither pinned nor unpinned completion arms auto-merge while waiting on pending checks: all runs wait for checks and merge synchronously once mergeable. With unreadable policy, non-auto-fix completion re-polls up to four polls without arming auto-merge. | Satisfy the named gate. A stopped authorized owner landing with typed `waiting_gate` evidence resumes automatically once a fresh observation confirms the gate cleared, at most three retries with 60/120/240-second minimum backoffs; explicit retries count. Use **Try landing again** or `orbit task retry-handoff` for other stops and after that budget. *Auto-fix pass:* a held delivery leaf goes back to completion; other deliveries: **land** the PR once the gate is satisfied and it is merge-ready, else re-ship. |
 | `delivery_base_checks_pending` | Failed checks are inherited from, or suspected to affect, the base, whose own result comes before candidate recovery. | Wait for the base's result; run no candidate recovery first. *Auto-fix pass:* completion re-reads the base. |
@@ -87,7 +88,7 @@ A task in `review` cannot be shipped again as it is. Checked against the code:
 - For held runs, `orbit job resume` admits `operator_stopped`,
   `delivery_forge_observation_unavailable`,
   `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
-  `base_chase_exhausted`, and local `review_budget_exhausted` (after an
+  `delivery_task_held` (once released), `base_chase_exhausted`, and local `review_budget_exhausted` (after an
   operator review reset).
 
 **Re-ship** a `review` task:

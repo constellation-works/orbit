@@ -56,12 +56,14 @@ fn a_held_pull_request_landing_merges_once_the_hold_is_released() {
 
 #[test]
 fn a_released_landing_still_refuses_a_check_that_turned_red() {
-    let (_sandbox, forge, head, _) = forge_fixture(false, false);
+    let (_sandbox, forge, head, base) = forge_fixture(false, false);
     forge.job(&head, passed(1, 11));
+    forge.job(&base, passed(2, 21));
     forge.with_state(|s| s.held = true);
     assert_held(&land_now(&forge).expect_err("held"));
     forge.with_state(|s| s.held = false);
     forge.job(&head, failed(1, 12, CANDIDATE_ERROR));
+    forge.set_after_rerun(failed(1, 13, CANDIDATE_ERROR));
     land_now(&forge).expect_err("a red check refuses the merge");
     assert_not_sent(&forge, &["pr.merge"], "red check");
 }

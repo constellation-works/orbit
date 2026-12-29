@@ -25,6 +25,7 @@ crate::scenario_table!(
     a_held_task_is_merged_once_after_its_hold_is_released,
     a_released_hold_leaves_the_completion_rule_in_force,
     a_hold_on_another_task_of_the_delivery_holds_the_merge,
+    setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold,
     a_bare_no_drain_tag_does_not_hold_the_merge,
     a_delivery_without_completion_authority_records_who_merges_it,
     a_stopped_authorised_run_is_not_reported_as_unauthorised,
@@ -670,11 +671,97 @@ fn a_released_hold_leaves_the_completion_rule_in_force() {
     assert_not_landed(&fx, &forge, &task, "the rule alone");
 }
 
+/// Whoever sets a hold learns what of the task still moves, and the review
+/// wait then shows the hold's own words and how to end it.
+fn setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold() {
+    use orbit_core::app::task::{TaskUpdateAuthority, TaskUpdateParams, TaskWriteScreen};
+    use orbit_types::task::{TaskHoldInput, TaskHoldText};
+
+    let (fx, _forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    let hold = |id: &str| {
+        let params = TaskUpdateParams {
+            hold: Some(TaskHoldInput::Set(TaskHoldText {
+                reason: "Wait for the vendor".into(),
+                until: "Release is confirmed".into(),
+            })),
+            ..Default::default()
+        };
+        task::update_task_screened(
+            &fx.runtime,
+            id,
+            params,
+            &TaskWriteScreen::default(),
+            TaskUpdateAuthority::default(),
+            None,
+            None,
+        )
+        .unwrap()
+        .warnings
+        .join("\n")
+    };
+    let idle = fx.add_task("nothing runs yet", TaskStatus::Backlog, &[]);
+    assert!(!hold(&idle).contains("is held"));
+    let running = fx.add_task("a run works on it", TaskStatus::InProgress, &[]);
+    fx.bind_live_run(&running);
+    let run = task::get_task(fx.runtime.stored(), &running)
+        .unwrap()
+        .job_run_id
+        .unwrap();
+    let notice = hold(&running);
+    assert!(
+        notice.contains(&format!("run {run} goes on until its merge")),
+        "{notice}"
+    );
+    assert!(notice.contains("already sent"), "{notice}");
+
+    delivery_run(
+        &fx,
+        &task,
+        "done",
+        JobRunState::Held,
+        Some("delivery_task_held"),
+    );
+    assert!(hold(&task).contains("not merged while the hold stands"));
+    let next = |case: &str| -> (String, String) {
+        let answer = dispatch_tool(
+            &fx.runtime,
+            "orbit.attention",
+            json!({"kind": "review_waiting", "task": task}),
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            ToolSessionContext {
+                effective_capabilities: [McpCapability::Operator].into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .value;
+        let item = &answer["items"][0];
+        let text = |value: &Value| value.as_str().unwrap_or_else(|| panic!("{case}: {answer}"));
+        (
+            text(&item["reason"]).to_string(),
+            text(&item["next"]["command"]).to_string(),
+        )
+    };
+    let (reason, command) = next("held");
+    assert!(reason.contains("Wait for the vendor"), "{reason}");
+    assert!(command.ends_with("--release-hold"), "{command}");
+    crate::task_hold_fixture::release(&fx.runtime, &task);
+    let (reason, command) = next("released");
+    assert!(!reason.contains("Wait for the vendor"), "{reason}");
+    assert!(!command.contains("--release-hold"), "{command}");
+}
+
 /// Two tasks of one run share its pull request. Landing one of them by name
 /// waits for the other's hold too.
 fn a_hold_on_another_task_of_the_delivery_holds_the_merge() {
     let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
-    let other = fx.task("another task of the delivery");
+    let other = fx.add_task(
+        "another task of the delivery",
+        TaskStatus::Review,
+        &[LAND_PR],
+    );
     let run = delivery_run_for_tasks_at(
         &fx,
         &[&task, &other],
