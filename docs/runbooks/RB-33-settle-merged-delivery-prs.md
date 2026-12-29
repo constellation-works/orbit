@@ -92,16 +92,21 @@ A task settles only when all of these hold:
     skipped or neutral. When the policy requires checks, at least one required
     check must explicitly succeed. A host-authenticated replacement of an
     owner publication also needs an explicit required success even when the
-    policy requires none. Required review must cover the merged head, and no
-    open decision may remain. A merge by hand does not stand in for these
-    gates.
+    policy requires none. Required review must cover that head: the
+    certificate's verdict passed, its validation is complete, and its task
+    meaning still matches. Releasing unused selectors recovery added, and
+    setting or removing `no-drain`, after the certificate was issued do not
+    stale that meaning; any other change of the task does. No open decision
+    may remain. A merge by hand does not stand in for these gates.
   - If `orbit task settle-merged <task-id>` refuses for missing checks or
     review, start with the reason it prints. A direct command refusal does not
     itself write a `merge_settlement_refused` history entry; that entry is
     available only if the owner sweep later records a structured refusal (see
     [PR-close skip recovery](#interrupted-completion-check-evidence-and-pr-close-skips)).
     When complete evidence for the exact merged head becomes readable, retry
-    `orbit task settle-merged <task-id>`.
+    `orbit task settle-merged <task-id>`. If settlement refuses, inspect
+    `merge_settlement_refused` in task history and complete the missing
+    evidence for the exact merged head.
     If the preservation record, accepted head or landing branch cannot be
     established, leave the task open for delivery-pipeline recovery or
     independent operator review; a comment cannot supply publication or check
