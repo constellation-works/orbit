@@ -54,6 +54,13 @@ orbit task recover-claim <claim-id> --phase <phase> --status <status> --reason <
     post-deploy measurement, applied mutation proposals). A refused target names
     the rule. Pass the claim phase you observed; a claim that moved on is
     refused.
+  - To recover a claim held on another registered host, pass
+    `--host <host> --workspace <workspace>` (using the workspace name or `ws_*`
+    ID as that host lists it) or a host-qualified
+    `--workspace <machine_id>/<ws_id>` selector from `orbit host show` or
+    federated `orbit_workspace_list`. The command delivers through that host's
+    registered recovery tool under your operator authority; a claim ID never
+    routes by task prefix on its own.
 
 Both refuse with `stale_claim` when the owner moved on, and a replica refuses
 them with `replica_checkout`. A returning worker after revocation receives

@@ -461,8 +461,18 @@ pub fn decision_request_shown(
             .find(|request| request.id == request_id)
             .map(|request| {
                 let mut value = decision_request_json(&request);
+                if request.state == DecisionRequestState::Open
+                    && request.gate == DecisionGate::BlockTriage
+                    && let Ok(task) = task::observe_task(rt.stored(), &owner)
+                    && let Ok(history) = task::get_task_history(rt.stored(), &owner)
+                    && let Some(resume_check) = super::admissibility::decision_resume_check_json(
+                        rt, &task, &history, &request,
+                    )
+                {
+                    value["resume_check"] = resume_check;
+                }
                 super::act::attach_act_cards(
-                    rt.host(),
+                    rt,
                     &TaskJob(rt),
                     &request,
                     &mut value,
@@ -527,7 +537,7 @@ pub(crate) fn decision_projection_key(rt: &Host) -> String {
     let mut tools = rt.allowlist_known_tool_names();
     tools.sort();
     orbit_common::security::release::sha256_hex(
-        json!(["decision-projection-v6", std::env::consts::OS, tools])
+        json!(["decision-projection-v7", std::env::consts::OS, tools])
             .to_string()
             .as_bytes(),
     )

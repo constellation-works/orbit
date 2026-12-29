@@ -2,8 +2,8 @@
 title: Experiments — Design
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-12-23
-last_validated: 2026-12-06
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: experiments
 doc_role: design
@@ -318,7 +318,8 @@ these until [ORB-22808] removed them and fixed both at those defaults; they are 
 ### Surfaces
 
 - **Tools and CLI.** `orbit.experiment.{create, update, clone, start, pause, resume, reweight,
-  assign, conclude, abandon, delete, show, list, readout}` and the matching `orbit experiment` verbs.
+  assign, conclude, abandon, delete, show, list, readout}`. The CLI uses `add` for
+  `orbit.experiment.create` and `remove` for `orbit.experiment.delete`; other listed verbs match.
   `update` works only in `draft`. Creating, starting, reweighting, forcing and concluding are
   operator actions; agents may read. [ORB-20370] added operator-only deletion: a draft,
   concluded or abandoned experiment can be deleted only when it has no concluded arm and

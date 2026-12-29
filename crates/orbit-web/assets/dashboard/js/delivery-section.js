@@ -316,9 +316,18 @@ function dialogFor(key, claim, state, run) {
 
 // --- the state --------------------------------------------------------------
 
+/// `shown` laid over a hidden copy of `replaced`, so a line that changes while a
+/// read is in flight keeps its height and nothing below it moves.
+export function inPlaceOf(replaced, shown) {
+  return el("span", { class: "delivery-in-place" }, [
+    el("span", { class: "delivery-replaced", text: replaced }),
+    el("span", { text: shown }),
+  ]);
+}
+
 /// The state block: a dot and a line, or a box when a person must act. With
 /// `warning` it is the short form above the other tabs.
-function buildStateBlock(claim, state, offers, { pullRequest, press, told = new Set(), warning = false, readError = null }) {
+function buildStateBlock(claim, state, offers, { pullRequest, press, told = new Set(), warning = false, idPrefix = "delivery-state", readError = null, reading = false }) {
   const { needs } = state;
   const readFailed = Boolean(readError);
   const asks = readFailed || needs === "person" || offers[needs]?.allowed === true;
@@ -330,7 +339,12 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
     if (offers[key]?.allowed) buttons.push(actionButton(key, text, (button) => press(key, button), className));
   };
   if (readFailed) {
-    buttons.push(actionButton("read-retry", "Retry read", (button) => press("read-retry", button)));
+    const retry = actionButton("read-retry", reading ? "Reading…" : "Retry read", (button) => press("read-retry", button));
+    if (reading) {
+      retry.disabled = true;
+      retry.setAttribute("aria-busy", "true");
+    }
+    buttons.push(retry);
   } else {
     if (needs === "approve") offered("approve", "Approve for landing", "go");
     if (state.kind === "stopped" || state.kind === "uncertain") offered("retry", "Try landing again…");
@@ -339,14 +353,14 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
   }
   const boxed = state.kind === "uncertain" ? ["retry"] : [needs];
   const refusals = readFailed ? [] : refusalTexts(offers, boxed, told);
-  const readErrorLine = readFailed
-    ? el("p", {
-      class: "delivery-why delivery-read-error",
-      role: "alert",
-      text: `Last-known state. ${sentence(`Delivery state could not be read: ${readError?.message || readError}`)} Retry the read to confirm actions.`,
-    })
-    : null;
-  const id = `${warning ? "delivery-warning" : "delivery-state"}-${claim.claim_id || "claim"}`;
+  let readErrorLine = null;
+  if (readFailed) {
+    const failure = `Last-known state. ${sentence(`Delivery state could not be read: ${readError?.message || readError}`)} Retry the read to confirm actions.`;
+    readErrorLine = el("p", { class: "delivery-why delivery-read-error", role: reading ? "status" : "alert" }, [
+      reading ? inPlaceOf(failure, "Last-known state. Reading delivery state…") : failure,
+    ]);
+  }
+  const id = `${idPrefix}-${claim.claim_id || "claim"}`;
   const started = whenNode(claim.created_at);
   const block = el("section", {
     class: `delivery-now tone-${state.tone}${asks ? " asks" : ""}`,
@@ -576,10 +590,13 @@ const WARNINGS = new Set(["uncertain", "stopped", "held", "withdrawn"]);
 /// The warning above the other tabs, or `null` when nothing needs a person.
 /// Its buttons go to the section, which has the one place that sends a request.
 /// When `readError` is set, last-known warning facts remain visible and claim
-/// actions are replaced with read recovery.
-export function buildDeliveryWarning(claims, { capabilities, completion, hold, pullRequest, readError = null, onAction }) {
+/// actions are replaced with read recovery. `idPrefix` scopes the heading's
+/// `id`: the warning above the tabs keeps `delivery-warning`, and a warning
+/// inside the Delivery panel passes `delivery-state`, so both mounted copies
+/// never share an `id`.
+export function buildDeliveryWarning(claims, { capabilities, completion, hold, pullRequest, readError = null, reading = false, onAction, idPrefix = "delivery-warning" }) {
   const claim = currentClaim(claims);
   const state = claim ? deliveryState(claim, { completion, hold }) : null;
   if (!state || !WARNINGS.has(state.kind)) return null;
-  return buildStateBlock(claim, state, offersFor(claim, capabilities), { pullRequest, press: onAction, warning: true, readError });
+  return buildStateBlock(claim, state, offersFor(claim, capabilities), { pullRequest, press: onAction, warning: true, idPrefix, readError, reading });
 }

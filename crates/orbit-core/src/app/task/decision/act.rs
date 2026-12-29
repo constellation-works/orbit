@@ -628,7 +628,7 @@ pub(super) fn moved_bindings(rt: &Stored, acts: &[DecisionAct]) -> Result<Vec<St
 /// line's digest in this workspace; a line approved before belongs in a
 /// script.
 pub(super) fn attach_act_cards(
-    rt: &Host,
+    rt_run: &Run,
     jobs: &impl TaskDispatchPort,
     request: &DecisionRequest,
     value: &mut Value,
@@ -638,11 +638,41 @@ pub(super) fn attach_act_cards(
     if request.state != DecisionRequestState::Open {
         return;
     }
+    let rt = rt_run.host();
     let acts = super::approval::host_acts(rt.base());
     for (index, answer) in request.answers.iter().enumerate() {
+        let mut any_refused = false;
         for (position, act) in answer.acts.iter().enumerate() {
             let mut card = match act {
-                DecisionAct::Orbit(act) => call_card(rt, &act.tool, &act.input, dry_run(act)),
+                DecisionAct::Orbit(orbit_act) => {
+                    let mut card =
+                        call_card(rt, &orbit_act.tool, &orbit_act.input, dry_run(orbit_act));
+                    if card.pointer("/admission/allowed").and_then(Value::as_bool) == Some(true) {
+                        let mut extra_refusals =
+                            moved_bindings(rt.stored(), std::slice::from_ref(act))
+                                .unwrap_or_default();
+                        if let Ok(backlog) = super::backlog_return::refused_backlog_returns(
+                            rt_run,
+                            std::slice::from_ref(act),
+                        ) {
+                            extra_refusals.extend(backlog);
+                        }
+                        if !extra_refusals.is_empty()
+                            && let Some(admission) =
+                                card.get_mut("admission").and_then(Value::as_object_mut)
+                        {
+                            admission.insert("allowed".to_string(), json!(false));
+                            admission
+                                .insert("denial".to_string(), json!(extra_refusals.join("; ")));
+                        }
+                    }
+                    if super::admissibility::orbit_act_discards_resumable_candidate(
+                        rt_run, orbit_act,
+                    ) {
+                        any_refused = true;
+                    }
+                    card
+                }
                 DecisionAct::Script(act) => jobs.script_act_card(act),
                 DecisionAct::FreeForm(act) => {
                     let mut card = jobs.free_form_act_card(act);
@@ -655,6 +685,9 @@ pub(super) fn attach_act_cards(
                     card
                 }
             };
+            if super::admissibility::act_card_refused(&card) {
+                any_refused = true;
+            }
             let release = super::approval::act_release(rt, acts.as_ref(), act);
             if let Some(shown) = card.as_object_mut() {
                 shown.insert("approval".to_string(), release.shown());
@@ -665,6 +698,11 @@ pub(super) fn attach_act_cards(
             {
                 shown.insert("card".to_string(), card);
             }
+        }
+        if any_refused
+            && value.get("recommended").and_then(Value::as_str) == Some(answer.id.as_str())
+        {
+            value["recommended"] = Value::Null;
         }
     }
 }

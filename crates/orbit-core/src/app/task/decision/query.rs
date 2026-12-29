@@ -429,6 +429,7 @@ fn task_decision_requests_with_audit(
         manifest,
         &mut requests,
     )?;
+    super::admissibility::recheck_open_decision_requests(rt, task, history, &mut requests);
     Ok(ProjectedDecisionRequests {
         requests,
         unreadable_pilot_evidence,

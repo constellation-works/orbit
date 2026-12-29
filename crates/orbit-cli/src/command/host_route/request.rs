@@ -221,9 +221,13 @@ fn task_call(
                     input: without_host(&invocation.input),
                     render: Render::Requeue,
                 },
+                TaskVerb::RecoverClaim => RoutedCall {
+                    name: invocation.spec.tool_name.into(),
+                    input: without_host(&invocation.input),
+                    render: Render::RecoverClaim,
+                },
                 TaskVerb::RetryHandoff
                 | TaskVerb::ResumeDelivery
-                | TaskVerb::RecoverClaim
                 | TaskVerb::RevokeHandoff
                 | TaskVerb::LocksList
                 | TaskVerb::LocksReserve
@@ -241,6 +245,11 @@ fn task_call(
         }
         _ => return Err(not_routable()),
     })
+}
+
+/// Whether `task_call` routes this workspace-scoped task verb to another host.
+pub(super) fn supports_workspace_routed_task(verb: TaskVerb) -> bool {
+    matches!(verb, TaskVerb::RecoverClaim)
 }
 
 /// A verb's tool input without the CLI-only `--host` it was routed by.

@@ -4,7 +4,22 @@
 import { captureWorkspaceVisit, el, fetchJson, formatDateTime, onWorkspaceChange, postJson, writeFailureText } from './common.js';
 import * as taskShared from './task-shared.js';
 import { forgetTaskDetailLoad } from './task-data.js';
-import { actAnswerLabel, actOutcomeNotice, answerReadOnlyNote, answerRefusal, buildActAccount, buildActRows, buildDecisionDetails, decisionDetailText, requestHasActs } from './decision-act.js';
+import {
+  actAnswerLabel,
+  actOutcomeNotice,
+  answerReadOnlyNote,
+  answerRefusal,
+  buildActAccount,
+  buildActRows,
+  buildDecisionDetails,
+  buildDecisionResumeHint,
+  closedDecisionLine,
+  decisionDetailText,
+  effectiveRecommended,
+  isStaleDecisionRefusal,
+  requestHasActs,
+  staleDecisionLine,
+} from './decision-act.js';
 
 // Long enough to read the recovery the refusal names, then gone on its own.
 // Quick-action errors use the same window. Dismiss clears it sooner.
@@ -85,7 +100,11 @@ function readsDetail(request) {
 // A load another load replaced, a workspace switch or a closed request
 // retires its entry, and a response for a retired entry is dropped.
 const decisionDetailLoads = new Map();
-onWorkspaceChange(() => decisionDetailLoads.clear());
+const dismissedClosedDecisions = new Set();
+onWorkspaceChange(() => {
+  decisionDetailLoads.clear();
+  dismissedClosedDecisions.clear();
+});
 
 function decisionDetailKey(task, requestId) {
   return `${taskShared.taskDispatchIdentity(task)}:${requestId}`;
@@ -119,7 +138,10 @@ function loadDecisionDetail(task, requestId, context) {
     }
     return { state: "loaded", request };
   }).catch((error) => ({
-    state: "error", message: error?.message || String(error),
+    state: "error",
+    message: error?.message || String(error),
+    code: error?.code || "",
+    status: error?.status || 0,
   })).then((result) => {
     if (!visit.isCurrent() || decisionDetailLoads.get(key) !== entry) return;
     decisionDetailLoads.set(key, result);
@@ -132,12 +154,13 @@ function loadDecisionDetail(task, requestId, context) {
 // consequence and risk tier, the recommended one marked.
 function detailOptions(request) {
   const answers = Array.isArray(request.answers) ? request.answers : [];
+  const recommendedId = effectiveRecommended(request);
   return answers.map((answer) => ({
     id: answer.id,
     label: answer.label,
     consequence: answer.consequence,
     risk_tier: answer.risk_tier,
-    recommended: request.recommended === answer.id,
+    recommended: recommendedId === String(answer.id),
   }));
 }
 
@@ -149,6 +172,33 @@ function retryDecisionDetail(task, requestId, context) {
     taskShared.rerender(context);
   });
   return retry;
+}
+
+function dismissClosedDecisionCard(task, requestId, context) {
+  const key = decisionDetailKey(task, requestId);
+  dismissedClosedDecisions.add(key);
+  forgetDecisionDetail(task, requestId);
+  taskShared.taskState.decisionAnswerRefusals.delete(key);
+  forgetTaskDetailLoad(task);
+  taskShared.rerender(context);
+  void taskShared.refreshTasks(context);
+}
+
+function closedDecisionNode(task, requestId, text, context) {
+  const dismiss = el("button", {
+    class: "action",
+    type: "button",
+    text: "Dismiss",
+    "aria-description": "Remove this closed decision card",
+  });
+  dismiss.addEventListener("click", (event) => {
+    event.stopPropagation();
+    dismissClosedDecisionCard(task, requestId, context);
+  });
+  return el("div", { class: "decision-pending decision-closed-row", role: "status" }, [
+    el("span", { class: "decision-closed-text", text }),
+    dismiss,
+  ]);
 }
 
 function deferredOptionsState(task, request, load, context) {
@@ -166,10 +216,13 @@ function deferredOptionsState(task, request, load, context) {
         ]),
       };
     }
-    return { node: el("div", { class: "decision-pending", role: "status", text: `This decision is ${load.request.state}.` }) };
+    return { node: closedDecisionNode(task, request.id, closedDecisionLine(load.request.state), context) };
   }
   if (load.state === "loading") {
     return { node: el("div", { class: "decision-pending", role: "status", text: "Loading answers…" }) };
+  }
+  if (load.code === "request_not_found" || load.status === 404) {
+    return { node: closedDecisionNode(task, request.id, "This decision is no longer open.", context) };
   }
   return {
     node: el("div", { class: "decision-pending" }, [
@@ -209,7 +262,9 @@ function decisionQuestion(task, request) {
 // The task's open requests, the one that expires first leading.
 export function decisionsByUrgency(task) {
   const expiry = (request) => Date.parse(request.expires_at) || Infinity;
-  return [...openDecisions(task)].sort((a, b) => expiry(a) - expiry(b) || 0);
+  return openDecisions(task)
+    .filter((request) => !dismissedClosedDecisions.has(decisionDetailKey(task, request.id)))
+    .sort((a, b) => expiry(a) - expiry(b) || 0);
 }
 
 // Open revision-bound requests already reflect supersession on the server.
@@ -326,6 +381,8 @@ export function buildDecisionCard(task, request, detail, context) {
     listed = deferred.options;
     readOnly = answerRefusal(load.request);
     if (deferred.notice) card.appendChild(deferred.notice);
+    const resumeHint = buildDecisionResumeHint(load.request);
+    if (resumeHint) card.appendChild(resumeHint);
     if (requestHasActs(load.request)) {
       actRequest = load.request;
       card.appendChild(buildActAccount(actRequest));
@@ -688,6 +745,14 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
     if (!visit.isCurrent()) return;
     decisionAnswersInFlight.delete(flightKey);
     for (const control of controls) control.disabled = false;
+    if (isStaleDecisionRefusal(error)) {
+      forgetDecisionDetail(task, requestId);
+      forgetTaskDetailLoad(task);
+      taskShared.taskState.taskActionNotice = `${task.id}: ${staleDecisionLine(error)}`;
+      taskShared.notifyDecisionAnswered();
+      await taskShared.refreshTasks(context);
+      return;
+    }
     const refusalDetail = error && error.body && typeof error.body.detail === "string"
       ? error.body.detail.trim()
       : "";

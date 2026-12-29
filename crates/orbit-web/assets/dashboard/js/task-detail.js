@@ -291,14 +291,15 @@ export function buildTaskDetail(task, context, drain = null) {
     });
     attentionSlot.replaceChildren(...(warning ? [warning] : []));
   };
-  const paintDeliveryError = (error) => {
-    claimReadState = "failed";
-    paintHoldRow(null, "failed");
+  // A read that failed, or with `reading` the retry of it that is in flight.
+  const paintDeliveryUnread = (error, reading = false) => {
+    claimReadState = reading ? "pending" : "failed";
+    paintHoldRow(null, claimReadState);
     if (!lastConsole) return;
     // Clear so a subsequent successful reread repaints even with the same payload.
     deliverySignature = null;
     const warning = buildDeliveryWarning(lastConsole.claims, {
-      ...lastConsole, pullRequest, hold: task.completion_hold, readError: error || "unknown error",
+      ...lastConsole, pullRequest, hold: task.completion_hold, readError: error || "unknown error", reading,
       onAction: (action) => taskWhyStuck.pressDeliveryAction(detail, action),
     });
     attentionSlot.replaceChildren(...(warning ? [warning] : []));
@@ -507,7 +508,8 @@ export function buildTaskDetail(task, context, drain = null) {
   delivery.appendChild(buildDeliveryPanel(task.id, {
     onTaskChanged: () => refreshTasks(context),
     onConsole: paintDelivery,
-    onConsoleError: paintDeliveryError,
+    onConsoleError: (error) => paintDeliveryUnread(error),
+    onConsoleRetry: (error) => paintDeliveryUnread(error, true),
     onContent: (rendered) => detail.setTabAvailable("delivery", rendered),
     hold: task.completion_hold,
     pullRequest,
