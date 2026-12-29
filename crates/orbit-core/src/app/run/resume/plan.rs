@@ -110,7 +110,7 @@ impl ResumePlan {
         {
             return Ok(());
         }
-        let scoped = task_ids_from_input(&self.input);
+        let scoped = self.scoped_task_ids();
         let mut visited = BTreeSet::new();
         for lineage_run_id in &self.lineage {
             if lineage_run_id != &self.source.run_id
@@ -146,6 +146,23 @@ impl ResumePlan {
             }
         }
         Ok(())
+    }
+
+    /// Tasks this resume scopes readmission and ownership checks to: the run
+    /// input's own `task_ids`, extended with any recorded `pr_open` GraphQL
+    /// quota-hold `delivery_task_ids` when the input names tasks. `None` means
+    /// the input named no task list, so all lineage-owned tasks are in scope.
+    fn scoped_task_ids(&self) -> Option<BTreeSet<String>> {
+        let mut scoped = task_ids_from_input(&self.input);
+        if let (Some(scoped), Some(hold)) = (
+            scoped.as_mut(),
+            self.resume_state
+                .as_ref()
+                .and_then(|state| state.pull_drain.pr_open_graphql_quota_hold.as_ref()),
+        ) {
+            scoped.extend(hold.delivery_task_ids.iter().cloned());
+        }
+        scoped
     }
 }
 
@@ -761,15 +778,7 @@ pub(crate) fn reconcile_resume_task_ownership(
     plan: &ResumePlan,
     resumed_run_id: &str,
 ) -> Result<Vec<String>, OrbitError> {
-    let mut scoped = task_ids_from_input(&plan.input);
-    if let (Some(scoped), Some(hold)) = (
-        scoped.as_mut(),
-        plan.resume_state
-            .as_ref()
-            .and_then(|state| state.pull_drain.pr_open_graphql_quota_hold.as_ref()),
-    ) {
-        scoped.extend(hold.delivery_task_ids.iter().cloned());
-    }
+    let scoped = plan.scoped_task_ids();
     let mut visited = BTreeSet::new();
     let mut reconciled = Vec::new();
 
