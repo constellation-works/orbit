@@ -16,6 +16,9 @@ const BELL: u8 = 0x07;
 /// ordinary characters, U+00A0 to U+00BF.
 const C1_LEAD: u8 = 0xc2;
 
+/// The second byte of the UTF-8 C1 string terminator, U+009C ST.
+const C1_ST: u8 = 0x9c;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum State {
     #[default]
@@ -33,6 +36,9 @@ enum State {
     ControlStringEscape,
     /// Holding [`C1_LEAD`] until the next byte says what it leads.
     C1Lead,
+    /// Holding [`C1_LEAD`] inside a control string until the next byte says
+    /// whether it leads the C1 string terminator.
+    ControlStringC1Lead,
 }
 
 /// Drops escape sequences and control characters from a byte stream that may be
@@ -83,6 +89,11 @@ impl TerminalFilter {
             (State::Escape | State::EscapeIntermediate, 0x30..=0x7e) => State::Text,
             (State::ControlSequence, 0x20..=0x3f) => State::ControlSequence,
             (State::ControlSequence, 0x40..=0x7e) => State::Text,
+            (State::ControlString, C1_LEAD) => State::ControlStringC1Lead,
+            (State::ControlStringC1Lead, C1_ST | BELL) => State::Text,
+            (State::ControlStringC1Lead, ESCAPE) => State::ControlStringEscape,
+            (State::ControlStringC1Lead, C1_LEAD) => State::ControlStringC1Lead,
+            (State::ControlStringC1Lead, byte) if byte != b'\n' => State::ControlString,
             (State::ControlString, BELL) => State::Text,
             (State::ControlString, ESCAPE) => State::ControlStringEscape,
             (State::ControlString, byte) if byte != b'\n' => State::ControlString,
