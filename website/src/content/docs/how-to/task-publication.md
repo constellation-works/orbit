@@ -138,7 +138,14 @@ Rebind applies the same checks as `bind`:
   or a URL with credentials is refused, as is a remote equivalent to the
   workspace's source repository.
 - The publication ID must be unused by any other workspace on this
-  machine. A fresh ID starts the cleanest new lineage.
+  machine. If you change `--remote` to a different (non-equivalent)
+  repository after a prior publish, you must use a fresh
+  `--publication-id`: reusing the previous publication ID leaves the
+  local publication cache pinned to the old remote, and the next
+  `orbit task publication publish` refuses the mismatched remote.
+  Reusing the ID is fine before the first publish, when only
+  `--branch` changes, or when the new `--remote` is an equivalent
+  spelling (for example SSH versus HTTPS) of the same repository.
 - The branch must be an ordinary `refs/heads/*` branch.
 
 `rebind` changes only this machine's record. It contacts no remote,
