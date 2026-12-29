@@ -17,7 +17,7 @@ use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::decision::act::checked_write_call;
 use crate::app::task::decision::act::operator_session;
 use crate::app::task::decision::answering::act::{
-    ActCalled, complete_when_every_act_applied, preflight_backlog_returns, run_act_apply,
+    ActCalled, complete_when_every_act_applied, preflight_acts, run_act_apply,
 };
 #[cfg(feature = "test-support")]
 use crate::app::task::decision::answering::answer_checkpoint;
@@ -47,11 +47,11 @@ pub(super) struct AnswerAuthor {
 }
 
 /// What an answer's apply step takes besides the request: the history its
-/// own status update records, and the backlog returns the delivery refused
-/// when read before the lock.
+/// own status update records, and the calls that would be refused when read
+/// before the lock.
 pub(super) struct AnswerAdmission {
     pub(super) resolution_history: Vec<TaskHistoryEntry>,
-    pub(super) backlog_refusals: Vec<String>,
+    pub(super) act_refusals: Vec<String>,
 }
 
 /// `actor_label`, returning the request as it then reads (`answered`).
@@ -314,7 +314,7 @@ pub(super) fn answer_decision_request_admitted(
     };
     // An act's backlog return is judged against the forge and the remote
     // now, with no lock held; the lock below only reads what this found.
-    let backlog_refusals = preflight_backlog_returns(rt, &located, answer_id, &actor_label)?;
+    let act_refusals = preflight_acts(rt, &located, answer_id, &actor_label)?;
     #[cfg(feature = "test-support")]
     answer_checkpoint::notify();
     let note = note
@@ -431,7 +431,7 @@ pub(super) fn answer_decision_request_admitted(
                 provenance.as_deref(),
                 AnswerAdmission {
                     resolution_history: early.clone().unwrap_or_default(),
-                    backlog_refusals: backlog_refusals.clone(),
+                    act_refusals: act_refusals.clone(),
                 },
             )?;
             deferred = effects.deferred_approval;

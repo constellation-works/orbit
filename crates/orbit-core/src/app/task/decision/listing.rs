@@ -459,16 +459,25 @@ pub fn decision_request_shown(
         Ok(requests) => requests
             .into_iter()
             .find(|request| request.id == request_id)
-            .map(|request| {
-                let mut value = decision_request_json(&request);
+            .map(|mut request| {
+                let mut resume_check = None;
                 if request.state == DecisionRequestState::Open
                     && request.gate == DecisionGate::BlockTriage
                     && let Ok(task) = task::observe_task(rt.stored(), &owner)
                     && let Ok(history) = task::get_task_history(rt.stored(), &owner)
-                    && let Some(resume_check) = super::admissibility::decision_resume_check_json(
-                        rt, &task, &history, &request,
-                    )
                 {
+                    super::admissibility::check_waiting_recommendation(
+                        rt,
+                        &task,
+                        &history,
+                        &mut request,
+                    );
+                    resume_check = super::admissibility::decision_resume_check_json(
+                        rt, &task, &history, &request,
+                    );
+                }
+                let mut value = decision_request_json(&request);
+                if let Some(resume_check) = resume_check {
                     value["resume_check"] = resume_check;
                 }
                 super::act::attach_act_cards(
@@ -936,7 +945,9 @@ pub(crate) fn insert_projected_open_decisions(
 }
 
 /// JSON for one request as the decision surfaces serve it: the stored
-/// record with its effective (derived) state. An answered plugin request
+/// record with its effective (derived) state. While it is open, each answer
+/// carries `undo`, and `recommendation` names the recommended answer with its
+/// source; `recommended` alone does not say that Orbit checked it. An answered plugin request
 /// also carries its derived `apply_state`, with the plugin's `apply_code`
 /// and `apply_summary` once the apply step recorded them. An act council's
 /// ballots are sealed until the request closes: while it is open the panel
@@ -953,6 +964,14 @@ pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
             "state": request.state.as_str(),
         })
     });
+    if request.state == DecisionRequestState::Open {
+        value["recommendation"] = json!(request.marks.recommendation);
+        for (index, answer) in request.answers.iter().enumerate() {
+            if let Some(shown) = value.pointer_mut(&format!("/answers/{index}")) {
+                shown["undo"] = json!(request.marks.undo.get(&answer.id));
+            }
+        }
+    }
     if let (Some(apply), Some(fields)) = (request.apply(), value.as_object_mut()) {
         fields.insert("apply_state".into(), json!(apply.state.as_str()));
         if let Some(code) = &apply.code {
@@ -1013,7 +1032,8 @@ pub(crate) fn board_decision_json(request: &DecisionRequest) -> Value {
 /// decision card: the short `summary`, the `human_action` of a request only a
 /// person outside Orbit can resolve, the `operator_detail` behind both, and
 /// `options` (each answer's id, label,
-/// consequence and whether it is the `recommended` one) so a surface renders
+/// consequence, `undo` mark and whether it is the `recommended` one, with
+/// `recommendation` naming the source) so a surface renders
 /// one button per option without a second read.
 pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
     let recommended = request.recommended.as_deref();
@@ -1038,9 +1058,11 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
                     "consequence": answer.consequence,
                     "risk_tier": answer.risk_tier,
                     "recommended": recommended == Some(answer.id.as_str()),
+                    "undo": request.marks.undo.get(&answer.id),
                 })
             })
             .collect::<Vec<_>>(),
+        "recommendation": request.marks.recommendation,
         "expires_at": request.expires_at.to_rfc3339(),
     });
     if let Some(summary) = &request.summary {

@@ -703,6 +703,7 @@ pub(super) fn attach_act_cards(
             && value.get("recommended").and_then(Value::as_str) == Some(answer.id.as_str())
         {
             value["recommended"] = Value::Null;
+            value["recommendation"] = Value::Null;
         }
     }
 }

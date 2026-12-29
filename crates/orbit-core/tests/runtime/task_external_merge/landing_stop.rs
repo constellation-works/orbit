@@ -15,7 +15,7 @@ use orbit_core::app::task::{
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{
     AgentDecisionOptionInput, DecisionActState, DecisionBinding, DecisionGate, DecisionRequest,
-    DecisionRequestState, Task, TaskHistoryEntry, agent_decision_answers,
+    DecisionRequestState, DecisionUndoState, Task, TaskHistoryEntry, agent_decision_answers,
 };
 use orbit_types::workflow::{JobRunState, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT};
 
@@ -229,6 +229,17 @@ fn a_stop_asks_once_after_thirty_minutes_and_never_again_for_its_head() {
     assert_eq!(raised.len(), 1, "one request before an answer: {raised:?}");
     assert_eq!(raised[0].gate, DecisionGate::ActRequest);
     assert_eq!(raised[0].filer.as_deref(), Some("owner-landing"));
+    // Orbit wrote the options: the two that make no call only record a choice.
+    let undo = |id: &str| raised[0].marks.undo[id].state;
+    assert_eq!(
+        ["1", "2", "3", "4"].map(undo),
+        [
+            DecisionUndoState::NotStated,
+            DecisionUndoState::No,
+            DecisionUndoState::Yes,
+            DecisionUndoState::Yes
+        ]
+    );
     assert_eq!(raised[0].topic, None, "never answered from precedent");
     assert_eq!(
         labels(&raised[0]),

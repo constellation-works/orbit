@@ -3,9 +3,10 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{
     AgentDecisionOptionInput, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
-    Task, TaskComplexity, TaskOrigin, TaskPriority, TaskRelation, TaskRelationType, TaskStatus,
-    TaskType, agent_decision_answers, agent_decision_options_in_answer_order,
-    decision_requests_from_history, normalize_agent_decision_topic,
+    ORBIT_REQUEST_MECHANISM, Task, TaskComplexity, TaskOrigin, TaskPriority, TaskRelation,
+    TaskRelationType, TaskStatus, TaskType, agent_decision_answers,
+    agent_decision_options_in_answer_order, decision_requests_from_history,
+    normalize_agent_decision_topic,
 };
 
 use super::plugin::question_key;
@@ -86,6 +87,9 @@ pub(crate) struct DecisionRaiseInput<'a> {
     pub(crate) mcp_session: Option<String>,
     /// Who raised it, as a pre-approved line's `by` reads it.
     pub(crate) raiser: ActRaiser<'a>,
+    /// Whether Orbit's own code wrote the question and its options. Never
+    /// taken from a caller's input.
+    pub(crate) by_orbit: bool,
 }
 
 impl DecisionRaiseInput<'_> {
@@ -386,7 +390,12 @@ impl DecisionRaiseInput<'_> {
                         gate,
                         answers.clone(),
                         DecisionBinding::for_task(&task, None),
-                        AGENT_REQUEST_MECHANISM.to_string(),
+                        if params.by_orbit {
+                            ORBIT_REQUEST_MECHANISM
+                        } else {
+                            AGENT_REQUEST_MECHANISM
+                        }
+                        .to_string(),
                         chrono::Utc::now(),
                     )
                     .with_summary(question.clone(), Some(recommended.clone()))
@@ -434,9 +443,27 @@ impl DecisionRaiseInput<'_> {
 /// human crew or is already closed, a task that already holds a different
 /// open request, malformed options, and a raise past the per-workspace or
 /// per-filer cap of open agent-raised requests.
+#[cfg(feature = "test-support")]
 pub fn raise_agent_decision_request(
     rt: &Run,
     params: AgentDecisionRaise,
+) -> Result<AgentDecisionRaised, OrbitError> {
+    raise_on_task(rt, params, false)
+}
+
+/// [`raise_agent_decision_request`] for a question and options that Orbit's
+/// own code wrote.
+pub(crate) fn raise_orbit_decision_request(
+    rt: &Run,
+    params: AgentDecisionRaise,
+) -> Result<AgentDecisionRaised, OrbitError> {
+    raise_on_task(rt, params, true)
+}
+
+fn raise_on_task(
+    rt: &Run,
+    params: AgentDecisionRaise,
+    by_orbit: bool,
 ) -> Result<AgentDecisionRaised, OrbitError> {
     let task_id = {
         let trimmed = params.task_id.trim();
@@ -452,6 +479,7 @@ pub fn raise_agent_decision_request(
         filer: params.filer,
         mcp_session: None,
         raiser: ActRaiser::default(),
+        by_orbit,
     }
     .raise()
 }

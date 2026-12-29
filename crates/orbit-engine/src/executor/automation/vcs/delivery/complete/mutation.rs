@@ -243,7 +243,7 @@ fn source_repair_hold_suffix(run_id: &str) -> String {
          `orbit job resume {run_id}` is refused because operator source-repair authority covers \
          one attempt only; after the reset, inspect and submit a new explicit source-repair \
          request (if this attempt published a new head), review and merge the pull request and \
-         run `orbit task settle-merged`, or discard it back to backlog"
+         run `orbit task settle-merged <task-id>`, or discard it back to backlog"
     )
 }
 

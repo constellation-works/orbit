@@ -665,6 +665,10 @@ pub(crate) fn declined_quota_record_holds_the_run_without_a_record() {
                 "{guard}: {message}"
             );
             assert!(
+                message.contains("`orbit task settle-merged <task-id>`"),
+                "{guard}: {message}"
+            );
+            assert!(
                 !message.contains("resuming the held run reads the forge again"),
                 "{guard}: {message}"
             );
