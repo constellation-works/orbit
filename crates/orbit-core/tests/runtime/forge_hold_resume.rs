@@ -1092,3 +1092,68 @@ fn forge_expiry_honors_typed_and_legacy_auto_fix_resume_coupling_and_leaves_revi
         "forge expiry leaves review tasks untouched"
     );
 }
+
+#[test]
+fn search_repairs_a_task_after_index_lock() {
+    if run_isolated_test("forge_hold_resume::search_repairs_a_task_after_index_lock") {
+        return;
+    }
+    let fx = Fixture::new();
+    let task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Search repair fixture".into(),
+            description: "original text".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stores = fx.runtime.stored().stores();
+    let index = stores.lexical_index().unwrap().store().unwrap();
+    let lock = rusqlite::Connection::open(&fx.runtime.base().persistence().semantic_db).unwrap();
+    let update = |text: &str| {
+        task::update_task_as_human(
+            &fx.runtime,
+            &task.id,
+            task::TaskUpdateParams {
+                description: Some(text.into()),
+                ..Default::default()
+            },
+            "test".into(),
+        )
+        .unwrap()
+    };
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    update("firstquasarbeacon");
+    assert!(
+        !index
+            .substring_task_ids("firstquasarbeacon")
+            .unwrap()
+            .contains(&task.id)
+    );
+    lock.execute_batch("ROLLBACK").unwrap();
+    fx.tick();
+    assert!(
+        index
+            .substring_task_ids("firstquasarbeacon")
+            .unwrap()
+            .contains(&task.id)
+    );
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    update("stalequasarbeacon");
+    lock.execute_batch("ROLLBACK").unwrap();
+    update("newestquasarbeacon");
+    fx.tick();
+    assert!(
+        index
+            .substring_task_ids("newestquasarbeacon")
+            .unwrap()
+            .contains(&task.id)
+    );
+    assert!(
+        !index
+            .substring_task_ids("stalequasarbeacon")
+            .unwrap()
+            .contains(&task.id)
+    );
+}

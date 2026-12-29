@@ -45,71 +45,77 @@ pub(crate) struct TaskRecordService<'a> {
 }
 
 impl TaskRecordService<'_> {
-    pub(crate) fn index_task(&self, task: &Task) {
-        // A lane whose index opened read-only (write-free runtimes, a sandbox
-        // that mounts the search db read-only) cannot index the task it just
-        // saved. Skip without attempting the write: the open already warned
-        // once, and the stale entry is repaired by the next
-        // `orbit search reindex` from writable storage. [ORB-24077]
-        let index = match self.stores.lexical_index() {
-            Ok(index) => index,
-            Err(error) => {
+    pub(crate) fn repair_search(&self) -> Result<(), OrbitError> {
+        for id in self.stores.task_coordination().pending_search_repairs()? {
+            if self.store.get_task_row_uncached(&id)?.is_none() {
+                self.stores.task_coordination().settle_search_repair(&id)?;
+                continue;
+            }
+            if let Err(error) = self.index_current_task(&id) {
                 orbit_common::tracing::warn!(
-                    task_id=%task.id,%error,
-                    "task saved but search indexing failed; run orbit search reindex to repair"
+                    task_id = %id, %error, "search repair failed; retrying on the next pass"
                 );
-                return;
             }
-        };
-        if index.is_read_only() {
-            orbit_common::tracing::debug!(
-                target: "orbit.search.indexer",
-                task_id = %task.id,
-                "search index is read-only; task stays unindexed until the next reindex"
-            );
-            return;
         }
-        // Index the sidecars a `Task` does not carry (comment bodies,
-        // artifact paths) from the row this write settled, so search can
-        // answer this task from the index alone. A row that cannot be read
-        // (in flight, a backend without one) indexes the task fields only,
-        // which records the lesser coverage and keeps the bundle-matcher
-        // fallback for this task until a later write or reindex covers it.
-        let sidecars = self
-            .store
-            .get_task_row(&task.id, true)
-            .ok()
-            .flatten()
-            .map(|row| TaskSidecarSearchText {
-                comments: row
-                    .comments
-                    .into_iter()
-                    .map(|comment| comment.message)
-                    .collect(),
-                artifact_paths: row
-                    .artifacts
-                    .into_iter()
-                    .map(|artifact| artifact.path)
-                    .collect(),
-            });
-        match index.store().and_then(|index| match &sidecars {
-            Some(sidecars) => index.index_task_with_sidecar_text(task, sidecars),
-            None => index.index_task(task),
-        }) {
-            Ok(_) => {}
-            // A sandbox can deny the write without the open observing a
-            // read-only mount (a provider-native sandbox under bare
-            // fallback). That is the same stale-until-reindex outcome, not a
-            // per-write alarm.
-            Err(error) if error.is_readonly_or_access_failure() => {
-                orbit_common::tracing::debug!(
-                    target: "orbit.search.indexer",
-                    task_id = %task.id,
-                    %error,
-                    "search index refused the write; task stays unindexed until the next reindex"
-                );
+        Ok(())
+    }
+
+    /// Index the saved state while excluding task writes, so an older indexing
+    /// attempt cannot overwrite a later task revision.
+    fn index_current_task(&self, id: &str) -> Result<bool, OrbitError> {
+        self.store.with_task_read_lock(id, || {
+            let index = self.stores.lexical_index()?;
+            if index.is_read_only() {
+                return Ok(false);
             }
-            Err(error) => {
+            match self.store.get_task_row_uncached(id) {
+                Ok(Some(row)) => {
+                    let sidecars = TaskSidecarSearchText {
+                        comments: row.comments.into_iter().map(|c| c.message).collect(),
+                        artifact_paths: row.artifacts.into_iter().map(|a| a.path).collect(),
+                    };
+                    index
+                        .store()?
+                        .index_task_with_sidecar_text(&row.task, &sidecars)?;
+                }
+                _ => {
+                    // Retain task-only indexing if sidecars cannot be read,
+                    // but fetch the current task while its lock is held.
+                    let task = self
+                        .store
+                        .get_task(id)?
+                        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, id.to_owned()))?;
+                    index.store()?.index_task(&task)?;
+                    return Ok(false);
+                }
+            }
+            self.stores.task_coordination().settle_search_repair(id)?;
+            Ok(true)
+        })
+    }
+}
+
+impl TaskRecordService<'_> {
+    pub(crate) fn index_task(&self, task: &Task) {
+        if let Err(error) = self.index_current_task(&task.id) {
+            if error.is_lock_busy() {
+                match self
+                    .stores
+                    .task_coordination()
+                    .set_search_repair_pending(&task.id, true)
+                {
+                    Ok(()) => orbit_common::tracing::warn!(task_id = %task.id, %error,
+                        "task saved; search will catch up automatically"),
+                    Err(mark_error) => {
+                        orbit_common::tracing::warn!(task_id = %task.id, %error, %mark_error,
+                        "task saved but search indexing failed; run orbit search reindex to repair")
+                    }
+                }
+            } else if error.is_readonly_or_access_failure() {
+                orbit_common::tracing::debug!(
+                    target: "orbit.search.indexer", task_id = %task.id, %error,
+                    "search index refused the write; task stays unindexed until the next reindex");
+            } else {
                 orbit_common::tracing::warn!(task_id = %task.id, %error,
                     "task saved but search indexing failed; run orbit search reindex to repair");
             }

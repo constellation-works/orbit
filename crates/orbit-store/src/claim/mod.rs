@@ -68,4 +68,45 @@ impl TaskCoordination {
     pub fn commit_boundary(&self) -> &Arc<TaskCommitBoundary> {
         &self.boundary
     }
+
+    /// Record or settle a search repair for this workspace's task.
+    pub fn set_search_repair_pending(
+        &self,
+        task_id: &str,
+        pending: bool,
+    ) -> Result<(), orbit_common::OrbitError> {
+        orbit_types::task::validate_orb_task_id(task_id)?;
+        let row = crate::contract::TaskCoordinationRow {
+            kind: "search-repair-v1".into(),
+            row_id: task_id.into(),
+            payload_json: if pending { "true" } else { "false" }.into(),
+        };
+        self.boundary
+            .enter_ordinary(|| self.boundary.upsert_sql_task_coordination_rows(&[row]))
+    }
+
+    /// Task IDs whose search repair is still pending.
+    pub fn pending_search_repairs(&self) -> Result<Vec<String>, orbit_common::OrbitError> {
+        Ok(self
+            .boundary
+            .coordination_rows("search-repair-v1")?
+            .into_iter()
+            .filter(|row| row.payload_json == "true")
+            .map(|row| row.row_id)
+            .collect())
+    }
+
+    /// Settle an existing repair without creating a row for ordinary writes.
+    pub fn settle_search_repair(&self, task_id: &str) -> Result<(), orbit_common::OrbitError> {
+        self.boundary.enter_ordinary(|| {
+            if let Some(row) = self
+                .boundary
+                .task_coordination_row("search-repair-v1", task_id)?
+            {
+                self.boundary
+                    .replace_task_coordination_payload(&row, "false")?;
+            }
+            Ok(())
+        })
+    }
 }
