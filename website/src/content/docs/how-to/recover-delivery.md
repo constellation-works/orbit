@@ -354,13 +354,23 @@ not failed.
 | `delivery_source_repair_decision`, `review_budget_exhausted` | A published candidate needs an operator decision: inspect source repair or discard the candidate, or reset the spent review budget. |
 
 Resolve the named refusal before you start a new delivery attempt. Generic
-`orbit job resume <run>` works only for `delivery_forge_observation_unavailable`,
-`delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
+`orbit job resume <run>` works only for `delivery_forge_observation_unavailable`
+(except for an explicit source-repair run, whose authority covers one attempt
+only), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
 `base_chase_exhausted`, and a local `review_budget_exhausted` after a
-review reset; the other holds do not enable it. An `--auto-fix` drain pass or
-the dashboard's **Fix PR** hands several of these back to completion on its own
-once a fresh read clears them. A stopped owner landing follows its own rules;
-see [Stopped owner landings](#stopped-owner-landings).
+review reset; the other holds do not enable it. For a completion hold after a
+declined local `core` quota record, the reason names the reset and stores no
+quota record: an ordinary local publication resumes with
+`orbit job resume <run>` after the reset, while an explicit source-repair run
+refuses generic resume (and replaying its `request_key` returns the stopped
+run). After the reset, inspect the held source-repair run and submit a new
+explicit request if it published a new head, review and merge the pull request
+and run `orbit task settle-merged <task-id>`, or discard it with
+`orbit task update <task-id> --status backlog --discard-candidate`. An
+`--auto-fix` drain pass or the dashboard's **Fix PR** hands several of these
+back to completion on its own once a fresh read clears them. A stopped owner
+landing follows its own rules; see
+[Stopped owner landings](#stopped-owner-landings).
 
 For the full detail and the codes not listed here, see
 [validation holds and failure handling](https://github.com/constellation-works/orbit/blob/main/docs/config/30-validation-holds.md).
