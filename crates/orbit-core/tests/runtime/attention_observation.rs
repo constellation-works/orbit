@@ -1404,10 +1404,11 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
                 "{code}"
             );
         } else {
-            assert_ne!(
-                agent_next.get("tool").and_then(Value::as_str),
-                Some("orbit.workflow.run.resume"),
-                "{code}: agent reader must never get orbit.workflow.run.resume: {agent_item}"
+            assert!(agent_next.get("tool").is_none(), "{code}: {agent_item}");
+            assert!(agent_next.get("input").is_none(), "{code}: {agent_item}");
+            has(
+                &agent_next["summary"],
+                &format!("operator should inspect run {run_id}"),
             );
             if source_repair || code == "delivery_pr_draft" {
                 let hold = orbit_core::app::run::ReviewHold {
@@ -1427,8 +1428,13 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
                 };
                 assert_eq!(
                     hold.next_tool(false),
-                    Some("orbit.workflow.run.show"),
+                    None,
                     "{code} (source_repair={source_repair})"
+                );
+                assert_eq!(hold.next_input(&ws, &tid, false), None);
+                assert_eq!(
+                    hold.next_input(&ws, &tid, true),
+                    Some(json!({"id": run_id, "workspace": ws}))
                 );
                 assert_eq!(
                     hold.next_tool(true),
