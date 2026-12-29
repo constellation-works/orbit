@@ -277,7 +277,13 @@ Transient, flaky, and unattributed classification reruns share one durable rerun
 
 Its note is one line naming the checks, pull request, run, and attempt. The complete plan, provider authentication included, is the entry's `decision` (`kind: ci_rerun_reserved`) in `orbit task show --json` history (entries written before that carry the plan as a JSON note).
 
-A later `ci_check_rerun` means the request received a definite accepted reply; an absent reply record is ambiguous, not permission to resend. Restart and concurrent observations consume the same reservation without another request, repair charge, or worker.
+After the reservation, inspect the task history (`orbit task show <task> --fields history --json` / `orbit.task.show`) and match entries to the reserved plan by head, pull request, run, and run attempt. Three states are distinct:
+
+- **No observed send outcome.** Neither a `ci_check_rerun` nor a `ci_check_rerun_send_failed` entry matches the reserved run and attempt. That absence is ambiguous — the request may have been sent before a restart recorded nothing — so it is not permission to resend: restart and concurrent observations only observe the same reservation, sending nothing and spending no repair charge or worker.
+- **Recorded failed send.** A `ci_check_rerun_send_failed` entry means that request returned an error with an unknown outcome. Its JSON note carries `head`, `pr_number`, `run_id`, `run_attempt`, the send `attempt` number (1 or 2), `failed_at_ms`, and `error` (redacted and bounded to 512 bytes); inspect that error first. Only the first failure is recoverable: once 60 seconds have passed since `failed_at_ms`, a later poll that still authentically reads the same workflow attempt as completed sends exactly one more request under the same reservation and budget — no second `ci_check_rerun_reserved` entry and no further budget spent. Before the 60 seconds elapse it sends nothing, and if the authenticated read instead shows a higher attempt it also sends nothing and observes that new attempt.
+- **Accepted reply.** A later `ci_check_rerun` entry means the request received a definite accepted reply; observations then wait for that new attempt without resending.
+
+If the bounded retry also fails, a second `ci_check_rerun_send_failed` entry (`attempt: 2`) exhausts the reservation. Landing stops at once, naming the run, attempt, pull request, and head with the last recorded error and its next step, and later polls send nothing further under that reservation.
 
 - The complete failed set must contain only independently eligible roots and authenticated dependency-only waiters; a genuine candidate sibling keeps its repair route and vetoes the workflow-wide retry.
 - Unreadable or truncated jobs, steps, or logs, pending or unknown outcomes, foreign events or identities, policy/source/lease changes, and ambiguous dependencies hold explicitly.
