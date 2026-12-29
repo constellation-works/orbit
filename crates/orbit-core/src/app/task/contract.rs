@@ -23,7 +23,7 @@ use super::{
     ExternalMergeSettlement, InfraBlockedTask, LockContentionReport, PostDeployOperatorRecord,
     ProposedTaskInput, PublicationInspection, PublicationPublishOutcome, ScreenedTaskWrite,
     TaskCreateInput, TaskListFilter, TaskListQuery, TaskPage, TaskResidentTicket,
-    TaskRiskinessEstimator, TaskRow, TaskUpdateInput, TransientInfraBlockedTask,
+    TaskRiskinessEstimator, TaskRow, TaskUpdateInput, TaskWriteMetadata, TransientInfraBlockedTask,
 };
 use crate::app::exec::DashboardOrigin;
 use crate::migrate::task_bundle::{
@@ -612,10 +612,8 @@ pub struct Written {
     pub document: Value,
     /// The stored task.
     pub task: Task,
-    /// The write's warnings.
-    pub warnings: Vec<String>,
-    /// Context selectors stored without a verified target.
-    pub context_files_unverified: Vec<String>,
+    /// What the write established beside the stored task.
+    pub metadata: TaskWriteMetadata,
 }
 
 /// A task's full record as the command line shows it.
