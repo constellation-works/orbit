@@ -66,9 +66,27 @@ pub(super) fn keep_put_aside_edits(
 /// only the line ending is not part of the path. `None` for a record Git
 /// cannot follow.
 fn recorded_link(admin: &Path) -> Option<PathBuf> {
-    let text = state_file::read(&admin.join("gitdir"), NAME_LIMIT).ok()??;
-    let path = text.trim_end_matches(['\n', '\r']);
-    (!path.is_empty() && !path.contains('\0')).then(|| admin.join(path))
+    let bytes = state_file::read_bytes(&admin.join("gitdir"), NAME_LIMIT).ok()??;
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let mut path = bytes.as_slice();
+        while let Some(rest) = path
+            .strip_suffix(b"\n")
+            .or_else(|| path.strip_suffix(b"\r"))
+        {
+            path = rest;
+        }
+        (!path.is_empty() && !path.contains(&0)).then(|| admin.join(OsStr::from_bytes(path)))
+    }
+    #[cfg(not(unix))]
+    {
+        let text = String::from_utf8(bytes).ok()?;
+        let path = text.trim_end_matches(['\n', '\r']);
+        (!path.is_empty() && !path.contains('\0')).then(|| admin.join(path))
+    }
 }
 
 /// A checkout is there only when its `.git` file is: anything else, such as a
