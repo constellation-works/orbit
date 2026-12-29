@@ -186,5 +186,9 @@ neither reruns, updates or repairs anything:
   seconds only when every entry is unknown, as in the Unknown row above. Each
   wait leaves a landing wait with that state. After the last one, or when the
   next wait would pass the deadline, the landing holds with a
-  `job_logs_unavailable` waiting gate. The owner sweep resumes it once the
-  failed-job logs are readable, even while CI stays red.
+  `job_logs_unavailable` waiting gate.
+
+  The owner sweep resumes that gate once the failed-job logs are readable,
+  even while CI stays red, unless an expired bounding persisted base-update
+  reservation (or unreadable reservation history) parks the pull request
+  ([parked retries](run-debugging-review-delivery.md#review-deliveries-without-a-handoff)).

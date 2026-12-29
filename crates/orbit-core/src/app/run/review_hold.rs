@@ -236,20 +236,37 @@ fn source_repair_hold_next_step(run_id: &str) -> String {
     )
 }
 
+/// [`source_repair_hold_next_step`] for a run whose task is still
+/// `in-progress`: only the routes Orbit accepts for that status.
+fn in_progress_source_repair_hold_next_step(run_id: &str) -> String {
+    format!(
+        "Inspect run {run_id}; operator source-repair authority covers one attempt only, so do \
+         not resume this held run. Review the pull request and its required checks, merge it and \
+         run `orbit task settle-merged <task-id>`, or discard it with `orbit task requeue \
+         <task-id> --discard-candidate --reason '<why>'`."
+    )
+}
+
 /// The next step for `run`, held on `refusal`. An explicit source-repair run
-/// is never told to resume.
-pub(crate) fn delivery_hold_next_step(run: &JobRun, refusal: DeliveryRefusal) -> String {
+/// is never told to resume; `in_progress` says its task never got to review.
+pub(crate) fn delivery_hold_next_step(
+    run: &JobRun,
+    refusal: DeliveryRefusal,
+    in_progress: bool,
+) -> String {
     if !is_source_repair_run(run) {
         return refusal.operator_next_step(&run.run_id);
     }
+    let one_attempt = if in_progress {
+        in_progress_source_repair_hold_next_step(&run.run_id)
+    } else {
+        source_repair_hold_next_step(&run.run_id)
+    };
     match refusal {
         DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent => {
-            source_repair_hold_next_step(&run.run_id)
+            one_attempt
         }
-        DeliveryRefusal::TaskHeld => format!(
-            "Release the task's hold first. {}",
-            source_repair_hold_next_step(&run.run_id)
-        ),
+        DeliveryRefusal::TaskHeld => format!("Release the task's hold first. {one_attempt}"),
         other => other.operator_next_step(&run.run_id),
     }
 }
@@ -338,7 +355,7 @@ pub fn current_review_hold(
             .as_ref()
             .filter(|_| refusal == DeliveryRefusal::TaskHeld);
         let source_repair = is_source_repair_run(run);
-        let next_summary = delivery_hold_next_step(run, refusal);
+        let next_summary = delivery_hold_next_step(run, refusal, false);
         return Ok(Some(ReviewHold {
             kind: ReviewHoldKind::DeliveryHold,
             code: Some(code.to_string()),

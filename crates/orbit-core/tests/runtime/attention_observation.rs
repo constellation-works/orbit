@@ -1176,6 +1176,62 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
     assert_eq!(item["refs"]["friction_id"], open_id, "{r}");
 }
 
+/// A source repair held at `pr_open` leaves its task `in-progress`, where a new
+/// repair request and a discarding status update are both refused. The run
+/// records only a job-level step, as finalization does for a held run.
+fn delivery_hold_of_a_source_repair_held_at_pr_open_names_in_progress_routes() {
+    for code in [
+        "delivery_forge_observation_unavailable",
+        "delivery_merge_quota_unsent",
+    ] {
+        let (_root, rt) = base_runtime();
+        let now = Utc::now();
+        let tid = add_named_task(&rt, "Held source repair fixture", TaskStatus::InProgress);
+        let mut input = json!({"task_ids": [tid]});
+        input[orbit_types::workflow::SOURCE_REPAIR_KEY] = json!({});
+        let run_id = seed_job_run(&rt, "task_pr_pipeline", now, Some(input), None);
+        record_typed_step(
+            &rt,
+            &run_id,
+            JobTargetType::Job,
+            (0, "task_pr_pipeline", JobRunState::Held),
+            (now, now),
+            Some((code, "held".into())),
+            None,
+        );
+        rt.stored()
+            .stores()
+            .jobs()
+            .finalize_job_run(&run_id, JobRunState::Held, now, None)
+            .unwrap();
+
+        let waited =
+            orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                &rt,
+                "orbit.pipeline.wait",
+                json!({"run_ids": [run_id], "timeout_seconds": 0}),
+                None,
+                None,
+                ToolEntryPoint::Mcp,
+                session(McpCapability::Operator),
+            )
+            .map(|o| o.value)
+            .unwrap_or_else(|e| panic!("pipeline wait failed: {e}"));
+        let next = &waited["results"][0]["delivery_holds"][0]["next"];
+        for expected in [
+            &format!("Inspect run {run_id}"),
+            "`orbit task settle-merged <task-id>`",
+            "`orbit task requeue <task-id> --discard-candidate --reason '<why>'`",
+        ] {
+            has(next, expected);
+        }
+        let text = next.as_str().unwrap_or_default();
+        for refused in ["orbit job resume", "source-repair request", "task update"] {
+            assert!(!text.contains(refused), "{code}: {text}");
+        }
+    }
+}
+
 fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
     for (code, source_repair, action, verb) in [
         (
@@ -3039,6 +3095,7 @@ crate::scenario_table!(
     pilot_warning_attention_disappears_after_reassignment_to_human_crew,
     friction_attention_does_not_recover_a_pending_task_commit,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
+    delivery_hold_of_a_source_repair_held_at_pr_open_names_in_progress_routes,
     run_stuck_respects_declared_windows_and_progress,
     run_stuck_names_the_current_step,
     owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one,

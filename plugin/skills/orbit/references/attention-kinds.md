@@ -20,7 +20,9 @@ A live newest delivery run (`pending`/`running`/`retrying`) suppresses `delivery
 
 A delivery hold names `detail.code`, the PR (`detail.pr_number`/`refs.pr_number`), and the run (`detail.run_id`/`refs.run_id`).
 
-For `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent` on a run without explicit source-repair admission (`__source_repair`), `next` is `orbit.run` `resume` (`orbit --workspace '<ws>' job resume <run>`); otherwise — including an explicit source-repair run, which generic resume refuses — `next` is `orbit.run` `show` (`orbit --workspace '<ws>' run show <run>`) with one-attempt recovery guidance; each carries `input` `{id: <run>, workspace: <ws>}`.
+For `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent` on a run without explicit source-repair admission (`__source_repair`), `next` is `orbit.run` `resume` (`orbit --workspace '<ws>' job resume <run>`); otherwise `next` is `orbit.run` `show` (`orbit --workspace '<ws>' run show <run>`); each carries `input` `{id: <run>, workspace: <ws>}`.
+
+An explicit source-repair run, which generic resume refuses, gets one-attempt recovery guidance in `next.summary` only when held on one of those two codes. Every other hold, on any run, keeps its refusal's own next step.
 
 For `delivery_task_held`, `reason` carries the hold and `next` releases it. That is for whoever set the hold or the operator, never a way to get a merge.
 
