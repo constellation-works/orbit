@@ -1,13 +1,13 @@
 //! Nextest failures are useful even when no unique runner command can be selected.
-//! Source offsets count original stream bytes, before redaction or display cuts.
+//! Source offsets count the collector's stream bytes, before redaction or display
+//! cuts.
 
 use orbit_common::security::redaction::redact_all;
 use serde_json::{Value, json};
 
 use super::MAX_CHECKOUT_LOG_SCAN_BYTES;
-use super::diagnostic::{
-    is_nextest_status_line, is_section_rule, runner_payload, strip_ansi_sequences,
-};
+use super::diagnostic::{is_nextest_status_line, is_section_rule, runner_payload};
+use super::terminal::strip_ansi_sequences;
 
 const MAX_LINE_BYTES: usize = 16_384;
 

@@ -3,11 +3,11 @@ id: STD-05-security-boundaries
 title: Security boundaries — authority, filesystem containment, child environments, redaction, local network surfaces, supply chain and consent
 summary: Normative trust-boundary rules for constellation CLIs and small local services — authority from host-owned state, symlink-safe path containment, private local state, allowlisted child environments, value-based redaction at the durability boundary, loopback surfaces that check Host and Origin, no phoning home, digest-bound consent, pinned and verified supply chain, CSPRNG tokens; follow it in any tool that runs untrusted children, persists state, or listens on a socket.
 tags: [standard]
-version: 4
+version: 5
 status: active
 concern: "Does this keep authority, files, secrets and the network inside their boundaries?"
 created_date: 2026-09-26
-updated_date: 2026-12-17
+updated_date: 2026-12-28
 last_validated: 2026-09-26
 related: [STD-01-cli-surface, STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification]
 binds:
@@ -58,7 +58,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 ### Secrets and redaction
 
 - **R13.** Redaction MUST run at the durability boundary. Every writer that persists free text — log sinks, audit blobs, stored artifacts, persisted error messages — passes its text through one redactor before the write. The set of covered writers is an explicit inventory that a test checks.
-- **R14.** Redaction MUST match secret values, not vocabulary. It masks the live values of secret-bearing variables and high-confidence credential shapes (bearer headers, provider key prefixes). It never masks an ordinary word because a secret-named variable happens to hold it, and never masks part of an ordinary identifier.
+- **R14.** Redaction MUST match secret values, not vocabulary. It masks the live values of secret-bearing variables and high-confidence credential shapes (bearer headers, provider key prefixes). It never masks an ordinary word because a secret-named variable happens to hold it. Credential shape rules never mask part of an ordinary identifier. A live secret value is masked wherever it appears, even inside a longer word.
 - **R15.** A tool that uses the operator's credentials MUST read them where the operator keeps them (the provider's own credential store, or a variable the operator names for pass-through). It MUST NOT copy them into its own state.
 
 ### Network surfaces

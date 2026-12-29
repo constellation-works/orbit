@@ -32,6 +32,54 @@ fn install(fixture: &Fixture, extra: &str) {
 }
 
 #[test]
+fn dashboard_enable_requires_file_consent() {
+    isolated("plugins::dashboard_enable_requires_file_consent", || {
+        let fixture = Fixture::new();
+        install(&fixture, "");
+        let witness = fixture.global.join("plugins/.grants/http-fixture.json");
+        let before: Value = serde_json::from_slice(&fs::read(&witness).unwrap()).unwrap();
+        assert_eq!(before["files"]["granted"], false);
+        let server = fixture.server(true);
+        let enable = || {
+            server.send(
+                "POST",
+                "/api/plugins/http-fixture/enable?workspace=ws_http_fixture",
+                json!({"scope":"host"}),
+            )
+        };
+        let error = error_code(enable(), 409, "plugin_refused");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains("orbit plugin enable http-fixture")
+        );
+        assert_eq!(
+            json_ok(server.get("/api/plugins?workspace=ws_http_fixture"))[0]["host_enabled"],
+            false
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(&witness).unwrap()).unwrap(),
+            before
+        );
+
+        plugin::enable_plugin(
+            fixture.runtime.host(),
+            "http-fixture",
+            &PluginEnableOptions::default(),
+        )
+        .unwrap();
+        plugin::disable_plugin(fixture.runtime.host(), "http-fixture").unwrap();
+        let consent: Value = serde_json::from_slice(&fs::read(&witness).unwrap()).unwrap();
+        assert_eq!(consent["files"]["granted"], true);
+        assert_eq!(json_ok(enable())["plugin"]["host_enabled"], true);
+        let after: Value = serde_json::from_slice(&fs::read(&witness).unwrap()).unwrap();
+        assert_eq!(after["files"], consent["files"]);
+        assert_eq!(after["program_digests"], consent["program_digests"]);
+    });
+}
+
+#[test]
 fn plugin_enable_requires_matching_recorded_grants_and_program_paths() {
     isolated(
         "plugins::plugin_enable_requires_matching_recorded_grants_and_program_paths",

@@ -35,7 +35,10 @@ pub(crate) use auto_fix::{
 pub(crate) use complete::forge_observation_hold_message;
 pub(in crate::executor::automation) use complete::pr_complete;
 pub(crate) use completion_hold::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
-pub use completion_hold::{candidate_commit_completion_hold, candidate_completion_hold};
+pub use completion_hold::{
+    MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,
+    merged_pull_completion_hold,
+};
 pub use failure::paths_have_unresolved_adoption_conflicts;
 pub(in crate::executor::automation) use failure::pr_failure_handoff;
 pub(in crate::executor::automation::vcs) use gate::{

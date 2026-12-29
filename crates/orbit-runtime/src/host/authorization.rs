@@ -3,12 +3,14 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, CapabilityResolution, OperationSurface,
-    governed_plugin_tool, governed_tool,
+    TASK_LINK_DELIVERY_OPERATION_ID, governed_plugin_tool, governed_tool,
 };
+use orbit_types::identity::{RecordActor, RecordActorKind};
 use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::tool::ToolSessionContext;
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 
 use super::exec::tool_exec::CapabilityEnforcement;
+use crate::base::managed_env;
 use crate::base::policy::{
     DECISION_DIGEST_OPERATION_ID, DECISION_SUBMIT_OPERATION_ID, caller_envelope,
 };
@@ -55,6 +57,76 @@ impl Stored {
 }
 
 impl Host {
+    /// Whether this host's `machine.delivery.agent_link` setting opens the
+    /// delivery link operation, and nothing else, to this caller: an
+    /// identified agent session that holds `agent` authority. `actor` is how
+    /// the write records the caller.
+    ///
+    /// A managed run, a follower's worker, a routine, a plugin backend, the
+    /// dashboard and a session that does not report its agent and model are
+    /// never admitted. A caller that holds `operator` answers `false`: the
+    /// operation's own row decides it, as without the setting.
+    pub fn delivery_link_open_to(
+        &self,
+        session: &ToolSessionContext,
+        actor: &RecordActor,
+    ) -> Result<bool, OrbitError> {
+        let env = self.base().env();
+        let envelope = caller_envelope(env, session);
+        if !matches!(
+            envelope.resolution,
+            CapabilityResolution::ProcessEnvelope | CapabilityResolution::SessionOnly
+        ) {
+            return Ok(false);
+        }
+        let caller = CallerCapabilities::resolve(&envelope);
+        if !caller.grants().contains(&McpCapability::Agent)
+            || caller.grants().contains(&McpCapability::Operator)
+        {
+            return Ok(false);
+        }
+        let managed = session.worker_invocation.is_some()
+            || actor.job_run_id.is_some()
+            || env.orbit_managed_run_context().is_some()
+            || managed_env::managed_run_context_run_id_from_env(env).is_some();
+        let identified = actor.actor_kind == RecordActorKind::AgentSession
+            && actor.provider.is_some()
+            && actor.model.is_some();
+        if managed || !identified {
+            return Ok(false);
+        }
+        let global_root = self.base().global_root();
+        if !orbit_config::load_machine_delivery_settings(&global_root)?.agent_link {
+            return Ok(false);
+        }
+        Ok(matches!(
+            orbit_tools::plugin::resolve_plugin_callback_session(env, &global_root)?,
+            orbit_tools::plugin::CallbackResolution::None
+        ))
+    }
+
+    /// [`Self::delivery_link_open_to`], recording the admission in the audit
+    /// trail when the setting opens the operation.
+    pub fn admit_delivery_link_by_setting(
+        &self,
+        session: &ToolSessionContext,
+        actor: &RecordActor,
+    ) -> Result<bool, OrbitError> {
+        if !self.delivery_link_open_to(session, actor)? {
+            return Ok(false);
+        }
+        let envelope = caller_envelope(self.base().env(), session);
+        self.stored().record_authorization_event(
+            TASK_LINK_DELIVERY_OPERATION_ID,
+            OperationSurface::Tool,
+            &CallerCapabilities::resolve(&envelope),
+            AuditEventStatus::Success,
+            Some("admitted by the machine.delivery.agent_link setting".to_string()),
+            session.trace_id.as_deref(),
+        );
+        Ok(true)
+    }
+
     /// Authorize a governed tool call.
     ///
     /// Called from `run_tool_with_context`, which every tool caller

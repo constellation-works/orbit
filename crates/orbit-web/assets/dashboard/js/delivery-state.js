@@ -221,6 +221,12 @@ export function deliveryState(claim, { completion = null, hold = null } = {}) {
   return { kind: "landing", tone: "active", title: ["Landing ", SUBJECT], landing: "active" };
 }
 
+/// Whether the Delivery section shows `hold` as the current attempt's state.
+export function deliveryShowsHold(claims, hold, { completion = null } = {}) {
+  const claim = currentClaim(claims);
+  return Boolean(claim && deliveryState(claim, { completion, hold }).kind === "held");
+}
+
 /// The five delivery stages of a claim, in the shared progress strip's states.
 export function deliverySteps(claim, state) {
   const authority = authorityState(claim);

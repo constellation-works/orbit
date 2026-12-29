@@ -2,7 +2,7 @@
 title: Task Closure — Design
 owner: claude
 created_date: 2026-12-23
-updated_date: 2026-12-24
+updated_date: 2026-12-28
 last_validated: 2026-12-24
 status: Accepted
 feature: task-closure
@@ -175,16 +175,21 @@ head must be the linked head itself, as today, and a refresh after the link need
 before the merge.
 
 **A link moves only by an act.** A second link replaces the first, and both stay on record. A
-link from inside a run is refused, so no run approves its own work.
+session's link never replaces an operator's: an operator's link is the operator's approval of a
+head, and a session's link is no approval, so replacing it would take the operator's approval
+back on a session's word. A session replaces a session's link, and the operator replaces
+either. A link from inside a run is refused, so no run approves its own work.
 
 **What a link by a session is not.** Today a link gives no right to merge and is no review.
 That stays. A session's link does not count:
 
 - in place of a review, where the workspace reviews before the pull request or before landing,
   where the task carries the tag that asks for a security review, or where its run was admitted
-  under review. The doubt is `approval_insufficient`, and Orbit's certificate for that head or
-  the operator's own approval ends it. On the owner host no workspace reviews by timing today
-  (the second reader's reading), so this holds none of the listed tasks;
+  under review. The doubt is `approval_insufficient`. In step 1 only Orbit's certificate for
+  that head meets a required review when a merge settles the task; the operator may separately
+  approve a task that is in review, and an approval of one head that settlement reads is step 3.
+  On the owner host no workspace reviews by timing today (the second reader's reading), so this
+  holds none of the listed tasks;
 - over a hold rule that matches the diff, a hold recorded on the task, or an open decision;
 - over a delivery Orbit recorded itself: a session cannot name another head for a task whose
   run published one;
@@ -221,7 +226,9 @@ Three states are not doubts and write nothing to the task's history:
 - A run of the task's own is still at work. It closes the task.
 
 A forge that cannot be read is a failure of the pass and is retried. It says nothing about the
-task.
+task. The same holds for anything a session's link is held to that cannot be read just now: the
+pull request's commits, the task's records, its review certificate. A diff that was fetched and
+still cannot be listed is a doubt instead: a `paths` rule holds on it, as it does for a run.
 
 **Which task a merge may close.** One that waits for its delivery. For a linked pull request
 that is a task in progress, in review or blocked, as today. Every other route keeps the

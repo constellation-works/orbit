@@ -25,3 +25,6 @@ pub use selection::{
     LogReadBounds, LogScope, MAX_EVIDENCE_LINES, RunLogRequests, SOURCE_JOB_API_LOG,
     SOURCE_RUN_LOG, log_selection_from_input,
 };
+
+#[cfg(feature = "test-support")]
+pub use stream::with_older_cli_log_retry_budget;

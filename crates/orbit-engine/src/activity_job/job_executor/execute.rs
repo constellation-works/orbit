@@ -498,24 +498,17 @@ fn completion_quota_refusal(
             "completion quota hold could not be authenticated",
         ),
     }
-    if declined_quota_can_hold(ctx) {
+    if hold.fallback.is_none() && declined_quota_can_hold(ctx) {
         // Without the authenticated record this is an ordinary observation
-        // hold: a resume reads the forge and applies every gate again. A
-        // fallback hold keeps its refusal kind; either way the reason names
-        // the reset, as a declined quota hold must.
+        // hold: a resume reads the forge and applies every gate again.
         let reset = github_quota_reset_text(hold.reset_epoch_seconds);
         return DispatchError::DeliveryRefused {
             cause: None,
             action: "pr_complete".into(),
-            refusal: hold
-                .fallback
-                .unwrap_or(orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable),
-            message: match hold.fallback {
-                None => vcs::forge_observation_hold_message(&format!(
-                    "{message}; `core` reads may resume at {reset}"
-                )),
-                Some(_) => format!("{message}; `core` reads may resume at {reset}"),
-            },
+            refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+            message: vcs::forge_observation_hold_message(&format!(
+                "{message}; `core` reads may resume at {reset}"
+            )),
         };
     }
     unadmitted_completion_quota(hold, message)

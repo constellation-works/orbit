@@ -16,6 +16,7 @@ mod owed_evidence;
 #[cfg(unix)]
 mod pinned_source;
 mod pr_supersession;
+mod session_link;
 mod settlement_refusal;
 mod stopped_evidence;
 
