@@ -2929,6 +2929,248 @@ fn claimed_decision_route_hold_ignores_opt_out_and_done_task_id() {
     assert_admission(&workspace, &task, Some("host_operational_handoff"));
 }
 
+/// A previously current, nonempty receipt carrying a `claimed_decision_route`
+/// `host_operational_hold` from before a Rust-only classifier revision change
+/// becomes a fresh assessment candidate on automatic discovery even when the
+/// prompt rules, description and acceptance criteria are unchanged. Reassessment
+/// clears the false hold for `orbit.decision:list` and retains the hold for a
+/// genuine `orbit.decision:raise` delegation.
+fn classifier_revision_change_reassesses_pre_upgrade_decision_route_hold() {
+    let apply_clean = |workspace: &Workspace, task: &Task, prepared: &serde_json::Value| {
+        let applied = workspace.action(
+            "apply_task_pilot_results",
+            json!({
+                "workspace_path": workspace.repo,
+                "prepared": prepared,
+                "results": [{
+                    "partition_index": 0,
+                    "task_ids": [task.id],
+                    "tasks": [{
+                        "task_id": task.id,
+                        "context_files_before": task.context_files,
+                        "context_files_after": ["file:README.md"],
+                        "disposition": "selectors",
+                        "recommended_crew": "fixture",
+                        "recommended_complexity": "low",
+                        "confidence": "high",
+                        "assessment_rationale": "README.md contains the affected material.",
+                        "validation_approach": "Exercise drain admission.",
+                        "evidence_gaps": [],
+                        "reassessment_triggers": [],
+                        "blocked_by": [],
+                        "adr_conflicts": [],
+                        "utility_warnings": [],
+                        "surface_warnings": [],
+                        "duplicate_of": null,
+                        "already_landed": null,
+                    }],
+                }],
+            }),
+        );
+        assert_eq!(applied["status"], "succeeded", "{applied}");
+        assert_eq!(applied["applied_count"], 1, "{applied}");
+    };
+
+    let seed_pre_upgrade_hold = |workspace: &Workspace, task: &Task, action: &str, op: &str| {
+        let activity_path = workspace
+            .runtime
+            .base()
+            .global_root()
+            .join("resources/activities/task_pilot.yaml");
+        let activity = std::fs::read_to_string(activity_path).unwrap();
+        let (_, after_begin) = activity
+            .split_once("<!-- pilot-feasibility-rules:begin -->")
+            .unwrap();
+        let (rules, _) = after_begin
+            .split_once("<!-- pilot-feasibility-rules:end -->")
+            .unwrap();
+        let normalized = rules
+            .lines()
+            .map(str::trim_start)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let pre_upgrade_digest =
+            orbit_common::security::release::sha256_hex(normalized.trim().as_bytes());
+        assert_eq!(pre_upgrade_digest.len(), 64);
+        assert_ne!(
+            pre_upgrade_digest,
+            orbit_core::test_support::pilot_feasibility_rules_digest(),
+            "classifier revision change must rotate the feasibility digest"
+        );
+        let current = got(workspace, task);
+        let evidence = format!(
+            "Claimed-leaf decision routing gap: this task requires or conditionally delegates \
+             raising an owner decision via `{action}`, which has no claimed-owner write route."
+        );
+        let material = orbit_common::security::release::sha256_hex(
+            json!([
+                current.title,
+                current.description,
+                current.acceptance_criteria,
+                current.tags,
+                current.required_tools,
+            ])
+            .to_string()
+            .as_bytes(),
+        );
+        seed_legacy(
+            workspace,
+            task,
+            &json!({
+                "assessment": {
+                    "disposition": "selectors",
+                    "context_files_after": ["file:README.md"],
+                    "utility_warnings": [{
+                        "hold": "claimed_decision_route",
+                        "holds_promotion": true,
+                        "text": evidence,
+                    }],
+                },
+                "pilot_feasibility_rules": pre_upgrade_digest,
+                "assessed_requirements": orbit_common::security::release::sha256_hex(
+                    json!([current.description, current.acceptance_criteria])
+                        .to_string()
+                        .as_bytes(),
+                ),
+                "host_operational_hold": {
+                    "material": material,
+                    "evidence": evidence,
+                },
+                "applied_material": {
+                    "tags": current.tags,
+                    "crew": current.crew,
+                    "crew_source": current.crew_source,
+                    "relations": current.relations,
+                    "status": current.status,
+                },
+                "complexity_after": current.complexity,
+            }),
+            op,
+        );
+    };
+
+    let current_digest = orbit_core::test_support::pilot_feasibility_rules_digest();
+
+    // 1. False hold on colon-qualified read-only `orbit.decision:list` is
+    //    reselected on automatic discovery, clears on fresh assessment, and
+    //    restores admission.
+    let workspace = Workspace::new();
+    let list_task = add_fixture_task(
+        &workspace,
+        "Inspect existing decision requests",
+        "Call `orbit.decision:list` to inspect existing requests.",
+        "Existing requests are listed.",
+        TaskStatus::Backlog,
+        TaskComplexity::Low,
+        "file:README.md",
+    );
+    seed_pre_upgrade_hold(&workspace, &list_task, "orbit.decision", &"b".repeat(64));
+    assert_admission(&workspace, &list_task, Some("host_operational_handoff"));
+
+    let explicit = workspace.prepare(&[&list_task.id]);
+    assert_eq!(explicit["task_ids"], json!([list_task.id]), "{explicit}");
+    assert_eq!(
+        explicit["pilot_feasibility_rules"], current_digest,
+        "{explicit}"
+    );
+    assert_eq!(
+        explicit["tasks"][0]["pilot_mode_reason"], "feasibility_rules_changed",
+        "{explicit}"
+    );
+
+    let prepared = workspace.action(
+        "prepare_task_pilot",
+        json!({"workspace_path": workspace.repo, "base_branch": "main"}),
+    );
+    assert_eq!(prepared["task_ids"], json!([list_task.id]), "{prepared}");
+    assert_eq!(
+        prepared["pilot_feasibility_rules"], current_digest,
+        "{prepared}"
+    );
+
+    apply_clean(&workspace, &list_task, &prepared);
+    let cleared = last_audit(&workspace, &list_task);
+    assert_eq!(
+        cleared["pilot_feasibility_rules"], current_digest,
+        "{cleared}"
+    );
+    assert!(cleared["host_operational_hold"].is_null(), "{cleared}");
+    assert_eq!(
+        cleared["assessment"]["utility_warnings"],
+        json!([]),
+        "{cleared}"
+    );
+    assert_admission(&workspace, &list_task, None);
+    assert_workflow_admitted(&workspace, &list_task);
+
+    // 2. Genuine `orbit.decision:raise` delegation is also reselected after
+    //    the digest rotates, retains its host-operational hold after a fresh
+    //    assessment, and is not reselected once its receipt is current.
+    let raise_ws = Workspace::new();
+    let raise_task = add_fixture_task(
+        &raise_ws,
+        "Escalate unresolved owner decision",
+        "If the owner should decide, call `orbit.decision:raise` and deliver the script part.",
+        "The script part is delivered.",
+        TaskStatus::Backlog,
+        TaskComplexity::Low,
+        "file:README.md",
+    );
+    seed_pre_upgrade_hold(
+        &raise_ws,
+        &raise_task,
+        "orbit.decision:raise",
+        &"c".repeat(64),
+    );
+    assert_admission(&raise_ws, &raise_task, Some("host_operational_handoff"));
+
+    let raise_prepared = raise_ws.action(
+        "prepare_task_pilot",
+        json!({"workspace_path": raise_ws.repo, "base_branch": "main"}),
+    );
+    assert_eq!(
+        raise_prepared["task_ids"],
+        json!([raise_task.id]),
+        "{raise_prepared}"
+    );
+    assert_eq!(
+        raise_prepared["pilot_feasibility_rules"], current_digest,
+        "{raise_prepared}"
+    );
+
+    apply_clean(&raise_ws, &raise_task, &raise_prepared);
+    let retained = last_audit(&raise_ws, &raise_task);
+    assert_eq!(
+        retained["pilot_feasibility_rules"], current_digest,
+        "{retained}"
+    );
+    assert!(
+        !retained["host_operational_hold"].is_null(),
+        "genuine delegation must retain host_operational_hold: {retained}"
+    );
+    assert!(
+        retained["assessment"]["utility_warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning["hold"] == "claimed_decision_route"
+                && warning["holds_promotion"] == true),
+        "{retained}"
+    );
+    assert_admission(&raise_ws, &raise_task, Some("host_operational_handoff"));
+    let refused = workflow_refusal(&raise_ws, &raise_task);
+    assert!(
+        refused.contains("host_operational") && refused.contains("orbit.decision:raise"),
+        "{refused}"
+    );
+
+    let settled = raise_ws.action(
+        "prepare_task_pilot",
+        json!({"workspace_path": raise_ws.repo, "base_branch": "main"}),
+    );
+    assert_eq!(settled["task_ids"], json!([]), "{settled}");
+}
+
 crate::scenario_table!(
     host_operational_holds_human_approved_work_until_a_current_operator_decision_scenarios,
     host_operational_holds_human_approved_work_until_a_current_operator_decision,
@@ -2939,6 +3181,7 @@ crate::scenario_table!(
     changing_pilot_feasibility_rules_holds_old_receipts_until_reassessment,
     claimed_decision_route_holds_until_resolved_or_rewritten,
     claimed_decision_route_hold_ignores_opt_out_and_done_task_id,
+    classifier_revision_change_reassesses_pre_upgrade_decision_route_hold,
     human_pilot_decisions_release_only_the_current_assessment,
     an_unresolved_footprint_holds_a_backlog_task_until_a_bounded_assessment_or_decision,
     an_operator_decision_releases_only_the_current_unresolved_footprint
