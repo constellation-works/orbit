@@ -153,25 +153,31 @@ pub fn plugin_doctor(runtime: &Host) -> Result<Vec<PluginDoctorResult>, OrbitErr
     rows.extend(dangling);
     rows.extend(stale_seeded);
     rows.extend(archive_drift);
-    for build in builds {
-        // Load refusal may already report this same witness finding.
-        if !rows
-            .iter()
-            .any(|row| row.plugin == build.plugin && row.message == build.message)
-        {
-            rows.push(build);
-        }
-    }
+    // Load refusal may already report a build's witness finding.
+    extend_unreported(&mut rows, builds);
     rows.extend(scoped_out);
     rows.extend(ungranted_programs);
     rows.extend(drifted_programs);
-    rows.extend(super::file_doctor::plugin_file_doctor(runtime)?);
+    // A followed program that will not be granted is already reported above.
+    extend_unreported(&mut rows, super::file_doctor::plugin_file_doctor(runtime)?);
     rows.extend(host_api_deprecated);
     rows.extend(unset_secrets);
     if let Some(finding) = invalid_pin_file {
         rows.push(finding);
     }
     Ok(rows)
+}
+
+/// Add the `findings` that `rows` does not already hold for the same plugin.
+fn extend_unreported(rows: &mut Vec<PluginDoctorResult>, findings: Vec<PluginDoctorResult>) {
+    for finding in findings {
+        if !rows
+            .iter()
+            .any(|row| row.plugin == finding.plugin && row.message == finding.message)
+        {
+            rows.push(finding);
+        }
+    }
 }
 
 /// Findings for an active plugin whose declared program the sandbox will not

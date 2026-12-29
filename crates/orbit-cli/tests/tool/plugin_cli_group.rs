@@ -90,6 +90,25 @@ impl FollowedProgram {
         std::os::unix::fs::symlink(target, &self.link).expect("updated program link");
     }
 
+    /// The messages of `orbit plugin doctor` that name the program.
+    fn plugin_doctor_findings(&self) -> Vec<String> {
+        let output = self
+            .fixture
+            .command(["plugin", "doctor", "--format", "json"])
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .expect("run orbit plugin doctor");
+        let report: Value = serde_json::from_slice(&output.stdout).expect("plugin doctor JSON");
+        report
+            .as_array()
+            .unwrap_or_else(|| panic!("no plugin doctor rows: {report}"))
+            .iter()
+            .filter_map(|row| row["message"].as_str())
+            .filter(|message| message.contains("followprog"))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// The `plugin-files` row of `orbit doctor`.
     fn plugin_files_row(&self) -> Value {
         let output = self
@@ -281,6 +300,8 @@ fn doctor_checks_what_a_followed_link_leads_to() {
             message.contains("linkfollow") && message.contains(cause),
             "{message}"
         );
+        let findings = followed.plugin_doctor_findings();
+        assert_eq!(findings.len(), 1, "{}: {findings:?}", target.display());
         assert_eq!(followed.witness(), recorded);
         assert_eq!(
             std::fs::read(&followed.first).expect("original program"),
@@ -292,6 +313,27 @@ fn doctor_checks_what_a_followed_link_leads_to() {
         );
         assert_eq!(std::fs::read_link(&host_link).ok(), original_host_link);
     }
+    // Unchanged and executable, but unreadable: one problem of one file.
+    followed.relink(&followed.first);
+    let mode = |bits| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&followed.first, std::fs::Permissions::from_mode(bits))
+            .expect("program mode");
+    };
+    mode(0o111);
+    // The superuser reads it all the same.
+    if std::fs::read(&followed.first).is_err() {
+        let row = followed.plugin_files_row();
+        let message = row["message"].as_str().expect("message");
+        let shown = followed.first.display().to_string();
+        assert_eq!(row["status"], "warning", "{row}");
+        assert_eq!(message.matches(&shown).count(), 1, "{message}");
+        let findings = followed.plugin_doctor_findings();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+    }
+    mode(0o755);
+    assert_eq!(followed.plugin_files_row()["status"], "ok");
+
     followed.relink(&followed.second);
     assert_eq!(followed.plugin_files_row()["status"], "ok");
     assert_eq!(followed.witness(), recorded);

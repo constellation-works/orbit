@@ -291,8 +291,13 @@ pub fn plugin_content_findings(
                      program; the plugin keeps running it. Run `orbit plugin enable {name}` to \
                      record one"
                     )),
+                    // An unchanged followed program is reported above.
                     (Err(_), _)
-                        if is_superseded_followed_program(&path, plugin, programs, inspected) =>
+                        if inspected.iter().any(|status| {
+                            status.follow_link.is_some() && status.path.as_ref() == Some(&path)
+                        }) || is_superseded_followed_program(
+                            &path, plugin, programs, inspected,
+                        ) =>
                     {
                         None
                     }
