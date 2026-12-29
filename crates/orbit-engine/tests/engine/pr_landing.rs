@@ -23,7 +23,7 @@ mod conventions;
 mod draft_handoff;
 mod flaky;
 #[path = "pr_landing_fixture/host.rs"]
-mod host;
+pub(crate) mod host;
 mod infrastructure;
 #[path = "pr_landing_fixture/isolation.rs"]
 mod isolation;
@@ -108,27 +108,97 @@ macro_rules! rows_by_name {
     };
 }
 
+macro_rules! fields {
+    ($val:expr, $ctx:expr; $($key:expr => $exp:expr),+ $(,)?) => {{
+        let (val, ctx) = (&$val, $ctx);
+        $(assert_eq!(val[$key], $exp, "{ctx}: `{}`", $key);)+
+    }};
+}
+
+macro_rules! has {
+    ($text:expr, $ctx:expr; $($needle:expr),+ $(,)?) => {{
+        let (text, ctx) = (&$text, $ctx);
+        $(assert!(text.contains($needle), "{ctx}: missing {:?} in {text}", $needle);)+
+    }};
+}
+
+macro_rules! lacks {
+    ($text:expr, $ctx:expr; $($needle:expr),+ $(,)?) => {{
+        let (text, ctx) = (&$text, $ctx);
+        $(assert!(!text.contains($needle), "{ctx}: unexpected {:?} in {text}", $needle);)+
+    }};
+}
+
+macro_rules! row_entry {
+    (@fx $sc:ident) => {
+        (
+            stringify!($sc),
+            (|sb: &Path| {
+                let (fx, ht) = fx_host(sb);
+                $sc(&fx, &ht);
+            }) as fn(&Path),
+        )
+    };
+    (@fx_sb $sc:ident) => {
+        (
+            stringify!($sc),
+            (|sb: &Path| {
+                let (fx, ht) = fx_host(sb);
+                $sc(sb, &fx, &ht);
+            }) as fn(&Path),
+        )
+    };
+    (@open $sc:ident) => {
+        (
+            stringify!($sc),
+            (|sb: &Path| {
+                let (fx, ht) = fx_open_review(sb);
+                $sc(&fx, &ht);
+            }) as fn(&Path),
+        )
+    };
+    (@batch $sc:ident) => {
+        (
+            stringify!($sc),
+            (|sb: &Path| {
+                let (fx, ht) = fx_approved_batch(sb);
+                $sc(&fx, &ht);
+            }) as fn(&Path),
+        )
+    };
+    (@gate $sc:ident) => {
+        (
+            stringify!($sc),
+            (|sb: &Path| {
+                let (fx, ht, gt) = fx_host_gate(sb);
+                $sc(&fx, &ht, &gt);
+            }) as fn(&Path),
+        )
+    };
+    ($sc:ident) => {
+        (stringify!($sc), $sc as fn(&Path))
+    };
+}
+
 macro_rules! scenario_rows {
-    ($($scenario:ident),+ $(,)?) => {
-        [ $((stringify!($scenario), $scenario as fn(&Path))),+ ]
+    ($($(@$tag:ident)? $sc:ident),+ $(,)?) => {
+        [$(row_entry!($(@$tag)? $sc)),+]
     };
 }
 
 // Wrapper tables: each `#[test]` runs its scenarios in one isolated child (see `isolated`); scenario names double as their row names.
 macro_rules! container_groups {
-    ($($name:ident => [$($s:ident),+]),+ $(,)?) => { $(
-        fn $name(sandbox: &Path) {
-            run_rows(sandbox, &scenario_rows![$($s),+]);
-        }
+    ($($name:ident => [$($(@$tag:ident)? $sc:ident),+ $(,)?]),+ $(,)?) => { $(
+        fn $name(sandbox: &Path) { run_rows(sandbox, &scenario_rows![$($(@$tag)? $sc),+]); }
     )+ };
 }
 
 macro_rules! test_groups {
-    ($($name:ident => [$($s:ident),+ $(,)?]),+ $(,)?) => { $(
+    ($($name:ident => [$($(@$tag:ident)? $sc:ident),+ $(,)?]),+ $(,)?) => { $(
         #[test]
         fn $name() {
             isolated(stringify!($name), |sandbox| {
-                run_rows(sandbox, &scenario_rows![$($s),+]);
+                run_rows(sandbox, &scenario_rows![$($(@$tag)? $sc),+]);
             });
         }
     )+ };
@@ -296,31 +366,333 @@ fn assert_landed_exactly(fx: &Fixture, host: &DeliveryHost, head: &str, case: &s
     assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
 }
 
+fn has_all(text: &str, needles: &[&str], ctx: &str) {
+    for needle in needles {
+        assert!(text.contains(needle), "{ctx}: missing {needle:?} in {text}");
+    }
+}
+
+fn lacks_all(text: &str, needles: &[&str], ctx: &str) {
+    for needle in needles {
+        assert!(
+            !text.contains(needle),
+            "{ctx}: unexpected {needle:?} in {text}"
+        );
+    }
+}
+
+fn rm_key(val: &mut Value, key: &str) {
+    val.as_object_mut().unwrap().remove(key);
+}
+
+fn status_is(host: &DeliveryHost, expected: TaskStatus, ctx: &str) {
+    assert_eq!(host.status(TASK_ID), expected, "{ctx}");
+}
+
+fn last_comment(host: &DeliveryHost) -> String {
+    host.comments(TASK_ID).last().unwrap().message.clone()
+}
+
+fn last_status_event(
+    host: &DeliveryHost,
+) -> (Option<String>, Option<String>, Option<TaskDecision>) {
+    let (_, event, note, decision) = locked(&host.status_events).last().cloned().unwrap();
+    (event, note, decision)
+}
+
+fn log0(host: &DeliveryHost) -> Value {
+    host.run_log("0.json")
+}
+
+fn host_in_progress(fx: &Fixture) -> DeliveryHost {
+    DeliveryHost::new(&fx.repo, TaskStatus::InProgress)
+}
+
+fn fx_open_review(sandbox: &Path) -> (Fixture, DeliveryHost) {
+    let (fx, host) = fx_host(sandbox);
+    open_review(&fx, &host);
+    (fx, host)
+}
+
+fn fx_approved_batch(sandbox: &Path) -> (Fixture, DeliveryHost) {
+    let (fx, host) = fx_host(sandbox);
+    approve_batch(&fx, &host);
+    (fx, host)
+}
+
+fn fx_republished(sandbox: &Path) -> (Fixture, DeliveryHost, Value, String) {
+    let (fx, host) = fx_open_review(sandbox);
+    let input = fx.republished_completion_input(&host);
+    let candidate = input["published_head_sha"].as_str().unwrap().to_string();
+    (fx, host, input, candidate)
+}
+
+fn fx_red_lint(sandbox: &Path, runs: &Path) -> (Fixture, DeliveryHost) {
+    let fx = Fixture::with_red_lint(sandbox, runs);
+    let host = host_in_progress(&fx);
+    host.require_commands(&[RED_LINT]);
+    (fx, host)
+}
+
+fn fx_red_tests(sandbox: &Path, base: &[&str], cand: Option<&[&str]>) -> (Fixture, DeliveryHost) {
+    let fx = Fixture::with_red_tests(sandbox, base, cand);
+    let host = host_in_progress(&fx);
+    host.require_commands(&[RED_TESTS]);
+    (fx, host)
+}
+
+fn open_in(fx: &Fixture) -> Value {
+    fx.open_input(&fx.candidate, &fx.base_sha)
+}
+
+fn complete_in(fx: &Fixture, reviewed: bool) -> Value {
+    if reviewed {
+        fx.complete_input()
+    } else {
+        fx.complete_ungated_input()
+    }
+}
+
+fn pr_open_ok(host: &DeliveryHost, input: &Value) -> Value {
+    action_ok(host, "pr_open", input)
+}
+
+fn pr_open_err(host: &DeliveryHost, input: &Value) -> String {
+    action_err(host, "pr_open", input).to_string()
+}
+
+fn open_err(fx: &Fixture, host: &DeliveryHost) -> OrbitError {
+    action_err(host, "pr_open", &open_in(fx))
+}
+
+fn complete_ok(host: &DeliveryHost, input: &Value) -> Value {
+    action_ok(host, "pr_complete", input)
+}
+
+fn complete_err(host: &DeliveryHost, input: &Value) -> String {
+    action_err(host, "pr_complete", input).to_string()
+}
+
+fn claim_ok(host: &DeliveryHost, input: &Value) -> Value {
+    action_ok(host, "claim_validate", input)
+}
+
+fn claim_err(host: &DeliveryHost, input: &Value) -> String {
+    action_err(host, "claim_validate", input).to_string()
+}
+
+fn handoff_ok(host: &DeliveryHost, input: &Value) -> Value {
+    action_ok(host, "pr_failure_handoff", input)
+}
+
+fn handoff_err(host: &DeliveryHost, input: &Value) -> String {
+    action_err(host, "pr_failure_handoff", input).to_string()
+}
+
+fn push_ok(host: &DeliveryHost, input: &Value) -> Value {
+    action_ok(host, "git_push", input)
+}
+
+fn push_err(host: &DeliveryHost, input: &Value) -> String {
+    action_err(host, "git_push", input).to_string()
+}
+
+fn merge_ok(fx: &Fixture, host: &DeliveryHost) -> Value {
+    action_ok(host, "git_merge", &batch_merge_input(fx))
+}
+
+fn merge_err(fx: &Fixture, host: &DeliveryHost) -> OrbitError {
+    action_err(host, "git_merge", &batch_merge_input(fx))
+}
+
+fn claim_class(msg: &str) -> Option<ClaimFailureClass> {
+    ClaimFailureClass::of_step_failure(None, Some(msg))
+}
+
+fn claim_code_class(msg: &str) -> Option<ClaimFailureClass> {
+    ClaimFailureClass::of_step_failure_code(None, Some(msg))
+}
+
+fn has_merge_prov(host: &DeliveryHost) -> bool {
+    orbit_types::workflow::pr_completion_has_merge_provenance(&host.history(TASK_ID))
+}
+
+fn pr_head(fx: &Fixture) -> Option<String> {
+    fx.forge_state("pr-head")
+}
+
+fn pr_base(fx: &Fixture) -> Option<String> {
+    fx.forge_state("pr-base")
+}
+
+fn line_count(path: &Path) -> usize {
+    fs::read_to_string(path).unwrap().lines().count()
+}
+
+fn deferred_log(host: &DeliveryHost) -> Value {
+    host.validation_log(TASK_ID, DEFERRED_SANDBOX_ARTIFACT)
+}
+
+fn claim_fail_log(host: &DeliveryHost) -> Value {
+    host.claim_log("validation/claim-landing/0.failed.json")
+}
+
+fn run_vcs(op: &str, input: &Value) -> Res<Value> {
+    run_private_vcs_operation(&orbit_common::Env::capture(), op, input)
+}
+
+fn log_paths(route: &str) -> (String, String) {
+    if route == "candidate_validate" {
+        (
+            format!("validation/{RUN_ID}/0.json"),
+            format!("validation/{RUN_ID}/0.baseline.json"),
+        )
+    } else {
+        (
+            "validation/claim-landing/0.failed.json".into(),
+            "validation/claim-landing/0.baseline.json".into(),
+        )
+    }
+}
+
+fn route_err(fx: &Fixture, host: &DeliveryHost, cmd: &str, mut check: impl FnMut(&str, &str)) {
+    host.require_commands(&[cmd]);
+    for (route, input) in validation_routes(fx) {
+        check(route, &action_err(host, route, &input).to_string());
+    }
+}
+
+fn sync_handoff(fx: &Fixture, step: &str, code: &str, msg: &str) -> Value {
+    json!({
+        "failed_step_id": step, "error_code": code, "error_message": msg, "run_id": RUN_ID,
+        "job_input": {"task_ids": [TASK_ID], "base_branch": BASE, "base_sync": "local"},
+        "pipeline": {
+            "worktree": {"job_run_id": RUN_ID, "workspace_path": fx.repo},
+            "sync_base": {"head": BRANCH, "base": BASE, "base_ref": BASE},
+        },
+    })
+}
+
+fn claim_handoff_in(fx: &Fixture, host: &DeliveryHost, sync: &str) -> Value {
+    let mut input = json!({"workspace_path": fx.repo, "base_sync": "local"});
+    let validated = claim_ok(host, &input);
+    (input["candidate"], input["validation"], input["base_sync"]) = (
+        validated["candidate"].clone(),
+        validated["validation"].clone(),
+        json!(sync),
+    );
+    input
+}
+
+fn det_catalog(entries: &[(&str, &str)]) -> V2ActivityCatalog {
+    let mut catalog = V2ActivityCatalog::new();
+    for &(name, act) in entries {
+        catalog.insert(
+            name.to_string(),
+            ActivityV2 {
+                description: format!("`{name}` fixture"),
+                input_schema_json: Value::Null,
+                output_schema_json: Value::Null,
+                fs_profile: None,
+                spec: ActivityV2Spec::Deterministic(DeterministicSpec {
+                    action: act.to_string(),
+                    config: Value::Null,
+                }),
+            },
+        );
+    }
+    catalog
+}
+
+fn assert_released(host: &DeliveryHost, expected: &[&str], ctx: &str) {
+    let ids: Vec<_> = host
+        .releases()
+        .into_iter()
+        .map(|req| req.attempt_id)
+        .collect();
+    assert_eq!(ids, expected, "{ctx}");
+}
+
+fn assert_pr_known_red(fx: &Fixture, tests: &[&str], case: &str) {
+    let body = fx.forge_state("pr-body").unwrap();
+    has!(body, case; "## Known-red validation");
+    for test in tests {
+        has!(body, case; &format!("`orbit-core::runtime {test}`"));
+    }
+}
+
+fn assert_no_merge_or_notes(host: &DeliveryHost, case: &str) {
+    assert!(host.landings().is_empty(), "{case}");
+    assert!(host.completion_notes().is_empty(), "{case}");
+    status_is(host, TaskStatus::Review, case);
+}
+
+fn assert_pr_open(fx: &Fixture) {
+    assert_eq!(pr_head(fx).as_deref(), Some(BRANCH));
+    assert_eq!(pr_base(fx).as_deref(), Some(BASE));
+}
+
+fn assert_merge_recorded(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    merge: &Value,
+    reviewed: bool,
+    managed: bool,
+    case: &str,
+) -> String {
+    let landed = fx.remote_tip(BASE);
+    fields!(merge, case; "merged" => true, "landed_commit" => landed.as_str());
+    fields!(merge, case; "managed_merge" => managed);
+    assert_eq!(
+        merge["delivery_evidence"]["head_sha"], fx.candidate,
+        "{case}"
+    );
+    let landings = host.landings();
+    if reviewed {
+        assert_eq!(landings.len(), 1, "{case}");
+        let land = &landings[0];
+        assert_eq!(land.managed_merge, managed, "{case}");
+        assert_eq!(
+            land.landed_commit.as_deref(),
+            Some(landed.as_str()),
+            "{case}"
+        );
+        assert_eq!(land.reviewed_head_sha, fx.candidate, "{case}");
+    } else {
+        assert!(landings.is_empty(), "{case}: no review to land");
+    }
+    let notes = host.completion_notes();
+    assert!(
+        notes.len() == 1 && notes[0].contains(&landed),
+        "{case}: {notes:?}"
+    );
+    status_is(host, TaskStatus::Done, case);
+    landed
+}
+
+fn deferral_handoff(fx: &Fixture, record: &Value) -> Value {
+    json!({"summary": "done", "deferred_sandbox_validation": handoff_for(fx, record)})
+}
+
 /// Regression for ORB-14315: provider metadata may lag a verified lease-push, but both the merge mutation and review landing must keep the new exact SHA.
 fn previous_published_head_metadata_lag_keeps_exact_delivery_and_review_pins(sandbox: &Path) {
-    // Review presence and bounded reread count are independent: retain both routes and both counts without their Cartesian product.
     for (reviewed, stale_reads) in [(true, 2), (false, 1)] {
-        let (fx, host) = fx_host(sandbox);
-        open_review(&fx, &host);
-        let mut input = fx.republished_completion_input(&host);
-        let candidate = input["published_head_sha"].as_str().unwrap().to_string();
+        let (fx, host, mut input, candidate) = fx_republished(sandbox);
         if !reviewed {
-            input.as_object_mut().unwrap().remove("reviewed_head_sha");
+            rm_key(&mut input, "reviewed_head_sha");
         }
-        let mut heads = vec![fx.candidate.as_str(); stale_reads];
-        heads.push(&candidate);
-        fx.script_heads(&heads, Some(&candidate));
+        let heads = scripted_heads(&fx.candidate, &candidate, stale_reads);
+        let head_refs: Vec<_> = heads.iter().map(String::as_str).collect();
+        fx.script_heads(&head_refs, Some(&candidate));
         let before = fx.status_reads();
-        let completed = action_ok(&host, "pr_complete", &input);
-        assert_eq!(completed["merge"]["stale_head_observations"], stale_reads);
-        assert_eq!(completed["merge"]["waited_seconds"], stale_reads * 5);
+        let completed = complete_ok(&host, &input);
+        let merge = &completed["merge"];
+        let waited = stale_reads * 5;
+        fields!(merge, "lag"; "stale_head_observations" => stale_reads, "waited_seconds" => waited);
         assert_eq!(fx.status_reads() - before, stale_reads + 2);
         assert_eq!(fx.merge_requests(), squash(&candidate));
-        assert_eq!(
-            completed["merge"]["delivery_evidence"]["head_sha"],
-            candidate
-        );
-        assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+        assert_eq!(merge["delivery_evidence"]["head_sha"], candidate);
+        status_is(&host, TaskStatus::Done, "metadata-lag");
         if reviewed {
             assert_eq!(host.landings()[0].reviewed_head_sha, candidate);
         } else {
@@ -334,56 +706,51 @@ fn previous_published_head_metadata_lag_refuses_unverified_or_persistent_heads()
     isolated(
         "previous_published_head_metadata_lag_refuses_unverified_or_persistent_heads",
         |sandbox| {
-            for case in "persistent review_only time_cap third_head third_after_old remote_missing remote_missing_branch_unknown remote_missing_branch_missing remote_missing_branch_at_previous remote_moved_after_old review_mismatch review_only_third no_checkpoint".split_whitespace() {
+            let cases = "persistent review_only time_cap third_head third_after_old \
+                remote_missing remote_missing_branch_unknown remote_missing_branch_missing \
+                remote_missing_branch_at_previous remote_moved_after_old review_mismatch \
+                review_only_third no_checkpoint";
+            for case in cases.split_whitespace() {
                 assert_previous_head_refusal(sandbox, case, false);
             }
         },
     );
 }
 
+fn assert_pull_ref_lag_settles(
+    sandbox: &Path,
+    meta_reads: usize,
+    pull_reads: usize,
+    script: impl FnOnce(&Fixture, &str) -> String,
+) {
+    let (fx, host, input, candidate) = fx_republished(sandbox);
+    assert_eq!(fx.remote_tip(BRANCH), candidate, "branch ref is replaced");
+    let metadata = scripted_heads(&fx.candidate, &candidate, meta_reads);
+    let head_refs: Vec<_> = metadata.iter().map(String::as_str).collect();
+    fx.script_heads(&head_refs, Some(&candidate));
+    fx.write_forge("remote-heads", script(&fx, &candidate));
+    let before = fx.status_reads();
+    let completed = complete_ok(&host, &input);
+    let merge = &completed["merge"];
+    let waited = pull_reads * 5;
+    fields!(merge, "pull-lag"; "stale_head_observations" => pull_reads, "waited_seconds" => waited);
+    assert_eq!(fx.status_reads() - before, pull_reads + 2);
+    assert_landed_exactly(&fx, &host, &candidate, "candidate");
+}
+
 /// Regression for ORB-14663: after a verified lease-push, `refs/pull/<N>/head` may briefly name the previous head too.
 fn previous_published_head_pull_ref_lag_settles_with_exact_merge_pin(sandbox: &Path) {
-    // Reads that still report the previous head: (metadata, pull ref).
-    for (metadata_old_reads, pull_ref_old_reads) in [(2, 2), (1, 2)] {
-        let (fx, host) = fx_host(sandbox);
-        open_review(&fx, &host);
-        let input = fx.republished_completion_input(&host);
-        let candidate = input["published_head_sha"].as_str().unwrap().to_string();
-        assert_eq!(fx.remote_tip(BRANCH), candidate, "branch ref is replaced");
-        let metadata = scripted_heads(&fx.candidate, &candidate, metadata_old_reads);
-        let pull_ref = scripted_heads(&fx.candidate, &candidate, pull_ref_old_reads);
-        fx.script_heads(
-            &metadata.iter().map(String::as_str).collect::<Vec<_>>(),
-            Some(&fx.candidate),
-        );
-        fx.write_forge("remote-heads", pull_ref.join("\n") + "\n");
-        let before = fx.status_reads();
-        let completed = action_ok(&host, "pr_complete", &input);
-        assert_eq!(
-            completed["merge"]["stale_head_observations"],
-            pull_ref_old_reads
-        );
-        assert_eq!(completed["merge"]["waited_seconds"], pull_ref_old_reads * 5);
-        assert_eq!(fx.status_reads() - before, pull_ref_old_reads + 2);
-        assert_landed_exactly(&fx, &host, &candidate, "candidate");
+    for (meta_reads, pull_reads) in [(2, 2), (1, 2)] {
+        assert_pull_ref_lag_settles(sandbox, meta_reads, pull_reads, |fx, candidate| {
+            fx.remote_git(&["update-ref", "refs/pull/42/head", &fx.candidate]);
+            scripted_heads(&fx.candidate, candidate, pull_reads).join("\n") + "\n"
+        });
     }
 }
 
 /// Regression for ORB-23811: right after Orbit's own replacement push, `refs/pull/<N>/head` can be momentarily absent while the task branch already names the candidate. That absence is lag, so completion polls until the ref settles on the candidate.
 fn previous_published_head_absent_pull_ref_settles_with_exact_merge_pin(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    open_review(&fx, &host);
-    let input = fx.republished_completion_input(&host);
-    let candidate = input["published_head_sha"].as_str().unwrap().to_string();
-    assert_eq!(fx.remote_tip(BRANCH), candidate, "branch ref is replaced");
-    fx.script_heads(&[&fx.candidate, &candidate], Some(&candidate));
-    fx.write_forge("remote-heads", format!("absent\n{candidate}\n"));
-    let before = fx.status_reads();
-    let completed = action_ok(&host, "pr_complete", &input);
-    assert_eq!(completed["merge"]["stale_head_observations"], 1);
-    assert_eq!(completed["merge"]["waited_seconds"], 5);
-    assert_eq!(fx.status_reads() - before, 3);
-    assert_landed_exactly(&fx, &host, &candidate, "candidate");
+    assert_pull_ref_lag_settles(sandbox, 1, 1, |_fx, cand| format!("absent\n{cand}\n"));
 }
 
 /// Both lag observers are fail-closed: only the known previous head may be
@@ -393,204 +760,107 @@ fn previous_published_head_absent_pull_ref_settles_with_exact_merge_pin(sandbox:
     reason = "the isolated row log reads the scenario name from stderr when this refusal case fails"
 )]
 fn assert_previous_head_refusal(sandbox: &Path, case: &str, pull: bool) {
-    eprintln!(
-        "scenario: {} {case}",
-        if pull { "pull-ref" } else { "metadata" }
-    );
-    let (fx, host) = fx_host(sandbox);
-    open_review(&fx, &host);
-    let mut input = fx.republished_completion_input(&host);
-    let candidate = input["published_head_sha"].as_str().unwrap().to_string();
-    let mut metadata = vec![fx.candidate.clone()];
-    let mut pull_ref = vec![fx.candidate.clone()];
-    let mut remote = Some(if pull {
-        fx.candidate.clone()
-    } else {
-        candidate.clone()
-    });
-    let (expected_reads, error_code) = match case {
+    let kind = if pull { "pull-ref" } else { "metadata" };
+    eprintln!("scenario: {kind} {case}");
+    let (fx, host, mut input, candidate) = fx_republished(sandbox);
+    let (mut meta, mut pull_ref) = (vec![fx.candidate.clone()], vec![fx.candidate.clone()]);
+    let mut remote = Some(if pull { &fx.candidate } else { &candidate }.clone());
+    let (mut reads, mut code) = (1, "delivery_evidence_stale");
+    if case.starts_with("remote_missing") {
+        remote = None;
+    }
+    match case {
         "persistent" | "persistent_after_metadata" | "review_only" => {
-            input["max_wait_seconds"] = json!(240);
+            (input["max_wait_seconds"], reads) = (json!(240), 4);
             if case == "persistent_after_metadata" {
-                metadata.push(candidate.clone());
+                meta.push(candidate.clone());
+            } else if case == "review_only" {
+                rm_key(&mut input, "published_head_sha");
+                code = "review_gate_stale";
             }
-            if case == "review_only" {
-                input.as_object_mut().unwrap().remove("published_head_sha");
-            }
-            (
-                4,
-                if case == "review_only" {
-                    "review_gate_stale"
-                } else {
-                    "delivery_evidence_stale"
-                },
-            )
         }
-        "time_cap" => {
-            input["max_wait_seconds"] = json!(8);
-            (2, "delivery_evidence_stale")
-        }
+        "time_cap" => (input["max_wait_seconds"], reads) = (json!(8), 2),
         "third_head" | "review_only_third" => {
-            metadata = vec![fx.base_sha.clone()];
+            meta = vec![fx.base_sha.clone()];
             if case == "review_only_third" {
-                input.as_object_mut().unwrap().remove("published_head_sha");
+                rm_key(&mut input, "published_head_sha");
+                code = "review_gate_stale";
             }
-            (
-                1,
-                if case == "review_only_third" {
-                    "review_gate_stale"
-                } else {
-                    "delivery_evidence_stale"
-                },
-            )
         }
         "third_after_old" => {
-            metadata.push(fx.base_sha.clone());
-            (2, "delivery_evidence_stale")
+            meta.push(fx.base_sha.clone());
+            reads = 2;
         }
-        // An absent pull ref with the task branch at the candidate is lag
-        // (ORB-23811), so it polls until the bounded wait is spent.
-        "remote_missing" => {
-            remote = None;
-            input["max_wait_seconds"] = json!(240);
-            (4, "delivery_evidence_stale")
-        }
+        "remote_missing" => (input["max_wait_seconds"], reads) = (json!(240), 4),
         "remote_missing_branch_unknown" => {
-            remote = None;
-            input.as_object_mut().unwrap().remove("head");
+            rm_key(&mut input, "head");
             fx.write_forge("pr-head", "");
-            (1, "delivery_evidence_stale")
         }
-        // Without independent branch evidence an absent pull ref refuses at once.
-        "remote_missing_branch_missing" => {
-            remote = None;
+        "remote_missing_branch_missing" | "branch_missing" => {
             fx.remote_git(&["update-ref", "-d", &format!("refs/heads/{BRANCH}")]);
-            (1, "delivery_evidence_stale")
         }
-        "remote_missing_branch_at_previous" => {
-            remote = None;
+        "remote_missing_branch_at_previous" | "branch_at_previous" => {
             fx.remote_git(&["update-ref", &format!("refs/heads/{BRANCH}"), &fx.candidate]);
-            (1, "delivery_evidence_stale")
         }
         "remote_moved_after_old" => {
-            metadata.push(candidate.clone());
+            meta.push(candidate.clone());
             pull_ref = vec![candidate.clone(), fx.candidate.clone()];
-            (2, "delivery_evidence_stale")
+            reads = 2;
         }
         "review_mismatch" => {
-            metadata = vec![candidate.clone()];
+            meta = vec![candidate.clone()];
             input["reviewed_head_sha"] = json!(fx.candidate);
-            (1, "review_gate_stale")
+            code = "review_gate_stale";
         }
-        "no_checkpoint" | "previous_unknown" => {
-            input
-                .as_object_mut()
-                .unwrap()
-                .remove("previous_published_head_sha");
-            (1, "delivery_evidence_stale")
+        "no_checkpoint" | "previous_unknown" => rm_key(&mut input, "previous_published_head_sha"),
+        "pull_ref_third" => pull_ref = vec![fx.base_sha.clone()],
+        "pull_ref_third_after_old" => {
+            pull_ref.push(fx.base_sha.clone());
+            meta.push(fx.candidate.clone());
+            reads = 2;
         }
-        "pull_ref_third" | "pull_ref_third_after_old" => {
-            if case == "pull_ref_third" {
-                pull_ref = vec![fx.base_sha.clone()];
-                (1, "delivery_evidence_stale")
-            } else {
-                pull_ref.push(fx.base_sha.clone());
-                metadata.push(fx.candidate.clone());
-                (2, "delivery_evidence_stale")
-            }
-        }
-        "branch_missing" => {
-            fx.remote_git(&["update-ref", "-d", &format!("refs/heads/{BRANCH}")]);
-            (1, "delivery_evidence_stale")
-        }
-        "branch_at_previous" => {
-            fx.remote_git(&["update-ref", &format!("refs/heads/{BRANCH}"), &fx.candidate]);
-            (1, "delivery_evidence_stale")
-        }
-        "previous_empty" | "previous_is_candidate" => {
-            input["previous_published_head_sha"] = json!(if case == "previous_empty" {
-                ""
-            } else {
-                &candidate
-            });
-            (1, "delivery_evidence_stale")
-        }
+        "previous_empty" => input["previous_published_head_sha"] = json!(""),
+        "previous_is_candidate" => input["previous_published_head_sha"] = json!(&candidate),
         "ls_remote_fails" => {
-            fx.git(&[
-                "remote",
-                "set-url",
-                "origin",
-                "/nonexistent/orbit-remote.git",
-            ]);
-            (1, "delivery_evidence_stale")
+            let bad = "/nonexistent/orbit-remote.git";
+            fx.git(&["remote", "set-url", "origin", bad]);
         }
         _ => unreachable!("unknown head-refusal case {case}"),
-    };
-    fx.script_heads(
-        &metadata.iter().map(String::as_str).collect::<Vec<_>>(),
-        remote.as_deref(),
-    );
+    }
+    let meta_refs: Vec<_> = meta.iter().map(String::as_str).collect();
+    fx.script_heads(&meta_refs, remote.as_deref());
     if pull || case == "remote_moved_after_old" {
         fx.write_forge("remote-heads", pull_ref.join("\n") + "\n");
     }
     let before = fx.status_reads();
-    let error = action_err(&host, "pr_complete", &input);
-    let message = error.to_string();
-    assert!(message.contains(error_code), "{case}: {message}");
-    match case {
-        "remote_missing" => {
-            assert!(
-                message.contains("pull ref 'refs/pull/42/head' is absent after the bounded wait"),
-                "{case}: absent pull-ref diagnosis: {message}"
-            );
-            assert!(
-                !message.contains("names the previous head"),
-                "{case}: {message}"
-            );
-        }
-        "remote_missing_branch_missing" => {
-            assert!(
-                message.contains("pull ref 'refs/pull/42/head' is absent and branch"),
-                "{case}: absent pull-ref diagnosis: {message}"
-            );
-            assert!(
-                !message.contains("names the previous head"),
-                "{case}: {message}"
-            );
-        }
-        "remote_missing_branch_unknown" => {
-            assert!(
-                message.contains(
-                    "pull ref 'refs/pull/42/head' is absent and the task branch is unknown"
-                ),
-                "{case}: absent pull-ref diagnosis: {message}"
-            );
-            assert!(
-                !message.contains("names the previous head"),
-                "{case}: {message}"
-            );
-        }
-        "remote_missing_branch_at_previous" => {
-            assert!(
-                message.contains("pull ref 'refs/pull/42/head' is absent and branch"),
-                "{case}: absent pull-ref diagnosis: {message}"
-            );
-            assert!(
-                !message.contains("names the previous head"),
-                "{case}: {message}"
-            );
-        }
-        "persistent" | "persistent_after_metadata" | "time_cap" if pull => assert!(
-            message.contains("remote head still names the previous head after the bounded wait"),
-            "{case}: previous-head diagnosis changed: {message}"
+    let msg = complete_err(&host, &input);
+    let absent = "pull ref 'refs/pull/42/head' is absent";
+    let (extra, forbid): (&[&str], &[&str]) = match case {
+        "remote_missing" => (
+            &[absent, "after the bounded wait"],
+            &["names the previous head"],
         ),
-        "branch_missing" | "branch_at_previous" if pull => assert!(
-            message.contains("remote head still names the previous head and branch"),
-            "{case}: previous-head diagnosis changed: {message}"
+        "remote_missing_branch_missing" | "remote_missing_branch_at_previous" => {
+            (&[absent, "and branch"], &["names the previous head"])
+        }
+        "remote_missing_branch_unknown" => (
+            &[absent, "and the task branch is unknown"],
+            &["names the previous head"],
         ),
-        _ => {}
-    }
-    assert_eq!(fx.status_reads() - before, expected_reads, "{case}");
+        "persistent" | "persistent_after_metadata" | "time_cap" if pull => (
+            &["remote head still names the previous head after the bounded wait"],
+            &[],
+        ),
+        "branch_missing" | "branch_at_previous" if pull => (
+            &["remote head still names the previous head and branch"],
+            &[],
+        ),
+        _ => (&[], &[]),
+    };
+    has!(msg, case; code);
+    has_all(&msg, extra, case);
+    lacks_all(&msg, forbid, case);
+    assert_eq!(fx.status_reads() - before, reads, "{case}");
     assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
 }
 
@@ -602,188 +872,125 @@ fn pull_ref_refusal_rows(test: &str, selected: &[&str]) {
     });
 }
 
-fn previous_published_head_metadata_lag_after_in_run_conflict_repair(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    open_review(&fx, &host);
+fn previous_published_head_metadata_lag_after_in_run_conflict_repair(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     fx.advance_base();
     fx.script_checks(&["dirty", "success"]);
-    fx.script_heads(
-        &[&fx.candidate, &fx.candidate, "current"],
-        Some(&fx.candidate),
-    );
+    let cand = fx.candidate.as_str();
+    fx.script_heads(&[cand, cand, "current"], Some(cand));
     fx.write_forge("remote-heads", "current\n");
     let mut input = fx.complete_ungated_input();
     input["max_wait_seconds"] = json!(60);
-    let completed = action_ok(&host, "pr_complete", &input);
+    let completed = complete_ok(host, &input);
     let repaired = fx.head();
     assert_ne!(repaired, fx.candidate);
-    assert_eq!(completed["merge"]["stale_head_observations"], 1);
-    assert_eq!(
-        completed["merge"]["delivery_evidence"]["head_sha"],
-        repaired
-    );
-    assert_landed_exactly(&fx, &host, &repaired, "repaired");
+    let merge = &completed["merge"];
+    assert_eq!(merge["stale_head_observations"], 1);
+    assert_eq!(merge["delivery_evidence"]["head_sha"], repaired);
+    assert_landed_exactly(fx, host, &repaired, "repaired");
 }
 
 fn pr_open_recovers_a_transient_create_and_reuses_an_ambiguously_created_pr(sandbox: &Path) {
-    for (outcome, expected_calls, reused) in rows_by_name! {
+    for (outcome, calls, reused) in rows_by_name! {
         "gateway" => (vec!["pr list", "pr create", "pr list", "pr create", "pr view"], false);
         "applied_gateway" => (vec!["pr list", "pr create", "pr list", "pr view"], true)
     } {
         let (fx, host) = fx_host(sandbox);
         fx.script_creates(&[outcome, "success"]);
         let opened = open_ok(&fx, &host);
-        assert_eq!(opened["pr_created"], !reused, "{outcome}");
-        assert_eq!(opened["pr_reused"], reused, "{outcome}");
-        assert_eq!(opened["pr_number"], PR_NUMBER);
-        assert_eq!(fx.forge_calls(), expected_calls, "{outcome}");
+        fields!(opened, outcome; "pr_created" => !reused, "pr_reused" => reused);
+        assert_eq!(opened["pr_number"], PR_NUMBER, "{outcome}");
+        assert_eq!(fx.forge_calls(), calls, "{outcome}");
         assert_eq!(fx.forge_lines("created-prs").len(), 1, "{outcome}");
-        assert_eq!(fx.forge_state("pr-head").as_deref(), Some(BRANCH));
-        assert_eq!(fx.forge_state("pr-base").as_deref(), Some(BASE));
+        assert_pr_open(&fx);
         assert!(host.comments(TASK_ID).is_empty());
     }
 }
 
 fn pr_open_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) {
-    for (case, live_base) in rows_by_name! {
-        "retargeted" => (Some("other-base"));
-        "unknown" => (None)
+    for (case, live_base, needles) in rows_by_name! {
+        "retargeted" => (Some("other-base"), &["pr reuse refused", "other-base", BASE][..]);
+        "unknown" => (None, &["pr reuse refused", "did not report baseRefName"][..])
     } {
         let (fx, host) = fx_host(sandbox);
         fx.write_forge("pr-head", format!("{BRANCH}\n"));
-        if let Some(base) = live_base {
-            fx.write_forge("pr-base", format!("{base}\n"));
-        } else {
-            fx.write_forge("pr-base", format!("{BASE}\n"));
+        fx.write_forge("pr-base", format!("{}\n", live_base.unwrap_or(BASE)));
+        if live_base.is_none() {
             fx.write_forge("omit-pr-base", "");
         }
-        let error = action_err(
-            &host,
-            "pr_open",
-            &fx.open_input(&fx.candidate, &fx.base_sha),
-        );
-        let message = error.to_string();
-        assert!(message.contains("pr reuse refused"), "{case}: {message}");
-        if live_base.is_some() {
-            assert!(message.contains("other-base"), "{case}: {message}");
-            assert!(message.contains(BASE), "{case}: {message}");
-        } else {
-            assert!(
-                message.contains("did not report baseRefName"),
-                "{case}: {message}"
-            );
-        }
-        assert!(
-            fx.forge_lines("created-prs").is_empty(),
-            "{case}: no duplicate PR"
-        );
+        let msg = open_err(&fx, &host).to_string();
+        has_all(&msg, needles, case);
+        assert!(fx.forge_lines("created-prs").is_empty(), "{case}");
         assert!(
             !fx.forge_calls().iter().any(|call| call == "pr create"),
-            "{case}: {message}"
+            "{case}: {msg}"
         );
-        assert_eq!(host.status(TASK_ID), TaskStatus::InProgress, "{case}");
+        status_is(&host, TaskStatus::InProgress, case);
     }
-    // Matching-base reuse still succeeds without creating a second PR.
     let (fx, host) = fx_host(sandbox);
-    fx.write_forge("pr-head", format!("{BRANCH}\n"));
-    fx.write_forge("pr-base", format!("{BASE}\n"));
+    open_pr_files(&fx);
     let opened = open_ok(&fx, &host);
-    assert_eq!(opened["pr_created"], false);
-    assert_eq!(opened["pr_reused"], true);
-    assert_eq!(opened["pr_number"], PR_NUMBER);
-    assert_eq!(opened["base"], BASE);
+    fields!(opened, "match"; "pr_created" => false, "pr_reused" => true);
+    fields!(opened, "match"; "pr_number" => PR_NUMBER, "base" => BASE);
     assert!(fx.forge_lines("created-prs").is_empty());
 }
 
-fn a_failure_handoff_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn a_failure_handoff_refuses_a_reused_pr_targeting_another_base(fx: &Fixture, host: &DeliveryHost) {
     fx.write_forge("pr-head", format!("{BRANCH}\n"));
     fx.write_forge("pr-base", "other-base\n");
     fx.write_repo("src/wip.txt", "blocked work\n");
-    let error = action_err(
-        &host,
-        "pr_failure_handoff",
-        &json!({
-            "failed_step_id": "validate", "error_code": "pipeline_step_failed",
-            "error_message": "required validation did not pass", "run_id": RUN_ID,
-            "job_input": {"task_ids": [TASK_ID], "base_branch": BASE, "base_sync": "local"},
-            "pipeline": {"worktree": {"job_run_id": RUN_ID, "workspace_path": fx.repo},
-                "sync_base": {"head": BRANCH, "base": BASE, "base_ref": BASE, "base_sha": fx.base_sha}},
-        }),
-    );
-    let message = error.to_string();
-    assert!(message.contains("pr reuse refused"), "{message}");
-    assert!(message.contains("other-base"), "{message}");
+    let failed = "required validation did not pass";
+    let mut input = sync_handoff(fx, "validate", "pipeline_step_failed", failed);
+    input["pipeline"]["sync_base"]["base_sha"] = json!(fx.base_sha);
+    has!(handoff_err(host, &input), "reuse"; "pr reuse refused", "other-base");
     assert!(fx.forge_lines("created-prs").is_empty(), "no duplicate PR");
 }
 
 fn blocked_completion_reports_only_measured_ancestry_without_stale_ci_provenance(sandbox: &Path) {
-    // Behind candidate: ancestry is measured, stale-merge is not asserted.
-    let (fx, host) = fx_host(sandbox);
-    open_review(&fx, &host);
-    fx.advance_base();
-    fx.script_checks(&["failure"]);
-    let error = action_err(&host, "pr_complete", &fx.complete_input()).to_string();
-    assert!(error.contains("commits behind base"), "{error}");
-    assert!(
-        error.contains("does not establish that red required checks ran against a stale merge ref"),
-        "{error}"
-    );
-    assert!(
-        !error.contains("so any red required check ran against a stale merge ref"),
-        "{error}"
-    );
-    assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "behind");
-    // Current candidate: ancestry is measured, current-merge failure is not asserted.
-    let (fx, host) = fx_host(sandbox);
-    open_review(&fx, &host);
-    fx.script_checks(&["failure"]);
-    let error = action_err(&host, "pr_complete", &fx.complete_input()).to_string();
-    assert!(error.contains("is current with base"), "{error}");
-    assert!(
-        error.contains("does not establish which merge CI tested"),
-        "{error}"
-    );
-    assert!(
-        !error.contains("so this is a failure at the current candidate and base"),
-        "{error}"
-    );
-    assert_nothing_landed(&fx, &host, TaskStatus::Review, "current");
+    let stale_req = "does not establish that red required checks ran against a stale merge ref";
+    let stale_forbid = "so any red required check ran against a stale merge ref";
+    let curr_req = "does not establish which merge CI tested";
+    let curr_forbid = "so this is a failure at the current candidate and base";
+    for (case, advance, req, forbid) in rows_by_name! {
+        "behind" => (true, &["commits behind base", stale_req][..], &[stale_forbid][..]);
+        "current" => (false, &["is current with base", curr_req][..], &[curr_forbid][..])
+    } {
+        let (fx, host) = fx_open_review(sandbox);
+        if advance {
+            fx.advance_base();
+        }
+        fx.script_checks(&["failure"]);
+        let err = complete_err(&host, &fx.complete_input());
+        has_all(&err, req, case);
+        lacks_all(&err, forbid, case);
+        if advance {
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        } else {
+            assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
+        }
+    }
 }
 
 fn pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling(sandbox: &Path) {
+    let diag = "HTTP 499: 499 (https://api.github.com/graphql)";
     let (fx, host) = fx_host(sandbox);
-    fx.script_pr_views(&["HTTP 499: 499 (https://api.github.com/graphql)", "success"]);
-    let opened = open_ok(&fx, &host);
-    assert_eq!(opened["pr_created"], true);
-    assert_eq!(
-        fx.forge_calls(),
-        ["pr list", "pr create", "pr view", "pr view"]
-    );
+    fx.script_pr_views(&[diag, "success"]);
+    assert_eq!(open_ok(&fx, &host)["pr_created"], true);
+    let calls = fx.forge_calls();
+    assert_eq!(calls, ["pr list", "pr create", "pr view", "pr view"]);
     assert_eq!(fx.pr_view_reads(), 2);
     let (fx, host) = fx_host(sandbox);
-    fx.script_pr_views(&["HTTP 499: 499 (https://api.github.com/graphql)"]);
-    let error = action_err(
-        &host,
-        "pr_open",
-        &fx.open_input(&fx.candidate, &fx.base_sha),
-    );
-    assert!(
-        error
-            .to_string()
-            .contains("HTTP 499: 499 (https://api.github.com/graphql)"),
-        "the provider diagnostic is preserved: {error}"
-    );
+    fx.script_pr_views(&[diag]);
+    let error = open_err(&fx, &host);
+    has!(error.to_string(), "http-499"; diag);
+    let class = error.private_vcs_failure().map(|fail| fail.class);
+    assert_eq!(class, Some(PrivateVcsFailureClass::TransientObservation));
+    let calls = fx.forge_calls();
     assert_eq!(
-        error.private_vcs_failure().map(|failure| failure.class),
-        Some(PrivateVcsFailureClass::TransientObservation)
-    );
-    assert_eq!(
-        fx.forge_calls(),
-        ["pr list", "pr create"]
-            .into_iter()
-            .chain(["pr view"].repeat(3))
-            .collect::<Vec<_>>()
+        calls,
+        ["pr list", "pr create", "pr view", "pr view", "pr view"]
     );
     assert_eq!(fx.pr_view_reads(), 3, "the existing three-attempt bound");
 }
@@ -791,7 +998,7 @@ fn pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling(s
 fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
     let input = json!({"pr": "42", "workspace_path": path_str(&fx.repo)});
-    for message in [
+    let refusals = [
         "HTTP 400: Bad Request",
         "HTTP 401: Unauthorized",
         "HTTP 403: Forbidden",
@@ -811,80 +1018,58 @@ fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sand
         "HTTP 4990: Not a 499 status token",
         "https://api.github.com/graphql?status=499",
         "Head sha can't be blank",
-    ] {
-        fx.script_pr_views(&[message]);
-        let error = run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input)
-            .unwrap_err();
-        let failure = error.private_vcs_failure().unwrap();
-        let expected = if message.starts_with("HTTP 401") || message == "bad credentials" {
+    ];
+    for msg in refusals {
+        fx.script_pr_views(&[msg]);
+        let err = run_vcs("pr.status", &input).unwrap_err();
+        let expected = if msg.starts_with("HTTP 401") || msg == "bad credentials" {
             PrivateVcsFailureClass::Credential
-        } else if message.contains("Resource not accessible") {
+        } else if msg.contains("Resource not accessible") {
             PrivateVcsFailureClass::Permission
         } else {
             PrivateVcsFailureClass::Other
         };
-        assert_eq!(failure.class, expected, "{message}");
-        assert_eq!(fx.pr_view_reads(), 1, "{message}: no retry");
+        let class = err.private_vcs_failure().unwrap().class;
+        assert_eq!(class, expected, "{msg}");
+        assert_eq!(fx.pr_view_reads(), 1, "{msg}: no retry");
     }
     fx.script_pr_views(&["HTTP 499: Bad credentials"]);
-    let error =
-        run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input).unwrap_err();
-    let failure = error.private_vcs_failure().unwrap();
-    assert_eq!(failure.class, PrivateVcsFailureClass::Transient);
+    let err = run_vcs("pr.status", &input).unwrap_err();
+    let class = err.private_vcs_failure().unwrap().class;
+    assert_eq!(class, PrivateVcsFailureClass::Transient);
     assert_eq!(fx.pr_view_reads(), 3);
     fx.script_pr_views(&["invalid_json"]);
-    let error =
-        run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input).unwrap_err();
-    assert!(matches!(&error, OrbitError::Execution(_)));
-    assert!(error.private_vcs_failure().is_none());
+    let err = run_vcs("pr.status", &input).unwrap_err();
+    assert!(matches!(&err, OrbitError::Execution(_)) && err.private_vcs_failure().is_none());
     assert_eq!(fx.pr_view_reads(), 1, "an Orbit refusal is never retried");
     fx.script_merges(&["http_499"]);
-    let error = run_private_vcs_operation(
-        &orbit_common::Env::capture(),
-        "pr.merge",
-        &json!({
-            "pr": "42",
-            "workspace_path": path_str(&fx.repo),
-            "reviewed_head_sha": fx.candidate,
-            "commit_title": "fix: land the candidate [T1] (#42)",
-            "commit_message": "Orbit-Task: T1",
-        }),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("HTTP 499"));
+    let merge_in = json!({
+        "pr": "42", "workspace_path": path_str(&fx.repo), "reviewed_head_sha": fx.candidate,
+        "commit_title": "fix: land the candidate [T1] (#42)", "commit_message": "Orbit-Task: T1",
+    });
+    has!(run_vcs("pr.merge", &merge_in).unwrap_err().to_string(), "pr.merge"; "HTTP 499");
     assert_eq!(fx.merge_requests().len(), 1, "merge is not retried");
     fx.script_pr_close_failure("HTTP 499: 499 (https://api.github.com/graphql)");
-    let error = run_private_vcs_operation(
-        &orbit_common::Env::capture(),
-        "pr.close",
-        &json!({
-            "pr": "42",
-            "comment": "superseded",
-            "workspace_path": path_str(&fx.repo),
-        }),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("HTTP 499"));
-    assert_eq!(
-        fx.forge_calls()
-            .into_iter()
-            .filter(|call| call == "pr close")
-            .count(),
-        1
-    );
+    let close_in =
+        json!({"pr": "42", "comment": "superseded", "workspace_path": path_str(&fx.repo)});
+    has!(run_vcs("pr.close", &close_in).unwrap_err().to_string(), "pr.close"; "HTTP 499");
+    let closes = fx
+        .forge_calls()
+        .into_iter()
+        .filter(|call| call == "pr close")
+        .count();
+    assert_eq!(closes, 1);
 }
 
-fn pr_open_stops_transient_creation_at_the_attempt_ceiling_in_the_create_phase(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn pr_open_stops_transient_creation_at_the_attempt_ceiling_in_the_create_phase(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     fx.script_creates(&["gateway"]);
-    let error = action_err(
-        &host,
-        "pr_open",
-        &fx.open_input(&fx.candidate, &fx.base_sha),
-    );
+    let error = open_err(fx, host);
     assert_eq!(fx.forge_calls(), ["pr list", "pr create"].repeat(3));
     assert!(fx.forge_lines("created-prs").is_empty());
-    assert_create_failure(&host, &error, "HTTP 502: 502 Bad Gateway");
+    assert_create_failure(host, &error, "HTTP 502: 502 Bad Gateway");
 }
 
 fn pr_open_permanent_create_failures_never_retry_or_look_up_again(sandbox: &Path) {
@@ -897,90 +1082,61 @@ fn pr_open_permanent_create_failures_never_retry_or_look_up_again(sandbox: &Path
     } {
         let (fx, host) = fx_host(sandbox);
         fx.script_creates(&[outcome, "success"]);
-        let error = action_err(
-            &host,
-            "pr_open",
-            &fx.open_input(&fx.candidate, &fx.base_sha),
-        );
+        let error = open_err(&fx, &host);
         assert_eq!(fx.forge_calls(), ["pr list", "pr create"], "{outcome}");
         assert!(fx.forge_lines("created-prs").is_empty(), "{outcome}");
-        // A permission refusal is typed and names the permissions Orbit needs.
         let reported = if outcome == "auth" {
-            format!(
-                "{}: {diagnostic}",
-                orbit_tools::github_auth::permission::permission_failure_hint()
-            )
+            let hint = orbit_tools::github_auth::permission::permission_failure_hint();
+            format!("{hint}: {diagnostic}")
         } else {
             diagnostic.to_string()
         };
         assert_create_failure(&host, &error, &reported);
         if outcome == "auth" {
-            assert_eq!(
-                error.private_vcs_failure().map(|failure| failure.class),
-                Some(PrivateVcsFailureClass::Permission)
-            );
+            let class = error.private_vcs_failure().map(|fail| fail.class);
+            assert_eq!(class, Some(PrivateVcsFailureClass::Permission));
         }
     }
 }
 
-fn assert_failure_comment(message: &str) {
-    assert!(!message.contains('\n'), "{message}");
-    assert!(!message.contains("```"), "{message}");
-    assert!(
-        message.contains("orbit run show ") && message.contains("--json"),
-        "{message}"
-    );
-    assert!(
-        !message
-            .split(|c: char| !c.is_ascii_hexdigit())
-            .any(|word| word.len() == 40),
-        "{message}"
-    );
+fn assert_failure_comment(msg: &str) {
+    has!(msg, "failure-comment"; "orbit run show ", "--json");
+    lacks!(msg, "failure-comment"; "\n", "```");
+    let has_sha = msg
+        .split(|chr: char| !chr.is_ascii_hexdigit())
+        .any(|word| word.len() == 40);
+    assert!(!has_sha, "{msg}");
 }
 
 fn failure_comments_keep_diagnostics_in_the_run(sandbox: &Path) {
-    for (step, code, diagnostic, expected) in [
-        (
-            "landing_review_gate_settle",
-            "review_gate_blocked",
-            "review_gate_blocked: verdict reject",
-            "landing_review_failure",
-        ),
-        (
-            "complete_pr",
-            "pipeline_step_failed",
-            "merge refused: detailed diagnostic",
-            "review_completion_failure",
-        ),
-    ] {
+    let settle_msg = "review_gate_blocked: verdict reject";
+    let merge_msg = "merge refused: detailed diagnostic";
+    let rows = rows_by_name! {
+        "landing_review_gate_settle" =>
+            ("review_gate_blocked", settle_msg, "landing_review_failure");
+        "complete_pr" => ("pipeline_step_failed", merge_msg, "review_completion_failure")
+    };
+    for (step, code, diag, expected) in rows {
         let (fx, host) = fx_host(sandbox);
         host.set_status(TASK_ID, TaskStatus::Review);
         host.publish_pr(TASK_ID);
-        let output = failure_handoff_ok(&fx, &host, step, code, diagnostic);
-        assert_eq!(output["decision"], expected);
-        assert_eq!(output["failed_step_id"], step);
-        assert_eq!(output["handoff_run_id"], RUN_ID);
-        assert_eq!(output["pr_number"], PR_NUMBER);
-        assert_eq!(host.status(TASK_ID), TaskStatus::Review);
-        assert_failure_comment(&host.comments(TASK_ID).last().unwrap().message);
+        let out = failure_handoff_ok(&fx, &host, step, code, diag);
+        fields!(out, step; "decision" => expected, "failed_step_id" => step);
+        fields!(out, step; "handoff_run_id" => RUN_ID, "pr_number" => PR_NUMBER);
+        status_is(&host, TaskStatus::Review, step);
+        assert_failure_comment(&last_comment(&host));
     }
     let (fx, host) = fx_host(sandbox);
     let git_dir = fx.git(&["rev-parse", "--absolute-git-dir"]);
     fs::create_dir_all(Path::new(&git_dir).join("rebase-merge")).unwrap();
-    let output = failure_handoff_ok(
-        &fx,
-        &host,
-        "sync_base",
-        "pipeline_step_failed",
-        "foreign diagnostic",
-    );
-    assert_eq!(output["decision"], "foreign_rebase_refused");
-    assert_eq!(output["workspace_path"], fx.repo.to_string_lossy().as_ref());
-    assert_failure_comment(&host.comments(TASK_ID).last().unwrap().message);
+    let out = failure_handoff_ok(&fx, &host, "sync_base", "pipeline_step_failed", "foreign");
+    let ws = fx.repo.to_string_lossy();
+    fields!(out, "foreign"; "decision" => "foreign_rebase_refused");
+    assert_eq!(out["workspace_path"], ws.as_ref());
+    assert_failure_comment(&last_comment(&host));
 }
 
-fn conflict_handoff_keeps_structured_conflict_details(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn conflict_handoff_keeps_structured_conflict_details(fx: &Fixture, host: &DeliveryHost) {
     let path = " 東京.rs ";
     let candidate = fx.commit(path, "candidate\n");
     fx.commit_on_base(path, "base\n");
@@ -991,112 +1147,93 @@ fn conflict_handoff_keeps_structured_conflict_details(sandbox: &Path) {
         .output()
         .unwrap();
     assert!(!rebase.status.success());
-    let mut input = failure_input(&fx, "sync_base", "pipeline_step_failed", "rebase stopped");
-    input["job_input"]["base_branch"] = json!(BASE);
-    input["job_input"]["base_sync"] = json!("local");
+    let mut input = failure_input(fx, "sync_base", "pipeline_step_failed", "rebase stopped");
+    (
+        input["job_input"]["base_branch"],
+        input["job_input"]["base_sync"],
+    ) = (json!(BASE), json!("local"));
     input["pipeline"]["prepare_branch"] =
         json!({"head": BRANCH, "head_sha": candidate, "base_sha": base});
-    let output = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(output["conflicting_paths"], json!([path]));
-    assert_eq!(output["failed_step_id"], "sync_base");
-    assert_eq!(output["handoff_run_id"], RUN_ID);
-    let (_, _, note, decision) = locked(&host.status_events).last().cloned().unwrap();
+    let out = handoff_ok(host, &input);
+    fields!(out, "conflict"; "conflicting_paths" => json!([path]), "failed_step_id" => "sync_base");
+    assert_eq!(out["handoff_run_id"], RUN_ID);
+    let (_, note, decision) = last_status_event(host);
     assert!(note.unwrap().contains(path));
-    assert_eq!(
-        decision,
-        Some(orbit_types::task::TaskDecision::RunTransition {
-            run_id: RUN_ID.to_string(),
-            failure: None,
-        })
-    );
-    let comment = host.comments(TASK_ID).last().unwrap().message.clone();
+    let expected = TaskDecision::RunTransition {
+        run_id: RUN_ID.into(),
+        failure: None,
+    };
+    assert_eq!(decision, Some(expected));
+    let comment = last_comment(host);
     assert_failure_comment(&comment);
-    assert!(comment.contains("merge conflict"));
+    has!(comment, "conflict-comment"; "merge conflict");
 }
 
 fn assert_create_failure(host: &DeliveryHost, error: &OrbitError, diagnostic: &str) {
-    let expected = format!("private automation VCS PR create failed: {diagnostic}");
-    assert_eq!(error.to_string(), format!("execution failed: {expected}"));
+    let expected =
+        format!("execution failed: private automation VCS PR create failed: {diagnostic}");
+    assert_eq!(error.to_string(), expected);
     let comments = host.comments(TASK_ID);
     assert_eq!(comments.len(), 1);
     assert_failure_comment(&comments[0].message);
-    assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
+    status_is(host, TaskStatus::InProgress, "create-failure");
 }
 
-fn passing_checks_merge_the_reviewed_candidate_and_record_its_delivery(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn passing_checks_merge_the_reviewed_candidate_and_record_its_delivery(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     fx.script_checks(&["pending", "success"]);
-    let opened = open_ok(&fx, &host);
-    assert_eq!(opened["pr_created"], true);
-    assert_eq!(opened["pr_number"], PR_NUMBER);
-    assert_eq!(fx.forge_state("pr-head").as_deref(), Some(BRANCH));
-    assert_eq!(fx.forge_state("pr-base").as_deref(), Some(BASE));
-    // `pr_promote` hands the bundle to review before completion runs.
+    let opened = open_ok(fx, host);
+    fields!(opened, "open"; "pr_created" => true, "pr_number" => PR_NUMBER);
+    assert_pr_open(fx);
     host.set_status(TASK_ID, TaskStatus::Review);
-    let completed = action_ok(&host, "pr_complete", &fx.complete_input());
+    let completed = complete_ok(host, &fx.complete_input());
     let merge = &completed["merge"];
-    assert_eq!(merge["merged"], true);
-    assert!(merge["waited_seconds"].as_u64().unwrap() > 0);
+    assert!(merge["waited_seconds"].as_u64().unwrap() > 0 && fx.status_reads() >= 3);
     assert_eq!(fx.merge_requests(), squash(&fx.candidate));
-    assert!(fx.status_reads() >= 3);
-    let landed = fx.remote_tip(BASE);
+    let landed = assert_merge_recorded(fx, host, merge, true, true, "passing");
     assert_ne!(landed, fx.base_sha, "the remote base advanced");
-    assert_eq!(merge["landed_commit"], landed.as_str());
-    assert_eq!(merge["managed_merge"], true);
     assert_eq!(merge["delivery_evidence"]["merge_commit"], landed.as_str());
-    assert_eq!(
-        merge["delivery_evidence"]["head_sha"],
-        fx.candidate.as_str()
-    );
-    let landings = host.landings();
-    assert_eq!(landings.len(), 1, "one review landing is recorded");
-    let landing = &landings[0];
+    let landing = &host.landings()[0];
     assert_eq!(landing.run_id, RUN_ID);
-    assert_eq!(landing.task_ids, vec![TASK_ID.to_string()]);
-    assert_eq!(landing.pr_number, PR_NUMBER);
-    assert_eq!(landing.base, BASE);
-    assert_eq!(landing.reviewed_head_sha, fx.candidate);
-    assert!(landing.managed_merge);
-    assert_eq!(landing.landed_commit.as_deref(), Some(landed.as_str()));
-    // The recorded landing is what Core checks coverage against: the reviewed tree, squashed onto the reviewed base.
-    review_gate::fetch_landed_commit(&orbit_common::Env::capture(), &fx.repo, &landed).unwrap();
-    let landed_revision =
-        review_gate::revision(&orbit_common::Env::capture(), &fx.repo, &landed).unwrap();
-    let candidate_revision =
-        review_gate::revision(&orbit_common::Env::capture(), &fx.repo, &fx.candidate).unwrap();
-    let base_revision =
-        review_gate::revision(&orbit_common::Env::capture(), &fx.repo, &fx.base_sha).unwrap();
-    assert_eq!(landed_revision.tree, candidate_revision.tree);
+    assert_eq!(landing.task_ids, [TASK_ID]);
+    assert_eq!(
+        (landing.pr_number.as_str(), landing.base.as_str()),
+        (PR_NUMBER, BASE)
+    );
+    let env = orbit_common::Env::capture();
+    review_gate::fetch_landed_commit(&env, &fx.repo, &landed).unwrap();
+    let landed_rev = review_gate::revision(&env, &fx.repo, &landed).unwrap();
+    let cand_rev = review_gate::revision(&env, &fx.repo, &fx.candidate).unwrap();
+    let base_rev = review_gate::revision(&env, &fx.repo, &fx.base_sha).unwrap();
+    assert_eq!(landed_rev.tree, cand_rev.tree);
     let facts = review_gate::landed_candidate_facts(
-        &orbit_common::Env::capture(),
+        &env,
         &fx.repo,
-        &landed_revision,
+        &landed_rev,
         &fx.candidate,
-        &base_revision.tree,
+        &base_rev.tree,
         1,
     )
     .unwrap();
-    assert_eq!(facts.base_at_landing, base_revision);
-    assert!(!facts.is_candidate_commit);
-    assert_eq!((facts.parents, facts.span_commits), (1, 1));
+    assert_eq!(facts.base_at_landing, base_rev);
+    assert!(!facts.is_candidate_commit && (facts.parents, facts.span_commits) == (1, 1));
     assert_eq!(completed["completed_task_ids"], json!([TASK_ID]));
-    assert_eq!(host.status(TASK_ID), TaskStatus::Done);
-    let notes = host.completion_notes();
-    assert_eq!(notes.len(), 1, "one guarded review -> done transition");
-    assert!(
-        notes[0].contains(&landed),
-        "the done transition names the merge commit that permitted it: {}",
-        notes[0]
-    );
 }
 
 /// [ORB-14849] A before-landing review runs on the open PR.
 fn a_before_landing_fix_lands_under_its_lease_and_an_unreviewed_head_never_merges(sandbox: &Path) {
+    let landing_in = |fx: &Fixture, reviewed: &str| {
+        let mut input = fx.complete_input();
+        input["reviewed_head_sha"] = json!("");
+        input["landing_reviewed_head_sha"] = json!(reviewed);
+        input
+    };
     let (fx, host) = fx_host(sandbox);
-    // The PR opens before any review settles.
-    action_ok(&host, "pr_open", &fx.open_input("", ""));
+    pr_open_ok(&host, &fx.open_input("", ""));
     host.set_status(TASK_ID, TaskStatus::Review);
-    fx.write_repo("src/feature.txt", "reviewed and fixed\n");
+    fx.write_repo(FEATURE, "reviewed and fixed\n");
     fx.git(&["commit", "-am", "review: fix the change"]);
     let fix = fx.head();
     let push = |lease: &str| {
@@ -1104,61 +1241,48 @@ fn a_before_landing_fix_lands_under_its_lease_and_an_unreviewed_head_never_merge
             &host,
             "git_push",
             &json!({
-                "workspace_path": fx.repo,
-                "job_run_id": RUN_ID,
-                "completed_task_ids": [TASK_ID],
-                "branch": BRANCH,
-                "lease_remote_sha": lease,
+                "workspace_path": fx.repo, "job_run_id": RUN_ID,
+                "completed_task_ids": [TASK_ID], "branch": BRANCH, "lease_remote_sha": lease,
             }),
         )
     };
-    let lost = push(&fix).unwrap_err();
-    assert!(lost.to_string().contains("push_lease_lost"), "{lost}");
+    has!(push(&fix).unwrap_err().to_string(), "lease"; "push_lease_lost");
     assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
     let pushed = push(&fx.candidate).unwrap();
-    assert_eq!(pushed["remote_sha_before"], fx.candidate.as_str());
+    assert_eq!(pushed["remote_sha_before"], fx.candidate);
     assert_eq!(fx.remote_tip(BRANCH), fix);
-    // The shipped pipeline's pins: no before-PR review, the before-landing one, and `push`'s published head.
-    let mut input = fx.complete_input();
-    input["reviewed_head_sha"] = json!("");
-    input["landing_reviewed_head_sha"] = json!(fix);
-    let completed = action_ok(&host, "pr_complete", &input);
-    assert_eq!(completed["merge"]["merged"], true);
+    assert_eq!(
+        complete_ok(&host, &landing_in(&fx, &fix))["merge"]["merged"],
+        true
+    );
     assert_eq!(fx.merge_requests(), squash(&fix));
     assert_eq!(host.landings()[0].reviewed_head_sha, fix);
-    assert_eq!(host.status(TASK_ID), TaskStatus::Done);
-    // A head pushed after the review settled is never merged.
+    status_is(&host, TaskStatus::Done, "before-landing-fix");
     let (fx, host) = fx_host(sandbox);
-    action_ok(&host, "pr_open", &fx.open_input("", ""));
+    pr_open_ok(&host, &fx.open_input("", ""));
     host.set_status(TASK_ID, TaskStatus::Review);
     fx.commit("src/later.txt", "pushed after the review\n");
-    let mut input = fx.complete_input();
-    input["reviewed_head_sha"] = json!("");
-    input["landing_reviewed_head_sha"] = json!(fx.candidate);
-    let refused = action_err(&host, "pr_complete", &input);
-    assert!(refused.to_string().contains(&fx.candidate));
+    has!(complete_err(&host, &landing_in(&fx, &fx.candidate)), "unreviewed"; fx.candidate.as_str());
     assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unreviewed");
 }
 
 fn assert_lease_lost(fx: &Fixture, host: &DeliveryHost, pipeline: &str, started: TaskStatus) {
-    let error = run_shipped_landing_push(fx, host, pipeline).unwrap_err();
-    assert!(error.contains("push_lease_lost"), "{pipeline}: {error}");
-    assert!(
-        !error.contains("review_repair_after_merge"),
-        "{pipeline}: {error}"
-    );
+    let err = run_shipped_landing_push(fx, host, pipeline).unwrap_err();
+    has!(err, pipeline; "push_lease_lost");
+    lacks!(err, pipeline; "review_repair_after_merge");
     assert!(remote_ref(fx, &format!("refs/heads/orbit-evidence/{BRANCH}")).is_none());
-    assert_eq!(host.status(TASK_ID), started);
+    status_is(host, started, pipeline);
 }
 
 fn a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease(sandbox: &Path) {
     for pipeline in ["task_pr_pipeline.yaml", "task_claimed_pr_pipeline.yaml"] {
-        for (method, delete_branch) in [
+        let modes = [
             ("squash", true),
             ("merge", true),
             ("squash", false),
             ("merge", false),
-        ] {
+        ];
+        for (method, delete_branch) in modes {
             let fx = Fixture::new(sandbox);
             let lease = fx.candidate.clone();
             let first = commit_local(&fx, "src/repair-a.txt", "repair a\n");
@@ -1168,46 +1292,40 @@ fn a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease
                 delete_remote_branch(&fx, BRANCH);
             }
             let host = landing_host(&fx, pipeline);
-            let error = run_shipped_landing_push(&fx, &host, pipeline).unwrap_err();
-            assert!(error.contains("review_repair_after_merge:"));
-            assert!(!error.contains("push_lease_lost"));
-            assert!(error.contains(&format!("pull request #{PR_NUMBER}")));
-            assert!(error.contains(&first), "{pipeline} {method}: {error}");
-            assert!(error.contains(&second), "{pipeline} {method}: {error}");
+            let err = run_shipped_landing_push(&fx, &host, pipeline).unwrap_err();
             let evidence = format!("refs/heads/orbit-evidence/{BRANCH}");
-            assert!(error.contains(&evidence), "{pipeline} {method}: {error}");
+            let ctx = format!("{pipeline} {method}");
+            let pr = format!("pull request #{PR_NUMBER}");
+            has!(err, &ctx; "review_repair_after_merge:", &pr, &first, &second, &evidence);
+            lacks!(err, &ctx; "push_lease_lost");
             assert_eq!(remote_ref(&fx, &evidence).as_deref(), Some(second.as_str()));
+            let head_ref = remote_ref(&fx, &format!("refs/heads/{BRANCH}"));
             assert_eq!(
-                remote_ref(&fx, &format!("refs/heads/{BRANCH}")).as_deref(),
+                head_ref.as_deref(),
                 (!delete_branch).then_some(lease.as_str())
             );
-            assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
+            status_is(&host, TaskStatus::Blocked, &ctx);
             let comments = host.comments(TASK_ID);
-            assert_eq!(
-                comments.len(),
-                1,
-                "{pipeline} {method}: one handoff comment"
-            );
+            assert_eq!(comments.len(), 1, "{ctx}");
             assert_failure_comment(&comments[0].message);
-            assert!(comments[0].message.contains("merged"));
+            has!(comments[0].message, &ctx; "merged");
         }
-        let fx = Fixture::new(sandbox);
-        let _repair = commit_local(&fx, "src/repair-a.txt", "repair a\n");
-        open_pr_files(&fx);
-        advance_remote_branch(&fx, BRANCH);
-        let host = landing_host(&fx, pipeline);
-        let started = host.status(TASK_ID);
-        assert_lease_lost(&fx, &host, pipeline, started);
-        let fx = Fixture::new(sandbox);
-        let lease = fx.candidate.clone();
-        let _repair = commit_local(&fx, "src/repair-a.txt", "repair a\n");
-        let moved = advance_remote_branch(&fx, BRANCH);
-        assert_ne!(moved, lease);
-        merge_remote_head(&fx, &moved, "squash");
-        delete_remote_branch(&fx, BRANCH);
-        let host = landing_host(&fx, pipeline);
-        let started = host.status(TASK_ID);
-        assert_lease_lost(&fx, &host, pipeline, started);
+        for merge_moved in [false, true] {
+            let fx = Fixture::new(sandbox);
+            let lease = fx.candidate.clone();
+            let _repair = commit_local(&fx, "src/repair-a.txt", "repair a\n");
+            if !merge_moved {
+                open_pr_files(&fx);
+            }
+            let moved = advance_remote_branch(&fx, BRANCH);
+            if merge_moved {
+                assert_ne!(moved, lease);
+                merge_remote_head(&fx, &moved, "squash");
+                delete_remote_branch(&fx, BRANCH);
+            }
+            let host = landing_host(&fx, pipeline);
+            assert_lease_lost(&fx, &host, pipeline, host.status(TASK_ID));
+        }
     }
 }
 
@@ -1240,25 +1358,21 @@ fn activity_catalog(names: &[&str]) -> V2ActivityCatalog {
 }
 
 fn shipped_job(pipeline: &str) -> JobV2 {
-    let text = asset_text("crates/orbit-core/assets/jobs", pipeline);
-    load_job_asset(&text).unwrap().spec
+    load_job_asset(&asset_text("crates/orbit-core/assets/jobs", pipeline))
+        .unwrap()
+        .spec
 }
 
 fn stub_step(id: &str) -> Value {
-    json!({"id": id, "spec": {"type": "deterministic", "action": format!("test_stub_{id}"), "config": {}}})
+    let act = format!("test_stub_{id}");
+    json!({"id": id, "spec": {"type": "deterministic", "action": act, "config": {}}})
 }
 
 fn run_job(host: &DeliveryHost, job: &JobV2) -> Result<(), String> {
     let audit = tempfile::tempdir().unwrap();
     let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
-    match execute_job_with_resume(
-        job,
-        json!({"task_ids": [TASK_ID], "base_sync": "local"}),
-        RUN_ID,
-        writer,
-        host,
-        None,
-    ) {
+    let job_in = json!({"task_ids": [TASK_ID], "base_sync": "local"});
+    match execute_job_with_resume(job, job_in, RUN_ID, writer, host, None) {
         Ok(outcome) if outcome.success => Ok(()),
         Ok(outcome) => Err(outcome.message.unwrap_or_default()),
         Err(error) => Err(error.to_string()),
@@ -1271,17 +1385,22 @@ fn run_shipped_landing_push(
     host: &DeliveryHost,
     pipeline: &str,
 ) -> Result<(), String> {
+    let wt = json!({"job_run_id": RUN_ID, "workspace_path": fx.repo, "base_sha": fx.base_sha});
+    let sb = json!({
+        "head": BRANCH, "base": BASE, "base_ref": BASE,
+        "base_sha": fx.base_sha, "rewritten": false,
+    });
+    let push = json!({
+        "branch": BRANCH, "local_sha": fx.candidate,
+        "phase": "push", "decision": "reused_current",
+    });
+    let settle = json!({"reviewer_fixed": true, "owed_hosted_checks": []});
     host.script_all(&rows_by_name! {
-        "test_stub_worktree" => (json!({"job_run_id": RUN_ID, "workspace_path": fx.repo, "base_sha": fx.base_sha}));
-        "test_stub_sync_base" => (json!({
-            "head": BRANCH, "base": BASE, "base_ref": BASE,
-            "base_sha": fx.base_sha, "rewritten": false,
-        }));
-        "test_stub_push" => (json!({"branch": BRANCH, "local_sha": fx.candidate, "phase": "push", "decision": "reused_current"}));
+        "test_stub_worktree" => (wt);
+        "test_stub_sync_base" => (sb);
+        "test_stub_push" => (push);
         "test_stub_pr_open" => (json!({"pr_number": PR_NUMBER}));
-        "test_stub_landing_review_gate_settle" => (json!({
-            "reviewer_fixed": true, "owed_hosted_checks": [],
-        }));
+        "test_stub_landing_review_gate_settle" => (settle);
         "test_stub_implement_one" => (json!({"summary": "implemented"}))
     });
     let shipped = shipped_job(pipeline);
@@ -1305,30 +1424,29 @@ fn run_shipped_landing_push(
 }
 
 fn pr_open_preserves_provider_number_representations(sandbox: &Path) {
+    let nums = [
+        (json!(42), "42"),
+        (json!(-1), "-1"),
+        (json!("0042"), "0042"),
+        (json!(u64::MAX), "18446744073709551615"),
+    ];
     for reuse in [false, true] {
-        for (number, expected) in [
-            (json!(42), "42"),
-            (json!(-1), "-1"),
-            (json!("0042"), "0042"),
-            (json!(u64::MAX), "18446744073709551615"),
-        ] {
+        for (number, expected) in &nums {
             let (fx, host) = fx_host(sandbox);
-            let input = fx.open_input(&fx.candidate, &fx.base_sha);
+            let input = open_in(&fx);
             if reuse {
-                action_ok(&host, "pr_open", &input);
+                pr_open_ok(&host, &input);
             }
             fx.write_forge("pr-number-json", number.to_string());
             let opened = action(&host, "pr_open", &input);
-            if reuse && expected == "-1" {
-                let error = opened.unwrap_err();
-                assert!(
-                    matches!(error, OrbitError::InvalidInput(ref message) if message.contains("invalid private automation VCS PR selector '-1'"))
-                );
+            if reuse && *expected == "-1" {
+                let err = opened.unwrap_err();
+                let bad = "invalid private automation VCS PR selector '-1'";
+                assert!(matches!(err, OrbitError::InvalidInput(ref msg) if msg.contains(bad)));
                 continue;
             }
             let opened = opened.unwrap();
-            assert_eq!(opened["pr_number"], expected);
-            assert_eq!(opened["pr_reused"], reuse);
+            fields!(opened, expected; "pr_number" => *expected, "pr_reused" => reuse);
         }
     }
 }
@@ -1339,62 +1457,43 @@ fn pr_open_preserves_provider_number_representations(sandbox: &Path) {
 fn a_draft_pull_request_stops_completion_before_any_merge_request() {
     isolated(
         "a_draft_pull_request_stops_completion_before_any_merge_request",
-        a_draft_pull_request_stops_completion_before_any_merge_request_scenario,
+        |sandbox| {
+            for state in ["BLOCKED", "UNKNOWN"] {
+                eprintln!("scenario: draft {state}");
+                let (fx, host) = fx_host(sandbox);
+                fx.script_checks(&["success"]);
+                fx.write_forge("draft-merge-state", state);
+                open_review(&fx, &host);
+                let mut input = fx.complete_input();
+                input["max_wait_seconds"] = json!(0);
+                let err = complete_err(&host, &input);
+                has!(err, state; "still a draft");
+                lacks!(err, state; "could not request");
+                assert_eq!(fx.status_reads(), 1, "{state}: first read");
+                assert_nothing_landed(&fx, &host, TaskStatus::Review, state);
+            }
+            eprintln!("scenario: ready");
+            let (fx, host) = fx_open_review(sandbox);
+            fx.script_checks(&["success"]);
+            assert_eq!(
+                complete_ok(&host, &fx.complete_input())["merge"]["merged"],
+                true
+            );
+            assert_landed_exactly(&fx, &host, &fx.candidate, "ready");
+        },
     );
 }
 
-#[allow(clippy::print_stderr)]
-fn a_draft_pull_request_stops_completion_before_any_merge_request_scenario(sandbox: &Path) {
-    for merge_state in ["BLOCKED", "UNKNOWN"] {
-        eprintln!("scenario: draft {merge_state}");
-        let (fx, host) = fx_host(sandbox);
-        fx.script_checks(&["success"]);
-        fx.write_forge("draft-merge-state", merge_state);
-        action(
-            &host,
-            "pr_open",
-            &fx.open_input(&fx.candidate, &fx.base_sha),
-        )
-        .unwrap_or_else(|error| panic!("{merge_state}: open: {error}"));
-        host.set_status(TASK_ID, TaskStatus::Review);
-        let mut input = fx.complete_input();
-        input["max_wait_seconds"] = json!(0);
-        let error = action_err(&host, "pr_complete", &input);
-        let error = error.to_string();
-        assert!(error.contains("still a draft"), "{merge_state}: {error}");
-        assert!(
-            !error.contains("could not request"),
-            "{merge_state}: {error}"
-        );
-        assert_eq!(fx.status_reads(), 1, "{merge_state}: first read");
-        assert_nothing_landed(&fx, &host, TaskStatus::Review, merge_state);
-    }
-    eprintln!("scenario: ready");
-    let (fx, host) = fx_host(sandbox);
-    fx.script_checks(&["success"]);
-    open_review(&fx, &host);
-    let completed = action_ok(&host, "pr_complete", &fx.complete_input());
-    assert_eq!(completed["merge"]["merged"], true);
-    assert_landed_exactly(&fx, &host, &fx.candidate, "ready");
-}
-
 fn a_failed_or_blocked_check_never_merges_and_the_task_stays_in_review(sandbox: &Path) {
+    let failed = "status check 'test' failed";
     for (case, checks, refusal) in rows_by_name! {
-        "failed required check" => (&["failure"][..], "status check 'test' failed");
-        "pending checks that then fail" => (&["pending", "failure"][..], "status check 'test' failed");
+        "failed required check" => (&["failure"][..], failed);
+        "pending checks that then fail" => (&["pending", "failure"][..], failed);
         "required review outstanding" => (&["review_required"][..], "REVIEW_REQUIRED")
     } {
-        let (fx, host) = fx_host(sandbox);
+        let (fx, host) = fx_open_review(sandbox);
         fx.script_checks(checks);
-        action(
-            &host,
-            "pr_open",
-            &fx.open_input(&fx.candidate, &fx.base_sha),
-        )
-        .unwrap_or_else(|error| panic!("{case}: open: {error}"));
-        host.set_status(TASK_ID, TaskStatus::Review);
-        let error = action_err(&host, "pr_complete", &fx.complete_input());
-        assert!(error.to_string().contains(refusal), "{case}: {error}");
+        has!(complete_err(&host, &fx.complete_input()), case; refusal);
         assert_eq!(fx.status_reads(), checks.len(), "{case}");
         assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
         assert!(host.completion_notes().is_empty(), "{case}");
@@ -1403,26 +1502,19 @@ fn a_failed_or_blocked_check_never_merges_and_the_task_stays_in_review(sandbox: 
 
 /// [ORB-16339] Completion without auto-fix reads a freshly pushed head as BLOCKED before the provider has queued any check.
 fn required_checks_the_head_has_not_reported_are_awaited_before_completion(sandbox: &Path) {
+    let unread = Some("required reviews or checks are not satisfied");
+    let mal = Some("status check rollup is unreadable");
+    let tout = Some("timed out after 10s");
+    let null_app = &["unreported_null", "unreported_null", "success"][..];
     for (case, checks, policy, max_wait, reads, refusal) in rows_by_name! {
         "appears" => (&["unreported", "unreported", "success"][..], true, 30, 4, None);
-        "never" => (&["unreported"][..], true, 10, 2, Some("timed out after 10s"));
-        "unreadable" => (
-            &["unreported"][..], false, 60, 5,
-            Some("required reviews or checks are not satisfied")
-        );
-        // [ORB-30362] A null rollup is a new head with no check yet: it waits like an empty one.
-        "null appears" => (
-            &["unreported_null", "unreported_null", "success"][..], true, 30, 4, None
-        );
-        "null never" => (&["unreported_null"][..], true, 10, 2, Some("timed out after 10s"));
-        // A rollup that is neither a list nor null still refuses as unreadable.
-        "malformed rollup" => (
-            &["malformed_rollup"][..], true, 30, 1,
-            Some("status check rollup is unreadable")
-        )
+        "never" => (&["unreported"][..], true, 10, 2, tout);
+        "unreadable" => (&["unreported"][..], false, 60, 5, unread);
+        "null appears" => (null_app, true, 30, 4, None);
+        "null never" => (&["unreported_null"][..], true, 10, 2, tout);
+        "malformed rollup" => (&["malformed_rollup"][..], true, 30, 1, mal)
     } {
-        let (fx, host) = fx_host(sandbox);
-        open_for_completion(&fx, &host);
+        let (fx, host) = fx_open_review(sandbox);
         fx.script_checks(checks);
         if policy {
             fx.write_forge("gates", "test");
@@ -1431,23 +1523,17 @@ fn required_checks_the_head_has_not_reported_are_awaited_before_completion(sandb
         input["max_wait_seconds"] = json!(max_wait);
         let result = action(&host, "pr_complete", &input);
         assert_eq!(fx.status_reads(), reads, "{case}: {result:?}");
-        match refusal {
-            None => {
-                let completed = result.unwrap_or_else(|error| panic!("{case}: {error}"));
-                assert_eq!(completed["merge"]["waited_seconds"], 10, "{case}");
-                assert_landed_exactly(&fx, &host, &fx.candidate, case);
+        if let Some(refusal) = refusal {
+            let err = result.expect_err(case).to_string();
+            has!(err, case; refusal);
+            if case == "never" {
+                has!(err, case; "required checks the head has not reported: test");
             }
-            Some(refusal) => {
-                let error = result.expect_err(case).to_string();
-                assert!(error.contains(refusal), "{case}: {error}");
-                if case == "never" {
-                    assert!(
-                        error.contains("required checks the head has not reported: test"),
-                        "{case}: the stop names the missing check: {error}"
-                    );
-                }
-                assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
-            }
+            assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
+        } else {
+            let completed = result.unwrap_or_else(|err| panic!("{case}: {err}"));
+            assert_eq!(completed["merge"]["waited_seconds"], 10, "{case}");
+            assert_landed_exactly(&fx, &host, &fx.candidate, case);
         }
     }
 }
@@ -1456,28 +1542,22 @@ fn required_checks_the_head_has_not_reported_are_awaited_before_completion(sandb
 /// readable policy stops at once; the rollup-only wait is owner landing only
 /// and never arms auto-merge, pinned or not.
 fn a_running_non_required_check_stops_blocked_completion_without_auto_merge(sandbox: &Path) {
-    use orbit_types::workflow::DeliveryRefusal;
     for pinned in [true, false] {
         let case = if pinned { "pinned" } else { "unpinned" };
-        let (fx, host) = fx_host(sandbox);
-        open_for_completion(&fx, &host);
+        let (fx, host) = fx_open_review(sandbox);
         fx.script_checks(&["optional_pending"]);
         fx.write_forge("gates", "test");
         let mut input = fx.complete_input();
         if !pinned {
-            input.as_object_mut().unwrap().remove("published_head_sha");
-            input.as_object_mut().unwrap().remove("reviewed_head_sha");
+            for key in ["published_head_sha", "reviewed_head_sha"] {
+                rm_key(&mut input, key);
+            }
         }
-        let error = action_err(&host, "pr_complete", &input);
+        let err = action_err(&host, "pr_complete", &input);
+        let unsat = DeliveryRefusal::RequirementsUnsatisfied;
         assert!(
-            matches!(
-                error,
-                OrbitError::DeliveryRefused {
-                    refusal: DeliveryRefusal::RequirementsUnsatisfied,
-                    ..
-                }
-            ),
-            "{case}: stops as delivery_requirements_unsatisfied: {error}"
+            matches!(err, OrbitError::DeliveryRefused { refusal, .. } if refusal == unsat),
+            "{case}: {err}"
         );
         assert_eq!(fx.status_reads(), 1, "{case}: stops on the first read");
         assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
@@ -1486,151 +1566,115 @@ fn a_running_non_required_check_stops_blocked_completion_without_auto_merge(sand
 
 // Batch merge of the checked head [ORB-15701]
 fn batch_merge_input(fx: &Fixture) -> Value {
-    json!({
-        "job_run_id": RUN_ID,
-        "strategy": "pr_merge",
-        "base": BASE,
-        "workspace_path": fx.repo,
-    })
+    json!({"job_run_id": RUN_ID, "strategy": "pr_merge", "base": BASE, "workspace_path": fx.repo})
 }
 
 /// Open the candidate's pull request, promote it into review, and approve it, as the pipeline leaves a batch before `git_merge` runs.
 fn approve_batch(fx: &Fixture, host: &DeliveryHost) {
-    let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
-    let opened = action_ok(host, "pr_open", &input);
-    input["pr_number"] = opened["pr_number"].clone();
-    input["pr_url"] = opened["pr_url"].clone();
+    let mut input = open_in(fx);
+    let opened = pr_open_ok(host, &input);
+    (input["pr_number"], input["pr_url"]) = (opened["pr_number"].clone(), opened["pr_url"].clone());
     action_ok(host, "pr_promote", &input);
     locked(&host.tasks).get_mut(TASK_ID).unwrap().pr_status = Some("APPROVED".into());
 }
 
-fn active_linear_history_blocks_merge_only_repositories(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    approve_batch(&fx, &host);
+fn active_linear_history_blocks_merge_only_repositories(fx: &Fixture, host: &DeliveryHost) {
     fx.write_forge("merge-only", "");
     fx.write_forge("required-rules", r#"[{"type":"required_linear_history"}]"#);
-    let capabilities = orbit_engine::run_private_vcs_operation(
-        &orbit_common::Env::capture(),
-        "pr.merge_capabilities",
-        &json!({"workspace_path":fx.repo,"pr":"https://github.com/orbit/test/pull/42"}),
-    )
-    .unwrap();
-    assert_eq!(capabilities["repository"]["requires_linear_history"], true);
-    let error = action_err(&host, "git_merge", &batch_merge_input(&fx));
-    assert!(
-        error.to_string().contains("requires_linear_history=true"),
-        "{error}"
-    );
+    let cap_in = json!({"workspace_path": fx.repo, "pr": "https://github.com/orbit/test/pull/42"});
+    let caps = run_vcs("pr.merge_capabilities", &cap_in).unwrap();
+    assert_eq!(caps["repository"]["requires_linear_history"], true);
+    has!(merge_err(fx, host).to_string(), "linear"; "requires_linear_history=true");
     assert!(fx.merge_requests().is_empty());
 }
 
-fn private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers(sandbox: &Path) {
-    let (fx, _host) = fx_host(sandbox);
-    let env = orbit_common::Env::capture();
-    let run =
-        |operation, input: Value| orbit_engine::run_private_vcs_operation(&env, operation, &input);
-    for operation in [
+fn private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers(
+    fx: &Fixture,
+    _host: &DeliveryHost,
+) {
+    let ops = [
         "pr.view",
         "pr.status",
         "pr.merge_capabilities",
         "pr.required_checks",
-    ] {
-        for pr in [
-            "--repo=x/github.com/a/b/pull/1",
-            "https://evil.test/github.com/a/b/pull/1",
-            " 42",
-            "https://github.com/a/b/pull/1?x/2",
-            "https://github.com/a/b/pull/1#x/2",
-            "https://github.com/a/b/c/pull/1",
-        ] {
-            let error = run(operation, json!({"workspace_path":fx.repo,"pr":pr})).unwrap_err();
+    ];
+    let bad_prs = [
+        "--repo=x/github.com/a/b/pull/1",
+        "https://evil.test/github.com/a/b/pull/1",
+        " 42",
+        "https://github.com/a/b/pull/1?x/2",
+        "https://github.com/a/b/pull/1#x/2",
+        "https://github.com/a/b/c/pull/1",
+    ];
+    for op in ops {
+        for pr in bad_prs {
+            let err = run_vcs(op, &json!({"workspace_path": fx.repo, "pr": pr})).unwrap_err();
             assert!(
-                matches!(error, OrbitError::InvalidInput(_)),
-                "{operation} {pr}: {error}"
+                matches!(err, OrbitError::InvalidInput(_)),
+                "{op} {pr}: {err}"
             );
         }
     }
     for draft in [None, Some(Value::Null), Some(json!("false"))] {
-        let mut view = json!({"state":"OPEN","headRefOid":fx.candidate});
-        if let Some(value) = draft {
-            view["isDraft"] = value;
+        let mut view = json!({"state": "OPEN", "headRefOid": fx.candidate});
+        if let Some(val) = draft {
+            view["isDraft"] = val;
         }
         fx.write_forge("retrigger-view", view.to_string());
-        let error = run(
-            "pr.retrigger_checks",
-            json!({"workspace_path":fx.repo,"pr":"42","head_sha":fx.candidate}),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("isDraft"), "{error}");
+        let retrigger = json!({"workspace_path": fx.repo, "pr": "42", "head_sha": fx.candidate});
+        let err = run_vcs("pr.retrigger_checks", &retrigger)
+            .unwrap_err()
+            .to_string();
+        has!(err, "draft"; "isDraft");
     }
     let dir = fx.forge.join("commit-ci").join(&fx.candidate);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("run_id"), "1").unwrap();
     fs::write(dir.join("jobs.json"), r#"{"total_count":1,"jobs":[]}"#).unwrap();
     for (count, expected) in [(2, "commit runs"), (1, "commit jobs")] {
-        fs::write(
-            dir.join("runs.json"),
-            json!({"total_count":count,"workflow_runs":[{"id":1}]}).to_string(),
-        )
-        .unwrap();
-        let error = run(
-            "ci.commit_jobs",
-            json!({"workspace_path":fx.repo,"commit":fx.candidate}),
-        )
-        .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains(&format!("{expected} were incomplete")),
-            "{error}"
-        );
+        let runs = json!({"total_count": count, "workflow_runs": [{"id": 1}]}).to_string();
+        fs::write(dir.join("runs.json"), runs).unwrap();
+        let req = json!({"workspace_path": fx.repo, "commit": fx.candidate});
+        let err = run_vcs("ci.commit_jobs", &req).unwrap_err().to_string();
+        has!(err, expected; &format!("{expected} were incomplete"));
     }
 }
 
-fn a_pr_merge_batch_lands_the_checked_head_at_its_pin(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    approve_batch(&fx, &host);
-    let merged = action_ok(&host, "git_merge", &batch_merge_input(&fx));
+fn a_pr_merge_batch_lands_the_checked_head_at_its_pin(fx: &Fixture, host: &DeliveryHost) {
+    let merged = merge_ok(fx, host);
     assert_eq!(merged, json!({"merged": true, "strategy": "squash"}));
     assert_eq!(fx.merge_requests(), squash(&fx.candidate));
     assert_ne!(fx.remote_tip(BASE), fx.base_sha, "the remote base advanced");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+    status_is(host, TaskStatus::Done, "batch-land");
 }
 
 /// A batch merge passes the same required-check gate as completion first:
 /// with no policy and a check still running, no merge is sent.
-fn a_pr_merge_batch_waits_for_the_required_check_gate(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    approve_batch(&fx, &host);
+fn a_pr_merge_batch_waits_for_the_required_check_gate(fx: &Fixture, host: &DeliveryHost) {
     fx.script_checks(&["policy"]);
-    fx.write_forge(
-        "policy-rollups",
-        r#"{"__typename":"CheckRun","name":"ci","status":"IN_PROGRESS","conclusion":"","isRequired":false}"#,
+    let rollup = concat!(
+        r#"{"__typename":"CheckRun","name":"ci","status":"IN_PROGRESS","#,
+        r#""conclusion":"","isRequired":false}"#,
     );
+    fx.write_forge("policy-rollups", rollup);
     fx.write_forge("policy-merge-state", "CLEAN");
-    let error = action_err(&host, "git_merge", &batch_merge_input(&fx));
-    assert!(
-        error
-            .to_string()
-            .contains("still has required checks pending"),
-        "{error}"
-    );
-    assert!(fx.merge_requests().is_empty(), "no merge was sent");
+    has!(merge_err(fx, host).to_string(), "batch-gate"; "still has required checks pending");
+    assert!(fx.merge_requests().is_empty());
     assert_eq!(fx.remote_tip(BASE), fx.base_sha);
-    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+    status_is(host, TaskStatus::Review, "batch-gate");
 }
 
-fn a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    approve_batch(&fx, &host);
-    // Lands after the freshness check, while the merge strategy resolves.
+fn a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     fx.write_forge("push-before-merge", "");
-    action_err(&host, "git_merge", &batch_merge_input(&fx));
+    merge_err(fx, host);
     assert_ne!(fx.remote_tip(BRANCH), fx.candidate);
     assert_eq!(fx.merge_requests(), squash(&fx.candidate));
     assert_eq!(fx.remote_tip(BASE), fx.base_sha);
-    assert!(fx.forge_state("merged").is_none(), "the PR stays open");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+    assert_eq!(fx.forge_state("merged"), None);
+    status_is(host, TaskStatus::Review, "moved-head");
 }
 
 /// The batch's last base read: one lost to transport or quota holds as an
@@ -1645,77 +1689,62 @@ fn a_pr_merge_batch_tells_a_lost_base_read_from_a_changed_base(sandbox: &Path) {
     ]
     .map(|(case, needle)| (case, needle, DeliveryRefusal::EvidenceStale));
     for (case, needle, expected) in lost.into_iter().chain(refused) {
-        let (fx, host) = fx_host(sandbox);
-        approve_batch(&fx, &host);
+        let (fx, host) = fx_approved_batch(sandbox);
         fx.write_forge("move-base", case);
-        let error = action_err(&host, "git_merge", &batch_merge_input(&fx));
+        let err = merge_err(&fx, &host);
         assert!(
-            matches!(&error, OrbitError::DeliveryRefused { refusal, .. } if *refusal == expected),
-            "{case}: {error:?}"
+            matches!(&err, OrbitError::DeliveryRefused { refusal, .. } if *refusal == expected),
+            "{case}: {err:?}"
         );
-        let message = error.to_string();
-        for needle in [needle, expected.error_code(), "no merge was sent"] {
-            assert!(message.contains(needle), "{case}: {needle:?} in {message}");
-        }
-        assert!(fx.merge_requests().is_empty(), "{case}: no merge was sent");
+        has!(err.to_string(), case; needle, expected.error_code(), "no merge was sent");
+        assert!(fx.merge_requests().is_empty(), "{case}");
         assert_eq!(fx.remote_tip(BASE), fx.base_sha, "{case}");
-        assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+        status_is(&host, TaskStatus::Review, case);
     }
 }
 
 /// A batch merge keeps a task in review that owes a post-deploy criterion and
 /// carries an unmet-criteria report, recording the hold once.
-fn a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion(sandbox: &Path) {
+fn a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     use orbit_types::workflow::{UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT};
-    let (fx, host) = fx_host(sandbox);
-    approve_batch(&fx, &host);
     locked(&host.owed_criteria).insert(TASK_ID.to_string(), vec![0]);
+    let report = concat!(
+        r#"{"run_id":"impl-run","criteria":[{"criterion":2,"status":"partial","#,
+        r#""reason":"two hosts unread"}]}"#,
+    );
+    let entry = TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT)
+        .with_note(Some(report.into()));
     locked(&host.history)
-        .entry(TASK_ID.to_string())
+        .entry(TASK_ID.into())
         .or_default()
-        .push(
-            TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT).with_note(
-                Some(
-                    concat!(
-                        r#"{"run_id":"impl-run","criteria":"#,
-                        r#"[{"criterion":2,"status":"partial","reason":"two hosts unread"}]}"#,
-                    )
-                    .to_string(),
-                ),
-            ),
-        );
-    let merged = action_ok(&host, "git_merge", &batch_merge_input(&fx));
-    assert_eq!(merged, json!({"merged": true, "strategy": "squash"}));
+        .push(entry);
+    assert_eq!(
+        merge_ok(fx, host),
+        json!({"merged": true, "strategy": "squash"})
+    );
     assert_ne!(fx.remote_tip(BASE), fx.base_sha, "the remote base advanced");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+    status_is(host, TaskStatus::Review, "unmet-hold");
     let held: Vec<_> = host
         .history(TASK_ID)
         .into_iter()
-        .filter(|entry| entry.event == UNMET_CRITERIA_HELD_EVENT)
+        .filter(|ent| ent.event == UNMET_CRITERIA_HELD_EVENT)
         .collect();
     assert_eq!(held.len(), 1, "{held:?}");
-    assert!(
-        held[0]
-            .note
-            .as_deref()
-            .unwrap()
-            .contains("criterion 2 partial")
-    );
-    let comments = host.comments(TASK_ID);
-    assert_eq!(
-        comments
-            .iter()
-            .filter(|comment| comment.message.contains("criterion 2 partial"))
-            .count(),
-        1,
-        "{comments:?}"
-    );
+    has!(held[0].note.as_deref().unwrap(), "held-note"; "criterion 2 partial");
+    let notes = host
+        .comments(TASK_ID)
+        .iter()
+        .filter(|cm| cm.message.contains("criterion 2 partial"))
+        .count();
+    assert_eq!(notes, 1);
 }
 
 /// Opens the fixture's candidate and hands it to review, returning how many `gh` calls publication made so completion's own calls can be isolated.
 fn open_for_completion(fx: &Fixture, host: &DeliveryHost) -> usize {
-    action_ok(host, "pr_open", &fx.open_input(&fx.candidate, &fx.base_sha));
-    host.set_status(TASK_ID, TaskStatus::Review);
+    open_review(fx, host);
     fx.forge_calls().len()
 }
 
@@ -1726,8 +1755,7 @@ fn complete_with_logical_clock(host: &DeliveryHost, input: &Value) -> Res<Value>
 /// Advance completion's absolute clock by logical waits, including adapter retries.
 fn with_completion_clock<T>(run: impl FnOnce() -> T) -> T {
     let clock = std::rc::Rc::new(std::cell::Cell::new(1_000_000_u64));
-    let now = std::rc::Rc::clone(&clock);
-    let waited = std::rc::Rc::clone(&clock);
+    let (now, waited) = (std::rc::Rc::clone(&clock), std::rc::Rc::clone(&clock));
     orbit_engine::test_support::with_prerequisite_clock(
         move || {
             let current = now.get();
@@ -1737,9 +1765,12 @@ fn with_completion_clock<T>(run: impl FnOnce() -> T) -> T {
         |_, _| {},
         || {
             orbit_engine::test_support::with_vcs_retry_wait(
-                move |duration| {
-                    let millis = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
-                    waited.set(waited.get().saturating_add(millis));
+                move |dur| {
+                    waited.set(
+                        waited
+                            .get()
+                            .saturating_add(u64::try_from(dur.as_millis()).unwrap_or(u64::MAX)),
+                    )
                 },
                 run,
             )
@@ -1751,51 +1782,41 @@ fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sa
     for (case, reviewed, checks) in rows_by_name! {
         "reviewed" => (true, &["success"][..]);
         "ungated but published" => (false, &["success"][..]);
-        "pending on refresh" => (true, &["success", "pending", "success"][..]);
+        "pending on refresh" => (true, &["success", "pending", "success"][..])
     } {
         let (fx, host) = fx_host(sandbox);
         let published = open_for_completion(&fx, &host);
         fx.script_checks(checks);
         fx.script_merges(&["base_modified"]);
-        let input = if reviewed {
-            fx.complete_input()
-        } else {
-            fx.complete_ungated_input()
-        };
+        let input = complete_in(&fx, reviewed);
         let completed = complete_with_logical_clock(&host, &input)
-            .unwrap_or_else(|error| panic!("{case}: {error}"));
-        let condition = format!("sha={} merge_method=squash", fx.candidate);
-        assert_eq!(
-            fx.merge_requests(),
-            vec![condition.clone(), condition],
-            "{case}"
-        );
-        // Every read after the refusal, up to the one that permits the retry.
+            .unwrap_or_else(|err| panic!("{case}: {err}"));
+        let cond = format!("sha={} merge_method=squash", fx.candidate);
+        assert_eq!(fx.merge_requests(), vec![cond.clone(), cond], "{case}");
         let fresh_reads = checks.len().max(2) - 1;
-        let check_runs_call = format!(
+        let runs_call = format!(
             "api repos/{{owner}}/{{repo}}/commits/{}/check-runs?filter=latest&per_page=100",
             fx.candidate
         );
-        let mut expected: Vec<&str> = vec![
+        let mut expected = vec![
             "pr view",
             "api graphql",
             "repo view",
             "api graphql",
             MERGE_CALL,
         ];
-        let mut pending_armed = false;
-        for check in checks.iter().skip(1) {
-            if pending_armed {
-                expected.push("pr view");
-                expected.push(check_runs_call.as_str());
-                if *check == "pending" {
+        let mut pending = false;
+        for &check in checks.iter().skip(1) {
+            if pending {
+                expected.extend(["pr view", runs_call.as_str()]);
+                if check == "pending" {
                     continue;
                 }
-                pending_armed = false;
+                pending = false;
             }
             expected.push("pr view");
-            if *check == "pending" {
-                pending_armed = true;
+            if check == "pending" {
+                pending = true;
             } else {
                 expected.push("api graphql");
             }
@@ -1804,56 +1825,34 @@ fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sa
             expected.extend(["pr view", "api graphql"]);
         }
         expected.extend(["repo view", "api graphql", MERGE_CALL, "pr view"]);
-        // Each mergeable observation reads rules and classic protection
-        // immediately after the GraphQL required-check query, before repo view.
-        // Each merge request first reads the base, its tip and its policy again.
+        let policy = [
+            "api repos/{owner}/{repo}/rules/branches/agent-main?per_page=100",
+            "api repos/{owner}/{repo}/branches/agent-main/protection",
+        ];
         let mut with_policy = Vec::new();
-        for (index, call) in expected.iter().enumerate() {
-            if *call == MERGE_CALL {
-                with_policy.extend([
-                    "api graphql",
-                    "api repos/{owner}/{repo}/rules/branches/agent-main?per_page=100",
-                    "api repos/{owner}/{repo}/branches/agent-main/protection",
-                ]);
+        for (idx, &call) in expected.iter().enumerate() {
+            if call == MERGE_CALL {
+                with_policy.push("api graphql");
+                with_policy.extend(policy);
             }
-            with_policy.push(*call);
-            if *call == "api graphql" && expected.get(index + 1) == Some(&"repo view") {
-                with_policy.push("api repos/{owner}/{repo}/rules/branches/agent-main?per_page=100");
-                with_policy.push("api repos/{owner}/{repo}/branches/agent-main/protection");
+            with_policy.push(call);
+            if call == "api graphql" && expected.get(idx + 1) == Some(&"repo view") {
+                with_policy.extend(policy);
             }
         }
         assert_eq!(fx.forge_calls()[published..], with_policy, "{case}");
         let merge = &completed["merge"];
-        let landed = fx.remote_tip(BASE);
+        let landed = assert_merge_recorded(&fx, &host, merge, reviewed, true, case);
         let concurrent = fx.remote_parent(&landed);
         assert_ne!(concurrent, fx.base_sha, "{case}: the base raced ahead");
         assert_eq!(fx.remote_parent(&concurrent), fx.base_sha, "{case}");
-        assert_eq!(merge["merged"], true, "{case}");
-        assert_eq!(merge["landed_commit"], landed.as_str(), "{case}");
-        assert_eq!(merge["managed_merge"], true, "{case}");
-        assert_eq!(merge["auto_merge_requested"], false, "{case}");
-        assert_eq!(merge["waited_seconds"], 5 * fresh_reads as u64, "{case}");
-        assert_eq!(
-            merge["delivery_evidence"]["head_sha"],
-            fx.candidate.as_str(),
-            "{case}"
-        );
-        assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
-        let notes = host.completion_notes();
-        assert_eq!(notes.len(), 1, "{case}");
-        assert!(notes[0].contains(&landed), "{case}: {}", notes[0]);
-        let landings = host.landings();
-        if reviewed {
-            assert_eq!(landings.len(), 1, "{case}");
-            assert!(landings[0].managed_merge, "{case}");
-            assert_eq!(landings[0].landed_commit.as_deref(), Some(landed.as_str()));
-        } else {
-            assert!(landings.is_empty(), "{case}: no review to land");
-        }
+        let waited = 5 * fresh_reads as u64;
+        fields!(merge, case; "auto_merge_requested" => false, "waited_seconds" => waited);
     }
 }
 
 fn other_merge_refusals_fail_on_the_first_request(sandbox: &Path) {
+    let base_422 = "Base branch was modified. Review and try the merge again. (HTTP 422)";
     for (outcome, diagnostic) in rows_by_name! {
         "policy" => ("Merge commits are not allowed on this repository. (HTTP 405)");
         "queue" => ("Changes must be made through the merge queue (HTTP 405)");
@@ -1862,7 +1861,7 @@ fn other_merge_refusals_fail_on_the_first_request(sandbox: &Path) {
         "rate_limit_429" => ("API rate limit exceeded for user ID 42. (HTTP 429)");
         "auth" => ("Resource not accessible by integration (HTTP 403)");
         "head_modified" => ("Head branch was modified. Review and try the merge again. (HTTP 409)");
-        "base_modified_422" => ("Base branch was modified. Review and try the merge again. (HTTP 422)");
+        "base_modified_422" => (base_422);
         "mismatched_body" => (BASE_MODIFIED);
         "malformed_body" => (BASE_MODIFIED);
         "trailing_stderr" => ("retried after a proxy reset");
@@ -1879,100 +1878,65 @@ fn other_merge_refusals_fail_on_the_first_request(sandbox: &Path) {
         "invalid_success" => ("invalid JSON");
         "unconfirmed_success" => ("did not confirm a synchronous merge")
     } {
-        let (fx, host) = fx_host(sandbox);
-        open_for_completion(&fx, &host);
+        let (fx, host) = fx_open_review(sandbox);
         fx.script_merges(&[outcome]);
-        let error = action_err(&host, "pr_complete", &fx.complete_input());
-        let message = error.to_string();
-        assert!(
-            message.contains("could not request squash merge"),
-            "{outcome}: {message}"
-        );
-        assert!(message.contains(diagnostic), "{outcome}: {message}");
+        let msg = complete_err(&host, &fx.complete_input());
+        has!(msg, outcome; "could not request squash merge", diagnostic);
         assert_eq!(fx.merge_requests().len(), 1, "{outcome}: no retry");
         assert_eq!(fx.status_reads(), 1, "{outcome}: no refresh read");
         assert_eq!(fx.forge_state("merged"), None, "{outcome}");
-        assert!(host.landings().is_empty(), "{outcome}");
-        assert!(host.completion_notes().is_empty(), "{outcome}");
-        assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{outcome}");
-        assert!(orbit_types::workflow::pr_completion_has_merge_provenance(
-            &host.history(TASK_ID)
-        ));
+        assert_no_merge_or_notes(&host, outcome);
+        assert!(has_merge_prov(&host));
         test_env::record_scenario_pass(&format!("merge-refusal-{outcome}"));
     }
-    ambiguous_reconciliation_refuses(sandbox, "server_error", "Server Error (HTTP 502)");
-    ambiguous_reconciliation_refuses(sandbox, "decode", "unexpected end of JSON input");
-    ambiguous_reconciliation_refuses(sandbox, "decode_truncated", "unexpected end of JSON input");
+    for (outcome, diagnostic) in [
+        ("server_error", "Server Error (HTTP 502)"),
+        ("decode", "unexpected end of JSON input"),
+        ("decode_truncated", "unexpected end of JSON input"),
+    ] {
+        ambiguous_reconciliation_refuses(sandbox, outcome, diagnostic);
+    }
 }
 
 /// Each uncertain merge outcome, with its original diagnostic, runs the same
 /// evidence matrix: an unmerged, mismatched or unreadable reconciliation read
 /// keeps the failure, with one merge request and at most one further read.
 fn ambiguous_reconciliation_refuses(sandbox: &Path, outcome: &str, diagnostic: &str) {
-    for case in [
-        "open",
-        "closed",
-        "contradictory",
-        "missing_merge_commit",
-        "missing_merge_time",
-        "malformed_merge_time",
-        "malformed_merge_commit",
-        "missing_head",
-        "missing_state",
-        "head",
-        "branch",
-        "base",
-        "pr_number",
-        "repository",
-        "missing_identity",
-        "missing_base_pin",
-        "missing_head_pin",
-        "missing_candidate_pin",
-        "read_auth",
-        "read_502",
-        "read_invalid",
-        "zero_budget",
-    ] {
-        let (fx, host) = fx_host(sandbox);
-        open_for_completion(&fx, &host);
+    let cases = "open closed contradictory missing_merge_commit missing_merge_time \
+        malformed_merge_time malformed_merge_commit missing_head missing_state head branch \
+        base pr_number repository missing_identity missing_base_pin missing_head_pin \
+        missing_candidate_pin read_auth read_502 read_invalid zero_budget";
+    for case in cases.split_whitespace() {
+        let (fx, host) = fx_open_review(sandbox);
         fx.script_merges(&[outcome]);
-        let mut evidence = json!({"number":42,"url":"https://github.com/orbit/test/pull/42",
-            "state":"MERGED","mergedAt":"2026-11-05T08:24:36Z","mergeCommit":{"oid":fx.candidate},
-            "headRefName":BRANCH,"headRefOid":fx.candidate,"baseRefName":BASE});
+        let mut evidence = json!({
+            "number": 42, "url": "https://github.com/orbit/test/pull/42", "state": "MERGED",
+            "mergedAt": "2026-11-05T08:24:36Z", "mergeCommit": {"oid": fx.candidate},
+            "headRefName": BRANCH, "headRefOid": fx.candidate, "baseRefName": BASE,
+        });
         match case {
-            "open" => evidence["state"] = json!("OPEN"),
-            "closed" => {
-                evidence["state"] = json!("CLOSED");
-                evidence["mergedAt"] = Value::Null;
-                evidence["mergeCommit"] = Value::Null;
+            "open" | "closed" => {
+                evidence["state"] = json!(if case == "open" { "OPEN" } else { "CLOSED" });
+                (evidence["mergedAt"], evidence["mergeCommit"]) = (Value::Null, Value::Null);
             }
             "contradictory" => evidence["state"] = json!("CLOSED"),
             "missing_merge_commit" => evidence["mergeCommit"] = Value::Null,
             "missing_merge_time" => evidence["mergedAt"] = Value::Null,
             "malformed_merge_time" => evidence["mergedAt"] = json!("not a timestamp"),
-            "malformed_merge_commit" => evidence["mergeCommit"] = json!({"oid":"not a commit"}),
+            "malformed_merge_commit" => evidence["mergeCommit"] = json!({"oid": "not a commit"}),
             "missing_head" => evidence["headRefOid"] = Value::Null,
-            "missing_state" => {
-                evidence.as_object_mut().unwrap().remove("state");
-            }
+            "missing_state" => rm_key(&mut evidence, "state"),
             "head" => evidence["headRefOid"] = json!(fx.base_sha),
             "branch" => evidence["headRefName"] = json!("other-branch"),
             "base" => evidence["baseRefName"] = json!("other-base"),
             "pr_number" => evidence["number"] = json!(43),
             "repository" => evidence["url"] = json!("https://github.com/other/repo/pull/42"),
-            "missing_identity" => {
-                evidence.as_object_mut().unwrap().remove("url");
-            }
+            "missing_identity" => rm_key(&mut evidence, "url"),
             "read_auth" => fx.write_forge("reconcile-error", "gh: Bad credentials (HTTP 401)"),
             "read_502" => fx.write_forge("reconcile-error", "gh: Server Error (HTTP 502)"),
             "read_invalid" => evidence = json!("not PR metadata"),
             "zero_budget" | "missing_base_pin" | "missing_head_pin" | "missing_candidate_pin" => {}
             _ => unreachable!(),
-        }
-        // OPEN is explicitly unmerged; the contradictory row retains merge evidence.
-        if case == "open" {
-            evidence["mergedAt"] = Value::Null;
-            evidence["mergeCommit"] = Value::Null;
         }
         fx.write_forge("reconcile-status", evidence.to_string());
         let mut input = fx.complete_input();
@@ -1986,48 +1950,28 @@ fn ambiguous_reconciliation_refuses(sandbox: &Path, outcome: &str, diagnostic: &
             _ => None,
         };
         if let Some(pin) = missing_pin {
-            input.as_object_mut().unwrap().remove(pin);
+            rm_key(&mut input, pin);
         }
-        let error = action_err(&host, "pr_complete", &input).to_string();
-        assert!(
-            error.contains(diagnostic),
-            "{outcome} {case}: original diagnostic: {error}"
-        );
-        assert!(
-            error.contains("read-only reconciliation was inconclusive"),
-            "{case}: {error}"
-        );
-        assert_eq!(
-            fx.merge_requests(),
-            squash(&fx.candidate),
-            "{case}: no second mutation"
-        );
-        assert_eq!(
-            fx.status_reads(),
-            if case == "zero_budget" || missing_pin.is_some() {
-                1
-            } else {
-                2
-            },
-            "{case}: bounded read"
-        );
-        assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
-        assert!(host.landings().is_empty(), "{case}");
-        assert!(host.completion_notes().is_empty(), "{case}");
-        assert_eq!(
-            host.history(TASK_ID)
-                .iter()
-                .filter(
-                    |row| row.event == orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT
-                )
-                .count(),
-            1,
-            "{case}"
-        );
+        let err = complete_err(&host, &input);
+        let ctx = format!("{outcome} {case}");
+        has!(err, &ctx; diagnostic, "read-only reconciliation was inconclusive");
+        assert_eq!(fx.merge_requests(), squash(&fx.candidate), "{case}");
+        let expected_reads = if case == "zero_budget" || missing_pin.is_some() {
+            1
+        } else {
+            2
+        };
+        assert_eq!(fx.status_reads(), expected_reads, "{case}");
+        assert_no_merge_or_notes(&host, case);
+        let started = orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT;
+        let count = host
+            .history(TASK_ID)
+            .iter()
+            .filter(|row| row.event == started)
+            .count();
+        assert_eq!(count, 1, "{case}");
         assert_eq!(fx.head(), fx.candidate, "{case}: no rewrite");
-        assert!(orbit_types::workflow::pr_completion_has_merge_provenance(
-            &host.history(TASK_ID)
-        ));
+        assert!(has_merge_prov(&host));
         test_env::record_scenario_pass(&format!(
             "ambiguous-reconciliation-refused-{outcome}-{case}"
         ));
@@ -2037,37 +1981,33 @@ fn ambiguous_reconciliation_refuses(sandbox: &Path, outcome: &str, diagnostic: &
 /// Shared by the two refresh-refusal tests: after one base-modification refusal, the fresh read in each case must refuse without a second merge request, leaving the checkout, landings and task untouched.
 fn assert_refresh_refuses(sandbox: &Path, cases: &[(&str, bool, &str, &str, &str)]) {
     for &(case, reviewed, outcome, checks, refusal) in cases {
-        let (fx, host) = fx_host(sandbox);
-        open_for_completion(&fx, &host);
+        let (fx, host) = fx_open_review(sandbox);
         fx.script_checks(&["success", checks]);
         fx.script_merges(&[outcome]);
-        let input = if reviewed {
-            fx.complete_input()
-        } else {
-            fx.complete_ungated_input()
-        };
-        let error = complete_with_logical_clock(&host, &input).unwrap_err();
-        assert!(error.to_string().contains(refusal), "{case}: {error}");
+        let input = complete_in(&fx, reviewed);
+        let err = complete_with_logical_clock(&host, &input)
+            .unwrap_err()
+            .to_string();
+        has!(err, case; refusal);
         assert_eq!(fx.merge_requests().len(), 1, "{case}: no second mutation");
-        // One open read, then one fresh read. A second merged `pr view`
-        // increments `merged-reads` and fails this exact total.
         assert_eq!(fx.status_reads(), 2, "{case}: one fresh read");
         assert_eq!(fx.head(), fx.candidate, "{case}: no local rewrite");
-        assert!(host.landings().is_empty(), "{case}");
-        assert!(host.completion_notes().is_empty(), "{case}");
-        assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+        assert_no_merge_or_notes(&host, case);
     }
 }
 
 fn a_base_race_refresh_refuses_a_changed_candidate_without_another_merge(sandbox: &Path) {
+    let ok = "success";
+    let retarget = "base_modified+retargeted";
+    let merged_other = "base_modified+merged_other_head";
     assert_refresh_refuses(
         sandbox,
         &rows_by_name! {
-            "moved head" => (true, "base_modified+head_moved", "success", "headRefOid");
-            "moved head, ungated" => (false, "base_modified+head_moved", "success", "headRefOid");
-            "repointed base" => (true, "base_modified+retargeted", "success", "baseRefName");
-            "repointed base, ungated" => (false, "base_modified+retargeted", "success", "baseRefName");
-            "other head merged" => (true, "base_modified+merged_other_head", "success", "headRefOid");
+            "moved head" => (true, "base_modified+head_moved", ok, "headRefOid");
+            "moved head, ungated" => (false, "base_modified+head_moved", ok, "headRefOid");
+            "repointed base" => (true, retarget, ok, "baseRefName");
+            "repointed base, ungated" => (false, retarget, ok, "baseRefName");
+            "other head merged" => (true, merged_other, ok, "headRefOid");
             "closed" => (true, "base_modified", "closed", "closed without being merged");
             "contradictory" => (true, "base_modified", "contradictory", "contradictory merge state")
         },
@@ -2075,19 +2015,20 @@ fn a_base_race_refresh_refuses_a_changed_candidate_without_another_merge(sandbox
 }
 
 fn a_base_race_refresh_refuses_unmet_gates_without_another_merge(sandbox: &Path) {
+    let no_method = "no permitted merge method";
     assert_refresh_refuses(
         sandbox,
         &rows_by_name! {
             "failed checks" => (true, "base_modified", "failure", "status check 'test' failed");
             "review required" => (false, "base_modified", "review_required", "REVIEW_REQUIRED");
-            "policy disallowed" => (true, "base_modified+policy_disallowed", "success", "no permitted merge method");
+            "policy disallowed" => (true, "base_modified+policy_disallowed", "success", no_method);
             "conflict on a reviewed head" => (true, "base_modified", "dirty", "review_gate_stale")
         },
     );
 }
 
 fn an_already_merged_refresh_reconciles_without_another_merge_request(sandbox: &Path) {
-    for (outcome, reviewed) in [
+    let cases = [
         ("server_error+merged", true),
         ("server_error+merged", false),
         ("internal_error+merged", true),
@@ -2098,205 +2039,147 @@ fn an_already_merged_refresh_reconciles_without_another_merge_request(sandbox: &
         ("decode+merged", true),
         ("decode_truncated+merged", true),
         ("base_modified+merged", true),
-    ] {
-        let (fx, host) = fx_host(sandbox);
-        open_for_completion(&fx, &host);
+    ];
+    for (outcome, reviewed) in cases {
+        let (fx, host) = fx_open_review(sandbox);
         fx.script_merges(&[outcome]);
-        let input = if reviewed {
-            fx.complete_input()
-        } else {
-            fx.complete_ungated_input()
-        };
-        let completed = action_ok(&host, "pr_complete", &input);
-        assert_eq!(
-            fx.merge_requests(),
-            squash(&fx.candidate),
-            "{outcome}: no second mutation"
-        );
-        // One open read plus exactly one merged `pr view`. A second merged
-        // read increments `merged-reads` and fails this exact total.
+        let completed = complete_ok(&host, &complete_in(&fx, reviewed));
+        assert_eq!(fx.merge_requests(), squash(&fx.candidate), "{outcome}");
         assert_eq!(fx.status_reads(), 2, "{outcome}: exactly one fresh read");
         assert_eq!(fx.forge_calls().last().unwrap(), "pr view");
-        let mutations = host
-            .history(TASK_ID)
+        let started = orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT;
+        let hist = host.history(TASK_ID);
+        let muts: Vec<_> = hist
             .into_iter()
-            .filter(|row| row.event == orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT)
-            .collect::<Vec<_>>();
-        assert_eq!(mutations.len(), 1, "{outcome}: durable mutation intent");
-        let provenance: Value = serde_json::from_str(mutations[0].note.as_ref().unwrap()).unwrap();
-        assert_eq!(provenance["head_sha"], fx.candidate);
-        assert_eq!(provenance["pr_number"], PR_NUMBER);
-        let landed = fx.remote_tip(BASE);
-        let merge = &completed["merge"];
-        assert_eq!(merge["merged"], true);
-        assert_eq!(merge["landed_commit"], landed.as_str());
-        assert_eq!(merge["managed_merge"], false);
-        assert_eq!(
-            merge["delivery_evidence"]["head_sha"],
-            fx.candidate.as_str()
-        );
-        let landings = host.landings();
-        if reviewed {
-            assert_eq!(landings.len(), 1);
-            assert!(!landings[0].managed_merge);
-            assert_eq!(landings[0].landed_commit.as_deref(), Some(landed.as_str()));
-            assert_eq!(landings[0].reviewed_head_sha, fx.candidate);
-        } else {
-            assert!(landings.is_empty(), "no review to attribute");
-        }
-        assert_eq!(host.completion_notes().len(), 1);
-        assert!(host.completion_notes()[0].contains(&landed));
-        assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+            .filter(|row| row.event == started)
+            .collect();
+        assert_eq!(muts.len(), 1, "{outcome}: durable mutation intent");
+        let prov: Value = serde_json::from_str(muts[0].note.as_ref().unwrap()).unwrap();
+        fields!(prov, outcome; "head_sha" => fx.candidate.as_str(), "pr_number" => PR_NUMBER);
+        assert_merge_recorded(&fx, &host, &completed["merge"], reviewed, false, outcome);
         test_env::record_scenario_pass(&format!("reconciled-{outcome}-reviewed-{reviewed}"));
     }
 }
 
 fn repeated_base_races_stop_at_the_attempt_ceiling_within_the_wait_budget(sandbox: &Path) {
-    for (case, max_wait_seconds, requests, refusal) in rows_by_name! {
+    for (case, max_wait, requests, refusal) in rows_by_name! {
         "attempt ceiling" => (30, 3, "attempt 3 of 3");
         "zero budget" => (0, 1, "timed out after 0s");
-        "budget spent by the wait" => (5, 1, "timed out after 5s");
+        "budget spent by the wait" => (5, 1, "timed out after 5s")
     } {
-        let (fx, host) = fx_host(sandbox);
-        open_for_completion(&fx, &host);
+        let (fx, host) = fx_open_review(sandbox);
         fx.script_merges(&["base_modified"; 4]);
         let mut input = fx.complete_input();
-        input["max_wait_seconds"] = json!(max_wait_seconds);
-        let error = action_err(&host, "pr_complete", &input);
-        let message = error.to_string();
-        assert!(message.contains(refusal), "{case}: {message}");
-        assert!(message.contains(BASE_MODIFIED), "{case}: {message}");
-        assert!(
-            message.contains(&format!("attempt {requests} of 3")),
-            "{case}: {message}"
-        );
-        assert!(message.contains("stays in review"), "{case}: {message}");
+        input["max_wait_seconds"] = json!(max_wait);
+        let msg = complete_err(&host, &input);
+        let att = format!("attempt {requests} of 3");
+        has!(msg, case; refusal, BASE_MODIFIED, &att, "stays in review");
         assert_eq!(fx.merge_requests().len(), requests, "{case}");
         assert_eq!(fx.status_reads(), requests, "{case}: one read per request");
         assert_eq!(fx.forge_state("merged"), None, "{case}");
-        assert!(host.completion_notes().is_empty(), "{case}");
-        assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+        assert_no_merge_or_notes(&host, case);
     }
 }
 
 // Reviewed-candidate binding at publication
-fn pr_open_accepts_a_fresh_stacked_base_at_the_landing_tip(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn pr_open_accepts_a_fresh_stacked_base_at_the_landing_tip(fx: &Fixture, host: &DeliveryHost) {
     fx.git(&["branch", "main", &fx.base_sha]);
     fx.git(&["push", "origin", "main"]);
     assert_eq!(fx.remote_tip(BASE), fx.remote_tip("main"));
-    let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
+    let mut input = open_in(fx);
     input["landing_branch"] = json!("main");
-    let opened = action_ok(&host, "pr_open", &input);
-    assert_eq!(opened["pr_created"], true);
-    assert_eq!(fx.forge_state("pr-base").as_deref(), Some(BASE));
-    assert_eq!(fx.forge_state("pr-head").as_deref(), Some(BRANCH));
+    assert_eq!(pr_open_ok(host, &input)["pr_created"], true);
+    assert_eq!(pr_base(fx).as_deref(), Some(BASE));
+    assert_eq!(pr_head(fx).as_deref(), Some(BRANCH));
     input["pr_number"] = json!(PR_NUMBER);
-    action_ok(&host, "pr_promote", &input);
-    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+    action_ok(host, "pr_promote", &input);
+    status_is(host, TaskStatus::Review, "stacked-base");
     assert!(host.comments(TASK_ID).is_empty());
 }
 
-fn pr_promote_records_the_pull_request_page_with_its_number(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
-    let opened = action_ok(&host, "pr_open", &input);
+fn pr_promote_records_the_pull_request_page_with_its_number(fx: &Fixture, host: &DeliveryHost) {
+    let mut input = open_in(fx);
+    let opened = pr_open_ok(host, &input);
     let pr_url = opened["pr_url"].as_str().unwrap();
     assert!(pr_url.starts_with("https://"), "{opened}");
-    input["pr_number"] = opened["pr_number"].clone();
-    input["pr_url"] = json!(pr_url);
-    action_ok(&host, "pr_promote", &input);
-    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
-    assert_eq!(
-        host.task(TASK_ID).external_refs,
-        vec![ExternalRef {
-            system: GITHUB_PR_EXTERNAL_REF_SYSTEM.to_string(),
-            id: PR_NUMBER.to_string(),
-            url: Some(pr_url.to_string()),
-        }]
-    );
-    let unlinked = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
+    (input["pr_number"], input["pr_url"]) = (opened["pr_number"].clone(), json!(pr_url));
+    action_ok(host, "pr_promote", &input);
+    status_is(host, TaskStatus::Review, "promote");
+    let expected = ExternalRef {
+        system: GITHUB_PR_EXTERNAL_REF_SYSTEM.into(),
+        id: PR_NUMBER.into(),
+        url: Some(pr_url.into()),
+    };
+    assert_eq!(host.task(TASK_ID).external_refs, vec![expected]);
+    let unlinked = host_in_progress(fx);
     input["pr_url"] = json!("javascript:alert(1)");
     action_ok(&unlinked, "pr_promote", &input);
     let refs = unlinked.task(TASK_ID).external_refs;
     assert_eq!(refs.len(), 1, "{refs:?}");
-    assert_eq!(refs[0].id, PR_NUMBER);
-    assert_eq!(refs[0].url, None, "only an https page is recorded");
+    assert_eq!(
+        (refs[0].id.as_str(), refs[0].url.as_deref()),
+        (PR_NUMBER, None)
+    );
 }
 
 fn pr_open_refuses_a_stacked_base_already_merged_into_the_landing_branch(sandbox: &Path) {
     let mut fx = Fixture::new(sandbox);
     fx.git(&["branch", "main", &fx.base_sha]);
     fx.advance_base_and_rebase();
-    fx.base_sha = fx.local_tip(BASE);
-    fx.candidate = fx.head();
+    (fx.base_sha, fx.candidate) = (fx.local_tip(BASE), fx.head());
     fx.git(&["checkout", "main"]);
     fx.git(&["merge", "--no-ff", BASE, "-m", "Merge stacked base"]);
     fx.git(&["push", "origin", "main"]);
     fx.git(&["checkout", BRANCH]);
     assert_ne!(fx.base_sha, fx.remote_tip("main"));
-    let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-    let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
-    input["landing_branch"] = json!("main");
-    input["pr_number"] = json!(PR_NUMBER);
+    let host = host_in_progress(&fx);
+    let mut input = open_in(&fx);
+    (input["landing_branch"], input["pr_number"]) = (json!("main"), json!(PR_NUMBER));
     for phase in ["pr_open", "pr_promote"] {
-        let error = action_err(&host, phase, &input);
-        assert!(error.to_string().contains("already landed"), "{error}");
-        assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
+        has!(action_err(&host, phase, &input).to_string(), phase; "already landed");
+        status_is(&host, TaskStatus::InProgress, phase);
     }
     assert!(fx.forge_calls().is_empty());
     let comments = host.comments(TASK_ID);
     assert_eq!(comments.len(), 1, "the same handoff phase is recorded once");
-    for comment in comments {
-        assert_failure_comment(&comment.message);
-    }
+    assert_failure_comment(&comments[0].message);
 }
 
 fn pr_open_judges_a_stacked_repair_by_its_own_marker_not_its_fixes_quote(sandbox: &Path) {
     const ORIGINAL: &str = "feat: original [ORB-21284]";
     const REPAIR: &str = "fix: first repair [ORB-21300]";
-    let repair_message =
+    let repair_msg =
         format!("{REPAIR}\n\nFixes: 5cac195ba9ab (\"{ORIGINAL}\")\nRegression-From: ORB-21284");
-    for (case, repair_landed) in [("repair unmerged", false), ("repair landed", true)] {
+    let commit_msg = |fx: &Fixture, file: &str, body: &str, msg: &str| {
+        fx.write_repo(file, body);
+        fx.git(&["add", file]);
+        fx.git(&["commit", "-m", msg]);
+    };
+    for (case, landed) in [("repair unmerged", false), ("repair landed", true)] {
         let mut fx = Fixture::new(sandbox);
         fx.git(&["branch", "main", &fx.base_sha]);
         fx.git(&["checkout", "main"]);
-        fx.write_repo("original.txt", "original\n");
-        fx.git(&["add", "original.txt"]);
-        fx.git(&["commit", "-m", ORIGINAL]);
-        if repair_landed {
-            // A squash merge: the repair's subject survives, its sha does not.
-            fx.write_repo("repair.txt", "repaired\n");
-            fx.git(&["add", "repair.txt"]);
-            fx.git(&["commit", "-m", REPAIR]);
+        commit_msg(&fx, "original.txt", "original\n", ORIGINAL);
+        if landed {
+            commit_msg(&fx, "repair.txt", "repaired\n", REPAIR);
         }
         fx.git(&["push", "origin", "main"]);
         fx.git(&["checkout", BASE]);
-        fx.write_repo("payload.txt", "repaired\n");
-        fx.git(&["add", "payload.txt"]);
-        fx.git(&["commit", "-m", &repair_message]);
+        commit_msg(&fx, "payload.txt", "repaired\n", &repair_msg);
         fx.git(&["push", "origin", BASE]);
         fx.git(&["checkout", BRANCH]);
         fx.rebase_candidate();
-        let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-        let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
+        let host = host_in_progress(&fx);
+        let mut input = open_in(&fx);
         input["landing_branch"] = json!("main");
-        if repair_landed {
-            let error = action_err(&host, "pr_open", &input);
-            assert!(
-                error.to_string().contains("already landed"),
-                "{case}: {error}"
-            );
-            assert!(error.to_string().contains("[ORB-21300]"), "{case}: {error}");
-            assert!(
-                !error.to_string().contains("[ORB-21284]"),
-                "{case}: {error}"
-            );
+        if landed {
+            let err = pr_open_err(&host, &input);
+            has!(err, case; "already landed", "[ORB-21300]");
+            lacks!(err, case; "[ORB-21284]");
             assert!(fx.forge_calls().is_empty(), "{case}");
         } else {
-            let opened = action_ok(&host, "pr_open", &input);
-            assert_eq!(opened["pr_created"], true, "{case}: {opened}");
-            assert_eq!(fx.forge_state("pr-base").as_deref(), Some(BASE), "{case}");
+            assert_eq!(pr_open_ok(&host, &input)["pr_created"], true, "{case}");
+            assert_eq!(pr_base(&fx).as_deref(), Some(BASE), "{case}");
         }
     }
 }
@@ -2304,38 +2187,30 @@ fn pr_open_judges_a_stacked_repair_by_its_own_marker_not_its_fixes_quote(sandbox
 fn pr_open_refuses_a_head_or_base_other_than_the_reviewed_candidate(sandbox: &Path) {
     for case in ["unreviewed commit on the head", "rebased onto another base"] {
         let (fx, host) = fx_host(sandbox);
-        let (reviewed_head, reviewed_base) = match case {
-            "unreviewed commit on the head" => {
-                fx.commit("src/unreviewed.txt", "later edit\n");
-                (fx.candidate.clone(), fx.base_sha.clone())
-            }
-            _ => {
-                let reviewed_base = fx.base_sha.clone();
-                fx.advance_base_and_rebase();
-                (fx.head(), reviewed_base)
-            }
+        let (rev_head, rev_base) = if case == "unreviewed commit on the head" {
+            fx.commit("src/unreviewed.txt", "later edit\n");
+            (fx.candidate.clone(), fx.base_sha.clone())
+        } else {
+            let reviewed_base = fx.base_sha.clone();
+            fx.advance_base_and_rebase();
+            (fx.head(), reviewed_base)
         };
         let base_sha = fx.local_tip(BASE);
-        let mut input = fx.open_input(&reviewed_head, &reviewed_base);
+        let mut input = fx.open_input(&rev_head, &rev_base);
         input["base_sha"] = json!(base_sha);
-        let error = action_err(&host, "pr_open", &input);
-        assert!(
-            error.to_string().contains("review_gate_stale"),
-            "{case}: {error}"
-        );
+        has!(pr_open_err(&host, &input), case; "review_gate_stale");
         assert!(fx.forge_calls().is_empty(), "{case}: forge never asked");
-        assert_eq!(fx.forge_state("pr-head"), None, "{case}: no PR exists");
+        assert_eq!(pr_head(&fx), None, "{case}: no PR exists");
         let comments = host.comments(TASK_ID);
         assert_eq!(comments.len(), 1, "{case}: one failed-handoff record");
         assert_failure_comment(&comments[0].message);
-        assert_eq!(host.status(TASK_ID), TaskStatus::InProgress, "{case}");
+        status_is(&host, TaskStatus::InProgress, case);
         let mut current = fx.open_input(&fx.head(), &base_sha);
         current["base_sha"] = json!(base_sha);
         let opened = action(&host, "pr_open", &current)
-            .unwrap_or_else(|error| panic!("{case}: current candidate: {error}"));
+            .unwrap_or_else(|err| panic!("{case}: current candidate: {err}"));
         assert_eq!(opened["pr_created"], true, "{case}");
-        assert_eq!(fx.forge_state("pr-head").as_deref(), Some(BRANCH));
-        assert_eq!(fx.forge_state("pr-base").as_deref(), Some(BASE));
+        assert_pr_open(&fx);
     }
 }
 
@@ -2344,13 +2219,12 @@ fn pr_open_appends_the_review_fixes_section_to_the_published_body(sandbox: &Path
     let section = "## Review fixes\n\n- `F1` [high] Missing guard — added the guard";
     for supplied in [Some("Operator-written body."), None] {
         let (fx, host) = fx_host(sandbox);
-        let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
+        let mut input = open_in(&fx);
         input["review_fixes"] = json!(section);
         if let Some(body) = supplied {
             input["body"] = json!(body);
         }
-        let opened = action_ok(&host, "pr_open", &input);
-        assert_eq!(opened["pr_created"], true);
+        assert_eq!(pr_open_ok(&host, &input)["pr_created"], true);
         let body = fx.forge_state("pr-body").unwrap();
         assert!(body.trim_end().ends_with(section));
         if let Some(supplied) = supplied {
@@ -2362,36 +2236,32 @@ fn pr_open_appends_the_review_fixes_section_to_the_published_body(sandbox: &Path
 }
 
 // Required validation before publication
-fn required_validation_refuses_a_failing_candidate_until_a_committed_repair_passes(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    // Comparable base-pass control: both executions declare the same selection and a counted check; candidate validation still fails.
-    let format_check = r#"printf '%s' '{"schema_version":1,"selection":{"packages":["fixture"]},"tests_run":1}' > "$ORBIT_VALIDATION_SUMMARY";
-         test ! -e src/feature.txt || grep -qx formatted src/feature.txt ||
-         { echo 'src/feature.txt: not formatted' >&2; exit 3; }"#;
-    host.require_commands(&["echo suite-ok", format_check]);
+fn required_validation_refuses_a_failing_candidate_until_a_committed_repair_passes(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let fmt_check = concat!(
+        r#"printf '%s' '{"schema_version":1,"selection":{"packages":["fixture"]},"tests_run":1}'"#,
+        " > \"$ORBIT_VALIDATION_SUMMARY\";\n",
+        "test ! -e src/feature.txt || grep -qx formatted src/feature.txt || ",
+        "{ echo 'src/feature.txt: not formatted' >&2; exit 3; }",
+    );
+    host.require_commands(&["echo suite-ok", fmt_check]);
     let remote_before = fx.remote_tip(BRANCH);
-    let message = validate_err(&fx, &host);
-    assert!(
-        message.contains("required validation")
-            && message.contains(&fx.candidate)
-            && message.contains("exit 3")
-            && message.contains(&format!("validation/{RUN_ID}/1.json")),
-        "the refusal names the candidate, exit code and log: {message}"
-    );
-    assert!(
-        !baseline_red(&message)
-            && message.contains("failure was not reproduced")
-            && !message.contains("candidate introduced"),
-        "a failure the base does not share stays the candidate's: {message}"
-    );
-    let passed = host.run_log("0.json");
-    assert_eq!(passed["command"], "echo suite-ok");
-    assert_eq!(passed["exit_code"], 0);
-    assert_eq!(passed["output"], "suite-ok");
+    let msg = validate_err(fx, host);
+    let log1 = format!("validation/{RUN_ID}/1.json");
+    has!(msg, "failing"; "required validation", &fx.candidate, "exit 3", &log1);
+    has!(msg, "failing"; "failure was not reproduced");
+    lacks!(msg, "failing"; "candidate introduced");
+    assert!(!baseline_red(&msg), "{msg}");
+    let ok = log0(host);
+    fields!(ok, "ok"; "command" => "echo suite-ok", "exit_code" => 0, "output" => "suite-ok");
     let failed = host.run_log("1.json");
-    assert_eq!(failed["exit_code"], 3);
-    assert_eq!(failed["tested_head"], fx.candidate.as_str());
-    assert_eq!(failed["base_sha"], fx.base_sha.as_str());
+    let path_var = std::env::var("PATH").unwrap();
+    let out = format!("src/feature.txt: not formatted\nRequired validation PATH={path_var}");
+    fields!(failed, "failed"; "exit_code" => 3, "tested_head" => fx.candidate.as_str());
+    fields!(failed, "failed"; "base_sha" => fx.base_sha.as_str(), "failure_kind" => "candidate");
+    assert_eq!(failed["output"], out);
     assert_eq!(failed["baseline"]["decision"], "passed");
     let base_log = host.run_log("1.baseline.json");
     assert_eq!(base_log["exit_code"], 0, "the base ran the same command");
@@ -2400,66 +2270,47 @@ fn required_validation_refuses_a_failing_candidate_until_a_committed_repair_pass
         failed["summary"]["selection"]
     );
     assert_eq!(base_log["summary"]["tests_run"], 1);
-    assert_eq!(failed["failure_kind"], "candidate");
-    assert_eq!(
-        failed["output"],
-        format!(
-            "src/feature.txt: not formatted\nRequired validation PATH={}",
-            std::env::var("PATH").unwrap()
-        )
-    );
     assert_eq!(fx.remote_tip(BRANCH), remote_before, "nothing was pushed");
-    fx.write_repo("src/feature.txt", "formatted\n");
-    let dirty = action_err(&host, "candidate_validate", &fx.validate_input());
-    assert!(
-        dirty
-            .to_string()
-            .contains("staged, tracked, or untracked changes")
-    );
+    fx.write_repo(FEATURE, "formatted\n");
+    has!(validate_err(fx, host), "dirty"; "staged, tracked, or untracked changes");
     fx.git(&["commit", "-am", "format feature"]);
     let repaired = fx.head();
-    let validated = validate_ok(&fx, &host);
-    assert_eq!(validated["decision"], "passed");
-    assert_eq!(validated["tested_head"], repaired.as_str());
-    assert_eq!(
-        validated["commands"],
-        json!(["echo suite-ok", format_check])
-    );
+    let validated = validate_ok(fx, host);
+    fields!(validated, "repaired"; "decision" => "passed", "tested_head" => repaired.as_str());
+    assert_eq!(validated["commands"], json!(["echo suite-ok", fmt_check]));
     assert_eq!(validated["validation"].as_array().unwrap().len(), 2);
     let log = host.run_log("1.json");
-    assert_eq!(log["exit_code"], 0, "the retry replaces the failing log");
-    assert_eq!(log["tested_head"], repaired.as_str());
+    fields!(log, "retry"; "exit_code" => 0, "tested_head" => repaired.as_str());
     let attempt = &log["timing"]["attempts"][0];
     assert!(attempt["process_ms"].is_u64());
     assert_eq!(attempt["admission_waits"]["deadline_extension_ms"], 0);
-    assert_eq!(
-        attempt["phase_timings"],
-        json!({"compile_ms": null, "test_ms": null, "package_timings": null}),
-        "a counted check without phase measurements must not fabricate timings"
+    let empty_phase = json!({"compile_ms": null, "test_ms": null, "package_timings": null});
+    assert_eq!(attempt["phase_timings"], empty_phase);
+    assert!(log0(host)["timing"]["attempts"][0]["phase_timings"].is_null());
+    let measured = concat!(
+        r#"printf '%s' '{"schema_version":1,"selection":{"packages":["fixture"]},"tests_run":1,"#,
+        r#""compile_ms":11,"test_ms":22,"package_timings":[{"package":"fixture","#,
+        r#""compile_ms":11,"test_ms":22}]}' > "$ORBIT_VALIDATION_SUMMARY""#,
     );
-    assert!(host.run_log("0.json")["timing"]["attempts"][0]["phase_timings"].is_null());
-    let measured = r#"printf '%s' '{"schema_version":1,"selection":{"packages":["fixture"]},"tests_run":1,"compile_ms":11,"test_ms":22,"package_timings":[{"package":"fixture","compile_ms":11,"test_ms":22}]}' > "$ORBIT_VALIDATION_SUMMARY""#;
     host.require_commands(&[measured]);
-    validate_ok(&fx, &host);
-    let measured_log = host.run_log("0.json");
+    validate_ok(fx, host);
+    let phase = &log0(host)["timing"]["attempts"][0]["phase_timings"];
+    fields!(phase, "measured"; "compile_ms" => 11, "test_ms" => 22);
+    let hash = sha256_hex(&serde_json::to_vec(&failed).unwrap());
     assert_eq!(
-        measured_log["timing"]["attempts"][0]["phase_timings"]["compile_ms"],
-        11
+        host.validation_log(
+            TASK_ID,
+            &format!("validation/{RUN_ID}/attempts/{hash}.json")
+        ),
+        failed
     );
-    assert_eq!(
-        measured_log["timing"]["attempts"][0]["phase_timings"]["test_ms"],
-        22
-    );
-    let original_bytes = serde_json::to_vec(&failed).unwrap();
-    let archive = format!(
-        "validation/{RUN_ID}/attempts/{}.json",
-        sha256_hex(&original_bytes)
-    );
-    assert_eq!(host.validation_log(TASK_ID, &archive), failed);
 }
 
-fn required_validation_cleans_its_python_cache_with_readonly_trash(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn required_validation_cleans_its_python_cache_with_readonly_trash(
+    sandbox: &Path,
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     let home = sandbox.join("home");
     for dir in [home.join(".local/share/Trash"), home.join(".Trash")] {
         fs::create_dir_all(&dir).unwrap();
@@ -2474,26 +2325,16 @@ import orbit_validation_fixture as fixture
 cache = Path(fixture.__spec__.cached)
 assert fixture.answer == 42 and cache.is_file(), cache
 print(cache)'"#]);
-
-    let validated = validate_ok(&fx, &host);
-
-    assert_eq!(validated["decision"], "passed");
-    let log = host.run_log("0.json");
+    assert_eq!(validate_ok(fx, host)["decision"], "passed");
+    let log = log0(host);
     let cache = Path::new(log["output"].as_str().unwrap());
-    assert!(cache.is_absolute());
     assert!(
-        !cache.starts_with(&fx.repo),
-        "run cache was in the checkout: {cache:?}"
+        cache.is_absolute() && !cache.starts_with(&fx.repo) && !cache.exists(),
+        "{cache:?}"
     );
-    assert!(!cache.exists(), "run cache survived validation: {cache:?}");
     assert!(!fx.repo.join("__pycache__").exists());
-
     fx.write_repo("fixture.pyc", "intentional fixture");
-    let dirty = validate_err(&fx, &host);
-    assert!(
-        dirty.contains("staged, tracked, or untracked changes"),
-        "expected the normal dirty checkout refusal: {dirty}"
-    );
+    has!(validate_err(fx, host), "dirty-pyc"; "staged, tracked, or untracked changes");
     assert_eq!(
         fs::read(fx.repo.join("fixture.pyc")).unwrap(),
         b"intentional fixture"
@@ -2506,253 +2347,249 @@ fn required_validation_retains_reported_evidence_after_scratch_lifetime(sandbox:
     let source = sandbox.join("raw-failure.log");
     let observed = sandbox.join("evidence-directory");
     let raw = format!(
-        "{}        FAIL [0.001s] fixture::suite broken\n  scenario: middle-failure\n  assertion: durable-detail\n{}",
+        "{}        FAIL [0.001s] fixture::suite broken\n  \
+         scenario: middle-failure\n  assertion: durable-detail\n{}",
         "héád noise\n".repeat(20000),
         "tail noise\n".repeat(20000)
     );
     fs::write(&source, &raw).unwrap();
-    fs::write(&script, r#"import hashlib, json, os, sys
+    fs::write(
+        &script,
+        r#"import hashlib, json, os, sys
 from pathlib import Path
-mode, source, observed = sys.argv[1:]
-if not Path('src/feature.txt').exists() and mode not in ('both', 'partial-both'):
-    sys.exit(0)
+mode, src, obs = sys.argv[1:]
+if not Path('src/feature.txt').exists() and mode not in ('both', 'partial-both'): sys.exit(0)
 if 'ORBIT_COMMAND_EVIDENCE_DIR' not in os.environ:
-    Path(observed).write_text('unavailable-evidence-directory')
-    sys.stdout.write(Path(source).read_text())
-    sys.exit(3)
-directory = Path(os.environ['ORBIT_COMMAND_EVIDENCE_DIR'])
-Path(observed).write_text(str(directory))
-raw = Path(source).read_bytes()
+    Path(obs).write_text('unavailable-evidence-directory')
+    sys.stdout.write(Path(src).read_text()); sys.exit(3)
+d = Path(os.environ['ORBIT_COMMAND_EVIDENCE_DIR']); Path(obs).write_text(str(d))
+raw = Path(src).read_bytes()
 if mode == 'oversized': raw = b'x' * (1048576 + 1)
 if mode == 'invalid-utf8': raw = b'\xff\xfe'
 if mode == 'redacted': raw = b'Authorization: Bearer fixture-secret-token\n'
-name = 'runner.log'
-path = directory / name
-path.write_bytes(raw)
-if mode == 'symlink':
-    path.unlink()
-    path.symlink_to(source)
-if mode == 'fifo':
-    path.unlink()
-    os.mkfifo(path)
-entry = dict(name=name, source='logs/runner.log', bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(), complete=not mode.startswith('partial'))
-manifest = dict(schema_version=1, invocation=os.environ['ORBIT_COMMAND_EVIDENCE_INVOCATION'], files=[entry])
-if mode == 'foreign': manifest['invocation'] = 'another-command'
-if mode == 'outside': entry['name'] = source
-if mode == 'outside-source': entry['source'] = '../runner.log'
-if mode == 'digest': entry['sha256'] = '0' * 64
-if mode == 'size': entry['bytes'] += 1
-if mode == 'malformed': manifest['unexpected'] = True
-if mode == 'malformed-secret': manifest['ghp_' + 'Q' * 34] = True
-if mode == 'missing-complete': del entry['complete']
+p = d / 'runner.log'; p.write_bytes(raw)
+if mode == 'symlink': p.unlink(); p.symlink_to(src)
+if mode == 'fifo': p.unlink(); os.mkfifo(p)
+h = lambda b: hashlib.sha256(b).hexdigest()
+e = dict(name='runner.log', source='logs/runner.log', bytes=len(raw),
+    sha256=h(raw), complete=not mode.startswith('partial'))
+m = dict(schema_version=1, invocation=os.environ['ORBIT_COMMAND_EVIDENCE_INVOCATION'], files=[e])
+if mode == 'foreign': m['invocation'] = 'another-command'
+if mode == 'outside': e['name'] = src
+if mode == 'outside-source': e['source'] = '../runner.log'
+if mode == 'digest': e['sha256'] = '0' * 64
+if mode == 'size': e['bytes'] += 1
+if mode == 'malformed': m['unexpected'] = True
+if mode == 'malformed-secret': m['ghp_' + 'Q' * 34] = True
+if mode == 'missing-complete': del e['complete']
 if mode == 'total-oversized':
-    raw = b'x' * 600000
-    path.write_bytes(raw)
-    entry.update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
-    (directory / 'another.log').write_bytes(raw)
-    manifest['files'].append(dict(entry, name='another.log'))
-(directory / 'manifest.json').write_text(json.dumps(manifest))
-if mode == 'manifest-oversized':
-    (directory / 'manifest.json').write_text(' ' * (16384 + 1))
+    raw = b'x' * 600000; p.write_bytes(raw); e.update(bytes=len(raw), sha256=h(raw))
+    (d / 'another.log').write_bytes(raw); m['files'].append(dict(e, name='another.log'))
+(d / 'manifest.json').write_text(json.dumps(m))
+if mode == 'manifest-oversized': (d / 'manifest.json').write_text(' ' * (16384 + 1))
 if mode == 'parent-swap':
-    directory.rename(directory.with_name('anchored-renamed'))
-    directory.symlink_to(Path(source).parent, target_is_directory=True)
-if mode == 'manifest-symlink':
-    (directory / 'manifest.json').unlink()
-    (directory / 'manifest.json').symlink_to(source)
-if mode == 'both' or mode.startswith(('partial-', 'secret-')):
-    print('test broken ... FAILED')
-else:
-    sys.stdout.write(Path(source).read_text())
+    d.rename(d.with_name('anchored-renamed'))
+    d.symlink_to(Path(src).parent, target_is_directory=True)
+if mode == 'manifest-symlink': (d / 'manifest.json').unlink(); (d / 'manifest.json').symlink_to(src)
+if mode == 'both' or mode.startswith(('partial-', 'secret-')): print('test broken ... FAILED')
+else: sys.stdout.write(Path(src).read_text())
 sys.exit(3)
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let mut measurements = Vec::new();
+    let modes = "complete both partial-ghp partial redacted partial-token partial-key \
+        partial-assignment partial-bearer partial-utf8 partial-both secret-complete malformed \
+        malformed-secret missing-complete foreign outside outside-source symlink fifo \
+        manifest-symlink manifest-oversized total-oversized invalid-utf8 parent-swap oversized \
+        digest size unknown-write foreign-owner";
+    let secrets = [
+        "ghp_Q",
+        "github_pat_Q",
+        "sk-QQ",
+        "glpat-QQ",
+        "AIzaQQ",
+        "AKIAQQ",
+        "npm_QQ",
+        "xoxb-QQ",
+        "fixture-secret-token",
+        "QQQQ",
+    ];
     for route in ["candidate_validate", "claim_validate"] {
-        for mode in concat!(
-            "complete both partial-ghp partial redacted partial-token partial-key partial-assignment partial-bearer partial-utf8 partial-both secret-complete malformed malformed-secret missing-complete ",
-            "foreign outside outside-source symlink fifo manifest-symlink manifest-oversized total-oversized invalid-utf8 parent-swap oversized digest size unknown-write foreign-owner",
-        )
-        .split_whitespace()
-        {
-            // Synthetic bytes only: incomplete source payloads are withheld regardless of credential shape or where UTF-8 was cut.
+        let is_cand = route == "candidate_validate";
+        let (log_path, base_path) = log_paths(route);
+        for mode in modes.split_whitespace() {
+            let ctx = format!("{route}/{mode}");
             let reported: Vec<u8> = match mode {
                 "partial-ghp" | "partial-both" => {
-                    format!("{}ghp_{}", " ".repeat(1048576 - 38), "Q".repeat(34))
-                        .into_bytes()
+                    format!("{}ghp_{}", " ".repeat(1048576 - 38), "Q".repeat(34)).into_bytes()
                 }
                 "partial-token" => b"github_pat_QQQQQQQ".to_vec(),
-                "partial-key" => {
-                    b"sk-QQQQQQQ\nglpat-QQQQQQQ\nAIzaQQQQQQQ\nAKIAQQQQQQQ\nnpm_QQQQQQQ\nxoxb-QQQQ".to_vec()
-                }
+                "partial-key" => concat!(
+                    "sk-QQQQQQQ\nglpat-QQQQQQQ\nAIzaQQQQQQQ\n",
+                    "AKIAQQQQQQQ\nnpm_QQQQQQQ\nxoxb-QQQQ",
+                )
+                .as_bytes()
+                .to_vec(),
                 "partial-assignment" => {
                     b"aws_secret_access_key=QQQQ\n{\"api_key\":\"QQQQ\nQQQQ".to_vec()
                 }
-                "partial-bearer" => {
-                    b"Authorization: Bearer QQQQ\nBearer [REDACTED_AUTH]".to_vec()
-                }
+                "partial-bearer" => b"Authorization: Bearer QQQQ\nBearer [REDACTED_AUTH]".to_vec(),
                 "partial-utf8" => b"{\"api_key\":\"QQQQ\nQQQQ\xf0\x9f".to_vec(),
-                "secret-complete" => {
-                    format!(
-                        "{}ghp_{}\nsk-{}\nglpat-{}\ngithub_pat_{}\nAIza{}\nAKIA{}\nnpm_{}\nxoxb-{}\naws_secret_access_key=QQQQ\n{{\"api_key\":\"QQQQ\"}}\nBearer QQQQ\nBearer [REDACTED_AUTH]\n",
-                        " ".repeat(16384 - 38), "Q".repeat(36),
-                        "Q".repeat(20), "Q".repeat(20), "Q".repeat(22),
-                        "Q".repeat(35), "Q".repeat(16), "Q".repeat(36), "Q".repeat(10),
-                    ).into_bytes()
-                }
+                "secret-complete" => format!(
+                    "{}ghp_{}\nsk-{}\nglpat-{}\ngithub_pat_{}\nAIza{}\nAKIA{}\nnpm_{}\nxoxb-{}\n\
+                     aws_secret_access_key=QQQQ\n{{\"api_key\":\"QQQQ\"}}\n\
+                     Bearer QQQQ\nBearer [REDACTED_AUTH]\n",
+                    " ".repeat(16384 - 38),
+                    "Q".repeat(36),
+                    "Q".repeat(20),
+                    "Q".repeat(20),
+                    "Q".repeat(22),
+                    "Q".repeat(35),
+                    "Q".repeat(16),
+                    "Q".repeat(36),
+                    "Q".repeat(10),
+                )
+                .into_bytes(),
                 "redacted" => b"Authorization: Bearer fixture-secret-token\n".to_vec(),
                 _ => raw.as_bytes().to_vec(),
             };
-            let boundary_case = mode.starts_with("partial-")
+            let boundary = mode.starts_with("partial-")
                 || matches!(mode, "secret-complete" | "malformed-secret");
-            let boundary_source = sandbox.join("boundary-source.log");
-            fs::write(&boundary_source, &reported).unwrap();
-            let command_source = if boundary_case {
-                &boundary_source
-            } else {
-                &source
-            };
-            let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
+            let boundary_src = sandbox.join("boundary-source.log");
+            fs::write(&boundary_src, &reported).unwrap();
+            let host = host_in_progress(&fx);
             *locked(&host.fail_evidence_writes) = mode == "unknown-write";
             if mode == "foreign-owner" {
                 locked(&host.tasks).get_mut(TASK_ID).unwrap().job_run_id =
                     Some("foreign-run".into());
             }
-            let command = format!(
+            let src_path = if boundary { &boundary_src } else { &source };
+            let cmd = format!(
                 "python3 '{}' {mode} '{}' '{}'",
                 script.display(),
-                command_source.display(),
+                src_path.display(),
                 observed.display()
             );
-            host.require_commands(&[&command]);
-            let input = if route == "candidate_validate" { fx.validate_input() } else { fx.claim_input() };
+            host.require_commands(&[&cmd]);
+            let input = if is_cand {
+                fx.validate_input()
+            } else {
+                fx.claim_input()
+            };
             let outcome = action(&host, route, &input);
-            if mode == "foreign-owner" && route == "candidate_validate" {
-                assert!(outcome.unwrap_err().to_string().contains("does not own"));
+            if mode == "foreign-owner" && is_cand {
+                has!(outcome.unwrap_err().to_string(), &ctx; "does not own");
                 assert!(locked(&host.artifacts).is_empty());
                 continue;
             }
             if matches!(mode, "both" | "partial-both") {
-                assert_eq!(outcome.unwrap()["decision"], "passed_with_known_red");
+                assert_eq!(
+                    outcome.unwrap()["decision"],
+                    "passed_with_known_red",
+                    "{ctx}"
+                );
             } else {
-                let failure = outcome.unwrap_err().to_string();
-                assert!(failure.contains("exit 3"), "{route}/{mode}: {failure}");
+                has!(outcome.unwrap_err().to_string(), &ctx; "exit 3");
             }
             if mode == "partial-both" {
-                let replay = action_ok(&host, route, &input);
-                assert_eq!(replay["decision"], "passed_with_known_red");
+                assert_eq!(
+                    action_ok(&host, route, &input)["decision"],
+                    "passed_with_known_red"
+                );
             }
-            let ephemeral = fs::read_to_string(&observed).unwrap();
-            assert!(!Path::new(&ephemeral).exists());
-            let read = |path: &str| -> Value {
-                if route == "candidate_validate" {
+            assert!(!Path::new(&fs::read_to_string(&observed).unwrap()).exists());
+            let read = |path: &str| {
+                if is_cand {
                     host.validation_log(TASK_ID, path)
                 } else {
                     host.claim_log(path)
                 }
-            };
-            let log_path = if route == "candidate_validate" {
-                format!("validation/{RUN_ID}/0.json")
-            } else {
-                "validation/claim-landing/0.failed.json".into()
             };
             let log = read(&log_path);
             assert_eq!(log["exit_code"], 3);
             if mode == "partial-both" {
                 assert_eq!(log["baseline"]["cached"], true);
             }
-            let evidence = &log["timing"]["attempts"][0]["command_evidence"];
-            assert!(log["timing"]["attempts"][0]["evidence_capture_ms"].is_u64());
-            measurements.push(json!({"route": route, "mode": mode,
-                "raw_bytes": reported.len(), "bounded_bytes": log["output"].as_str().unwrap().len(),
-                "capture_ms": log["timing"]["attempts"][0]["evidence_capture_ms"],
+            let attempt = &log["timing"]["attempts"][0];
+            let evidence = &attempt["command_evidence"];
+            assert!(attempt["evidence_capture_ms"].is_u64());
+            measurements.push(json!({
+                "route": route, "mode": mode, "raw_bytes": reported.len(),
+                "bounded_bytes": log["output"].as_str().unwrap().len(),
+                "capture_ms": attempt["evidence_capture_ms"],
                 "retention_ms": log["timing"]["evidence_retention_ms"],
-                "status": evidence["status"]}));
+                "status": evidence["status"],
+            }));
             match mode {
                 "complete" | "both" | "partial" | "redacted" | "foreign-owner" | "parent-swap"
                 | "partial-ghp" | "partial-token" | "partial-key" | "partial-assignment"
                 | "partial-bearer" | "partial-utf8" | "partial-both" | "secret-complete" => {
-                    assert_eq!(evidence["status"], "captured", "{route}/{mode}: {evidence}");
+                    assert_eq!(evidence["status"], "captured", "{ctx}: {evidence}");
                     let file = &evidence["files"][0];
-                    let reference = &file["manifests"][0];
-                    let manifest = read(reference["path"].as_str().unwrap());
-                    assert_eq!(manifest["task_id"], TASK_ID);
-                    assert_eq!(manifest["source_workspace"], fx.repo.to_string_lossy().as_ref());
-                    assert_eq!(manifest["provenance"]["command"], command);
-                    assert_eq!(
-                        manifest["provenance"]["command_sha256"],
-                        sha256_hex(command.as_bytes())
-                    );
-                    assert_eq!(manifest["provenance"]["run_id"], RUN_ID);
-                    assert_eq!(manifest["provenance"]["tested_head"], fx.candidate);
-                    assert_eq!(manifest["provenance"]["role"], "candidate");
+                    let manifest = read(file["manifests"][0]["path"].as_str().unwrap());
+                    let ws = fx.repo.to_string_lossy();
+                    fields!(manifest, &ctx; "task_id" => TASK_ID);
+                    assert_eq!(manifest["source_workspace"], ws.as_ref(), "{ctx}");
+                    let prov = &manifest["provenance"];
+                    let cmd_sha = sha256_hex(cmd.as_bytes());
+                    fields!(prov, &ctx; "command" => cmd.as_str(), "command_sha256" => cmd_sha);
+                    fields!(prov, &ctx; "run_id" => RUN_ID, "tested_head" => fx.candidate.as_str());
+                    assert_eq!(prov["role"], "candidate", "{ctx}");
                     assert_eq!(manifest["file"]["source"], "logs/runner.log");
                     let mut retained = String::new();
                     for chunk in manifest["file"]["chunks"].as_array().unwrap() {
                         let stored = read(chunk["path"].as_str().unwrap());
                         let data = stored["content"].as_str().unwrap();
-                        assert_eq!(chunk["offset"], retained.len());
-                        assert_eq!(chunk["sha256"], sha256_hex(data.as_bytes()));
-                        assert_eq!(
-                            chunk["artifact_sha256"],
-                            sha256_hex(
-                                &serde_json::to_vec(&stored).unwrap()
-                            )
-                        );
+                        let data_sha = sha256_hex(data.as_bytes());
+                        let art_sha = sha256_hex(&serde_json::to_vec(&stored).unwrap());
+                        fields!(chunk, &ctx; "offset" => retained.len(), "sha256" => data_sha);
+                        assert_eq!(chunk["artifact_sha256"], art_sha, "{ctx}");
                         retained.push_str(data);
                     }
-                    assert_eq!(file["retained_sha256"], sha256_hex(retained.as_bytes()));
-                    assert_eq!(file["retained_bytes"], retained.len());
-                    assert_eq!(file["source_bytes"], reported.len());
-                    assert_eq!(file["source_sha256"], sha256_hex(&reported));
                     let partial = mode.starts_with("partial");
-                    assert_eq!(file["complete"], !partial);
+                    let raw_done = !partial && !matches!(mode, "redacted" | "secret-complete");
+                    let (ret_n, rep_n) = (retained.len(), reported.len());
+                    let (ret_h, rep_h) = (sha256_hex(retained.as_bytes()), sha256_hex(&reported));
+                    fields!(file, &ctx; "retained_sha256" => ret_h, "source_sha256" => rep_h);
+                    fields!(file, &ctx; "retained_bytes" => ret_n, "source_bytes" => rep_n);
+                    fields!(file, &ctx; "complete" => !partial, "raw_complete" => raw_done);
                     assert_eq!(evidence["complete"], !partial);
-                    assert_eq!(
-                        file["raw_complete"],
-                        !partial && !matches!(mode, "redacted" | "secret-complete")
-                    );
                     if partial {
-                        assert!(retained.is_empty(), "{route}/{mode}");
-                        assert_eq!(file["partial_source_withheld"], true);
-                        assert_eq!(file["redacted"], true);
+                        assert!(retained.is_empty(), "{ctx}");
+                        fields!(file, &ctx; "partial_source_withheld" => true, "redacted" => true);
                     } else if matches!(mode, "redacted" | "secret-complete") {
-                        assert!(!retained.contains("fixture-secret-token"));
-                        assert_eq!(file["redacted"], true);
+                        lacks!(retained, &ctx; "fixture-secret-token");
+                        assert_eq!(file["redacted"], true, "{ctx}");
                     } else {
                         assert_eq!(retained, raw);
                     }
                     if matches!(mode, "both" | "partial-both") {
-                        let base_path = if route == "candidate_validate" {
-                            format!("validation/{RUN_ID}/0.baseline.json")
-                        } else {
-                            "validation/claim-landing/0.baseline.json".into()
-                        };
                         let base = read(&base_path);
-                        let base_ref = &base["timing"]["attempts"][0]["command_evidence"]["files"]
-                            [0]["manifests"][0];
-                        let base_manifest = read(base_ref["path"].as_str().unwrap());
-                        assert_eq!(base_manifest["provenance"]["tested_head"], fx.base_sha);
-                        assert_eq!(base_manifest["provenance"]["role"], "baseline");
+                        let b_ev = &base["timing"]["attempts"][0]["command_evidence"];
+                        let b_man =
+                            read(b_ev["files"][0]["manifests"][0]["path"].as_str().unwrap());
+                        let (bp, base_sha) = (&b_man["provenance"], fx.base_sha.as_str());
+                        fields!(bp, &ctx; "tested_head" => base_sha, "role" => "baseline");
                         if partial {
-                            assert_eq!(base_manifest["file"]["retained_bytes"], 0);
-                            let cache_dir = fx.repo.join(".git/orbit-baseline");
-                            for entry in fs::read_dir(cache_dir).unwrap().flatten() {
-                                if entry.path().extension().is_some_and(|ext| ext == "json") {
-                                    let cached = fs::read_to_string(entry.path()).unwrap();
-                                    assert!(!cached.contains("ghp_Q"));
+                            assert_eq!(b_man["file"]["retained_bytes"], 0);
+                            let base_dir = fx.repo.join(".git/orbit-baseline");
+                            for ent in fs::read_dir(base_dir).unwrap().flatten() {
+                                if ent.path().extension().is_some_and(|ext| ext == "json") {
+                                    let txt = fs::read_to_string(ent.path()).unwrap();
+                                    lacks!(txt, &ctx; "ghp_Q");
                                 }
                             }
                         }
-                    } else if !boundary_case {
-                        assert!(log["output"].as_str().unwrap().contains("durable-detail"));
+                    } else if !boundary {
+                        has!(log["output"].as_str().unwrap(), &ctx; "durable-detail");
                     }
                 }
                 "unknown-write" => {
-                    assert_eq!(evidence["status"], "attachment_unknown");
-                    assert_eq!(evidence["complete"], false);
-                    assert_eq!(evidence["captured_files"][0]["source"], "logs/runner.log");
-                    assert_eq!(evidence["captured_files"][0]["complete"], false);
-                    let paths: Vec<_> = if route == "candidate_validate" {
+                    fields!(evidence, &ctx; "status" => "attachment_unknown", "complete" => false);
+                    let cap = &evidence["captured_files"][0];
+                    fields!(cap, &ctx; "source" => "logs/runner.log", "complete" => false);
+                    let paths: Vec<_> = if is_cand {
                         locked(&host.artifacts)
                             .keys()
                             .map(|(_, path)| path.clone())
@@ -2760,33 +2597,26 @@ sys.exit(3)
                     } else {
                         locked(&host.claim_logs).clone()
                     };
-                    assert_eq!(
-                        paths
-                            .iter()
-                            .filter(|path| path.contains("/evidence/"))
-                            .count(),
-                        1,
-                        "unknown write is never retried"
-                    );
+                    let ev_n = paths
+                        .iter()
+                        .filter(|path| path.contains("/evidence/"))
+                        .count();
+                    assert_eq!(ev_n, 1);
                     assert!(!paths.iter().any(|path| path.ends_with(".manifest.json")));
                 }
                 _ => {
-                    assert_eq!(evidence["status"], "refused", "{route}/{mode}: {evidence}");
-                    assert_eq!(evidence["complete"], false);
+                    fields!(evidence, &ctx; "status" => "refused", "complete" => false);
                     assert!(evidence.get("files").is_none());
                 }
             }
-            if boundary_case {
-                let contents: Vec<Vec<u8>> = if route == "candidate_validate" {
+            if boundary {
+                let bytes_list: Vec<_> = if is_cand {
                     locked(&host.artifacts).values().cloned().collect()
                 } else {
                     locked(&host.claim_log_contents).values().cloned().collect()
                 };
-                for bytes in contents {
-                    let persisted = String::from_utf8(bytes).unwrap();
-                    for fragment in "ghp_Q github_pat_Q sk-QQ glpat-QQ AIzaQQ AKIAQQ npm_QQ xoxb-QQ fixture-secret-token QQQQ".split_whitespace() {
-                        assert!(!persisted.contains(fragment), "{route}/{mode}");
-                    }
+                for bytes in bytes_list {
+                    lacks_all(&String::from_utf8(bytes).unwrap(), &secrets, &ctx);
                 }
             }
         }
@@ -2799,150 +2629,82 @@ sys.exit(3)
 /// A failed static guard names no test, so the step error shows the tail of
 /// the captured output, not the `PATH` line Orbit appends. A run naming a test
 /// keeps `failing: ...`, and both routes keep the log paths and base verdict.
-fn a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_error(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_error(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     let guard = "check-source-style-diff.py: crates/x/src/lib.rs STD-12 R13 line is too wide";
-    let command = format!(
-        "test ! -e src/feature.txt || {{ echo 'checking' >&2; echo '{guard}' >&2; exit 2; }}"
-    );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        let tail = format!("no failing test named; the output ends `checking` / `{guard}`");
-        for field in [tail.as_str(), "exit 2", "Base verdict:"] {
-            assert!(
-                message.contains(field),
-                "{route}: missing {field}: {message}"
-            );
-        }
-        assert!(
-            message.contains("validation/"),
-            "{route}: the log paths stay: {message}"
-        );
-        assert!(
-            !message.contains("Required validation PATH="),
-            "{route}: the host PATH line is not a failure: {message}"
-        );
-    }
-    // A guard runner prints its finding, then phase timings and make's error.
-    let command = format!(
-        "test ! -e src/feature.txt || {{ echo '{guard}' >&2; \
-         echo 'ci-guardrails-phase: style wall_seconds=1 exit=2' >&2; \
-         echo 'make: *** [Makefile:9: ci-guards] Error 2' >&2; exit 2; }}"
-    );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            message.contains(&format!("no failing test named; the output ends `{guard}`")),
-            "{route}: the finding ends the tail: {message}"
-        );
-        // The error also quotes the command text, so look only at the tail.
-        let ends = message.split("the output ends").nth(1).unwrap_or_default();
-        let ends = ends.split(". Candidate log").next().unwrap_or_default();
-        assert!(
-            !ends.contains("ci-guardrails-phase:") && !ends.contains("make: ***"),
-            "{route}: phase records and make's error are not in the tail: {message}"
-        );
-        assert!(message.contains("Base verdict:"), "{route}: {message}");
-    }
-    // Make's parallel-run notice after the recipe footer is bookkeeping too.
-    let command = format!(
-        "test ! -e src/feature.txt || {{ echo '{guard}' >&2; \
-         echo 'make: *** [Makefile:9: ci-guards] Error 7' >&2; \
-         echo 'make: *** Waiting for unfinished jobs....' >&2; exit 7; }}"
-    );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            message.contains(&format!("no failing test named; the output ends `{guard}`")),
-            "{route}: the finding ends the tail: {message}"
-        );
-        let ends = message.split("the output ends").nth(1).unwrap_or_default();
-        let ends = ends.split(". Candidate log").next().unwrap_or_default();
-        assert!(
-            !ends.contains("Waiting for unfinished jobs"),
-            "{route}: make's wait notice is not in the tail: {message}"
-        );
-    }
-    // A primary make error beside progress output stays in the tail.
-    let make_error = "make: *** No rule to make target 'missing-input'.  Stop.";
-    let command = format!(
-        "test ! -e src/feature.txt || {{ echo 'checking prerequisites' >&2; \
-         echo \"{make_error}\" >&2; exit 2; }}"
-    );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            message.contains(&format!(
-                "the output ends `checking prerequisites` / `{make_error}`"
-            )),
-            "{route}: the make error stays in the tail: {message}"
-        );
-    }
-    // A silent failed recipe keeps its footer beside earlier progress output.
+    let make_err = "make: *** No rule to make target 'missing-input'.  Stop.";
     let footer = "make: *** [Makefile:2: all] Error 7";
-    let command = format!(
-        "test ! -e src/feature.txt || {{ echo 'checking prerequisites' >&2; \
-         echo \"{footer}\" >&2; exit 7; }}"
-    );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            message.contains(&format!(
-                "the output ends `checking prerequisites` / `{footer}`"
-            )),
-            "{route}: the recipe footer stays in the tail: {message}"
-        );
-    }
-    // Five progress lines must not displace the only recipe diagnostic.
-    let command = format!(
-        "test ! -e src/feature.txt || {{ \
-         printf '%s\\n' 'checking toolchain' 'checking manifests' 'checking inputs' \
-         'checking prerequisites' 'checking build directory' >&2; \
-         echo \"{footer}\" >&2; exit 2; }}"
-    );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            message.contains(&format!(
-                "the output ends `checking manifests` / `checking inputs` / \
-                 `checking prerequisites` / `checking build directory` / `{footer}`"
-            )),
-            "{route}: the five-line tail keeps the recipe error: {message}"
-        );
-    }
-    // Output made only of phase records keeps a non-empty tail.
-    let command = "test ! -e src/feature.txt || { \
-                   echo 'ci-guardrails-phase: style wall_seconds=1 exit=2' >&2; exit 2; }";
-    host.require_commands(&[command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            message.contains("the output ends `ci-guardrails-phase: style wall_seconds=1 exit=2`"),
-            "{route}: {message}"
-        );
-    }
     let fail_line = "        FAIL [   0.1s] (1/1) orbit-core::runtime suite::broken";
-    let command = format!(
-        "test ! -e src/feature.txt || {{ echo '{fail_line}'; echo 'trailing line'; exit 100; }}"
+    let phase = "ci-guardrails-phase: style wall_seconds=1 exit=2";
+    let make_g = "make: *** [Makefile:9: ci-guards] Error 2";
+    let make_7 = "make: *** [Makefile:9: ci-guards] Error 7";
+    let wait = "make: *** Waiting for unfinished jobs....";
+    let five = concat!(
+        "'checking toolchain' 'checking manifests' 'checking inputs' ",
+        "'checking prerequisites' 'checking build directory'",
     );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            message.contains("failing: `orbit-core::runtime suite::broken`"),
-            "{route}: {message}"
-        );
-        assert!(
-            !message.contains("no failing test named") && !message.contains("the output ends"),
-            "{route}: {message}"
-        );
-        assert!(message.contains("Base verdict:"), "{route}: {message}");
+    let on = |body: String| format!("test ! -e {FEATURE} || {{ {body} }}");
+    let plain_end = format!("no failing test named; the output ends `checking` / `{guard}`");
+    let guard_end = format!("no failing test named; the output ends `{guard}`");
+    let make_end = format!("the output ends `checking prerequisites` / `{make_err}`");
+    let foot_end = format!("the output ends `checking prerequisites` / `{footer}`");
+    let five_end = format!(
+        "the output ends `checking manifests` / `checking inputs` / \
+         `checking prerequisites` / `checking build directory` / `{footer}`"
+    );
+    let phase_end = format!("the output ends `{phase}`");
+    let c_plain = on(format!("echo 'checking' >&2; echo '{guard}' >&2; exit 2;"));
+    let c_phase = on(format!(
+        "echo '{guard}' >&2; echo '{phase}' >&2; echo '{make_g}' >&2; exit 2;"
+    ));
+    let c_wait = on(format!(
+        "echo '{guard}' >&2; echo '{make_7}' >&2; echo '{wait}' >&2; exit 7;"
+    ));
+    let c_make = on(format!(
+        "echo 'checking prerequisites' >&2; echo \"{make_err}\" >&2; exit 2;"
+    ));
+    let c_foot = on(format!(
+        "echo 'checking prerequisites' >&2; echo \"{footer}\" >&2; exit 7;"
+    ));
+    let c_five = on(format!(
+        "printf '%s\\n' {five} >&2; echo \"{footer}\" >&2; exit 2;"
+    ));
+    let c_ponly = on(format!("echo '{phase}' >&2; exit 2;"));
+    let c_named = on(format!(
+        "echo '{fail_line}'; echo 'trailing line'; exit 100;"
+    ));
+    let no: &[&str] = &[];
+    let plain_req = &[plain_end.as_str(), "exit 2", "Base verdict:", "validation/"][..];
+    let named_req = &[
+        "failing: `orbit-core::runtime suite::broken`",
+        "Base verdict:",
+    ][..];
+    let named_forbid = &["no failing test named", "the output ends"][..];
+    let cases = rows_by_name! {
+        "plain-guard" => (c_plain, plain_req, &["Required validation PATH="][..], no);
+        "phase-and-make-footer" => (c_phase, &[guard_end.as_str(), "Base verdict:"][..], no,
+            &["ci-guardrails-phase:", "make: ***"][..]);
+        "parallel-wait-notice" => (c_wait, &[guard_end.as_str()][..], no,
+            &["Waiting for unfinished jobs"][..]);
+        "primary-make-error" => (c_make, &[make_end.as_str()][..], no, no);
+        "silent-failed-recipe" => (c_foot, &[foot_end.as_str()][..], no, no);
+        "five-line-progress" => (c_five, &[five_end.as_str()][..], no, no);
+        "phase-only" => (c_ponly, &[phase_end.as_str()][..], no, no);
+        "named-test-failure" => (c_named, named_req, named_forbid, no)
+    };
+    for (case, cmd, req, forbid, forbid_tail) in cases {
+        route_err(fx, host, &cmd, |route, msg| {
+            let ctx = format!("{case}/{route}");
+            has_all(msg, req, &ctx);
+            lacks_all(msg, forbid, &ctx);
+            if !forbid_tail.is_empty() {
+                let ends = msg.split("the output ends").nth(1).unwrap_or_default();
+                let ends = ends.split(". Candidate log").next().unwrap_or_default();
+                lacks_all(ends, forbid_tail, &ctx);
+            }
+        });
     }
 }
 
@@ -2950,9 +2712,9 @@ fn a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_err
 /// the tail in `candidate_validate` and `claim_validate` without triggering
 /// control-plane classification, recovery skip, or misrouted failure handoff.
 fn a_failing_guard_quoting_control_plane_markers_stays_a_candidate_failure(sandbox: &Path) {
-    let output_path = sandbox.join("marker-guard-output");
+    let out_path = sandbox.join("marker-guard-output");
     fs::write(
-        &output_path,
+        &out_path,
         concat!(
             "line 1: [validation_environment] [validation_route_unavailable] [baseline_red]\n",
             "line 2: [task_blocked] [upgrade_pending] error.code=owner_signoff_required;\n",
@@ -2963,319 +2725,193 @@ fn a_failing_guard_quoting_control_plane_markers_stays_a_candidate_failure(sandb
         ),
     )
     .unwrap();
-    let command = format!(
-        "test ! -e src/feature.txt || {{ cat '{}' >&2; exit 2; }}",
-        output_path.display()
+    let cmd = format!(
+        "test ! -e {FEATURE} || {{ cat '{}' >&2; exit 2; }}",
+        out_path.display()
     );
-
     let (fx, host) = fx_host(sandbox);
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        for field in [
-            "no failing test named; the output ends",
-            "guard_tail_marker",
-            "exit 2",
-            "Base verdict:",
-            "validation/",
-        ] {
-            assert!(
-                message.contains(field),
-                "{route}: missing {field}: {message}"
-            );
-        }
-        assert!(
-            !message.contains(orbit_types::workflow::REVIEW_REPAIR_AFTER_MERGE_MARKER),
-            "{route}: {message}"
-        );
-        assert!(
-            !is_validation_environment_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !is_baseline_red_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !is_task_blocked_by_agent(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_upgrade_pending(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_owner_signoff_required(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_provider_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_pr_auto_fix_check_repair(&message),
-            "{route}: {message}"
-        );
-        assert_eq!(
-            ClaimFailureClass::of_step_failure_code(None, Some(&message)),
-            None,
-            "{route}: {message}"
-        );
-        assert_eq!(
-            HeldFailure::of(None, Some(&message)),
-            None,
-            "{route}: {message}"
-        );
-        let dispatch_code = DispatchError::DeterministicActionFailed {
-            action: route.to_string(),
-            message: message.clone(),
-        }
-        .failure_code();
-        assert_eq!(dispatch_code, "pipeline_step_failed", "{route}: {message}");
-    }
-
-    let validate_message = validate_err(&fx, &host);
-    let handoff = action_ok(
-        &host,
-        "pr_failure_handoff",
-        &json!({
-            "failed_step_id": "validate",
-            "error_code": "pipeline_step_failed",
-            "error_message": validate_message,
-            "run_id": RUN_ID,
-            "job_input": {"task_ids": [TASK_ID], "base_branch": BASE, "base_sync": "local"},
-            "pipeline": {
-                "worktree": {"job_run_id": RUN_ID, "workspace_path": fx.repo},
-                "sync_base": {"head": BRANCH, "base": BASE, "base_ref": BASE},
-            },
-        }),
-    );
+    route_err(&fx, &host, &cmd, |route, msg| {
+        has!(msg, route; "no failing test named; the output ends", "guard_tail_marker", "exit 2");
+        has!(msg, route; "Base verdict:", "validation/");
+        lacks!(msg, route; orbit_types::workflow::REVIEW_REPAIR_AFTER_MERGE_MARKER);
+        let control = env_failure(msg)
+            || baseline_red(msg)
+            || is_task_blocked_by_agent(None, Some(msg))
+            || orbit_types::workflow::is_upgrade_pending(None, Some(msg))
+            || orbit_types::workflow::is_owner_signoff_required(None, Some(msg))
+            || orbit_types::workflow::is_provider_failure(None, Some(msg))
+            || orbit_types::workflow::is_pr_auto_fix_check_repair(msg);
+        assert!(!control, "{route}: {msg}");
+        assert_eq!(claim_code_class(msg), None, "{route}");
+        assert_eq!(HeldFailure::of(None, Some(msg)), None, "{route}");
+        let err = DispatchError::DeterministicActionFailed {
+            action: route.into(),
+            message: msg.into(),
+        };
+        assert_eq!(err.failure_code(), "pipeline_step_failed", "{route}: {msg}");
+    });
+    let val_msg = validate_err(&fx, &host);
+    let input = sync_handoff(&fx, "validate", "pipeline_step_failed", &val_msg);
+    let handoff = handoff_ok(&host, &input);
     assert_eq!(handoff["pr_created"], true, "{handoff}");
-
-    // Step recovery must still be invoked (not skipped by unrepairable_failure).
-    let (fx, host) = fx_host(sandbox);
-    host.require_commands(&[&command]);
+    let (fx, host) = fx_host_requiring(sandbox, &[&cmd]);
+    let wt = json!({"job_run_id": RUN_ID, "workspace_path": fx.repo, "base_sha": fx.base_sha});
+    let sb = json!({"base_sha": fx.base_sha, "base_ref": BASE, "rewritten": false});
     host.script_all(&rows_by_name! {
-        "test_stub_worktree" => (json!({
-            "job_run_id": RUN_ID,
-            "workspace_path": fx.repo,
-            "base_sha": fx.base_sha
-        }));
-        "test_stub_sync_base" => (json!({
-            "base_sha": fx.base_sha, "base_ref": BASE, "rewritten": false,
-        }));
+        "test_stub_worktree" => (wt);
+        "test_stub_sync_base" => (sb);
         "test_stub_recovery" => (json!({"recovered": false}))
+    });
+    let val_step = json!({
+        "id": "validate", "recovery_activity": "test_recovery",
+        "spec": {"type": "deterministic", "action": "candidate_validate", "config": {}},
     });
     let mut job = job_asset(json!([
         stub_step("worktree"),
         stub_step("sync_base"),
-        {
-            "id": "validate",
-            "recovery_activity": "test_recovery",
-            "spec": {"type": "deterministic", "action": "candidate_validate", "config": {}}
-        }
+        val_step
     ]));
-    let mut catalog = V2ActivityCatalog::new();
-    for (name, action) in [
+    let cat = det_catalog(&[
         ("candidate_validate", "candidate_validate"),
         ("test_recovery", "test_stub_recovery"),
-    ] {
-        catalog.insert(
-            name.to_string(),
-            ActivityV2 {
-                description: format!("`{name}` fixture"),
-                input_schema_json: Value::Null,
-                output_schema_json: Value::Null,
-                fs_profile: None,
-                spec: ActivityV2Spec::Deterministic(DeterministicSpec {
-                    action: action.to_string(),
-                    config: Value::Null,
-                }),
-            },
-        );
-    }
-    resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
+    ]);
+    resolve_job_catalog_refs_for_execution(&mut job, &cat).unwrap();
     let _ = run_job(&host, &job);
-    let recovery_input = host.scripted_input("test_stub_recovery");
     assert!(
-        recovery_input.get("error_message").is_some(),
-        "step recovery should run for candidate guard tail quoting markers: {recovery_input}"
+        host.scripted_input("test_stub_recovery")
+            .get("error_message")
+            .is_some()
     );
-
-    // Legitimate Orbit-emitted markers stay intact even when guard output quotes other markers.
     let (fx, host) = fx_host(sandbox);
-    let shared_command = format!("cat '{}' >&2; exit 2", output_path.display());
-    host.require_commands(&[&shared_command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
+    let shared = format!("cat '{}' >&2; exit 2", out_path.display());
+    route_err(&fx, &host, &shared, |route, msg| {
+        let prov_fail = orbit_types::workflow::is_provider_failure(None, Some(msg));
         assert!(
-            is_baseline_red_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !is_validation_environment_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_provider_failure(None, Some(&message)),
-            "{route}: {message}"
+            baseline_red(msg) && !env_failure(msg) && !prov_fail,
+            "{route}: {msg}"
         );
         assert_eq!(
-            ClaimFailureClass::of_step_failure_code(None, Some(&message)),
+            claim_code_class(msg),
             Some(ClaimFailureClass::BaselineRed),
-            "{route}: {message}"
+            "{route}: {msg}"
         );
-    }
-
-    let (fx, host) = fx_host(sandbox);
-    let network_command = concat!(
+    });
+    let net_cmd = concat!(
         "test ! -e src/feature.txt || { echo '[validation_environment]' >&2; ",
         "echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; }",
     );
-    host.require_commands(&[network_command]);
-    let claim_network = action_err(&host, "claim_validate", &fx.claim_input()).to_string();
+    let (fx, host) = fx_host_requiring(sandbox, &[net_cmd]);
+    let net = claim_err(&host, &fx.claim_input());
     assert_eq!(
-        ClaimFailureClass::of_step_failure_code(None, Some(&claim_network)),
+        claim_code_class(&net),
         Some(ClaimFailureClass::Transient),
-        "{claim_network}"
+        "{net}"
     );
 }
 
-fn required_validation_bounds_diagnostics_and_retains_candidate_and_base_logs(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let output_path = sandbox.join("validation-output");
+fn required_validation_bounds_diagnostics_and_retains_candidate_and_base_logs(
+    sandbox: &Path,
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let out_path = sandbox.join("validation-output");
     let output = format!(
         "foo_bar: passing test stdout\n{}\ntest actual_failure ... FAILED\n",
         "é evidence\n".repeat(12000)
     );
-    fs::write(&output_path, &output).unwrap();
-    let command = format!(
-        "test ! -e src/feature.txt || {{ cat '{}'; exit 3; }}",
-        output_path.display()
+    fs::write(&out_path, &output).unwrap();
+    let cmd = format!(
+        "test ! -e {FEATURE} || {{ cat '{}'; exit 3; }}",
+        out_path.display()
     );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        let (candidate_path, base_path) = if route == "candidate_validate" {
-            (
-                format!("validation/{RUN_ID}/0.json"),
-                format!("validation/{RUN_ID}/0.baseline.json"),
-            )
-        } else {
-            (
-                "validation/claim-landing/0.failed.json".into(),
-                "validation/claim-landing/0.baseline.json".into(),
-            )
-        };
-        assert!(
-            message.len() <= 16 * 1024,
-            "{route}: diagnostic bound: {}",
-            message.len()
-        );
-        for field in [
-            "actual_failure",
-            "exit 3",
-            "failure was not reproduced",
-            "Neither run declared a selection",
-            "source causation is unconfirmed",
-            &candidate_path,
-            &base_path,
-        ] {
-            assert!(
-                message.contains(field),
-                "{route}: missing {field}: {message}"
-            );
-        }
-        assert!(
-            !message.contains("candidate introduced"),
-            "[F2026-10-378] {route}: a skipped guard proves no source causation: {message}"
-        );
-        let (log, base) = failed_validation_logs(&host, route);
+    route_err(fx, host, &cmd, |route, msg| {
+        let (cand_path, base_path) = log_paths(route);
+        assert!(msg.len() <= 16 * 1024, "{route}: {}", msg.len());
+        has!(msg, route; "actual_failure", "exit 3", "failure was not reproduced");
+        has!(msg, route; "Neither run declared a selection", "source causation is unconfirmed");
+        has!(msg, route; &cand_path, &base_path);
+        lacks!(msg, route; "candidate introduced");
+        let (log, base) = failed_validation_logs(host, route);
         assert!(log["output"].as_str().unwrap().starts_with(&output));
-        assert_eq!(log["failure_kind"], "candidate");
-        assert_eq!(log["tested_head"], fx.candidate);
-        assert_eq!(base["base_sha"], fx.base_sha);
-        assert_eq!(base["command"], log["command"]);
-        assert_eq!(base["exit_code"], 0);
-        assert_eq!(base["output"], "", "the base skipped the failing guard");
+        fields!(log, route; "failure_kind" => "candidate", "tested_head" => fx.candidate.as_str());
+        fields!(base, route; "base_sha" => fx.base_sha.as_str(), "exit_code" => 0, "output" => "");
+        assert_eq!(base["command"], log["command"], "{route}");
         if route == "candidate_validate" {
-            assert!(message.contains(&command) && message.contains("Base verdict:"));
-            assert!(!message.contains("foo_bar:"));
+            has!(msg, route; &cmd, "Base verdict:");
+            lacks!(msg, route; "foo_bar:");
             assert_eq!(log["baseline"]["log"], base_path);
             assert!(log["summary"].is_null() && base["summary"].is_null());
         } else {
-            assert!(message.contains(&fx.candidate) && message.contains(&fx.base_sha));
+            has!(msg, route; &fx.candidate, &fx.base_sha);
         }
-    }
-    // Complete identity-less diagnostics establish reproduction even when capture bounds the logs.
+    });
     let output = format!("{}\nbase failure evidence\n", "é evidence\n".repeat(12000));
-    fs::write(&output_path, &output).unwrap();
-    let command = format!("cat '{}'; exit 3", output_path.display());
-    host.require_commands(&[&command]);
-    for (action_name, input) in validation_routes(&fx) {
-        let message = action(&host, action_name, &input).unwrap_err().to_string();
-        assert!(message.len() <= 16 * 1024);
-        assert!(baseline_red(&message), "{message}");
-        let hold = BaselineRedHold::from_text(&message).unwrap();
-        assert!(hold.failures.identities[0].starts_with("diagnostic fingerprint sha256:"));
-        assert!(!message.contains(&output));
-    }
-    host.require_commands(&[
-        "if test -e src/feature.txt; then exit 3; else orbit-missing-base-tool; fi",
-    ]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action(&host, route, &input).unwrap_err().to_string();
+    fs::write(&out_path, &output).unwrap();
+    let base_cmd = format!("cat '{}'; exit 3", out_path.display());
+    route_err(fx, host, &base_cmd, |route, msg| {
         assert!(
-            message.contains("could not be judged")
-                && message.contains("source causation is unconfirmed")
-                && !message.contains("candidate introduced"),
-            "an inconclusive base cannot establish source causation: {message}"
+            msg.len() <= 16 * 1024 && baseline_red(msg) && !msg.contains(&output),
+            "{route}"
         );
-        assert!(!baseline_red(&message), "{message}");
-    }
+        let hold = BaselineRedHold::from_text(msg).unwrap();
+        assert!(hold.failures.identities[0].starts_with("diagnostic fingerprint sha256:"));
+    });
+    let missing = "if test -e src/feature.txt; then exit 3; else orbit-missing-base-tool; fi";
+    route_err(fx, host, missing, |route, msg| {
+        has!(msg, route; "could not be judged", "source causation is unconfirmed");
+        lacks!(msg, route; "candidate introduced");
+        assert!(!baseline_red(msg), "{route}: {msg}");
+    });
 }
 
 /// Identity-less tool failures match only after generic diagnostic normalization.
-fn identityless_diagnostics_hold_only_for_matching_completed_runs(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let diagnostic = "policy denied widget";
-    // Shape from the incident's cargo-deny artifact; no parsed test identities.
-    let cargo_deny = "advisories FAILED, bans ok, licenses FAILED, sources ok\\nerror[vulnerability]: zip: archive extraction escapes its destination\\n    ┌─ $PWD/Cargo.lock:182:1\\n    ├ ID: RUSTSEC-2026-0368";
-    let mut fingerprint = None;
-    for (case, candidate, base, candidate_exit, held) in rows_by_name! {
-        "plain" => ("policy denied widget", diagnostic, 2, true);
-        "ansi" => ("\\033[31mpolicy denied widget\\033[0m", diagnostic, 2, true);
-        "whitespace" => ("  policy   denied\\twidget  ", diagnostic, 2, true);
-        "paths" => ("policy denied widget\\n$PWD/src/lib.rs\\n/tmp/candidate-123/log", "policy denied widget\\n$PWD/src/lib.rs\\n/tmp/base-456/log", 2, true);
-        "noise" => ("PATH=/candidate/bin\\npolicy denied widget\\nfinished in 1.23s", "finished in 9.87s\\npolicy denied widget\\nPATH=/base/bin", 2, true);
-        "cargo-deny" => (cargo_deny, cargo_deny, 2, true);
-        "diagnostic" => ("policy denied gadget", diagnostic, 2, false);
-        "exit" => (diagnostic, diagnostic, 3, false);
+fn identityless_diagnostics_hold_only_for_matching_completed_runs(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let diag = "policy denied widget";
+    let deny = concat!(
+        "advisories FAILED, bans ok, licenses FAILED, sources ok\\n",
+        "error[vulnerability]: zip: archive extraction escapes its destination\\n",
+        "    ┌─ $PWD/Cargo.lock:182:1\\n    ├ ID: RUSTSEC-2026-0368",
+    );
+    let cand_path = "policy denied widget\\n$PWD/src/lib.rs\\n/tmp/candidate-123/log";
+    let base_path = "policy denied widget\\n$PWD/src/lib.rs\\n/tmp/base-456/log";
+    let cand_noise = "PATH=/candidate/bin\\npolicy denied widget\\nfinished in 1.23s";
+    let base_noise = "finished in 9.87s\\npolicy denied widget\\nPATH=/base/bin";
+    let skip_msg = "policy denied widget\\nSKIP: host test unavailable";
+    let def_msg = "DEFERRED: bubblewrap unavailable: denied";
+    let mut fp = None;
+    for (case, cand, base, exit, held) in rows_by_name! {
+        "plain" => (diag, diag, 2, true);
+        "ansi" => ("\\033[31mpolicy denied widget\\033[0m", diag, 2, true);
+        "whitespace" => ("  policy   denied\\twidget  ", diag, 2, true);
+        "paths" => (cand_path, base_path, 2, true);
+        "noise" => (cand_noise, base_noise, 2, true);
+        "cargo-deny" => (deny, deny, 2, true);
+        "diagnostic" => ("policy denied gadget", diag, 2, false);
+        "exit" => (diag, diag, 3, false);
         "empty" => ("", "", 2, false);
-        "refusal" => ("policy denied widget\\nSKIP: host test unavailable", "policy denied widget\\nSKIP: host test unavailable", 2, false);
-        "base-refusal" => (diagnostic, "policy denied widget\\nSKIP: host test unavailable", 2, false);
-        "deferral" => ("DEFERRED: bubblewrap unavailable: denied", "DEFERRED: bubblewrap unavailable: denied", 2, false);
+        "refusal" => (skip_msg, skip_msg, 2, false);
+        "base-refusal" => (diag, skip_msg, 2, false);
+        "deferral" => (def_msg, def_msg, 2, false)
     } {
-        let command = format!(
-            "# {case}\nif test -e src/feature.txt; then printf \"{candidate}\\n\"; exit {candidate_exit}; else printf \"{base}\\n\"; exit 2; fi"
+        let cmd = format!(
+            "# {case}\nif test -e {FEATURE}; then printf \"{cand}\\n\"; exit {exit}; \
+             else printf \"{base}\\n\"; exit 2; fi"
         );
-        host.require_commands(&[&command]);
-        for (route, input) in validation_routes(&fx) {
-            let message = action(&host, route, &input).unwrap_err().to_string();
-            assert_eq!(baseline_red(&message), held, "{route} {case}: {message}");
+        route_err(fx, host, &cmd, |route, msg| {
+            assert_eq!(baseline_red(msg), held, "{route} {case}: {msg}");
             if held {
-                let hold = BaselineRedHold::from_text(&message).unwrap();
+                let hold = BaselineRedHold::from_text(msg).unwrap();
                 assert_eq!(hold.failures.identities.len(), 1);
-                let identity = &hold.failures.identities[0];
-                assert!(identity.starts_with("diagnostic fingerprint sha256:"));
+                let id = &hold.failures.identities[0];
+                assert!(id.starts_with("diagnostic fingerprint sha256:"));
                 if matches!(case, "plain" | "ansi" | "whitespace") {
-                    assert_eq!(
-                        fingerprint.get_or_insert_with(|| identity.clone()),
-                        identity
-                    );
+                    assert_eq!(fp.get_or_insert_with(|| id.clone()), id);
                 }
             }
-        }
+        });
     }
 }
 
@@ -3283,31 +2919,27 @@ fn identityless_diagnostics_hold_only_for_matching_completed_runs(sandbox: &Path
 fn missing_required_validation_tool_reports_its_search_path(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
     let launcher_path = std::env::var("PATH").unwrap();
-    // Deterministically exercise long, multibyte paths on short-PATH hosts too, without changing the fixture's own tool lookup.
     let long_path = format!("{MINIMAL_PATH}{}", ":/orbit-missing-é".repeat(100));
-    for resolved_path in [None, Some(MINIMAL_PATH), Some(long_path.as_str())] {
-        let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-        if let Some(path) = resolved_path {
-            host.resolve_validation_env(ValidationEnvironment::launcher(vec![(
-                "PATH".to_string(),
-                path.to_string(),
-            )]));
+    for resolved in [None, Some(MINIMAL_PATH), Some(long_path.as_str())] {
+        let host = host_in_progress(&fx);
+        if let Some(path) = resolved {
+            let env = vec![("PATH".into(), path.into())];
+            host.resolve_validation_env(ValidationEnvironment::launcher(env));
         }
         host.require_commands(&["orbit_missing_validation_tool_13963"]);
-        let error = action_err(&host, "candidate_validate", &fx.validate_input());
-        let searched_path = resolved_path.unwrap_or(&launcher_path);
-        let diagnostic = format!("Required validation PATH={searched_path}");
-        assert!(error.to_string().contains(&diagnostic), "{error}");
-        let log = host.run_log("0.json");
+        let searched = resolved.unwrap_or(&launcher_path);
+        let diag = format!("Required validation PATH={searched}");
+        has!(validate_err(&fx, &host), "search-path"; &diag);
+        let log = log0(&host);
         assert_eq!(log["exit_code"], 127);
-        assert_eq!(log["validation_env"]["path"], searched_path);
-        assert!(log["output"].as_str().unwrap().contains(&diagnostic));
+        assert_eq!(log["validation_env"]["path"], searched);
+        has!(log["output"].as_str().unwrap(), "search-path"; &diag);
     }
 }
 
 /// A drain launched from a minimal PATH still validates with the owner's login-shell toolchain, and the log records that the login shell decided PATH [ORB-13987].
 fn validation_from_a_minimal_launcher_path_uses_the_login_shell_toolchain(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+    let (fx, host) = fx_host_requiring(sandbox, &[PROFILE_TOOL]);
     let (launcher, shell, tools) = login_shell_toolchain(sandbox);
     host.resolve_validation_env(ValidationEnvironment::resolve(
         &orbit_common::Env::capture(),
@@ -3315,106 +2947,75 @@ fn validation_from_a_minimal_launcher_path_uses_the_login_shell_toolchain(sandbo
         &ValidationEnvPolicy::default(),
         &LoginShell::new(shell, Duration::from_secs(10)),
     ));
-    host.require_commands(&[PROFILE_TOOL]);
     let validated = validate_ok(&fx, &host);
     assert_eq!(validated["decision"], "passed");
-    assert_eq!(validated["validation_env"]["source"], "login_shell");
-    assert_eq!(
-        validated["validation_env"]["probe_mode"],
-        "interactive_login"
-    );
-    assert_eq!(
-        validated["validation_env"]["fallback_reason"],
-        serde_json::Value::Null
-    );
-    let log = host.run_log("0.json");
-    assert_eq!(log["output"], "lint-ok");
+    let venv = &validated["validation_env"];
+    fields!(venv, "login"; "source" => "login_shell", "probe_mode" => "interactive_login");
+    assert!(venv["fallback_reason"].is_null());
+    let log = log0(&host);
+    fields!(log, "login-log"; "output" => "lint-ok", "failure_kind" => Value::Null);
     assert_eq!(log["validation_env"]["source"], "login_shell");
     let path = log["validation_env"]["path"].as_str().unwrap();
     assert!(path.starts_with(&format!("{}:", tools.display())) && path.ends_with(MINIMAL_PATH));
-    assert_eq!(log["failure_kind"], Value::Null);
 }
 
 fn a_missing_validation_tool_is_an_environment_failure(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let (launcher, _shell, _tools) = login_shell_toolchain(sandbox);
+    let (fx, host) = fx_host_requiring(sandbox, &[PROFILE_TOOL]);
+    let (launcher, _, _) = login_shell_toolchain(sandbox);
     host.resolve_validation_env(ValidationEnvironment::launcher(launcher));
-    host.require_commands(&[PROFILE_TOOL]);
     let remote_before = fx.remote_tip(BRANCH);
-    let message = validate_err(&fx, &host);
-    assert!(env_failure(&message));
-    assert!(
-        message.contains(&format!("`{PROFILE_TOOL}`"))
-            && message.contains(&format!("PATH={MINIMAL_PATH}"))
-            && message.contains("source: launcher_fallback"),
-        "the failure reports the tool, PATH and its source: {message}"
-    );
-    let log = host.run_log("0.json");
-    assert_eq!(log["exit_code"], 127);
-    assert_eq!(log["failure_kind"], "environment");
+    let msg = validate_err(&fx, &host);
+    assert!(env_failure(&msg), "{msg}");
+    let tool = format!("`{PROFILE_TOOL}`");
+    let path = format!("PATH={MINIMAL_PATH}");
+    has!(msg, "missing-tool"; &tool, &path, "source: launcher_fallback");
+    let log = log0(&host);
+    fields!(log, "missing"; "exit_code" => 127, "failure_kind" => "environment");
     assert_eq!(log["missing_tool"], PROFILE_TOOL);
     assert_eq!(log["validation_env"]["source"], "launcher_fallback");
-    assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
-    // The run's failure handoff keeps the unjudged candidate for `orbit job resume`: no `[BLOCKED]` PR, no push, no repair.
-    let handoff = failure_handoff_ok(&fx, &host, "validate", "validation_environment", &message);
-    assert_eq!(handoff["decision"], "blocked_validation_environment");
-    assert_eq!(handoff["head_sha"], fx.candidate.as_str());
+    status_is(&host, TaskStatus::InProgress, "missing-tool");
+    let handoff = failure_handoff_ok(&fx, &host, "validate", "validation_environment", &msg);
+    fields!(handoff, "missing"; "decision" => "blocked_validation_environment");
+    assert_eq!(handoff["head_sha"], fx.candidate);
     assert_held_without_pr(&fx, &handoff, &remote_before, "missing tool");
     assert_eq!(fx.durable_candidate(&handoff), fx.candidate);
     assert_eq!(fx.head(), fx.candidate);
-    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
-    let comments = host.comments(TASK_ID);
-    assert_failure_comment(&comments.last().unwrap().message);
-    assert!(comments.last().unwrap().message.contains("missing"));
+    status_is(&host, TaskStatus::Blocked, "missing-tool");
+    let comment = last_comment(&host);
+    assert_failure_comment(&comment);
+    assert!(comment.contains("missing"));
 }
 
 /// The owner validates outside any agent sandbox, so a required command that exits zero after printing a `DEFERRED:` notice never ran its sandbox-confined path before delivery [ORB-15287].
-fn a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     let notice = orbit_exec::bwrap_deferral_notice(
         "sandboxed_path",
         "bwrap: No permissions to create new namespace",
     );
     let remote_before = fx.remote_tip(BRANCH);
     host.require_commands(&[&format!("echo '{notice}' >&2")]);
-    let message = validate_err(&fx, &host);
-    assert!(env_failure(&message) && message.contains(&notice) && message.contains(&fx.candidate));
-    let log = host.run_log("0.json");
-    assert_eq!(log["exit_code"], 0, "the process itself succeeded");
-    assert_eq!(log["failure_kind"], "environment");
-    assert_eq!(log["deferred_notice"], notice.as_str());
+    let msg = validate_err(fx, host);
+    assert!(env_failure(&msg), "{msg}");
+    has!(msg, "deferred-pass"; &notice, &fx.candidate);
+    let log = log0(host);
+    fields!(log, "deferred"; "exit_code" => 0, "failure_kind" => "environment");
+    assert_eq!(log["deferred_notice"], notice);
     assert_eq!(fx.remote_tip(BRANCH), remote_before, "nothing was pushed");
-    // The claimed path validates before publication the same way.
     host.ship_pr();
     let input = fx.claim_input();
-    let claim = action_err(&host, "claim_validate", &input);
-    assert!(
-        is_validation_environment_failure(None, Some(&claim.to_string()))
-            && claim.to_string().contains(&notice),
-        "{claim}"
-    );
-    // A real failure alongside the notice stays the candidate's: the base lacks src/feature.txt, so it passes the same command.
-    host.require_commands(&[&format!("echo '{notice}' >&2; test ! -e src/feature.txt")]);
-    let failed = action_err(&host, "candidate_validate", &fx.validate_input());
-    let failed = failed.to_string();
-    assert!(
-        !env_failure(&failed)
-            && failed.contains("failure was not reproduced")
-            && !failed.contains("candidate introduced"),
-        "a failing gate with a notice is the candidate's failure: {failed}"
-    );
-    let log = host.run_log("0.json");
-    assert_eq!(log["failure_kind"], "candidate");
-    // A notice that does not lead its line is not a deferral.
+    assert_claim_env_notice(host, &input, &notice);
+    host.require_commands(&[&format!("echo '{notice}' >&2; test ! -e {FEATURE}")]);
+    let failed = validate_err(fx, host);
+    assert!(!env_failure(&failed), "{failed}");
+    has!(failed, "failed-with-notice"; "failure was not reproduced");
+    lacks!(failed, "failed-with-notice"; "candidate introduced");
+    assert_eq!(log0(host)["failure_kind"], "candidate");
     host.require_commands(&[&format!("echo 'saw {notice}'")]);
-    let validated = validate_ok(&fx, &host);
-    assert_eq!(validated["decision"], "passed");
-
-    // Git-version-gated test diagnostics use `GIT_FEATURE_NOTE_PREFIX`, not
-    // `DEFERRED:`, so a host with Git 2.43 passes required validation on both
-    // owner and claimed paths without triggering `deferral_failure` or blocking
-    // host coverage judgement.
-    let config_get_note = orbit_common::test_env::git_feature_deferral_notice(
+    assert_eq!(validate_ok(fx, host)["decision"], "passed");
+    let cfg_note = orbit_common::test_env::git_feature_deferral_notice(
         "git version 2.43.0",
         "proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available",
         "config get",
@@ -3422,159 +3023,123 @@ fn a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure(sandbo
     );
     let fsck_note = orbit_common::test_env::git_feature_deferral_notice(
         "git version 2.43.0",
-        "app::task::pilot::source::tests::source::legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks",
+        concat!(
+            "app::task::pilot::source::tests::source::",
+            "legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks",
+        ),
         "fsck ref-name checks",
         "the legacy dotfile fsck assertion",
     );
-    let git_note_command = format!("printf '%s\\n%s\\n' '{config_get_note}' '{fsck_note}' >&2");
-    host.require_commands(&[&git_note_command]);
-    let validated = validate_ok(&fx, &host);
-    assert_eq!(validated["decision"], "passed");
-    let log = host.run_log("0.json");
-    assert!(log["deferred_notice"].is_null(), "{log}");
-    assert!(log["host_output_refusal"].is_null(), "{log}");
-    let claimed = action_ok(&host, "claim_validate", &input);
-    assert_eq!(claimed["commands"], json!([git_note_command]));
-    // A real failure beside a git-feature note does not mark the run as
-    // deferred or coverage-refused.
-    host.require_commands(&[&format!(
-        "echo '{config_get_note}' >&2; test ! -e src/feature.txt"
-    )]);
-    let _ = action_err(&host, "candidate_validate", &fx.validate_input());
-    let log = host.run_log("0.json");
-    assert!(log["deferred_notice"].is_null(), "{log}");
-    assert!(log["host_output_refusal"].is_null(), "{log}");
+    let git_cmd = format!("printf '%s\\n%s\\n' '{cfg_note}' '{fsck_note}' >&2");
+    host.require_commands(&[&git_cmd]);
+    assert_eq!(validate_ok(fx, host)["decision"], "passed");
+    let log = log0(host);
+    fields!(log, "git-note"; "deferred_notice" => Value::Null);
+    assert_eq!(log["host_output_refusal"], Value::Null);
+    assert_eq!(claim_ok(host, &input)["commands"], json!([git_cmd]));
+    host.require_commands(&[&format!("echo '{cfg_note}' >&2; test ! -e {FEATURE}")]);
+    let _ = validate_err(fx, host);
+    let log = log0(host);
+    fields!(log, "git-fail"; "deferred_notice" => Value::Null);
+    assert_eq!(log["host_output_refusal"], Value::Null);
 }
 
 // Deferred sandbox handoff [ORB-15287]
+fn assert_commit_deferred(host: &DeliveryHost, record: &Value) {
+    let sent = &host.scripted_input("test_stub_commit")["implementation"];
+    assert_eq!(sent["deferred_sandbox_validation"], *record);
+}
+
+fn assert_claim_env_notice(host: &DeliveryHost, input: &Value, notice: &str) {
+    let held = claim_err(host, input);
+    assert!(env_failure(&held) && held.contains(notice), "{held}");
+}
+
 /// An implementer whose affected-test gate passed with only Bubblewrap deferrals hands the gate off instead of failing [ORB-15287].
-fn a_documented_bubblewrap_deferral_is_accepted_and_replayed_before_delivery(sandbox: &Path) {
-    let (fx, host, gate) = fx_host_gate(sandbox);
-    let record = deferral(&fx, &gate.command());
-    let handoff = json!({
-        "summary": "done",
-        "deferred_sandbox_validation": handoff_for(&fx, &record),
-    });
-    run_implementation(&fx, &host, Some(handoff)).unwrap();
-    let kept = host.validation_log(TASK_ID, DEFERRED_SANDBOX_ARTIFACT);
-    assert_eq!(kept["run_id"], RUN_ID);
-    assert_eq!(kept["deferred"], record);
-    assert_eq!(
-        host.scripted_input("test_stub_commit")["implementation"]["deferred_sandbox_validation"],
-        record,
-        "the derived record replaces the handoff in the step's output"
-    );
+fn a_documented_bubblewrap_deferral_is_accepted_and_replayed_before_delivery(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    gate: &Gate,
+) {
+    let record = deferral(fx, &gate.command());
+    run_implementation(fx, host, Some(deferral_handoff(fx, &record))).unwrap();
+    let kept = deferred_log(host);
+    fields!(kept, "bwrap-kept"; "run_id" => RUN_ID, "deferred" => record.clone());
+    assert_commit_deferred(host, &record);
     assert_eq!(
         host.probes(),
-        vec![(
-            BUBBLEWRAP_NAMESPACE_PROBE.to_string(),
-            None,
-            fx.repo.clone()
-        )],
-        "Orbit ran the notices' probe once, in the implementer's checkout and lane"
+        vec![(BUBBLEWRAP_NAMESPACE_PROBE.into(), None, fx.repo.clone())]
     );
     assert_eq!(gate.runs(), 1, "the owner ran the deferred gate itself");
     let replay = host.run_log("1.json");
-    assert_eq!(replay["command"], gate.command().as_str());
-    assert_eq!(replay["deferred_sandbox_replay"], true);
+    fields!(replay, "bwrap"; "command" => gate.command(), "deferred_sandbox_replay" => true);
     assert_eq!(replay["exit_code"], 0);
     assert_eq!(replay["summary"]["tests_run"], 3);
-    run_implementation(&fx, &host, None).unwrap();
+    run_implementation(fx, host, None).unwrap();
     assert_eq!(gate.runs(), 2);
     gate.defers();
-    let held = run_implementation(&fx, &host, None).unwrap_err();
+    let held = run_implementation(fx, host, None).unwrap_err();
     assert!(env_failure(&held) && held.contains("deferred a sandbox-confined path"));
     gate.executes_nothing();
-    let refused = run_implementation(&fx, &host, None).unwrap_err();
-    assert!(refused.contains("replayed nothing"), "{refused}");
+    has!(run_implementation(fx, host, None).unwrap_err(), "empty-replay"; "replayed nothing");
     gate.fails();
-    let red = run_implementation(&fx, &host, None).unwrap_err();
+    let red = run_implementation(fx, host, None).unwrap_err();
     assert!(baseline_red(&red), "{red}");
     let hold = BaselineRedHold::from_text(&red).unwrap();
     assert!(hold.failures.identities[0].starts_with("diagnostic fingerprint sha256:"));
     gate.executes();
     let runs = gate.runs();
-    run_implementation(&fx, &host, Some(json!({ "summary": "done" }))).unwrap();
+    run_implementation(fx, host, Some(json!({"summary": "done"}))).unwrap();
     assert_eq!(gate.runs(), runs, "nothing is left to replay");
-    assert_eq!(
-        host.validation_log(TASK_ID, DEFERRED_SANDBOX_ARTIFACT)["deferred"],
-        Value::Null
-    );
+    assert_eq!(deferred_log(host)["deferred"], Value::Null);
 }
 
 /// Every handoff whose derivation is not the sanctioned case, only notices of sandboxes whose probe the lane refuses (Bubblewrap [ORB-15287], Seatbelt [ORB-15409], or both [ORB-15692]), fails the implement step before commit: nothing is validated, replayed or kept, and the failure names what is wrong [ORB-15516].
 fn a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step(sandbox: &Path) {
-    let fx = Fixture::new(sandbox);
-    let gate = Gate::new(sandbox);
+    let (fx, gate) = (Fixture::new(sandbox), Gate::new(sandbox));
     let valid = deferral(&fx, &gate.command());
-    let with = |field: &str, value: Value| {
-        let mut record = valid.clone();
-        record[field] = value;
-        record
+    let sb = seatbelt_deferral(&fx, &gate.command());
+    let with_field = |base: &Value, field: &str, value: Value| {
+        let mut rec = base.clone();
+        rec[field] = value;
+        rec
     };
-    let seatbelt = seatbelt_deferral(&fx, &gate.command());
-    let seatbelt_with = |field: &str, value: Value| {
-        let mut record = seatbelt.clone();
-        record[field] = value;
-        record
-    };
-    let alongside = |line: &str| json!([bwrap_notice(), line]);
-    let probe = |exit_code: i32, output: &str| json!({ "command": BUBBLEWRAP_NAMESPACE_PROBE, "exit_code": exit_code, "output": output });
-    let seatbelt_probe = |exit_code: i32, output: &str| json!({ "command": SEATBELT_APPLY_PROBE, "exit_code": exit_code, "output": output });
-    let none = Value::Null;
-    let (not_sanctioned, no_seatbelt, no_ns) = (
-        "is not a Bubblewrap, Seatbelt or ps-denied deferral",
+    let with = |field: &str, value: Value| with_field(&valid, field, value);
+    let sb_with = |field: &str, value: Value| with_field(&sb, field, value);
+    let both_bwrap = |line: &str| with("notices", json!([bwrap_notice(), line]));
+    let both_sb = |line: &str| sb_with("notices", json!([seatbelt_notice(), line]));
+    let bp = |code: i32, out: &str| Some(probe(BUBBLEWRAP_NAMESPACE_PROBE, code.into(), out));
+    let sp = |code: i32, out: &str| Some(probe(SEATBELT_APPLY_PROBE, code.into(), out));
+    let not_s = "is not a Bubblewrap, Seatbelt or ps-denied deferral";
+    let (no_sb, no_ns) = (
         "no refused Seatbelt apply probe",
         "no failing namespace probe",
     );
-    // Rows: name => (gate-summary record, the lane's answer to the record's probe, hand-written fields beside `summary`, reason).
-    let cases = rows_by_name! {
-        "a SKIP line" => (with("notices", alongside("SKIP: shell_child: sandbox unavailable")), none.clone(), none.clone(), not_sanctioned);
-        "a notice of neither sandbox" => (with("notices", json!(["DEFERRED: landlock unavailable: confined_child: unsupported"])), none.clone(), none.clone(), not_sanctioned);
-        "a Seatbelt denial that is not the guard's notice" => (seatbelt_with("notices", json!(["SKIP: seatbelt_child: sandbox_apply: Operation not permitted"])), none.clone(), none.clone(), not_sanctioned);
-        "a Seatbelt notice beside a Bubblewrap one, in a lane that applies Seatbelt" => (seatbelt_with("notices", alongside(&seatbelt_notice())), seatbelt_probe(0, ""), none.clone(), no_seatbelt);
-        "a Bubblewrap notice beside a Seatbelt one, in a lane that creates namespaces" => (with("notices", json!([seatbelt_notice(), bwrap_notice()])), probe(0, ""), none.clone(), no_ns);
-        "a non-Seatbelt skip beside a Seatbelt notice" => (seatbelt_with("notices", json!([seatbelt_notice(), "SKIP: the sandbox denied running ps: Operation not permitted (os error 1)"])), none.clone(), none.clone(), not_sanctioned);
-        "a ps-denied notice in an owner run" => (with("notices", json!([ps_notice()])), none.clone(), none.clone(), "only a claimed leaf on macOS may defer");
-        "a lane that answers the Seatbelt probe with the namespace one" => (seatbelt.clone(), valid["probe"].clone(), none.clone(), "names the probe");
-        "a lane that applies Seatbelt" => (seatbelt.clone(), seatbelt_probe(0, ""), none.clone(), no_seatbelt);
-        "a Seatbelt probe that failed otherwise" => (seatbelt.clone(), seatbelt_probe(1, "sandbox-exec: sandbox_apply: Operation not permitted"), none.clone(), no_seatbelt);
-        "a Seatbelt probe carrying the namespace refusal" => (seatbelt.clone(), seatbelt_probe(71, "bwrap: No permissions to create new namespace"), none.clone(), no_seatbelt);
-        "a Seatbelt gate that failed" => (seatbelt_with("exit_code", json!(1)), none.clone(), none.clone(), "exited 1");
-        "a Seatbelt handoff that claims a pass" => (seatbelt.clone(), none.clone(), json!({ "passed": true }), "unknown field `passed`");
-        "no notice" => (with("notices", json!([])), none.clone(), none.clone(), "lists no deferral notice");
-        "zero tests" => (with("tests_run", json!(0)), none.clone(), none.clone(), "executed no tests");
-        "the wrong base" => (with("base", json!(fx.candidate)), none.clone(), none.clone(), "not the pinned delivery base");
-        "a nonzero exit" => (with("exit_code", json!(101)), none.clone(), none.clone(), "exited 101");
-        "a lane that creates namespaces" => (valid.clone(), probe(0, ""), none.clone(), no_ns);
-        "a probe that never reached the kernel" => (valid.clone(), probe(-1, "the probe could not run: No such file or directory"), none.clone(), no_ns);
-        "a hand-written probe that is not Orbit's" => (valid.clone(), none.clone(), json!({ "probe": probe(1, "bwrap: setting up uid map: Permission denied") }), "hands `probe` as");
-        "a hand-written count that is not the summary's" => (valid.clone(), none.clone(), json!({ "tests_run": 1 }), "hands `tests_run` as 1");
-        "a command no host replays" => (with("command", json!("scripts/codeql-rust-local.sh")), none.clone(), none.clone(), "not one of the owner's validation gates");
-        "a host-required criterion" => (with("command", json!("cargo test -p orbit-cli --test mcp")), none.clone(), none.clone(), "not one of the owner's validation gates");
-        "a gate that records no command" => (with("command", Value::Null), none.clone(), none.clone(), "names no gate `command`");
-        "a handoff that claims a coverage" => (valid.clone(), none.clone(), json!({ "coverage": "not_run" }), "unknown field `coverage`")
-    };
-    let refuse = |case: &str, deferral: Value, answered: &Value, probe: Value, reason: &str| {
-        let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
+    let no_gate = "not one of the owner's validation gates";
+    let sb_err = "sandbox-exec: sandbox_apply: Operation not permitted";
+    let bwrap_err = "bwrap: No permissions to create new namespace";
+    let landlock = json!(["DEFERRED: landlock unavailable: confined_child: unsupported"]);
+    let sb_skip = json!(["SKIP: seatbelt_child: sandbox_apply: Operation not permitted"]);
+    let ps_skip = "SKIP: the sandbox denied running ps: Operation not permitted (os error 1)";
+    let bad_prb = probe(
+        BUBBLEWRAP_NAMESPACE_PROBE,
+        1,
+        "bwrap: setting up uid map: Permission denied",
+    );
+    let no_kern = "the probe could not run: No such file or directory";
+    let macos_only = "only a claimed leaf on macOS may defer";
+    let refuse = |case: &str, def: Value, ans: &Value, prb: Option<Value>, reason: &str| {
+        let host = host_in_progress(&fx);
         host.gate_commands(&gate);
-        if !probe.is_null() {
-            locked(&host.deferral_answers).insert(
-                answered.as_str().unwrap().to_string(),
-                serde_json::from_value(probe).unwrap(),
-            );
+        if let Some(val) = prb {
+            let key = ans.as_str().unwrap().into();
+            locked(&host.deferral_answers).insert(key, serde_json::from_value(val).unwrap());
         }
-        let handoff = json!({ "summary": "done", "deferred_sandbox_validation": deferral });
-        let refusal = run_implementation(&fx, &host, Some(handoff)).expect_err(case);
-        assert!(
-            refusal.contains("`deferred_sandbox_validation`") && refusal.contains(reason),
-            "{case}: {refusal}"
-        );
-        assert!(
-            refusal.contains("DEFERRED: agent lane sandbox cannot nest Bubblewrap:")
-                && refusal.contains("the Linux owner runs natively as host sandbox tests"),
-            "{case}: deferral guidance names the lane and owner route: {refusal}"
-        );
+        let body = json!({"summary": "done", "deferred_sandbox_validation": def});
+        let refusal = run_implementation(&fx, &host, Some(body)).expect_err(case);
+        has!(refusal, case; "`deferred_sandbox_validation`", reason);
+        has!(refusal, case; "DEFERRED: agent lane sandbox cannot nest Bubblewrap:");
+        has!(refusal, case; "the Linux owner runs natively as host sandbox tests");
         assert!(
             !host.has_artifact(TASK_ID, &format!("validation/{RUN_ID}/0.json")),
             "{case}"
@@ -3584,34 +3149,74 @@ fn a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step(sandbox: 
             "{case}"
         );
     };
-    for (case, record, probe, handed, reason) in cases {
-        let mut handoff = handoff_for(&fx, &record);
-        if let Some(handed) = handed.as_object() {
-            handoff.as_object_mut().unwrap().extend(handed.clone());
+    let check = |case: &str, rec: Value, prb: Option<Value>, extra: Option<Value>, rsn: &str| {
+        let mut handoff = handoff_for(&fx, &rec);
+        if let Some(map) = extra.and_then(|val| val.as_object().cloned()) {
+            handoff.as_object_mut().unwrap().extend(map);
         }
-        refuse(case, handoff, &record["probe"]["command"], probe, reason);
+        refuse(case, handoff, &rec["probe"]["command"], prb, rsn);
+    };
+    let ps_arr = json!([ps_notice()]);
+    let codeql = json!("scripts/codeql-rust-local.sh");
+    let mcp = json!("cargo test -p orbit-cli --test mcp");
+    for (case, rec, reason) in rows_by_name! {
+        "a SKIP line" => (both_bwrap("SKIP: shell_child: sandbox unavailable"), not_s);
+        "a notice of neither sandbox" => (with("notices", landlock), not_s);
+        "a Seatbelt denial that is not the guard's notice" => (sb_with("notices", sb_skip), not_s);
+        "a non-Seatbelt skip beside a Seatbelt notice" => (both_sb(ps_skip), not_s);
+        "a ps-denied notice in an owner run" => (with("notices", ps_arr), macos_only);
+        "a Seatbelt gate that failed" => (sb_with("exit_code", json!(1)), "exited 1");
+        "no notice" => (with("notices", json!([])), "lists no deferral notice");
+        "zero tests" => (with("tests_run", json!(0)), "executed no tests");
+        "the wrong base" => (with("base", json!(fx.candidate)), "not the pinned delivery base");
+        "a nonzero exit" => (with("exit_code", json!(101)), "exited 101");
+        "a command no host replays" => (with("command", codeql), no_gate);
+        "a host-required criterion" => (with("command", mcp), no_gate);
+        "a gate that records no command" =>
+            (with("command", Value::Null), "names no gate `command`")
+    } {
+        check(case, rec, None, None, reason);
     }
-    refuse(
-        "a hand-written record that names no summary",
-        valid.clone(),
-        &none,
-        none.clone(),
-        "names no gate summary",
-    );
-    refuse(
-        "a summary outside the scratch directory",
-        json!({ "summary": "src/feature.txt" }),
-        &none,
-        none.clone(),
-        "is not a file in the checkout's `.orbit/tmp`",
-    );
-    refuse(
-        "a summary that escapes the checkout",
-        json!({ "summary": format!(".orbit/tmp/../../../{}", fx.repo.file_name().unwrap().to_string_lossy()) }),
-        &none,
-        none.clone(),
-        "is not a file in the checkout's `.orbit/tmp`",
-    );
+    let mixed_sb = sb_with("notices", json!([bwrap_notice(), seatbelt_notice()]));
+    let mixed_bw = with("notices", json!([seatbelt_notice(), bwrap_notice()]));
+    let bw_probe = Some(valid["probe"].clone());
+    for (case, rec, prb, reason) in rows_by_name! {
+        "a Seatbelt notice beside a Bubblewrap one, in a lane that applies Seatbelt" =>
+            (mixed_sb, sp(0, ""), no_sb);
+        "a Bubblewrap notice beside a Seatbelt one, in a lane that creates namespaces" =>
+            (mixed_bw, bp(0, ""), no_ns);
+        "a lane that answers the Seatbelt probe with the namespace one" =>
+            (sb.clone(), bw_probe, "names the probe");
+        "a lane that applies Seatbelt" => (sb.clone(), sp(0, ""), no_sb);
+        "a Seatbelt probe that failed otherwise" => (sb.clone(), sp(1, sb_err), no_sb);
+        "a Seatbelt probe carrying the namespace refusal" => (sb.clone(), sp(71, bwrap_err), no_sb);
+        "a lane that creates namespaces" => (valid.clone(), bp(0, ""), no_ns);
+        "a probe that never reached the kernel" => (valid.clone(), bp(-1, no_kern), no_ns)
+    } {
+        check(case, rec, prb, None, reason);
+    }
+    for (case, rec, extra, reason) in rows_by_name! {
+        "a Seatbelt handoff that claims a pass" =>
+            (sb.clone(), json!({"passed": true}), "unknown field `passed`");
+        "a hand-written probe that is not Orbit's" =>
+            (valid.clone(), json!({"probe": bad_prb}), "hands `probe` as");
+        "a hand-written count that is not the summary's" =>
+            (valid.clone(), json!({"tests_run": 1}), "hands `tests_run` as 1");
+        "a handoff that claims a coverage" =>
+            (valid.clone(), json!({"coverage": "not_run"}), "unknown field `coverage`")
+    } {
+        check(case, rec, None, Some(extra), reason);
+    }
+    let repo_name = fx.repo.file_name().unwrap().to_string_lossy();
+    let escape = format!(".orbit/tmp/../../../{repo_name}");
+    let not_tmp = "is not a file in the checkout's `.orbit/tmp`";
+    for (case, payload, reason) in rows_by_name! {
+        "a hand-written record that names no summary" => (valid, "names no gate summary");
+        "a summary outside the scratch directory" => (json!({"summary": FEATURE}), not_tmp);
+        "a summary that escapes the checkout" => (json!({"summary": escape}), not_tmp)
+    } {
+        refuse(case, payload, &Value::Null, None, reason);
+    }
     assert_eq!(gate.runs(), 0, "no refused handoff reaches a replay");
 }
 
@@ -3624,178 +3229,138 @@ fn claim_deferral_input(fx: &Fixture, record: Value) -> Value {
 /// Replay the deferred gate before publication and pin the native pass: the pending validation replays exactly the gate once, the pin runs nothing, and the pin fields are removed from `input` afterwards.
 fn claim_replay_pinned(host: &DeliveryHost, input: &mut Value, gate: &Gate, case: &str) -> Value {
     let before = gate.runs();
-    let pending = action_ok(host, "claim_validate", input);
+    let pending = claim_ok(host, input);
     assert_eq!(pending["replayed"], json!([gate.command()]), "{case}");
     assert_eq!(gate.runs(), before + 1, "{case}");
-    input["pull_request"] = json!(PR_NUMBER);
-    input["prevalidated"] = pending.clone();
-    let pinned = action_ok(host, "claim_validate", input);
+    (input["pull_request"], input["prevalidated"]) = (json!(PR_NUMBER), pending.clone());
+    let pinned = claim_ok(host, input);
     assert_eq!(pinned["validation"].as_array().unwrap().len(), 2, "{case}");
     assert_eq!(gate.runs(), before + 1, "{case}: the pin runs nothing");
-    let fields = input.as_object_mut().unwrap();
-    fields.remove("pull_request");
-    fields.remove("prevalidated");
+    rm_key(input, "pull_request");
+    rm_key(input, "prevalidated");
     pending
 }
 
 fn attach_deferred(host: &DeliveryHost, record: &Value) {
-    ReviewGate::attach_task_validation_log(
-        host,
-        TASK_ID,
-        RUN_ID,
-        DEFERRED_SANDBOX_ARTIFACT,
-        serde_json::to_vec(&json!({"schema_version": 1, "run_id": RUN_ID, "deferred": record}))
-            .unwrap(),
-    )
-    .unwrap();
+    let body = json!({"schema_version": 1, "run_id": RUN_ID, "deferred": record});
+    let bytes = serde_json::to_vec(&body).unwrap();
+    ReviewGate::attach_task_validation_log(host, TASK_ID, RUN_ID, DEFERRED_SANDBOX_ARTIFACT, bytes)
+        .unwrap();
 }
 
 /// A claimed leaf always runs its implementer, so its validation replays the gate from this attempt's output before publication, and the pin expects the replay among the results [ORB-15287].
-fn a_claimed_leaf_replays_its_implementers_deferral_before_publication(sandbox: &Path) {
-    let (fx, host, gate) = fx_host_gate(sandbox);
+fn a_claimed_leaf_replays_its_implementers_deferral_before_publication(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    gate: &Gate,
+) {
     host.ship_pr();
-    let mut input = claim_deferral_input(&fx, deferral(&fx, &gate.command()));
-    let pending = claim_replay_pinned(&host, &mut input, &gate, "claimed leaf");
+    let mut input = claim_deferral_input(fx, deferral(fx, &gate.command()));
+    let pending = claim_replay_pinned(host, &mut input, gate, "claimed leaf");
     assert_eq!(pending["commands"], json!(["true", gate.command()]));
     gate.defers();
-    let held = action_err(&host, "claim_validate", &input).to_string();
-    assert!(env_failure(&held), "{held}");
+    assert!(env_failure(&claim_err(host, &input)));
     input["implementation"]["deferred_sandbox_validation"]["command"] = json!("make goldens");
-    let refused = action_err(&host, "claim_validate", &input).to_string();
-    assert!(
-        refused.contains("not one of this host's validation gates")
-            && refused.contains("from this host's configuration"),
-        "[ORB-15622] the refusal names the gates it checked and their source: {refused}"
-    );
+    let err = claim_err(host, &input);
+    has!(err, "unknown-gate"; "not one of this host's validation gates");
+    has!(err, "unknown-gate"; "from this host's configuration");
 }
 
 /// A macOS implementer whose gate passed with only the Seatbelt guard's skips hands it off like a Bubblewrap deferral [ORB-15409].
-fn a_documented_seatbelt_deferral_is_accepted_and_replayed_before_publication(sandbox: &Path) {
-    let (fx, host, gate) = fx_host_gate(sandbox);
-    let record = seatbelt_deferral(&fx, &gate.command());
-    run_implementation(
-        &fx,
-        &host,
-        Some(json!({
-            "summary": "done",
-            "deferred_sandbox_validation": handoff_for(&fx, &record),
-        })),
-    )
-    .unwrap();
-    let kept = host.validation_log(TASK_ID, DEFERRED_SANDBOX_ARTIFACT);
-    assert_eq!(kept["deferred"], record);
-    let replay = host.run_log("1.json");
-    assert_eq!(replay["deferred_sandbox_replay"], true);
-    assert_eq!(replay["exit_code"], 0);
+fn a_documented_seatbelt_deferral_is_accepted_and_replayed_before_publication(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    gate: &Gate,
+) {
+    let record = seatbelt_deferral(fx, &gate.command());
+    run_implementation(fx, host, Some(deferral_handoff(fx, &record))).unwrap();
+    assert_eq!(deferred_log(host)["deferred"], record);
+    fields!(host.run_log("1.json"), "sb"; "deferred_sandbox_replay" => true, "exit_code" => 0);
     assert_eq!(gate.runs(), 1);
     host.ship_pr();
-    let mut input = claim_deferral_input(&fx, record);
-    claim_replay_pinned(&host, &mut input, &gate, "seatbelt");
+    let mut input = claim_deferral_input(fx, record);
+    claim_replay_pinned(host, &mut input, gate, "seatbelt");
     gate.skips_seatbelt();
-    let held = action_err(&host, "claim_validate", &input).to_string();
-    assert!(env_failure(&held) && held.contains(&seatbelt_notice()));
+    assert_claim_env_notice(host, &input, &seatbelt_notice());
     gate.fails();
-    let failed = action_err(&host, "claim_validate", &input).to_string();
-    assert!(failed.contains(&gate.command()));
+    assert!(claim_err(host, &input).contains(&gate.command()));
 }
 
 /// A macOS claimed leaf whose agent sandbox refuses to exec `ps` hands off the tests that compare against it like a nested-Seatbelt skip [ORB-15587].
-fn a_macos_claimed_leafs_ps_denied_deferral_is_replayed_before_publication(sandbox: &Path) {
-    let (fx, host, gate) = fx_host_gate(sandbox);
+fn a_macos_claimed_leafs_ps_denied_deferral_is_replayed_before_publication(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    gate: &Gate,
+) {
     host.ship_pr();
     host.set_os(EvidenceHostOs::Macos);
-    let record = ps_deferral(&fx, &gate.command());
-    let handoff = |fx: &Fixture| {
-        json!({
-            "summary": "done",
-            "deferred_sandbox_validation": handoff_for(fx, &record),
-        })
-    };
-    run_claimed_implementation(&fx, &host, handoff(&fx)).unwrap();
+    let record = ps_deferral(fx, &gate.command());
+    run_claimed_implementation(fx, host, deferral_handoff(fx, &record)).unwrap();
+    assert_commit_deferred(host, &record);
     assert_eq!(
-        host.scripted_input("test_stub_commit")["implementation"]["deferred_sandbox_validation"],
-        record,
-        "Orbit derived the record from the gate summary and its own `ps` probe"
-    );
-    assert_eq!(
-        host.probes().first().map(|probe| probe.0.as_str()),
+        host.probes().first().map(|prb| prb.0.as_str()),
         Some(PS_EXEC_PROBE)
     );
-    assert!(!host.has_artifact(TASK_ID, DEFERRED_SANDBOX_ARTIFACT));
-    assert_eq!(gate.runs(), 1);
+    assert!(!host.has_artifact(TASK_ID, DEFERRED_SANDBOX_ARTIFACT) && gate.runs() == 1);
     gate.fails();
-    let failed = run_claimed_implementation(&fx, &host, handoff(&fx)).unwrap_err();
+    let failed = run_claimed_implementation(fx, host, deferral_handoff(fx, &record)).unwrap_err();
     assert!(failed.contains(&gate.command()) && !env_failure(&failed));
     gate.denies_ps();
-    let held = run_claimed_implementation(&fx, &host, handoff(&fx)).unwrap_err();
+    let held = run_claimed_implementation(fx, host, deferral_handoff(fx, &record)).unwrap_err();
     assert!(env_failure(&held) && held.contains(&ps_notice()));
     gate.executes();
     host.set_os(EvidenceHostOs::Linux);
     let runs = gate.runs();
-    let refused = run_claimed_implementation(&fx, &host, handoff(&fx)).unwrap_err();
-    assert!(
-        refused.contains("`deferred_sandbox_validation`")
-            && refused.contains("only a claimed leaf on macOS may defer"),
-        "{refused}"
-    );
+    let refused = run_claimed_implementation(fx, host, deferral_handoff(fx, &record)).unwrap_err();
+    has!(refused, "linux-ps"; "`deferred_sandbox_validation`");
+    has!(refused, "linux-ps"; "only a claimed leaf on macOS may defer");
     assert_eq!(gate.runs(), runs, "a refused handoff reaches no replay");
 }
 
 /// A macOS claimed leaf's broad gate prints Seatbelt skips and ps-denied deferrals together, and one record defers both once Orbit's probe of each refuses in the lane [ORB-15692].
-fn a_seatbelt_and_ps_denied_deferral_is_replayed_like_a_single_sandboxs(sandbox: &Path) {
-    let (fx, host, gate) = fx_host_gate(sandbox);
+fn a_seatbelt_and_ps_denied_deferral_is_replayed_like_a_single_sandboxs(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    gate: &Gate,
+) {
     host.ship_pr();
     host.set_os(EvidenceHostOs::Macos);
-    let record = mixed_deferral(&fx, &gate.command());
-    let handoff = json!({
-        "summary": "done",
-        "deferred_sandbox_validation": handoff_for(&fx, &record),
-    });
-    run_claimed_implementation(&fx, &host, handoff).unwrap();
-    assert_eq!(
-        host.scripted_input("test_stub_commit")["implementation"]["deferred_sandbox_validation"],
-        record,
-        "Orbit derived one record naming both sandboxes' probes"
-    );
-    assert_eq!(
-        host.probes()
-            .iter()
-            .map(|probe| probe.0.as_str())
-            .collect::<Vec<_>>(),
-        vec![SEATBELT_APPLY_PROBE, PS_EXEC_PROBE],
-        "Orbit ran each sandbox's probe in the implementer's lane"
-    );
+    let record = mixed_deferral(fx, &gate.command());
+    run_claimed_implementation(fx, host, deferral_handoff(fx, &record)).unwrap();
+    assert_commit_deferred(host, &record);
+    let probes: Vec<_> = host.probes().iter().map(|prb| prb.0.clone()).collect();
+    assert_eq!(probes, [SEATBELT_APPLY_PROBE, PS_EXEC_PROBE]);
     assert_eq!(gate.runs(), 1, "the claim host replayed the gate once");
-    let mut input = claim_deferral_input(&fx, record);
-    claim_replay_pinned(&host, &mut input, &gate, "mixed");
-    for (still, notice) in [
+    let mut input = claim_deferral_input(fx, record);
+    claim_replay_pinned(host, &mut input, gate, "mixed");
+    let checks = [
         (Gate::skips_seatbelt as fn(&Gate), seatbelt_notice()),
         (Gate::denies_ps, ps_notice()),
-    ] {
-        still(&gate);
-        let held = action_err(&host, "claim_validate", &input).to_string();
-        assert!(env_failure(&held) && held.contains(&notice));
+    ];
+    for (still, notice) in checks {
+        still(gate);
+        assert_claim_env_notice(host, &input, &notice);
     }
-    let owner = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-    owner.gate_commands(&gate);
-    attach_deferred(&owner, &mixed_deferral(&fx, &gate.command()));
+    let owner = host_in_progress(fx);
+    owner.gate_commands(gate);
+    attach_deferred(&owner, &mixed_deferral(fx, &gate.command()));
     gate.executes();
     let runs = gate.runs();
-    run_implementation(&fx, &owner, None).unwrap();
+    run_implementation(fx, &owner, None).unwrap();
     assert_eq!(gate.runs(), runs + 1);
     gate.skips_seatbelt();
-    let held = run_implementation(&fx, &owner, None).unwrap_err();
-    assert!(env_failure(&held), "{held}");
+    assert!(env_failure(
+        &run_implementation(fx, &owner, None).unwrap_err()
+    ));
 }
 
 /// Write the summary of the gate run `record` describes, as `make ci-test-affected` writes it, and return the handoff that names it [ORB-15516].
 fn handoff_for(fx: &Fixture, record: &Value) -> Value {
     let mut summary = record.clone();
-    let fields = summary.as_object_mut().unwrap();
-    fields.remove("probe");
-    fields.remove("other_probes");
-    fields.insert("schema_version".to_string(), json!(1));
-    fields.insert("selection".to_string(), json!({ "packages": ["fixture"] }));
+    rm_key(&mut summary, "probe");
+    rm_key(&mut summary, "other_probes");
+    summary["schema_version"] = json!(1);
+    summary["selection"] = json!({"packages": ["fixture"]});
     let path = fx.repo.join(GATE_SUMMARY);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, serde_json::to_vec(&summary).unwrap()).unwrap();
@@ -3805,73 +3370,57 @@ fn handoff_for(fx: &Fixture, record: &Value) -> Value {
     if !excluded.lines().any(|line| line == "/.orbit/") {
         fs::write(&exclude, format!("{excluded}/.orbit/\n")).unwrap();
     }
-    json!({ "summary": GATE_SUMMARY })
+    json!({"summary": GATE_SUMMARY})
 }
 
 fn probe(command: &str, exit_code: i64, output: &str) -> Value {
     json!({"command": command, "exit_code": exit_code, "output": output})
 }
 
-fn deferral_with(
-    fx: &Fixture,
-    command: &str,
-    tests_run: u64,
-    notices: Value,
-    probe: Value,
-) -> Value {
-    json!({"command": command, "exit_code": 0, "tests_run": tests_run, "base": fx.base_sha, "notices": notices, "probe": probe})
+fn deferral_with(fx: &Fixture, cmd: &str, tests: u64, notices: Value, prb: Value) -> Value {
+    json!({
+        "command": cmd, "exit_code": 0, "tests_run": tests,
+        "base": fx.base_sha, "notices": notices, "probe": prb,
+    })
 }
 
 /// The accepted macOS record for this run's gate and base [ORB-15409].
-fn seatbelt_deferral(fx: &Fixture, command: &str) -> Value {
-    deferral_with(
-        fx,
-        command,
-        1650,
-        json!([seatbelt_notice()]),
-        probe(
-            SEATBELT_APPLY_PROBE,
-            71,
-            "sandbox-exec: sandbox_apply: Operation not permitted",
-        ),
-    )
+fn seatbelt_deferral(fx: &Fixture, cmd: &str) -> Value {
+    let prb = probe(
+        SEATBELT_APPLY_PROBE,
+        71,
+        "sandbox-exec: sandbox_apply: Operation not permitted",
+    );
+    deferral_with(fx, cmd, 1650, json!([seatbelt_notice()]), prb)
 }
 
 /// The accepted macOS claimed-leaf record for ps-denied tests [ORB-15587].
-fn ps_deferral(fx: &Fixture, command: &str) -> Value {
+fn ps_deferral(fx: &Fixture, cmd: &str) -> Value {
+    let err = "sandbox-exec: execvp() of '/bin/ps' failed: Operation not permitted";
     deferral_with(
         fx,
-        command,
+        cmd,
         1650,
         json!([ps_notice()]),
-        probe(
-            PS_EXEC_PROBE,
-            71,
-            "sandbox-exec: execvp() of '/bin/ps' failed: Operation not permitted",
-        ),
+        probe(PS_EXEC_PROBE, 71, err),
     )
 }
 
 /// The accepted broad-gate record printing both sandboxes' notices [ORB-15692].
-fn mixed_deferral(fx: &Fixture, command: &str) -> Value {
-    let mut record = seatbelt_deferral(fx, command);
-    record["notices"] = json!([seatbelt_notice(), ps_notice(), seatbelt_notice()]);
-    record["other_probes"] = json!([ps_deferral(fx, command)["probe"].clone()]);
-    record
+fn mixed_deferral(fx: &Fixture, cmd: &str) -> Value {
+    let mut rec = seatbelt_deferral(fx, cmd);
+    rec["notices"] = json!([seatbelt_notice(), ps_notice(), seatbelt_notice()]);
+    rec["other_probes"] = json!([ps_deferral(fx, cmd)["probe"].clone()]);
+    rec
 }
 
-fn deferral(fx: &Fixture, command: &str) -> Value {
-    deferral_with(
-        fx,
-        command,
-        2164,
-        json!([bwrap_notice()]),
-        probe(
-            BUBBLEWRAP_NAMESPACE_PROBE,
-            1,
-            "bwrap: No permissions to create new namespace",
-        ),
-    )
+fn deferral(fx: &Fixture, cmd: &str) -> Value {
+    let prb = probe(
+        BUBBLEWRAP_NAMESPACE_PROBE,
+        1,
+        "bwrap: No permissions to create new namespace",
+    );
+    deferral_with(fx, cmd, 2164, json!([bwrap_notice()]), prb)
 }
 
 /// Run the shipped PR pipeline's `implement_bundle` and `validate` steps once, between scripted worktree, resume, commit and base-sync steps.
@@ -3904,30 +3453,30 @@ fn run_shipped_implementation(
         ("task_pr_pipeline.yaml", "candidate_validate")
     };
     let implemented = implementation.is_some();
+    let wt = json!({"job_run_id": RUN_ID, "workspace_path": fx.repo, "base_sha": fx.base_sha});
+    let sb = json!({"base_sha": fx.base_sha, "base_ref": BASE, "rewritten": false});
     host.script_all(&rows_by_name! {
-        "test_stub_worktree" => (json!({"job_run_id": RUN_ID, "workspace_path": fx.repo, "base_sha": fx.base_sha}));
+        "test_stub_worktree" => (wt);
         "test_stub_resume_candidate" => (json!({"implement": implemented, "repair": null}));
         "test_stub_implement" => (implementation.unwrap_or(Value::Null));
         "test_stub_commit" => (json!({"skipped_no_diff_expected": false}));
-        "test_stub_sync_base" => (json!({
-            "base_sha": fx.base_sha, "base_ref": BASE, "rewritten": false,
-        }))
+        "test_stub_sync_base" => (sb)
     });
     let shipped = shipped_job(pipeline);
     let step = |id: &str| {
-        let mut step = shipped
+        let mut found = shipped
             .steps
             .iter()
-            .find(|step| step.id == id)
+            .find(|st| st.id == id)
             .cloned()
-            .unwrap_or_else(|| panic!("the shipped PR pipeline has `{id}`"));
-        step.recovery_activity = None;
-        if let JobV2StepBody::Loop { loop_ } = &mut step.body {
+            .unwrap_or_else(|| panic!("no `{id}`"));
+        found.recovery_activity = None;
+        if let JobV2StepBody::Loop { loop_ } = &mut found.body {
             for nested in &mut loop_.steps {
                 nested.recovery_activity = None;
             }
         }
-        step
+        found
     };
     let mut job = job_asset(json!([
         stub_step("worktree"),
@@ -3936,105 +3485,67 @@ fn run_shipped_implementation(
     job.steps.push(step("implement_bundle"));
     let mut commit = stub_step("commit");
     if implemented {
-        // What the commit step sees of the implementer's output.
-        commit["default_input"] = json!({ "implementation": "{{ steps.implement_one.output }}" });
+        commit["default_input"] = json!({"implementation": "{{ steps.implement_one.output }}"});
     }
     job.steps
         .extend(job_asset(json!([commit, stub_step("sync_base")])).steps);
     job.steps.push(step("validate"));
-    let mut catalog = V2ActivityCatalog::new();
-    for (name, action) in [
+    let catalog = det_catalog(&[
         ("agent_implement", "test_stub_implement"),
         (validate, validate),
-    ] {
-        catalog.insert(
-            name.to_string(),
-            ActivityV2 {
-                description: format!("`{name}` in the deferral graph"),
-                input_schema_json: Value::Null,
-                output_schema_json: Value::Null,
-                fs_profile: None,
-                spec: ActivityV2Spec::Deterministic(DeterministicSpec {
-                    action: action.to_string(),
-                    config: Value::Null,
-                }),
-            },
-        );
-    }
+    ]);
     resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
     run_job(host, &job)
 }
 
-fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let head_before = fx.head();
-    let remote_before = fx.remote_tip(BRANCH);
+fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let (head_before, remote_before) = (fx.head(), fx.remote_tip(BRANCH));
     fx.write_repo("src/wip.txt", "still drafting\n");
-    let message = task_blocked_by_agent_message(&AgentBlocker {
-        kind: "environment".to_string(),
-        evidence: "the toolchain the task needs is not installed".to_string(),
+    let blocker = AgentBlocker {
+        kind: "environment".into(),
+        evidence: "the toolchain the task needs is not installed".into(),
         requires_os: None,
-    });
-    let handoff = failure_handoff_ok(
-        &fx,
-        &host,
-        "implement_bundle",
-        "task_blocked_by_agent",
-        &message,
-    );
-    assert_eq!(handoff["decision"], "blocked_by_agent");
-    assert_eq!(handoff["worktree"], fx.repo.to_string_lossy().as_ref());
-    assert!(handoff["recovery"].as_str().unwrap().contains("patch"));
-    assert_eq!(handoff["blocker_kind"], "environment");
+    };
+    let msg = task_blocked_by_agent_message(&blocker);
+    let handoff = failure_handoff_ok(fx, host, "implement_bundle", "task_blocked_by_agent", &msg);
+    let ws = fx.repo.to_string_lossy();
+    fields!(handoff, "blocker"; "decision" => "blocked_by_agent", "worktree" => ws.as_ref());
+    fields!(handoff, "blocker"; "blocker_kind" => "environment");
     assert_eq!(handoff["head_sha"], head_before);
-    assert_held_without_pr(&fx, &handoff, &remote_before, "blocker");
+    assert!(handoff["recovery"].as_str().unwrap().contains("patch"));
+    assert_held_without_pr(fx, &handoff, &remote_before, "blocker");
     assert_eq!(fx.head(), head_before, "the dirty tree is not committed");
     assert_eq!(
         fs::read_to_string(fx.repo.join("src/wip.txt")).unwrap(),
         "still drafting\n"
     );
-    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
-    let (_, event, note, decision) = locked(&host.status_events).last().cloned().unwrap();
+    status_is(host, TaskStatus::Blocked, "blocker");
+    let (event, note, decision) = last_status_event(host);
     assert_eq!(event.as_deref(), Some("task_blocked_by_agent"));
+    assert_eq!(decision, Some(TaskDecision::AgentBlocked { blocker }));
     let note = note.unwrap();
     assert!(note.contains("kind=environment") && is_task_blocked_by_agent(None, Some(&note)));
-    assert_eq!(
-        decision,
-        Some(orbit_types::task::TaskDecision::AgentBlocked {
-            blocker: AgentBlocker {
-                kind: "environment".to_string(),
-                evidence: "the toolchain the task needs is not installed".to_string(),
-                requires_os: None,
-            }
-        }),
-        "the blocker is recorded typed on the blocking entry"
+    let run = handoff["handoff_run_id"].as_str().unwrap();
+    let branch = handoff["branch"].as_str().unwrap();
+    let expected = format!(
+        "[task_blocked_by_agent] kind=environment an agent declared a blocker: run={run}, \
+         failed_step=implement_bundle, candidate={head_before}, branch={branch}; no PR was opened"
     );
-    assert_eq!(
-        note,
-        format!(
-            "[task_blocked_by_agent] kind=environment an agent declared a blocker: run={}, \
-             failed_step=implement_bundle, candidate={head_before}, branch={}; no PR was opened",
-            handoff["handoff_run_id"].as_str().unwrap(),
-            handoff["branch"].as_str().unwrap(),
-        ),
-        "the note keeps its pre-decision text for older readers"
-    );
-    let comments = host.comments(TASK_ID);
-    assert_failure_comment(&comments.last().unwrap().message);
-    assert!(comments.last().unwrap().message.contains("blocker"));
+    assert_eq!(note, expected);
+    let comment = last_comment(host);
+    assert_failure_comment(&comment);
+    assert!(comment.contains("blocker"));
 }
 
 /// The adoption checkpoint `candidate_resume` leaves when its squash merge conflicted.
 fn adopted_conflict_input(fx: &Fixture, step: &str, paths: &[&str]) -> Value {
-    let mut input = failure_input(fx, step, "pipeline_step_failed", "no credential source");
-    input["job_input"]["base_branch"] = json!(BASE);
-    input["job_input"]["base_sync"] = json!("local");
-    input["pipeline"]["sync_base"] =
-        json!({"head": BRANCH, "base": BASE, "base_ref": BASE, "base_sha": fx.base_sha});
+    let mut input = sync_handoff(fx, step, "pipeline_step_failed", "no credential source");
+    input["pipeline"]["sync_base"]["base_sha"] = json!(fx.base_sha);
     input["pipeline"]["resume_candidate"] = json!({
-        "phase": "candidate_resume",
-        "outcome": "resumed_repaired",
-        "implement": true,
+        "phase": "candidate_resume", "outcome": "resumed_repaired", "implement": true,
         "repair": {"trigger": "conflict", "conflicting_paths": paths, "output": "CONFLICT"},
     });
     input
@@ -4044,22 +3555,15 @@ fn an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request(sandbox:
     let (fx, host) = fx_host(sandbox);
     host.publish_pr(TASK_ID);
     let published = host.task(TASK_ID).external_refs;
-    let head_before = fx.head();
-    let remote_before = fx.remote_tip(BRANCH);
+    let (head_before, remote_before) = (fx.head(), fx.remote_tip(BRANCH));
     fx.write_repo("README.md", ADOPTION_CONFLICT);
-    let handoff = action_ok(
-        &host,
-        "pr_failure_handoff",
-        &adopted_conflict_input(&fx, "implement_one", &["README.md"]),
-    );
-    assert_eq!(
-        handoff["decision"], "blocked_adoption_conflict",
-        "{handoff}"
-    );
-    assert_eq!(handoff["conflicting_paths"], json!(["README.md"]));
-    assert_eq!(handoff["worktree"], fx.repo.to_string_lossy().as_ref());
+    let input = adopted_conflict_input(&fx, "implement_one", &["README.md"]);
+    let handoff = handoff_ok(&host, &input);
+    let ws = fx.repo.to_string_lossy();
+    fields!(handoff, "conflict"; "decision" => "blocked_adoption_conflict", "published" => false);
+    fields!(handoff, "conflict"; "conflicting_paths" => json!(["README.md"]));
+    assert_eq!(handoff["worktree"], ws.as_ref());
     assert_eq!(handoff["pull_request"], PR_NUMBER);
-    assert_eq!(handoff["published"], false);
     assert_held_without_pr(&fx, &handoff, &remote_before, "adoption conflict");
     assert_eq!(
         fx.head(),
@@ -4068,31 +3572,27 @@ fn an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request(sandbox:
     );
     assert_eq!(
         fs::read_to_string(fx.repo.join("README.md")).unwrap(),
-        ADOPTION_CONFLICT,
-        "the conflict worktree is kept exactly as found"
+        ADOPTION_CONFLICT
     );
     assert_eq!(host.task(TASK_ID).external_refs, published);
-    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
-    let (_, event, note, _) = locked(&host.status_events).last().cloned().unwrap();
+    status_is(&host, TaskStatus::Blocked, "adoption");
+    let (event, note, _) = last_status_event(&host);
     assert_eq!(event.as_deref(), Some("pr_failure_handoff"));
     let note = note.unwrap();
-    assert!(note.ends_with("conflicts=README.md"), "{note}");
-    assert!(note.contains(&format!("#{PR_NUMBER}")), "{note}");
-    let patch = handoff["retained_patch"].as_str().unwrap();
-    let artifact = format!("adoption-conflict-{RUN_ID}.patch");
-    assert!(patch.contains(&artifact), "{patch}");
-    let saved =
-        String::from_utf8(locked(&host.artifacts)[&(TASK_ID.to_string(), artifact)].clone())
-            .unwrap();
+    assert!(
+        note.ends_with("conflicts=README.md") && note.contains(&format!("#{PR_NUMBER}")),
+        "{note}"
+    );
+    let art = format!("adoption-conflict-{RUN_ID}.patch");
+    assert!(handoff["retained_patch"].as_str().unwrap().contains(&art));
+    let bytes = locked(&host.artifacts)[&(TASK_ID.into(), art)].clone();
+    let saved = String::from_utf8(bytes).unwrap();
     assert!(saved.contains("<<<<<<< HEAD"), "{saved}");
-    let comment = host.comments(TASK_ID).last().unwrap().message.clone();
-    assert!(comment.contains("`README.md`") && comment.contains("nothing was committed"));
-    // A partly resolved file that still holds the markers is not published either.
+    has!(last_comment(&host), "adoption"; "`README.md`", "nothing was committed");
     let (fx, host) = fx_host(sandbox);
     fx.write_repo("README.md", format!("edited\n{ADOPTION_CONFLICT}"));
-    let partial = action_ok(
+    let partial = handoff_ok(
         &host,
-        "pr_failure_handoff",
         &adopted_conflict_input(&fx, "validate", &["README.md"]),
     );
     assert_eq!(
@@ -4102,91 +3602,97 @@ fn an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request(sandbox:
 }
 
 fn a_resolved_or_reviewed_adoption_conflict_still_publishes_normally(sandbox: &Path) {
-    // The worker resolved the conflict: no marker is left to publish.
     let (fx, host) = fx_host(sandbox);
     let remote_before = fx.remote_tip(BRANCH);
     fx.write_repo("README.md", "resolved\n");
-    let handoff = action_ok(
+    let handoff = handoff_ok(
         &host,
-        "pr_failure_handoff",
         &adopted_conflict_input(&fx, "validate", &["README.md"]),
     );
-    assert_eq!(handoff["decision"], "blocked_failure_pr", "{handoff}");
-    assert_eq!(handoff["pr_created"], true);
+    fields!(handoff, "resolved"; "decision" => "blocked_failure_pr", "pr_created" => true);
     assert_ne!(fx.remote_tip(BRANCH), remote_before);
-    // Marker text committed as ordinary source is not an adoption conflict, so
-    // a repair that leaves it unchanged and edits around it still publishes.
     let (fx, host) = fx_host(sandbox);
     fx.commit("README.md", ADOPTION_CONFLICT);
     fx.write_repo(
         "README.md",
         format!("{ADOPTION_CONFLICT}reviewed addition\n"),
     );
-    let handoff = action_ok(
+    let handoff = handoff_ok(
         &host,
-        "pr_failure_handoff",
         &adopted_conflict_input(&fx, "validate", &["README.md"]),
     );
-    assert_eq!(handoff["decision"], "blocked_failure_pr", "{handoff}");
-    assert_eq!(handoff["pr_created"], true);
-    assert_eq!(
-        fx.git(&["show", &format!("{BRANCH}:README.md")]),
-        format!("{ADOPTION_CONFLICT}reviewed addition")
-    );
+    fields!(handoff, "reviewed"; "decision" => "blocked_failure_pr", "pr_created" => true);
+    let shown = fx.git(&["show", &format!("{BRANCH}:README.md")]);
+    assert_eq!(shown, format!("{ADOPTION_CONFLICT}reviewed addition"));
 }
 
 /// Unjudged dirty candidates are committed to a durable ref without publishing
 /// a PR or changing task status. Classification remains specific to each row.
 fn implementation_handoff_contracts(sandbox: &Path) {
-    run_named_row(
+    run_rows(
         sandbox,
-        "an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr",
-        an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr,
+        &scenario_rows![
+            @fx an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr,
+            an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request,
+            a_resolved_or_reviewed_adoption_conflict_still_publishes_normally,
+        ],
     );
-    run_named_row(
-        sandbox,
-        "an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request",
-        an_unresolved_adoption_conflict_is_kept_out_of_the_open_pull_request,
-    );
-    run_named_row(
-        sandbox,
-        "a_resolved_or_reviewed_adoption_conflict_still_publishes_normally",
-        a_resolved_or_reviewed_adoption_conflict_still_publishes_normally,
-    );
-    for (name, step, code, contents, decision, detail) in rows_by_name! {
-        "a_provider_failure_commits_the_candidate_without_a_pr_or_a_status_write" => ("implement_one", "provider_refusal", "half written\n", "held_provider_failure", Some(("provider_failure", "provider_refusal")));
-        "an_upgrade_refused_reviewer_holds_the_candidate_without_blocking_the_task" => ("review", "upgrade_pending", "reviewer fix in progress\n", "held_upgrade_pending", Some(("blocker_kind", "orbit.generation_switch_pending")));
-        "a_child_its_parent_stopped_waiting_for_holds_its_candidate" => ("validate", "child_timeout", "implementation under validation\n", "held_child_timeout", None);
-        "an_owner_signoff_hold_commits_the_candidate_without_a_pr_or_a_status_write" => ("implement_one", "owner_signoff_required", "validated candidate\n", "held_owner_signoff", None)
-    } {
+    let prov = Some(("provider_failure", "provider_refusal"));
+    let upg = Some(("blocker_kind", "orbit.generation_switch_pending"));
+    let rows = rows_by_name! {
+        "a_provider_failure_commits_the_candidate_without_a_pr_or_a_status_write" =>
+            ("implement_one", "provider_refusal", "half written\n", "held_provider_failure", prov);
+        "an_upgrade_refused_reviewer_holds_the_candidate_without_blocking_the_task" =>
+            ("review", "upgrade_pending", "reviewer fix in progress\n",
+                "held_upgrade_pending", upg);
+        "a_child_its_parent_stopped_waiting_for_holds_its_candidate" =>
+            ("validate", "child_timeout", "implementation under validation\n",
+                "held_child_timeout", None);
+        "an_owner_signoff_hold_commits_the_candidate_without_a_pr_or_a_status_write" =>
+            ("implement_one", "owner_signoff_required", "validated candidate\n",
+                "held_owner_signoff", None)
+    };
+    for (name, step, code, contents, decision, detail) in rows {
         run_named_row(sandbox, name, |row| {
-            let message = match code {
-                // [ORB-14266] A provider refusal did not judge the candidate.
-                "provider_refusal" => format!("step `implement_one`: {}", provider_failure_text(
-                    ProviderFailureClass::Refusal, "codex",
-                    "cli subprocess exited with code 1: codex provider refused the request: This content was flagged for possible cybersecurity risk.",
-                )),
+            let msg = match code {
+                "provider_refusal" => format!(
+                    "step `implement_one`: {}",
+                    provider_failure_text(
+                        ProviderFailureClass::Refusal,
+                        "codex",
+                        "cli subprocess exited with code 1: codex provider refused the request: \
+                         This content was flagged for possible cybersecurity risk.",
+                    )
+                ),
                 "upgrade_pending" => {
                     let blocker = AgentBlocker {
                         kind: "orbit.generation_switch_pending".into(),
-                        evidence: "upgrade admission refused: cannot record the pending generation switch: Operation not permitted (os error 1)".into(),
+                        evidence: concat!(
+                            "upgrade admission refused: cannot record the pending generation ",
+                            "switch: Operation not permitted (os error 1)",
+                        )
+                        .into(),
                         requires_os: None,
                     };
-                    format!("{}\noriginal error before recovery: the review report was never recorded", blocker.step_failure_message())
+                    format!(
+                        "{}\noriginal error before recovery: the review report was never recorded",
+                        blocker.step_failure_message()
+                    )
                 }
-                // [ORB-15643] The parent stopped waiting during validation.
-                "child_timeout" => "child_timeout: parent run jrun-parent stopped waiting for child run jrun-child after 14400 s".into(),
-                // [ORB-23966] The implementer waits on recorded owner approval.
+                "child_timeout" => concat!(
+                    "child_timeout: parent run jrun-parent stopped waiting for child run ",
+                    "jrun-child after 14400 s",
+                )
+                .into(),
                 "owner_signoff_required" => {
                     "The validated candidate awaits recorded owner approval.".into()
                 }
                 _ => unreachable!("unknown held failure {code}"),
             };
             let (fx, host) = fx_host(row);
-            let head_before = fx.head();
-            let remote_before = fx.remote_tip(BRANCH);
+            let (head_before, remote_before) = (fx.head(), fx.remote_tip(BRANCH));
             fx.write_repo("src/wip.txt", contents);
-            let handoff = failure_handoff_ok(&fx, &host, step, code, &message);
+            let handoff = failure_handoff_ok(&fx, &host, step, code, &msg);
             assert_eq!(handoff["decision"], decision, "{name}: {handoff}");
             if let Some((key, value)) = detail {
                 assert_eq!(handoff[key], value, "{name}: {handoff}");
@@ -4197,27 +3703,29 @@ fn implementation_handoff_contracts(sandbox: &Path) {
             assert_committed_held(&fx, &host, &handoff, &head_before, &remote_before, name);
             if code == "owner_signoff_required" {
                 assert_eq!(fx.git(&["show", "HEAD:src/wip.txt"]), "validated candidate");
+                assert!(handoff["task_spec_digest"].is_string(), "{name}: {handoff}");
+                let head = fx.head();
+                let needles = [
+                    "Owner sign-off",
+                    head.as_str(),
+                    BRANCH,
+                    "approval is recorded",
+                ];
+                let has_cm = host
+                    .comments(TASK_ID)
+                    .iter()
+                    .any(|cm| needles.iter().all(|nd| cm.message.contains(nd)));
+                assert!(has_cm, "{name}: missing owner sign-off comment");
+                let held_ev = orbit_types::workflow::CANDIDATE_HELD_EVENT;
+                let has_hist = host.history(TASK_ID).iter().any(|ent| {
+                    ent.event == held_ev
+                        && ent
+                            .note
+                            .as_deref()
+                            .is_some_and(|nt| nt.contains(&head) && nt.contains(BRANCH))
+                });
                 assert!(
-                    handoff["task_spec_digest"].is_string(),
-                    "{name}: the handoff records the spec digest for resume: {handoff}"
-                );
-                let comments = host.comments(TASK_ID);
-                assert!(
-                    comments.iter().any(|comment| {
-                        comment.message.contains("Owner sign-off")
-                            && comment.message.contains(&fx.head())
-                            && comment.message.contains(BRANCH)
-                            && comment.message.contains("approval is recorded")
-                    }),
-                    "{name}: a system comment names the held candidate and the operator's next step: {comments:?}"
-                );
-                assert!(
-                    host.history(TASK_ID).iter().any(|entry| {
-                        entry.event == orbit_types::workflow::CANDIDATE_HELD_EVENT
-                            && entry.note.as_deref().is_some_and(|note| {
-                                note.contains(&fx.head()) && note.contains(BRANCH)
-                            })
-                    }),
+                    has_hist,
                     "{name}: the task history records the held candidate"
                 );
             }
@@ -4226,126 +3734,124 @@ fn implementation_handoff_contracts(sandbox: &Path) {
 }
 
 /// Normal child output cannot impersonate a supervisor stop [ORB-15507]. The synchronized base prints the same note but passes the command.
-fn printed_supervisor_notes_remain_candidate_failures_on_both_streams(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    for note in [
+fn printed_supervisor_notes_remain_candidate_failures_on_both_streams(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let notes = [
         "process output capture limit exceeded on stderr",
         "process interrupted by signal SIGTERM",
         "process terminated with signal: 9 (SIGKILL)",
-    ] {
+    ];
+    for note in notes {
         for redirect in ["", " >&2"] {
-            let command = format!(
+            let cmd = format!(
                 "printf '%s\\n' '{note}'{redirect}; \
-                 if test -f src/feature.txt; then exit 1; else exit 0; fi"
+                 if test -f {FEATURE}; then exit 1; else exit 0; fi"
             );
-            host.require_commands(&[&command]);
-            for (route, input) in validation_routes(&fx) {
-                let message = action_err(&host, route, &input).to_string();
+            route_err(fx, host, &cmd, |route, msg| {
+                let ctx = format!("{route}: {cmd}");
                 assert!(
-                    !message.contains("[validation_environment]") && !baseline_red(&message),
-                    "{route}: {command}: {message}"
+                    !msg.contains("[validation_environment]") && !baseline_red(msg),
+                    "{ctx}"
                 );
-                let (log, base) = failed_validation_logs(&host, route);
-                assert_eq!(log["exit_code"], 1, "{route}: {command}: {log}");
-                assert_eq!(log["timed_out"], false, "{route}: {command}: {log}");
-                assert_eq!(
-                    log["failure_kind"], "candidate",
-                    "{route}: {command}: {log}"
-                );
-                assert_eq!(
-                    log["baseline"]["decision"], "passed",
-                    "{route}: {command}: {log}"
-                );
+                let (log, base) = failed_validation_logs(host, route);
+                fields!(log, &ctx; "exit_code" => 1, "timed_out" => false);
+                assert_eq!(log["failure_kind"], "candidate", "{ctx}");
+                assert_eq!(log["baseline"]["decision"], "passed", "{ctx}: {log}");
                 if route == "candidate_validate" {
-                    assert_eq!(base["exit_code"], 0, "the healthy base ran: {base}");
-                    assert_eq!(base["base_sha"], fx.base_sha, "{base}");
+                    fields!(base, &ctx; "exit_code" => 0, "base_sha" => fx.base_sha.as_str());
                 }
-            }
+            });
         }
     }
     assert_eq!(fx.head(), fx.candidate);
 }
 
 fn supervisor_stops_are_environment_failures_and_never_poison_the_base_cache(sandbox: &Path) {
-    // The supervisor restores and re-raises an incoming SIGTERM after cleanup. A harmless prior handler keeps this isolated fixture alive to inspect the returned classification; exec resets the caught disposition in the actual shell child.
     extern "C" fn retain_fixture_process(_signal: libc::c_int) {}
-    let previous = unsafe {
-        libc::signal(
-            libc::SIGTERM,
-            retain_fixture_process as *const () as libc::sighandler_t,
-        )
-    };
-    assert_ne!(previous, libc::SIG_ERR);
-    // Pin the supervisor, not just the command's environment: the drain may have raised this ceiling as an operational mitigation.
+    let handler = retain_fixture_process as *const () as libc::sighandler_t;
+    assert_ne!(
+        unsafe { libc::signal(libc::SIGTERM, handler) },
+        libc::SIG_ERR
+    );
     unsafe { std::env::set_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", "4096") };
-    // A capture stop still names the first failure before it, so a flood of one spawn failure says what failed [ORB-15870].
-    let first_failure = "spawn /tmp/orbit-build/debug/orbit: No such file or directory";
-    for (index, (stop, cause)) in [
-        (
-            "printf '%s\\n' \"thread 'spawns_orbit' (7) panicked at tests/cli.rs:4:29:\" \
-             'spawn /tmp/orbit-build/debug/orbit: No such file or directory (os error 2)' >&2\n\
-             printf '%8192s' '' >&2",
-            "process output capture limit exceeded on stderr",
-        ),
+    let first_fail = "spawn /tmp/orbit-build/debug/orbit: No such file or directory";
+    let cap_stop = concat!(
+        "printf '%s\\n' \"thread 'spawns_orbit' (7) panicked at tests/cli.rs:4:29:\" ",
+        "'spawn /tmp/orbit-build/debug/orbit: No such file or directory (os error 2)' >&2\n",
+        "printf '%8192s' '' >&2",
+    );
+    let stops = [
+        (cap_stop, "process output capture limit exceeded on stderr"),
         ("kill -KILL $$", "process terminated with"),
         (
             "kill -TERM $PPID; sleep 60",
             "process interrupted by signal SIGTERM",
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ];
+    for (idx, (stop, cause)) in stops.into_iter().enumerate() {
         for base_only in [false, true] {
-            let root = sandbox.join(format!("stop-{index}-{base_only}"));
+            let root = sandbox.join(format!("stop-{idx}-{base_only}"));
             fs::create_dir_all(&root).unwrap();
             let runs = root.join("runs");
             let mut fx = Fixture::new(&root);
-            fx.commit_on_base(
-                "stop.sh",
-                &format!("#!/bin/sh\necho ran >> '{}'\n{stop}\n", runs.display()),
-            );
+            let base_sh = format!("#!/bin/sh\necho ran >> '{}'\n{stop}\n", runs.display());
+            fx.commit_on_base("stop.sh", &base_sh);
             fx.rebase_candidate();
-            let candidate = if base_only {
-                fx.commit(
-                    "stop.sh",
-                    &format!("#!/bin/sh\necho ran >> '{}'\nexit 137\n", runs.display()),
-                )
+            let cand = if base_only {
+                let cand_sh = format!("#!/bin/sh\necho ran >> '{}'\nexit 137\n", runs.display());
+                fx.commit("stop.sh", &cand_sh)
             } else {
                 fx.candidate.clone()
             };
-            let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
+            let host = host_in_progress(&fx);
             host.require_commands(&["exec sh stop.sh"]);
             for attempt in 1..=2 {
-                let message =
-                    action_err(&host, "candidate_validate", &fx.validate_input()).to_string();
-                assert!(message.contains("[validation_environment]") && message.contains(cause));
-                assert_eq!(message.contains(first_failure), index == 0 && !base_only);
-                assert!(!baseline_red(&message), "{message}");
-                let log = host.run_log("0.json");
+                let msg = validate_err(&fx, &host);
+                has!(msg, cause; "[validation_environment]", cause);
+                assert_eq!(msg.contains(first_fail), idx == 0 && !base_only);
+                assert!(!baseline_red(&msg), "{msg}");
+                let log = log0(&host);
                 assert_eq!(log["failure_kind"], "environment", "{log}");
                 if base_only {
-                    assert_eq!(log["baseline"]["decision"], "inconclusive", "{log}");
-                    assert_eq!(log["baseline"]["cached"], false, "{log}");
+                    let base = &log["baseline"];
+                    fields!(base, cause; "decision" => "inconclusive", "cached" => false);
                 } else {
                     assert!(log["baseline"].is_null());
                 }
-                assert_eq!(
-                    fs::read_to_string(&runs).unwrap().lines().count(),
-                    attempt * if base_only { 2 } else { 1 },
-                    "a stopped base must rerun instead of answering from a poisoned cache"
-                );
+                assert_eq!(line_count(&runs), attempt * if base_only { 2 } else { 1 });
             }
-            assert_eq!(fx.head(), candidate, "validation preserves the candidate");
+            assert_eq!(fx.head(), cand, "validation preserves the candidate");
         }
     }
 }
 
+fn assert_baseline_hold_recorded(host: &DeliveryHost, hold: &BaselineRedHold) -> String {
+    let (event, note, _) = last_status_event(host);
+    assert_eq!(event.as_deref(), Some(BASELINE_RED_HOLD_EVENT));
+    assert_eq!(
+        note.as_deref().and_then(BaselineRedHold::from_text),
+        Some(hold.clone())
+    );
+    note.unwrap()
+}
+
+fn assert_baseline_hold_lifts_on_clean_base(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    hold: &BaselineRedHold,
+) {
+    fx.commit_on_base("Makefile", "ci-lint:\n\t@echo lint-ok\n");
+    assert!(matches!(
+        baseline_hold_status(host, &fx.repo, hold),
+        BaselineHoldStatus::Lifted(_)
+    ));
+}
+
 fn a_required_command_red_on_the_base_holds_the_task_without_a_pr(sandbox: &Path) {
     let runs = sandbox.join("lint-runs");
-    let fx = Fixture::with_red_lint(sandbox, &runs);
-    let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-    host.require_commands(&[RED_LINT]);
+    let (fx, host) = fx_red_lint(sandbox, &runs);
     let remote_before = fx.remote_tip(BRANCH);
     let mut input = fx.validate_input();
     input["base_ref"] = json!(BASE);
@@ -4354,15 +3860,13 @@ fn a_required_command_red_on_the_base_holds_the_task_without_a_pr(sandbox: &Path
         let second = scope.spawn(|| action(&host, "candidate_validate", &input));
         [first.join().unwrap(), second.join().unwrap()]
     });
-    let messages = results
+    let msgs: Vec<_> = results
         .into_iter()
-        .map(|result| result.unwrap_err().to_string())
-        .collect::<Vec<_>>();
-    for message in &messages {
-        assert!(baseline_red(message));
-    }
-    assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 3);
-    let hold = BaselineRedHold::from_text(&messages[0]).unwrap();
+        .map(|res| res.unwrap_err().to_string())
+        .collect();
+    assert!(msgs.iter().all(|msg| baseline_red(msg)));
+    assert_eq!(line_count(&runs), 3);
+    let hold = BaselineRedHold::from_text(&msgs[0]).unwrap();
     assert_eq!(
         hold.failures.identities,
         ["README.md:1:1: error: lint is red"]
@@ -4371,65 +3875,41 @@ fn a_required_command_red_on_the_base_holds_the_task_without_a_pr(sandbox: &Path
         hold.failures
             .tail
             .iter()
-            .all(|line| !line.starts_with("Required validation PATH=")),
-        "{hold:?}"
+            .all(|ln| !ln.starts_with("Required validation PATH="))
     );
-    assert!(
-        messages[0].contains("failing:") && messages[0].contains("lint is red"),
-        "the failure names what fails on the base: {}",
-        messages[0]
-    );
+    has!(msgs[0], "red-base"; "failing:", "lint is red");
     assert_eq!(
         hold,
         BaselineRedHold {
-            base_ref: BASE.to_string(),
+            base_ref: BASE.into(),
             base_sha: fx.base_sha.clone(),
-            command: RED_LINT.to_string(),
-            run_id: RUN_ID.to_string(),
+            command: RED_LINT.into(),
+            run_id: RUN_ID.into(),
             selection: None,
             failures: hold.failures.clone(),
         }
     );
-    let log = host.run_log("0.json");
-    assert_eq!(log["exit_code"], 2);
-    assert_eq!(log["failure_kind"], "baseline_red");
-    assert_eq!(log["baseline"]["decision"], "failed");
-    assert_eq!(log["baseline"]["exit_code"], 2);
+    let log = log0(&host);
+    fields!(log, "red-log"; "exit_code" => 2, "failure_kind" => "baseline_red");
+    fields!(log["baseline"], "red-base"; "decision" => "failed", "exit_code" => 2);
     let base_log = host.run_log("0.baseline.json");
-    assert_eq!(base_log["base_sha"], fx.base_sha.as_str());
-    assert_eq!(base_log["passed"], false);
+    fields!(base_log, "base-log"; "base_sha" => fx.base_sha.as_str(), "passed" => false);
     assert!(
         base_log["output"]
             .as_str()
-            .is_some_and(|output| output.contains("error: lint is red")),
-        "{base_log}"
+            .is_some_and(|out| out.contains("error: lint is red"))
     );
-    let handoff = failure_handoff_ok(&fx, &host, "validate", "baseline_red", &messages[0]);
+    let handoff = failure_handoff_ok(&fx, &host, "validate", "baseline_red", &msgs[0]);
     assert_eq!(handoff["decision"], "held_baseline_red");
     assert_held_without_pr(&fx, &handoff, &remote_before, "baseline-red");
     assert_eq!(fx.head(), fx.candidate, "the candidate is kept");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Backlog);
-    let (_, event, note, _) = locked(&host.status_events).last().cloned().unwrap();
-    assert_eq!(event.as_deref(), Some(BASELINE_RED_HOLD_EVENT));
-    assert_eq!(
-        note.as_deref().and_then(BaselineRedHold::from_text),
-        Some(hold.clone())
-    );
+    status_is(&host, TaskStatus::Backlog, "red-base");
+    assert_baseline_hold_recorded(&host, &hold);
     match baseline_hold_status(&host, &fx.repo, &hold) {
-        BaselineHoldStatus::Holding(reason) => assert!(
-            reason.contains("lint is red"),
-            "the verdict names what fails on the base: {reason}"
-        ),
+        BaselineHoldStatus::Holding(reason) => assert!(reason.contains("lint is red"), "{reason}"),
         lifted => panic!("the base ref still points at the red commit: {lifted:?}"),
     }
-    fx.commit_on_base("Makefile", "ci-lint:\n\t@echo lint-ok\n");
-    assert!(
-        matches!(
-            baseline_hold_status(&host, &fx.repo, &hold),
-            BaselineHoldStatus::Lifted(_)
-        ),
-        "the base moved to a commit where the command passes"
-    );
+    assert_baseline_hold_lifts_on_clean_base(&fx, &host, &hold);
 }
 
 fn named_tests(tests: &[&str]) -> Vec<String> {
@@ -4451,127 +3931,83 @@ fn assert_known_red_refusal(
     candidate: Option<&[&str]>,
     held: bool,
 ) {
+    let ctx = format!("{route}/{case}");
     let (log, baseline) = failed_validation_logs(host, route);
-    assert_eq!(
-        log["failure_kind"],
-        if held { "baseline_red" } else { "candidate" },
-        "{route}/{case}"
-    );
-    assert_eq!(log["baseline_reproduces"], held, "{route}/{case}");
-    assert_eq!(
-        log["failures"],
-        json!(named_tests(candidate.unwrap_or(base))),
-        "{route}/{case}"
-    );
-    assert_eq!(
-        baseline["failures"],
-        json!(
-            named_tests(base)
-                .into_iter()
-                .chain(base.first().map(|test| format!("test {test}")))
-                .collect::<Vec<_>>()
-        ),
-        "{route}/{case}"
-    );
-    let baseline_path = if route == "candidate_validate" {
-        format!("validation/{RUN_ID}/0.baseline.json")
-    } else {
-        "validation/claim-landing/0.baseline.json".into()
-    };
-    assert_eq!(log["baseline"]["log"], baseline_path, "{route}/{case}");
+    let kind = if held { "baseline_red" } else { "candidate" };
+    let cand_ids = json!(named_tests(candidate.unwrap_or(base)));
+    fields!(log, &ctx; "failure_kind" => kind, "baseline_reproduces" => held);
+    assert_eq!(log["failures"], cand_ids, "{ctx}");
+    let base_ids: Vec<_> = named_tests(base)
+        .into_iter()
+        .chain(base.first().map(|test| format!("test {test}")))
+        .collect();
+    assert_eq!(baseline["failures"], json!(base_ids), "{ctx}");
+    assert_eq!(log["baseline"]["log"], log_paths(route).1, "{ctx}");
 }
 
 /// [ORB-15375] A candidate whose failing tests all fail on a red base — the same tests, or some of them — introduced none of them: validation passes as `passed_with_known_red`, and the run's output, the log, the task's history and the pull request name the known-red tests.
 fn a_candidate_failing_only_known_red_tests_proceeds_and_records_them(sandbox: &Path) {
-    let mut legacy_history = false;
-    for &(case, base, candidate_tests, known_red) in KNOWN_RED_CASES {
-        let fx = Fixture::with_red_tests(sandbox, base, candidate_tests);
-        let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-        host.require_commands(&[RED_TESTS]);
+    let mut legacy = false;
+    for &(case, base, cand_tests, known_red) in KNOWN_RED_CASES {
+        let (fx, host) = fx_red_tests(sandbox, base, cand_tests);
         let mut input = fx.validate_input();
         input["base_ref"] = json!(BASE);
         let outcome = action(&host, "candidate_validate", &input);
-        let log = host.run_log("0.json");
-        let recorded = host
+        let log = log0(&host);
+        let recorded: Vec<_> = host
             .history(TASK_ID)
             .into_iter()
-            .filter(|entry| entry.event == KNOWN_RED_VALIDATION_EVENT)
-            .map(|entry| match entry.decision {
+            .filter(|ent| ent.event == KNOWN_RED_VALIDATION_EVENT)
+            .map(|ent| match ent.decision {
                 Some(TaskDecision::KnownRedValidation(known)) => {
-                    assert!(
-                        entry
-                            .note
-                            .as_deref()
-                            .is_some_and(|note| note.starts_with(&known.text(""))),
-                        "{case}: the note still carries the record: {:?}",
-                        entry.note
-                    );
+                    let ok = ent
+                        .note
+                        .as_deref()
+                        .is_some_and(|nt| nt.starts_with(&known.text("")));
+                    assert!(ok, "{case}: {:?}", ent.note);
                     known
                 }
-                other => panic!("{case}: the known red is a typed decision: {other:?}"),
+                other => panic!("{case}: expected typed decision, got {other:?}"),
             })
-            .collect::<Vec<_>>();
+            .collect();
         let Some(known_red) = known_red else {
-            let message = outcome
-                .expect_err(&format!("{case}: candidate failures need repair"))
-                .to_string();
+            let err_ctx = format!("{case}: candidate failures need repair");
+            let msg = outcome.expect_err(&err_ctx).to_string();
             let held = case == "both-unknown";
-            assert_eq!(baseline_red(&message), held, "{case}: {message}");
-            assert_known_red_refusal(
-                &host,
-                "candidate_validate",
-                case,
-                base,
-                candidate_tests,
-                held,
-            );
+            assert_eq!(baseline_red(&msg), held, "{case}: {msg}");
+            assert_known_red_refusal(&host, "candidate_validate", case, base, cand_tests, held);
             assert!(recorded.is_empty(), "{case}: {recorded:?}");
             continue;
         };
-        let output = outcome.unwrap_or_else(|error| panic!("{case}: {error}"));
-        assert_eq!(output["decision"], "passed_with_known_red", "{case}");
-        assert_eq!(output["commands"], json!([]), "{case}");
+        let output = outcome.unwrap_or_else(|err| panic!("{case}: {err}"));
         let record = KnownRedValidation {
-            command: RED_TESTS.to_string(),
+            command: RED_TESTS.into(),
             base_sha: fx.base_sha.clone(),
             tested_head: fx.candidate.clone(),
-            run_id: RUN_ID.to_string(),
+            run_id: RUN_ID.into(),
             failures: recorded[0].failures.clone(),
         };
-        assert_eq!(record.failures.identities, named_tests(known_red), "{case}");
-        assert_eq!(output["known_red"], json!([record]), "{case}");
+        let expected_ids = named_tests(known_red);
+        assert_eq!(record.failures.identities, expected_ids, "{case}");
+        fields!(output, case; "decision" => "passed_with_known_red", "commands" => json!([]));
+        assert_eq!(output["known_red"], json!([record.clone()]), "{case}");
         assert_eq!(log["failure_kind"], "known_red", "{case}");
         assert_eq!(
             log["known_red"]["identities"],
-            json!(named_tests(known_red)),
+            json!(expected_ids),
             "{case}"
         );
         assert_eq!(recorded, vec![record], "{case}");
-        // Every other case reads history an older binary wrote: the record in the note alone, which `pr_open` still lists.
-        legacy_history = !legacy_history;
-        if legacy_history {
-            for entry in locked(&host.history).values_mut().flatten() {
-                entry.decision = None;
+        legacy = !legacy;
+        if legacy {
+            for ent in locked(&host.history).values_mut().flatten() {
+                ent.decision = None;
             }
         }
-        action(
-            &host,
-            "pr_open",
-            &fx.open_input(&fx.candidate, &fx.base_sha),
-        )
-        .unwrap_or_else(|error| panic!("{case}: open the PR: {error}"));
+        open_ok(&fx, &host);
+        assert_pr_known_red(&fx, known_red, case);
         let body = fx.forge_state("pr-body").unwrap();
-        assert!(body.contains("## Known-red validation"), "{case}: {body}");
-        assert!(
-            body.contains(&format!("`{RED_TESTS}` fails on base `{}`", fx.base_sha)),
-            "{case}: {body}"
-        );
-        for test in known_red {
-            assert!(
-                body.contains(&format!("`orbit-core::runtime {test}`")),
-                "{case}: {body}"
-            );
-        }
+        has!(body, case; &format!("`{RED_TESTS}` fails on base `{}`", fx.base_sha));
     }
 }
 
@@ -4580,17 +4016,18 @@ fn known_red_coverage_rows(test: &str, selected: &[&str]) {
     isolated(test, |sandbox| {
         let base = ["suite::broken", "suite::flaky"];
         let (su, ss) = (Some("sandbox_unavailable"), Some("self_skipped"));
-        let s = |text: &str| Some(text.to_string());
+        let txt = |text: &str| Some(text.to_string());
+        let raw_bwrap = "bwrap: No permissions to create new namespace";
         let cases = rows_by_name! {
             "bubblewrap" => (Some(bwrap_notice()), false, false, Some(3), su);
             "seatbelt" => (Some(seatbelt_notice()), false, false, Some(3), su);
-            "deferred" => (s("DEFERRED: sandbox fixture did not run"), false, false, Some(3), ss);
-            "skip" => (s("SKIP: sandbox fixture did not run"), false, false, Some(3), ss);
-            "skipping-colon" => (s("skipping: sandbox fixture"), false, false, Some(3), ss);
-            "skipping-space" => (s("skipping sandbox fixture"), false, false, Some(3), ss);
-            "raw-refusal" => (s("bwrap: No permissions to create new namespace"), false, false, Some(3), su);
+            "deferred" => (txt("DEFERRED: sandbox fixture did not run"), false, false, Some(3), ss);
+            "skip" => (txt("SKIP: sandbox fixture did not run"), false, false, Some(3), ss);
+            "skipping-colon" => (txt("skipping: sandbox fixture"), false, false, Some(3), ss);
+            "skipping-space" => (txt("skipping sandbox fixture"), false, false, Some(3), ss);
+            "raw-refusal" => (txt(raw_bwrap), false, false, Some(3), su);
             "dropped-deferral" => (Some(bwrap_notice()), true, false, Some(3), su);
-            "dropped-skip" => (s("SKIP: sandbox fixture did not run"), true, false, Some(3), ss);
+            "dropped-skip" => (txt("SKIP: sandbox fixture did not run"), true, false, Some(3), ss);
             "replay-with-notice" => (Some(bwrap_notice()), false, true, Some(3), su);
             "replay-zero-tests" => (None, false, true, Some(0), None);
             "replay-missing-count" => (None, false, true, None, None);
@@ -4600,80 +4037,70 @@ fn known_red_coverage_rows(test: &str, selected: &[&str]) {
         for (case, notice, dropped, replay, tests_run, reason) in
             cases.into_iter().filter(|row| selected.contains(&row.0))
         {
-            let fx = Fixture::with_red_tests(sandbox, &base, Some(&base));
-            let padding = if dropped {
-                "padding line that names no failure\n".repeat(8 * 1024)
-            } else {
-                String::new()
-            };
-            // Alternate complete stdout and stderr, including notices in the dropped middle, without depending on sandbox availability.
+            let (fx, host) = fx_red_tests(sandbox, &base, Some(&base));
             let stream = if case == "skip" || dropped {
                 ""
             } else {
                 " >&2"
             };
-            let notice_script = if dropped {
-                "cat failing.txt\n".to_string()
-            } else {
-                notice.as_ref().map_or_else(String::new, |notice| {
-                    format!("printf '%s\\n' '{notice}'{stream}\n")
-                })
-            };
-            if dropped {
+            let notice_sh = if dropped {
+                let pad = "padding line that names no failure\n".repeat(8 * 1024);
                 fx.commit(
                     "failing.txt",
-                    &format!("{padding}{}\n{padding}", notice.as_ref().unwrap()),
+                    &format!("{pad}{}\n{pad}", notice.as_ref().unwrap()),
                 );
-            }
+                "cat failing.txt\n".to_string()
+            } else {
+                notice
+                    .as_ref()
+                    .map_or_else(String::new, |ln| format!("printf '%s\\n' '{ln}'{stream}\n"))
+            };
             let gate = Gate::new(sandbox);
-            gate.set(&format!(
-                "{notice_script}{}\n{}\nexit 2",
-                nextest_failures(&base)
-                    .lines()
-                    .map(|line| format!("echo '{line}'\n"))
-                    .collect::<String>(),
-                tests_run.map_or_else(String::new, |count| {
-                    if case == "replay-executed" {
-                        format!(
-                            "selection=\"$ORBIT_VALIDATION_SELECTION\"; [ -n \"$selection\" ] || selection='{{\"packages\":[\"fixture\"]}}'; \
-                             printf '{{\"schema_version\":1,\"selection\":%s,\"tests_run\":{count},\"executed_tests\":[\"orbit-core::runtime suite::broken\",\"orbit-core::runtime suite::flaky\"]}}' \
-                             \"$selection\" > \"$ORBIT_VALIDATION_SUMMARY\""
-                        )
-                    } else {
-                        reported_tests(count)
-                    }
-                }),
-            ));
             if case == "replay-missing-tool" {
                 gate.set(&format!(
                     "'{}'",
                     sandbox.join("missing-required-tool").display()
                 ));
+            } else {
+                let summary = tests_run.map_or_else(String::new, |count| {
+                    if case == "replay-executed" {
+                        format!(
+                            "selection=\"$ORBIT_VALIDATION_SELECTION\"; \
+                             [ -n \"$selection\" ] || selection='{{\"packages\":[\"fixture\"]}}'; \
+                             printf '{{\"schema_version\":1,\"selection\":%s,\"tests_run\":{count},\
+                             \"executed_tests\":[\"orbit-core::runtime suite::broken\",\
+                             \"orbit-core::runtime suite::flaky\"]}}' \
+                             \"$selection\" > \"$ORBIT_VALIDATION_SUMMARY\""
+                        )
+                    } else {
+                        reported_tests(count)
+                    }
+                });
+                let fail_lines: String = nextest_failures(&base)
+                    .lines()
+                    .map(|ln| format!("echo '{ln}'\n"))
+                    .collect();
+                gate.set(&format!("{notice_sh}{fail_lines}\n{summary}\nexit 2"));
             }
-            let command = gate.command();
-            let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-            host.require_commands(&[&command]);
-            let record = deferral(&fx, &command);
+            let cmd = gate.command();
+            host.require_commands(&[&cmd]);
+            let record = deferral(&fx, &cmd);
             if replay {
                 attach_deferred(&host, &record);
             }
             let outcome = action(&host, "candidate_validate", &fx.validate_input());
-            let log = host.run_log("0.json");
-            assert_eq!(
-                log["exit_code"],
-                if case == "replay-missing-tool" {
-                    127
-                } else {
-                    2
-                },
-                "{case}"
-            );
-            assert_eq!(log["deferred_sandbox_replay"], replay, "{case}");
-            let mut claim_input = fx.claim_input();
+            let log = log0(&host);
+            let expected_exit = if case == "replay-missing-tool" {
+                127
+            } else {
+                2
+            };
+            fields!(log, case; "exit_code" => expected_exit, "deferred_sandbox_replay" => replay);
+            let mut claim_in = fx.claim_input();
             if replay {
-                claim_input["implementation"] = json!({ "deferred_sandbox_validation": record });
+                claim_in["implementation"] = json!({"deferred_sandbox_validation": record});
             }
-            let claim = action(&host, "claim_validate", &claim_input);
+            let claim = action(&host, "claim_validate", &claim_in);
             if notice.is_none() && tests_run == Some(3) {
                 assert_eq!(
                     outcome.unwrap()["decision"],
@@ -4687,53 +4114,41 @@ fn known_red_coverage_rows(test: &str, selected: &[&str]) {
                 );
                 continue;
             }
-            let failure = outcome
-                .expect_err(&format!("{case}: unresolved coverage is refused"))
-                .to_string();
-            let claim_failure = claim
-                .expect_err(&format!("{case}: claimed coverage is refused"))
-                .to_string();
+            let failure = outcome.expect_err(case).to_string();
+            let claim_fail = claim.expect_err(case).to_string();
             if let Some(reason) = reason {
-                assert!(baseline_red(&failure), "{case}: {failure}");
-                assert!(baseline_red(&claim_failure), "{case}: {claim_failure}");
-                assert_eq!(log["host_output_refusal"]["reason"], reason, "{case}");
-                assert_eq!(
-                    log["host_output_refusal"]["detail"],
-                    notice.as_deref().unwrap(),
-                    "{case}"
+                assert!(
+                    baseline_red(&failure) && baseline_red(&claim_fail),
+                    "{case}: {failure}"
                 );
-                let claim_log = host.claim_log("validation/claim-landing/0.failed.json");
+                let refusal = &log["host_output_refusal"];
+                fields!(refusal, case; "reason" => reason, "detail" => notice.as_deref().unwrap());
                 assert_eq!(
-                    claim_log["host_output_refusal"], log["host_output_refusal"],
+                    claim_fail_log(&host)["host_output_refusal"],
+                    *refusal,
                     "{case}"
                 );
                 if dropped {
                     let captured = log["output"].as_str().unwrap();
-                    assert!(
-                        captured.contains("truncated")
-                            && !captured.contains(notice.as_deref().unwrap()),
-                        "{case}: the retained refusal comes from the dropped middle"
-                    );
+                    has!(captured, case; "truncated");
+                    lacks!(captured, case; notice.as_deref().unwrap());
                 }
             } else if case == "replay-missing-tool" {
-                assert!(env_failure(&failure), "{case}: {failure}");
-                assert!(env_failure(&claim_failure), "{case}: {claim_failure}");
+                assert!(env_failure(&failure) && env_failure(&claim_fail), "{case}");
                 assert_eq!(log["failure_kind"], "environment", "{case}");
             } else {
-                assert!(failure.contains("replayed nothing"), "{case}: {failure}");
-                assert!(
-                    claim_failure.contains("replayed nothing"),
-                    "{case}: {claim_failure}"
-                );
+                has!(failure, case; "replayed nothing");
+                has!(claim_fail, case; "replayed nothing");
             }
-            assert!(log["known_red"].is_null(), "{case}: no known-red admission");
             assert!(
-                host.history(TASK_ID)
-                    .iter()
-                    .all(|entry| entry.event != KNOWN_RED_VALIDATION_EVENT),
-                "{case}: no known-red history"
+                log["known_red"].is_null() && host.handoffs().is_empty(),
+                "{case}"
             );
-            assert!(host.handoffs().is_empty(), "{case}");
+            let no_kr = host
+                .history(TASK_ID)
+                .iter()
+                .all(|ent| ent.event != KNOWN_RED_VALIDATION_EVENT);
+            assert!(no_kr, "{case}");
         }
     });
 }
@@ -4741,18 +4156,15 @@ fn known_red_coverage_rows(test: &str, selected: &[&str]) {
 /// [ORB-15427] A claimed leaf applies the owner's known-red rule.
 fn claimed_known_red_rows(test: &str, selected: &[&str]) {
     isolated(test, |sandbox| {
-        for &(case, base, candidate_tests, known_red) in KNOWN_RED_CASES
+        for &(case, base, cand_tests, known_red) in KNOWN_RED_CASES
             .iter()
             .filter(|row| selected.contains(&row.0))
         {
-            let fx = Fixture::with_red_tests(sandbox, base, candidate_tests);
-            let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-            host.require_commands(&[RED_TESTS]);
+            let (fx, host) = fx_red_tests(sandbox, base, cand_tests);
             let mut input = fx.claim_input();
             let outcome = action(&host, "claim_validate", &input);
-            // The owner's own base run, not the one the leaf cached.
-            let cache =
-                PathBuf::from(fx.git(&["rev-parse", "--git-common-dir"])).join("orbit-baseline");
+            let common = fx.git(&["rev-parse", "--git-common-dir"]);
+            let cache = PathBuf::from(common).join("orbit-baseline");
             let owner_check = |base_sha: &str, failures: &BTreeSet<String>| {
                 if cache.exists() {
                     fs::remove_dir_all(&cache).unwrap();
@@ -4766,7 +4178,6 @@ fn claimed_known_red_rows(test: &str, selected: &[&str]) {
                         base_sha,
                         command: RED_TESTS,
                         selection: None,
-                        // make's status for the recipe's failure
                         exit_code: 2,
                         failures,
                     },
@@ -4774,106 +4185,90 @@ fn claimed_known_red_rows(test: &str, selected: &[&str]) {
                 )
             };
             let Some(known_red) = known_red else {
-                let message = outcome
-                    .expect_err(&format!("{case}: candidate failures need repair"))
-                    .to_string();
+                let msg = outcome.expect_err(case).to_string();
                 assert!(
-                    !baseline_red(&message) && !message.contains("failed identically"),
-                    "different or unknown failures cannot hold for a red base: {case}: {message}"
+                    !baseline_red(&msg) && !msg.contains("failed identically"),
+                    "{case}: {msg}"
                 );
                 assert!(host.handoffs().is_empty(), "{case}");
-                assert_known_red_refusal(
-                    &host,
-                    "claim_validate",
-                    case,
-                    base,
-                    candidate_tests,
-                    false,
+                assert_known_red_refusal(&host, "claim_validate", case, base, cand_tests, false);
+                let claimed = named_tests(cand_tests.unwrap()).into_iter().collect();
+                let refusal = owner_check(&fx.base_sha, &claimed).expect_err(case);
+                let needle = "does not fail `test orbit-core::runtime";
+                let contradicted = matches!(
+                    &refusal,
+                    KnownRedUnconfirmed::Contradicted(rsn) if rsn.contains(needle)
                 );
-                let claimed = named_tests(candidate_tests.unwrap()).into_iter().collect();
-                let refusal = owner_check(&fx.base_sha, &claimed)
-                    .expect_err(&format!("{case}: the owner refuses the report"));
-                assert!(
-                    matches!(&refusal, KnownRedUnconfirmed::Contradicted(reason)
-                            if reason.contains("does not fail `test orbit-core::runtime")),
-                    "{case}: the owner's base run contradicts it: {refusal:?}"
-                );
+                assert!(contradicted, "{case}: {refusal:?}");
                 continue;
             };
-            let output = outcome.unwrap_or_else(|error| panic!("{case}: {error}"));
-            assert_eq!(output["decision"], "passed_with_known_red", "{case}");
-            assert_eq!(output["commands"], json!([]), "{case}");
-            let records: Vec<KnownRedValidation> =
+            let output = outcome.unwrap_or_else(|err| panic!("{case}: {err}"));
+            fields!(output, case; "decision" => "passed_with_known_red", "commands" => json!([]));
+            let recs: Vec<KnownRedValidation> =
                 serde_json::from_value(output["known_red"].clone()).unwrap();
-            assert_eq!(records.len(), 1, "{case}: {records:?}");
-            assert_eq!(records[0].command, RED_TESTS, "{case}");
-            assert_eq!(records[0].base_sha, fx.base_sha, "{case}");
-            assert_eq!(records[0].tested_head, fx.candidate, "{case}");
+            assert_eq!(recs.len(), 1, "{case}: {recs:?}");
+            assert_eq!(recs[0].command, RED_TESTS, "{case}");
             assert_eq!(
-                records[0].failures.identities,
+                (recs[0].base_sha.as_str(), recs[0].tested_head.as_str()),
+                (fx.base_sha.as_str(), fx.candidate.as_str()),
+                "{case}"
+            );
+            assert_eq!(
+                recs[0].failures.identities,
                 named_tests(known_red),
                 "{case}"
             );
             let path = "validation/claim-landing/0.json";
             let log: HandoffValidationLog =
                 serde_json::from_slice(&locked(&host.claim_log_contents)[path]).unwrap();
-            assert_eq!(log.exit_code, 2, "{case}: the log keeps the exit status");
+            assert_eq!(log.exit_code, 2, "{case}");
             let report = log.known_red.unwrap();
             assert_eq!(report.base_sha, fx.base_sha, "{case}");
             assert!(
                 named_tests(known_red)
                     .iter()
                     .all(|test| report.failures.contains(test)),
-                "{case}: {report:?}"
+                "{case}"
             );
             assert_eq!(
                 owner_check(&fx.base_sha, &report.failures),
                 Ok(report.failures.clone()),
-                "{case}: the owner's base run fails every reported test"
+                "{case}"
             );
-            // A base off the owner's own base branch is no base: here the candidate itself, which fails the same tests. Nothing runs.
-            let off_base = owner_check(&fx.candidate, &report.failures)
-                .expect_err(&format!("{case}: a base off the owner's branch is refused"));
-            assert!(
-                matches!(&off_base, KnownRedUnconfirmed::Inconclusive(reason)
-                if reason.contains(&format!(
-                    "base {} is not in the history of this owner's {BASE}",
-                    fx.candidate
-                ))),
-                "{case}: nothing ran, so nothing is contradicted: {off_base:?}"
+            let off_base = owner_check(&fx.candidate, &report.failures).expect_err(case);
+            let hist_msg = format!(
+                "base {} is not in the history of this owner's {BASE}",
+                fx.candidate
             );
+            let inc = matches!(
+                &off_base,
+                KnownRedUnconfirmed::Inconclusive(rsn) if rsn.contains(&hist_msg)
+            );
+            assert!(inc, "{case}: {off_base:?}");
             assert!(!cache.exists(), "{case}: the owner ran nothing");
-            // Before publication the results carry the report, and the pin attaches the same log for the published candidate.
             host.ship_pr();
             locked(&host.claim_log_contents).clear();
-            let pending = action(&host, "claim_validate", &input)
-                .unwrap_or_else(|error| panic!("{case}: validate before push: {error}"));
-            assert_eq!(pending["publication"], "pending", "{case}");
+            let pending = claim_ok(&host, &input);
+            fields!(pending, case; "publication" => "pending");
             assert_eq!(pending["decision"], "passed_with_known_red", "{case}");
             assert_eq!(pending["known_red"], output["known_red"], "{case}");
-            action(&host, "pr_open", &{
-                let mut open = fx.open_input(&fx.candidate, &fx.base_sha);
-                open["claim_validation"] = pending.clone();
-                open
-            })
-            .unwrap_or_else(|error| panic!("{case}: open the PR: {error}"));
-            let body = fx.forge_state("pr-body").unwrap();
-            assert!(body.contains("## Known-red validation"), "{case}: {body}");
-            for test in known_red {
-                assert!(
-                    body.contains(&format!("`orbit-core::runtime {test}`")),
-                    "{case}: {body}"
-                );
-            }
-            input["pull_request"] = json!(PR_NUMBER);
-            input["prevalidated"] = pending;
-            let pinned = action(&host, "claim_validate", &input)
-                .unwrap_or_else(|error| panic!("{case}: pin: {error}"));
-            assert_eq!(pinned["decision"], "passed_with_known_red", "{case}");
-            let pinned_log: HandoffValidationLog =
+            let mut open = open_in(&fx);
+            open["claim_validation"] = pending.clone();
+            pr_open_ok(&host, &open);
+            assert_pr_known_red(&fx, known_red, case);
+            (input["pull_request"], input["prevalidated"]) = (json!(PR_NUMBER), pending);
+            assert_eq!(
+                claim_ok(&host, &input)["decision"],
+                "passed_with_known_red",
+                "{case}"
+            );
+            let pinned: HandoffValidationLog =
                 serde_json::from_slice(&locked(&host.claim_log_contents)[path]).unwrap();
-            assert_eq!(pinned_log.exit_code, 2, "{case}");
-            assert_eq!(pinned_log.known_red, Some(report), "{case}");
+            assert_eq!(
+                (pinned.exit_code, pinned.known_red),
+                (2, Some(report)),
+                "{case}"
+            );
         }
     });
 }
@@ -4881,10 +4276,9 @@ fn claimed_known_red_rows(test: &str, selected: &[&str]) {
 /// [ORB-15375] Captured output keeps only a head and a tail, so a failure in the middle of a long run never reaches the log.
 fn a_failure_only_the_truncated_middle_names_still_requires_candidate_repair(sandbox: &Path) {
     let base = ["suite::broken", "suite::flaky"];
-    let fx = Fixture::with_red_tests(sandbox, &base, Some(&base));
-    // About 590 KB: past the 256 KiB recorded budget, under the 1 MiB supervisor capture limit that stops a run as an environment failure.
-    let padding = "padding line that names no failure\n".repeat(8 * 1024);
-    let middle_failure = format!(
+    let (fx, host) = fx_red_tests(sandbox, &base, Some(&base));
+    let pad = "padding line that names no failure\n".repeat(8 * 1024);
+    let middle = format!(
         "{}--- STDOUT: orbit-core::runtime suite::added ---\n\
          scenario completion1335: cancellation during nested execution\n\
          --- STDERR: orbit-core::runtime suite::added ---\n\
@@ -4894,111 +4288,68 @@ fn a_failure_only_the_truncated_middle_names_still_requires_candidate_repair(san
          PASS [   0.001s] orbit-core::runtime unrelated\n",
         nextest_failures(&["suite::added"])
     );
-    let candidate = fx.commit(
-        "failing.txt",
-        &format!(
-            "{}{padding}{middle_failure}{padding}{}",
-            nextest_failures(&base[..1]),
-            nextest_failures(&base[1..]),
-        ),
+    let body = format!(
+        "{}{pad}{middle}{pad}{}",
+        nextest_failures(&base[..1]),
+        nextest_failures(&base[1..])
     );
-    let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-    host.require_commands(&[RED_TESTS]);
-    let message = action_err(&host, "candidate_validate", &fx.validate_input()).to_string();
-    assert!(!baseline_red(&message), "{message}");
-    let log = host.run_log("0.json");
-    assert_eq!(log["tested_head"], candidate.as_str());
+    let cand = fx.commit("failing.txt", &body);
+    let msg = validate_err(&fx, &host);
+    assert!(!baseline_red(&msg), "{msg}");
+    let log = log0(&host);
+    fields!(log, "middle"; "tested_head" => cand.as_str(), "base_sha" => fx.base_sha.as_str());
+    assert_eq!(log["failure_kind"], "candidate");
     let captured = log["output"].as_str().unwrap_or_default();
-    assert!(captured.contains("truncated") && captured.len() <= 256 * 1024 + 1024);
-    for detail in [
-        "suite::added",
-        "scenario completion1335",
-        "nested assertion failed: child completion must retain its cause",
-        "left: cancelled",
-        "right: completed",
-    ] {
-        assert!(captured.contains(detail), "middle failure lost {detail}");
-    }
-    assert_eq!(log["base_sha"], fx.base_sha);
-    let claim_input = json!({
-        "workspace_path": fx.repo,
-        "base_sync": "local",
-        "base_sha": fx.base_sha,
-    });
-    let message = action_err(&host, "claim_validate", &claim_input).to_string();
-    assert!(!baseline_red(&message), "{message}");
-    let logs = locked(&host.claim_log_contents);
-    let claim: Value =
-        serde_json::from_slice(&logs["validation/claim-landing/0.failed.json"]).unwrap();
-    assert_eq!(claim["tested_head"], candidate.as_str());
-    assert_eq!(claim["base_sha"], fx.base_sha);
+    assert!(captured.len() <= 256 * 1024 + 1024);
+    has!(captured, "middle"; "truncated", "suite::added", "scenario completion1335");
+    has!(captured, "middle"; "nested assertion failed: child completion must retain its cause");
+    has!(captured, "middle"; "left: cancelled", "right: completed");
+    let claim_msg = claim_err(&host, &fx.claim_input());
+    assert!(!baseline_red(&claim_msg), "{claim_msg}");
+    let claim = claim_fail_log(&host);
+    fields!(claim, "claim-mid"; "tested_head" => cand.as_str(), "base_sha" => fx.base_sha.as_str());
     assert_eq!(claim["failure_kind"], log["failure_kind"]);
     assert_eq!(claim["failures"], log["failures"]);
     assert_eq!(claim["output"], log["output"]);
-    drop(logs);
     assert!(log["baseline"]["log"].as_str().is_some());
-    assert_eq!(log["failure_kind"], "candidate");
-    assert!(
-        log["failures"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("test orbit-core::runtime suite::added"))
-    );
+    let added = json!("test orbit-core::runtime suite::added");
+    assert!(log["failures"].as_array().unwrap().contains(&added));
     assert!(
         host.history(TASK_ID)
             .iter()
-            .all(|entry| entry.event != KNOWN_RED_VALIDATION_EVENT)
+            .all(|ent| ent.event != KNOWN_RED_VALIDATION_EVENT)
     );
 }
 
 fn a_red_base_during_pr_revalidation_holds_the_task(sandbox: &Path) {
-    let runs = sandbox.join("lint-runs");
-    let fx = Fixture::with_red_lint(sandbox, &runs);
-    let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-    host.require_commands(&[RED_LINT]);
+    let (fx, host) = fx_red_lint(sandbox, &sandbox.join("lint-runs"));
     host.publish_pr(TASK_ID);
     host.set_status(TASK_ID, TaskStatus::Review);
     let remote_before = fx.remote_tip(BRANCH);
     let hold = BaselineRedHold {
-        base_ref: BASE.to_string(),
+        base_ref: BASE.into(),
         base_sha: fx.base_sha.clone(),
-        command: RED_LINT.to_string(),
-        run_id: RUN_ID.to_string(),
+        command: RED_LINT.into(),
+        run_id: RUN_ID.into(),
         selection: None,
         failures: Default::default(),
     };
-    let diagnostic = hold.text("the rebased candidate shares the base failure");
-    let handoff = failure_handoff_ok(
-        &fx,
-        &host,
-        "re_review_validate",
-        "baseline_red",
-        &diagnostic,
-    );
-    assert_eq!(handoff["decision"], "held_baseline_red");
-    assert_eq!(handoff["pr_created"], false);
-    assert_eq!(host.status(TASK_ID), TaskStatus::Backlog);
+    let diag = hold.text("the rebased candidate shares the base failure");
+    let handoff = failure_handoff_ok(&fx, &host, "re_review_validate", "baseline_red", &diag);
+    fields!(handoff, "reval-hold"; "decision" => "held_baseline_red", "pr_created" => false);
+    status_is(&host, TaskStatus::Backlog, "reval-hold");
     assert_eq!(fx.remote_tip(BRANCH), remote_before);
-    let (_, event, note, _) = locked(&host.status_events).last().cloned().unwrap();
-    assert_eq!(event.as_deref(), Some(BASELINE_RED_HOLD_EVENT));
-    assert_eq!(
-        note.as_deref().and_then(BaselineRedHold::from_text),
-        Some(hold.clone())
-    );
-    assert_failure_comment(&host.comments(TASK_ID).last().unwrap().message);
-    assert!(
-        note.unwrap()
-            .contains(&format!("existing PR #{PR_NUMBER} remains"))
-    );
-    fx.commit_on_base("Makefile", "ci-lint:\n\t@echo lint-ok\n");
-    assert!(matches!(
-        baseline_hold_status(&host, &fx.repo, &hold),
-        BaselineHoldStatus::Lifted(_)
-    ));
+    let note = assert_baseline_hold_recorded(&host, &hold);
+    assert_failure_comment(&last_comment(&host));
+    assert!(note.contains(&format!("existing PR #{PR_NUMBER} remains")));
+    assert_baseline_hold_lifts_on_clean_base(&fx, &host, &hold);
 }
 
-fn a_network_flake_is_rerun_before_the_candidate_is_judged(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn a_network_flake_is_rerun_before_the_candidate_is_judged(
+    sandbox: &Path,
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     let attempts = sandbox.join("attempts");
     let flaky = format!(
         "echo try >> '{0}'; [ $(wc -l < '{0}') -gt 1 ] || \
@@ -5006,196 +4357,133 @@ fn a_network_flake_is_rerun_before_the_candidate_is_judged(sandbox: &Path) {
         attempts.display()
     );
     host.require_commands(&[&flaky]);
-    let validated = validate_ok(&fx, &host);
-    assert_eq!(validated["decision"], "passed");
-    assert_eq!(fs::read_to_string(&attempts).unwrap().lines().count(), 2);
-    let log = host.run_log("0.json");
-    assert_eq!(log["network_retries"], 1);
-    assert_eq!(log["exit_code"], 0);
-    // Only the candidate has src/feature.txt, so the base passes.
+    assert_eq!(validate_ok(fx, host)["decision"], "passed");
+    assert_eq!(line_count(&attempts), 2);
+    fields!(log0(host), "flaky"; "network_retries" => 1, "exit_code" => 0);
     let offline = sandbox.join("offline");
     let down = format!(
-        "test ! -e src/feature.txt || {{ echo try >> '{}'; \
+        "test ! -e {FEATURE} || {{ echo try >> '{}'; \
          echo 'curl: (7) Failed to connect to forge.invalid port 443' >&2; exit 7; }}",
         offline.display()
     );
     host.require_commands(&[&down]);
-    let message = validate_err(&fx, &host);
-    assert!(!baseline_red(&message), "{message}");
-    assert!(message.contains("[transient_failure]"), "{message}");
-    assert_eq!(fs::read_to_string(&offline).unwrap().lines().count(), 3);
-    let log = host.run_log("0.json");
-    assert_eq!(log["network_retries"], 2);
-    assert_eq!(log["failure_kind"], "transient");
+    let msg = validate_err(fx, host);
+    assert!(
+        !baseline_red(&msg) && msg.contains("[transient_failure]"),
+        "{msg}"
+    );
+    assert_eq!(line_count(&offline), 3);
+    let log = log0(host);
+    fields!(log, "offline"; "network_retries" => 2, "failure_kind" => "transient");
     assert_eq!(log["baseline"]["decision"], "passed");
 }
 
-fn network_inconclusive_candidate_with_stopped_base_reports_environment(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let stopped_base = "if test -e src/feature.txt; then \
-         echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; \
-         else kill -KILL $$; fi";
-    host.require_commands(&[stopped_base]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            is_validation_environment_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert_eq!(
-            ClaimFailureClass::of_step_failure(None, Some(&message)),
-            Some(ClaimFailureClass::Environment),
-            "{route}: {message}"
-        );
-        assert!(
-            !message.contains("[transient_failure]") && !baseline_red(&message),
-            "{route}: {message}"
-        );
-        assert!(
-            message.contains("was stopped")
-                && message.contains("process terminated with")
-                && message.contains("Could not reach the network after 2 retries")
-                && message.contains("curl: (6) Could not resolve host: forge.invalid"),
-            "{route}: step diagnostic must identify both observations: {message}"
-        );
-        let (log, base) = failed_validation_logs(&host, route);
-        assert_eq!(log["failure_kind"], "environment", "{route}: {log}");
-        assert_eq!(log["network_retries"], 2, "{route}: {log}");
-        assert_eq!(
-            log["network_evidence"], "curl: (6) Could not resolve host: forge.invalid",
-            "{route}: {log}"
-        );
-        assert_eq!(
-            log["baseline"]["decision"], "inconclusive",
-            "{route}: {log}"
-        );
-        assert_eq!(log["baseline"]["cached"], false, "{route}: {log}");
-        assert!(
-            log["baseline"]["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("[validation_environment]")
-                    && reason.contains("was stopped")),
-            "{route}: {log}"
-        );
-        assert!(
-            base["inconclusive"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("[validation_environment]")),
-            "{route}: {base}"
-        );
-    }
-
-    let healthy_base = "if test -e src/feature.txt; then \
-         echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; \
-         else exit 0; fi";
-    host.require_commands(&[healthy_base]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert_eq!(
-            ClaimFailureClass::of_step_failure(None, Some(&message)),
-            Some(ClaimFailureClass::Transient),
-            "{route}: {message}"
-        );
-        assert!(
-            !is_validation_environment_failure(None, Some(&message)) && !baseline_red(&message),
-            "{route}: {message}"
-        );
-        assert!(
-            message.contains("Could not reach the network after 2 retries")
-                && message.contains("curl: (6) Could not resolve host: forge.invalid"),
-            "{route}: {message}"
-        );
-        let (log, _base) = failed_validation_logs(&host, route);
-        assert_eq!(log["failure_kind"], "transient", "{route}: {log}");
-        assert_eq!(log["network_retries"], 2, "{route}: {log}");
-        assert_eq!(
-            log["network_evidence"], "curl: (6) Could not resolve host: forge.invalid",
-            "{route}: {log}"
-        );
-        assert_eq!(log["baseline"]["decision"], "passed", "{route}: {log}");
+fn network_inconclusive_candidate_with_stopped_base_reports_environment(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let net_err = "curl: (6) Could not resolve host: forge.invalid";
+    let env_cls = ClaimFailureClass::Environment;
+    let tr_cls = ClaimFailureClass::Transient;
+    let stopped = &["was stopped", "process terminated with"][..];
+    for (case, base_cmd, is_env, class, kind, base_dec, extra) in rows_by_name! {
+        "stopped-base" => ("kill -KILL $$", true, env_cls, "environment", "inconclusive", stopped);
+        "healthy-base" => ("exit 0", false, tr_cls, "transient", "passed", &[][..])
+    } {
+        let cmd =
+            format!("if test -e {FEATURE}; then echo '{net_err}' >&2; exit 6; else {base_cmd}; fi");
+        route_err(fx, host, &cmd, |route, msg| {
+            let ctx = format!("{case}/{route}");
+            assert_eq!(env_failure(msg), is_env, "{ctx}: {msg}");
+            assert_eq!(claim_class(msg), Some(class), "{ctx}: {msg}");
+            assert!(!baseline_red(msg), "{ctx}: {msg}");
+            if is_env {
+                lacks!(msg, &ctx; "[transient_failure]");
+            }
+            has!(msg, &ctx; "Could not reach the network after 2 retries", net_err);
+            has_all(msg, extra, &ctx);
+            let (log, base) = failed_validation_logs(host, route);
+            fields!(log, &ctx; "failure_kind" => kind, "network_retries" => 2);
+            assert_eq!(log["network_evidence"], net_err, "{ctx}");
+            assert_eq!(log["baseline"]["decision"], base_dec, "{ctx}: {log}");
+            if is_env {
+                assert_eq!(log["baseline"]["cached"], false, "{ctx}: {log}");
+                let reason = log["baseline"]["reason"].as_str().unwrap();
+                has!(reason, &ctx; "[validation_environment]", "was stopped");
+                has!(base["inconclusive"].as_str().unwrap(), &ctx; "[validation_environment]");
+            }
+        });
     }
 }
 
-fn a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs(sandbox: &Path) {
-    let fx = Fixture::with_red_lint(sandbox, &sandbox.join("lint-runs"));
-    let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
-    host.require_commands(&[RED_LINT]);
-    let input = fx.claim_input();
-    let error = action_err(&host, "claim_validate", &input);
-    let message = error.to_string();
-    let hold = BaselineRedHold::from_text(&message).unwrap();
-    assert_eq!(hold.base_ref, BASE);
-    assert_eq!(hold.base_sha, fx.base_sha);
-    assert_eq!(hold.command, RED_LINT);
-    assert_eq!(
-        *locked(&host.claim_logs),
-        [
-            "validation/claim-landing/0.failed.json",
-            "validation/claim-landing/0.baseline.json"
-        ]
-    );
+fn assert_claim_both_logs_and_empty_handoffs(host: &DeliveryHost) {
+    let expected = [
+        "validation/claim-landing/0.failed.json",
+        "validation/claim-landing/0.baseline.json",
+    ];
+    assert_eq!(*locked(&host.claim_logs), expected);
     assert!(host.handoffs().is_empty());
+}
+
+fn a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs(sandbox: &Path) {
+    let (fx, host) = fx_red_lint(sandbox, &sandbox.join("lint-runs"));
+    let msg = claim_err(&host, &fx.claim_input());
+    let hold = BaselineRedHold::from_text(&msg).unwrap();
+    assert_eq!(hold.base_ref, BASE);
+    assert_eq!(
+        (hold.base_sha.as_str(), hold.command.as_str()),
+        (fx.base_sha.as_str(), RED_LINT)
+    );
+    assert_claim_both_logs_and_empty_handoffs(&host);
 }
 
 /// [ORB-14257] A claimed leaf's required command that still cannot reach the network after its reruns, on a base that passes, says nothing about the candidate: it fails typed `transient`, so the leaf releases its claim instead of blocking the task, and the owner is still sent both logs.
 fn a_claimed_candidate_that_cannot_reach_the_network_fails_transient(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    // Only the candidate has src/feature.txt, so the base passes.
-    host.require_commands(&["test ! -e src/feature.txt || \
-         { echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; }"]);
-    let input = fx.claim_input();
-    let error = action_err(&host, "claim_validate", &input);
-    let message = error.to_string();
+    let cmd = concat!(
+        "test ! -e src/feature.txt || ",
+        "{ echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; }",
+    );
+    let (fx, host) = fx_host_requiring(sandbox, &[cmd]);
+    let msg = claim_err(&host, &fx.claim_input());
     assert_eq!(
-        ClaimFailureClass::of_step_failure(None, Some(&message)),
+        claim_class(&msg),
         Some(ClaimFailureClass::Transient),
-        "{message}"
+        "{msg}"
     );
-    assert!(!baseline_red(&message), "{message}");
-    assert_eq!(
-        *locked(&host.claim_logs),
-        [
-            "validation/claim-landing/0.failed.json",
-            "validation/claim-landing/0.baseline.json"
-        ]
-    );
-    assert!(host.handoffs().is_empty());
+    assert!(!baseline_red(&msg), "{msg}");
+    assert_claim_both_logs_and_empty_handoffs(&host);
 }
 
-fn a_pr_claim_validates_before_publication_and_pins_after_it(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn a_pr_claim_validates_before_publication_and_pins_after_it(
+    sandbox: &Path,
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     host.ship_pr();
     let runs = sandbox.join("runs");
-    let command = format!("echo ran >> '{}'; echo suite-ok", runs.display());
-    host.require_commands(&[&command]);
+    host.require_commands(&[&format!("echo ran >> '{}'; echo suite-ok", runs.display())]);
     let mut input = fx.claim_input();
-    let pending = action_ok(&host, "claim_validate", &input);
-    assert_eq!(pending["decision"], "passed");
-    assert_eq!(pending["publication"], "pending");
-    assert_eq!(pending["candidate"], Value::Null);
-    assert_eq!(pending["tested_head"], fx.candidate.as_str());
+    let pending = claim_ok(host, &input);
+    fields!(pending, "pending"; "decision" => "passed", "publication" => "pending");
+    fields!(pending, "pending"; "candidate" => Value::Null, "tested_head" => fx.candidate.as_str());
     assert!(locked(&host.claim_logs).is_empty(), "nothing attached");
     input["pull_request"] = json!(PR_NUMBER);
     let mut moved = pending.clone();
     moved["tested_head"] = json!(fx.base_sha);
     input["prevalidated"] = moved;
-    let refused = action_err(&host, "claim_validate", &input);
-    assert!(refused.to_string().contains("rerun validation"));
+    has!(claim_err(host, &input), "moved-head"; "rerun validation");
     input["prevalidated"] = pending;
-    let pinned = action_ok(&host, "claim_validate", &input);
+    let pinned = claim_ok(host, &input);
     assert_eq!(pinned["decision"], "passed");
     assert_eq!(pinned["validation"].as_array().unwrap().len(), 1);
     assert_eq!(locked(&host.claim_logs).len(), 1);
-    assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
-    let handoff = json!({
-        "workspace_path": fx.repo,
-        "base_sync": "local",
-        "base_sha": fx.base_sha,
-        "pull_request": PR_NUMBER,
-        "candidate": pinned["candidate"],
+    assert_eq!(line_count(&runs), 1);
+    let handoff_in = json!({
+        "workspace_path": fx.repo, "base_sync": "local", "base_sha": fx.base_sha,
+        "pull_request": PR_NUMBER, "candidate": pinned["candidate"],
         "validation": pinned["validation"],
     });
-    action_ok(&host, "claim_handoff", &handoff);
+    action_ok(host, "claim_handoff", &handoff_in);
     assert_eq!(locked(&host.handoffs).len(), 1);
 }
 
@@ -5211,8 +4499,7 @@ fn login_shell_toolchain(sandbox: &Path) -> (Vec<(String, String)>, PathBuf, Pat
     fs::write(
         &shell,
         format!(
-            "#!/bin/sh\n[ \"$1\" = -i ] && shift\n\
-             [ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 64\n\
+            "#!/bin/sh\n[ \"$1\" = -i ] && shift\n[ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 64\n\
              echo 'Welcome back'\nPATH=\"{}:$PATH\"; export PATH\neval \"$3\"\n",
             tools.display()
         ),
@@ -5220,186 +4507,158 @@ fn login_shell_toolchain(sandbox: &Path) -> (Vec<(String, String)>, PathBuf, Pat
     .unwrap();
     fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
     let launcher = vec![
-        ("HOME".to_string(), home.display().to_string()),
-        ("PATH".to_string(), MINIMAL_PATH.to_string()),
+        ("HOME".into(), home.display().to_string()),
+        ("PATH".into(), MINIMAL_PATH.into()),
     ];
     (launcher, shell, tools)
 }
 
 // Conflicting reviewed head at completion [ORB-13890]
-fn a_conflicting_reviewed_pr_is_rebased_for_re_review_then_completes(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    open_review(&fx, &host);
+fn a_conflicting_reviewed_pr_is_rebased_for_re_review_then_completes(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     fx.advance_base();
     fx.script_checks(&["dirty"]);
-    let error = action_err(&host, "pr_complete", &fx.complete_input());
-    assert!(error.to_string().contains("review_gate_stale"), "{error}");
+    has!(complete_err(host, &fx.complete_input()), "dirty"; "review_gate_stale");
     assert_eq!(fx.head(), fx.candidate, "the checkout is untouched");
     let mut input = fx.complete_input();
     input["re_review_on_conflict"] = json!(true);
-    let rebased = action_ok(&host, "pr_complete", &input);
-    assert_eq!(rebased["re_review_required"], true);
-    assert_eq!(rebased["completed_task_ids"], json!([]));
+    let rebased = complete_ok(host, &input);
+    fields!(rebased, "rebased"; "re_review_required" => true, "completed_task_ids" => json!([]));
     assert_eq!(rebased["merge"]["merged"], false);
-    let checkpoint = &rebased["rebased"];
-    let rebased_head = checkpoint["head_sha"].as_str().unwrap().to_string();
-    assert_eq!(rebased_head, fx.head());
-    assert_ne!(rebased_head, fx.candidate);
-    assert_eq!(checkpoint["rewritten"], true);
+    let cp = &rebased["rebased"];
+    let rebased_head = cp["head_sha"].as_str().unwrap().to_string();
+    assert!(rebased_head == fx.head() && rebased_head != fx.candidate && cp["rewritten"] == true);
     assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
-    assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "rebase");
-    // The pipeline reviews the rebased head, then republishes it under the lease the rebase checkpoint carries.
-    let pushed = action_ok(
-        &host,
-        "git_push",
-        &json!({ "workspace_path": fx.repo, "job_run_id": RUN_ID, "completed_task_ids": [TASK_ID], "branch": checkpoint["head"], "rewrite_performed": checkpoint["rewritten"], "rewrite_head_before": checkpoint["head_sha_before"], "expected_remote_sha": checkpoint["remote_sha_before"], }),
-    );
-    assert_eq!(pushed["local_sha"], rebased_head.as_str());
+    assert_no_merge_or_landing(fx, host, TaskStatus::Review, "rebase");
+    let push_in = json!({
+        "workspace_path": fx.repo, "job_run_id": RUN_ID, "completed_task_ids": [TASK_ID],
+        "branch": cp["head"], "rewrite_performed": cp["rewritten"],
+        "rewrite_head_before": cp["head_sha_before"],
+        "expected_remote_sha": cp["remote_sha_before"],
+    });
+    assert_eq!(push_ok(host, &push_in)["local_sha"], rebased_head);
     assert_eq!(fx.remote_tip(BRANCH), rebased_head);
     fx.script_checks(&["success"]);
     let mut reviewed = fx.complete_input();
     reviewed["published_head_sha"] = json!(rebased_head);
     reviewed["reviewed_head_sha"] = json!(rebased_head);
-    let completed = action_ok(&host, "pr_complete", &reviewed);
-    assert_eq!(completed["re_review_required"], false);
-    assert_eq!(completed["merge"]["merged"], true);
+    let completed = complete_ok(host, &reviewed);
+    assert!(completed["re_review_required"] == false && completed["merge"]["merged"] == true);
     assert_eq!(fx.merge_requests(), squash(&rebased_head));
     assert_eq!(host.landings().len(), 1);
     assert_eq!(host.landings()[0].reviewed_head_sha, rebased_head);
-    assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+    status_is(host, TaskStatus::Done, "re-reviewed");
 }
 
 /// ORB-14344's shape: completion's rebase conflicts on base B, recovery certifies the candidate on B, and the base advances to B' before the retry, which re-pins to B'.
-fn a_recovered_completion_rebase_follows_a_clean_base_advance_and_lands(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    open_for_completion(&fx, &host);
+fn a_recovered_completion_rebase_follows_a_clean_base_advance_and_lands(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     fx.commit_on_base(FEATURE, "base change\n");
     let base = fx.local_tip(BASE);
     fx.script_checks(&["dirty", "dirty", "success"]);
-    let input = completion_with_step(&fx);
-    let conflict = completion_conflict(action(&host, "pr_complete", &input));
+    let input = completion_with_step(fx);
+    let conflict = completion_conflict(action(host, "pr_complete", &input));
     assert_eq!(conflict.target_base_sha, base);
-    let recovered = recover_completion(&fx, &host, &conflict, "resolved\n");
+    let recovered = recover_completion(fx, host, &conflict, "resolved\n");
     fx.commit_on_base("other.txt", "advanced\n");
     let advanced = fx.local_tip(BASE);
     let forged = json!({
-        "workspace_path": fx.repo,
-        "job_run_id": RUN_ID,
-        "completed_task_ids": [TASK_ID],
-        "step_id": COMPLETE_STEP,
-        "head": BRANCH,
-        "head_sha": fx.candidate,
-        "base": BASE,
-        "base_ref": BASE,
-        "base_sha": advanced,
-        "remote_sha": "0".repeat(40),
-        "commits_behind": 2,
-        "sync_required": true,
+        "workspace_path": fx.repo, "job_run_id": RUN_ID, "completed_task_ids": [TASK_ID],
+        "step_id": COMPLETE_STEP, "head": BRANCH, "head_sha": fx.candidate, "base": BASE,
+        "base_ref": BASE, "base_sha": advanced, "remote_sha": "0".repeat(40),
+        "commits_behind": 2, "sync_required": true,
     });
-    let error = action_err(&host, "git_rebase", &forged);
-    assert!(error.to_string().contains("provenance does not match"));
+    let forged_err = action_err(host, "git_rebase", &forged).to_string();
+    has!(forged_err, "forged"; "provenance does not match");
     assert_eq!(fx.head(), recovered, "the refusal touches nothing");
-    let completed = action_ok(&host, "pr_complete", &input);
+    let completed = complete_ok(host, &input);
     let landed = fx.head();
-    assert_ne!(landed, recovered);
-    assert!(is_ancestor(&fx.repo, &advanced, &landed));
+    assert!(landed != recovered && is_ancestor(&fx.repo, &advanced, &landed));
     assert_eq!(
         fs::read_to_string(fx.repo.join(FEATURE)).unwrap(),
         "resolved\n"
     );
     assert_eq!(completed["merge"]["merged"], true);
-    assert_landed_exactly(&fx, &host, &landed, "landed");
-    let certificates = host.recovery_certificates();
-    let [_, (_, step, chased)] = certificates.as_slice() else {
-        panic!("expected the recovery and its chase, got {certificates:#?}");
+    assert_landed_exactly(fx, host, &landed, "landed");
+    let certs = host.recovery_certificates();
+    let [_, (_, step, chased)] = certs.as_slice() else {
+        panic!("expected the recovery and its chase, got {certs:#?}");
     };
     assert_eq!(step, COMPLETE_STEP);
-    assert_eq!(chased["head_sha"], landed);
-    assert_eq!(chased["head_sha_before"], fx.candidate);
-    assert_eq!(chased["target_base_sha"], advanced);
-    assert_eq!(chased["base_sha"], advanced);
-    assert_eq!(chased["chased_from"], recovered);
-    assert_eq!(chased["recovery_attempt"], 2);
+    let (cand, adv) = (fx.candidate.as_str(), advanced.as_str());
+    fields!(chased, "chase"; "head_sha" => landed.as_str(), "head_sha_before" => cand);
+    fields!(chased, "chase"; "target_base_sha" => adv, "base_sha" => adv);
+    fields!(chased, "chase"; "chased_from" => recovered.as_str(), "recovery_attempt" => 2);
 }
 
-fn conflicting_base_advances_after_recovery_are_chased_until_the_bound(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    open_for_completion(&fx, &host);
+fn assert_base_chase_exhausted(err: &OrbitError, ctx: &str) {
+    let exhausted = matches!(
+        err,
+        OrbitError::DeliveryRefused { refusal, .. }
+            if refusal.error_code() == "base_chase_exhausted"
+    );
+    assert!(exhausted, "{ctx}: {err}");
+}
+
+fn conflicting_base_advances_after_recovery_are_chased_until_the_bound(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     fx.commit_on_base(FEATURE, "base change 0\n");
     fx.script_checks(&["dirty"]);
-    let input = completion_with_step(&fx);
-    let conflict = completion_conflict(action(&host, "pr_complete", &input));
-    let mut recovered = recover_completion(&fx, &host, &conflict, "resolved 0\n");
+    let input = completion_with_step(fx);
+    let conflict = completion_conflict(action(host, "pr_complete", &input));
+    let mut recovered = recover_completion(fx, host, &conflict, "resolved 0\n");
     let mut chased = 0;
     let exhausted = loop {
         assert!(chased <= 5, "the chase must be bounded");
         fx.commit_on_base(FEATURE, &format!("base change {}\n", chased + 1));
         let advanced = fx.local_tip(BASE);
-        let conflict = match action(&host, "pr_complete", &input) {
+        let conflict = match action(host, "pr_complete", &input) {
             Err(OrbitError::RecoverableVcsConflict(conflict)) => conflict,
-            Err(error) => break error,
-            Ok(output) => panic!("a conflicting chase cannot merge: {output:#}"),
+            Err(err) => break err,
+            Ok(out) => panic!("a conflicting chase cannot merge: {out:#}"),
         };
         assert_eq!(conflict.target_base_sha, advanced);
         assert_eq!(rebase_state(&fx.repo, "orig-head"), fx.candidate);
         assert!(conflict.diagnostic.contains(&recovered), "{conflict:?}");
         chased += 1;
-        recovered = recover_completion(&fx, &host, &conflict, &format!("resolved {chased}\n"));
+        recovered = recover_completion(fx, host, &conflict, &format!("resolved {chased}\n"));
     };
-    assert!(
-        matches!(&exhausted, OrbitError::DeliveryRefused { refusal, .. }
-            if refusal.error_code() == "base_chase_exhausted"),
-        "exhaustion must hold completion for the drain, not fail and strand review: {exhausted}"
-    );
+    assert_base_chase_exhausted(&exhausted, "first-run");
     assert_eq!(
         chased, 2,
         "ORB-21441: one attempt keeps the two-chase bound"
     );
-    assert_eq!(fx.head(), recovered, "the last certified recovery is kept");
-    assert_eq!(fx.git(&["status", "--porcelain"]), "");
-    assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "chase");
-
-    // The owner drain resumes the stopped completion with its certified
-    // checkpoint, while the new run owns a fresh, bounded attempt ledger.
+    assert!(fx.head() == recovered && fx.git(&["status", "--porcelain"]).is_empty());
+    assert_no_merge_or_landing(fx, host, TaskStatus::Review, "chase");
     let retry = "jrun-chase-retry";
-    let mut resumed = completion_retry_input(&host, &input, RUN_ID, retry);
+    let mut resumed = completion_retry_input(host, &input, RUN_ID, retry);
     for chase in 1..=2 {
-        let conflict = completion_conflict(action(&host, "pr_complete", &resumed));
-        recover_completion_in_run(&fx, &host, &conflict, &format!("retry {chase}\n"), retry);
+        let conflict = completion_conflict(action(host, "pr_complete", &resumed));
+        recover_completion_in_run(fx, host, &conflict, &format!("retry {chase}\n"), retry);
         fx.commit_on_base(FEATURE, &format!("base during retry {chase}\n"));
     }
-    let exhausted_retry = action_err(&host, "pr_complete", &resumed);
-    assert!(
-        matches!(exhausted_retry, OrbitError::DeliveryRefused { refusal, .. }
-        if refusal.error_code() == "base_chase_exhausted"),
-        "ORB-21441: a resumed attempt also stops after two chases"
-    );
-    assert_eq!(
-        host.rebase_recovery_attempts(retry, COMPLETE_STEP)
+    let attempts = |run: &str| {
+        host.rebase_recovery_attempts(run, COMPLETE_STEP)
             .unwrap()
-            .len(),
-        2
-    );
+            .len()
+    };
+    assert_base_chase_exhausted(&action_err(host, "pr_complete", &resumed), "resumed");
+    assert_eq!(attempts(retry), 2);
     let final_retry = "jrun-chase-stable";
-    resumed = completion_retry_input(&host, &input, retry, final_retry);
-    let conflict = completion_conflict(action(&host, "pr_complete", &resumed));
-    recover_completion_in_run(&fx, &host, &conflict, "resolved after yield\n", final_retry);
+    resumed = completion_retry_input(host, &input, retry, final_retry);
+    let conflict = completion_conflict(action(host, "pr_complete", &resumed));
+    recover_completion_in_run(fx, host, &conflict, "resolved after yield\n", final_retry);
     fx.script_checks(&["dirty", "success"]);
-    let completed = action_ok(&host, "pr_complete", &resumed);
-    assert_eq!(completed["merge"]["merged"], true);
-    assert_eq!(host.status(TASK_ID), TaskStatus::Done);
-    assert_eq!(
-        host.rebase_recovery_attempts(RUN_ID, COMPLETE_STEP)
-            .unwrap()
-            .len(),
-        chased + 1
-    );
-    assert_eq!(
-        host.rebase_recovery_attempts(final_retry, COMPLETE_STEP)
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(complete_ok(host, &resumed)["merge"]["merged"], true);
+    status_is(host, TaskStatus::Done, "chase-stable");
+    assert_eq!(attempts(RUN_ID), chased + 1);
+    assert_eq!(attempts(final_retry), 1);
 }
 
 /// Copy the certified source checkpoint and authenticate the same-job retry
@@ -5408,9 +4667,8 @@ fn completion_retry_input(host: &DeliveryHost, input: &Value, source: &str, retr
     for (run, parent, state) in [(source, None, "held"), (retry, Some(source), "running")] {
         locked(&host.runs).entry(run.into()).or_insert_with(|| {
             serde_json::from_value(json!({
-                "run_id": run, "job_id": "task_pr_pipeline", "attempt": 1,
-                "state": state, "scheduled_at": Utc::now(), "created_at": Utc::now(),
-                "retry_source_run_id": parent,
+                "run_id": run, "job_id": "task_pr_pipeline", "attempt": 1, "state": state,
+                "scheduled_at": Utc::now(), "created_at": Utc::now(), "retry_source_run_id": parent,
             }))
             .unwrap()
         });
@@ -5442,9 +4700,9 @@ fn recover_completion(
     fx: &Fixture,
     host: &DeliveryHost,
     conflict: &RecoverableVcsConflict,
-    resolution: &str,
+    res: &str,
 ) -> String {
-    recover_completion_in_run(fx, host, conflict, resolution, RUN_ID)
+    recover_completion_in_run(fx, host, conflict, res, RUN_ID)
 }
 
 fn recover_completion_in_run(
@@ -5463,7 +4721,7 @@ fn recover_completion_in_run(
             run_id,
             COMPLETE_STEP,
             &RebaseRecoveryAttemptScope {
-                workspace_path: path_str(&fx.repo).to_string(),
+                workspace_path: path_str(&fx.repo).into(),
                 head_sha_before: fx.candidate.clone(),
                 target_base_sha: conflict.target_base_sha.clone(),
             },
@@ -5473,21 +4731,13 @@ fn recover_completion_in_run(
         run_id,
         COMPLETE_STEP,
         &json!({
-            "run_id": run_id,
-            "step_id": COMPLETE_STEP,
-            "task_ids": [TASK_ID],
-            "workspace_path": fx.repo,
-            "head": BRANCH,
-            "head_sha_before": fx.candidate,
+            "run_id": run_id, "step_id": COMPLETE_STEP, "task_ids": [TASK_ID],
+            "workspace_path": fx.repo, "head": BRANCH, "head_sha_before": fx.candidate,
             "original_base_sha": conflict.original_base_sha,
             "base_ref": format!("refs/heads/{BASE}"),
-            "target_base_sha": conflict.target_base_sha,
-            "base_sha": conflict.target_base_sha,
-            "remote_sha_before": fx.candidate,
-            "head_sha": head,
-            "companion_paths": [],
-            "rewritten": true,
-            "recovery_attempt": attempt,
+            "target_base_sha": conflict.target_base_sha, "base_sha": conflict.target_base_sha,
+            "remote_sha_before": fx.candidate, "head_sha": head,
+            "companion_paths": [], "rewritten": true, "recovery_attempt": attempt,
         }),
     )
     .unwrap();
@@ -5515,38 +4765,28 @@ fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> bool {
         .success()
 }
 
-fn required_validation_without_commands_is_a_no_op(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn required_validation_without_commands_is_a_no_op(fx: &Fixture, host: &DeliveryHost) {
     fx.write_repo("untracked.txt", "left behind\n");
-    let validated = validate_ok(&fx, &host);
-    assert_eq!(validated["decision"], "skipped_no_required_commands");
-    assert_eq!(validated["commands"], json!([]));
-    assert_eq!(validated["validation"], json!([]));
-    // The skip still names the candidate it observed, for a later reader to
-    // bind; nothing claims a command ran on it.
-    assert_eq!(validated["tested_head"], fx.candidate.as_str());
-    assert_eq!(validated["branch"], BRANCH);
-    assert_eq!(validated["base_sha"], fx.base_sha.as_str());
-    assert!(validated.get("tested_tree").is_none(), "{validated}");
-    assert!(locked(&host.artifacts).is_empty());
+    let validated = validate_ok(fx, host);
+    fields!(validated, "no-op"; "decision" => "skipped_no_required_commands", "branch" => BRANCH);
+    fields!(validated, "no-op"; "commands" => json!([]), "validation" => json!([]));
+    let (cand, base) = (fx.candidate.as_str(), fx.base_sha.as_str());
+    fields!(validated, "no-op"; "tested_head" => cand, "base_sha" => base);
+    assert!(validated.get("tested_tree").is_none() && locked(&host.artifacts).is_empty());
 }
 
-fn claimed_validation_without_commands_is_a_recorded_no_op(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn claimed_validation_without_commands_is_a_recorded_no_op(fx: &Fixture, host: &DeliveryHost) {
     let input = fx.claim_input();
-    let validated = action_ok(&host, "claim_validate", &input);
-    assert_eq!(validated["decision"], "skipped_no_required_commands");
-    assert!(validated["note"].is_string(), "{validated}");
-    assert_eq!(validated["commands"], json!([]));
-    assert_eq!(validated["validation"], json!([]));
-    assert_eq!(validated["tested_head"], fx.candidate.as_str());
-    assert!(locked(&host.claim_logs).is_empty());
-    let mut handoff_input = input.clone();
-    handoff_input["candidate"] = validated["candidate"].clone();
-    handoff_input["validation"] = validated["validation"].clone();
-    let handed = action_ok(&host, "claim_handoff", &handoff_input);
-    assert_eq!(handed["handed_off"], true);
-    assert_eq!(handed["merged"], false);
+    let validated = claim_ok(host, &input);
+    fields!(validated, "claimed"; "decision" => "skipped_no_required_commands");
+    fields!(validated, "claimed"; "commands" => json!([]), "validation" => json!([]));
+    assert_eq!(validated["tested_head"], fx.candidate);
+    assert!(validated["note"].is_string() && locked(&host.claim_logs).is_empty());
+    let mut handoff_in = input;
+    handoff_in["candidate"] = validated["candidate"].clone();
+    handoff_in["validation"] = validated["validation"].clone();
+    let handed = action_ok(host, "claim_handoff", &handoff_in);
+    fields!(handed, "handed"; "handed_off" => true, "merged" => false);
     let handoffs = locked(&host.handoffs);
     assert_eq!(handoffs.len(), 1);
     assert!(handoffs[0].validation.is_empty());
@@ -5555,41 +4795,33 @@ fn claimed_validation_without_commands_is_a_recorded_no_op(sandbox: &Path) {
         handoffs[0].candidate.delivery,
         HandoffDelivery::LocalCandidate
     );
-    assert!(
-        !handoffs[0].execution_summary.contains("validation passed"),
-        "a handoff that ran no check must not report one passing: {}",
-        handoffs[0].execution_summary
-    );
+    assert!(!handoffs[0].execution_summary.contains("validation passed"));
 }
 
 /// A leaf that ran the before-PR gate hands its review off as typed evidence for the exact candidate, and a leaf without it reports `not_required` rather than inventing a review [ORB-13895].
-fn claimed_handoff_carries_before_pr_evidence_only_for_its_candidate(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let mut input = fx.claim_input();
-    let validated = action_ok(&host, "claim_validate", &input);
-    input["candidate"] = validated["candidate"].clone();
-    input["validation"] = validated["validation"].clone();
+fn claimed_handoff_carries_before_pr_evidence_only_for_its_candidate(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let mut input = claim_handoff_in(fx, host, "local");
+    input["base_sha"] = json!(fx.base_sha);
     let evidence = |head: &str| {
         json!({
-            "attempt_id": "attempt-1",
-            "verdict": "accept_with_fixes",
-            "reviewed_head_sha": head,
-            "reviewed_base_sha": fx.base_sha,
-            "reviewer_commit": head,
-            "reviewer_crew": "reviewer",
-            "reviewer_run_id": "leaf-run",
+            "attempt_id": "attempt-1", "verdict": "accept_with_fixes",
+            "reviewed_head_sha": head, "reviewed_base_sha": fx.base_sha,
+            "reviewer_commit": head, "reviewer_crew": "reviewer", "reviewer_run_id": "leaf-run",
             "certificate": {"path": "review-gate.json", "sha256": "0".repeat(64)},
         })
     };
     let mut moved = input.clone();
     moved["review_evidence"] = evidence(&fx.base_sha);
-    let refused = action_err(&host, "claim_handoff", &moved);
-    assert!(matches!(refused, OrbitError::PolicyDenied(_)), "{refused}");
+    let denied = action_err(host, "claim_handoff", &moved);
+    assert!(matches!(denied, OrbitError::PolicyDenied(_)));
     assert!(host.handoffs().is_empty());
     let mut reviewed = input.clone();
     reviewed["review_evidence"] = evidence(&fx.candidate);
-    action_ok(&host, "claim_handoff", &reviewed);
-    action_ok(&host, "claim_handoff", &input);
+    action_ok(host, "claim_handoff", &reviewed);
+    action_ok(host, "claim_handoff", &input);
     let handoffs = locked(&host.handoffs);
     assert_eq!(handoffs[0].review.policy, ReviewTiming::BeforePr);
     let carried = handoffs[0].review.evidence().unwrap();
@@ -5605,18 +4837,17 @@ fn claimed_handoff_carries_before_pr_evidence_only_for_its_candidate(sandbox: &P
 fn claimed_handoff_without_logs_is_refused_when_commands_are_required(sandbox: &Path) {
     let (fx, host) = fx_host_requiring(sandbox, &["true"]);
     let mut input = fx.claim_input();
-    let validated = action_ok(&host, "claim_validate", &input);
-    assert_eq!(validated["decision"], "passed");
-    assert_eq!(locked(&host.claim_logs).len(), 1);
-    input["candidate"] = validated["candidate"].clone();
-    input["validation"] = json!([]);
-    let refused = action_err(&host, "claim_handoff", &input);
-    assert!(matches!(refused, OrbitError::PolicyDenied(_)), "{refused}");
+    let validated = claim_ok(&host, &input);
+    assert!(validated["decision"] == "passed" && locked(&host.claim_logs).len() == 1);
+    (input["candidate"], input["validation"]) = (validated["candidate"].clone(), json!([]));
+    let denied = action_err(&host, "claim_handoff", &input);
+    assert!(matches!(denied, OrbitError::PolicyDenied(_)));
     assert!(host.handoffs().is_empty());
 }
 
 /// A recorded admitted review gate's output for attempt `attempt_id` in lineage `lineage`, reviewed by `codex / review-model`.
 fn admitted_review(attempt_id: &str, lineage: &str) -> Value {
+    let zero = "0".repeat(40);
     serde_json::to_value(ReviewGateAdmissionOutput::Admitted(Box::new(
         ReviewGateAdmitted {
             decision: ReviewGateDecision::Admitted,
@@ -5639,10 +4870,10 @@ fn admitted_review(attempt_id: &str, lineage: &str) -> Value {
             owed_evidence: Vec::new(),
             owner_owed_evidence: Vec::new(),
             host_validation: Vec::new(),
-            base_sha: "0".repeat(40),
-            base_tree: "0".repeat(40),
-            head_sha: "0".repeat(40),
-            head_tree: "0".repeat(40),
+            base_sha: zero.clone(),
+            base_tree: zero.clone(),
+            head_sha: zero.clone(),
+            head_tree: zero,
             implementation_commit_count: 1,
             task_meaning_digest: "digest".into(),
             task_selectors: BTreeMap::new(),
@@ -5662,129 +4893,116 @@ fn a_failure_handoff_releases_the_run_s_review_attempts_even_for_a_bundle(sandbo
     let fx = Fixture::new(sandbox);
     let host = DeliveryHost::new(&fx.repo, TaskStatus::Review);
     host.publish_pr(TASK_ID);
-    let admission =
-        |attempt: &str| admitted_review(attempt, "ws/T-LANDING/agent-main/jrun-landing");
-    let handoff = action_ok(
-        &host,
-        "pr_failure_handoff",
-        &json!({ "failed_step_id": "re_review", "error_code": "pipeline_step_failed", "error_message": "reviewer exceeded its wall clock", "run_id": RUN_ID, "job_input": {"task_ids": [TASK_ID]}, "pipeline": { "worktree": {"job_run_id": RUN_ID, "workspace_path": fx.repo}, "review_gate_admit": admission("rvw-first-1"), "re_review_gate_admit": admission("rvw-first-2"), }, }),
-    );
-    let released = host
+    let admit = |attempt: &str| admitted_review(attempt, "ws/T-LANDING/agent-main/jrun-landing");
+    let timeout = "reviewer exceeded its wall clock";
+    let mut input = failure_input(&fx, "re_review", "pipeline_step_failed", timeout);
+    input["pipeline"]["review_gate_admit"] = admit("rvw-first-1");
+    input["pipeline"]["re_review_gate_admit"] = admit("rvw-first-2");
+    let handoff = handoff_ok(&host, &input);
+    let released: Vec<_> = host
         .releases()
         .into_iter()
-        .map(|request| (request.run_id, request.attempt_id))
-        .collect::<Vec<_>>();
+        .map(|req| (req.run_id, req.attempt_id))
+        .collect();
+    let expected = [
+        (RUN_ID.into(), "rvw-first-1".into()),
+        (RUN_ID.into(), "rvw-first-2".into()),
+    ];
+    assert_eq!(released, expected);
+    status_is(&host, TaskStatus::Review, &handoff.to_string());
+    assert_eq!(pr_head(&fx), None);
+    let bundle = json!({
+        "failed_step_id": "review_gate", "error_code": "pipeline_step_failed",
+        "error_message": timeout, "run_id": "jrun-bundle",
+        "job_input": {"task_ids": [TASK_ID, "T-BUNDLED"]},
+        "pipeline": {"review_gate_admit": admit("rvw-bundle-1")},
+    });
+    handoff_err(&host, &bundle);
     assert_eq!(
-        released,
-        vec![
-            (RUN_ID.to_string(), "rvw-first-1".to_string()),
-            (RUN_ID.to_string(), "rvw-first-2".to_string()),
-        ]
-    );
-    assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{handoff}");
-    assert_eq!(fx.forge_state("pr-head"), None);
-    action_err(
-        &host,
-        "pr_failure_handoff",
-        &json!({ "failed_step_id": "review_gate", "error_code": "pipeline_step_failed", "error_message": "reviewer exceeded its wall clock", "run_id": "jrun-bundle", "job_input": {"task_ids": [TASK_ID, "T-BUNDLED"]}, "pipeline": {"review_gate_admit": admission("rvw-bundle-1")}, }),
-    );
-    assert_eq!(
-        host.releases()
-            .last()
-            .map(|request| request.attempt_id.as_str()),
-        Some("rvw-bundle-1"),
-        "the bundle's failed reviewer step still closed its attempt"
+        host.releases().last().map(|req| req.attempt_id.as_str()),
+        Some("rvw-bundle-1")
     );
 }
 
 /// The shipped `task_pr_pipeline` failure hook, run after its `worktree` step fails: the engine dispatches the hook with the run's checkpoints so far, which hold no `worktree` entry.
 fn run_shipped_worktree_failure(host: &DeliveryHost) -> Result<(), String> {
     let shipped = shipped_job("task_pr_pipeline.yaml");
-    let mut job = job_asset(json!([{
-        "id": "worktree",
-        "spec": { "type": "deterministic", "action": "test_stub_worktree", "config": {} },
-    }]));
+    let mut job = job_asset(json!([stub_step("worktree")]));
     job.failure_activity = shipped.failure_activity.clone();
-    let catalog = activity_catalog(&["pr_failure_handoff"]);
-    resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
+    let cat = activity_catalog(&["pr_failure_handoff"]);
+    resolve_job_catalog_refs_for_execution(&mut job, &cat).unwrap();
     run_job(host, &job)
 }
 
 /// [ORB-17710] A `worktree` step that fails before its checkpoint leaves the run without a checkout.
-fn a_worktree_step_failure_ends_the_failure_hook_as_no_candidate(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn a_worktree_step_failure_ends_the_failure_hook_as_no_candidate(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     let remote_before = fx.remote_tip(BRANCH);
     host.fail("test_stub_worktree", WORKTREE_FAILURE);
-    let error = run_shipped_worktree_failure(&host).unwrap_err();
-    assert!(error.contains(WORKTREE_FAILURE));
-    assert!(!error.contains("missing pipeline.worktree checkpoint"));
+    let err = run_shipped_worktree_failure(host).unwrap_err();
+    has!(err, "worktree"; WORKTREE_FAILURE);
+    lacks!(err, "worktree"; "missing pipeline.worktree checkpoint");
     let checkpoints = host.failure_checkpoints();
-    let [(activity, failed_step, output)] = checkpoints.as_slice() else {
+    let [(act, failed_step, output)] = checkpoints.as_slice() else {
         panic!("the hook completes once and is checkpointed: {checkpoints:?}");
     };
-    assert_eq!(activity, "pr_failure_handoff");
-    assert_eq!(failed_step, "worktree");
+    assert_eq!(
+        (act.as_str(), failed_step.as_str()),
+        ("pr_failure_handoff", "worktree")
+    );
     assert_eq!(output["decision"], "no_candidate", "{output}");
-    assert_eq!(fx.forge_state("pr-head"), None, "no PR is opened");
-    assert_eq!(fx.remote_tip(BRANCH), remote_before, "nothing was pushed");
-    assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
+    assert_eq!(pr_head(fx), None);
+    assert_eq!(fx.remote_tip(BRANCH), remote_before);
+    status_is(host, TaskStatus::InProgress, "worktree");
 }
 
 /// [ORB-17710] The no-op closes the run's admitted review attempts first and touches nothing else.
 fn a_failure_before_the_worktree_checkpoint_releases_reviews_and_a_later_gap_is_refused(
-    sandbox: &Path,
+    fx: &Fixture,
+    host: &DeliveryHost,
 ) {
-    let (fx, host) = fx_host(sandbox);
     let admission = admitted_review("rvw-worktree-1", "ws/T-LANDING/agent-main/jrun-landing");
-    let handoff = action_ok(
-        &host,
-        "pr_failure_handoff",
-        &json!({ "failed_step_id": "worktree", "error_code": "pipeline_step_failed", "error_message": WORKTREE_FAILURE, "run_id": RUN_ID, "job_input": {"task_ids": [TASK_ID]}, "pipeline": {"review_gate_admit": admission}, }),
-    );
-    assert_eq!(handoff["decision"], "no_candidate", "{handoff}");
-    let released = host
-        .releases()
-        .into_iter()
-        .map(|request| request.attempt_id)
-        .collect::<Vec<_>>();
-    assert_eq!(released, vec!["rvw-worktree-1".to_string()]);
-    assert_eq!(fx.forge_state("pr-head"), None, "no PR is opened");
-    assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
-    let error = action_err(
-        &host,
-        "pr_failure_handoff",
-        &json!({ "failed_step_id": "implement_bundle", "error_code": "pipeline_step_failed", "error_message": "implementer exited", "run_id": RUN_ID, "job_input": {"task_ids": [TASK_ID]}, "pipeline": {}, }),
-    );
-    assert!(
-        error
-            .to_string()
-            .contains("missing pipeline.worktree checkpoint")
-    );
+    let input = json!({
+        "failed_step_id": "worktree", "error_code": "pipeline_step_failed",
+        "error_message": WORKTREE_FAILURE, "run_id": RUN_ID,
+        "job_input": {"task_ids": [TASK_ID]}, "pipeline": {"review_gate_admit": admission},
+    });
+    assert_eq!(handoff_ok(host, &input)["decision"], "no_candidate");
+    assert_released(host, &["rvw-worktree-1"], "before-worktree");
+    assert_eq!(pr_head(fx), None, "no PR is opened");
+    status_is(host, TaskStatus::InProgress, "before-worktree");
+    let later = json!({
+        "failed_step_id": "implement_bundle", "error_code": "pipeline_step_failed",
+        "error_message": "implementer exited", "run_id": RUN_ID,
+        "job_input": {"task_ids": [TASK_ID]}, "pipeline": {},
+    });
+    has!(handoff_err(host, &later), "later-gap"; "missing pipeline.worktree checkpoint");
 }
 
 /// Owner revalidation records only uncovered reviewer paths, with review provenance.
 #[test]
 fn review_revalidation_widening() {
     isolated("review_revalidation_widening", |sandbox| {
-        for (name, selectors, files, uncovered, revalidate) in rows_by_name! {
+        let quoted_files = &[
+            ("docs/café.md", "already covered\n"),
+            ("docs/new\nline.md", "newline name\n"),
+            ("docs/quote\".md", "quote name\n"),
+            ("docs/trailing.md ", "trailing space\n"),
+        ][..];
+        let quoted_uncov = &["docs/new\nline.md", "docs/quote\".md", "docs/trailing.md "][..];
+        let rows = rows_by_name! {
             "review_revalidation_widens_selectors_for_a_reviewer_change_outside_task_ownership" => (
-                &["file:src/feature.txt"][..],
-                &[("docs/fix.md", "reviewer fix\n")][..],
-                &["docs/fix.md"][..],
-                true
+                &["file:src/feature.txt"][..], &[("docs/fix.md", "reviewer fix\n")][..],
+                &["docs/fix.md"][..], true
             );
             "review_revalidation_preserves_quoted_reviewer_filenames" => (
                 &["file:src/feature.txt", "file:docs/café.md"][..],
-                &[
-                    ("docs/café.md", "already covered\n"),
-                    ("docs/new\nline.md", "newline name\n"),
-                    ("docs/quote\".md", "quote name\n"),
-                    ("docs/trailing.md ", "trailing space\n"),
-                ][..],
-                &["docs/new\nline.md", "docs/quote\".md", "docs/trailing.md "][..],
-                false
+                quoted_files, quoted_uncov, false
             )
-        } {
+        };
+        for (name, selectors, files, uncovered, revalidate) in rows {
             run_named_row(sandbox, name, |row| {
                 let (fx, host) = fx_host(row);
                 host.set_context_files(TASK_ID, selectors);
@@ -5795,7 +5013,6 @@ fn review_revalidation_widening() {
                 let mut input = fx.validate_input();
                 input["ownership_base_sha"] = json!(fx.candidate);
                 let validated = action_ok(&host, "candidate_validate", &input);
-
                 let owned: Vec<_> = files.iter().map(|(path, _)| *path).collect();
                 assert_eq!(validated["owned_paths"], json!(owned), "{name}");
                 assert_eq!(
@@ -5803,20 +5020,14 @@ fn review_revalidation_widening() {
                     fixed_head,
                     "{name}: validation changes no commit"
                 );
-                assert_eq!(
-                    host.widenings(),
-                    vec![(
-                        TASK_ID.to_string(),
-                        ContextWideningStep::Review,
-                        "candidate_validate".to_string(),
-                        uncovered
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>(),
-                    )],
-                    "{name}: only uncovered literal paths widen"
-                );
-
+                let paths: Vec<_> = uncovered.iter().map(ToString::to_string).collect();
+                let expected = vec![(
+                    TASK_ID.into(),
+                    ContextWideningStep::Review,
+                    "candidate_validate".into(),
+                    paths,
+                )];
+                assert_eq!(host.widenings(), expected, "{name}");
                 if revalidate {
                     action_ok(&host, "candidate_validate", &input);
                     assert_eq!(
@@ -5831,212 +5042,197 @@ fn review_revalidation_widening() {
 }
 
 /// [ORB-13989] A reviewer commit that fails owner revalidation rejects the candidate.
-fn a_failed_review_revalidation_rejects_and_preserves_both_commits(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let fixed_head = fx.commit("src/feature.txt", "reviewer fix\n");
-    let handoff = action_ok(
-        &host,
-        "pr_failure_handoff",
-        &json!({ "failed_step_id": "review_validate", "error_code": "pipeline_step_failed", "error_message": "required validation 'make test' did not pass", "run_id": RUN_ID, "job_input": {"task_ids": [TASK_ID], "base_branch": BASE, "base_sync": "local"}, "pipeline": { "worktree": {"job_run_id": RUN_ID, "workspace_path": fx.repo}, "sync_base": {"head": BRANCH, "base": BASE, "base_ref": BASE}, "review_gate_admit": admitted_review( "rvw-fixes-1", "ws/T-LANDING/agent-main/jrun-landing", ), "review_gate_settle": { "gate": "passed", "verdict": "accept_with_fixes", "reviewed_head_sha": fixed_head, "implementation_head_sha": fx.candidate, "reviewer_fixed": true, }, }, }),
-    );
-    assert_eq!(handoff["decision"], "blocked_review_gate", "{handoff}");
-    assert_eq!(handoff["partial_repair_commit"], Value::Null, "{handoff}");
-    assert_eq!(fx.head(), fixed_head, "nothing is amended or added");
+fn a_failed_review_revalidation_rejects_and_preserves_both_commits(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let fixed_head = fx.commit(FEATURE, "reviewer fix\n");
+    let err_msg = "required validation 'make test' did not pass";
+    let mut input = sync_handoff(fx, "review_validate", "pipeline_step_failed", err_msg);
+    input["pipeline"]["review_gate_admit"] =
+        admitted_review("rvw-fixes-1", "ws/T-LANDING/agent-main/jrun-landing");
+    input["pipeline"]["review_gate_settle"] = json!({
+        "gate": "passed", "verdict": "accept_with_fixes", "reviewed_head_sha": fixed_head,
+        "implementation_head_sha": fx.candidate, "reviewer_fixed": true,
+    });
+    let handoff = handoff_ok(host, &input);
+    fields!(handoff, "reval"; "decision" => "blocked_review_gate");
+    assert_eq!(handoff["partial_repair_commit"], Value::Null);
+    assert_eq!(fx.head(), fixed_head);
     assert_eq!(fx.git(&["rev-parse", "HEAD^"]), fx.candidate);
-    assert_eq!(fx.remote_tip(BRANCH), fixed_head, "both commits are pushed");
-    assert_eq!(fx.forge_state("pr-head"), None, "no PR is opened");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
+    assert_eq!(fx.remote_tip(BRANCH), fixed_head);
+    assert_eq!(pr_head(fx), None);
+    status_is(host, TaskStatus::Blocked, "reval-reject");
     let history = host.history(TASK_ID);
     let failures: Vec<_> = history
         .iter()
-        .filter_map(|entry| {
-            orbit_types::workflow::RecordedReviewFixValidationFailure::from_entry(entry)
-                .map(|failure| (entry, failure))
+        .filter_map(|ent| {
+            orbit_types::workflow::RecordedReviewFixValidationFailure::from_entry(ent)
+                .map(|fail| (ent, fail))
         })
         .collect();
     assert_eq!(failures.len(), 1);
-    let (entry, failure) = &failures[0];
-    assert_eq!(failure.schema_version, 1);
-    assert_eq!(failure.run_id, RUN_ID);
-    assert_eq!(failure.attempt_id.as_deref(), Some("rvw-fixes-1"));
-    assert_eq!(failure.candidate_commit, fixed_head);
-    assert!(entry.decision.is_none(), "no new task decision shape");
+    let (ent, fail) = &failures[0];
+    assert_eq!((fail.schema_version, fail.run_id.as_str()), (1, RUN_ID));
+    assert_eq!(
+        (fail.attempt_id.as_deref(), fail.candidate_commit.as_str()),
+        (Some("rvw-fixes-1"), fixed_head.as_str())
+    );
+    assert!(ent.decision.is_none(), "no new task decision shape");
     let comments = host.comments(TASK_ID);
     let comment = comments.last().unwrap();
     assert_failure_comment(&comment.message);
-    assert_eq!((entry.at, &entry.by), (comment.at, &comment.by));
-    assert_eq!(
-        orbit_types::workflow::review_fix_validation_failure_times(&history, &comments),
-        vec![comment.at],
-        "the typed event and its escalation comment count once"
-    );
+    assert_eq!((ent.at, &ent.by), (comment.at, &comment.by));
+    let times = orbit_types::workflow::review_fix_validation_failure_times(&history, &comments);
+    assert_eq!(times, vec![comment.at]);
     let legacy = TaskComment {
         actor: None,
         at: comment.at,
-        by: "system".to_string(),
-        message: concat!(
-            "## Review gate escalation\n\n",
-            "Verdict: `reject`. The reviewer's fixes did not pass owner revalidation."
-        )
-        .to_string(),
+        by: "system".into(),
         operation_id: None,
+        message: concat!(
+            "## Review gate escalation\n\nVerdict: `reject`. ",
+            "The reviewer's fixes did not pass owner revalidation.",
+        )
+        .into(),
     };
-    assert_eq!(
-        orbit_types::workflow::review_fix_validation_failure_times(&[], &[legacy]),
-        Vec::<chrono::DateTime<chrono::Utc>>::new(),
-        "comment-only escalation prose no longer counts without the typed history event"
-    );
-    assert_eq!(
-        host.releases()
-            .into_iter()
-            .map(|request| request.attempt_id)
-            .collect::<Vec<_>>(),
-        vec!["rvw-fixes-1".to_string()],
-        "the admitted attempt is closed"
-    );
+    assert!(orbit_types::workflow::review_fix_validation_failure_times(&[], &[legacy]).is_empty());
+    assert_released(host, &["rvw-fixes-1"], "reval-reject");
 }
 
-fn a_reviewer_timeout_preserves_its_candidate_and_requeues_without_blocking(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let handoff = action_ok(
-        &host,
-        "pr_failure_handoff",
-        &json!({ "failed_step_id": "review", "error_code": ReviewGateRefusal::TimeoutIncomplete.error_code(), "error_message": "review_timeout_incomplete: reviewer exceeded its wall clock", "run_id": RUN_ID, "job_input": {"task_ids": [TASK_ID], "base_branch": BASE, "base_sync": "local"}, "pipeline": { "worktree": {"job_run_id": RUN_ID, "workspace_path": fx.repo}, "sync_base": {"head": BRANCH, "base": BASE, "base_ref": BASE}, "review_gate_admit": admitted_review("rvw-partial", "lineage"), }, }),
+fn a_reviewer_timeout_preserves_its_candidate_and_requeues_without_blocking(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let code = ReviewGateRefusal::TimeoutIncomplete.error_code();
+    let msg = "review_timeout_incomplete: reviewer exceeded its wall clock";
+    let mut input = sync_handoff(fx, "review", code, msg);
+    input["pipeline"]["review_gate_admit"] = admitted_review("rvw-partial", "lineage");
+    assert_eq!(
+        handoff_ok(host, &input)["decision"],
+        "incomplete_review_timeout"
     );
-    assert_eq!(handoff["decision"], "incomplete_review_timeout");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Backlog);
+    status_is(host, TaskStatus::Backlog, "reviewer-timeout");
     assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
-    assert_eq!(fx.forge_state("pr-head"), None);
+    assert_eq!(pr_head(fx), None);
 }
 
 /// Seed the persisted evidence hold; provenance stays optional so the forged
 /// agent-written artifact is still exercised independently of a system hold.
+fn write_evidence_hold(host: &DeliveryHost, hold: &Value) {
+    let key = (TASK_ID.into(), "review-evidence-hold.json".into());
+    locked(&host.artifacts).insert(key, serde_json::to_vec(hold).unwrap());
+}
+
 fn seed_evidence_hold(fx: &Fixture, host: &DeliveryHost, attempt: &str, system: bool) -> Value {
     let hold = json!({
         "schema_version": 1, "attempt_id": attempt, "lineage_key": "lineage", "run_id": RUN_ID,
         "candidate": {"commit": fx.candidate, "tree": fx.git(&["rev-parse", "HEAD^{tree}"])},
         "task_meaning_digest": "meaning",
-        "requirements": [{"kind": "native_os", "name": "macOS native", "command": "native run", "artifact": "macos.json"}],
+        "requirements": [{
+            "kind": "native_os", "name": "macOS native",
+            "command": "native run", "artifact": "macos.json",
+        }],
     });
-    locked(&host.artifacts).insert(
-        (TASK_ID.into(), "review-evidence-hold.json".into()),
-        serde_json::to_vec(&hold).unwrap(),
-    );
+    write_evidence_hold(host, &hold);
     if system {
-        locked(&host.artifact_creators).insert(
-            (TASK_ID.into(), "review-evidence-hold.json".into()),
-            "system".into(),
-        );
+        let key = (TASK_ID.into(), "review-evidence-hold.json".into());
+        locked(&host.artifact_creators).insert(key, "system".into());
     }
     hold
+}
+
+fn awaiting_evidence_in(fx: &Fixture, msg: &str) -> Value {
+    sync_handoff(
+        fx,
+        "review_gate_admit",
+        ReviewGateRefusal::AwaitingEvidence.error_code(),
+        msg,
+    )
+}
+
+fn assert_handoff_outcome(
+    host: &DeliveryHost,
+    input: &Value,
+    decision: &str,
+    status: TaskStatus,
+    ctx: &str,
+) {
+    assert_eq!(handoff_ok(host, input)["decision"], decision, "{ctx}");
+    status_is(host, status, ctx);
 }
 
 fn an_external_evidence_handoff_holds_while_a_substantive_rejection_blocks(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     seed_evidence_hold(&fx, &host, "rvw-held", true);
-    // Settlement never reaches the handoff with a hold: it ends the run held. The hold reaches the handoff only as an admission refusal.
-    let mut input = json!({
-        "failed_step_id": "review_gate_admit", "error_code": ReviewGateRefusal::AwaitingEvidence.error_code(),
-        "error_message": "review_awaiting_evidence: native macOS run", "run_id": RUN_ID,
-        "job_input": {"task_ids": [TASK_ID], "base_branch": BASE, "base_sync": "local"},
-        "pipeline": {"worktree": {"job_run_id": RUN_ID, "workspace_path": fx.repo},
-            "sync_base": {"head": BRANCH, "base": BASE, "base_ref": BASE}},
-    });
-    let held = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(held["decision"], "awaiting_review_evidence");
-    assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
-    assert_eq!(fx.forge_state("pr-head"), None);
+    let mut input = awaiting_evidence_in(&fx, "review_awaiting_evidence: native macOS run");
+    let (wait, blk) = ("awaiting_review_evidence", "blocked_review_gate");
+    let (inp, bld) = (TaskStatus::InProgress, TaskStatus::Blocked);
+    assert_handoff_outcome(&host, &input, wait, inp, "held");
+    assert_eq!(pr_head(&fx), None);
     input["failed_step_id"] = json!("review_gate_settle");
     input["error_code"] = json!(ReviewGateRefusal::Blocked.error_code());
     input["error_message"] = json!("review_gate_blocked: changes_required; wrong approach");
-    let rejected = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(rejected["decision"], "blocked_review_gate");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
-    let forged_fx = Fixture::new(sandbox);
-    let forged_host = DeliveryHost::new(&forged_fx.repo, TaskStatus::InProgress);
+    assert_handoff_outcome(&host, &input, blk, bld, "rejected");
+    let (forged_fx, forged_host) = fx_host(sandbox);
     seed_evidence_hold(&forged_fx, &forged_host, "rvw-forged", false);
-    let forged = action_ok(
-        &forged_host,
-        "pr_failure_handoff",
-        &json!({ "failed_step_id": "review_gate_admit", "error_code": ReviewGateRefusal::AwaitingEvidence.error_code(), "error_message": "review_awaiting_evidence: native macOS run", "run_id": RUN_ID, "job_input": {"task_ids": [TASK_ID], "base_branch": BASE, "base_sync": "local"}, "pipeline": {"worktree": {"job_run_id": RUN_ID, "workspace_path": forged_fx.repo}, "sync_base": {"head": BRANCH, "base": BASE, "base_ref": BASE}}, }),
-    );
-    assert_eq!(forged["decision"], "blocked_review_gate");
-    assert_eq!(forged_host.status(TASK_ID), TaskStatus::Blocked);
+    let forged_in = awaiting_evidence_in(&forged_fx, "review_awaiting_evidence: native macOS run");
+    assert_handoff_outcome(&forged_host, &forged_in, blk, bld, "forged");
 }
 
 /// ORB-14651: a requeued evidence-held task is admitted again by a later run.
-fn an_admission_refusal_for_held_evidence_stays_held_not_escalated(sandbox: &Path) {
+fn an_admission_refusal_for_held_evidence_stays_held_not_escalated(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
     const RERUN_ID: &str = "jrun-landing-rerun";
-    let (fx, host) = fx_host(sandbox);
-    // The operator requeue leaves the task in backlog; the rerun's admission moves it back to in-progress and claims it for the rerun before the handoff.
-    locked(&host.tasks).get_mut(TASK_ID).unwrap().job_run_id = Some(RERUN_ID.to_string());
-    let hold = seed_evidence_hold(&fx, &host, "rvw-held", true);
-    // Admission refused before reserving an attempt, so no `review_gate_admit` output reaches the handoff.
-    let mut input = json!({
-        "failed_step_id": "review_gate_admit", "error_code": ReviewGateRefusal::AwaitingEvidence.error_code(),
-        "error_message": "review_awaiting_evidence: named external checks have not arrived for the held candidate",
-        "run_id": RERUN_ID,
-        "job_input": {"task_ids": [TASK_ID], "base_branch": BASE, "base_sync": "local"},
-        "pipeline": {"worktree": {"job_run_id": RERUN_ID, "workspace_path": fx.repo},
-            "sync_base": {"head": BRANCH, "base": BASE, "base_ref": BASE}},
-    });
-    let held = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(held["decision"], "awaiting_review_evidence");
-    assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
-    assert_eq!(fx.forge_state("pr-head"), None);
-    let mut other_candidate = hold.clone();
-    other_candidate["candidate"]["commit"] = json!("0000000000000000000000000000000000000000");
-    locked(&host.artifacts).insert(
-        (TASK_ID.into(), "review-evidence-hold.json".into()),
-        serde_json::to_vec(&other_candidate).unwrap(),
-    );
-    let stale = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(stale["decision"], "blocked_review_gate");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
-    locked(&host.artifacts).insert(
-        (TASK_ID.into(), "review-evidence-hold.json".into()),
-        serde_json::to_vec(&hold).unwrap(),
-    );
-    host.set_status(TASK_ID, TaskStatus::InProgress);
+    locked(&host.tasks).get_mut(TASK_ID).unwrap().job_run_id = Some(RERUN_ID.into());
+    let hold = seed_evidence_hold(fx, host, "rvw-held", true);
+    let waiting =
+        "review_awaiting_evidence: named external checks have not arrived for the held candidate";
+    let mut input = awaiting_evidence_in(fx, waiting);
+    input["run_id"] = json!(RERUN_ID);
+    input["pipeline"]["worktree"]["job_run_id"] = json!(RERUN_ID);
+    let (wait, blk) = ("awaiting_review_evidence", "blocked_review_gate");
+    let (inp, bld) = (TaskStatus::InProgress, TaskStatus::Blocked);
+    assert_handoff_outcome(host, &input, wait, inp, "held");
+    assert_eq!(pr_head(fx), None);
+    let mut other = hold.clone();
+    other["candidate"]["commit"] = json!("0".repeat(40));
+    write_evidence_hold(host, &other);
+    assert_handoff_outcome(host, &input, blk, bld, "stale");
+    write_evidence_hold(host, &hold);
+    host.set_status(TASK_ID, inp);
     input["error_code"] = json!("pipeline_step_failed");
-    let untyped = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(untyped["decision"], "blocked_review_gate", "ORB-15714");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
-    host.set_status(TASK_ID, TaskStatus::InProgress);
+    assert_handoff_outcome(host, &input, blk, bld, "ORB-15714");
+    host.set_status(TASK_ID, inp);
     input["error_message"] = json!("review_gate_stale: completion rebased a reviewed head");
-    let substantive = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(substantive["decision"], "blocked_review_gate");
-    assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
+    assert_handoff_outcome(host, &input, blk, bld, "substantive");
 }
 
 // Fixtures
-fn fixture_push_refuses_non_file_transports_without_network(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
+fn fixture_push_refuses_non_file_transports_without_network(fx: &Fixture, host: &DeliveryHost) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("https://{}/remote.git", listener.local_addr().unwrap());
     fx.git(&["remote", "set-url", "origin", &url]);
-    let refused = std::panic::catch_unwind(|| fx.git(&["push", "origin", BRANCH]));
-    let refusal = refused.unwrap_err().downcast::<String>().unwrap();
+    let refusal = std::panic::catch_unwind(|| fx.git(&["push", "origin", BRANCH]))
+        .unwrap_err()
+        .downcast::<String>()
+        .unwrap();
     assert!(refusal.starts_with("refusing fixture push to non-local origin"));
-    for clear_policy_variable in [false, true] {
-        let mut command = crate::git_test_support::command();
-        command
-            .args(["push", "origin", BRANCH])
-            .current_dir(&fx.repo);
-        if clear_policy_variable {
-            command.env_remove("GIT_ALLOW_PROTOCOL");
+    for clear_var in [false, true] {
+        let mut cmd = crate::git_test_support::command();
+        cmd.args(["push", "origin", BRANCH]).current_dir(&fx.repo);
+        if clear_var {
+            cmd.env_remove("GIT_ALLOW_PROTOCOL");
         }
-        let output = command.output().unwrap();
-        assert!(!output.status.success());
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("transport 'https' not allowed"),
-            "Git must refuse before resolving or connecting: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let out = cmd.output().unwrap();
+        assert!(!out.status.success());
+        has!(String::from_utf8_lossy(&out.stderr), "push"; "transport 'https' not allowed");
     }
-    let error = execute_deterministic_action(
-        &host,
+    let err = execute_deterministic_action(
+        host,
         "git_push",
         &json!({}),
         &fx.push_input(),
@@ -6045,7 +5241,7 @@ fn fixture_push_refuses_non_file_transports_without_network(sandbox: &Path) {
         None,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("transport 'https' not allowed"));
+    has!(err.to_string(), "git_push"; "transport 'https' not allowed");
     assert_eq!(
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
@@ -6077,11 +5273,13 @@ fn fixture_push_guard_checks_all_effective_push_urls(sandbox: &Path) {
                 path_str(&remote),
             ]);
         }
-        let refused = std::panic::catch_unwind(|| fx.git(&["push", "origin", BRANCH]));
-        let refusal = refused.unwrap_err().downcast::<String>().unwrap();
+        let refusal = std::panic::catch_unwind(|| fx.git(&["push", "origin", BRANCH]))
+            .unwrap_err()
+            .downcast::<String>()
+            .unwrap();
         assert!(
             refusal.starts_with("refusing fixture push to non-local origin"),
-            "{case} must refuse before starting git push: {refusal}"
+            "{case}"
         );
         assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
     }
@@ -6089,36 +5287,36 @@ fn fixture_push_guard_checks_all_effective_push_urls(sandbox: &Path) {
 
 /// The tip of `branch` in the bare repository at `bare`, when it has one.
 fn bare_tip(bare: &Path, branch: &str) -> Option<String> {
-    let output = crate::git_test_support::command()
-        .args([
-            "--git-dir",
-            path_str(bare),
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ])
+    let ref_name = format!("refs/heads/{branch}");
+    let args = [
+        "--git-dir",
+        path_str(bare),
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &ref_name,
+    ];
+    let out = crate::git_test_support::command()
+        .args(args)
         .output()
         .unwrap();
-    output
-        .status
+    out.status
         .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// A lease and publication must follow the effective destination, including a
 /// composed rewrite whose decoy already holds the candidate [ORB-17686].
 #[allow(
     clippy::print_stderr,
-    reason = "the isolated row log reads the scenario name from stderr when this destination case fails"
+    reason = "isolated row log reads the scenario name from stderr on destination failure"
 )]
 fn assert_effective_push_destination(sandbox: &Path, case: &str) {
     eprintln!("scenario: effective push destination {case}");
     let (fx, host) = fx_host(sandbox);
-    let push_remote = fx.bare_repo("push.git");
-    let fetch_remote = fx.forge.join("remote.git");
+    let (push_r, fetch_r) = (fx.bare_repo("push.git"), fx.forge.join("remote.git"));
     assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}");
-    assert_eq!(bare_tip(&push_remote, BRANCH), None, "{case}");
+    assert_eq!(bare_tip(&push_r, BRANCH), None, "{case}");
     if case == "composed" {
         let decoy = fx.bare_repo("decoy.git");
         fx.git(&["push", path_str(&decoy), BRANCH]);
@@ -6126,69 +5324,47 @@ fn assert_effective_push_destination(sandbox: &Path, case: &str) {
             bare_tip(&decoy, BRANCH).as_deref(),
             Some(fx.candidate.as_str())
         );
-        fx.git(&[
-            "push",
-            path_str(&push_remote),
-            &format!("{BASE}:refs/heads/{BRANCH}"),
-        ]);
-        fx.git(&[
-            "config",
-            &format!("url.{}.insteadOf", path_str(&decoy)),
-            path_str(&push_remote),
-        ]);
+        let spec = format!("{BASE}:refs/heads/{BRANCH}");
+        fx.git(&["push", path_str(&push_r), &spec]);
+        let key = format!("url.{}.insteadOf", path_str(&decoy));
+        fx.git(&["config", &key, path_str(&push_r)]);
     }
     if case == "pushurl" {
-        fx.git(&["config", "remote.origin.pushurl", path_str(&push_remote)]);
+        fx.git(&["config", "remote.origin.pushurl", path_str(&push_r)]);
     } else {
-        fx.git(&[
-            "config",
-            &format!("url.{}.pushInsteadOf", path_str(&push_remote)),
-            path_str(&fetch_remote),
-        ]);
+        let key = format!("url.{}.pushInsteadOf", path_str(&push_r));
+        fx.git(&["config", &key, path_str(&fetch_r)]);
     }
     if case == "composed" {
-        assert_eq!(
-            fx.git(&["remote", "get-url", "--push", "--all", "origin"]),
-            path_str(&push_remote)
-        );
+        let got = fx.git(&["remote", "get-url", "--push", "--all", "origin"]);
+        assert_eq!(got, path_str(&push_r));
     }
-    // Neither the fetch remote nor the decoy satisfies the destination's lease.
-    let leased = action_err(
-        &host,
-        "git_push",
-        &json!({ "workspace_path": fx.repo, "branch": BRANCH, "lease_remote_sha": fx.candidate }),
-    );
-    assert!(
-        leased.to_string().contains("push_lease_lost"),
-        "{case}: {leased}"
-    );
+    let lease_in = json!({
+        "workspace_path": fx.repo, "branch": BRANCH, "lease_remote_sha": fx.candidate,
+    });
+    has!(push_err(&host, &lease_in), case; "push_lease_lost");
+    let before = (case == "composed").then_some(fx.base_sha.as_str());
+    assert_eq!(bare_tip(&push_r, BRANCH).as_deref(), before, "{case}");
+    let expected = if case == "composed" {
+        "performed_fast_forward"
+    } else {
+        "performed_create"
+    };
     assert_eq!(
-        bare_tip(&push_remote, BRANCH).as_deref(),
-        if case == "composed" {
-            Some(fx.base_sha.as_str())
-        } else {
-            None
-        },
-        "{case}"
-    );
-    let pushed = action_ok(&host, "git_push", &fx.push_input());
-    assert_eq!(
-        pushed["decision"],
-        if case == "composed" {
-            "performed_fast_forward"
-        } else {
-            "performed_create"
-        },
+        push_ok(&host, &fx.push_input())["decision"],
+        expected,
         "{case}"
     );
     assert_eq!(
-        bare_tip(&push_remote, BRANCH).as_deref(),
+        bare_tip(&push_r, BRANCH).as_deref(),
         Some(fx.candidate.as_str()),
         "{case}"
     );
-    // Reuse is truthful only after that destination itself holds the candidate.
-    let reused = action_ok(&host, "git_push", &fx.push_input());
-    assert_eq!(reused["decision"], "reused_current", "{case}: {reused}");
+    assert_eq!(
+        push_ok(&host, &fx.push_input())["decision"],
+        "reused_current",
+        "{case}"
+    );
 }
 
 fn git_push_probes_composed_rewrite_destination_not_its_rewrite(sandbox: &Path) {
@@ -6201,23 +5377,16 @@ fn git_push_publishes_to_effective_push_destination_not_fetch_remote(sandbox: &P
     for case in ["pushurl", "pushInsteadOf"] {
         assert_effective_push_destination(sandbox, case);
     }
-    // Several distinct push destinations are refused before any of them is written or reported as published.
     let (fx, host) = fx_host(sandbox);
-    let first = fx.forge.join("push-one.git");
-    let second = fx.forge.join("push-two.git");
-    fx.bare_repo_at(&first);
-    fx.bare_repo_at(&second);
-    fx.git(&["config", "--add", "remote.origin.pushurl", path_str(&first)]);
-    fx.git(&[
-        "config",
-        "--add",
-        "remote.origin.pushurl",
-        path_str(&second),
-    ]);
-    let refused = action_err(&host, "git_push", &fx.push_input());
-    assert!(refused.to_string().contains("distinct effective push URLs"));
-    assert_eq!(bare_tip(&first, BRANCH), None);
-    assert_eq!(bare_tip(&second, BRANCH), None);
+    let (first, second) = (fx.bare_repo("push-one.git"), fx.bare_repo("push-two.git"));
+    for remote in [&first, &second] {
+        fx.git(&["config", "--add", "remote.origin.pushurl", path_str(remote)]);
+    }
+    has!(push_err(&host, &fx.push_input()), "multi-push"; "distinct effective push URLs");
+    assert_eq!(
+        (bare_tip(&first, BRANCH), bare_tip(&second, BRANCH)),
+        (None, None)
+    );
 }
 
 /// ORB-17671: a self-pointing effective push URL is refused even when the fetch URL names a real remote, including from a linked worktree that shares the primary checkout's Git common directory.
@@ -6232,36 +5401,25 @@ fn git_push_refuses_self_pointing_effective_push_url(sandbox: &Path) {
         } else {
             fx.repo.clone()
         };
-        let refused = action_err(
-            &host,
-            "git_push",
-            &json!({"workspace_path": workspace, "branch": BRANCH}),
-        );
-        assert!(
-            refused.to_string().contains("is this same repository"),
-            "{case}: {refused}"
-        );
-        assert!(
-            refused.to_string().contains("push URL"),
-            "{case}: {refused}"
-        );
+        let input = json!({"workspace_path": workspace, "branch": BRANCH});
+        has!(push_err(&host, &input), case; "is this same repository", "push URL");
     }
+}
+
+fn install_upload_pack(fx: &Fixture, name: &str, body: &str) {
+    let script = fx._root.path().join(name);
+    fs::write(&script, body).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    fx.git(&["config", "remote.origin.uploadpack", path_str(&script)]);
 }
 
 /// ORB-14717: a silent origin must not turn reviewed work into a candidate failure. Only a cached ref sharing ancestry can complete the handoff.
 fn claimed_handoff_fetch_timeout_uses_only_a_related_cached_base(sandbox: &Path) {
     for cache in ["related", "missing", "unrelated"] {
         let (fx, host) = fx_host(sandbox);
-        // A local upload-pack stalls without permitting any network transport from this test process.
-        let silent = fx._root.path().join("silent-upload-pack");
-        fs::write(&silent, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        fs::set_permissions(&silent, fs::Permissions::from_mode(0o755)).unwrap();
-        fx.git(&["config", "remote.origin.uploadpack", path_str(&silent)]);
-        let mut input = fx.claim_input();
-        let validated = action_ok(&host, "claim_validate", &input);
-        input["candidate"] = validated["candidate"].clone();
-        input["validation"] = validated["validation"].clone();
-        input["base_sync"] = json!("remote");
+        install_upload_pack(&fx, "silent-upload-pack", "#!/bin/sh\nexec sleep 30\n");
+        let mut input = claim_handoff_in(&fx, &host, "remote");
+        input["base_sha"] = json!(fx.base_sha);
         input["git_timeouts"] = json!({"fetch": 1});
         let cached = format!("refs/remotes/origin/{BASE}");
         match cache {
@@ -6278,17 +5436,16 @@ fn claimed_handoff_fetch_timeout_uses_only_a_related_cached_base(sandbox: &Path)
         let handoff = action(&host, "claim_handoff", &input);
         if cache == "related" {
             let handed = handoff.unwrap();
-            assert_eq!(handed["handed_off"], true);
-            assert_eq!(handed["base"], fx.base_sha);
-            assert_eq!(handed["candidate"], fx.candidate);
+            fields!(handed, cache; "handed_off" => true, "base" => fx.base_sha.as_str());
+            assert_eq!(handed["candidate"], fx.candidate, "{cache}");
             assert_eq!(locked(&host.handoffs).len(), 1);
         } else {
-            let error = handoff.unwrap_err().to_string();
-            assert!(error.contains("timed out after 1ms"), "{cache}: {error}");
+            let err = handoff.unwrap_err().to_string();
+            has!(err, cache; "timed out after 1ms");
             assert_eq!(
-                ClaimFailureClass::of_step_failure(None, Some(&error)),
+                claim_class(&err),
                 Some(ClaimFailureClass::Transient),
-                "{cache}: {error}"
+                "{cache}: {err}"
             );
             assert!(host.handoffs().is_empty());
         }
@@ -6297,22 +5454,19 @@ fn claimed_handoff_fetch_timeout_uses_only_a_related_cached_base(sandbox: &Path)
 }
 
 /// ORB-14717: a deleted remote base must refuse even with a usable cached ref. It says something different from an unavailable network.
-fn claimed_handoff_missing_remote_ref_never_uses_the_cached_base(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let mut input = json!({"workspace_path": fx.repo, "base_sync": "local"});
-    let validated = action_ok(&host, "claim_validate", &input);
-    input["candidate"] = validated["candidate"].clone();
-    input["validation"] = validated["validation"].clone();
-    input["base_sync"] = json!("remote");
+fn claimed_handoff_missing_remote_ref_never_uses_the_cached_base(
+    fx: &Fixture,
+    host: &DeliveryHost,
+) {
+    let input = claim_handoff_in(fx, host, "remote");
     fx.remote_git(&["update-ref", "-d", &format!("refs/heads/{BASE}")]);
-    let error = action_err(&host, "claim_handoff", &input).to_string();
-    assert!(error.contains("couldn't find remote ref"), "{error}");
-    assert_eq!(ClaimFailureClass::of_step_failure(None, Some(&error)), None);
-    assert!(host.handoffs().is_empty());
+    let err = action_err(host, "claim_handoff", &input).to_string();
+    has!(err, "missing-ref"; "couldn't find remote ref");
+    assert!(claim_class(&err).is_none() && host.handoffs().is_empty());
 }
 
 fn remote_base_transport_retries_preserve_access_refusals(sandbox: &Path) {
-    for (diagnostic, recovery, attempts, transient) in rows_by_name! {
+    for (diag, recovery, attempts, transient) in rows_by_name! {
         "Connection reset by peer" => (true, 2, false);
         "Could not resolve hostname fixture.invalid" => (false, 3, true);
         "Connection reset by peer" => (false, 3, true);
@@ -6321,105 +5475,177 @@ fn remote_base_transport_retries_preserve_access_refusals(sandbox: &Path) {
     } {
         let (fx, host) = fx_host(sandbox);
         let count = fx._root.path().join("fetch-attempts");
-        let upload_pack = fx._root.path().join("upload-pack");
         fs::write(&count, "0").unwrap();
-        fs::write(&upload_pack, format!(
-            "#!/bin/sh\nn=$(cat '{}')\nn=$((n + 1))\necho $n > '{}'\nif [ '{}' = true ] && [ $n -gt 1 ]; then exec git-upload-pack '{}'; fi\necho '{}' >&2\nexit 1\n",
-            count.display(), count.display(), recovery, fx.forge.join("remote.git").display(), diagnostic,
-        )).unwrap();
-        fs::set_permissions(&upload_pack, fs::Permissions::from_mode(0o755)).unwrap();
-        fx.git(&["config", "remote.origin.uploadpack", path_str(&upload_pack)]);
+        let body = format!(
+            "#!/bin/sh\nn=$(cat '{0}')\nn=$((n + 1))\necho $n > '{0}'\n\
+             if [ '{recovery}' = true ] && [ $n -gt 1 ]; then exec git-upload-pack '{1}'; fi\n\
+             echo '{diag}' >&2\nexit 1\n",
+            count.display(),
+            fx.forge.join("remote.git").display(),
+        );
+        install_upload_pack(&fx, "upload-pack", &body);
         if !transient && !recovery {
-            let mut input = json!({"workspace_path": fx.repo, "base_sync": "local"});
-            let validated = action_ok(&host, "claim_validate", &input);
-            input["candidate"] = validated["candidate"].clone();
-            input["validation"] = validated["validation"].clone();
-            input["base_sync"] = json!("remote");
-            let error = action_err(&host, "claim_handoff", &input).to_string();
-            assert!(error.contains(diagnostic), "{error}");
-            assert_eq!(ClaimFailureClass::of_step_failure(None, Some(&error)), None);
-            assert!(host.handoffs().is_empty());
+            let input = claim_handoff_in(&fx, &host, "remote");
+            let err = action_err(&host, "claim_handoff", &input).to_string();
+            has!(err, diag; diag);
+            assert!(claim_class(&err).is_none() && host.handoffs().is_empty());
         } else {
-            let fetched =
-                orbit_engine::fetch_remote_base(&orbit_common::Env::capture(), &fx.repo, BASE);
+            let env = orbit_common::Env::capture();
+            let fetched = orbit_engine::fetch_remote_base(&env, &fx.repo, BASE);
             if recovery {
                 fetched.unwrap();
             } else {
-                let error = fetched.unwrap_err().to_string();
-                assert!(error.contains(diagnostic), "{error}");
+                let err = fetched.unwrap_err().to_string();
+                has!(err, diag; diag);
                 assert_eq!(
-                    ClaimFailureClass::of_step_failure(None, Some(&error)),
+                    claim_class(&err),
                     Some(ClaimFailureClass::Transient),
-                    "{error}"
+                    "{err}"
                 );
             }
         }
-        assert_eq!(
-            fs::read_to_string(&count)
-                .unwrap()
-                .trim()
-                .parse::<usize>()
-                .unwrap(),
-            attempts,
-            "{diagnostic}"
-        );
+        let ran: usize = fs::read_to_string(&count).unwrap().trim().parse().unwrap();
+        assert_eq!(ran, attempts, "{diag}");
     }
 }
 
 container_groups! {
-    validation_environment_contracts => [missing_required_validation_tool_reports_its_search_path, validation_from_a_minimal_launcher_path_uses_the_login_shell_toolchain, a_missing_validation_tool_is_an_environment_failure],
-    empty_validation_and_handoff_contracts => [required_validation_without_commands_is_a_no_op, claimed_validation_without_commands_is_a_recorded_no_op, claimed_handoff_carries_before_pr_evidence_only_for_its_candidate, claimed_handoff_without_logs_is_refused_when_commands_are_required],
-    failure_handoff_contracts => [a_failure_handoff_releases_the_run_s_review_attempts_even_for_a_bundle, a_reviewer_timeout_preserves_its_candidate_and_requeues_without_blocking, an_external_evidence_handoff_holds_while_a_substantive_rejection_blocks, an_admission_refusal_for_held_evidence_stays_held_not_escalated, a_worktree_step_failure_ends_the_failure_hook_as_no_candidate, a_failure_before_the_worktree_checkpoint_releases_reviews_and_a_later_gap_is_refused],
+    validation_environment_contracts => [
+        missing_required_validation_tool_reports_its_search_path,
+        validation_from_a_minimal_launcher_path_uses_the_login_shell_toolchain,
+        a_missing_validation_tool_is_an_environment_failure,
+    ],
+    empty_validation_and_handoff_contracts => [
+        @fx required_validation_without_commands_is_a_no_op,
+        @fx claimed_validation_without_commands_is_a_recorded_no_op,
+        @fx claimed_handoff_carries_before_pr_evidence_only_for_its_candidate,
+        claimed_handoff_without_logs_is_refused_when_commands_are_required,
+    ],
+    failure_handoff_contracts => [
+        a_failure_handoff_releases_the_run_s_review_attempts_even_for_a_bundle,
+        @fx a_reviewer_timeout_preserves_its_candidate_and_requeues_without_blocking,
+        an_external_evidence_handoff_holds_while_a_substantive_rejection_blocks,
+        @fx an_admission_refusal_for_held_evidence_stays_held_not_escalated,
+        @fx a_worktree_step_failure_ends_the_failure_hook_as_no_candidate,
+        @fx a_failure_before_the_worktree_checkpoint_releases_reviews_and_a_later_gap_is_refused,
+    ],
 }
 
 test_groups! {
-    pr_body_and_promotion_contracts => [pr_promote_records_the_pull_request_page_with_its_number, pr_open_appends_the_review_fixes_section_to_the_published_body],
-    metadata_lag_pins_and_repair => [previous_published_head_metadata_lag_keeps_exact_delivery_and_review_pins, previous_published_head_metadata_lag_after_in_run_conflict_repair],
-    pr_open_branch_identity => [pr_open_accepts_a_fresh_stacked_base_at_the_landing_tip, pr_open_refuses_a_stacked_base_already_merged_into_the_landing_branch, pr_open_judges_a_stacked_repair_by_its_own_marker_not_its_fixes_quote, pr_open_refuses_a_head_or_base_other_than_the_reviewed_candidate],
+    pr_body_and_promotion_contracts => [
+        @fx pr_promote_records_the_pull_request_page_with_its_number,
+        pr_open_appends_the_review_fixes_section_to_the_published_body,
+    ],
+    metadata_lag_pins_and_repair => [
+        previous_published_head_metadata_lag_keeps_exact_delivery_and_review_pins,
+        @open previous_published_head_metadata_lag_after_in_run_conflict_repair,
+    ],
+    pr_open_branch_identity => [
+        @fx pr_open_accepts_a_fresh_stacked_base_at_the_landing_tip,
+        pr_open_refuses_a_stacked_base_already_merged_into_the_landing_branch,
+        pr_open_judges_a_stacked_repair_by_its_own_marker_not_its_fixes_quote,
+        pr_open_refuses_a_head_or_base_other_than_the_reviewed_candidate,
+    ],
     pr_create_retry_contracts => [
-        conflict_handoff_keeps_structured_conflict_details,
+        @fx conflict_handoff_keeps_structured_conflict_details,
         failure_comments_keep_diagnostics_in_the_run,
         pr_open_permanent_create_failures_never_retry_or_look_up_again,
         pr_open_recovers_a_transient_create_and_reuses_an_ambiguously_created_pr,
-        pr_open_stops_transient_creation_at_the_attempt_ceiling_in_the_create_phase,
+        @fx pr_open_stops_transient_creation_at_the_attempt_ceiling_in_the_create_phase,
         pr_open_refuses_a_reused_pr_targeting_another_base,
-        a_failure_handoff_refuses_a_reused_pr_targeting_another_base
+        @fx a_failure_handoff_refuses_a_reused_pr_targeting_another_base,
     ],
-    pr_lookup_retry_contracts => [pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling, pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens],
-    pr_number_and_push_transports => [pr_open_preserves_provider_number_representations, fixture_push_guard_checks_all_effective_push_urls, fixture_push_refuses_non_file_transports_without_network],
-    git_push_effective_destination_contracts => [git_push_publishes_to_effective_push_destination_not_fetch_remote, git_push_probes_composed_rewrite_destination_not_its_rewrite, git_push_refuses_self_pointing_effective_push_url],
-    base_race_fresh_gates => [a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence, a_base_race_refresh_refuses_unmet_gates_without_another_merge],
-    base_race_candidate_identity => [a_base_race_refresh_refuses_a_changed_candidate_without_another_merge, an_already_merged_refresh_reconciles_without_another_merge_request],
-    merge_refusal_bounds => [other_merge_refusals_fail_on_the_first_request, repeated_base_races_stop_at_the_attempt_ceiling_within_the_wait_budget],
-    recovered_base_advances => [conflicting_base_advances_after_recovery_are_chased_until_the_bound, a_recovered_completion_rebase_follows_a_clean_base_advance_and_lands],
-    review_checks_and_delivery => [a_failed_or_blocked_check_never_merges_and_the_task_stays_in_review, passing_checks_merge_the_reviewed_candidate_and_record_its_delivery, required_checks_the_head_has_not_reported_are_awaited_before_completion, blocked_completion_reports_only_measured_ancestry_without_stale_ci_provenance, a_running_non_required_check_stops_blocked_completion_without_auto_merge],
-    review_fix_revalidation => [a_before_landing_fix_lands_under_its_lease_and_an_unreviewed_head_never_merges, a_failed_review_revalidation_rejects_and_preserves_both_commits, a_red_base_during_pr_revalidation_holds_the_task],
-    review_repair_leases => [a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease, a_conflicting_reviewed_pr_is_rebased_for_re_review_then_completes],
-    claimed_validation_failures => [identityless_diagnostics_hold_only_for_matching_completed_runs, a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs, a_claimed_candidate_that_cannot_reach_the_network_fails_transient, a_required_command_red_on_the_base_holds_the_task_without_a_pr],
+    pr_lookup_retry_contracts => [
+        pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling,
+        pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens,
+    ],
+    pr_number_and_push_transports => [
+        pr_open_preserves_provider_number_representations,
+        fixture_push_guard_checks_all_effective_push_urls,
+        @fx fixture_push_refuses_non_file_transports_without_network,
+    ],
+    git_push_effective_destination_contracts => [
+        git_push_publishes_to_effective_push_destination_not_fetch_remote,
+        git_push_probes_composed_rewrite_destination_not_its_rewrite,
+        git_push_refuses_self_pointing_effective_push_url,
+    ],
+    base_race_fresh_gates => [
+        a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence,
+        a_base_race_refresh_refuses_unmet_gates_without_another_merge,
+    ],
+    base_race_candidate_identity => [
+        a_base_race_refresh_refuses_a_changed_candidate_without_another_merge,
+        an_already_merged_refresh_reconciles_without_another_merge_request,
+    ],
+    merge_refusal_bounds => [
+        other_merge_refusals_fail_on_the_first_request,
+        repeated_base_races_stop_at_the_attempt_ceiling_within_the_wait_budget,
+    ],
+    recovered_base_advances => [
+        @open conflicting_base_advances_after_recovery_are_chased_until_the_bound,
+        @open a_recovered_completion_rebase_follows_a_clean_base_advance_and_lands,
+    ],
+    review_checks_and_delivery => [
+        a_failed_or_blocked_check_never_merges_and_the_task_stays_in_review,
+        @fx passing_checks_merge_the_reviewed_candidate_and_record_its_delivery,
+        required_checks_the_head_has_not_reported_are_awaited_before_completion,
+        blocked_completion_reports_only_measured_ancestry_without_stale_ci_provenance,
+        a_running_non_required_check_stops_blocked_completion_without_auto_merge,
+    ],
+    review_fix_revalidation => [
+        a_before_landing_fix_lands_under_its_lease_and_an_unreviewed_head_never_merges,
+        @fx a_failed_review_revalidation_rejects_and_preserves_both_commits,
+        a_red_base_during_pr_revalidation_holds_the_task,
+    ],
+    review_repair_leases => [
+        a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease,
+        @open a_conflicting_reviewed_pr_is_rebased_for_re_review_then_completes,
+    ],
+    claimed_validation_failures => [
+        @fx identityless_diagnostics_hold_only_for_matching_completed_runs,
+        a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs,
+        a_claimed_candidate_that_cannot_reach_the_network_fails_transient,
+        a_required_command_red_on_the_base_holds_the_task_without_a_pr,
+    ],
     claimed_publication_and_merge_pins => [
-        a_pr_claim_validates_before_publication_and_pins_after_it,
-        active_linear_history_blocks_merge_only_repositories,
-        private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers,
-        a_pr_merge_batch_lands_the_checked_head_at_its_pin,
-        a_pr_merge_batch_waits_for_the_required_check_gate,
-        a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check,
+        @fx_sb a_pr_claim_validates_before_publication_and_pins_after_it,
+        @batch active_linear_history_blocks_merge_only_repositories,
+        @fx private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers,
+        @batch a_pr_merge_batch_lands_the_checked_head_at_its_pin,
+        @batch a_pr_merge_batch_waits_for_the_required_check_gate,
+        @batch a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check,
         a_pr_merge_batch_tells_a_lost_base_read_from_a_changed_base,
-        a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion,
+        @batch a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion,
     ],
-    supervisor_and_truncated_failures => [supervisor_stops_are_environment_failures_and_never_poison_the_base_cache, a_failure_only_the_truncated_middle_names_still_requires_candidate_repair],
+    supervisor_and_truncated_failures => [
+        supervisor_stops_are_environment_failures_and_never_poison_the_base_cache,
+        a_failure_only_the_truncated_middle_names_still_requires_candidate_repair,
+    ],
     network_retry_and_cached_base => [
-        a_network_flake_is_rerun_before_the_candidate_is_judged,
-        network_inconclusive_candidate_with_stopped_base_reports_environment,
+        @fx_sb a_network_flake_is_rerun_before_the_candidate_is_judged,
+        @fx network_inconclusive_candidate_with_stopped_base_reports_environment,
         remote_base_transport_retries_preserve_access_refusals,
         claimed_handoff_fetch_timeout_uses_only_a_related_cached_base,
-        claimed_handoff_missing_remote_ref_never_uses_the_cached_base,
+        @fx claimed_handoff_missing_remote_ref_never_uses_the_cached_base,
     ],
-    linux_deferral_contracts => [a_claimed_leaf_replays_its_implementers_deferral_before_publication, a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step, a_documented_bubblewrap_deferral_is_accepted_and_replayed_before_delivery],
-    macos_deferral_contracts => [a_documented_seatbelt_deferral_is_accepted_and_replayed_before_publication, a_macos_claimed_leafs_ps_denied_deferral_is_replayed_before_publication, a_seatbelt_and_ps_denied_deferral_is_replayed_like_a_single_sandboxs, a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure],
+    linux_deferral_contracts => [
+        @gate a_claimed_leaf_replays_its_implementers_deferral_before_publication,
+        a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step,
+        @gate a_documented_bubblewrap_deferral_is_accepted_and_replayed_before_delivery,
+    ],
+    macos_deferral_contracts => [
+        @gate a_documented_seatbelt_deferral_is_accepted_and_replayed_before_publication,
+        @gate a_macos_claimed_leafs_ps_denied_deferral_is_replayed_before_publication,
+        @gate a_seatbelt_and_ps_denied_deferral_is_replayed_like_a_single_sandboxs,
+        @fx a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure,
+    ],
 }
 
 row_groups! { pull_ref_refusal_rows;
-    pull_ref_identity_refusals => ["pull_ref_third", "pull_ref_third_after_old", "branch_missing", "branch_at_previous", "previous_unknown", "previous_empty"],
+    pull_ref_identity_refusals => [
+        "pull_ref_third", "pull_ref_third_after_old", "branch_missing",
+        "branch_at_previous", "previous_unknown", "previous_empty"
+    ],
 }
 
 row_groups! { claimed_known_red_rows;
@@ -6428,34 +5654,24 @@ row_groups! { claimed_known_red_rows;
 
 row_groups! { test known_red_coverage_rows;
     known_red_sandbox_notices => ["bubblewrap", "seatbelt", "deferred", "skip", "skipping-colon"],
-    known_red_dropped_notices => ["skipping-space", "raw-refusal", "dropped-deferral", "dropped-skip"],
-    known_red_replay_coverage => ["replay-with-notice", "replay-zero-tests", "replay-missing-count", "replay-missing-tool", "replay-executed"],
+    known_red_dropped_notices => [
+        "skipping-space", "raw-refusal", "dropped-deferral", "dropped-skip"
+    ],
+    known_red_replay_coverage => [
+        "replay-with-notice", "replay-zero-tests", "replay-missing-count",
+        "replay-missing-tool", "replay-executed"
+    ],
 }
 
 row_groups! { test pull_ref_refusal_rows;
-    pull_ref_wait_and_review_refusals => ["previous_is_candidate", "persistent", "persistent_after_metadata", "time_cap", "review_mismatch", "ls_remote_fails"],
+    pull_ref_wait_and_review_refusals => [
+        "previous_is_candidate", "persistent", "persistent_after_metadata",
+        "time_cap", "review_mismatch", "ls_remote_fails"
+    ],
 }
 
 row_groups! { test claimed_known_red_rows;
     claimed_known_red_superset_and_disjoint => ["shared-plus-new", "disjoint-six-vs-one"],
-}
-
-#[test]
-fn validation_repairs_and_logs() {
-    isolated("validation_repairs_and_logs", |sandbox| {
-        run_rows(
-            sandbox,
-            &scenario_rows![
-                required_validation_bounds_diagnostics_and_retains_candidate_and_base_logs,
-                a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_error,
-                a_failing_guard_quoting_control_plane_markers_stays_a_candidate_failure,
-                required_validation_refuses_a_failing_candidate_until_a_committed_repair_passes,
-                required_validation_cleans_its_python_cache_with_readonly_trash,
-                required_validation_retains_reported_evidence_after_scratch_lifetime,
-                printed_supervisor_notes_remain_candidate_failures_on_both_streams,
-            ],
-        );
-    });
 }
 
 // Group wrappers whose rows manage their own fresh rows (containers and *_rows runners) are called directly: nesting in_fresh_row would deadlock on its process-wide scoped-env lock.
@@ -6516,6 +5732,24 @@ fn merge_conflict_contracts() {
     isolated("merge_conflict_contracts", |sandbox| {
         merge_conflict::merge_conflict_recovery_scenarios(sandbox);
         merge_conflict::merge_conflict_refusal_scenarios(sandbox);
+    });
+}
+
+#[test]
+fn validation_repairs_and_logs() {
+    isolated("validation_repairs_and_logs", |sandbox| {
+        run_rows(
+            sandbox,
+            &scenario_rows![
+                @fx_sb required_validation_bounds_diagnostics_and_retains_candidate_and_base_logs,
+                @fx a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_error,
+                a_failing_guard_quoting_control_plane_markers_stays_a_candidate_failure,
+                @fx required_validation_refuses_a_failing_candidate_until_a_committed_repair_passes,
+                @fx_sb required_validation_cleans_its_python_cache_with_readonly_trash,
+                required_validation_retains_reported_evidence_after_scratch_lifetime,
+                @fx printed_supervisor_notes_remain_candidate_failures_on_both_streams,
+            ],
+        );
     });
 }
 

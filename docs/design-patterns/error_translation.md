@@ -67,8 +67,9 @@ context, and choose the wire code according to the cause:
   Store-layer failure displays as a store error but reports `lock_busy`
   remotely. Query it with `is_lock_busy()`, which also covers `FileLockTimeout`,
   `SqliteContention` and a remote `lock_busy` reply.
-- `ClaimRefused { kind, message }`: an owner claim or handoff refusal. It reads
-  and codes as `InvalidInput`. Query it with `claim_refusal()`.
+- `ClaimRefused { kind, message }`: an owner claim or handoff refusal, or a
+  work start whose footprint overlaps a live claim. It reads and codes as
+  `InvalidInput`. Query it with `claim_refusal()`.
 - `ExecutionTimeout { timeout_ms, message }`: an execution failure caused by a
   deadline. It reads and codes as `Execution`. Query it with `is_timeout()`,
   which also covers `ProcessTimeout`.

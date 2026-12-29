@@ -20,6 +20,7 @@ mod publication_only;
 mod readiness;
 mod receipt;
 mod regression;
+mod reopening;
 mod reservation_owner;
 mod resolves;
 mod schedule;
@@ -40,7 +41,7 @@ pub use artifacts::{
     TaskRelationEdge, TaskRelationType, canonical_artifact_path, format_task_id,
     is_valid_orb_task_id, is_valid_task_id_prefix, parse_task_number, serialize_task_artifacts,
     task_id_prefix, validate_orb_task_id, validate_relative_artifact_path,
-    validate_task_relations_for_source,
+    validate_task_relations_for_source, validate_task_relations_for_sources,
 };
 pub use context::{
     CONTEXT_CREATION_AUTHORIZED_EVENT, CONTEXT_CREATION_GRANT_VERSION, CONTEXT_FILES_PRUNED_EVENT,
@@ -176,6 +177,10 @@ pub use receipt::CommentReceipt;
 pub use regression::{
     REGRESSION_RISK_MARKED_EVENT, RegressionClassification, RegressionEscape, RegressionNature,
     RegressionRiskMarks,
+};
+pub use reopening::{
+    CLAIM_REVOKED_EVENT, OPERATOR_TASK_CLOSED_EVENT, OPERATOR_TASK_REOPENED_EVENT, StatusChange,
+    reopening_hold_reason, reopening_holds, standing_dashboard_close,
 };
 pub use reservation_owner::{PipelineChildAdmissionMeta, ReservationOwnerMetadata};
 pub use resolves::{

@@ -491,7 +491,7 @@ pub(crate) use transient_infra::requeue_cleared_transient_infra_blocks_among;
 pub(crate) use transient_infra::{
     requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks,
 };
-pub use transition::{DashboardClose, InfraBlockedTask};
+pub use transition::{DashboardClose, InfraBlockedTask, ListedAnswer, ListedTask};
 pub(crate) use transition::{
     DeferredApprovalEffects, INFRA_BLOCK_CLEARED_EVENT, admit_task_for_workflow_as_system,
     approve_task_for_dashboard, approve_task_guarded_deferring_effects,
@@ -662,6 +662,11 @@ pub use mutation_audit::with_task_write_provenance;
 pub use provider_limit::{provider_limits_view, short_time};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use records::search_index_checkpoint::{
+    with_search_clock_probe_checkpoint, with_search_index_write_checkpoint,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use requeue::{
     OperatorRequeueDisposition, requeue_task_as_operator, task_has_discardable_candidate,
 };
@@ -779,6 +784,21 @@ pub use terminal_dates::task_terminal_dates;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use transient_infra::{requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks};
+
+/// Exercise the scheduled search-repair entry point with a controlled deadline.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn repair_search_for_test(
+    runtime: &crate::runtime::Run,
+    deadline: std::time::Instant,
+) -> Result<(), orbit_common::OrbitError> {
+    use records::TaskRecords;
+    runtime
+        .stored()
+        .stores()
+        .task_records()
+        .repair_search(Some(deadline))
+}
 
 #[cfg(test)]
 mod tests;

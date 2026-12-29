@@ -273,10 +273,7 @@ pub(in crate::executor::automation::vcs) fn load_handoff_context<H: RunLifecycle
                 task.id, batch_id
             )));
         }
-        if !matches!(
-            task.status,
-            TaskStatus::InProgress | TaskStatus::Review | TaskStatus::Done
-        ) {
+        if !task.status.accepts_delivery_handoff() {
             let message = format!(
                 "{action}: task '{}' is not promotable from status '{}'",
                 task.id, task.status

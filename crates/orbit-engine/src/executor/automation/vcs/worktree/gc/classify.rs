@@ -271,6 +271,19 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
         return Ok(report);
     }
 
+    // A merge can be resolved and left uncommitted on a checkout that looks
+    // clean, so this is asked before whether it is dirty.
+    let admin = autostash::admin_dir(process_env, path)?;
+    if autostash::present(&admin, autostash::MERGE_FILE) {
+        return Ok(autostash::keep_merge(
+            process_env,
+            repo_root,
+            &admin,
+            options.delete,
+            report,
+        ));
+    }
+
     // The safety net: a task can be settled with uncommitted content still
     // sitting in the worktree. Only a sweep that rescues dirty candidates
     // removes one, and only once that content is recoverable elsewhere.
@@ -288,7 +301,8 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
 
     let (branch, rebasing) = match branch_name(process_env, path) {
         Ok(branch) => branch,
-        Err(_) => {
+        Err(error) => {
+            report.detail = Some(error.to_string());
             report.action = "skipped:branch_unknown".to_string();
             return Ok(report);
         }

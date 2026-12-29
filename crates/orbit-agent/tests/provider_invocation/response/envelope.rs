@@ -53,7 +53,6 @@ mod limits {
 
 mod structured_output {
     use orbit_agent::{AgentResponseStatus, ParsedStdout};
-
     use orbit_types::tool::ExecutionResult;
 
     fn exec(stdout: &str, stderr: &str, exit_code: Option<i32>, success: bool) -> ExecutionResult {
@@ -168,13 +167,12 @@ mod structured_output {
 }
 
 mod usage {
-    use serde_json::json;
-
+    use orbit_agent::{ParsedStdout, normalize_cli_stdout, project_cli_response};
     use orbit_types::telemetry::TokenUsage;
     use orbit_types::workflow::activity_job::Provider;
+    use serde_json::json;
 
     use crate::response::execution;
-    use orbit_agent::{ParsedStdout, normalize_cli_stdout, project_cli_response};
 
     #[test]
     fn claude_model_usage_is_not_added_on_top_of_sibling_usage() {

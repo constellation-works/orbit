@@ -7,7 +7,7 @@ use super::*;
 
 // Apply through the same deterministic action as the pilot job so the
 // resident reads a sealed, artifact-backed receipt.
-fn assess(fx: &Fixture, task: &str, warnings: Value) -> String {
+pub(super) fn assess(fx: &Fixture, task: &str, warnings: Value) -> String {
     assess_with(fx, &fx.runtime, task, json!({"utility_warnings": warnings}))
 }
 

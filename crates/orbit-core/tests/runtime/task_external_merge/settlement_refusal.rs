@@ -16,7 +16,7 @@ use orbit_types::workflow::UNMET_CRITERIA_HELD_EVENT;
 use serde_json::{Value, json};
 
 use super::auto_landing::delivery_run;
-use super::manual_link::{BRANCH, checks, link, open_pr};
+use super::manual_link::{BRANCH, checks, link_fields, open_pr, operator_command};
 use super::session_link::path_rule_repo;
 use super::*;
 
@@ -696,7 +696,8 @@ fn a_hold_rule_keeps_a_published_delivery_merged_by_hand() {
             // of a linked delivery reads the checks on its head.
             fx.forge.0.lock().unwrap().recent[0].pull.head_branch = BRANCH.into();
             open_pr(&fx, 821, &head, &fx.base);
-            link(&fx, &ruled, 821, &head).expect("the operator approves the head");
+            operator_command(&fx, &ruled, link_fields(821, &head))
+                .expect("the operator approves the head");
             checks(&fx, 821, &head, |_| {});
             let settled = task::settle_externally_merged_task(&fx.runtime, &ruled);
             assert!(settled.is_ok(), "{case}: {settled:?}");

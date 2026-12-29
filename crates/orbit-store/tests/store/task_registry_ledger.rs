@@ -240,6 +240,7 @@ fn a_path_coupled_registry_adopts_without_cascading_into_its_children() {
     let root = std::env::current_dir().unwrap();
     let path = task_registry_path(&root);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    support::create_owner_only_database(&path);
     let conn = Connection::open(&path).unwrap();
     // Workspace bindings still hold checkout paths (before v4), and the
     // allocator has no prefix (before v5).

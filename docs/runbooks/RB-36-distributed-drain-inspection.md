@@ -1,7 +1,7 @@
 ---
 id: RB-36-distributed-drain-inspection
 type: runbook
-summary: Inspect every host of a distributed drain before changing it: versions, roles, review crews, validation commands, operating systems, browser kits and the owner holds that keep tasks off a follower.
+summary: "Inspect every host of a distributed drain before changing it: versions, roles, review crews, validation commands, operating systems, browser kits and the owner holds that keep tasks off a follower."
 reader: "an operator about to change the owner or a follower of a distributed drain"
 question: "what must match on every host, and why does the owner keep a task off a follower?"
 tags: [operations, distributed-drain, multi-host]
@@ -193,7 +193,7 @@ The **task pilot** is the agent run that assesses new tasks before work starts. 
 
 ### Operator-only (`host_operational`) and finding holds
 
-The latest applied task-pilot disposition `host_operational` identifies work needing an operator-side action no managed lane can perform. A `sandboxed_git_metadata` finding in `utility_warnings` also creates a `host_operational_handoff`, even when the disposition is `selectors`. That warning keeps the hold across plan or `context_files` edits while it remains unresolved. Human approval to backlog does not clear either hold: local drain and ship selection report `host_operational_handoff`, workflow admission refuses it, and owner pull admission defers it.
+The latest applied task-pilot disposition `host_operational` identifies work needing an operator-side action no managed lane can perform. A `sandboxed_git_metadata` or `claimed_decision_route` finding in `utility_warnings` also creates a `host_operational_handoff`, even when the disposition is `selectors`. That warning keeps the hold across plan or `context_files` edits while it remains unresolved. Human approval to backlog does not clear either hold: local drain and ship selection report `host_operational_handoff`, workflow admission refuses it, and owner pull admission defers it.
 
 The pilot's audit and `host_operational_held` history event retain the disposition and evidence, and admission backfills older receipts once. The hold is scoped to the assessed material: status, priority and unrelated comments do not clear it.
 

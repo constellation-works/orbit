@@ -30,6 +30,20 @@ enum EarlierDelivery {
     Unread(&'static str),
 }
 
+/// Outcome of inspecting earlier recorded delivery pull requests without
+/// recording a stop or mutating the forge.
+pub(super) enum EarlierDeliveriesCheck {
+    /// Every earlier recorded PR answered conclusively as not merged here.
+    NoneMerged,
+    /// An earlier recorded PR already merged into the landing branch.
+    Merged {
+        number: u64,
+        status: Box<PullRequestStatus>,
+    },
+    /// An earlier recorded PR returned an inconclusive answer.
+    Unread { number: u64, gap: &'static str },
+}
+
 /// Observe the candidate, recording a durable stop when it cannot be confirmed.
 ///
 /// A rewritten candidate, an unreachable base or a landing branch that no
@@ -275,22 +289,15 @@ fn earlier_delivery(
     }
 }
 
-/// Refuse to land when an earlier recorded delivery pull request of this task
-/// has already merged into `candidate.landing_branch`.
-///
-/// Open, closed-without-merge, and merged-into-another-branch pull requests do
-/// not stop landing. When one has already merged into the landing branch, this
-/// records a non-repairable stop naming that pull request and the operator's
-/// next step before any merge or branch mutation runs. An answer that leaves
-/// open which of these holds puts the landing off, to be read again.
-pub(super) fn ensure_no_earlier_merged_pr<H: ReviewGate + HostEnvironment + ?Sized>(
+/// Inspect earlier recorded delivery pull requests in reverse order, skipping
+/// `current_pr`, without recording a stop or mutating the forge.
+pub(super) fn check_earlier_delivered_prs<H: HostEnvironment + ?Sized>(
     host: &H,
-    context: &LandingPass,
-    diagnostic: &Value,
+    context: &HandoffLandingContext,
     deadline_ms: Option<u64>,
-) -> Result<(), OrbitError> {
+) -> Result<EarlierDeliveriesCheck, OrbitError> {
     if context.earlier_recorded_pull_requests.is_empty() {
-        return Ok(());
+        return Ok(EarlierDeliveriesCheck::NoneMerged);
     }
     let current_pr = match context.candidate.delivery {
         HandoffDelivery::PullRequest { number } => Some(number),
@@ -314,68 +321,107 @@ pub(super) fn ensure_no_earlier_merged_pr<H: ReviewGate + HostEnvironment + ?Siz
             .as_ref()
             .map(|prefix| format!("{prefix}{prior_pr}"));
         match earlier_delivery(&status, prior_pr, expected_url.as_deref(), landing_branch) {
-            EarlierDelivery::MergedHere => {}
+            EarlierDelivery::MergedHere => {
+                return Ok(EarlierDeliveriesCheck::Merged {
+                    number: prior_pr,
+                    status: Box::new(status),
+                });
+            }
             EarlierDelivery::NotMergedHere => continue,
             EarlierDelivery::Unread(gap) => {
-                let reason = format!(
-                    "earlier recorded delivery pull request #{prior_pr} could not be read \
-                     conclusively ({gap}), so nothing was landed: it may already deliver this \
-                     task"
-                );
-                let mut observation = diagnostic.clone();
-                if let Some(map) = observation.as_object_mut() {
-                    map.insert(
-                        "earlier_delivery_unread".to_string(),
-                        json!({"number": prior_pr, "gap": gap}),
-                    );
-                }
-                return Err(hold_pr(
-                    host,
-                    context,
-                    &observation,
-                    false,
-                    DeliveryRefusal::ForgeObservationUnavailable,
-                    &reason,
-                )?);
+                return Ok(EarlierDeliveriesCheck::Unread {
+                    number: prior_pr,
+                    gap,
+                });
             }
         }
-        let merge_commit_clause = status
-            .merge_commit
-            .as_deref()
-            .map(|sha| format!(" as {sha}"))
-            .unwrap_or_default();
-        let reason = match current_pr {
-            Some(number) => format!(
-                "earlier recorded delivery pull request #{prior_pr} already merged into \
-                 {landing_branch}{merge_commit_clause}, so pull request #{number} was not \
-                 landed; inspect #{prior_pr} and #{number}, close #{number} if superseded, \
-                 and recover the claim with `orbit task recover-claim {} --phase handed_off \
-                 --status done --reason <reason> --request <key>` (or `--status blocked` to \
-                 follow up)",
-                context.claim_id
-            ),
-            None => format!(
-                "earlier recorded delivery pull request #{prior_pr} already merged into \
-                 {landing_branch}{merge_commit_clause}, so this handoff was not landed; \
-                 inspect #{prior_pr} and recover the claim with `orbit task recover-claim {} \
-                 --phase handed_off --status done --reason <reason> --request <key>` (or \
-                 `--status blocked` to follow up)",
-                context.claim_id
-            ),
-        };
-        let mut observation = diagnostic.clone();
-        if let Some(map) = observation.as_object_mut() {
-            map.insert(
-                "earlier_merged_pull_request".to_string(),
-                json!({
-                    "number": prior_pr,
-                    "base_branch": landing_branch,
-                    "head_sha": status.head_sha,
-                    "merge_commit": status.merge_commit,
-                }),
-            );
-        }
-        return Err(stop_pr(host, context, &observation, false, &reason)?);
     }
-    Ok(())
+    Ok(EarlierDeliveriesCheck::NoneMerged)
+}
+
+/// Refuse to land when an earlier recorded delivery pull request of this task
+/// has already merged into `candidate.landing_branch`.
+///
+/// Open, closed-without-merge, and merged-into-another-branch pull requests do
+/// not stop landing. When one has already merged into the landing branch, this
+/// records a non-repairable stop naming that pull request and the operator's
+/// next step before any merge or branch mutation runs. An answer that leaves
+/// open which of these holds puts the landing off, to be read again.
+pub(super) fn ensure_no_earlier_merged_pr<H: ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    context: &LandingPass,
+    diagnostic: &Value,
+    deadline_ms: Option<u64>,
+) -> Result<(), OrbitError> {
+    let current_pr = match context.candidate.delivery {
+        HandoffDelivery::PullRequest { number } => Some(number),
+        _ => None,
+    };
+    let landing_branch = context.candidate.landing_branch.as_str();
+    let (prior_pr, status) = match check_earlier_delivered_prs(host, context, deadline_ms)? {
+        EarlierDeliveriesCheck::NoneMerged => return Ok(()),
+        EarlierDeliveriesCheck::Unread {
+            number: prior_pr,
+            gap,
+        } => {
+            let reason = format!(
+                "earlier recorded delivery pull request #{prior_pr} could not be read \
+                 conclusively ({gap}), so nothing was landed: it may already deliver this \
+                 task"
+            );
+            let mut observation = diagnostic.clone();
+            if let Some(map) = observation.as_object_mut() {
+                map.insert(
+                    "earlier_delivery_unread".to_string(),
+                    json!({"number": prior_pr, "gap": gap}),
+                );
+            }
+            return Err(hold_pr(
+                host,
+                context,
+                &observation,
+                false,
+                DeliveryRefusal::ForgeObservationUnavailable,
+                &reason,
+            )?);
+        }
+        EarlierDeliveriesCheck::Merged { number, status } => (number, status),
+    };
+    let merge_commit_clause = status
+        .merge_commit
+        .as_deref()
+        .map(|sha| format!(" as {sha}"))
+        .unwrap_or_default();
+    let reason = match current_pr {
+        Some(number) => format!(
+            "earlier recorded delivery pull request #{prior_pr} already merged into \
+             {landing_branch}{merge_commit_clause}, so pull request #{number} was not \
+             landed; inspect #{prior_pr} and #{number}, close #{number} if superseded, \
+             and recover the claim with `orbit task recover-claim {} --phase handed_off \
+             --status done --reason <reason> --request <key>` (or `--status blocked` to \
+             follow up)",
+            context.claim_id
+        ),
+        None => format!(
+            "earlier recorded delivery pull request #{prior_pr} already merged into \
+             {landing_branch}{merge_commit_clause}, so this handoff was not landed; \
+             inspect #{prior_pr} and recover the claim with `orbit task recover-claim {} \
+             --phase handed_off --status done --reason <reason> --request <key>` (or \
+             `--status blocked` to follow up)",
+            context.claim_id
+        ),
+    };
+    let mut observation = diagnostic.clone();
+    if let Some(map) = observation.as_object_mut() {
+        map.insert(
+            "earlier_merged_pull_request".to_string(),
+            json!({
+                "number": prior_pr,
+                "base_branch": landing_branch,
+                "head_sha": status.head_sha,
+                "merge_commit": status.merge_commit,
+            }),
+        );
+    }
+    Err(stop_pr(host, context, &observation, false, &reason)?)
 }

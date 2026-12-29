@@ -641,18 +641,25 @@ render_features() {
 # - docs/INDEX.md: this generated index itself; its frontmatter is by construction.
 # - docs/config/AGENTS.md, docs/config/CLAUDE.md: agent instruction files (§R15
 #   exempts them; STD-11 governs them).
-# - docs/wiki/: the hand-written wiki page is moving outside docs/ and must not be
-#   touched here; exempt until the move lands, then delete this exception.
 # Also exempt from both audits: docs/runbooks/README.md (the runbooks folder
 # list) and docs/runbooks/_template* (templates), mirroring the render exemptions
 # above. Frontmatter-only: docs/design/FEATURES.md (generated here).
 check_docs_coverage() {
   python3 - "$repo_root" "$tmp_dir/INDEX.md" "$tmp_dir/FEATURES.md" <<'PY'
+import html
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
+
+try:
+    import yaml
+except ImportError:
+    print("error: --check needs PyYAML (import yaml) to read frontmatter; install it "
+          "for this python3", file=sys.stderr)
+    sys.exit(1)
 
 root = Path(sys.argv[1])
 rendered_index, rendered_features = sys.argv[2], sys.argv[3]
@@ -675,27 +682,250 @@ candidates = sorted(
 )
 candidate_set = set(candidates)
 
-LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+INLINE_LINK = re.compile(
+    r"(?P<bang>!)?\[(?:[^\[\]\\]|\\.|\[[^\[\]]*\])*\]"
+    r"\(\s*(?:<(?P<angle>[^>\n]+)>|"
+    r"(?P<plain>(?:[^\s()\\]|\\.|\([^()]*\))+))"
+    r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)"
+)
+REFERENCE_DEF = re.compile(
+    r"^ {0,3}\[(?P<label>(?:[^\[\]\\]|\\.)+)\]:"
+    r"[ \t]*(?:\n[ \t]*)?(?:<(?P<angle>[^>\n]+)>|(?P<plain>\S+))"
+    r"(?:[ \t]+(?:\n[ \t]*)?(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?[ \t]*$",
+    re.MULTILINE,
+)
+REFERENCE_USE = re.compile(
+    r"(?P<bang>!)?\[(?P<text>(?:[^\[\]\\]|\\.)+)\]"
+    r"(?:\[(?P<label>(?:[^\[\]\\]|\\.)*)\])?"
+)
+BLOCK_QUOTE = re.compile(r"^ {0,3}> ?")
+LIST_ITEM = re.compile(
+    r"^(?P<lead> {0,3})(?P<marker>[-+*]|(?P<number>\d{1,9})[.)])(?P<gap> +|$)"
+)
+FENCE = re.compile(r"^ {0,3}(?P<ticks>`{3,}(?=[^`]*$)|~{3,})")
+HEADING = re.compile(r"^ {0,3}#{1,6}(?: |$)")
+THEMATIC_BREAK = re.compile(r"^ {0,3}([-*_])(?: *\1){2,} *$")
+SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+) *$")
+TABLE_DELIMITER = re.compile(r"^ {0,3}\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$")
+COMMENT_BLOCK = re.compile(r"^ {0,3}<!--")
+INLINE_OPENER = re.compile(r"\\.|`+|<!--", re.DOTALL)
+
+
+def blank(match):
+    return re.sub(r"[^\n]", " ", match.group())
+
+
+def mask_inline(text):
+    """Blank the code spans and HTML comments of one block, whichever opens first."""
+    out = []
+    done = 0
+    pos = 0
+    while True:
+        opener = INLINE_OPENER.search(text, pos)
+        if not opener:
+            break
+        token = opener.group()
+        pos = opener.end()
+        if token[0] == "\\":
+            continue
+        if token[0] == "`":
+            closer = re.compile("(?<!`)%s(?!`)" % token).search(text, pos)
+        else:
+            closer = re.compile("-->").search(text, opener.start() + 2)
+        if closer:
+            out.append(text[done:opener.start()])
+            out.append(re.sub(r"[^\n]", " ", text[opener.start():closer.end()]))
+            done = pos = closer.end()
+    out.append(text[done:])
+    return "".join(out)
+
+
+def starts_block(line):
+    """Whether `line` ends an open paragraph instead of lazily continuing it."""
+    return bool(FENCE.match(line) or HEADING.match(line)
+                or THEMATIC_BREAK.match(line) or COMMENT_BLOCK.match(line))
+
+
+def markdown_blocks(text):
+    """Read the block structure that decides where a link can render.
+
+    Returns the reference definitions and the separate runs of inline text
+    (paragraphs, headings and table cells), leaving out code blocks and comment
+    blocks, including those nested in block quotes and list items.
+    """
+    definitions = {}
+    segments = []
+    paragraph = []
+    containers = []  # 0 for a block quote, else a list item's content column
+    raw_end = None  # closes the open fenced or HTML comment block
+    in_table = False
+
+    def close():
+        nonlocal in_table
+        in_table = False
+        content = "\n".join(paragraph)
+        paragraph.clear()
+        # Only the start of a paragraph can define references.
+        while True:
+            match = REFERENCE_DEF.match(content)
+            if not match:
+                break
+            key = normalize_label(match["label"])
+            if key:
+                definitions.setdefault(key, match["angle"] or match["plain"])
+            content = content[match.end():].lstrip("\n")
+        segments.append(content)
+
+    def add_row(row):
+        segments.extend(re.split(r"(?<!\\)\|", row))
+
+    for line in text.split("\n"):
+        line = line.expandtabs(4)
+        matched = 0
+        for width in containers:
+            if width == 0:
+                quote = BLOCK_QUOTE.match(line)
+                if not quote:
+                    break
+                line = line[quote.end():]
+            elif line.startswith(" " * width):
+                line = line[width:]
+            elif line.strip():
+                break
+            matched += 1
+        if raw_end:
+            if matched == len(containers):
+                if raw_end.search(line):
+                    raw_end = None
+                continue
+            raw_end = None  # the enclosing quote or list item ended
+        opened = []
+        while not THEMATIC_BREAK.match(line):
+            quote = BLOCK_QUOTE.match(line)
+            if quote:
+                opened.append(0)
+                line = line[quote.end():]
+                continue
+            item = LIST_ITEM.match(line)
+            if not item:
+                break
+            rest = line[item.end():]
+            # An empty item, or a list not starting at 1, cannot interrupt a paragraph.
+            if (paragraph and not opened and matched == len(containers)
+                    and (not rest or item["number"] not in (None, "1"))):
+                break
+            gap = len(item["gap"]) if rest and len(item["gap"]) <= 4 else 1
+            opened.append(len(item["lead"]) + len(item["marker"]) + gap)
+            line = line[item.end("marker") + gap:]
+        if opened:
+            close()
+            containers[matched:] = opened
+        elif matched < len(containers):
+            if paragraph and line.strip() and not starts_block(line):
+                paragraph.append(line.lstrip())
+                continue
+            close()
+            del containers[matched:]
+        fence = FENCE.match(line)
+        if not line.strip():
+            close()
+        elif fence:
+            close()
+            ticks = fence["ticks"]
+            raw_end = re.compile(r"^ {0,3}%s{%d,} *$" % (ticks[0], len(ticks)))
+        elif COMMENT_BLOCK.match(line):
+            close()
+            if "-->" not in line:
+                raw_end = re.compile("-->")
+        elif line.startswith("    ") and not paragraph:
+            continue
+        elif HEADING.match(line):
+            close()
+            segments.append(line)
+        elif (paragraph and "|" in paragraph[-1] and "|" in line
+              and TABLE_DELIMITER.match(line)):
+            header = paragraph.pop()
+            close()
+            add_row(header)
+            in_table = True
+        elif THEMATIC_BREAK.match(line) or (paragraph and SETEXT_UNDERLINE.match(line)):
+            close()
+        elif in_table:
+            add_row(line)
+        else:
+            paragraph.append(line.lstrip())
+    close()
+    return definitions, segments
+
+
+def normalize_label(label):
+    return " ".join(label.strip().split()).casefold()
+
+
+def normalize_target(raw_destination, base):
+    destination = html.unescape(re.sub(r"\\(.)", r"\1", raw_destination))
+    target = destination.split("#", 1)[0].strip()
+    if not target:
+        return None
+    url = urlsplit(target)
+    if url.scheme or url.netloc or target.startswith("/"):
+        return None
+    return os.path.normpath(os.path.join(base, target))
 
 
 def link_targets(text, base):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(
+        r"\A---[ \t]*\n(?:.*?\n)?(?:---|\.\.\.)[ \t]*(?:\n|$)",
+        "", text, count=1, flags=re.DOTALL,
+    )
+    definitions, segments = markdown_blocks(text)
+    destinations = []
+    for segment in segments:
+        links = re.sub(r"\\\\|\\!|\\\[", blank, mask_inline(segment))
+        for match in INLINE_LINK.finditer(links):
+            if not match["bang"]:
+                destinations.append(match["angle"] or match["plain"])
+        for match in REFERENCE_USE.finditer(INLINE_LINK.sub(blank, links)):
+            if match["bang"]:
+                continue
+            # Masking keeps offsets, so a label holding code reads from the source.
+            group = "label" if match["label"] else "text"
+            key = normalize_label(segment[match.start(group):match.end(group)])
+            if key in definitions:
+                destinations.append(definitions[key])
     targets = []
-    for match in LINK.finditer(text):
-        target = match.group(1).split("#")[0].strip().strip("<>")
-        if not target or target.startswith(("http://", "https://", "mailto:", "#", "/")):
-            continue
-        targets.append(os.path.normpath(os.path.join(base, target)))
+    for raw in destinations:
+        normalized = normalize_target(raw, base)
+        if normalized is not None:
+            targets.append(normalized)
     return targets
+
+
+def feature_entry(folder, archived):
+    """The entry doc FEATURES.md links for a design folder, as the renderer picks it."""
+    if not archived:
+        return "1_overview.md"
+    for name in ("1_overview.md", "1_scope.md"):
+        if (root / folder / name).is_file():
+            return name
+    return min((page.name for page in (root / folder).glob("*.md") if page.is_file()),
+               default=None)
 
 
 def feature_non_entry(path):
     parts = path.split("/")
-    if len(parts) > 3 and parts[:2] == ["docs", "design"] and parts[2] not in ("_archived", "_templates"):
-        return True
-    return len(parts) > 4 and parts[:3] == ["docs", "design", "_archived"]
+    if parts[:2] != ["docs", "design"] or len(parts) < 4 or parts[2] == "_templates":
+        return False
+    archived = parts[2] == "_archived"
+    depth = 4 if archived else 3
+    if len(parts) <= depth:
+        return False
+    folder = "/".join(parts[:depth])
+    return "/".join(parts[depth:]) != feature_entry(folder, archived)
 
 
-COVERAGE_PREFIXES = ("docs/standards/", "docs/agents/corpus/", "docs/wiki/",
+COVERAGE_PREFIXES = ("docs/standards/", "docs/agents/corpus/",
                      "docs/design/_templates/")
 COVERAGE_EXACT = {"docs/INDEX.md", "docs/design/_archived/README.md",
                   "docs/config/AGENTS.md", "docs/config/CLAUDE.md",
@@ -716,19 +946,34 @@ def frontmatter_exempt(path):
     return False
 
 
-def frontmatter_value(path, key):
+def frontmatter_missing(path):
     lines = (root / path).read_text(encoding="utf-8", errors="replace").splitlines()
-    if not lines or lines[0] != "---":
-        return ""
-    for line in lines[1:]:
-        if line == "---":
+    if not lines or lines[0].rstrip(" \t") != "---":
+        return ["type", "summary"], "missing YAML frontmatter"
+    end = None
+    for idx in range(1, len(lines)):
+        if lines[idx].rstrip(" \t") == "---":
+            end = idx
             break
-        if line.startswith(key + ":"):
-            value = line[len(key) + 1:].lstrip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            return value
-    return ""
+    if end is None:
+        return ["type", "summary"], "missing closing frontmatter fence"
+    # Composed nodes carry YAML's resolved tags without constructing any value.
+    try:
+        document = yaml.compose("\n".join(lines[1:end]) + "\n", Loader=yaml.SafeLoader)
+    except yaml.YAMLError as error:
+        return ["type", "summary"], "invalid YAML frontmatter: %s" % " ".join(str(error).split())
+    found = {}
+    if isinstance(document, yaml.MappingNode):
+        for key, node in document.value:
+            if not isinstance(key, yaml.ScalarNode):
+                continue
+            if isinstance(node, yaml.ScalarNode):
+                found[key.value] = (node.tag != "tag:yaml.org,2002:null"
+                                    and bool(node.value.strip()))
+            else:
+                found[key.value] = bool(node.value)
+    missing = [key for key in ("type", "summary") if not found.get(key)]
+    return missing, None
 
 
 seen = set()
@@ -755,12 +1000,14 @@ for path in candidates:
               file=sys.stderr)
         failed = True
     if not frontmatter_exempt(path):
-        missing = [key for key in ("type", "summary")
-                   if not frontmatter_value(path, key)]
+        missing, reason = frontmatter_missing(path)
         if missing:
-            print("error: %s needs %s frontmatter (missing: %s)"
+            detail = "missing: %s" % ", ".join(missing)
+            if reason:
+                detail = "%s; %s" % (detail, reason)
+            print("error: %s needs %s frontmatter (%s)"
                   % (path, " and ".join(missing) if len(missing) == 2 else missing[0],
-                     ", ".join(missing)), file=sys.stderr)
+                     detail), file=sys.stderr)
             failed = True
 
 sys.exit(1 if failed else 0)

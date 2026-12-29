@@ -20,7 +20,8 @@ without repeating its fields; the host still checks them.
 - `evidence` is an array of strings.
 - `expected_run_id` and `expected_head` are a string or null.
 - `security_review` is a boolean, false when left out. Set it only when you
-  reviewed that head for security.
+  reviewed that head for security. An accepting security verdict releases a
+  completion hold once someone merges that head by hand.
 
 `decision`, `rationale`, `criteria` and `evidence` are required. A review write
 also requires `request_id` and `expected_revision` from task show with
@@ -69,7 +70,10 @@ The event has limits. It needs a task in `review` with its pull request linked,
 so link one opened by hand first, with `delivery_pr` and `delivery_head`. The
 verdict must name that head in `expected_head` and cannot set `complete`. A task whose execution claim is open refuses a verdict. Reviewers report their own
 name and session, so the event is no proof of an independent review and
-approves nothing.
+approves nothing. One effect goes further: when a person merges a held pull
+request by hand, the newest independent verdict on exactly the merged head
+releases the completion hold if it accepts with `security_review` true and was
+recorded before the merge.
 
 ### Hand-delivered completion
 

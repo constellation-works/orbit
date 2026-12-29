@@ -14,7 +14,10 @@ use orbit_types::task::{
 };
 
 use super::auto_landing::delivery_run;
-use super::manual_link::{link, link_fields, open_pr, session, session_update};
+use super::manual_link::{
+    link, link_fields, open_pr, operator_command_under_a_scope, operator_session, session,
+    session_update,
+};
 use super::*;
 
 crate::scenario_table!(
@@ -24,6 +27,9 @@ crate::scenario_table!(
     each_missing_condition_keeps_the_label_off,
     only_an_accepted_verdict_of_someone_else_counts,
     an_approved_handoff_loses_the_label,
+    a_revoked_handoff_before_first_authorization_loses_the_label,
+    a_revoked_handoff_with_a_hold_loses_the_label,
+    a_shared_pull_request_keeps_its_label_while_a_sibling_task_is_unread,
     a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head,
     an_operators_link_approves_its_head_and_a_sessions_link_does_not,
     landing_and_closing_take_the_label_off,
@@ -31,6 +37,9 @@ crate::scenario_table!(
     a_changed_state_starts_its_own_request_without_a_wait,
     one_forge_answer_stands_for_five_minutes_unless_the_records_change,
     the_session_that_linked_the_head_is_an_author,
+    an_agents_link_from_an_operator_session_is_an_authors_act,
+    a_session_recorded_in_both_forms_is_not_independent_of_itself,
+    an_id_that_names_no_session_never_proves_independence,
     an_earlier_attempt_never_hides_the_author_of_the_current_one,
     without_a_configured_name_no_label_request_is_sent,
     github_gets_one_request_per_label_change
@@ -166,7 +175,8 @@ impl Delivery {
         let task = task::get_task(runtime.stored(), &self.task).unwrap();
         let evidence = vec!["execution_summary".to_string()];
         let request = DesktopTaskRequest {
-            request_id: format!("{session}-{decision:?}-{head}"),
+            request_id: format!("{session}-{decision:?}-{head}")
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "-"),
             operation: DesktopTaskOperation::Review {
                 id: self.task.clone(),
                 expected_revision: task::desktop_task_snapshot(runtime, &self.task, &access)
@@ -435,6 +445,51 @@ fn the_session_that_linked_the_head_is_an_author() {
     delivery.sends(&[ADDED], "a session that wrote nothing accepts it");
 }
 
+/// A link an agent writes from a session served with operator authority is
+/// the author's act, not an approval, so its missing session ID counts.
+fn an_agents_link_from_an_operator_session_is_an_authors_act() {
+    let delivery = Delivery::opened_by_hand();
+    let fx = &delivery.fx;
+    open_pr(fx, LAND_PR, LAND_HEAD, &fx.base);
+    link(fx, &delivery.task, LAND_PR, LAND_HEAD).expect("the captain links it");
+    delivery.accept(LAND_HEAD, REVIEWER);
+    delivery.sends(&[], "no session ID tells the linker from the reviewer");
+}
+
+/// One process records a session's ID in clear and another its digest, so
+/// neither form may pass as a second session.
+fn a_session_recorded_in_both_forms_is_not_independent_of_itself() {
+    const SESSION: &str = "0a7a2f0e-3c56-4a0e-9d43-6f1f6f0b7c11";
+    let digest = orbit_types::identity::session_id_digest(SESSION).unwrap();
+    for (linked, accepted) in [(SESSION, digest.as_str()), (&digest, SESSION)] {
+        let delivery = Delivery::opened_by_hand();
+        delivery.session_links(LAND_HEAD, linked);
+        delivery.accept(LAND_HEAD, accepted);
+        delivery.sends(&[], "the author accepts its own delivery");
+        delivery.accept(LAND_HEAD, REVIEWER);
+        delivery.sends(&[ADDED], "another session accepts it");
+    }
+}
+
+/// A blank or redacted ID tells nobody apart, so the names decide.
+fn an_id_that_names_no_session_never_proves_independence() {
+    for unnamed in ["", "   ", "[REDACTED_ENV]"] {
+        for (author, reviewer) in [(unnamed, unnamed), (unnamed, REVIEWER), (AUTHOR, unnamed)] {
+            let case = format!("author {author:?}, reviewer {reviewer:?}");
+            let delivery = Delivery::new(EVERY_LANDING);
+            for status in [TaskStatus::Backlog, InProgress, Review] {
+                delivery.move_to(status, author);
+            }
+            delivery.accept(LAND_HEAD, reviewer);
+            let name = delivery.verdicts()[0].reviewer.clone();
+            set_implementer(&delivery.fx, &delivery.task, &name);
+            delivery.sends(&[], &case);
+            set_implementer(&delivery.fx, &delivery.task, "another-model");
+            delivery.sends(&[ADDED], &case);
+        }
+    }
+}
+
 fn an_earlier_attempt_never_hides_the_author_of_the_current_one() {
     let delivery = Delivery::new(EVERY_LANDING);
     delivery.move_to(TaskStatus::Backlog, AUTHOR);
@@ -534,6 +589,295 @@ fn an_approved_handoff_loses_the_label() {
     fx.assert_status(&handoff.task, Review, "the landing has not run yet");
 }
 
+fn a_revoked_handoff_before_first_authorization_loses_the_label() {
+    let fx = Fixture::with_config(EVERY_LANDING);
+    let head = "a".repeat(40);
+    let by_session = |session: &str, event: &str| {
+        let mut entry = TaskHistoryEntry::new(Utc::now(), "claude", event);
+        entry.actor = Some(Box::new(agent_session(session)));
+        entry
+    };
+    let mut started = by_session(AUTHOR, "status_changed");
+    started.to_status = Some(InProgress);
+    let mut returned = by_session(AUTHOR, "status_changed");
+    returned.from_status = Some(InProgress);
+    returned.to_status = Some(TaskStatus::Backlog);
+    let accepted = by_session(REVIEWER, REVIEW_VERDICT_RECORDED_EVENT).with_decision(Some(
+        TaskDecision::ReviewVerdict(RecordedReviewVerdict {
+            decision: DesktopReviewDecision::Accept,
+            head: head.clone(),
+            pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+            reviewer: "codex".into(),
+            security_review: false,
+        }),
+    ));
+    *fx.update_before_claim.borrow_mut() = Some(TaskAutomationUpdate {
+        append_history: vec![started, returned, accepted],
+        implemented_by: Some("claude".into()),
+        ..TaskAutomationUpdate::default()
+    });
+    let handoff = fx.handed_off(LAND_PR, Authority::Unapproved);
+    fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
+    fx.forge.move_head(&head);
+    assert!(
+        fx.runtime
+            .stored()
+            .stores()
+            .tasks()
+            .observe_landing_start_request(&handoff.handoff_id)
+            .unwrap()
+            .is_none(),
+        "no landing start request has been recorded yet"
+    );
+    let labels = || {
+        task::refresh_awaiting_approval_labels(&fx.runtime, Utc::now()).unwrap();
+        fx.forge.take_label_requests()
+    };
+    let task_before = task::get_task(fx.runtime.stored(), &handoff.task).unwrap();
+    assert_eq!(
+        task::awaited_approval(&fx.runtime, &task_before)
+            .unwrap()
+            .map(|awaited| (awaited.pull_request, awaited.head)),
+        Some((LAND_PR, head.clone())),
+        "the unapproved handoff awaits approval before revocation"
+    );
+    assert_eq!(labels(), [ADDED], "the handoff waits for its approval");
+
+    orbit_core::app::review::revoke_handoff_as_operator(
+        fx.runtime.host(),
+        &handoff.handoff_id,
+        &orbit_core::app::review::ExpectedCandidate {
+            candidate_commit: head,
+            base_commit: "c".repeat(40),
+        },
+        "operator",
+        "no longer landing",
+        "operator-revoke",
+        "revoke",
+    )
+    .expect("the operator revokes the unapproved handoff");
+    assert!(
+        fx.runtime
+            .stored()
+            .stores()
+            .tasks()
+            .observe_landing_start_request(&handoff.handoff_id)
+            .unwrap()
+            .is_none(),
+        "revocation leaves the missing landing start request absent"
+    );
+    let task_after = task::get_task(fx.runtime.stored(), &handoff.task).unwrap();
+    assert_eq!(
+        task::awaited_approval(&fx.runtime, &task_after).unwrap(),
+        None,
+        "a handoff revoked before its first authorization no longer awaits approval"
+    );
+    assert_eq!(labels(), [REMOVED], "revocation takes the label off");
+    fx.assert_status(&handoff.task, Review, "the task stays in review");
+}
+
+fn a_revoked_handoff_with_a_hold_loses_the_label() {
+    let fx = Fixture::with_config(RULES_ONLY);
+    let head = "a".repeat(40);
+    let by_session = |session: &str, event: &str| {
+        let mut entry = TaskHistoryEntry::new(Utc::now(), "claude", event);
+        entry.actor = Some(Box::new(agent_session(session)));
+        entry
+    };
+    let mut started = by_session(AUTHOR, "status_changed");
+    started.to_status = Some(InProgress);
+    let mut returned = by_session(AUTHOR, "status_changed");
+    returned.from_status = Some(InProgress);
+    returned.to_status = Some(TaskStatus::Backlog);
+    let accepted = by_session(REVIEWER, REVIEW_VERDICT_RECORDED_EVENT).with_decision(Some(
+        TaskDecision::ReviewVerdict(RecordedReviewVerdict {
+            decision: DesktopReviewDecision::Accept,
+            head: head.clone(),
+            pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+            reviewer: "codex".into(),
+            security_review: false,
+        }),
+    ));
+    let hold = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT).with_decision(
+        Some(TaskDecision::CompletionHeld(CompletionHold {
+            rule: "guarded".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "shared.txt".into(),
+            matched: "shared.txt".into(),
+            matched_task_id: None,
+            run_id: "jrun-held".into(),
+        })),
+    );
+    *fx.update_before_claim.borrow_mut() = Some(TaskAutomationUpdate {
+        append_history: vec![started, returned, accepted],
+        implemented_by: Some("claude".into()),
+        ..TaskAutomationUpdate::default()
+    });
+    let handoff = fx.handed_off(LAND_PR, Authority::Authorized);
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    );
+    mutate(
+        &fx,
+        &operator,
+        "dispatch",
+        ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: None,
+        },
+    )
+    .expect("the owner dispatches the landing");
+    mutate(
+        &fx,
+        &operator,
+        "record-hold",
+        ClaimMutation::RecordLandingCompletionHold {
+            handoff_id: handoff.handoff_id.clone(),
+            history: hold,
+            comment: "held for review".into(),
+        },
+    )
+    .expect("the owner records the completion hold");
+    mutate(
+        &fx,
+        &operator,
+        "stop-hold",
+        ClaimMutation::StopLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            reason: "held by completion.hold".into(),
+            disposition: orbit_store::contract::LandingStopDisposition::Hold,
+        },
+    )
+    .expect("the owner stops the held landing");
+    fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
+    fx.forge.move_head(&head);
+    let labels = || {
+        task::refresh_awaiting_approval_labels(&fx.runtime, Utc::now()).unwrap();
+        fx.forge.take_label_requests()
+    };
+    assert_eq!(labels(), [ADDED], "the held handoff waits for a person");
+
+    orbit_core::app::review::revoke_handoff_as_operator(
+        fx.runtime.host(),
+        &handoff.handoff_id,
+        &orbit_core::app::review::ExpectedCandidate {
+            candidate_commit: head,
+            base_commit: "c".repeat(40),
+        },
+        "operator",
+        "no longer landing",
+        "operator-revoke",
+        "revoke",
+    )
+    .expect("the operator revokes the handoff");
+    let task = task::get_task(fx.runtime.stored(), &handoff.task).unwrap();
+    assert_eq!(
+        task::awaited_approval(&fx.runtime, &task).unwrap(),
+        None,
+        "a revoked handoff no longer waits for approval even with a hold"
+    );
+    assert_eq!(labels(), [REMOVED], "revocation takes the label off");
+    fx.assert_status(&handoff.task, Review, "the task stays in review");
+}
+
+fn a_shared_pull_request_keeps_its_label_while_a_sibling_task_is_unread() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    let sibling_id = delivery
+        .fx
+        .add_task("Shared sibling", TaskStatus::Backlog, &[LAND_PR]);
+    let move_task = |id: &str, status: TaskStatus| {
+        as_session(AUTHOR, || {
+            task::update_task_as_human(
+                &delivery.fx.runtime,
+                id,
+                task::TaskUpdateParams {
+                    status: Some(status),
+                    execution_summary: Some("Delivered.".into()),
+                    ..Default::default()
+                },
+                "claude".into(),
+            )
+        })
+        .unwrap();
+    };
+    let verdict_for = |id: &str, decision: DesktopReviewDecision, session: &str| {
+        let runtime = &delivery.fx.runtime;
+        let access = ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        };
+        let task = task::get_task(runtime.stored(), id).unwrap();
+        let evidence = vec!["execution_summary".to_string()];
+        let request = DesktopTaskRequest {
+            request_id: format!("{id}-{session}-{decision:?}"),
+            operation: DesktopTaskOperation::Review {
+                id: id.into(),
+                expected_revision: task::desktop_task_snapshot(runtime, id, &access)
+                    .unwrap()
+                    .revision,
+                complete: false,
+                verdict: DesktopReviewVerdict {
+                    decision,
+                    rationale: "Read the change.".into(),
+                    criteria: task
+                        .acceptance_criteria
+                        .iter()
+                        .map(|criterion| DesktopCriterionOutcome {
+                            criterion: criterion.clone(),
+                            met: true,
+                            evidence: evidence.clone(),
+                        })
+                        .collect(),
+                    evidence,
+                    expected_run_id: task.job_run_id.clone(),
+                    expected_head: Some(LAND_HEAD.into()),
+                    security_review: false,
+                },
+            },
+        };
+        as_session(session, || {
+            task::desktop_task_write(runtime, request, None, None, &access).map(|_| ())
+        })
+        .unwrap();
+    };
+    move_task(&sibling_id, InProgress);
+    move_task(&sibling_id, Review);
+    delivery.accept(LAND_HEAD, REVIEWER);
+    verdict_for(&sibling_id, DesktopReviewDecision::Accept, REVIEWER);
+    delivery.sends(
+        &[ADDED, ADDED],
+        "both waiting siblings add the shared label",
+    );
+
+    delivery
+        .verdict(
+            DesktopReviewDecision::ChangesRequested,
+            LAND_HEAD,
+            "second-reviewer",
+        )
+        .unwrap();
+    delivery
+        .fx
+        .forge
+        .script_land(&sibling_id, &delivery.fx.base, &[Unknown], Mergeable);
+    delivery.sends(
+        &[],
+        "an unread sibling keeps the shared label on the pull request",
+    );
+    delivery.sends(&[], "recovery keeps the shared label without re-adding it");
+    verdict_for(
+        &sibling_id,
+        DesktopReviewDecision::ChangesRequested,
+        "second-reviewer",
+    );
+    delivery.sends(
+        &[REMOVED],
+        "the last waiting sibling removes the shared label",
+    );
+}
+
 fn a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head() {
     let delivery = Delivery::opened_by_hand();
     let fx = &delivery.fx;
@@ -564,7 +908,13 @@ fn an_operators_link_approves_its_head_and_a_sessions_link_does_not() {
     delivery.accept(LAND_HEAD, REVIEWER);
     delivery.session_links(LAND_HEAD, AUTHOR);
     delivery.sends(&[ADDED], "a session's link approves nothing");
-    link(fx, &delivery.task, LAND_PR, LAND_HEAD).expect("the operator links it");
+    let mut captain = operator_session();
+    captain.origin_session_id = Some("captain-session".into());
+    session_update(fx, captain, &delivery.task, link_fields(LAND_PR, LAND_HEAD))
+        .expect("the captain links it");
+    delivery.sends(&[], "a link an agent writes approves nothing either");
+    operator_command_under_a_scope(fx, &delivery.task, link_fields(LAND_PR, LAND_HEAD))
+        .expect("the operator links it themself");
     delivery.sends(&[REMOVED], "the operator approved this head");
     delivery.hold();
     delivery.sends(&[ADDED], "a link does not end a hold");

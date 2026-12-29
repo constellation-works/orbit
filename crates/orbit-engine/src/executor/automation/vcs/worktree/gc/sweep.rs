@@ -11,6 +11,7 @@ use std::thread;
 use super::classify::{SweepTaskLookups, classify_known};
 use super::host_targets::collect_host_targets;
 use super::leftovers::{parse_trash_directory, reclaim_trash_directory, worker_may_be_alive};
+use super::missing_checkout::keep_put_aside_edits;
 use super::paths::{
     WorktreeRootListing, attributed_task_ids, on_disk_worktrees, retained_bytes,
     run_worktree_paths, unresolvable_run_report,
@@ -64,6 +65,7 @@ pub struct WorktreeGcOptions {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct WorktreeGcReport {
+    #[serde(serialize_with = "display_path")]
     pub path: PathBuf,
     pub run_id: Option<String>,
     pub run_state: Option<JobRunState>,
@@ -149,6 +151,12 @@ pub struct WorktreeGcResult {
     pub reports: Vec<WorktreeGcReport>,
 }
 
+/// Reports use the same lossy display as human output, while checks retain
+/// the original path bytes. A non-UTF-8 entry must not fail JSON serialization.
+fn display_path<S: serde::Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path.to_string_lossy())
+}
+
 /// Task statuses that settle the work as done — the only statuses that
 /// license discarding a run's worktree and branch outright. A task parked in
 /// `someday` licenses it only under the parked-age rule
@@ -178,7 +186,8 @@ pub(super) fn collect<H: HostEnvironment + ?Sized>(
     // attributed from the same derivation.
     let snapshot = task_host.run_settings().execution.delivery.clone();
     let process_env = &snapshot;
-    let mut reports = Vec::new();
+    // Before anything below can prune: removing a worktree prunes too.
+    let mut reports = keep_put_aside_edits(process_env, repo_root, options.delete)?;
     let mut run_paths = Vec::with_capacity(runs.len());
     for run in runs {
         match run_worktree_paths(process_env, repo_root, run) {

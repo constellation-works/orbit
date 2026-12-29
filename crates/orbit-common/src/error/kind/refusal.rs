@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// Why the owner refused a distributed-execution claim or handoff mutation.
+/// Why the owner refused a distributed-execution claim or handoff mutation, or
+/// a write that a live claim forbids.
 ///
 /// Every kind is reported as the invalid-input refusal it has always been;
 /// the kind lets callers decide how to answer it without reading its text.
@@ -26,6 +27,8 @@ pub enum ClaimRefusalKind {
     UnresolvedMergeIntent,
     /// A merge-intent replay needs reconciliation before it can proceed.
     MergeIntentReplayUnreconciled,
+    /// The write would start work on files another live claim holds.
+    FootprintOverlap,
 }
 
 impl ClaimRefusalKind {
@@ -41,6 +44,7 @@ impl ClaimRefusalKind {
             Self::HandoffAlreadyLanded => "handoff has already landed",
             Self::UnresolvedMergeIntent => "unresolved external merge intent",
             Self::MergeIntentReplayUnreconciled => "merge intent replay requires reconciliation",
+            Self::FootprintOverlap => "task footprint overlaps an execution claim",
         }
     }
 }
@@ -129,6 +133,25 @@ pub enum HostRegistryCode {
 }
 
 impl HostRegistryCode {
+    /// Parse a stable host registry wire token.
+    pub fn from_wire(code: &str) -> Option<Self> {
+        match code {
+            "host_file_conflict" => Some(Self::HostFileConflict),
+            "host_exists" => Some(Self::HostExists),
+            "host_name_conflict" => Some(Self::HostNameConflict),
+            "task_prefix_conflict" => Some(Self::TaskPrefixConflict),
+            "host_is_local" => Some(Self::HostIsLocal),
+            "host_too_old" => Some(Self::HostTooOld),
+            "host_identity_mismatch" => Some(Self::HostIdentityMismatch),
+            "unknown_host" => Some(Self::UnknownHost),
+            "host_in_use" => Some(Self::HostInUse),
+            "unknown_task_prefix" => Some(Self::UnknownTaskPrefix),
+            "task_prefix_remote" => Some(Self::TaskPrefixRemote),
+            "owner_unreachable" => Some(Self::OwnerUnreachable),
+            _ => None,
+        }
+    }
+
     /// Return the stable wire token that CLI and remote clients branch on.
     pub fn as_str(self) -> &'static str {
         match self {

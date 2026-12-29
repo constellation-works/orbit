@@ -2555,6 +2555,704 @@ fn no_pilot_keeps_every_other_admission_rule() {
     );
 }
 
+/// A task that requires or conditionally delegates raising an owner decision
+/// with no claimed-owner write route holds before promotion and before a
+/// claimed leaf starts; resolving the decision and making the implementation
+/// portable clears the hold, and past-failure/doc/refusal/bridge cases stay clear.
+fn claimed_decision_route_holds_until_resolved_or_rewritten() {
+    // 1. Proposed task shaped like ORB-42832: conditional delegation in the
+    //    description holds promotion and records a host-operational hold so
+    //    approving it to backlog still blocks claimed-leaf admission.
+    let workspace = Workspace::new();
+    let delegated = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
+            title: "Pick the CodeQL toolchain by bundle".into(),
+            description: "If the security owner should decide which query is enough, \
+                ask with `orbit.decision` and deliver the script part."
+                .into(),
+            acceptance_criteria: vec![
+                "The script selects the matching toolchain version.".into(),
+                "RB-04 names the query or links the open decision.".into(),
+            ],
+            plan: "Inspect the script and runbook.".into(),
+            status: Some(TaskStatus::Proposed),
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:README.md".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assess(&workspace, &delegated, None);
+    let audit = last_audit(&workspace, &delegated);
+    let finding = audit["assessment"]["utility_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|warning| warning["hold"] == "claimed_decision_route")
+        .unwrap_or_else(|| panic!("expected claimed_decision_route hold: {audit}"));
+    assert_eq!(finding["holds_promotion"], true, "{finding}");
+    let text = finding["text"].as_str().unwrap();
+    assert!(
+        text.contains("orbit.decision") && text.contains("claimed-owner"),
+        "{text}"
+    );
+    assert!(
+        text.contains("owner handoff") && text.contains("rewrite"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Do not broaden grants") && text.contains("already made"),
+        "{text}"
+    );
+    let comments = task_comments(&workspace, &delegated);
+    let warnings = orbit_core::app::task::task_pilot_warning_findings(
+        workspace.runtime.stored(),
+        &delegated,
+        &comments,
+        &|_| false,
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.kind == "utility_warnings"
+                && warning.text.contains("orbit.decision")),
+        "proposed task must withhold promotion: {warnings:?}"
+    );
+    to_backlog(&workspace, &delegated);
+    assert_admission(&workspace, &delegated, Some("host_operational_handoff"));
+    assert_eq!(
+        event_count(&workspace, &delegated, "host_operational_held"),
+        1
+    );
+    let refused = workflow_refusal(&workspace, &delegated);
+    assert!(
+        refused.contains("host_operational") && refused.contains("orbit.decision"),
+        "{refused}"
+    );
+    // Plan edits leave the hold standing.
+    hu(
+        &workspace,
+        &delegated,
+        TaskUpdateParams {
+            plan: Some("Try splitting the script step.".into()),
+            ..Default::default()
+        },
+    );
+    assert_admission(&workspace, &delegated, Some("host_operational_handoff"));
+
+    // 2. Rewriting the task so the decision is already resolved and the
+    //    implementation is portable clears the hold after re-pilot.
+    hu(
+        &workspace,
+        &delegated,
+        TaskUpdateParams {
+            description: Some(
+                "Decision dr-33633f5bf46b99e8 is already resolved and answers which query \
+                 suffices. Link it in RB-04 and deliver the portable script part."
+                    .into(),
+            ),
+            acceptance_criteria: Some(vec![
+                "The script selects the matching toolchain version.".into(),
+                "RB-04 links the resolved decision.".into(),
+            ]),
+            ..Default::default()
+        },
+    );
+    assert_admission(&workspace, &delegated, Some("pilot_assessment_stale"));
+    assess(&workspace, &delegated, None);
+    let cleared_audit = last_audit(&workspace, &delegated);
+    assert!(
+        cleared_audit["host_operational_hold"].is_null(),
+        "{cleared_audit}"
+    );
+    assert_eq!(
+        cleared_audit["assessment"]["utility_warnings"],
+        json!([]),
+        "{cleared_audit}"
+    );
+    assert_admission(&workspace, &delegated, None);
+    assert_workflow_admitted(&workspace, &delegated);
+
+    // 3. Additional holding shapes: prose-only delegation without tool name,
+    //    negated resolution condition, model-emitted hold marker, and model
+    //    advisory upgraded in place without duplication.
+    for (title, description, extra, expected_text) in [
+        (
+            "Prose delegation",
+            "If needed, raise an owner decision request and deliver the script part.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Negated resolution condition",
+            "If the owner decision is not already resolved, ask with `orbit.decision` \
+             and deliver the script part.",
+            json!({}),
+            "orbit.decision",
+        ),
+        (
+            "Model-emitted routing hold",
+            "Deliver the script part after asking the owner to settle the policy.",
+            json!({"utility_warnings": [{
+                "hold": "claimed_decision_route",
+                "holds_promotion": true,
+                "text": "Action `orbit.decision.raise` has no claimed-owner write route; \
+                    use an authorized owner handoff or rewrite the task."
+            }]}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Upgraded model advisory",
+            "Ask with `orbit.decision` if the owner should choose the query.",
+            json!({"utility_warnings": [{
+                "holds_promotion": false,
+                "text": "Consider checking whether `orbit.decision` is reachable."
+            }]}),
+            "orbit.decision",
+        ),
+        (
+            "Unnegated call after negated earlier verb",
+            "Do not run migrations before calling `orbit.decision.raise`.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Colon non-raise paired with colon raise",
+            "Call `orbit.decision:list` and `orbit.decision:raise` if no request exists.",
+            json!({}),
+            "orbit.decision:raise",
+        ),
+        (
+            "Colon non-raise paired with prose raise",
+            "Call `orbit.decision:list` to inspect existing requests, and raise an owner decision if none exist.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Colon non-raise paired with action raise",
+            "Call `orbit.decision:list` to inspect requests, and call `orbit.decision` action `raise` if none exist.",
+            json!({}),
+            "orbit.decision",
+        ),
+        (
+            "Single coordinated clause colon non-raise with prose raise",
+            "Call `orbit.decision:list` and raise an owner decision if none exist.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Colon list paired with opening a new decision",
+            "Call `orbit.decision:list` and open a decision.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Affirmative read verb or prose raise",
+            "Check `orbit.decision:list` or raise an owner decision.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Direct-object family action raise",
+            "Call the tool `orbit.decision` action `raise`.",
+            json!({}),
+            "orbit.decision",
+        ),
+        (
+            "Direct-object explicit raise tool",
+            "Call the tool `orbit.decision.raise` if no request exists.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Direct-object colon raise tool with modifier",
+            "Invoke the MCP tool `orbit.decision:raise` if no request exists.",
+            json!({}),
+            "orbit.decision:raise",
+        ),
+        (
+            "Short explicit raise tool baseline",
+            "Call `orbit.decision.raise` if no request exists.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+    ] {
+        let task_ws = Workspace::new();
+        let task = add_fixture_task(
+            &task_ws,
+            title,
+            description,
+            "The script part is delivered.",
+            TaskStatus::Backlog,
+            TaskComplexity::Low,
+            "file:README.md",
+        );
+        assess_with(&task_ws, &task, None, "selectors", extra);
+        let task_audit = last_audit(&task_ws, &task);
+        let matched = task_audit["assessment"]["utility_warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|warning| warning["hold"] == "claimed_decision_route")
+            .collect::<Vec<_>>();
+        assert_eq!(matched.len(), 1, "{title}: {task_audit}");
+        assert_eq!(matched[0]["holds_promotion"], true, "{title}: {task_audit}");
+        assert!(
+            matched[0]["text"].as_str().unwrap().contains(expected_text),
+            "{title}: {task_audit}"
+        );
+        assert_admission(&task_ws, &task, Some("host_operational_handoff"));
+        assert!(workflow_refusal(&task_ws, &task).contains(expected_text));
+    }
+
+    // 4. Non-holding shapes: already raised & linked, negated, bug narrative,
+    //    doc/subject mention, expected refusal, read-only list action, and
+    //    reachable claimed-owner bridge tool.
+    for (title, description, criterion) in [
+        (
+            "Already raised and linked",
+            "The owner decision has already been raised in dr-33633f5bf46b99e8; \
+             link the open decision and deliver the portable script part.",
+            "The script part is delivered and links the open decision.",
+        ),
+        (
+            "Negated raise",
+            "Do not raise a decision with `orbit.decision`; the query choice is settled.",
+            "The script part is delivered.",
+        ),
+        (
+            "Past failure narrative",
+            "ORB-42832 asked for an owner decision if needed. The claimed attempt \
+             failed after `orbit.decision` could not write through the claimed coordination route.",
+            "The fixture check covers the failure mode.",
+        ),
+        (
+            "Doc subject mention",
+            "The docs describe `orbit.decision` and how it raises owner decision requests.",
+            "The documentation wording matches the tool schema.",
+        ),
+        (
+            "Expected refusal test",
+            "Test that `orbit.decision.raise` is refused in a claimed leaf.",
+            "The regression test asserts the refusal.",
+        ),
+        (
+            "Read-only decision action",
+            "Call `orbit.decision` action `list` to inspect existing requests.",
+            "Existing requests are listed.",
+        ),
+        (
+            "Reachable bridge tool",
+            "If the owner decision is unresolved, call `orbit.task.show` through the \
+             bridge to inspect the task.",
+            "The task snapshot is read through the bridge.",
+        ),
+        (
+            "Colon-qualified list action",
+            "Call `orbit.decision:list` to inspect existing requests.",
+            "Existing requests are listed.",
+        ),
+        (
+            "Colon-qualified show action",
+            "Call `orbit.decision:show` to inspect the existing request.",
+            "The existing request is shown.",
+        ),
+        (
+            "Colon-qualified answer action",
+            "Call `orbit.decision:answer` to record the council ballot.",
+            "The ballot is recorded.",
+        ),
+        (
+            "Colon-qualified submit action",
+            "Call `orbit.decision:submit` to submit the channel decision.",
+            "The channel decision is submitted.",
+        ),
+        (
+            "Colon-qualified digest action",
+            "Call `orbit.decision:digest` to read the decision digest.",
+            "The decision digest is read.",
+        ),
+        (
+            "Negated call after earlier verb",
+            "Run the script without calling `orbit.decision`.",
+            "The script runs without escalating.",
+        ),
+        (
+            "Negated raise after earlier use",
+            "Use the existing helper and do not call `orbit.decision.raise`.",
+            "The existing helper is used.",
+        ),
+        (
+            "Negated action raise",
+            "Never `orbit.decision` action `raise` during this check.",
+            "The check completes locally.",
+        ),
+        (
+            "Negated verb with direct object and family action raise",
+            "Never call the tool `orbit.decision` action `raise`.",
+            "The check completes locally.",
+        ),
+        (
+            "Negated verb with direct object and explicit raise tool",
+            "Never call the tool `orbit.decision.raise` if no request exists.",
+            "The check completes locally.",
+        ),
+        (
+            "Negated colon list or prose raise",
+            "Do not call `orbit.decision:list` or raise an owner decision.",
+            "The check completes locally.",
+        ),
+        (
+            "Colon show with infinitive decision object",
+            "Call `orbit.decision:show` to open the existing decision.",
+            "The existing decision is opened.",
+        ),
+        (
+            "Colon list and opening the existing decision",
+            "Call `orbit.decision:list` and open the existing decision.",
+            "The existing decision is opened.",
+        ),
+        (
+            "Negated check or prose raise",
+            "Do not check `orbit.decision:list` or raise an owner decision.",
+            "The check completes locally.",
+        ),
+        (
+            "Negated read or open",
+            "Do not read `orbit.decision:show` or open a decision.",
+            "The check completes locally.",
+        ),
+        (
+            "Noun subject mention with file cue",
+            "Update the file that parses `orbit.decision.raise`.",
+            "The parser handles valid inputs.",
+        ),
+        (
+            "Subject-only mention with non-tool noun",
+            "Create a file documenting `orbit.decision.raise`.",
+            "The file documents the tool.",
+        ),
+        (
+            "Meta-noun after end of 6-word window",
+            "Create a new owner pilot routing decision test.",
+            "The routing decision test passes.",
+        ),
+    ] {
+        let task_ws = Workspace::new();
+        let task = add_fixture_task(
+            &task_ws,
+            title,
+            description,
+            criterion,
+            TaskStatus::Backlog,
+            TaskComplexity::Low,
+            "file:README.md",
+        );
+        assess(&task_ws, &task, None);
+        let task_audit = last_audit(&task_ws, &task);
+        assert!(
+            task_audit["host_operational_hold"].is_null(),
+            "{title}: {task_audit}"
+        );
+        assert_eq!(
+            task_audit["assessment"]["utility_warnings"],
+            json!([]),
+            "{title}: {task_audit}"
+        );
+        assert_admission(&task_ws, &task, None);
+    }
+}
+
+/// A `claimed_decision_route` warning stays held even when its prose cites a
+/// completed task ID or sets `holds_promotion: false`.
+fn claimed_decision_route_hold_ignores_opt_out_and_done_task_id() {
+    let workspace = Workspace::new();
+    let done_task = task_at_status(&workspace, TaskStatus::Proposed);
+    let task = add_fixture_task(
+        &workspace,
+        "Routing hold cannot be waived by prose",
+        "Deliver the script part after asking the owner.",
+        "The script part is delivered.",
+        TaskStatus::Proposed,
+        TaskComplexity::Low,
+        "file:README.md",
+    );
+    assess_with(
+        &workspace,
+        &task,
+        None,
+        "selectors",
+        json!({"utility_warnings": [{
+            "hold": "claimed_decision_route",
+            "holds_promotion": false,
+            "text": format!(
+                "Claimed leaf cannot raise via `orbit.decision.raise` (unlike {}); \
+                 provide an owner handoff or rewrite the task.",
+                done_task.id
+            ),
+        }]}),
+    );
+    let comments = task_comments(&workspace, &task);
+    let warnings = orbit_core::app::task::task_pilot_warning_findings(
+        workspace.runtime.stored(),
+        &task,
+        &comments,
+        &|id| id == done_task.id,
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.kind == "utility_warnings"
+                && warning.text.contains("orbit.decision.raise")),
+        "{warnings:?}"
+    );
+    to_backlog(&workspace, &task);
+    assert_admission(&workspace, &task, Some("host_operational_handoff"));
+}
+
+/// A previously current, nonempty receipt carrying a `claimed_decision_route`
+/// `host_operational_hold` from before a Rust-only classifier revision change
+/// becomes a fresh assessment candidate on automatic discovery even when the
+/// prompt rules, description and acceptance criteria are unchanged. Reassessment
+/// clears the false hold for `orbit.decision:list` and retains the hold for a
+/// genuine `orbit.decision:raise` delegation.
+fn classifier_revision_change_reassesses_pre_upgrade_decision_route_hold() {
+    let apply_clean = |workspace: &Workspace, task: &Task, prepared: &serde_json::Value| {
+        let applied = workspace.action(
+            "apply_task_pilot_results",
+            json!({
+                "workspace_path": workspace.repo,
+                "prepared": prepared,
+                "results": [{
+                    "partition_index": 0,
+                    "task_ids": [task.id],
+                    "tasks": [{
+                        "task_id": task.id,
+                        "context_files_before": task.context_files,
+                        "context_files_after": ["file:README.md"],
+                        "disposition": "selectors",
+                        "recommended_crew": "fixture",
+                        "recommended_complexity": "low",
+                        "confidence": "high",
+                        "assessment_rationale": "README.md contains the affected material.",
+                        "validation_approach": "Exercise drain admission.",
+                        "evidence_gaps": [],
+                        "reassessment_triggers": [],
+                        "blocked_by": [],
+                        "adr_conflicts": [],
+                        "utility_warnings": [],
+                        "surface_warnings": [],
+                        "duplicate_of": null,
+                        "already_landed": null,
+                    }],
+                }],
+            }),
+        );
+        assert_eq!(applied["status"], "succeeded", "{applied}");
+        assert_eq!(applied["applied_count"], 1, "{applied}");
+    };
+
+    let seed_pre_upgrade_hold = |workspace: &Workspace, task: &Task, action: &str, op: &str| {
+        let activity_path = workspace
+            .runtime
+            .base()
+            .global_root()
+            .join("resources/activities/task_pilot.yaml");
+        let activity = std::fs::read_to_string(activity_path).unwrap();
+        let (_, after_begin) = activity
+            .split_once("<!-- pilot-feasibility-rules:begin -->")
+            .unwrap();
+        let (rules, _) = after_begin
+            .split_once("<!-- pilot-feasibility-rules:end -->")
+            .unwrap();
+        let normalized = rules
+            .lines()
+            .map(str::trim_start)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let pre_upgrade_digest =
+            orbit_common::security::release::sha256_hex(normalized.trim().as_bytes());
+        assert_eq!(pre_upgrade_digest.len(), 64);
+        assert_ne!(
+            pre_upgrade_digest,
+            orbit_core::test_support::pilot_feasibility_rules_digest(),
+            "classifier revision change must rotate the feasibility digest"
+        );
+        let current = got(workspace, task);
+        let evidence = format!(
+            "Claimed-leaf decision routing gap: this task requires or conditionally delegates \
+             raising an owner decision via `{action}`, which has no claimed-owner write route."
+        );
+        let material = orbit_common::security::release::sha256_hex(
+            json!([
+                current.title,
+                current.description,
+                current.acceptance_criteria,
+                current.tags,
+                current.required_tools,
+            ])
+            .to_string()
+            .as_bytes(),
+        );
+        seed_legacy(
+            workspace,
+            task,
+            &json!({
+                "assessment": {
+                    "disposition": "selectors",
+                    "context_files_after": ["file:README.md"],
+                    "utility_warnings": [{
+                        "hold": "claimed_decision_route",
+                        "holds_promotion": true,
+                        "text": evidence,
+                    }],
+                },
+                "pilot_feasibility_rules": pre_upgrade_digest,
+                "assessed_requirements": orbit_common::security::release::sha256_hex(
+                    json!([current.description, current.acceptance_criteria])
+                        .to_string()
+                        .as_bytes(),
+                ),
+                "host_operational_hold": {
+                    "material": material,
+                    "evidence": evidence,
+                },
+                "applied_material": {
+                    "tags": current.tags,
+                    "crew": current.crew,
+                    "crew_source": current.crew_source,
+                    "relations": current.relations,
+                    "status": current.status,
+                },
+                "complexity_after": current.complexity,
+            }),
+            op,
+        );
+    };
+
+    let current_digest = orbit_core::test_support::pilot_feasibility_rules_digest();
+
+    // 1. False hold on colon-qualified read-only `orbit.decision:list` is
+    //    reselected on automatic discovery, clears on fresh assessment, and
+    //    restores admission.
+    let workspace = Workspace::new();
+    let list_task = add_fixture_task(
+        &workspace,
+        "Inspect existing decision requests",
+        "Call `orbit.decision:list` to inspect existing requests.",
+        "Existing requests are listed.",
+        TaskStatus::Backlog,
+        TaskComplexity::Low,
+        "file:README.md",
+    );
+    seed_pre_upgrade_hold(&workspace, &list_task, "orbit.decision", &"b".repeat(64));
+    assert_admission(&workspace, &list_task, Some("host_operational_handoff"));
+
+    let explicit = workspace.prepare(&[&list_task.id]);
+    assert_eq!(explicit["task_ids"], json!([list_task.id]), "{explicit}");
+    assert_eq!(
+        explicit["pilot_feasibility_rules"], current_digest,
+        "{explicit}"
+    );
+    assert_eq!(
+        explicit["tasks"][0]["pilot_mode_reason"], "feasibility_rules_changed",
+        "{explicit}"
+    );
+
+    let prepared = workspace.action(
+        "prepare_task_pilot",
+        json!({"workspace_path": workspace.repo, "base_branch": "main"}),
+    );
+    assert_eq!(prepared["task_ids"], json!([list_task.id]), "{prepared}");
+    assert_eq!(
+        prepared["pilot_feasibility_rules"], current_digest,
+        "{prepared}"
+    );
+
+    apply_clean(&workspace, &list_task, &prepared);
+    let cleared = last_audit(&workspace, &list_task);
+    assert_eq!(
+        cleared["pilot_feasibility_rules"], current_digest,
+        "{cleared}"
+    );
+    assert!(cleared["host_operational_hold"].is_null(), "{cleared}");
+    assert_eq!(
+        cleared["assessment"]["utility_warnings"],
+        json!([]),
+        "{cleared}"
+    );
+    assert_admission(&workspace, &list_task, None);
+    assert_workflow_admitted(&workspace, &list_task);
+
+    // 2. Genuine `orbit.decision:raise` delegation is also reselected after
+    //    the digest rotates, retains its host-operational hold after a fresh
+    //    assessment, and is not reselected once its receipt is current.
+    let raise_ws = Workspace::new();
+    let raise_task = add_fixture_task(
+        &raise_ws,
+        "Escalate unresolved owner decision",
+        "If the owner should decide, call `orbit.decision:raise` and deliver the script part.",
+        "The script part is delivered.",
+        TaskStatus::Backlog,
+        TaskComplexity::Low,
+        "file:README.md",
+    );
+    seed_pre_upgrade_hold(
+        &raise_ws,
+        &raise_task,
+        "orbit.decision:raise",
+        &"c".repeat(64),
+    );
+    assert_admission(&raise_ws, &raise_task, Some("host_operational_handoff"));
+
+    let raise_prepared = raise_ws.action(
+        "prepare_task_pilot",
+        json!({"workspace_path": raise_ws.repo, "base_branch": "main"}),
+    );
+    assert_eq!(
+        raise_prepared["task_ids"],
+        json!([raise_task.id]),
+        "{raise_prepared}"
+    );
+    assert_eq!(
+        raise_prepared["pilot_feasibility_rules"], current_digest,
+        "{raise_prepared}"
+    );
+
+    apply_clean(&raise_ws, &raise_task, &raise_prepared);
+    let retained = last_audit(&raise_ws, &raise_task);
+    assert_eq!(
+        retained["pilot_feasibility_rules"], current_digest,
+        "{retained}"
+    );
+    assert!(
+        !retained["host_operational_hold"].is_null(),
+        "genuine delegation must retain host_operational_hold: {retained}"
+    );
+    assert!(
+        retained["assessment"]["utility_warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning["hold"] == "claimed_decision_route"
+                && warning["holds_promotion"] == true),
+        "{retained}"
+    );
+    assert_admission(&raise_ws, &raise_task, Some("host_operational_handoff"));
+    let refused = workflow_refusal(&raise_ws, &raise_task);
+    assert!(
+        refused.contains("host_operational") && refused.contains("orbit.decision:raise"),
+        "{refused}"
+    );
+
+    let settled = raise_ws.action(
+        "prepare_task_pilot",
+        json!({"workspace_path": raise_ws.repo, "base_branch": "main"}),
+    );
+    assert_eq!(settled["task_ids"], json!([]), "{settled}");
+}
+
 crate::scenario_table!(
     host_operational_holds_human_approved_work_until_a_current_operator_decision_scenarios,
     host_operational_holds_human_approved_work_until_a_current_operator_decision,
@@ -2563,6 +3261,9 @@ crate::scenario_table!(
     legacy_note_only_host_operational_handoff_is_recovered_and_not_recorded_again,
     latest_pilot_finding_holds_backlog_until_a_clear_assessment,
     changing_pilot_feasibility_rules_holds_old_receipts_until_reassessment,
+    claimed_decision_route_holds_until_resolved_or_rewritten,
+    claimed_decision_route_hold_ignores_opt_out_and_done_task_id,
+    classifier_revision_change_reassesses_pre_upgrade_decision_route_hold,
     human_pilot_decisions_release_only_the_current_assessment,
     an_unresolved_footprint_holds_a_backlog_task_until_a_bounded_assessment_or_decision,
     an_operator_decision_releases_only_the_current_unresolved_footprint

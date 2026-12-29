@@ -155,6 +155,16 @@ impl TaskStatus {
         )
     }
 
+    /// Returns true when the delivery handoff steps (`pr_open`, `pr_promote`,
+    /// `pr_complete`) accept a task in this status. Resume readmits any other
+    /// status before it reaches those steps.
+    pub fn accepts_delivery_handoff(self) -> bool {
+        matches!(
+            self,
+            TaskStatus::InProgress | TaskStatus::Review | TaskStatus::Done
+        )
+    }
+
     /// Returns true when the status satisfies a task dependency.
     ///
     /// Orbit's lifecycle has no standalone terminal `approved` status for

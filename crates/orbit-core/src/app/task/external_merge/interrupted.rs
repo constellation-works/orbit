@@ -88,6 +88,14 @@ pub(super) fn standing_hold(
     })
 }
 
+/// What keeps `task` from a merge Orbit sends: the recorded completion hold or
+/// an open operator decision. No review releases either before the merge.
+pub(super) fn hold_before_merge(task: &Task, history: &[TaskHistoryEntry]) -> Option<String> {
+    current_completion_hold(task.status, history)
+        .map(|hold| hold.summary())
+        .or_else(|| open_decision(task, history))
+}
+
 /// The recorded completion hold that `merged` does not release.
 fn recorded_hold(
     rt: &Stored,
