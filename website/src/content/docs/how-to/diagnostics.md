@@ -206,6 +206,67 @@ orbit audit export --since 30m --tool orbit.task.show --format json \
 set, save an `audit list --json` result. Use a fresh output path, and check
 the files for sensitive arguments and output before you share them.
 
+## Inspect required-check failure classes
+
+Use `orbit agent ci-failures` to review required-check failures recorded for
+candidate heads. Each entry is one task, candidate head and failed check. The
+class summarizes the cause the recorded evidence supports; inspect the
+check and its evidence before deciding what to repair.
+
+```bash
+orbit agent ci-failures
+orbit agent ci-failures --window 90d --until 7d --task ORB-12345
+orbit agent ci-failures --window all --class unknown --json
+```
+
+The default window is `30d`. `--window` accepts `all` or a duration using
+`m`, `h`, `d` or `w`; `--until` accepts an RFC 3339 instant or a duration ago
+and defaults to now. A duration window selects from `until - window` up to,
+but not including, `until`; with `--window all`, all records before `until`
+are included. `--task` selects one task ID. `--class` selects the current
+class: `code`, `flaky`,
+`infrastructure` or `unknown`. These filters combine. The per-class counts
+still cover every class in the selected window and task, even when `--class`
+filters the listed records.
+
+The text report is newest first and shows when the failure was recorded, the
+task, current class, candidate head, check and error signature. If a class
+changed later, the text shows the current class followed by its earlier
+recorded class. Use `--json` to inspect the evidence behind a classification
+and its audit trail:
+
+- `head_sha`, `check`, `producing_run_id` and `signature` identify the
+  candidate, check, Orbit run that produced the candidate and failure
+  signature. A check is named as `workflow / job`, or by its check name when
+  it is outside a workflow.
+- `evidence` explains why the initial class was assigned. `class` is the
+  current class, `recorded_class` is the initial class, and `landing_class`
+  is the landing classification it came from.
+- `changes` lists later class changes with their time, previous and current
+  class, and the evidence for the change. Later evidence can upgrade an
+  `unknown` class; an established class is not replaced.
+
+Interpret the classes as follows:
+
+| Class | Meaning |
+|---|---|
+| `code` | The failure cites a file changed by the candidate head, or that same head failed the same check again on a rerun. |
+| `flaky` | The same head later passed the same check without a new commit. |
+| `infrastructure` | A declared infrastructure signature, the runner or network failed the check, or the base failed the same check. |
+| `unknown` | The available evidence did not establish one of the other causes. |
+
+The report is not the check log. Use the task, exact head, check and
+`producing_run_id` to locate the corresponding delivery and check results,
+then compare them with the JSON `evidence` and `changes`. An `unknown` class
+means the cause is unresolved; it does not by itself show that the candidate
+is at fault.
+
+If the table ends with `not read: task history of ...`, those task histories
+could not be read and their failures are not counted. JSON lists the same IDs
+in `unreadable_tasks`. Treat the report as incomplete until you investigate
+why those histories were unreadable and rerun the command; an empty result
+does not establish that there were no failures.
+
 ## Check dashboard server health
 
 If the dashboard does not respond, see its
