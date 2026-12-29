@@ -459,6 +459,48 @@ impl Fixture {
     }
 }
 
+/// Keep `orbit_clock::clock_status` probes off the real host service
+/// manager (STD-03 §R20): drop the session-bus environment and, on Unix,
+/// shadow `systemctl`/`launchctl` with stubs that report the Orbit clock
+/// unit missing, so a busy search-index failure resolves deterministically
+/// as "no scheduled sweep active" on any host. The isolated child runs one
+/// test, so the process-environment changes cannot leak into siblings.
+fn isolate_native_clock_manager(_fx: &Fixture) {
+    // SAFETY: the isolated child executes a single test; no sibling test
+    // reads these variables concurrently.
+    unsafe {
+        std::env::remove_var("XDG_RUNTIME_DIR");
+        std::env::remove_var("DBUS_SESSION_BUS_ADDRESS");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let bin = _fx._root.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (program, script) in [
+            (
+                "systemctl",
+                "#!/bin/sh\necho 'Unit orbit-sweep.timer could not be found.' >&2\nexit 4\n",
+            ),
+            (
+                "launchctl",
+                "#!/bin/sh\necho 'Could not find service \"com.orbit.sweep\" in domain for user gui: 501' >&2\nexit 1\n",
+            ),
+        ] {
+            let stub = bin.join(program);
+            std::fs::write(&stub, script).unwrap();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .unwrap();
+        // SAFETY: same single-test child process as above.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
 #[test]
 fn the_clock_resumes_a_forge_held_run_once_per_hold_inside_the_window() {
     if run_isolated_test(
@@ -1234,6 +1276,7 @@ fn search_repairs_a_task_after_index_lock() {
         return;
     }
     let fx = Fixture::new();
+    isolate_native_clock_manager(&fx);
     let task = task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -1301,6 +1344,7 @@ fn search_repair_skips_unreadable_task_and_repairs_later_pending_tasks() {
         return;
     }
     let fx = Fixture::new();
+    isolate_native_clock_manager(&fx);
     let add = |title: &str| {
         task::add_task(
             &fx.runtime,
@@ -1507,6 +1551,7 @@ fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair(
         return;
     }
     let fx = Fixture::new();
+    isolate_native_clock_manager(&fx);
     let other = task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -1680,6 +1725,7 @@ fn normal_update_releases_task_and_partition_locks_before_search_index_and_clock
         return;
     }
     let fx = Fixture::new();
+    isolate_native_clock_manager(&fx);
     let stores = fx.runtime.stored().stores();
     // Open semantic.db first with a short busy timeout so SQLite contention
     // fails promptly after our deterministic lock-freedom checks complete.
@@ -1934,23 +1980,8 @@ fn search_lock_warning_names_reindex_without_active_clock() {
     ) {
         return;
     }
-    use std::os::unix::fs::PermissionsExt;
-
     let fx = Fixture::new();
-    let bin = fx._root.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let systemctl = bin.join("systemctl");
-    std::fs::write(
-        &systemctl,
-        "#!/bin/sh\necho 'Unit orbit-sweep.timer could not be found.' >&2\nexit 4\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    )))
-    .unwrap();
-    unsafe { std::env::set_var("PATH", path) };
+    isolate_native_clock_manager(&fx);
 
     let task = task::add_task(
         &fx.runtime,
