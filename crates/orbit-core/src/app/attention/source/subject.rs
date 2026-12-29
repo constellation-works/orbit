@@ -745,6 +745,7 @@ fn derive_shortfall_hold(
                 "criteria": criteria_state,
             });
             let mut item = subject.item(kind, since, &reason, detail, next);
+            item::name_pull_request(&mut item, task);
             if let Some(claim) = &handed_off_claim {
                 item.refs["claim_id"] = json!(claim.claim_id);
                 state["claim_id"] = json!(claim.claim_id);
@@ -770,8 +771,11 @@ fn derive_shortfall_hold(
                 "excluded": false,
             });
             let state = detail.clone();
+            let mut item =
+                subject.item(kind, task.updated_at, &reason, detail, subject.show_next());
+            item::name_pull_request(&mut item, task);
             Ok(Some(KindDerivation {
-                item: subject.item(kind, task.updated_at, &reason, detail, subject.show_next()),
+                item,
                 state,
                 high: false,
             }))
