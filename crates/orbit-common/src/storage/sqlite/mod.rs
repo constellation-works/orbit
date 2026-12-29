@@ -33,39 +33,63 @@ pub const DEFAULT_BUSY_TIMEOUT_MS: u32 = 5_000;
 thread_local! {
     static SQLITE_DEADLINE: std::cell::Cell<Option<std::time::Instant>> =
         const { std::cell::Cell::new(None) };
+    static SQLITE_WAIT_DEADLINE: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
 }
 
-/// Bound busy waits on connections opened by this operation to an absolute deadline.
-/// The connection must not outlive the operation.
+/// Bound busy waits on connections opened by this operation to an absolute
+/// deadline, capped per wait by [`sqlite_busy_timeout_ms`]. Nested scopes
+/// keep the tighter deadline. The connection must not outlive the operation.
 pub fn with_sqlite_deadline<T>(deadline: std::time::Instant, operation: impl FnOnce() -> T) -> T {
-    struct Restore(Option<std::time::Instant>);
+    struct Restore {
+        deadline: Option<std::time::Instant>,
+        wait_deadline: Option<std::time::Instant>,
+    }
     impl Drop for Restore {
         fn drop(&mut self) {
-            SQLITE_DEADLINE.with(|slot| slot.set(self.0));
+            SQLITE_DEADLINE.with(|slot| slot.set(self.deadline));
+            SQLITE_WAIT_DEADLINE.with(|slot| slot.set(self.wait_deadline));
         }
     }
-    let limit = std::time::Instant::now()
-        + std::time::Duration::from_millis(u64::from(sqlite_busy_timeout_ms()));
-    let _restore = Restore(SQLITE_DEADLINE.with(|slot| slot.replace(Some(deadline.min(limit)))));
+    let prev_deadline = SQLITE_DEADLINE.with(|slot| {
+        let previous = slot.get();
+        let effective = previous.map_or(deadline, |outer| outer.min(deadline));
+        slot.set(Some(effective));
+        previous
+    });
+    let prev_wait_deadline = SQLITE_WAIT_DEADLINE.with(|slot| slot.replace(None));
+    let _restore = Restore {
+        deadline: prev_deadline,
+        wait_deadline: prev_wait_deadline,
+    };
     operation()
 }
 
-fn deadline_busy_handler(_: i32) -> bool {
-    SQLITE_DEADLINE.with(|slot| {
-        let Some(deadline) = slot.get() else {
-            return false;
-        };
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            return false;
-        }
-        std::thread::sleep(remaining.min(std::time::Duration::from_millis(5)));
-        std::time::Instant::now() < deadline
-    })
-}
-
-fn has_sqlite_deadline() -> bool {
-    SQLITE_DEADLINE.with(|slot| slot.get().is_some())
+fn deadline_busy_handler(calls: i32) -> bool {
+    let now = std::time::Instant::now();
+    let Some(deadline) = SQLITE_DEADLINE.with(std::cell::Cell::get) else {
+        return false;
+    };
+    let wait_deadline = if calls == 0 {
+        let timeout = std::time::Duration::from_millis(u64::from(sqlite_busy_timeout_ms()));
+        let limit = now.checked_add(timeout).unwrap_or(deadline);
+        SQLITE_WAIT_DEADLINE.with(|slot| slot.set(Some(limit)));
+        limit
+    } else {
+        SQLITE_WAIT_DEADLINE.with(|slot| slot.get().unwrap_or(now))
+    };
+    let effective = deadline.min(wait_deadline);
+    let remaining = effective.saturating_duration_since(now);
+    if remaining.is_zero() {
+        SQLITE_WAIT_DEADLINE.with(|slot| slot.set(None));
+        return false;
+    }
+    std::thread::sleep(remaining.min(std::time::Duration::from_millis(5)));
+    let keep_waiting = std::time::Instant::now() < effective;
+    if !keep_waiting {
+        SQLITE_WAIT_DEADLINE.with(|slot| slot.set(None));
+    }
+    keep_waiting
 }
 
 fn configure_busy_handler(conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {

@@ -172,19 +172,20 @@ fn open_private_read_only(
 ///   [`sqlite_synchronous`](crate::fs::io::sqlite_synchronous), which is
 ///   `OFF` in a relaxed test run.
 pub fn apply_default_pragmas(conn: &Connection) -> Result<PragmaOutcome, OrbitError> {
-    apply_default_pragmas_inner(conn, None)
+    apply_default_pragmas_inner(conn, None, true)
 }
 
 pub(super) fn apply_default_pragmas_for_path(
     conn: &Connection,
     path: &Path,
 ) -> Result<PragmaOutcome, OrbitError> {
-    apply_default_pragmas_inner(conn, Some(path))
+    apply_default_pragmas_inner(conn, Some(path), false)
 }
 
 fn apply_default_pragmas_inner(
     conn: &Connection,
     path: Option<&Path>,
+    set_busy_timeout: bool,
 ) -> Result<PragmaOutcome, OrbitError> {
     // Before WAL setup, so a temp file created while selecting the journal
     // mode does not depend on a writable temp directory.
@@ -204,7 +205,7 @@ fn apply_default_pragmas_inner(
     }
     let (journal_mode, wal_write_denied) = request_wal_journal_mode(conn, path);
     write_denied |= wal_write_denied;
-    if !super::has_sqlite_deadline() {
+    if set_busy_timeout {
         pragma::set(conn, "busy_timeout", &sqlite_busy_timeout_ms())
             .map_err(|error| sqlite_operation_error(path, "set busy_timeout", &error))?;
     }
