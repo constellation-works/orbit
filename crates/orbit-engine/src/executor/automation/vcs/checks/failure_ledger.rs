@@ -8,7 +8,11 @@
 //!
 //! - **infrastructure**: the runner, the network or a declared
 //!   `workflow.ci_infrastructure_signatures` entry failed the job (landing
-//!   class transient), or the base fails the same check (inherited);
+//!   class transient), the provider stopped the job (`cancelled` or
+//!   `timed_out`, also transient), a configured dependency-handoff step
+//!   failed the job (transient in the log-free single-run case; otherwise
+//!   classified from its log), or the base fails the same check
+//!   (inherited);
 //! - **code**: the failure cites a file the head changed (its log, or the
 //!   failure annotations of a check outside a workflow), or the same check
 //!   failed again on a rerun of the unchanged head;

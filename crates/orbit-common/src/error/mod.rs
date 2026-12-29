@@ -10,8 +10,9 @@ mod orbit_error;
 mod reader;
 
 pub use classification::{
-    JSON_RPC_INVALID_PARAMS_CODE, LOCK_BUSY_ERROR_CODE, OUTCOME_UNKNOWN_ERROR_CODE,
-    is_lock_busy_message,
+    JSON_RPC_INVALID_PARAMS_CODE, JSON_RPC_INVALID_REQUEST_CODE, JSON_RPC_METHOD_NOT_FOUND_CODE,
+    LOCK_BUSY_ERROR_CODE, OUTCOME_UNKNOWN_ERROR_CODE, is_lock_busy_message,
+    json_rpc_peer_request_response,
 };
 pub use kinds::{
     ArtifactOrigin, ArtifactOriginMode, ArtifactPayloadFault, BoundWorkspace, BoundWorkspaceRemedy,

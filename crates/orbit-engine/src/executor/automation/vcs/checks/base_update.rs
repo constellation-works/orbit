@@ -87,36 +87,9 @@ fn is_ancestor_checked(
     descendant: &str,
     question: &str,
 ) -> Result<bool, OrbitError> {
-    let args = [
-        "merge-base",
-        "--is-ancestor",
-        "--end-of-options",
-        ancestor,
-        descendant,
-    ];
     let unanswered =
         |error| wrap_read_error(format!("provider base update refused: {question}"), error);
-    let outcome = git::git_run(process_env, workspace, &args).map_err(unanswered)?;
-    if outcome.timed_out {
-        return Err(unanswered(git::git_timeout_error(
-            workspace,
-            &args,
-            outcome.timeout_ms,
-            &outcome.stderr,
-        )));
-    }
-    if outcome.success {
-        return Ok(true);
-    }
-    if outcome.exit_code == Some(1) {
-        return Ok(false);
-    }
-    Err(unanswered(git::git_failure_error(
-        workspace,
-        &args,
-        outcome.exit_code,
-        &outcome.stderr,
-    )))
+    git::is_ancestor_checked(process_env, workspace, ancestor, descendant).map_err(unanswered)
 }
 
 /// Run `git merge-tree --write-tree`, distinguishing a merge conflict (exit 1,
