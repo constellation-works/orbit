@@ -91,9 +91,9 @@ pub(crate) use grant::ResidentGrantCaller;
 #[cfg(unix)]
 pub(crate) use guard::live_cycle_home_grant;
 pub(crate) use guard::{
-    ResidentActionTicket, ResidentCallAdmission, ResidentCallClass, admit_resident_cycle_call,
-    clear_failed_resident_action_key, close_resident_action, is_live_resident_cycle_run,
-    open_resident_write_destination, resident_cycle_attention_scope,
+    ResidentActionTicket, ResidentAttentionScope, ResidentCallAdmission, ResidentCallClass,
+    admit_resident_cycle_call, clear_failed_resident_action_key, close_resident_action,
+    is_live_resident_cycle_run, open_resident_write_destination, resident_cycle_attention_scope,
     resident_cycle_drain_status_allowed, resident_workspace_is_local,
     resolve_resident_write_destination,
 };

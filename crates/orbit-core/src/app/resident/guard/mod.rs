@@ -39,7 +39,7 @@ pub(super) use grant::{refused, require_right, resident_task_update_audit, subje
 #[cfg(unix)]
 pub(crate) use scope::live_cycle_home_grant;
 pub(crate) use scope::{
-    ResidentCallAdmission, ResidentCallClass, is_live_resident_cycle_run,
+    ResidentAttentionScope, ResidentCallAdmission, ResidentCallClass, is_live_resident_cycle_run,
     open_resident_write_destination, resident_cycle_attention_scope,
     resident_cycle_drain_status_allowed, resident_workspace_is_local,
     resolve_resident_write_destination,
