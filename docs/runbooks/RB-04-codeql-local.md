@@ -190,7 +190,7 @@ Before preparing anything, the script builds the run's reuse key from:
 - the [source identity](#know-what-counts-as-a-source);
 - the effective configuration;
 - the query selector string;
-- the toolchain version and `codeql version`;
+- the toolchain version, the requested toolchain mode (default or `--run-scoped-toolchain`), and `codeql version`;
 - the `CODEQL_*`, `RUSTFLAGS`, `RUSTDOCFLAGS` and Cargo build, profile and target variables, other than those the script overrides.
 
 For a reusable selector, a passing run writes the key to `inputs.sha256`. A run whose checkout changed while it was active [fails](#check-that-the-sources-held-still), so it is never reused.
@@ -312,6 +312,7 @@ Pass `--run-scoped-toolchain` to skip reading, verifying, and writing `$ORBIT_CO
 
 - **Permissions:** Use this mode when a managed worker is not authorized to mutate the shared host toolchain cache but may install into its own run scratch. It never writes to `~/.rustup` or any global toolchain storage. If the run-scoped install fails or `rustup` is unavailable, the command fails clearly before running any query and never falls back to the shared cache or reports valid evidence.
 - **Concurrency:** Host slot lock coordination under `$ORBIT_CODEQL_CACHE_DIR/slots/` (including reading `$ORBIT_CODEQL_CACHE_DIR/slot-count` and migrating a legacy count file) stays active. If the slot locks cannot be opened, the run warns and proceeds without one as usual. Run-scoped installs run outside the slot and do not share the toolchain cache lock, so concurrent runs each pay the install cost in their own scratch.
+- **Reuse:** The reuse key includes the requested toolchain mode (`default` vs `run-scoped`). A passing default-mode run in the same scratch directory is not reused by `--run-scoped-toolchain` (and vice versa), so an explicit run-scoped invocation still prepares its run-scoped toolchain and fails clearly with no passing evidence if installation is unavailable. A matching passing run in the same mode is reused unless `--fresh` is passed.
 - **Cleanup and requirements:** A passing run removes `<run_dir>/rustup` with the other build scratch; a failing run keeps it for diagnosis. The local CodeQL requirement itself is unchanged. Built-in [owner fulfilment](#fulfil-codeql-evidence-as-the-owner) keeps its existing admitted command shape (`--ram`, `--toolchain`, and one query selector) and does not pass `--run-scoped-toolchain`; it already mounts the host cache read-only.
 
 ## Share the host with other runs
@@ -622,7 +623,7 @@ python3 scripts/codeql/test-codeql-rust-local.py
 They also cover these cases:
 
 - toolchain cache reuse, reinstall and fallback;
-- explicit `--run-scoped-toolchain` on a cold writable cache (unchanged shared toolchain cache, retained host slot coordination, default-mode cache reuse, and failure without evidence when run-scoped install is unavailable);
+- explicit `--run-scoped-toolchain` on a cold writable cache (unchanged shared toolchain cache, retained host slot coordination, default-mode cache reuse, failure without evidence when run-scoped install is unavailable, and cross-mode reuse separation between default and run-scoped runs);
 - a third run queueing for two slots;
 - the thread count;
 - pack selector reuse;

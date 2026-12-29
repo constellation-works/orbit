@@ -1,7 +1,7 @@
 ---
 id: RB-38-claim-recovery
 type: runbook
-summary: Recover a stuck or interrupted distributed drain claim: list claims on the owner, resolve a refused claimed-run resume, a dead leaf and its pull request, or an interrupted review.
+summary: "Recover a stuck or interrupted distributed drain claim: list claims on the owner, resolve a refused claimed-run resume, a dead leaf and its pull request, or an interrupted review."
 reader: "an operator whose follower claim is stuck, whose leaf died, or whose claimed run refuses to resume"
 question: "how do I inspect a claim and recover it by hand?"
 tags: [operations, distributed-drain, multi-host, recovery]

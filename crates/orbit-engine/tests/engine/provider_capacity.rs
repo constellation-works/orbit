@@ -255,6 +255,33 @@ impl_test_host! {
                         .to_string(),
                 });
             }
+            if action == "test_stub_delivery_refused_transport_hold" {
+                return Err(DispatchError::DeliveryRefused {
+                    cause: None,
+                    action: action.to_string(),
+                    refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                    message: "delivery_forge_observation_unavailable: completion could not read \
+                              the forge before sending a merge or auto-merge request \
+                              (net/http: TLS handshake timeout); no merge or auto-merge request \
+                              was sent; the task stays in review and resuming the held run reads \
+                              the forge again"
+                        .to_string(),
+                });
+            }
+            if action == "test_stub_delivery_refused_graphql_hold" {
+                return Err(DispatchError::DeliveryRefused {
+                    cause: Some(orbit_types::workflow::HeldStepCause::CompletionQuotaObservation),
+                    action: action.to_string(),
+                    refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                    message: "delivery_forge_observation_unavailable: completion could not read \
+                              the forge before sending a merge or auto-merge request \
+                              (gh pr view refused locally; Reads of `graphql` may resume at \
+                              2027-01-15T08:00:00+00:00); no merge or auto-merge request was sent; \
+                              the task stays in review and resuming the held run reads the forge \
+                              again"
+                        .to_string(),
+                });
+            }
             if action == "test_stub_post_recovery_completion_core_quota" {
                 let count = self
                     .actions
@@ -967,6 +994,10 @@ fn post_recovery_completion_observation_failures_hold() {
         orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
     );
     assert!(
+        message.contains("resuming the held run reads the forge again"),
+        "ordinary hold keeps resume guidance: {message}"
+    );
+    assert!(
         message.contains("TLS handshake timeout")
             && message.contains("post-recovery attempt error")
             && message.contains("tests failed"),
@@ -979,6 +1010,103 @@ fn post_recovery_completion_observation_failures_hold() {
     );
     assert_eq!(host.calls("step_fix").len(), 1, "step recovery ran once");
     assert!(host.calls("handoff").is_empty(), "no failure handoff runs");
+
+    // Source-repair run hitting the same post-recovery transport hold gets
+    // one-attempt guidance without mentioning a quota reset.
+    let repair_host = CapacityHost::new(&fake.path, worktree.path());
+    let repair_run = run_job_with_input(
+        &job,
+        &repair_host,
+        "post-recovery-source-repair-observation",
+        json!({ "prompt": "implement", "task_ids": ["T-1"], SOURCE_REPAIR_KEY: {} }),
+    );
+    let Err(DispatchError::DeliveryRefused {
+        refusal, message, ..
+    }) = &repair_run.outcome
+    else {
+        panic!("source-repair transport hold: {:?}", repair_run.outcome);
+    };
+    assert_eq!(
+        *refusal,
+        orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
+    );
+    assert!(
+        message.contains("operator source-repair authority covers one attempt only")
+            && message
+                .contains("`orbit job resume post-recovery-source-repair-observation` is refused")
+            && message.contains("`orbit task settle-merged <task-id>`")
+            && !message.contains("resuming the held run reads the forge again")
+            && !message.contains("reset"),
+        "source-repair transport hold must omit reset wording: {message}"
+    );
+}
+
+/// `DeliveryRefused::ForgeObservationUnavailable` from `pr_complete` adapts
+/// its tail for source-repair runs, strips the transient quota-reset marker on
+/// both ordinary and source-repair runs, and names a reset only for quota.
+fn delivery_refused_observation_holds_adapt_for_source_repair() {
+    let worktree = tempfile::tempdir().unwrap();
+    let fake = FakeProvider::new("claude", "", "", 0, "");
+    let host = CapacityHost::new(&fake.path, worktree.path());
+    for (action, expects_reset) in [
+        ("test_stub_delivery_refused_transport_hold", false),
+        ("test_stub_delivery_refused_graphql_hold", true),
+    ] {
+        for source_repair in [false, true] {
+            let job = post_recovery_completion_job(action);
+            let mut input = json!({ "completion": "done", "task_ids": ["T-1"] });
+            if source_repair {
+                input[SOURCE_REPAIR_KEY] = json!({});
+            }
+            let run_id = format!("{action}-{source_repair}");
+            let run = run_job_with_input(&job, &host, &run_id, input);
+            let Err(DispatchError::DeliveryRefused {
+                cause,
+                refusal,
+                message,
+                ..
+            }) = &run.outcome
+            else {
+                panic!("{run_id}: expected DeliveryRefused, got {:?}", run.outcome);
+            };
+            assert!(
+                cause.is_none(),
+                "{run_id}: transient quota marker must be stripped: {cause:?}"
+            );
+            assert_eq!(
+                *refusal,
+                orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                "{run_id}"
+            );
+            if source_repair {
+                assert!(
+                    message.contains("operator source-repair authority covers one attempt only")
+                        && message.contains(&format!("`orbit job resume {run_id}` is refused"))
+                        && message.contains("`orbit task settle-merged <task-id>`")
+                        && !message.contains("resuming the held run reads the forge again"),
+                    "{run_id}: {message}"
+                );
+                if expects_reset {
+                    assert!(
+                        message.contains("after the reset, inspect and submit"),
+                        "{run_id}: {message}"
+                    );
+                } else {
+                    assert!(
+                        !message.contains("reset"),
+                        "{run_id}: transport hold must not mention a quota reset: {message}"
+                    );
+                }
+            } else {
+                assert!(
+                    message.contains("resuming the held run reads the forge again")
+                        && !message
+                            .contains("operator source-repair authority covers one attempt only"),
+                    "{run_id}: {message}"
+                );
+            }
+        }
+    }
 }
 
 /// A typed local quota refusal on the post-recovery `pr_complete` attempt is
@@ -1942,6 +2070,10 @@ fn provider_failure_contracts_2() {
             (
                 "post_recovery_completion_observation_failures_hold",
                 post_recovery_completion_observation_failures_hold,
+            ),
+            (
+                "delivery_refused_observation_holds_adapt_for_source_repair",
+                delivery_refused_observation_holds_adapt_for_source_repair,
             ),
             (
                 "post_recovery_completion_core_quota_holds",

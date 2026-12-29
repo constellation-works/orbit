@@ -1,7 +1,7 @@
 ---
 id: RB-36-distributed-drain-inspection
 type: runbook
-summary: Inspect every host of a distributed drain before changing it: versions, roles, review crews, validation commands, operating systems, browser kits and the owner holds that keep tasks off a follower.
+summary: "Inspect every host of a distributed drain before changing it: versions, roles, review crews, validation commands, operating systems, browser kits and the owner holds that keep tasks off a follower."
 reader: "an operator about to change the owner or a follower of a distributed drain"
 question: "what must match on every host, and why does the owner keep a task off a follower?"
 tags: [operations, distributed-drain, multi-host]

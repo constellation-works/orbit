@@ -358,6 +358,10 @@ pub(crate) fn finalize_v2_pipeline_run(
                     pr_open_quota = Some((*reset_epoch_seconds, delivery_task_ids));
                     None
                 }
+                OrbitError::DeliveryRefused {
+                    cause: Some(HeldStepCause::CompletionQuotaObservation),
+                    ..
+                } => None,
                 OrbitError::DeliveryRefused { cause, .. } if held.is_some() => cause.clone(),
                 _ => None,
             };

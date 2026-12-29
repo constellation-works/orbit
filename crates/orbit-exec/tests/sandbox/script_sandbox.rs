@@ -18,10 +18,6 @@
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::os::unix::fs::PermissionsExt as _;
-    use std::path::Path;
-    use std::time::Duration;
-
     use orbit_common::OrbitError;
     use orbit_exec::{
         ScriptRunEnd, ScriptSandboxInput, ScriptSandboxNetwork, ScriptSandboxRequest,
@@ -29,6 +25,9 @@ mod macos {
         probe_script_sandbox_network, run_script_sandboxed,
     };
     use orbit_types::workflow::activity_job::SCRIPT_PROFILE_MACOS;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
+    use std::time::Duration;
 
     use super::{scratch_in, script_sandbox_available};
 

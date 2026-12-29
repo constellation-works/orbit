@@ -404,7 +404,15 @@ pub fn execute_job_with_resume(
                         action: action.clone(),
                         refusal:
                             orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
-                        message: vcs::forge_observation_hold_message(message),
+                        message: if ctx.input.get(SOURCE_REPAIR_KEY).is_some() {
+                            vcs::source_repair_forge_observation_hold_message(
+                                &ctx.run_id,
+                                message,
+                                false,
+                            )
+                        } else {
+                            vcs::forge_observation_hold_message(message)
+                        },
                     });
                 }
                 if verdict.runs_failure_activity() {
@@ -467,6 +475,32 @@ fn completion_quota_refusal(
     step: &JobV2Step,
     error: DispatchError,
 ) -> DispatchError {
+    if let DispatchError::DeliveryRefused {
+        cause,
+        action,
+        refusal,
+        message,
+    } = error
+    {
+        let quota_reset = matches!(cause, Some(HeldStepCause::CompletionQuotaObservation));
+        let cause = if quota_reset { None } else { cause };
+        let message = if refusal
+            == orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
+            && ctx.input.get(SOURCE_REPAIR_KEY).is_some()
+        {
+            // Step inputs for `pr_complete` omit `SOURCE_REPAIR_KEY`; replace
+            // the generic-resume tail using the typed quota-reset marker.
+            vcs::adapt_forge_observation_hold_for_source_repair(&ctx.run_id, message, quota_reset)
+        } else {
+            message
+        };
+        return DispatchError::DeliveryRefused {
+            cause,
+            action,
+            refusal,
+            message,
+        };
+    }
     let DispatchError::CompletionCoreQuota { hold, message } = error else {
         return error;
     };
@@ -504,7 +538,7 @@ fn completion_quota_refusal(
         let message = if ctx.input.get(SOURCE_REPAIR_KEY).is_some() {
             // Operator source-repair authority covers one attempt only, so
             // generic resume rejects this held run before checking the hold.
-            vcs::source_repair_forge_observation_hold_message(&ctx.run_id, &cause)
+            vcs::source_repair_forge_observation_hold_message(&ctx.run_id, &cause, true)
         } else {
             // Without the authenticated record this is an ordinary observation
             // hold: a resume reads the forge and applies every gate again.
@@ -523,7 +557,7 @@ fn completion_quota_refusal(
     {
         // `repaired_quota_failure` runs inside `pr_complete`, whose step input
         // omits `SOURCE_REPAIR_KEY`; replace the generic-resume tail here.
-        vcs::adapt_forge_observation_hold_for_source_repair(&ctx.run_id, message)
+        vcs::adapt_forge_observation_hold_for_source_repair(&ctx.run_id, message, true)
     } else {
         message
     };

@@ -378,9 +378,10 @@ For the full detail and the codes not listed here, see
 ### Stopped owner landings
 
 The owner sweep retries a stopped owner landing without an operator only when
-the stop records a typed `waiting_gate` and that gate has cleared. Any other
-stop waits for an operator, even when the forge is green now. A stop recorded
-before the gate field existed has none, so it waits too.
+the stop records a typed `waiting_gate`, that gate has cleared, and no expired
+bounding base-update reservation parks the pull request. Any other stop waits
+for an operator, even when the forge is green now. A stop recorded before the
+gate field existed has none, so it waits too.
 
 The sweep retries a stop only when all of these hold:
 
@@ -395,6 +396,19 @@ The sweep retries a stop only when all of these hold:
   opens attempts 2 to 4: at most three retries. Each retry waits at least 60
   seconds after attempt 1 stops, 120 seconds after attempt 2 stops, and 240
   seconds after attempt 3 stops.
+- **No expired bounding base-update reservation parks the pull request.** A
+  persisted base-update reservation that bounds later attempts (such as
+  `absent_emission`; inherited and `auto_fix_landed` / `base_inherited_refresh`
+  reservations keep their own retry rules) keeps its original absolute
+  deadline. Once that deadline passes, or when the reservation history cannot
+  be read, the sweep skips waiting-gate retries regardless of which
+  `waiting_gate` the stop recorded. The one exception is a pull request whose
+  readable forge status shows it merged at a head past the reserved head: the
+  sweep can still open a readback attempt to verify and settle that delivery.
+  An unmerged pull request or a merge of the unchanged reserved head stays
+  parked in `review` with its attempt and automatic retry budget intact;
+  inspect the pull request and reservation before explicit recovery with
+  `orbit task recover-claim`.
 - **A fresh forge read clears the gate.** The read only observes and changes
   nothing on the forge. It checks the gate the stop recorded, so a green forge
   alone releases no other stop. Once the gate clears, the landing job still
@@ -417,7 +431,10 @@ verifies that each merge is clean and contains no source changes, it can resume
 the same accepted handoff with the original pins. The landing attempt still
 runs every check again. If the current head includes unreviewed source changes,
 repair and validate them, then create a fresh handoff. Use the same retry route
-for a waiting stop once its retries are spent, or to run it sooner.
+for a waiting stop once its retries are spent, or to run it sooner. An expired
+bounding reservation keeps its original deadline, so use the inspection and
+`orbit task recover-claim` recovery path above instead of expecting a retry to
+clear it.
 
 ## If the blocked task offers Approve and land
 

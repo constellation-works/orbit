@@ -59,7 +59,9 @@ Every `ci_red` item reports `detail.freshness`: `live` (fetched this read), `cac
 
 Stale cached runs are never substituted for another branch or head, and unknown CI is never green.
 
-While `ci_red` is degraded, keep watches intact and mutate no subscriptions, credentials, or drains. Read healthy items with `orbit attention --exclude-kind ci_red --json`; isolate a slow phase with `orbit tool run github.auth.status` or `orbit tool run github.run.list --input '{"branch":"<base>","limit":100}'`.
+While `ci_red` is degraded, keep watches intact and mutate no subscriptions, credentials, or drains. Read healthy items over MCP with `orbit_attention` and `{"exclude_kind": ["ci_red"]}`; the shell equivalent, `orbit attention --exclude-kind ci_red --json`, assumes an operator shell holding the Operator capability, and a sandboxed agent shell without one is refused with `capability_denied` before filtering.
+
+Isolate a slow phase with `orbit tool run github.auth.status` or `orbit tool run github.run.list --input '{"branch":"<base>","limit":100}'`.
 
 For the `Cannot identify the workspace GitHub repository` message, no provider was called: check the workspace's `origin` remote instead, since `github.auth.status` can succeed and explain nothing.
 

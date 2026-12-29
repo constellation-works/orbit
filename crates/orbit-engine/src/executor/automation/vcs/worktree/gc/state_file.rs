@@ -12,8 +12,8 @@ pub(super) const OBJECT_ID_LIMIT: u64 = 128;
 /// A file holding a ref name, a path or a lock reason.
 pub(super) const NAME_LIMIT: u64 = 4096;
 
-/// The text of a state file, `None` when there is none.
-pub(super) fn read(path: &Path, limit: u64) -> std::io::Result<Option<String>> {
+/// The raw bytes of a state file, `None` when there is none.
+pub(super) fn read_bytes(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
     // Opening without following covers the file alone, not the state
     // directory that holds it.
     let linked = path.parent().is_some_and(|parent| {
@@ -33,10 +33,20 @@ pub(super) fn read(path: &Path, limit: u64) -> std::io::Result<Option<String>> {
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
-    let mut text = String::new();
-    file.take(limit + 1).read_to_string(&mut text)?;
-    if text.len() as u64 > limit {
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
         return Err(std::io::Error::other(format!("longer than {limit} bytes")));
     }
-    Ok(Some(text))
+    Ok(Some(bytes))
+}
+
+/// The text of a state file, `None` when there is none.
+pub(super) fn read(path: &Path, limit: u64) -> std::io::Result<Option<String>> {
+    let Some(bytes) = read_bytes(path, limit)? else {
+        return Ok(None);
+    };
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))
 }

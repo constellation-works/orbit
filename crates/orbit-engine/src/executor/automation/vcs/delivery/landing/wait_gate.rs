@@ -6,6 +6,7 @@ use orbit_types::workflow::handoff::{HandoffDelivery, LandingWaitGate};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+use super::observe::{EarlierDeliveriesCheck, check_earlier_delivered_prs};
 use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::checks;
 use crate::executor::automation::vcs::delivery::{
@@ -186,6 +187,18 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
             return Ok(false);
         };
         if !matches!(state, PrMergeState::Merged) {
+            match check_earlier_delivered_prs(host, context, None) {
+                Ok(EarlierDeliveriesCheck::Unread { .. }) => return Ok(false),
+                Ok(EarlierDeliveriesCheck::Merged { .. }) => return Ok(true),
+                Ok(EarlierDeliveriesCheck::NoneMerged) => {}
+                Err(error)
+                    if super::run::transport_failure(&error)
+                        || super::run::quota_failure(&error).is_some() =>
+                {
+                    return Ok(false);
+                }
+                Err(error) => return Err(error),
+            }
             match resolve_permitted_merge(host, &workspace.to_string_lossy(), &pr) {
                 Ok(_) => {}
                 Err(error)
