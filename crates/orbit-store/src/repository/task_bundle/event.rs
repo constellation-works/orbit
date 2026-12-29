@@ -7,6 +7,22 @@ use orbit_types::task::{
 
 use super::{TaskBundleV2, next_event_id};
 
+/// What a write does to a task's status. No write begins without saying it, so
+/// none can pass over the operator's reopening of a task.
+pub(crate) enum StatusWrite<'a> {
+    /// The status stays as it is.
+    Kept,
+    /// The status becomes `to`, over what `stored` holds now.
+    To {
+        /// The bundle as it is stored.
+        stored: &'a TaskBundleV2,
+        /// The status after the write; the stored one is no change.
+        to: TaskStatus,
+        /// Whether the operator answers a reopening with this write.
+        answers_reopening: bool,
+    },
+}
+
 /// A history row with no status transition, receipt, decision or write
 /// surface; callers set the few fields their event carries.
 pub(crate) fn event_row(

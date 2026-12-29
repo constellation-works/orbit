@@ -18,7 +18,7 @@ use crate::contract::{
     TaskHistoryUpdateParams,
 };
 use crate::repository::task_bundle::{
-    TaskBundleV2, TaskDocumentV2, creation_state, event_row, guard_reopened, history_entry_row,
+    StatusWrite, TaskBundleV2, TaskDocumentV2, creation_state, event_row, history_entry_row,
     next_event_id, next_sequence, pending_done_resolves, render_acceptance, tags_changed_event,
 };
 use crate::task::creation_grant::{append_creation_grant, reject_forged_grant};
@@ -72,7 +72,12 @@ impl TaskV2Store {
                 })
                 .transpose()?;
 
-            let mut pending = self.bundle_store.begin_pending_write(id)?;
+            let status = StatusWrite::To {
+                stored: &bundle,
+                to: fields.status,
+                answers_reopening: false,
+            };
+            let mut pending = self.bundle_store.begin_pending_write(id, status)?;
             let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
             let mut pending_comments: Vec<TaskCommentRowV2> = Vec::new();
             let now = Utc::now();
@@ -185,7 +190,9 @@ impl TaskV2Store {
             if required.is_none() && granted.is_none() {
                 return Ok(false);
             }
-            let mut pending = self.bundle_store.begin_pending_write(id)?;
+            let mut pending = self
+                .bundle_store
+                .begin_pending_write(id, StatusWrite::Kept)?;
             let mut changes = Vec::new();
             if let Some(after) = &required {
                 changes.push((
@@ -239,7 +246,9 @@ impl TaskV2Store {
         self.with_task_lock(id, || {
             let mut bundle = self.read_existing_bundle(id)?;
             let originals = DocumentOriginals::capture(&bundle);
-            let mut pending = self.bundle_store.begin_pending_write(id)?;
+            let mut pending = self
+                .bundle_store
+                .begin_pending_write(id, StatusWrite::Kept)?;
             #[cfg(test)]
             pending_document_write_checkpoint::run();
             let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
@@ -458,16 +467,15 @@ impl TaskV2Store {
         let current_status = bundle.envelope.status;
         // A refused write begins nothing, so it records no step.
         guard_expected_status(id, fields.expected_status.as_deref(), current_status)?;
-        guard_reopened(
-            id,
-            &bundle.events,
-            fields.status.is_some_and(|status| status != current_status),
-            fields.answers_reopening,
-        )?;
         if let Some(criterion) = claimed_post_deploy_criterion {
             guard_claimed_post_deploy_owed(id, &bundle, criterion)?;
         }
-        let mut pending = self.bundle_store.begin_pending_write(id)?;
+        let status = StatusWrite::To {
+            stored: &bundle,
+            to: fields.status.unwrap_or(current_status),
+            answers_reopening: fields.answers_reopening,
+        };
+        let mut pending = self.bundle_store.begin_pending_write(id, status)?;
         let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
         let mut pending_comments: Vec<TaskCommentRowV2> = Vec::new();
         let now = Utc::now();

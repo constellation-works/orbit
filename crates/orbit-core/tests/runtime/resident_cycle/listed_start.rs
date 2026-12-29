@@ -2,7 +2,7 @@
 //! only names, so whatever keeps a proposal for a person refuses it.
 
 use orbit_core::app::task;
-use orbit_types::task::{Task, TaskType};
+use orbit_types::task::{Task, TaskHoldInput, TaskHoldText, TaskType};
 
 use super::promote_held::assess;
 use super::*;
@@ -70,6 +70,17 @@ fn one_answer_starts_only_the_proposals_whose_checks_passed() {
             ..Default::default()
         },
     );
+    let on_hold = assessed("On hold", &[], json!([]));
+    fx.update_task(
+        &on_hold,
+        TaskUpdateParams {
+            hold: Some(TaskHoldInput::Set(TaskHoldText {
+                reason: "waits for the release".into(),
+                until: "Monday".into(),
+            })),
+            ..Default::default()
+        },
+    );
     let unassessed = proposal("No pilot", &[]);
     for (id, reason) in [
         (&held, "no-auto-approve"),
@@ -77,6 +88,7 @@ fn one_answer_starts_only_the_proposals_whose_checks_passed() {
         (&advised, "has a warning"),
         (&warned, "the task pilot holds it"),
         (&edited, "changed_since_pilot"),
+        (&on_hold, "no-drain"),
         (&unassessed, "needs an answer of its own"),
     ] {
         let before = stored(id);

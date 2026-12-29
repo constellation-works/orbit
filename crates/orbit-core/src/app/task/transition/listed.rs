@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::app::port::TaskJob;
 use crate::app::task::pilot::listed_start_refusal;
 use crate::app::task::what_landed::TaskLanding;
-use crate::app::task::{self, TaskUpdateIdentity};
+use crate::app::task::{self, TaskRunReadPort, TaskUpdateIdentity};
 use crate::runtime::Run;
 
 /// The answers several tasks may share. An answer that cannot be taken back is
@@ -124,6 +125,13 @@ fn merged_close_refusal(
     }
     if let Some((_, refusal)) = task::current_merge_settlement_refusal(task, &history) {
         return Ok(Some(refusal.reason));
+    }
+    if let Some(hold) = &task.hold {
+        return Ok(Some(format!("it is on hold: {}", hold.reason)));
+    }
+    // What Attention shows as held for the operator is not closed by its name.
+    if let Some(reason) = TaskJob(rt).review_hold_reason(task, &history)? {
+        return Ok(Some(format!("it is held in review ({reason})")));
     }
     match UnmetCriteriaReport::current_unmet(&history) {
         Ok(None) => {}

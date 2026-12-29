@@ -14,6 +14,7 @@ use super::{BundleWriteHold, COMMIT_LEASE_DIR, TaskBundleStoreV2, TaskBundleV2};
 use crate::driver::file::task_bundle::{
     PendingWriteGuard, bundle_lock_target, read_envelope_at, recover_pending_write,
 };
+use crate::repository::task_bundle::{StatusWrite, guard_reopened};
 
 impl TaskBundleStoreV2 {
     /// Read one registered bundle on the lightweight listing path while holding
@@ -91,13 +92,23 @@ impl TaskBundleStoreV2 {
         })
     }
 
-    /// Begin a recorded multi-file write to `task_id`'s bundle. Call under
-    /// its write lock.
+    /// Begin a recorded multi-file write to `task_id`'s bundle, or refuse the
+    /// status change it makes. Call under its write lock.
     #[track_caller]
     pub(crate) fn begin_pending_write(
         &self,
         task_id: &str,
+        status: StatusWrite<'_>,
     ) -> Result<PendingWriteGuard<'_>, OrbitError> {
+        if let StatusWrite::To {
+            stored,
+            to,
+            answers_reopening,
+        } = status
+        {
+            let changes = to != stored.envelope.status;
+            guard_reopened(task_id, &stored.events, changes, answers_reopening)?;
+        }
         PendingWriteGuard::begin(
             &self.bundle_path(task_id)?,
             task_id,
