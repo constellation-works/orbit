@@ -12,6 +12,7 @@
 
 mod log_read;
 
+use crate::pr_landing::host;
 use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
 use orbit_common::{Env, OrbitError};
 use orbit_engine::git::Integrator;
@@ -45,8 +46,6 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
-
-use crate::pr_landing::host;
 
 use crate::git_fixture::LocalIntegration;
 
