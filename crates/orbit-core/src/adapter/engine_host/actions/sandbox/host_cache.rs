@@ -4,7 +4,6 @@
 //! by a build outside their sandbox, so `cache/bin` is never theirs to write.
 
 use orbit_types::policy::ResolvedFsProfile;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 /// The physical `bin` folder of the host cache at `cache`, created when it is
@@ -17,10 +16,7 @@ use std::path::{Path, PathBuf};
 /// the whole cache grant, which costs a worker only its cached builds.
 pub(super) fn protected_program_folder(cache: &Path) -> Option<PathBuf> {
     let folder = cache.join("bin");
-    let physical = std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&folder)
+    let physical = orbit_common::fs::io::create_private_dir_all(&folder)
         .and_then(|()| folder.symlink_metadata())
         .and_then(|metadata| match metadata.is_dir() {
             true => folder.canonicalize(),
