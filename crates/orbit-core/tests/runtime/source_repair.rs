@@ -184,6 +184,8 @@ use published_owner::{
     published_completion_requeue_adopts_without_reimplementation,
     published_requeue_is_admitted_past_held_locks_and_reuses_its_pr,
     published_requeue_refuses_changed_scope_head_and_incomplete_source,
+    resumed_adopted_pr_passes_pr_open_and_reuses_pr,
+    resumed_adopted_pr_retains_every_authority_refusal,
     source_repair_hold_blocks_only_an_in_progress_task,
     stopped_successor_is_explicitly_bound_when_repairing_older_publication,
     unrecorded_publication_move_is_refused,
@@ -1071,6 +1073,8 @@ crate::scenario_table!(
     failed_requeued_direct_publisher_retains_authority_and_drift_refusals,
     published_completion_requeue_adopts_without_reimplementation,
     a_preserved_publication_is_held_from_claims_for_the_owner_run,
+    resumed_adopted_pr_passes_pr_open_and_reuses_pr,
+    resumed_adopted_pr_retains_every_authority_refusal,
 );
 
 crate::scenario_table!(

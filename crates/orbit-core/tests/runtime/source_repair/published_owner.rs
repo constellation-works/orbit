@@ -1843,3 +1843,417 @@ pub(super) fn source_repair_hold_blocks_only_an_in_progress_task() {
         );
     }
 }
+
+/// Prepare a stopped owner run `S` that adopted `R0`'s preserved PR #17,
+/// committed a change (including a host-widened selector), pushed `pushed_head`
+/// to `f.branch`, and stopped before `pr_open`, plus a live resumed run `E`
+/// created through `submit_resume_run`.
+fn resumed_adopted_pr_setup() -> (Fixture, JobRun, Value, String, String) {
+    let (f, _) = published_requeue(false);
+    let (mut owner, setup) = next(&f);
+    adopt(&f, &owner.run_id, &setup, false, "resumed_carried", true);
+    let checkout = checkout_path(&setup);
+    std::fs::write(checkout.join("outside.txt"), "resumed adoption repair\n").unwrap();
+    let committed = commit_step(&f, &owner.run_id, &setup);
+    assert_eq!(committed["committed"], true);
+    checkpoint(&f, &owner.run_id, 1, "commit", committed);
+    let pushed = push_step(&f, &owner.run_id, &setup);
+    assert_eq!(pushed["branch"], f.branch);
+    assert_eq!(pushed["remote_sha_before"], f.head);
+    let pushed_head = git_head(&checkout);
+    assert_ne!(pushed_head, f.head);
+    checkpoint(&f, &owner.run_id, 4, "push", pushed);
+    stop_run(&f, &mut owner, JobRunState::Failed);
+    owner = show_run(&f, &owner.run_id);
+
+    install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let resumed_id = submit_resume_run(&f.runtime, &owner.run_id, Some("operator"), None)
+        .unwrap()
+        .run_id;
+    f.wait(&resumed_id);
+    let mut resumed = show_run(&f, &resumed_id);
+    assert_eq!(
+        resumed.retry_source_run_id.as_deref(),
+        Some(owner.run_id.as_str())
+    );
+    resumed.state = JobRunState::Running;
+    resumed.finished_at = None;
+    resumed.pid = Some(std::process::id());
+    save_run(&f, &resumed);
+    set_status(&f, &f.task, TaskStatus::InProgress);
+    assert_eq!(
+        get_task(&f, &f.task).job_run_id.as_deref(),
+        Some(owner.run_id.as_str()),
+        "resume keeps the task bound to the worktree owner"
+    );
+    (f, owner, setup, resumed_id, pushed_head)
+}
+
+fn pr_open_resumed(
+    f: &Fixture,
+    executing_run_id: &str,
+    owner_run_id: &str,
+    setup: &Value,
+    head: &str,
+) -> Result<Value, orbit_common::OrbitError> {
+    let checkout = checkout_path(setup);
+    let input = json!({
+        "run_id": executing_run_id,
+        "job_run_id": owner_run_id,
+        "workspace_path": checkout,
+        "completed_task_ids": [f.task],
+        "head": head,
+        "base": "main",
+        "base_ref": setup["base_ref"],
+        "base_sha": setup["base_sha"],
+    });
+    execute_deterministic_action(
+        &host(f).with_run_id(executing_run_id),
+        "pr_open",
+        &json!({}),
+        &input,
+        false,
+        &HashMap::new(),
+        None,
+    )
+}
+
+/// A run resuming a source run that adopted a published PR passes `pr_open`
+/// (including settling lag from the recorded push and multi-hop retries) and
+/// reuses that PR instead of opening another [ORB-43633].
+pub(super) fn resumed_adopted_pr_passes_pr_open_and_reuses_pr() {
+    let (f, owner, setup, resumed_id, pushed_head) = resumed_adopted_pr_setup();
+    let pr_creates = || {
+        std::fs::read_to_string(f._root.path().join("gh-calls"))
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("pr create "))
+            .count()
+    };
+    assert_eq!(pr_creates(), 1, "only the original publisher created PR 17");
+
+    // While PR metadata still lags at the adopted head, settling uses the
+    // delivery's own recorded push checkpoint and converges to `pushed_head`.
+    let answer_path = f.answer.clone();
+    let converged_head = pushed_head.clone();
+    let waits = std::rc::Rc::new(std::cell::Cell::new(0));
+    let waited = waits.clone();
+    let opened = orbit_engine::test_support::with_vcs_retry_wait(
+        move |_| {
+            waited.set(waited.get() + 1);
+            let mut answer: Value =
+                serde_json::from_slice(&std::fs::read(&answer_path).unwrap()).unwrap();
+            answer["headRefOid"] = json!(converged_head);
+            std::fs::write(&answer_path, answer.to_string()).unwrap();
+        },
+        || pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch).unwrap(),
+    );
+    assert_eq!(waits.get(), 1, "settling waited once for the recorded push");
+    assert_eq!(opened["decision"], "reused");
+    assert_eq!(opened["pr_reused"], true);
+    assert_eq!(opened["pr_created"], false);
+    assert_eq!(opened["pr_number"], "17");
+    assert_eq!(opened["head"], f.branch);
+    assert_eq!(pr_creates(), 1, "resumed pr_open must not open a second PR");
+
+    // A second-hop resume (E2 -> E -> S) with the task in `review` also
+    // authenticates through the retry lineage, pushes an update on the same
+    // branch, and reuses the same PR without opening another.
+    let mut first_resume = show_run(&f, &resumed_id);
+    stop_run(&f, &mut first_resume, JobRunState::Failed);
+    install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let second_id = submit_resume_run(&f.runtime, &resumed_id, Some("operator"), None)
+        .unwrap()
+        .run_id;
+    f.wait(&second_id);
+    let mut second = show_run(&f, &second_id);
+    second.state = JobRunState::Running;
+    second.finished_at = None;
+    second.pid = Some(std::process::id());
+    save_run(&f, &second);
+    set_status(&f, &f.task, TaskStatus::Review);
+    let checkout = checkout_path(&setup);
+    std::fs::write(checkout.join("source.txt"), "second-hop resumed update\n").unwrap();
+    git(&checkout, &["add", "source.txt"]);
+    git(&checkout, &["commit", "-qm", "second-hop resumed update"]);
+    let updated_head = git_head(&checkout);
+    let updated_push = execute_deterministic_action(
+        &host(&f).with_run_id(&second_id),
+        "git_push",
+        &json!({}),
+        &json!({
+            "run_id": second_id,
+            "job_run_id": owner.run_id,
+            "completed_task_ids": [f.task],
+            "workspace_path": checkout,
+            "branch": f.branch,
+            "base": "main",
+            "base_ref": setup["base_ref"],
+            "lease_remote_sha": pushed_head,
+            "pr_number": "17",
+        }),
+        false,
+        &HashMap::new(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(updated_push["local_sha"], updated_head);
+    checkpoint(&f, &second_id, 4, "push", updated_push);
+    edit_answer(&f, |answer| answer["headRefOid"] = json!(updated_head));
+    let reopened = pr_open_resumed(&f, &second_id, &owner.run_id, &setup, &f.branch).unwrap();
+    assert_eq!(reopened["pr_reused"], true);
+    assert_eq!(reopened["pr_created"], false);
+    assert_eq!(reopened["pr_number"], "17");
+    assert_eq!(
+        pr_creates(),
+        1,
+        "multi-hop resume must not open a second PR"
+    );
+}
+
+/// Every fail-closed refusal stays enforced when a resumed run authenticates
+/// its source run's adopted publication binding [ORB-43633].
+pub(super) fn resumed_adopted_pr_retains_every_authority_refusal() {
+    let (f, owner, setup, resumed_id, pushed_head) = resumed_adopted_pr_setup();
+    edit_answer(&f, |answer| answer["headRefOid"] = json!(pushed_head));
+    let original_owner = show_run(&f, &owner.run_id);
+    let original_owner_state = read_state(&f, &owner.run_id);
+    let original_resumed = show_run(&f, &resumed_id);
+    let original_resumed_state = read_state(&f, &resumed_id);
+    let original_source_state = read_state(&f, &f.source.run_id);
+    let original_answer = std::fs::read_to_string(&f.answer).unwrap();
+    let original_description = get_task(&f, &f.task).description;
+    let job_path = f
+        ._root
+        .path()
+        .join("global/resources/jobs/task_pr_pipeline.yaml");
+    let original_yaml = std::fs::read_to_string(&job_path).unwrap();
+
+    // 1. A run outside the source run's recorded retry lineage:
+    // (a) unrelated run without a published binding,
+    let unrelated = start_run(&f, json!({"task_ids":[f.task]}), true);
+    let err = pr_open_resumed(&f, &unrelated.run_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("published adoption authority changed"),
+        "unrelated run without binding: {err}"
+    );
+    // (b) unrelated run with a copied published binding,
+    let mut forged_state = original_resumed_state.clone();
+    forged_state.run_id = unrelated.run_id.clone();
+    write_state(&f, &unrelated.run_id, &forged_state);
+    let err = pr_open_resumed(&f, &unrelated.run_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("published adoption authority changed"),
+        "unrelated run with copied binding: {err}"
+    );
+    // (c) self-cycle in retry_source_run_id,
+    let mut cyclic = original_resumed.clone();
+    cyclic.retry_source_run_id = Some(resumed_id.clone());
+    save_run(&f, &cyclic);
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("published adoption authority changed"),
+        "cyclic lineage: {err}"
+    );
+    save_run(&f, &original_resumed);
+    // (d) non-terminal ancestor in the retry lineage.
+    let mut live_owner = original_owner.clone();
+    live_owner.state = JobRunState::Running;
+    live_owner.finished_at = None;
+    save_run(&f, &live_owner);
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("published adoption authority changed"),
+        "non-terminal ancestor: {err}"
+    );
+    save_run(&f, &original_owner);
+
+    // 2. A changed task digest:
+    update_description(&f, "changed scope after adoption");
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("published adoption authority changed"),
+        "changed task digest: {err}"
+    );
+    update_description(&f, &original_description);
+
+    // 3. A head, branch or pull request that differs from the binding other
+    //    than by this delivery's own recorded push:
+    // (a) foreign PR head,
+    edit_answer(&f, |a| a["headRefOid"] = json!("a".repeat(40)));
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("headRefOid"), "foreign PR head: {err}");
+    std::fs::write(&f.answer, &original_answer).unwrap();
+    // (b) lagging PR head without a recorded push checkpoint,
+    let mut no_push = original_resumed_state.clone();
+    no_push.pipeline.as_object_mut().unwrap().remove("push");
+    no_push.step_outputs.remove(&4);
+    write_state(&f, &resumed_id, &no_push);
+    edit_answer(&f, |a| a["headRefOid"] = json!(f.head));
+    let err = orbit_engine::test_support::with_vcs_retry_wait(
+        |_| panic!("unrecorded push must not wait"),
+        || {
+            pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+                .unwrap_err()
+                .to_string()
+        },
+    );
+    assert!(err.contains("headRefOid"), "unrecorded push head: {err}");
+    write_state(&f, &resumed_id, &original_resumed_state);
+    std::fs::write(&f.answer, &original_answer).unwrap();
+    // (c) differing PR branch and differing prepared head branch,
+    edit_answer(&f, |a| a["headRefName"] = json!("other-branch"));
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("headRefName"), "differing PR branch: {err}");
+    std::fs::write(&f.answer, &original_answer).unwrap();
+    let checkout = checkout_path(&setup);
+    git(&checkout, &["checkout", "-qb", "other-branch"]);
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, "other-branch")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("prepared_head_branch"),
+        "differing prepared head branch: {err}"
+    );
+    git(&checkout, &["checkout", "-q", &f.branch]);
+    git(&checkout, &["branch", "-D", "other-branch"]);
+    // (d) differing PR number/URL,
+    edit_answer(&f, |a| {
+        a["number"] = json!(18);
+        a["url"] = json!("https://github.com/owner/repository/pull/18");
+    });
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("number") && err.contains("url"),
+        "differing PR identity: {err}"
+    );
+    std::fs::write(&f.answer, &original_answer).unwrap();
+
+    // 4. A changed source digest:
+    let mut tampered_source = original_source_state.clone();
+    tampered_source.pipeline["push"]["local_sha"] = json!(f.base);
+    write_state(&f, &f.source.run_id, &tampered_source);
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("immutable published source changed"),
+        "changed source digest: {err}"
+    );
+    write_state(&f, &f.source.run_id, &original_source_state);
+
+    // 5. A run that is already terminal:
+    let mut terminal = original_resumed.clone();
+    stop_run(&f, &mut terminal, JobRunState::Failed);
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("terminal"), "terminal run at pr_open: {err}");
+    let err = host(&f)
+        .owner_publication_binding(&resumed_id)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("published adoption authority changed"),
+        "terminal run at binding reader: {err}"
+    );
+    save_run(&f, &original_resumed);
+
+    // 6. A binding from another workspace or machine:
+    for (field, value) in [("workspace_id", "ws_foreign"), ("machine_id", "hm_foreign")] {
+        let mut bad_owner = original_owner_state.clone();
+        bad_owner.pipeline["resume_candidate"]["published_binding"][field] = json!(value);
+        bad_owner
+            .step_outputs
+            .insert(6, bad_owner.pipeline["resume_candidate"].clone());
+        let mut bad_resumed = original_resumed_state.clone();
+        bad_resumed.pipeline["resume_candidate"] = bad_owner.pipeline["resume_candidate"].clone();
+        bad_resumed
+            .step_outputs
+            .insert(6, bad_resumed.pipeline["resume_candidate"].clone());
+        write_state(&f, &owner.run_id, &bad_owner);
+        write_state(&f, &resumed_id, &bad_resumed);
+        let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("immutable published source changed"),
+            "foreign binding {field}: {err}"
+        );
+    }
+    write_state(&f, &owner.run_id, &original_owner_state);
+    write_state(&f, &resumed_id, &original_resumed_state);
+
+    // 7. An adoption step that cannot be authenticated:
+    // (a) owner's resume_candidate step not successful,
+    let mut bad_owner_step = original_owner_state.clone();
+    bad_owner_step.step_states.insert(6, JobRunState::Failed);
+    write_state(&f, &owner.run_id, &bad_owner_step);
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("published adoption authority changed"),
+        "unauthenticated owner adoption step: {err}"
+    );
+    write_state(&f, &owner.run_id, &original_owner_state);
+    // (b) executing run's step output disagrees with pipeline output,
+    let mut bad_resumed_step = original_resumed_state.clone();
+    bad_resumed_step
+        .step_outputs
+        .insert(6, json!({"phase": "candidate_resume"}));
+    write_state(&f, &resumed_id, &bad_resumed_step);
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("published adoption authority changed"),
+        "unauthenticated resumed adoption step output: {err}"
+    );
+    write_state(&f, &resumed_id, &original_resumed_state);
+    // (c) job definition replaces candidate_resume with another activity.
+    std::fs::write(
+        &job_path,
+        original_yaml.replace(
+            "id: resume_candidate, target: 'activity:candidate_resume'",
+            "id: resume_candidate, target: 'activity:git_commit'",
+        ),
+    )
+    .unwrap();
+    let err = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("published adoption authority changed"),
+        "unauthenticated adoption step definition: {err}"
+    );
+    std::fs::write(&job_path, &original_yaml).unwrap();
+
+    // After restoring every tampered input, pr_open succeeds and creates no new PR.
+    let opened = pr_open_resumed(&f, &resumed_id, &owner.run_id, &setup, &f.branch).unwrap();
+    assert_eq!(opened["pr_reused"], true);
+    assert_eq!(opened["pr_created"], false);
+    assert_eq!(opened["pr_number"], "17");
+    let creates = std::fs::read_to_string(f._root.path().join("gh-calls"))
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("pr create "))
+        .count();
+    assert_eq!(creates, 1, "refusals and retry must never open a second PR");
+}

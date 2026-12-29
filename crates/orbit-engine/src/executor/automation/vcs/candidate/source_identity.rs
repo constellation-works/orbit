@@ -97,12 +97,19 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
+    input: &Value,
     context: &HandoffContext,
     binding: &SourceRepairBinding,
     head: &str,
     base: &str,
     reads: &mut ReadHold,
 ) -> Result<(), OrbitError> {
+    let authority_run_id = input
+        .get("run_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&context.batch_id);
     let mut budget = Settling::load(host, &binding.task_id, &context.batch_id)?;
     let admission = admission_evidence(binding)?;
     let binding_hash =
@@ -117,7 +124,7 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
             &["rev-parse", "HEAD"],
         )?;
         let published_head = published.trim();
-        let push = successful_push(host, &context.batch_id, binding, published_head)?;
+        let push = successful_push(host, authority_run_id, binding, published_head)?;
         let mut differences = match &read {
             Ok(pr) => mismatches(binding, pr, published_head),
             Err(_) => vec![json!({
@@ -145,14 +152,13 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
         // explicit operator route also checks current task ownership/scope and
         // its reservation; the adopted-owner route checks those in its reader.
         let authority = (|| {
-            let input = json!({"job_run_id":context.batch_id});
-            if publication_admission(host, &input)?.as_ref() != Some(binding) {
+            if publication_admission(host, input)?.as_ref() != Some(binding) {
                 return Err(OrbitError::SourceRepairAuthorityRefused(
                     SourceRepairAuthorityRefusal::PublicationAdmissionChanged,
                 ));
             }
-            if host.source_repair_admission(&context.batch_id)?.is_some() {
-                host.validate_source_repair(&context.batch_id)?;
+            if host.source_repair_admission(authority_run_id)?.is_some() {
+                host.validate_source_repair(authority_run_id)?;
             }
             Ok::<_, OrbitError>(())
         })();

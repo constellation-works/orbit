@@ -16,6 +16,7 @@ use super::apply::{Applied, apply, output, record};
 use super::retained_patch::{RetainedApplied, apply_retained_patch};
 use super::{Candidate, Outcome};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
+use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::commit::handoff::completed_task_ids_from_input;
 use crate::executor::automation::vcs::commit::retry_lineage::repair_ledger_runs;
 use crate::executor::automation::vcs::git::git_output;
@@ -391,15 +392,33 @@ pub(in crate::executor::automation::vcs) fn publication_admission<
     host: &H,
     input: &Value,
 ) -> Result<Option<orbit_types::workflow::SourceRepairBinding>, OrbitError> {
-    let Some(id) = input
-        .get("run_id")
-        .or_else(|| input.get("job_run_id"))
-        .and_then(Value::as_str)
-    else {
+    let run_id = input_string_field(input, "run_id");
+    let job_run_id = input_string_field(input, "job_run_id");
+    let Some(id) = run_id.as_deref().or(job_run_id.as_deref()) else {
         return Ok(None);
     };
     let Some(admission) = host.source_repair_admission(id)? else {
-        return host.owner_publication_binding(id);
+        if let Some(binding) = host.owner_publication_binding(id)? {
+            return Ok(Some(binding));
+        }
+        // Fail closed when an executing run differs from the worktree owner
+        // and carries no authenticated adoption of its own, yet the owner
+        // holds a published admission or binding.
+        if let Some(owner_id) = job_run_id.as_deref().filter(|owner| *owner != id)
+            && (host.source_repair_admission(owner_id)?.is_some()
+                || host.read_run_state(owner_id)?.is_some_and(|state| {
+                    state
+                        .pipeline
+                        .get("resume_candidate")
+                        .and_then(|resumed| resumed.get("published_binding"))
+                        .is_some_and(|value| !value.is_null())
+                }))
+        {
+            return Err(OrbitError::Execution(
+                "source repair refused: published adoption authority changed".into(),
+            ));
+        }
+        return Ok(None);
     };
     let run = host
         .get_job_run(id)?
@@ -467,15 +486,12 @@ pub(in crate::executor::automation::vcs) fn published_head_in_run<H: RunLifecycl
         return Ok(true);
     }
     let (Some(run_id), Some(task_id)) = (
-        input
-            .get("run_id")
-            .or_else(|| input.get("job_run_id"))
-            .and_then(Value::as_str),
+        input_string_field(input, "run_id").or_else(|| input_string_field(input, "job_run_id")),
         completed_task_ids_from_input(input).and_then(|ids| ids.into_iter().min()),
     ) else {
         return Ok(false);
     };
-    let ledger_runs = repair_ledger_runs(host, run_id)?;
+    let ledger_runs = repair_ledger_runs(host, &run_id)?;
     let pushes =
         orbit_types::workflow::pr_auto_fix_pushes(&host.get_task_history(&task_id)?, pr_number)?;
     let mut current = head.to_string();
@@ -505,14 +521,12 @@ pub(in crate::executor::automation::vcs) fn published_in_run<H: RunLifecycle + ?
     branch: &str,
     head: &str,
 ) -> Result<bool, OrbitError> {
-    let Some(id) = input
-        .get("run_id")
-        .or_else(|| input.get("job_run_id"))
-        .and_then(Value::as_str)
+    let Some(id) =
+        input_string_field(input, "run_id").or_else(|| input_string_field(input, "job_run_id"))
     else {
         return Ok(false);
     };
-    let Some(state) = host.read_run_state(id)? else {
+    let Some(state) = host.read_run_state(&id)? else {
         return Ok(false);
     };
     let Some(published) = state.pipeline.get("push") else {
