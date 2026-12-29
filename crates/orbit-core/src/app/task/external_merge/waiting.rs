@@ -436,7 +436,7 @@ pub(super) fn land_waiting_delivery(
                 step: super::land::LAND_TOOL_MERGE_STEP,
                 task_id: Some(&task.id),
             },
-            || {
+            |_| {
                 let current = task::get_task(rt.stored(), &task.id)?;
                 if current.status != TaskStatus::Review || current.updated_at != task.updated_at {
                     return Err(reason(

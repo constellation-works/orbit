@@ -61,7 +61,7 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     pub(super) host: &'a H,
     pub(super) context: &'a LandingPass,
     pub(super) view: &'a LandingView,
-    run_id: &'a str,
+    pub(super) run_id: &'a str,
     pub(super) number: u64,
     pub(super) pr_number: String,
     pub(super) workspace: PathBuf,
@@ -439,7 +439,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             false,
             Some(&candidate.candidate.commit),
         );
-        match completion_hold_stop(self.host, context, &changed, self.run_id)? {
+        match completion_hold_stop(self.host, context, &changed, self.run_id, "before merging")? {
             Some(held) => Err(held),
             None => Ok(()),
         }

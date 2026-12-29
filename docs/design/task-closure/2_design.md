@@ -176,8 +176,8 @@ asks all three, so no route without a handoff passes them by. A follower's stopp
 handoff is held the same way on its accepted diff, whether or not its report owes anything. The
 operator's standing approval of the handoff releases the recorded hold and the rules, except that
 a rule still holds an approved handoff that owes something. An approval given or withdrawn while
-the merge is read refuses that pass. The owner landing job is outside this: a candidate it finds
-already merged is settled as that fact
+the merge is read refuses that pass. The owner landing job asks the same before it completes a
+delivery somebody else merged or landed, and stops while one stands
 ([review settings](../../config/11-review.md#holds-on-other-routes)).
 
 **What the linked route asks.** An operator's link names a head, and is the operator's approval of

@@ -409,7 +409,7 @@ fn auto_land_one(
             step: AUTO_LAND_MERGE_STEP,
             task_id: Some(&id),
         },
-        || Ok(()),
+        |_| Ok(()),
     )? {
         DeliveryMergeOutcome::Merged {
             head_sha,

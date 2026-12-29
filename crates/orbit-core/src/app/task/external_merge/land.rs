@@ -26,6 +26,7 @@ use super::model::{HeadObservedEvidence, LandedPullRequest};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
 use crate::app::port::TaskWorkspaceAuto;
+use crate::app::run::newest_delivery_run;
 use crate::app::task;
 use crate::app::task::{
     TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskWorkspaceAutoPort,
@@ -33,6 +34,7 @@ use crate::app::task::{
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::run_input::carried_task_ids;
 use crate::runtime::task_pr_forge::HandoffLandingPullRequest;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
@@ -287,6 +289,50 @@ pub fn land_task_pull_request(
     let replacement = publication
         .as_ref()
         .is_some_and(|proof| proof.replaced_head.is_some());
+    // An operator's link approves the head it names, which answers a rule.
+    let approved_head = candidate
+        .manual_link
+        .as_ref()
+        .filter(|linked| linked.link.is_operators() && linked.link.pull_request == number)
+        .map(|linked| linked.link.head_sha.clone());
+    // A hold keeps its task open after any merge, so none is sent for a pull
+    // request whose delivery run carried a held task.
+    let hold_before_merge = |head: &str| {
+        let current = task::get_task(rt.stored(), id)?;
+        let mut delivered = std::collections::BTreeSet::from([current.id.clone()]);
+        if let Some(run) = newest_delivery_run(rt.stored(), id)?
+            && let Some(input) = &run.input
+        {
+            delivered.extend(carried_task_ids(input));
+        }
+        for task_id in &delivered {
+            let carried = task::get_task(rt.stored(), task_id)?;
+            let history = task::get_task_history(rt.stored(), task_id)?;
+            let refuse = |hold: String| match task_id == &current.id {
+                true => landing_refused(id, hold),
+                false => landing_refused(id, format_args!("it also delivers {task_id}: {hold}")),
+            };
+            if let Some(hold) = super::interrupted::standing_hold(&carried, &history) {
+                return Err(refuse(hold));
+            }
+            let rules = rt.base().completion_hold_rules();
+            if !rules.is_empty()
+                && approved_head.as_deref() != Some(head)
+                && let Some(hold) = orbit_engine::candidate_completion_hold(
+                    rt.base().env(),
+                    rules,
+                    &carried,
+                    &rt.base().paths().repo_root,
+                    &expected_base,
+                    head,
+                    carried.job_run_id.as_deref().unwrap_or_default(),
+                )?
+            {
+                return Err(refuse(hold.summary()));
+            }
+        }
+        Ok(())
+    };
     let landed = merge_delivery_pull_request(
         rt,
         id,
@@ -308,7 +354,7 @@ pub fn land_task_pull_request(
             step: LAND_TOOL_MERGE_STEP,
             task_id: Some(id),
         },
-        || Ok(()),
+        hold_before_merge,
     )?
     .into_merge(id, number)?;
     // The work has landed, so a settlement that fails now is not a failed
@@ -473,7 +519,7 @@ pub(super) fn merge_delivery_pull_request(
     pin: DeliveryMergePin<'_>,
     require_passed_check: bool,
     attribution: &super::PullRequestMergeAttribution<'_>,
-    before_merge: impl FnOnce() -> Result<(), OrbitError>,
+    before_merge: impl FnOnce(&str) -> Result<(), OrbitError>,
 ) -> Result<DeliveryMergeOutcome, OrbitError> {
     let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.host().task_pr_forge();
@@ -594,7 +640,7 @@ pub(super) fn merge_delivery_pull_request(
             ),
         });
     }
-    before_merge()?;
+    before_merge(&fresh.head_sha)?;
     match super::audited_forge_merge(
         rt.stored(),
         forge,

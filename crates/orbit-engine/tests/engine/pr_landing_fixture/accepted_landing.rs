@@ -487,3 +487,183 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
         },
     );
 }
+
+/// The provider squash-merges the pull request outside this landing.
+fn merged_by_somebody(fx: &Fixture) {
+    let remote = fs::read_to_string(fx.forge.join("remote")).unwrap();
+    let remote = std::path::Path::new(remote.trim());
+    let base = git(remote, &["rev-parse", &format!("refs/heads/{BASE}")]);
+    let tree = git(
+        remote,
+        &["rev-parse", &format!("{}^{{tree}}", fx.candidate)],
+    );
+    let landed = git(
+        remote,
+        &[
+            "-c",
+            "user.name=Forge",
+            "-c",
+            "user.email=forge@example.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            &base,
+            "-m",
+            "Squash PR 42",
+        ],
+    );
+    git(
+        remote,
+        &["update-ref", &format!("refs/heads/{BASE}"), &landed, &base],
+    );
+    fs::write(fx.forge.join("merged"), format!("{landed}\n")).unwrap();
+}
+
+/// A landing that finds the delivery already made by somebody, under a
+/// recorded hold, an open decision or a matching rule, stops and leaves the
+/// task open. An operator's approval answers the hold and the rule, never the
+/// decision.
+#[test]
+fn a_delivery_made_by_somebody_else_keeps_the_holds() {
+    use orbit_types::task::{
+        DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+    };
+    use orbit_types::workflow::{
+        COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, CompletionHoldRule,
+        DeliveryRefusal,
+    };
+
+    isolated(
+        "accepted_landing::a_delivery_made_by_somebody_else_keeps_the_holds",
+        |sandbox| {
+            for (case, approved, refused) in [
+                ("merged, recorded hold", false, Some("release-freeze")),
+                ("merged, approved hold", true, None),
+                ("merged, open decision", true, Some("operator decision")),
+                ("merged, matching rule", false, Some("protected-feature")),
+                ("merged, approved rule", true, None),
+                (
+                    "branch moved, matching rule",
+                    false,
+                    Some("protected-feature"),
+                ),
+                ("branch moved, recorded hold", false, Some("release-freeze")),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = setup(row, NEW);
+                    fs::write(fx.forge.join("base-applied"), "current").unwrap();
+                    if case.ends_with("rule") {
+                        host.set_completion_hold_rules(vec![CompletionHoldRule {
+                            name: Some("protected-feature".into()),
+                            paths: vec!["src/**".into()],
+                            complexity_at_least: None,
+                            types: Vec::new(),
+                            tags: Vec::new(),
+                        }]);
+                    }
+                    let event = if case.ends_with("hold") {
+                        let hold = CompletionHold {
+                            rule: "release-freeze".into(),
+                            field: CompletionHoldField::Paths,
+                            pattern: "src/**".into(),
+                            matched: "src/feature.txt".into(),
+                            matched_task_id: None,
+                            run_id: "run-1".into(),
+                        };
+                        Some(
+                            TaskHistoryEntry::new(
+                                chrono::Utc::now(),
+                                "system",
+                                COMPLETION_HELD_EVENT,
+                            )
+                            .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+                        )
+                    } else if case.ends_with("decision") {
+                        let request = DecisionRequest::new(
+                            TASK_ID.to_string(),
+                            DecisionGate::AgentRequest,
+                            vec![
+                                DecisionAnswer::plain("accept", "Accept", "Proceed"),
+                                DecisionAnswer::plain("hold", "Hold", "Keep held"),
+                            ],
+                            DecisionBinding::for_task(&host.get_task(TASK_ID).unwrap(), None),
+                            "agent_request".into(),
+                            chrono::Utc::now(),
+                        );
+                        let mut entry = TaskHistoryEntry::new(
+                            chrono::Utc::now(),
+                            "system",
+                            DECISION_REQUESTED_EVENT,
+                        );
+                        entry.note = Some(serde_json::to_string(&request).unwrap());
+                        Some(entry)
+                    } else {
+                        None
+                    };
+                    if let Some(event) = event {
+                        host.apply_task_automation_update(
+                            TASK_ID,
+                            TaskAutomationUpdate {
+                                append_history: vec![event],
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    }
+                    let mut owner = accepted_landing(&fx, host);
+                    owner.context.owner_distributed_completion_done = true;
+                    owner.context.operator_approved = approved;
+                    if case.starts_with("branch moved") {
+                        owner.context.candidate.delivery = HandoffDelivery::LocalCandidate;
+                        owner.context.owed_hosted_checks.clear();
+                        git(
+                            &fx.repo,
+                            &["update-ref", &format!("refs/heads/{BASE}"), &fx.candidate],
+                        );
+                    } else {
+                        merged_by_somebody(&fx);
+                    }
+
+                    let outcome = execute_deterministic_action(
+                        &owner,
+                        "handoff_land",
+                        &json!({}),
+                        &json!({
+                            "handoff_id": "accepted-fixture",
+                            "run_id": RUN_ID,
+                            "max_wait_seconds": 0,
+                        }),
+                        false,
+                        &HashMap::new(),
+                        None,
+                    );
+                    let completed =
+                        owner.updates.lock().unwrap().iter().any(|update| {
+                            update.step == orbit_engine::HandoffLandingStep::Complete
+                        });
+                    match refused {
+                        Some(reason) => {
+                            let Err(OrbitError::DeliveryRefused {
+                                refusal, message, ..
+                            }) = &outcome
+                            else {
+                                panic!("{case}: expected a held landing, got {outcome:?}");
+                            };
+                            assert_eq!(*refusal, DeliveryRefusal::CompletionHeld, "{case}");
+                            assert!(
+                                message.contains(reason) && message.contains("did not merge"),
+                                "{case}: {message}"
+                            );
+                            assert!(!completed, "{case}: the task is not completed");
+                        }
+                        None => {
+                            let landed = outcome.unwrap_or_else(|error| panic!("{case}: {error}"));
+                            assert_eq!(landed["phase"], "landed", "{case}");
+                            assert!(completed, "{case}");
+                        }
+                    }
+                });
+            }
+        },
+    );
+}

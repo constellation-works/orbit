@@ -580,7 +580,7 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
 }
 
 /// Records an open agent request on `task`, returning its id.
-fn raise_decision(fx: &Fixture, task: &str) -> String {
+pub(super) fn raise_decision(fx: &Fixture, task: &str) -> String {
     let bound = task::get_task(fx.runtime.stored(), task).unwrap();
     let request = DecisionRequest::new(
         task.to_string(),
