@@ -164,6 +164,7 @@ SELF_TEST_INPUTS = {
     "rust-style/test-fix-super-super.py": (*SCRIPTS, *TOOLCHAIN, "Makefile"),
     "rust-style/test-rust-source-order.py": (*SCRIPTS, *TOOLCHAIN),
     "test-guards/test-unit-test-inventory.py": (*SCRIPTS, *TOOLCHAIN, RB_15),
+    "wiki/test-publish-wiki.py": ("scripts/wiki/*",),
 }
 
 
