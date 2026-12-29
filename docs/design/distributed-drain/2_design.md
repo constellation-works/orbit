@@ -2,8 +2,8 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-12-26
-last_validated: 2026-12-13
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: distributed-drain
 doc_role: design
@@ -1265,7 +1265,7 @@ bounds later attempts (causes other than `base_inherited_refresh`, `inherited`, 
 `head_sha` differs from the reserved head, allowing a readback attempt to verify and settle that
 delivery. While parked (unmerged, unreadable, or merged at the unchanged reserved head), the
 attempt and automatic retry budget remain intact; operators inspect the PR and reservation before
-explicit recovery (`orbit task recover-claim`). The sweep allows at most three automatic retries
+explicit recovery (`orbit task recover-claim`) [ORB-43641]. The sweep allows at most three automatic retries
 (landing attempts 2–4) with minimum 60/120/240-second backoffs; explicit retries count toward that
 ceiling. Other stops and stops after the automatic retry budget is exhausted use the operator's
 **Try landing again** or `orbit task retry-handoff` procedure (an expired bounding reservation
@@ -2059,5 +2059,8 @@ this table retains its requirements without claiming the entire matrix was execu
 - [ORB-30082] — implemented the pilot-off waiver: admission without file locks, task warnings and drain history.
 - [ORB-21238] — made no-pilot an operator skip of ordinary pilot admission holds.
 - [ORB-21767] — kept current host-operational holds when no-pilot is added.
+- [ORB-40378] — reported running claimed leaves stalled on their memory limit for owner attention.
+- [ORB-42153] — repaired the interrupted-commit check and never-launched claim settlement retry.
+- [ORB-43641] — qualified owner landing retries when a persisted reservation has expired.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

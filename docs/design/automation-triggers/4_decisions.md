@@ -2,8 +2,8 @@
 title: Automation Triggers — Decisions
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-13
-last_validated: 2026-11-30
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: automation-triggers
 doc_role: decisions
@@ -114,7 +114,7 @@ Alternative considered: a workspace setting, `exclusive` or `warn`, for unprepar
 
 ### Context
 
-The scheduled routine already excludes `no-diff-expected`, `no-diff-needed` and `no-pilot` through `eligibility` ([ORB-12745]), and the operations reference recorded "Explicit task-ID runs do not consult it." On 2026-11-28 [ORB-28666] was tagged `no-diff-expected`; a pilot run started by an earlier edit still piloted it and left a `host_operational` hold that stayed in attention. A no-diff task's durable result lies outside the repository, so the assessment buys nothing and its holds only stall it.
+The scheduled routine already excludes `no-diff-expected`, `no-diff-needed` and `no-pilot` through `eligibility` ([ORB-12745]). [ORB-36919] extended no-diff exclusions to automatic approval and CI-sweep paths, and [ORB-30933] extended them to explicit and edit-triggered pilots. The operations reference recorded "Explicit task-ID runs do not consult it." On 2026-11-28 [ORB-28666] was tagged `no-diff-expected`; a pilot run started by an earlier edit still piloted it and left a `host_operational` hold that stayed in attention. A no-diff task's durable result lies outside the repository, so the assessment buys nothing and its holds only stall it.
 
 ### Decision
 

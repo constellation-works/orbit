@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Glossary: Distributed Drain"
-last_validated: 2026-11-08
+last_validated: 2026-12-29
 title: Glossary — Distributed Drain
 owner: claude
 status: Draft
@@ -40,3 +40,9 @@ their existing meanings and are not redefined here.
 | **Ship sweep** | Retired routine, wrapper, and CLI entry points; a leftover routine loads as retired and never fires. Dispatch is an `orbit run auto` drain or `orbit run ship`. [Design §7.3](../2_design.md#73-ship-sweep) |
 | **Slot** | Local capacity consumed by live leaves and pending admissions not yet counted as live leaves. [Design §3](../2_design.md#3-pull-mode-drain-and-the-pulled-leaf-pipeline) |
 | **Version parity** | Binary/schema compatibility precondition, distinct from provider, crew, policy, and toolchain availability. [Design §4](../2_design.md#4-follower-preconditions) |
+
+## Task References
+
+- [ORB-12488] — authored the pull-based multi-host drain contract this glossary describes.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
