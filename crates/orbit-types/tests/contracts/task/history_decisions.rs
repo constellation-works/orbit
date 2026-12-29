@@ -11,12 +11,13 @@ use orbit_types::task::{
     DecisionApplyOutcome, DecisionApplyRecord, DecisionApplyState, DecisionBinding, DecisionGate,
     DecisionRequest, DecisionRequestState, DecisionResolution, FINDING_VERIFICATION_ACTOR,
     FINDING_VERIFICATION_SCHEMA_VERSION, FINDING_VERIFIED_EVENT, FindingEvidence, FindingRejection,
-    FindingVerdict, FindingVerification, HostOs, MissingLauncher, RecordedScheduleOverride,
-    RejectionReason, RunFailureBlock, TASK_ARTIFACT_SCHEMA_VERSION, TASK_FIELDS_UPDATED_EVENT,
-    Task, TaskComplexity, TaskDecision, TaskDocumentKind, TaskEventRowV2, TaskHistoryEntry,
-    TaskStatus, TaskWriteProvenance, TaskWriteSurface, VerdictConfidence, VerdictSource,
-    VerifierVerdict, decision_requests_from_history, missing_launcher_in, missing_launcher_message,
-    schedule_overridden, task_fields_updated_note,
+    FindingVerdict, FindingVerification, HostOs, MissingLauncher,
+    RECOVERY_CONTEXT_RECONCILED_EVENT, RecordedScheduleOverride, RejectionReason, RunFailureBlock,
+    TASK_ARTIFACT_SCHEMA_VERSION, TASK_FIELDS_UPDATED_EVENT, Task, TaskComplexity, TaskDecision,
+    TaskDocumentKind, TaskEventRowV2, TaskHistoryEntry, TaskStatus, TaskWriteProvenance,
+    TaskWriteSurface, VerdictConfidence, VerdictSource, VerifierVerdict,
+    decision_requests_from_history, missing_launcher_in, missing_launcher_message,
+    outstanding_recovery_selectors, schedule_overridden, task_fields_updated_note,
 };
 use orbit_types::workflow::handoff::{
     EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT,
@@ -2664,4 +2665,53 @@ fn run_transition_old_shape_round_trips_unchanged_and_typed_failure_is_optional(
         missing_launcher_in("provider launcher `a`b` for provider `codex` was not found"),
         None
     );
+}
+
+/// A release counts only for a selector a recovery had added before it and no
+/// other step took over; a release or takeover that comes later changes that.
+#[test]
+fn a_recovery_selector_is_outstanding_until_it_is_released_or_taken_over() {
+    let widened = |by: &str, step, activity: &str| {
+        let note = json_note(&ContextFilesWidening {
+            run_id: "jrun-1".into(),
+            step,
+            activity: activity.into(),
+            selectors: vec!["file:a.rs".into()],
+        });
+        TaskHistoryEntry::new(Utc::now(), by, CONTEXT_FILES_WIDENED_EVENT).with_note(Some(note))
+    };
+    let added = || {
+        widened(
+            "system",
+            ContextWideningStep::Recovery,
+            "step_failure_recovery",
+        )
+    };
+    let taken_over = || widened("system", ContextWideningStep::Implement, "implement");
+    let released = |note: &str| {
+        TaskHistoryEntry::new(Utc::now(), "system", RECOVERY_CONTEXT_RECONCILED_EVENT)
+            .with_note(Some(note.into()))
+    };
+    let release = || released(r#"{"selectors":["file:a.rs"]}"#);
+    let forged = widened(
+        "agent:x",
+        ContextWideningStep::Recovery,
+        "step_failure_recovery",
+    );
+    for (case, history, expected) in [
+        ("added", vec![added()], Some(1)),
+        ("released", vec![added(), release()], Some(0)),
+        (
+            "released before it was added",
+            vec![release(), added()],
+            Some(1),
+        ),
+        ("taken over", vec![added(), taken_over()], Some(0)),
+        ("never added", vec![taken_over()], Some(0)),
+        ("not written by Orbit", vec![forged], Some(0)),
+        ("unreadable release", vec![added(), released("{}")], None),
+    ] {
+        let outstanding = outstanding_recovery_selectors(&history);
+        assert_eq!(outstanding.map(|found| found.len()), expected, "{case}");
+    }
 }

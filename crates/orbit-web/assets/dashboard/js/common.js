@@ -2104,7 +2104,7 @@ export function openModalDialog({ title, className = "", label = "Cancel (Esc)",
       resolve(value);
     };
     const { body, actions, initialFocus } = build(settle);
-    const heading = el("h3", { id, text: title });
+    const heading = el("h3", { id }, [title].flat());
     dialog.className = `${className} dialog-surface`.trim();
     dialog.setAttribute("aria-labelledby", id);
     if (body) {

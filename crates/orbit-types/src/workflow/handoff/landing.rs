@@ -17,6 +17,10 @@ pub const LANDING_REPAIR_BUDGET: usize = 2;
 /// task to the backlog, keeping its candidate for the next run's repair.
 pub const LANDING_REPAIR_REQUEUED_EVENT: &str = "landing_repair_requeued";
 
+// Count all attempts, including explicit retries, so neither restarts nor
+// alternating stop reasons replenish the automatic budget for this handoff.
+const MAX_AUTOMATIC_LANDING_ATTEMPTS: u32 = 4;
+
 /// Status event recorded when Orbit settles a task to `done` from its
 /// delivery pull request merged outside Orbit. Like the delivery pipeline's
 /// own completion, the settlement is not an edge of the status table: the
@@ -104,6 +108,13 @@ pub struct LandingAttempt {
     pub evidence: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl LandingAttempt {
+    /// Whether the owner opens no further attempt after this one by itself.
+    pub fn automatic_retries_spent(&self) -> bool {
+        self.attempt >= MAX_AUTOMATIC_LANDING_ATTEMPTS
+    }
 }
 
 /// Discriminator of an [`OwnerLandingRefusal`]: its `kind` is always

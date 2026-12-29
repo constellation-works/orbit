@@ -661,3 +661,175 @@ fn an_upgrade_that_asks_for_more_stops_a_plugin_that_had_no_grants() {
     assert_eq!(upgraded.summary.status, PluginStatus::Disabled);
     assert!(!upgraded.code_change.expect("the files changed").granted);
 }
+
+/// Deleting or dangling a granted external `requires.programs` binary must be
+/// reported by the `plugin-files` doctor probe rather than silently dropped.
+#[cfg(unix)]
+#[test]
+fn doctor_reports_deleted_and_dangling_external_plugin_programs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let test = "doctor_reports_deleted_and_dangling_external_plugin_programs";
+    if !super::plugin_fixture::enter_isolated_child(module_path!(), test) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let ext_dir = fixture.sources.join("ext-bin");
+    std::fs::create_dir_all(&ext_dir).expect("create external program dir");
+    let ext = ext_dir.join("helper");
+    std::fs::write(&ext, "#!/bin/sh\nexit 0\n").expect("write external program");
+    std::fs::set_permissions(&ext, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod external program");
+    let ext = ext.canonicalize().expect("canonical external program");
+    let ext_shown = ext.display().to_string();
+
+    let programs_yaml = format!("[\"{ext_shown}\"]");
+    let mut spec = PluginSpecFixture::new("demo-ext", "demo");
+    spec.requires_programs = Some(&programs_yaml);
+    let source = fixture.write_plugin(spec);
+    let installed = install_plugin(
+        fixture.runtime.host(),
+        source.to_str().expect("utf8 path"),
+        &PluginAddOptions {
+            enable: true,
+            ..PluginAddOptions::default()
+        },
+    )
+    .expect("install and enable plugin");
+    assert_eq!(installed.status, PluginStatus::Active);
+
+    let probe = orbit_core::app::doctor::doctor_report_probes()
+        .find(|probe| probe.name == "plugin-files")
+        .expect("plugin-files doctor probe");
+    let assert_unreadable_reported = |label: &str| {
+        let reopened = fixture.reopen();
+        let host = reopened.host();
+        let load = host.plugin_load();
+        let loaded = load
+            .registered
+            .iter()
+            .find(|entry| entry.name == "demo")
+            .and_then(|entry| entry.loaded.as_deref())
+            .expect("demo still loads");
+        let programs = orbit_core::runtime::plugin::grants::recorded_program_grants(
+            &fixture.global_root,
+            "demo",
+        );
+
+        let checks = probe.run(
+            &reopened,
+            &orbit_common::Env::capture(),
+            false,
+            &crate::attention_host_health::NoHost,
+        );
+        assert_eq!(checks.len(), 1, "{label}: {checks:?}");
+        assert_eq!(
+            checks[0].status,
+            orbit_core::app::doctor::WorkspaceDoctorStatus::Warning,
+            "{label}: expected warning, got {:?}",
+            checks[0]
+        );
+        assert!(
+            checks[0].message.contains("demo")
+                && checks[0].message.contains(&ext_shown)
+                && checks[0]
+                    .message
+                    .contains("cannot read to compare with its grant"),
+            "{label}: unexpected probe message: {}",
+            checks[0].message
+        );
+
+        let consent = orbit_core::runtime::plugin::content::PluginContentConsent::granting(
+            "sha256:test".to_string(),
+            loaded,
+            &programs,
+        );
+        assert!(consent.files.is_some(), "{label}: files consent recorded");
+        assert!(
+            !consent.program_digests.contains_key(&ext),
+            "{label}: unreadable program must not record a digest: {:?}",
+            consent.program_digests
+        );
+    };
+
+    // Baseline: readable external program matches its grant.
+    let baseline = fixture.reopen();
+    let baseline_checks = probe.run(
+        &baseline,
+        &orbit_common::Env::capture(),
+        false,
+        &crate::attention_host_health::NoHost,
+    );
+    assert_eq!(
+        baseline_checks[0].status,
+        orbit_core::app::doctor::WorkspaceDoctorStatus::Ok
+    );
+
+    // Deleting the granted external program must be reported.
+    std::fs::remove_file(&ext).expect("delete external program");
+    assert_unreadable_reported("deleted");
+
+    // Replacing it with a dangling symlink must also be reported.
+    std::os::unix::fs::symlink(ext_dir.join("missing-target"), &ext)
+        .expect("create dangling symlink");
+    assert_unreadable_reported("dangling symlink");
+}
+
+#[test]
+fn legacy_file_consent_tracks_enabled_state_on_replacement() {
+    let test = "legacy_file_consent_tracks_enabled_state_on_replacement";
+    if !super::plugin_fixture::enter_isolated_child(module_path!(), test) {
+        return;
+    }
+    for (enabled, force_add) in [(false, true), (false, false), (true, false)] {
+        let fixture = PluginFixture::new();
+        let initial = fixture.write_plugin(PluginSpecFixture::new("first", "demo"));
+        install_plugin(
+            fixture.runtime.host(),
+            initial.to_str().unwrap(),
+            &PluginAddOptions {
+                enable: enabled,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let witness = orbit_core::runtime::plugin::grants::plugin_grant_witness_path(
+            &fixture.global_root,
+            "demo",
+        );
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&witness).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("files");
+        std::fs::write(&witness, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
+        let mut next = PluginSpecFixture::new("second", "demo");
+        next.version = "1.0.1";
+        let replacement = fixture.write_plugin(next);
+        let source = replacement.to_str().unwrap();
+        let change = if force_add {
+            orbit_core::app::plugin::add_plugin(
+                fixture.runtime.host(),
+                source,
+                &PluginAddOptions {
+                    force: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .code_change
+        } else {
+            upgrade_plugin(
+                fixture.runtime.host(),
+                "demo",
+                Some(source),
+                &PluginUpgradeOptions::default(),
+            )
+            .unwrap()
+            .code_change
+        };
+        assert_eq!(change.expect("changed files").granted, enabled);
+        let content =
+            orbit_core::runtime::plugin::grants::recorded_content(&fixture.global_root, "demo")
+                .unwrap();
+        assert_eq!(content.files.unwrap().granted, enabled);
+    }
+}

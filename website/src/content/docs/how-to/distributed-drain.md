@@ -156,10 +156,11 @@ cause and move the blocked tasks back to `backlog`. If the drain's window has
 ended, start a new drain.
 
 Nothing reclaims a stuck claim on its own, and a dead replica holds its claims
-until you recover them. On the owner's dashboard, open the task, choose a
-target status in the Recovery panel, and use **Recover claim**. The picker
-offers only the statuses the task can move to, such as `blocked` to diagnose
-or `backlog` to retry. Recovery asks for a reason and a confirmation.
+until you recover them. On the owner's dashboard, open the task's
+**Delivery** tab and use **End this attempt** (**Move the task** when the attempt
+already failed). Its dialog says what will be lost, asks for a reason, and offers
+only the statuses the task can move to, such as `blocked` to diagnose or
+`backlog` to retry.
 
 ## Recover missing settlement evidence
 

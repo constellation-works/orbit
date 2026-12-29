@@ -36,6 +36,10 @@ thread_local! {
     /// window after the landing's pre-merge fence released the task lock.
     static ON_MERGE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
+    /// Runs once while the fake forge answers for a merged head's checks: the
+    /// window between judging a task and writing its settlement.
+    static ON_MERGED_CHECKS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
 }
 
 #[derive(Clone)]
@@ -135,6 +139,9 @@ impl TaskPrForge for Forge {
         _: &Path,
         _: &MergedPullRequest,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        if let Some(hook) = ON_MERGED_CHECKS.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
         Ok(self.state().merged_checks.clone())
     }
 
@@ -195,6 +202,9 @@ impl TaskPrForge for Forge {
         Ok(())
     }
 }
+
+/// Turns the merged pull request the forge reports into another case.
+type ForgeChange = fn(&mut ForgeState);
 
 struct ForgeState {
     pull: Option<HandoffLandingPullRequest>,
@@ -760,7 +770,7 @@ fn a_competing_decision_during_the_merge_settles_from_the_merge() {
 }
 
 fn requeued_failure_handoff_settles_after_external_merge() {
-    let (mut f, _) = escalated_handoff_fixture(None, None);
+    let (mut f, _) = escalated_handoff_fixture(Some(false), None);
     let forge = install_forge(&mut f);
     as_owner(&mut f);
     let request = raise_block_triage(&f);
@@ -777,6 +787,169 @@ fn requeued_failure_handoff_settles_after_external_merge() {
     assert_eq!(settled[0].merge_commit, MERGE);
     assert_status(&f, TaskStatus::Done, "settled");
     assert!(!history(&f).iter().any(|e| e.event == "forced"));
+}
+
+/// The workspace reviews before landing, and the run was handed over before
+/// its review: the merge does not stand in for it.
+fn requeued_failure_handoff_without_its_required_review_stays_open() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    let forge = install_forge(&mut f);
+    as_owner(&mut f);
+    let request = raise_block_triage(&f);
+    choose(&f.runtime, &request.id, "2", "human:owner").unwrap();
+    forge.merge();
+    let error = settle(&f).unwrap_err().to_string();
+    assert!(
+        error.contains("the required review does not cover the merged head"),
+        "{error}"
+    );
+    assert!(sweep(&f).is_empty());
+    assert_status(&f, TaskStatus::Backlog, "unreviewed");
+}
+
+/// A requeue preserves the pull request a failed run handed over, never a
+/// proof of its checks. Only a merge of the recorded head, with its required
+/// checks passed and no open decision, settles the task.
+fn requeued_failure_handoff_needs_its_head_and_checks_to_settle() {
+    let cases: [(&str, ForgeChange, &str); 6] = [
+        (
+            "failed",
+            |state| {
+                let checks = state.merged_checks.as_mut().unwrap();
+                checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks);
+            },
+            "required checks",
+        ),
+        (
+            "pending",
+            |state| {
+                let checks = state.merged_checks.as_mut().unwrap();
+                checks.pending_required_checks = std::mem::take(&mut checks.passed_required_checks);
+            },
+            "required checks",
+        ),
+        (
+            "unread policy",
+            |state| state.merged_checks.as_mut().unwrap().requires_status_checks = None,
+            "required checks",
+        ),
+        (
+            "no evidence",
+            |state| state.merged_checks = None,
+            "required checks",
+        ),
+        (
+            "another head",
+            |state| {
+                let other = "0".repeat(40);
+                state.merged_checks.as_mut().unwrap().head_sha = other.clone();
+                state.merged.as_mut().unwrap().head_sha = other;
+            },
+            "could not be verified",
+        ),
+        (
+            "another branch",
+            |state| {
+                let merged = state.merged.as_mut().unwrap();
+                merged.pull.head_branch.push_str("-other");
+            },
+            "is merged",
+        ),
+    ];
+    for (case, change, reason) in cases {
+        let (mut f, _) = escalated_handoff_fixture(Some(false), None);
+        let forge = install_forge(&mut f);
+        as_owner(&mut f);
+        let request = raise_block_triage(&f);
+        choose(&f.runtime, &request.id, "2", "human:owner").unwrap();
+        forge.merge();
+        let (merged, checks) = {
+            let state = forge.state();
+            (state.merged.clone(), state.merged_checks.clone())
+        };
+        change(&mut forge.state());
+        let error = settle(&f).expect_err(case).to_string();
+        assert!(error.contains(reason), "{case}: {error}");
+        assert!(sweep(&f).is_empty(), "{case}");
+        assert_status(&f, TaskStatus::Backlog, case);
+        {
+            let mut state = forge.state();
+            state.merged = merged;
+            state.merged_checks = checks;
+        }
+        settle(&f).unwrap_or_else(|error| panic!("{case}, repaired: {error}"));
+        assert_status(&f, TaskStatus::Done, case);
+    }
+}
+
+/// The checks are read without the task lock. A plan edit, a decision or
+/// another handover record that arrives meanwhile is not what the review and
+/// the evidence covered, so the settlement refuses, by name and in the sweep.
+fn a_change_during_the_check_read_keeps_a_requeued_handoff_open() {
+    use orbit_core::app::run::{read_run_state, write_run_state};
+    let task_changed = "the task changed after the merge was matched";
+    let record_changed = "the preserved delivery changed after the merge was matched";
+    for (case, by_name, reason) in [
+        ("plan", true, task_changed),
+        ("plan", false, task_changed),
+        ("decision", true, task_changed),
+        ("decision", false, task_changed),
+        ("record", true, record_changed),
+        ("record", false, record_changed),
+    ] {
+        let (mut f, _) = escalated_handoff_fixture(Some(false), None);
+        let forge = install_forge(&mut f);
+        as_owner(&mut f);
+        let request = raise_block_triage(&f);
+        choose(&f.runtime, &request.id, "2", "human:owner").unwrap();
+        forge.merge();
+        let (runtime, id) = (f.runtime.clone(), f.task.clone());
+        let mut raised = history(&f)
+            .into_iter()
+            .rfind(|entry| entry.event == "decision_requested")
+            .unwrap();
+        raised.at = Utc::now();
+        raised.note = raised
+            .note
+            .map(|note| note.replace(&request.id, "dr-00000000000000aa"));
+        ON_MERGED_CHECKS.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                if case == "record" {
+                    let stored = runtime.stored();
+                    let run = task::get_task(stored, &id).unwrap().job_run_id.unwrap();
+                    let mut state = read_run_state(stored, &run).unwrap().unwrap();
+                    let record = state.failure_activity_checkpoint.as_mut().unwrap();
+                    record.output["head_sha"] = json!("0".repeat(40));
+                    write_run_state(stored, &run, &state).unwrap();
+                    return;
+                }
+                let update = match case {
+                    "plan" => TaskAutomationUpdate {
+                        plan: Some("Edited while the checks were read.".into()),
+                        ..Default::default()
+                    },
+                    _ => TaskAutomationUpdate {
+                        append_history: vec![raised],
+                        ..Default::default()
+                    },
+                };
+                orbit_core::test_support::EngineHost::new(&runtime)
+                    .apply_task_automation_update(&id, update)
+                    .unwrap();
+            }));
+        });
+        if by_name {
+            let error = settle(&f).expect_err(case).to_string();
+            assert!(error.contains(reason), "{case}: {error}");
+        } else {
+            assert!(sweep(&f).is_empty(), "{case}");
+        }
+        assert!(
+            ON_MERGED_CHECKS.with(|slot| slot.borrow().is_none()),
+            "{case}: the change arrived during the read"
+        );
+        assert_status(&f, TaskStatus::Backlog, case);
+    }
 }
 
 fn required_review_hides_land_for_an_unreviewed_handoff() {
@@ -1314,7 +1487,10 @@ fn a_refused_merged_publication_records_it_once_and_raises_clearable_attention()
                 .contains("refreshed head could not be verified"),
             "{item}"
         );
-        assert_eq!(item["next"]["command"], "gh pr view 17");
+        assert_eq!(
+            item["next"]["command"],
+            "gh pr view 17 --json url,state,headRefOid,mergeStateStatus,statusCheckRollup"
+        );
         assert!(
             item["next"]["summary"]
                 .as_str()
@@ -1966,6 +2142,9 @@ crate::scenario_table!(
     handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks,
     a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,
+    requeued_failure_handoff_needs_its_head_and_checks_to_settle,
+    requeued_failure_handoff_without_its_required_review_stays_open,
+    a_change_during_the_check_read_keeps_a_requeued_handoff_open,
     required_review_hides_land_for_an_unreviewed_handoff,
     handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter,
     periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting,

@@ -698,31 +698,47 @@ fn cli_update(
 }
 
 /// The manual delivery link an update states with `delivery_pr` and
-/// `delivery_head` together. The link states no base: the pull request must
-/// target the task's own delivery branch.
+/// `delivery_head` together, and `delivery_reading` when there is one. The
+/// link states no base: the pull request must target the task's own delivery
+/// branch.
 ///
 /// Stating any of them is the governed link operation. The caller is admitted
 /// here against its session and the process envelope, after the tool
 /// chokepoint's floor, so the one decision is recorded and the link carries
-/// how its writer held operator authority.
+/// how its writer was admitted: as an operator, or as an agent session the
+/// host's `machine.delivery.agent_link` setting lets link.
 fn manual_delivery_bind(
     runtime: &Run,
     session: &orbit_types::tool::ToolSessionContext,
     input: &Value,
 ) -> Result<Option<task::ManualDeliveryBind>, OrbitError> {
     let stated = |field: &str| input.get(field).is_some_and(|value| !value.is_null());
-    if !["delivery_pr", "delivery_head"].into_iter().any(stated) {
+    if !["delivery_pr", "delivery_head", "delivery_reading"]
+        .into_iter()
+        .any(stated)
+    {
         return Ok(None);
     }
-    let authorizer = runtime
-        .stored()
-        .admit_operator_operation(TASK_LINK_DELIVERY_OPERATION_ID, session)
-        .map_err(|error| match error {
-            OrbitError::CapabilityDenied(message) => {
-                OrbitError::CapabilityDenied(format!("{message} {TASK_LINK_DELIVERY_REMEDY}"))
-            }
-            other => other,
-        })?;
+    let actor = task::current_task_write_provenance().and_then(|write| write.actor);
+    let by_setting = match actor.as_deref() {
+        Some(actor) => runtime
+            .host()
+            .admit_delivery_link_by_setting(session, actor)?,
+        None => false,
+    };
+    let operator = (!by_setting)
+        .then(|| {
+            runtime
+                .stored()
+                .admit_operator_operation(TASK_LINK_DELIVERY_OPERATION_ID, session)
+                .map_err(|error| match error {
+                    OrbitError::CapabilityDenied(message) => OrbitError::CapabilityDenied(format!(
+                        "{message} {TASK_LINK_DELIVERY_REMEDY}"
+                    )),
+                    other => other,
+                })
+        })
+        .transpose()?;
     let pull_request = input
         .get("delivery_pr")
         .filter(|value| !value.is_null())
@@ -734,17 +750,28 @@ fn manual_delivery_bind(
             })
         })
         .transpose()?;
-    match (pull_request, optional_string(input, "delivery_head")?) {
-        (Some(pull_request), Some(head_sha)) => {
-            task::ManualDeliveryBind::admitted(pull_request, head_sha, authorizer.provenance)
-                .map(Some)
-        }
-        _ => Err(OrbitError::InvalidInput(
+    let (Some(pull_request), Some(head_sha)) =
+        (pull_request, optional_string(input, "delivery_head")?)
+    else {
+        return Err(OrbitError::InvalidInput(
             "linking a manually opened pull request takes `delivery_pr` and `delivery_head` \
              together (`--delivery-pr <number> --delivery-head <commit>`)"
                 .to_string(),
-        )),
-    }
+        ));
+    };
+    let bind = match operator {
+        Some(authorizer) => {
+            task::ManualDeliveryBind::admitted(pull_request, head_sha, authorizer.provenance)?
+        }
+        None => task::ManualDeliveryBind::agent_session(
+            pull_request,
+            head_sha,
+            session.remote_caller_machine_id().map(str::to_string),
+        ),
+    };
+    Ok(Some(
+        bind.with_reading(optional_string(input, "delivery_reading")?),
+    ))
 }
 
 fn reject_fields_for_approve(input: &Value) -> Result<(), OrbitError> {

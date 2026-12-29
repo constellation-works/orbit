@@ -117,7 +117,9 @@ case "$1 $2" in
      case "$1" in --body) printf '%s' "$2" > '{body}'; shift 2;; --draft) shift;; *) shift 2;; esac
    done
    touch '{created}'; echo https://github.com/{slug}/pull/{number};;
- 'pr edit') [ "$3 $4" = "{number} --body" ] || exit 99; printf '%s' "$5" > '{body}';;
+ 'api repos/{{owner}}/{{repo}}/pulls/{number}')
+   [ "$3 $4 $5 $6" = '--method PATCH --silent --raw-field' ] || {{ echo "fake gh: edit: $*" >&2; exit 99; }}
+   printf '%s' "${{7#body=}}" > '{body}';;
  'pr ready') [ "$3" = '{number}' ] || exit 99;;
  'pr view')
    if [ -f '{denied}' ]; then echo 'TLS handshake timeout' >&2; exit 1; fi
@@ -129,7 +131,7 @@ case "$1 $2" in
  'pr close') [ "$3" = 17 ] && [ -f '{historical}' ] || exit 99
    sed 's/"state":"OPEN"/"state":"CLOSED"/' '{historical}' > '{historical}.closed'
    mv '{historical}.closed' '{historical}';;
- *) exit 99;;
+ *) echo "fake gh: unsupported: $*" >&2; exit 99;;
 esac
 "#, calls=f._root.path().join("gh-calls").display(), created=created.display(), answer=f.answer.display(), denied=denied.display(), historical=historical.display(), body=f._root.path().join("pr-body").display())).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -396,7 +398,7 @@ pub(super) fn next(f: &Fixture) -> (JobRun, Value) {
     next_with(f, json!({"task_ids":[f.task]}))
 }
 
-fn next_with(f: &Fixture, input: Value) -> (JobRun, Value) {
+pub(super) fn next_with(f: &Fixture, input: Value) -> (JobRun, Value) {
     let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input), None)
         .unwrap();

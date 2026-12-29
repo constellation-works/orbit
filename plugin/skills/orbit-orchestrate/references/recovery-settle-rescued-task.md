@@ -45,15 +45,16 @@ A merged head with any other commit does not, unless it is such a replacement.
 An owed post-deploy measurement still needs the operator's met record.
 
 A PR opened by hand is not a delivery PR, whatever its branch or body says, and
-settlement refuses with `Orbit recorded no delivery pull request for it`. Only
-an operator links it, as part of the handoff: `orbit task update <task-id>
---delivery-pr <number> --delivery-head <commit>`, or `orbit.task.update` with
-`delivery_pr` and `delivery_head` from a session served with `orbit mcp serve
---operator` (alone or with the move to `review`).
+settlement refuses with `Orbit recorded no delivery pull request for it`. Link
+it at handoff: `orbit task update <task-id> --delivery-pr <number>
+--delivery-head <commit>` (operator), or `orbit.task.update` with `delivery_pr`
+and `delivery_head` from an `orbit mcp serve --operator` session, or any agent
+session where the owner host sets `machine.delivery.agent_link` (that link can
+need an operator to close).
 
-Any other session gets `capability_denied`: raise the refused update as an
-`orbit` act for the operator, and never set an authority variable. The PR must
-target the task's delivery branch; no input names another base.
+Others get `capability_denied`: raise the update as an `orbit` act for the
+operator, and never set an authority variable. The PR must target the task's
+delivery branch.
 
 Once linked, the same pass and command settle the task from a merge of exactly
 that head, with a readable check policy and no failed, pending, unreported,
@@ -210,9 +211,9 @@ it). Recovering a handed-off claim to `done` is also one write and keeps the
 ordinary completion gates: execution summary, any owed post-deploy measurement
 and applied mutation proposals; a refused target names the rule.
 
-The dashboard's Recovery panel offers one **Recover claim** action with a status
-picker of exactly those targets, a required reason and a confirmation; the owner
-console's authority line names both steps. The command names the reason when
+The dashboard's Delivery section offers **End this attempt**, whose dialog has a
+status picker of exactly those targets, a required reason and what will be lost;
+the section names both steps. The command names the reason when
 the task does not settle. Settlement starts no work, so another task's claim on
 the same files does not refuse it.
 

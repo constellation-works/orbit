@@ -273,8 +273,9 @@ check = "review"
 state = "live"
 cluster = "Changelog"
 added = { version = 2, date = "2026-11-25" }
+changed = { version = 9, date = "2026-12-24" }
 origin = "direction"
-refs = ["standard-9", "ORB-27809"]
+refs = ["standard-9", "ORB-27809", "ORB-41101", "ORB-34277"]
 check = "review"
 
 [R21]

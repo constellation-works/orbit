@@ -19,7 +19,7 @@ Each gate below is real and can be adopted. "Orbit:" says what Orbit runs today.
 | R11 | Same test, with the privilege-bearing names listed in the pass list. |
 | R12 | review-only. A secret scanner does not see runtime argv. |
 | R13 | Rust: an exhaustive `match` over every persisting action with no `_` arm, so a new writer fails to compile until it is classified (Orbit: `policy_for_action`). Test: each covered family redacts (Orbit: `crates/orbit-core/src/adapter/tool_host/tests/artifact_redaction.rs`). Other languages: an inventory test that enumerates writers. |
-| R14 | Test: ordinary words and hyphenated identifiers survive redaction (Orbit: `ordinary_words_are_not_redactable_env_values` in `crates/orbit-common/src/security/tests/redaction.rs`). |
+| R14 | Test: ordinary words survive redaction. A credential shape inside an ordinary hyphenated identifier leaves it intact. A live secret embedded in a longer word is masked. See Orbit’s `ordinary_words_are_not_redactable_env_values` in `crates/orbit-common/src/security/tests/redaction.rs` for the ordinary-word case. |
 | R15 | review-only. Optional: a secret scanner such as `gitleaks` over the tool's state directory in a test run. It also backs the "Never commit secrets" policy in CI or pre-commit. Orbit: none configured. |
 | R16 | Test: a forged `Host` on every route, health included, is refused (Orbit: `crates/orbit-web/src/api/tests/origin.rs`, `healthz_require_localhost_origin_rejects_forged_host_detailed`). |
 | R17 | Test: cross-origin `POST` and prefix-matching origins are refused (Orbit: `require_localhost_origin_rejects_prefix_match` and siblings). |
