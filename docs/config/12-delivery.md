@@ -200,7 +200,7 @@ Orbit takes the label off after an approval, a new head, a merge or a close. It 
 The label is a sign. Orbit never reads it as an approval or a hold, so adding or removing it by hand changes nothing about the delivery. It has these limits:
 
 - A verdict needs a task in review with its pull request linked. Link one you opened by hand at its current head with `--delivery-pr` and `--delivery-head` before the review. An operator's own link already approves that head, so only an [agent session's link](02-machine.md) leads to the label. A pull request without a task never gets it.
-- Orbit refuses a verdict while a follower's claim on the task is open. Such a delivery gets the label only through Orbit's own review certificate.
+- Orbit refuses a verdict while a follower's claim on the task is open, with one exception: a security review (`security_review` true) by someone other than the author, once the handed-off delivery's owner landing has stopped, on the accepted head or that head brought up to its base. Recording it changes no status, claim or criterion; it lets a [merge by hand](../runbooks/RB-33-settle-merged-delivery-prs.md#holds) release a completion hold. Otherwise such a delivery gets the label only through Orbit's own review certificate.
 - "Someone other than the author" compares what the records say about who wrote and who reviewed. The sessions that started the task, moved it to review or linked its pull request count as the author's. If a part of the current attempt names no session, the reviewer must also have another name than the recorded implementer. When the author cannot be told, there is no label. Agents report their own names and sessions, so it is not proof of an independent review.
 
 ## Require sections in the pull request body

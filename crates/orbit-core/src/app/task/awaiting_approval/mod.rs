@@ -3,9 +3,10 @@
 //!
 //! [`awaited_approval`] is the one answer, for the label ([`label`]) and for
 //! every page that shows the state. It is a sign only: nothing approves,
-//! holds, lands or settles a task on it, on the label or on the recorded
-//! verdict it reads. A recorded verdict names its reviewer by what the
-//! reviewer reported, which is enough for a sign and for nothing more.
+//! holds, lands or settles a task on it or on the label. A recorded verdict
+//! names its reviewer by what the reviewer reported. The one other reader of
+//! [`newest_independent_verdict`] is external-merge settlement, where a
+//! security verdict on the head a person merged releases a completion hold.
 
 mod label;
 
@@ -200,7 +201,7 @@ pub(in crate::app::task) fn newest_independent_verdict<'a>(
 /// Otherwise part of the attempt was written by someone no session names, such
 /// as a run, and the reviewer must also bear another name than the recorded
 /// implementer. An earlier attempt never answers for the current one.
-fn independent_of_the_author(
+pub(in crate::app::task) fn independent_of_the_author(
     task: &Task,
     history: &[TaskHistoryEntry],
     verdict: &TaskHistoryEntry,

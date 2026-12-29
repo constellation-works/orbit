@@ -148,6 +148,26 @@ pub fn desktop_task_write(
         None
     };
     let head = pull_request.as_ref().map(|pr| pr.head.clone());
+    // A claim refuses the write, except a security verdict it admits.
+    let claimed = match (&request.operation, pull_request.as_ref()) {
+        (
+            DesktopTaskOperation::Review {
+                verdict,
+                complete: false,
+                ..
+            },
+            Some(pull_request),
+        ) if verdict.security_review => match pull_request.url.as_deref() {
+            Some(url) => task::claimed_review(
+                rt,
+                &task::get_task(rt.stored(), &id)?,
+                url,
+                &pull_request.head,
+            )?,
+            None => None,
+        },
+        _ => None,
+    };
     // What landed is read before the lock too.
     let landing = match &request.operation {
         DesktopTaskOperation::Review { complete: true, .. } => {
@@ -156,10 +176,7 @@ pub fn desktop_task_write(
         _ => None,
     };
     let mut outcome = None;
-    rt.stored()
-        .stores()
-        .tasks()
-        .with_task_write_lock(&id, &mut || {
+    let mut write = || {
             for entry in task::get_task_history(rt.stored(), &id)?
                 .iter()
                 .filter(|h| h.event == "desktop_mutation")
@@ -318,19 +335,38 @@ pub fn desktop_task_write(
                             reviewer: actor.clone(),
                             security_review: verdict.security_review,
                         };
+                        let mut entry = TaskHistoryEntry::new(
+                            chrono::Utc::now(),
+                            actor.clone(),
+                            REVIEW_VERDICT_RECORDED_EVENT,
+                        );
+                        if let Some(admitted) = &claimed {
+                            entry.actor =
+                                current_task_write_provenance().and_then(|p| p.actor.map(|a| *a));
+                            task::check_claimed_review(
+                                rt.stored(),
+                                &task,
+                                &entry,
+                                &actor,
+                                admitted,
+                            )?;
+                            entry.actor = None;
+                        }
                         append_history.push(
-                            TaskHistoryEntry::new(
-                                chrono::Utc::now(),
-                                actor.clone(),
-                                REVIEW_VERDICT_RECORDED_EVENT,
-                            )
-                            .with_decision(Some(TaskDecision::ReviewVerdict(recorded))),
+                            entry.with_decision(Some(TaskDecision::ReviewVerdict(recorded))),
                         );
                     }
                 }
                 DesktopTaskOperation::Create { .. } => unreachable!(),
             }
-            outcome = Some(rt.stored().stores().tasks().apply_desktop_task_mutation(
+            let tasks = rt.stored().stores().tasks();
+            let apply = if claimed.is_some() {
+                TaskV2Store::apply_claimed_desktop_review
+            } else {
+                TaskV2Store::apply_desktop_task_mutation
+            };
+            outcome = Some(apply(
+                &tasks,
                 &id,
                 &DesktopTaskMutationParams {
                     actor: actor.clone(),
@@ -346,7 +382,13 @@ pub fn desktop_task_write(
                 },
             )?);
             Ok(())
-        })?;
+    };
+    let tasks = rt.stored().stores().tasks();
+    if claimed.is_some() {
+        tasks.with_task_handed_off_review_lock(&id, &mut write)?;
+    } else {
+        tasks.with_task_write_lock(&id, &mut write)?;
+    }
     if outcome == Some(AtomicTaskMutationOutcome::Stale) {
         return Err(OrbitError::TaskRevisionConflict {
             task_id: id.clone(),

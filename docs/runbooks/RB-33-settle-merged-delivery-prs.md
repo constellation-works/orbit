@@ -66,7 +66,7 @@ A task can be built a second time while its first pull request is still open, fo
 
 A task settles only when all of these hold:
 
-- No recorded completion hold, open operator decision or matching `completion.hold` rule keeps it ([holds](#holds)).
+- No recorded completion hold, open operator decision or matching `completion.hold` rule keeps it. A security review of the merged head releases the hold and the rule, never the decision ([holds](#holds)).
 - It is `blocked`, `in-progress` or `review`, or `backlog` after a requeue preserved the current failure-handoff candidate or owner publication.
   - First identify which preservation record the requeue kept; their task bindings and accepted heads differ.
     - A **preserved owner publication** uses the broader publication digest:
@@ -125,6 +125,10 @@ A task settles only when all of these hold:
 ### Holds
 
 Merging a pull request by hand is not an approval, however it was delivered. The task stays open while an operator decision is open, a completion hold is recorded or a `completion.hold` rule matches the merged diff. The sweep and `settle-merged` refuse alike. A blocked task's triage question is not such a decision: the merged delivery answers it.
+
+A security review releases a recorded hold or a rule without a command. The newest independent [review verdict](../config/11-review.md#holds-on-other-routes) on exactly the merged head must accept it with `security_review` true, be recorded before the merge, and the merge must not be one Orbit sent. The landing note then says `merged on GitHub, person not known`. It releases nothing else: an open decision, a claim and unmet or post-deploy criteria still hold. A follower's handed-off task accepts this one review under its claim once the owner landing has stopped. When a hold stays, the refusal ends with what is missing.
+
+Without such a review:
 
 - For a recorded hold, review the merged change, then run `orbit task update <task-id> --approve`.
 - For a rule, approve the task the same way, or [link the merged head](#a-pull-request-you-opened-by-hand), which approves that head.
@@ -305,7 +309,7 @@ Everything under [What a task needs before it settles](#what-a-task-needs-before
 - The link still stands. It goes stale when the task's description or acceptance criteria change, a run is bound to the task afterwards, the task leaves `blocked`, `in-progress` and `review`, the task's delivery branch changes, or the workspace's repository changes. The refusal names the reason. Link the delivered head again.
 - The forge proves the required checks on the merged head: a readable policy and no failed, pending, unreported, skipped or neutral required check. Where the base branch requires no checks and the forge flags none required, every check reported on the merged head is treated as required and must pass; only a head reporting no check settles without one. Missing check evidence keeps the task open.
 - Any review Orbit requires covers the merged head. See [A link is not a review](#a-link-is-not-a-review).
-- No completion hold or open decision request stands. [Unmet criteria](#unmet-criteria-and-settlement) and post-deploy criteria hold as for any task.
+- No open decision request stands, and no completion hold that a [security review](#holds) has not released. [Unmet criteria](#unmet-criteria-and-settlement) and post-deploy criteria hold as for any task.
 
 The landing note names who linked which head, how they were admitted and the run it followed.
 

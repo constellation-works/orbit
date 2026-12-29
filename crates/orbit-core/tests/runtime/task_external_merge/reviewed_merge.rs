@@ -8,7 +8,8 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT;
 use serde_json::{Value, json};
 
-use super::awaiting_approval::{AUTHOR, Delivery, REVIEWER};
+use super::awaiting_approval::{AUTHOR, Delivery, REVIEWER, provider, request_review};
+use super::close_refusal::{LANDS_ON_BASE, merge_outside_at};
 use super::session_link::delivery_commits;
 use super::settlement_refusal::{
     record_completion_hold, record_open_decision, record_unmet_hold_event, refusal_entries,
@@ -21,7 +22,9 @@ crate::scenario_table!(
     a_security_review_of_the_merged_head_closes_a_held_delivery,
     a_held_delivery_stays_open_without_that_review,
     an_unmet_criterion_or_an_open_decision_holds_a_reviewed_delivery,
-    a_merge_orbit_sent_is_not_a_merge_by_hand
+    a_merge_orbit_sent_is_not_a_merge_by_hand,
+    a_security_review_under_a_stopped_claim_closes_a_follower_delivery,
+    an_execution_claim_refuses_every_other_review
 );
 
 const OTHER_HEAD: &str = "1111111111111111111111111111111111111111";
@@ -277,5 +280,107 @@ fn a_merge_orbit_sent_is_not_a_merge_by_hand() {
         merge_row(&delivery, outcome, detail);
         merged_by_hand(&delivery);
         assert_closes(&delivery, LAND_HEAD, &format!("Orbit's merge {outcome}"));
+    }
+}
+
+/// A follower's handed-off delivery under a hold rule, with the forge CLI
+/// answering for its open pull request.
+struct Follower {
+    _path: orbit_common::test_env::ScopedEnv,
+    bin: tempfile::TempDir,
+    fx: Fixture,
+    handoff: Handoff,
+}
+
+impl Follower {
+    fn new(authority: Authority) -> Self {
+        let (path, bin) = provider();
+        let rule = "[[completion.hold]]\nname = \"guarded\"\npaths = [\"delivery.txt\"]\n";
+        let fx = Fixture::with_config(&format!("{LANDS_ON_BASE}{rule}"));
+        let handoff = fx.handed_off(LAND_PR, authority);
+        Self {
+            _path: path,
+            bin,
+            fx,
+            handoff,
+        }
+    }
+
+    /// The head the owner accepted from the run.
+    fn candidate(&self) -> String {
+        accepted_task_handoff(self.fx.runtime.stored(), &self.handoff.claim_id)
+            .unwrap()
+            .handoff
+            .candidate
+            .candidate
+            .commit
+    }
+
+    fn review(&self, head: &str, session: &str, security_review: bool) -> Result<(), OrbitError> {
+        let answer = json!({
+            "number": LAND_PR, "state": "OPEN", "headRefOid": head, "statusCheckRollup": [],
+            "headRefName": format!("orbit/{}-47642870", self.handoff.task),
+            "baseRefName": LANDING,
+            "url": format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+        });
+        std::fs::write(self.bin.path().join("pr.json"), answer.to_string()).unwrap();
+        request_review(
+            &self.fx,
+            &self.handoff.task,
+            Accept,
+            head,
+            session,
+            security_review,
+        )
+    }
+
+    fn assert_claim_unchanged(&self, case: &str) {
+        self.fx
+            .assert_status(&self.handoff.task, TaskStatus::Review, case);
+        self.fx
+            .assert_phase(&self.handoff.claim_id, HandedOff, case);
+    }
+}
+
+fn a_security_review_under_a_stopped_claim_closes_a_follower_delivery() {
+    {
+        let unreviewed = Follower::new(Authority::Stopped);
+        let (fx, handoff) = (&unreviewed.fx, &unreviewed.handoff);
+        merge_outside_at(fx, handoff, Authority::Stopped, LAND_PR, false);
+        assert!(fx.settle_all().is_empty(), "no review");
+        unreviewed.assert_claim_unchanged("no review");
+        let refused = refusal_entries(fx, &handoff.task);
+        let none = "no independent security review covers the merged head";
+        assert!(refused[0].reason.contains(none), "{refused:?}");
+    }
+
+    let reviewed = Follower::new(Authority::Stopped);
+    let (fx, handoff) = (&reviewed.fx, &reviewed.handoff);
+    let head = reviewed.candidate();
+    reviewed
+        .review(&head, REVIEWER, true)
+        .expect("a stopped claim admits a security review");
+    reviewed.assert_claim_unchanged("the review changes no status or claim");
+    merge_outside_at(fx, handoff, Authority::Stopped, LAND_PR, false);
+    fx.settle_one(&handoff.task);
+    fx.assert_status(&handoff.task, TaskStatus::Done, "reviewed");
+}
+
+fn an_execution_claim_refuses_every_other_review() {
+    let claimed = "execution claim";
+    for (authority, session, security_review, head, why) in [
+        (Authority::Stopped, REVIEWER, false, None, claimed),
+        (Authority::Stopped, REVIEWER, true, Some(OTHER_HEAD), claimed),
+        (Authority::Unapproved, REVIEWER, true, None, claimed),
+    ] {
+        let case = format!("{authority:?}, security {security_review}, head {head:?}");
+        let follower = Follower::new(authority);
+        let head = head.map_or_else(|| follower.candidate(), String::from);
+        let error = follower
+            .review(&head, session, security_review)
+            .expect_err(&case)
+            .to_string();
+        assert!(error.contains(why), "{case}: {error}");
+        follower.assert_claim_unchanged(&case);
     }
 }

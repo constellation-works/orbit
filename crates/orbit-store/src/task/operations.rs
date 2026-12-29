@@ -596,6 +596,17 @@ impl TaskV2Store {
         self.in_boundary(|| self.search_tasks_visit_bare(query, tags, statuses, admit, visit))
     }
 
+    /// [`Self::with_task_write_lock`] for the review verdict recorded while a
+    /// `handed_off` claim protects the task; a claim in another phase is
+    /// refused as usual.
+    pub fn with_task_handed_off_review_lock(
+        &self,
+        id: &str,
+        op: &mut dyn FnMut() -> Result<(), OrbitError>,
+    ) -> Result<(), OrbitError> {
+        self.with_task_handed_off_comment_lock(id, |_| op())
+    }
+
     /// Run `op` while holding a task's write lock.
     pub fn with_task_write_lock(
         &self,

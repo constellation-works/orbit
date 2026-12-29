@@ -166,7 +166,8 @@ A pull request built by hand has none, so the owner answers the same question el
 this design the rules are decided on the diff of the pull request that closes the task, as
 `pr_complete` decides them for a run.
 
-**A merge by hand releases no hold.** A merge made outside Orbit is not an approval. The task
+**A merge by hand releases no hold on its own.** A merge made outside Orbit is not an approval.
+Without the security review described next, the task
 stays open after it while an operator decision is open, while a completion hold is recorded, or
 while a `completion.hold` rule matches the merged diff, whether a run delivered the pull request,
 a claim since released or recovered did, or nothing Orbit ran did. A blocked task's triage
@@ -179,6 +180,33 @@ a rule still holds an approved handoff that owes something. An approval given or
 the merge is read refuses that pass. The owner landing job is outside this: a candidate it finds
 already merged is settled as that fact
 ([review settings](../../config/11-review.md#holds-on-other-routes)).
+
+**The one exception: a security review of the merged head.** A merge by hand releases a
+completion hold, recorded or matched by a rule, when all of these hold:
+
+- the newest independent review verdict on exactly the merged head accepts it and says it was a
+  security review;
+- that verdict was recorded before the merge;
+- Orbit sent no merge of the pull request. A merge request the forge refused or never received is
+  the only trace that proves this; where the records leave it open, Orbit sent the merge.
+
+The task then closes without a command, and its close record names the reviewer and the head and
+says that the pull request was merged on GitHub by a person who is not known. Otherwise the hold
+stays, and the one refusal entry says what is missing: no security review, a review of another
+head, only the author's review, a later request for changes, a review recorded after the merge, or
+Orbit's own merge. Open decisions, execution claims, unmet and post-deploy criteria hold as before.
+
+A follower's handed-off delivery keeps its claim, and a claim refuses a verdict. One write is
+admitted: a security verdict by someone other than the author, once the owner landing has
+stopped, on the accepted head or that head brought up to its base. It records the comment and the
+verdict and changes no status, lease, claim, authority or criterion.
+
+The limit is that GitHub names an account and no person. Any merge by hand of the reviewed version
+closes the task, whoever made it. "Security review" is the reviewer's own statement: Orbit checks
+that the reviewer is recorded apart from the author, not how they read the change. A review
+certificate does not count, since it never says it looked at security, and a comment is no review.
+The rule covers only the pull request the task already takes as its delivery. A task whose
+recorded delivery is another, closed pull request stays with the operator.
 
 **What the linked route asks.** An operator's link names a head, and is the operator's approval of
 it, written before or after the merge. So it answers a matching rule. It does not answer a

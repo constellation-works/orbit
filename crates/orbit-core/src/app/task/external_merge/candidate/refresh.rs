@@ -661,6 +661,32 @@ fn load_unsettled_handoff_state(
     })
 }
 
+/// The handoff a `handed_off` claim on `task` delivered, when its latest
+/// owner landing attempt has stopped and no merge of it is unresolved.
+pub(in crate::app::task::external_merge) fn stopped_landing_handoff(
+    rt: &Stored,
+    task: &Task,
+) -> Result<Option<AcceptedHandoff>, OrbitError> {
+    let claims = rt
+        .stores()
+        .tasks()
+        .inspect_task_execution_claims(&task.id)?;
+    let Ok(Some(claim)) = task::unsettled_task_claim_with_claims(task, Some(&claims)) else {
+        return Ok(None);
+    };
+    if claim.claim.phase != ExecutionClaimPhase::HandedOff {
+        return Ok(None);
+    }
+    let unsettled = unsettled_claim_reason(&claim);
+    let Ok(state) = load_unsettled_handoff_state(rt.stores().tasks(), &claim, &unsettled) else {
+        return Ok(None);
+    };
+    Ok(state
+        .attempt
+        .is_some_and(|attempt| attempt.state == LandingAttemptState::Stopped)
+        .then_some(state.accepted))
+}
+
 /// The task's unsettled claim when it is a held/stopped/revoked or
 /// unapproved handoff with no live landing job owning it; `None` when it
 /// has no unsettled claim; or why a live claim refuses refresh.

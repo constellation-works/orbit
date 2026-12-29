@@ -158,43 +158,14 @@ impl Delivery {
         session: &str,
         security_review: bool,
     ) -> Result<(), OrbitError> {
-        let runtime = &self.fx.runtime;
-        let access = ToolSessionContext {
-            effective_capabilities: [McpCapability::Operator].into(),
-            ..Default::default()
-        };
-        let task = task::get_task(runtime.stored(), &self.task).unwrap();
-        let evidence = vec!["execution_summary".to_string()];
-        let request = DesktopTaskRequest {
-            request_id: format!("{session}-{decision:?}-{head}"),
-            operation: DesktopTaskOperation::Review {
-                id: self.task.clone(),
-                expected_revision: task::desktop_task_snapshot(runtime, &self.task, &access)
-                    .unwrap()
-                    .revision,
-                complete: false,
-                verdict: DesktopReviewVerdict {
-                    decision,
-                    rationale: "Read the change.".into(),
-                    criteria: task
-                        .acceptance_criteria
-                        .iter()
-                        .map(|criterion| DesktopCriterionOutcome {
-                            criterion: criterion.clone(),
-                            met: true,
-                            evidence: evidence.clone(),
-                        })
-                        .collect(),
-                    evidence,
-                    expected_run_id: task.job_run_id.clone(),
-                    expected_head: Some(head.into()),
-                    security_review,
-                },
-            },
-        };
-        as_session(session, || {
-            task::desktop_task_write(runtime, request, None, None, &access).map(|_| ())
-        })
+        request_review(
+            &self.fx,
+            &self.task,
+            decision,
+            head,
+            session,
+            security_review,
+        )
     }
 
     pub(super) fn accept(&self, head: &str, session: &str) {
@@ -269,7 +240,55 @@ impl Delivery {
 
 /// A stand-in `gh`, first on `PATH`, that answers pull request reads from a
 /// file.
-fn provider() -> (orbit_common::test_env::ScopedEnv, tempfile::TempDir) {
+/// The verdict `session` records on `head` of `task_id` through a task update.
+pub(super) fn request_review(
+    fx: &Fixture,
+    task_id: &str,
+    decision: DesktopReviewDecision,
+    head: &str,
+    session: &str,
+    security_review: bool,
+) -> Result<(), OrbitError> {
+    let runtime = &fx.runtime;
+    let access = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let task = task::get_task(runtime.stored(), task_id).unwrap();
+    let evidence = vec!["execution_summary".to_string()];
+    let request = DesktopTaskRequest {
+        request_id: format!("{session}-{decision:?}-{head}"),
+        operation: DesktopTaskOperation::Review {
+            id: task_id.into(),
+            expected_revision: task::desktop_task_snapshot(runtime, task_id, &access)
+                .unwrap()
+                .revision,
+            complete: false,
+            verdict: DesktopReviewVerdict {
+                decision,
+                rationale: "Read the change.".into(),
+                criteria: task
+                    .acceptance_criteria
+                    .iter()
+                    .map(|criterion| DesktopCriterionOutcome {
+                        criterion: criterion.clone(),
+                        met: true,
+                        evidence: evidence.clone(),
+                    })
+                    .collect(),
+                evidence,
+                expected_run_id: task.job_run_id.clone(),
+                expected_head: Some(head.into()),
+                security_review,
+            },
+        },
+    };
+    as_session(session, || {
+        task::desktop_task_write(runtime, request, None, None, &access).map(|_| ())
+    })
+}
+
+pub(super) fn provider() -> (orbit_common::test_env::ScopedEnv, tempfile::TempDir) {
     use std::os::unix::fs::PermissionsExt;
     let bin = tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let gh = bin.path().join("gh");

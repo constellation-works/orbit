@@ -1,6 +1,8 @@
 //! Desktop mutations share the existing task bundle journal and commit point.
 
-use orbit_types::task::{CrewSource, DesktopMutationReceipt, TaskDecision};
+use orbit_types::task::{
+    CrewSource, DesktopMutationReceipt, REVIEW_VERDICT_RECORDED_EVENT, TaskDecision,
+};
 
 use super::*;
 use crate::claim::active_claim_reason;
@@ -64,6 +66,44 @@ impl TaskV2Store {
         id: &str,
         p: &DesktopTaskMutationParams,
     ) -> Result<AtomicTaskMutationOutcome, OrbitError> {
+        self.apply_desktop(id, p, false)
+    }
+
+    /// [`Self::apply_desktop_task_mutation`] for a review verdict recorded
+    /// while a `handed_off` claim protects the task: its comment and history
+    /// only, never a field or a status.
+    pub fn apply_claimed_desktop_review(
+        &self,
+        id: &str,
+        p: &DesktopTaskMutationParams,
+    ) -> Result<AtomicTaskMutationOutcome, OrbitError> {
+        let fields = &p.fields;
+        let edits = fields.title.is_some()
+            || fields.description.is_some()
+            || fields.acceptance_criteria.is_some()
+            || fields.priority.is_some()
+            || fields.crew.is_some()
+            || fields.status.is_some();
+        if edits
+            || p.status.is_some()
+            || p.crew_source.is_some()
+            || p.append_history
+                .iter()
+                .any(|entry| entry.event != REVIEW_VERDICT_RECORDED_EVENT)
+        {
+            return Err(OrbitError::InvalidInput(
+                "only a review verdict may be recorded under an execution claim".into(),
+            ));
+        }
+        self.apply_desktop(id, p, true)
+    }
+
+    fn apply_desktop(
+        &self,
+        id: &str,
+        p: &DesktopTaskMutationParams,
+        claimed_review: bool,
+    ) -> Result<AtomicTaskMutationOutcome, OrbitError> {
         orbit_types::task::validate_orb_task_id(id)?;
         if self.registry.is_read_only()?
             || fs::metadata(self.bundle_store.bundle_path(id)?)?
@@ -88,7 +128,7 @@ impl TaskV2Store {
             ));
         }
         reject_forged_grant(&p.append_history)?;
-        self.with_task_lock(id, || {
+        let apply = || {
             let mut b = self.read_existing_bundle(id)?;
             let history = super::task_history_from_events(b.events.clone());
             for entry in history.iter().filter(|h| h.event == "desktop_mutation") {
@@ -225,7 +265,12 @@ impl TaskV2Store {
             pending.finish()?;
             self.publish_task_index(&b.envelope, "desktop task mutation")?;
             Ok(AtomicTaskMutationOutcome::Applied)
-        })
+        };
+        if claimed_review {
+            self.with_task_handed_off_comment_lock(id, |_| apply())
+        } else {
+            self.with_task_lock(id, apply)
+        }
     }
 }
 

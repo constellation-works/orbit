@@ -5,15 +5,19 @@
 //! post-deploy criterion hold as before.
 
 use orbit_common::OrbitError;
+use orbit_engine::HandoffHeadVerificationError;
 use orbit_store::contract::AuditEventFilter;
 use orbit_types::desktop::DesktopReviewDecision;
 use orbit_types::task::{RecordedReviewVerdict, Task, TaskHistoryEntry};
-use orbit_types::workflow::pr_completion_has_merge_provenance;
+use orbit_types::workflow::handoff::HandoffDelivery;
+use orbit_types::workflow::{PullRequestStatus, pr_completion_has_merge_provenance};
+use serde_json::json;
 
 use crate::app::task;
-use crate::app::task::awaiting_approval::newest_independent_verdict;
+use super::candidate::stopped_landing_handoff;
+use crate::app::task::awaiting_approval::{independent_of_the_author, newest_independent_verdict};
 use crate::app::task::desktop::pull_number;
-use crate::runtime::Stored;
+use crate::runtime::{Run, Stored};
 use crate::runtime::task_pr_forge::MergedPullRequest;
 
 /// The most merge audit rows one pull request can have before the answer is
@@ -34,6 +38,84 @@ impl ReviewedMerge {
             self.reviewer, self.head
         )
     }
+}
+
+/// A security verdict that may be recorded while a claim holds the task. The
+/// claim refuses every other write, and this one changes no status, claim,
+/// authority or criterion: it leaves the review that a merge by hand of the
+/// stopped delivery stands on.
+pub(crate) struct ClaimedReview {
+    handoff_id: String,
+}
+
+/// The admission of a security verdict on `head` of `url` under the claim that
+/// holds `task`: the handoff's owner landing has stopped, and `head` is the
+/// accepted candidate or that candidate brought up to its base. `None` leaves
+/// the claim to refuse the write. Reads git, so never call it under a task's
+/// write lock.
+pub(crate) fn claimed_review(
+    rt: &Run,
+    task: &Task,
+    url: &str,
+    head: &str,
+) -> Result<Option<ClaimedReview>, OrbitError> {
+    let Some(accepted) = stopped_landing_handoff(rt.stored(), task)? else {
+        return Ok(None);
+    };
+    let candidate = &accepted.handoff.candidate;
+    let number = pull_number(url);
+    if !matches!(
+        candidate.delivery,
+        HandoffDelivery::PullRequest { number: delivered } if number == Some(delivered)
+    ) {
+        return Ok(None);
+    }
+    if head != candidate.candidate.commit {
+        let status = PullRequestStatus::from_status_response(&json!({"pull_request":{
+            "number":number, "url":url, "state":"OPEN",
+            "headRefName":candidate.source_branch,
+            "baseRefName":candidate.landing_branch, "headRefOid":head,
+        }}));
+        match orbit_engine::verify_handoff_pull_request_head(
+            rt.base().env(),
+            &rt.base().paths().repo_root,
+            candidate,
+            &status,
+        ) {
+            Ok(()) => {}
+            Err(HandoffHeadVerificationError::Mismatch(_)) => return Ok(None),
+            Err(HandoffHeadVerificationError::Failed(error)) => return Err(error),
+        }
+    }
+    Ok(Some(ClaimedReview {
+        handoff_id: accepted.handoff_id,
+    }))
+}
+
+/// [`claimed_review`] as the write lock repeats it, and the one thing only the
+/// verdict itself shows: that someone other than the author gave it.
+pub(crate) fn check_claimed_review(
+    rt: &Stored,
+    task: &Task,
+    verdict: &TaskHistoryEntry,
+    reviewer: &str,
+    admitted: &ClaimedReview,
+) -> Result<(), OrbitError> {
+    let stopped = stopped_landing_handoff(rt, task)?;
+    if stopped.is_none_or(|accepted| accepted.handoff_id != admitted.handoff_id) {
+        return Err(OrbitError::InvalidInput(
+            "the claim's owner landing changed since the review was admitted".into(),
+        ));
+    }
+    let history = task::get_task_history(rt, &task.id)?;
+    if !independent_of_the_author(task, &history, verdict, reviewer) {
+        return Err(OrbitError::InvalidInput(
+            "a security review under an execution claim must come from someone other than \
+             the author"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// What a close of task `id` adds to its landing note when `merged` stands on

@@ -3,7 +3,9 @@
 //!
 //! Anyone who can comment can imitate the verdict's comment, so readers use
 //! this record only. It says what a reviewer reported and at which head. The
-//! reviewer names itself, so the record never approves or settles anything.
+//! reviewer names itself, so the record approves nothing. It releases a
+//! completion hold only after a merge by hand of the head it accepted as a
+//! security review.
 
 use serde::{Deserialize, Serialize};
 
