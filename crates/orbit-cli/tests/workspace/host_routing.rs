@@ -398,6 +398,74 @@ fn closed_stderr_command_deadline_reports_stall() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
+/// A killed fixture runs no destructors, so its separately grouped command
+/// must still die with it.
+#[cfg(target_os = "linux")]
+#[test]
+fn closed_stderr_command_dies_with_its_fixture() {
+    const NAME: &str = "host_routing::closed_stderr_command_dies_with_its_fixture";
+    const FIFO: &str = "ORBIT_TEST_CLOSED_STDERR_FIFO";
+    const BOUND: Duration = Duration::from_secs(10);
+
+    if let Some(fifo) = std::env::var_os(FIFO) {
+        // The fixture: the command and its descendant both hold the FIFO open.
+        let mut command = Command::new("sh");
+        let script = r#"exec 3>"$1"; sleep 30 & echo ready >&3; wait"#;
+        command
+            .args(["-c", script, "sh"])
+            .arg(fifo)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let args = vec!["orphaned fixture command".to_string()];
+        closed_stderr_output(&mut command, &args, Duration::from_secs(60));
+        return;
+    }
+
+    orbit_common::test_env::assert_child_test_exists(NAME);
+    let root = tempfile::tempdir().expect("fixture root");
+    let fifo = root.path().join("held");
+    orbit_common::test_env::create_fixture_fifo(&fifo).expect("fixture FIFO");
+    let mut command = Command::new(std::env::current_exe().expect("test binary"));
+    orbit_common::test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command
+        .args(["--exact", NAME, "--nocapture"])
+        .env(FIFO, &fifo);
+
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        let mut held = BufReader::new(fs::File::open(fifo).expect("open FIFO"));
+        let mut ready = String::new();
+        held.read_line(&mut ready).expect("read readiness");
+        let _ = sender.send(ready);
+        let mut rest = String::new();
+        held.read_to_string(&mut rest).expect("read to EOF");
+        let _ = sender.send(rest);
+    });
+
+    // The fixture goes silent once its command runs, so the enclosing runner
+    // kills its group as it would for any overrun.
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        orbit_common::test_env::run_child_test_within(
+            &mut command,
+            NAME,
+            root.path(),
+            Duration::from_secs(5),
+            orbit_common::test_env::CHILD_TEST_CEILING,
+        );
+    }))
+    .expect_err("the blocked fixture must overrun");
+    let message = panic.downcast_ref::<String>().expect("overrun diagnostic");
+    assert!(message.contains("printed nothing for"), "{message}");
+
+    assert_eq!(receiver.recv_timeout(BOUND).expect("readiness"), "ready\n");
+    receiver
+        .recv_timeout(BOUND)
+        .expect("the command group outlived its killed fixture");
+}
+
 /// The argv words of a whitespace-separated command line.
 fn argv(line: &str) -> Vec<String> {
     line.split_whitespace().map(ToOwned::to_owned).collect()
