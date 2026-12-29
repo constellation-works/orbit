@@ -204,7 +204,7 @@ The table says who may approve an act while the operator is away. With `machine_
 **What no table lowers.** Whatever the table says, these acts stay `operator`:
 
 - An `orbit` act that calls anything but `orbit.auto_task` `add` or `update`: another Orbit tool, a program or host command, an external tool or a plugin's tool. A tool added later stays yours too. Where the call grants rights or tools, or sets an `acts.*`, `resident.*` or credential key, the `approval` line names that reason.
-- An `orbit.auto_task` act that carries `granted_tools`, `expected_enabled` or `waive_batch`, or that sets `enabled` to `false` on a review Orbit ships (`code-review`, `delivery-code-review`, `full-code-review`, `security-review`).
+- An `orbit.auto_task` act that carries `granted_tools`, `expected_enabled` or `waive_batch`, or that does anything to a review Orbit ships (`code-review`, `delivery-code-review`, `full-code-review`, `security-review`) except set `enabled` to `true`.
 - An `orbit.task.update` act that moves a proposal [held for a person](04-workflow-tags.md#hold-proposals-for-a-person) out of `proposed`, or takes off the tag that holds it. `no-drain` and `no-auto-approve` hold a proposal too. The task is read when the request is raised and again when the council's ballots would approve it, so a tag added in between counts.
 - A `script` act whose approval would first grant the script ("Grant and run").
 - A `free_form` act whose line names an `ORBIT_*` variable, such as the operator override. The name is checked after the shell removes quotes and backslashes, and a word containing `ORBIT_` anywhere counts: `ORB\IT_OPERATOR=1 true`, `'ORB''IT_OPERATOR=1' true` and `"ORB""IT_OPERATOR=1" true` all name it.

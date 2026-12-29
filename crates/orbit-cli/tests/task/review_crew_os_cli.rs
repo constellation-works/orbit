@@ -16,8 +16,8 @@ use std::io::Write as _;
 use crate::auto_task_lifecycle_cli::git;
 use crate::isolated_cli_fixture::Fixture;
 use crate::review_after_landing_cli::{
-    commit, enable_review_crew, in_isolated_child, land_and_evaluate, open_runtime, retarget,
-    set_policy, toggle, trigger,
+    commit, enable_review_crew, in_isolated_child, land_and_evaluate, open_runtime, retag,
+    retarget, set_policy, toggle, trigger,
 };
 
 const CONSUMER: &str = "delivery-code-review";
@@ -68,18 +68,10 @@ fn linux_tagged_consumer() -> Fixture {
         .unwrap()
         .write_all(MUSE_CREWS.as_bytes())
         .unwrap();
-    fixture.json(&[
-        "auto-task",
-        "update",
-        CONSUMER,
-        "--tag",
-        "delivery-code-review",
-        "--tag",
-        "no-diff-expected",
-        "--tag",
-        "os:linux",
-        "--json",
-    ]);
+    retag(
+        &fixture,
+        &["delivery-code-review", "no-diff-expected", "os:linux"],
+    );
     git(&fixture, &["checkout", "-b", "fixture-delivery"]);
     commit(&fixture, "baseline\n");
     retarget(&fixture, &trigger());
@@ -242,7 +234,11 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
     );
 
     // The definition names its own crew; the pool still decides.
-    let updated = fixture.json(&["auto-task", "update", CONSUMER, "--crew", "haiku", "--json"]);
+    if crate::confined_answer::defer_confined_answer(TEST) {
+        return;
+    }
+    let updated =
+        fixture.json_as_operator(&["auto-task", "update", CONSUMER, "--crew", "haiku", "--json"]);
     let warnings = updated["warnings"].as_array().cloned().unwrap_or_default();
     assert!(
         warnings
@@ -252,6 +248,7 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
     );
     let text = fixture
         .command(&["auto-task", "update", CONSUMER, "--crew", "haiku"])
+        .env("ORBIT_OPERATOR", "1")
         .assert()
         .success();
     let stdout = String::from_utf8_lossy(&text.get_output().stdout).into_owned();
@@ -377,18 +374,10 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
         .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     assert_eq!(held.reason, "stalled: crew_os_ineligible");
-    fixture.json(&[
-        "auto-task",
-        "update",
-        CONSUMER,
-        "--tag",
-        "delivery-code-review",
-        "--tag",
-        "no-diff-expected",
-        "--tag",
-        "os:macos",
-        "--json",
-    ]);
+    retag(
+        &fixture,
+        &["delivery-code-review", "no-diff-expected", "os:macos"],
+    );
     let runtime = open_runtime(&fixture);
     let crew = minted_crew(&fixture, &runtime);
     assert!(crew.starts_with("muse-"), "a pool member: {crew}");

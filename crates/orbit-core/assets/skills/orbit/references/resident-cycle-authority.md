@@ -251,7 +251,7 @@ act instead.
   or `off` the operator approves it. A config change and store GC always run on
   the operator's approval. Orbit runs the approved call, so never repeat it.
 - The operator also keeps every other `orbit` act, and an auto-task act carrying
-  `granted_tools`, `expected_enabled` or `waive_batch`, or setting `enabled` to
-  `false` on a review Orbit ships.
+  `granted_tools`, `expected_enabled` or `waive_batch`, or doing anything to a
+  review Orbit ships except setting `enabled` to `true`.
 
 See [Landing and jobs](resident-cycle-authority-operations.md) for the remaining guidance.

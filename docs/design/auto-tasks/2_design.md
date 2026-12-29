@@ -547,12 +547,30 @@ persisted. Successful writes replace the target atomically; a staging or rename
 failure leaves the previous definition bytes intact. In a primary checkout the
 local and shared roots are identical, preserving the operator-facing path.
 
-Switching off a review Orbit ships, and waiving a failed delivery batch, need
-operator authority (`orbit.auto_task.stop_review`). A definition is a shipped
-review when its bundled body carries a template tag ending in `code-review` or
+On a review Orbit ships, a caller without operator authority may only tighten
+it: switch it on, run it more often, or append every paragraph or criterion of
+the bundled body that the definition omits, in bundled order. Every other edit, adding a
+definition under its name, deleting it, and waiving a failed delivery batch need
+operator authority (`orbit.auto_task.stop_review`). A definition is a shipped review when
+its bundled body carries a template tag ending in `code-review` or
 `security-review`; an edited local copy does not change that. A call that names
 an agent or model is not an operator's, and neither is one from a confined
 process.
+
+`review_stop.rs` judges an update against the definition it replaces, under the
+cursor lock. Any field other than the three changes above must not move.
+`runs_more_often` (`orbit-automation`, `auto_tasks/frequency.rs`) decides "more
+often", and answers no whenever it cannot prove it:
+
+| Trigger | More often only when |
+|---|---|
+| Interval | the interval is shorter |
+| Delivery | the threshold is lower and every other trigger field is unchanged |
+| Cron | every time and date of the old expression is one of the new, and the new adds a run |
+
+The `when:` guard must not change, and no other kind of trigger is compared. A
+cron with one fixed daily time and any other cron cannot be compared, because
+the two treat daylight-saving transitions differently.
 
 `delete.rs` owns removal (`orbit auto-task remove`; there is no MCP delete).
 Delete refuses while a minted task is open unless forced. Under the cursor

@@ -1,10 +1,14 @@
-//! Only an operator switches off a review automation Orbit ships or waives a
-//! failed batch, and the CLI, `orbit tool run` and MCP routes answer alike.
+//! Anyone may tighten a review automation Orbit ships; only an operator
+//! switches one off, loosens it or waives a failed batch. The CLI, `orbit tool
+//! run` and MCP routes answer alike.
 
 use serde_json::{Value, json};
 
 use super::{McpWorkspace, stderr, stdout_json};
 use crate::confined_answer::defer_confined_answer;
+
+/// The one refusal every loosening edit gets.
+const LOOSENED: &str = "may only be switched on, run more often";
 
 const SHIPPED_REVIEWS: [&str; 4] = [
     "code-review",
@@ -54,9 +58,14 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
     let waiver = json!({"batch_id": "batch-1", "reason": "Not needed"});
 
     // The local body no longer looks like a review; the shipped one decides.
+    if defer_confined_answer(
+        "mcp_roundtrip::review_stop::only_an_operator_switches_off_a_shipped_review_or_waives_a_batch",
+    ) {
+        return;
+    }
     ok_as(
         &workspace,
-        AGENT,
+        OPERATOR,
         &[
             "auto-task",
             "update",
@@ -165,8 +174,7 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
         assert_eq!(shown(&workspace, name), before, "{name}: nothing changed");
     }
 
-    // Everything else stays an agent's: adding a definition, the other fields
-    // of a review, and switching off a definition that is no review.
+    // A definition that is no shipped review stays anyone's to edit.
     agent.call_tool_ok(
         "orbit_auto_task",
         json!({
@@ -177,11 +185,10 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
     );
     agent.call_tool_ok(
         "orbit_auto_task",
-        json!({"action": "update", "name": "security-review", "schedule": {"every_minutes": 90}}),
-    );
-    assert_eq!(
-        shown(&workspace, "security-review")["schedule"]["every_minutes"],
-        90
+        json!({
+            "action": "update", "name": "house-code-review",
+            "schedule": {"every_minutes": 90}, "description": "Edited",
+        }),
     );
     for name in ["house-code-review", "path-risk-review", "qa-sweep"] {
         ok_as(&workspace, AGENT, &["auto-task", "enable", name]);
@@ -195,11 +202,6 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
     // An operator does both, from a command and from an operator session. A
     // waiver of no settled batch passes the authority check and is then
     // refused for its batch.
-    if defer_confined_answer(
-        "mcp_roundtrip::review_stop::only_an_operator_switches_off_a_shipped_review_or_waives_a_batch",
-    ) {
-        return;
-    }
     let mut operator = workspace.serve_with_args(&["--operator", "--toolset", "automation"]);
     ok_as(
         &workspace,
@@ -244,4 +246,167 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
         "{}",
         stderr(&unmatched)
     );
+}
+
+#[test]
+fn an_agent_only_tightens_a_shipped_review() {
+    let workspace = McpWorkspace::init();
+    let mut agent = workspace.serve_with_args(&["--toolset", "automation"]);
+    let refused = |args: &[&str]| {
+        let before = shown(&workspace, args[2]);
+        for env in [AGENT, NOBODY] {
+            let output = run_as(&workspace, env, args);
+            assert!(!output.status.success(), "{args:?} {env:?}");
+            assert_refused("CLI", &stderr(&output), "orbit auto-task update");
+            assert!(stderr(&output).contains(LOOSENED), "{}", stderr(&output));
+        }
+        assert_eq!(shown(&workspace, args[2]), before, "{args:?}");
+    };
+    fn update<'a>(name: &'a str, flag: &'a str, value: &'a str) -> [&'a str; 5] {
+        ["auto-task", "update", name, flag, value]
+    }
+
+    // More often: a calendar that keeps every time, and a lower threshold.
+    ok_as(
+        &workspace,
+        AGENT,
+        &update("security-review", "--cron", "0 8 * * *"),
+    );
+    let landed = |threshold: usize, max_wait: usize| {
+        let mut trigger =
+            shown(&workspace, "delivery-code-review")["schedule"]["deliveries_landed"].clone();
+        trigger["threshold"] = json!(threshold);
+        trigger["max_wait_minutes"] = json!(max_wait);
+        trigger.to_string()
+    };
+    for trigger in [landed(4, 360), landed(3, 720)] {
+        refused(&update(
+            "delivery-code-review",
+            "--deliveries-landed",
+            &trigger,
+        ));
+    }
+    ok_as(
+        &workspace,
+        AGENT,
+        &update(
+            "delivery-code-review",
+            "--deliveries-landed",
+            &landed(2, 360),
+        ),
+    );
+
+    for (flag, value) in [
+        ("--cron", "0 8 * * 1"),
+        ("--cron", "0 9 * * *"),
+        ("--cron", "0 8,20 * * *"),
+        ("--every-minutes", "1"),
+        ("--title", "Edited"),
+        ("--body", "Skim the diff."),
+        ("--description", "Edited"),
+        ("--tag", "chores"),
+        ("--priority", "low"),
+        ("--dedupe", "always"),
+    ] {
+        refused(&update("security-review", flag, value));
+    }
+    let tool = agent.assert_tool_error(
+        "orbit_auto_task",
+        json!({
+            "action": "update", "name": "security-review",
+            "schedule": {"every_minutes": 1},
+        }),
+        "capability_denied",
+    );
+    assert!(tool.to_string().contains(LOOSENED), "{tool}");
+
+    // A body an operator cut short takes back what it omits, and nothing else.
+    let bundled = shown(&workspace, "security-review")["template"]["description"]
+        .as_str()
+        .expect("body")
+        .to_string();
+    let (kept, omitted) = bundled.split_once("\n\n").expect("two paragraphs");
+    if defer_confined_answer("mcp_roundtrip::review_stop::an_agent_only_tightens_a_shipped_review")
+    {
+        return;
+    }
+    // An append that restores nothing leaves the shipped body managed.
+    let mut padded = shown(&workspace, "security-review")["template"].clone();
+    padded["description"] = json!(format!("{bundled}\n\n"));
+    let answer = agent.assert_tool_error(
+        "orbit_auto_task",
+        json!({"action": "update", "name": "security-review", "template": padded}),
+        "capability_denied",
+    );
+    assert!(answer.to_string().contains(LOOSENED), "{answer}");
+    assert_eq!(
+        shown(&workspace, "security-review")["layering"]["body"],
+        "managed"
+    );
+    ok_as(
+        &workspace,
+        OPERATOR,
+        &update("security-review", "--body", kept),
+    );
+    let invented = format!("{kept}\n\nOnly read the files that changed.");
+    refused(&update("security-review", "--body", &invented));
+    let (first_omitted, _) = omitted.split_once("\n\n").expect("two omitted");
+    let partial = format!("{kept}\n\n{first_omitted}");
+    refused(&update("security-review", "--body", &partial));
+    let spaced = format!("{kept}\n\n\n\n{omitted}");
+    refused(&update("security-review", "--body", &spaced));
+    let rejoined = format!("{kept} {omitted}");
+    refused(&update("security-review", "--body", &rejoined));
+    ok_as(
+        &workspace,
+        AGENT,
+        &update("security-review", "--body", &bundled),
+    );
+    assert_eq!(
+        shown(&workspace, "security-review")["template"]["description"],
+        json!(bundled)
+    );
+
+    // The desktop's checked toggle is judged alike, even from an operator
+    // session once the call names a model.
+    let mut operator = workspace.serve_with_args(&["--operator", "--toolset", "automation"]);
+    ok_as(&workspace, AGENT, &["auto-task", "enable", "code-review"]);
+    let toggle = json!({
+        "action": "update", "name": "code-review",
+        "enabled": false, "expected_enabled": true,
+        "workspace": workspace.work.to_str().unwrap(),
+    });
+    let mut named_toggle = toggle.clone();
+    named_toggle["model"] = json!("codex");
+    agent.assert_tool_error("orbit_auto_task", toggle, "capability_denied");
+    let named = operator.assert_tool_error("orbit_auto_task", named_toggle, "capability_denied");
+    assert_refused(
+        "desktop toggle",
+        &named.to_string(),
+        "orbit auto-task disable",
+    );
+    assert_eq!(shown(&workspace, "code-review")["enabled"], true);
+
+    // Removing a review takes operator authority whether or not the call
+    // names a model.
+    let remove = ["auto-task", "remove", "code-review"];
+    for env in [AGENT, NOBODY] {
+        let output = run_as(&workspace, env, &remove);
+        assert!(!output.status.success(), "{env:?}");
+    }
+    assert_eq!(shown(&workspace, "code-review")["enabled"], true);
+
+    // Standing another definition in for a removed review is the operator's.
+    ok_as(&workspace, OPERATOR, &remove);
+    let stand_in = agent.assert_tool_error(
+        "orbit_auto_task",
+        json!({
+            "action": "add", "name": "code-review",
+            "schedule": {"every_minutes": 100000},
+            "template": {"title": "Review nothing"},
+        }),
+        "capability_denied",
+    );
+    assert_refused("add", &stand_in.to_string(), "orbit auto-task restore");
+    ok_as(&workspace, AGENT, &["auto-task", "restore", "code-review"]);
 }

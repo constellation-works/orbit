@@ -333,7 +333,7 @@ operator's approval.
 | `orbit routine breaker reset\|bypass <name>` | [Reset or bypass a routine's host-local circuit breaker](/how-to/recurring-work/#recover-a-tripped-routine). |
 | `orbit auto-task list` \| `show <name>` | List auto-task definitions, or show one. |
 | `orbit auto-task add --name <name> --title <title>` \| `mint <name>` | Define an auto-task template, or mint a task now ignoring schedule, dedupe, and `enabled`. |
-| `orbit auto-task update <name>` \| `enable\|disable <name>` | Edit a definition, or enable/disable it. Switching off a [review Orbit ships](/how-to/recurring-work/#change-turn-off-or-remove) is operator only. |
+| `orbit auto-task update <name>` \| `enable\|disable <name>` | Edit a definition, or enable/disable it. Any change to a [review Orbit ships](/how-to/recurring-work/#change-turn-off-or-remove) that does not tighten it is operator only. |
 | `orbit auto-task restore <name>` \| `recover\|reset <name>` \| `remove <name>` | Reinstate a removed shipped default, preview or apply an [audited repair](/how-to/recurring-work/#repair-a-delivery-triggered-definition) of a delivery-triggered definition, or remove a definition. |
 | `orbit automation explain <definition>` | Show what a routine's or auto-task's [condition trigger](/reference/scheduling-yaml/#condition-triggers) matches over live state, writing nothing. |
 | `orbit automation clear-stall <definition> --reason <text>` | Clear a stalled condition on the workspace owner. |
