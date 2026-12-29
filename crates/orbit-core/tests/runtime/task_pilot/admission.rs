@@ -2735,6 +2735,36 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
             json!({}),
             "orbit.decision",
         ),
+        (
+            "Single coordinated clause colon non-raise with prose raise",
+            "Call `orbit.decision:list` and raise an owner decision if none exist.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Direct-object family action raise",
+            "Call the tool `orbit.decision` action `raise`.",
+            json!({}),
+            "orbit.decision",
+        ),
+        (
+            "Direct-object explicit raise tool",
+            "Call the tool `orbit.decision.raise` if no request exists.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Direct-object colon raise tool with modifier",
+            "Invoke the MCP tool `orbit.decision:raise` if no request exists.",
+            json!({}),
+            "orbit.decision:raise",
+        ),
+        (
+            "Short explicit raise tool baseline",
+            "Call `orbit.decision.raise` if no request exists.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
     ] {
         let task_ws = Workspace::new();
         let task = add_fixture_task(
@@ -2847,9 +2877,34 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
             "The check completes locally.",
         ),
         (
+            "Negated verb with direct object and family action raise",
+            "Never call the tool `orbit.decision` action `raise`.",
+            "The check completes locally.",
+        ),
+        (
+            "Negated verb with direct object and explicit raise tool",
+            "Never call the tool `orbit.decision.raise` if no request exists.",
+            "The check completes locally.",
+        ),
+        (
+            "Negated colon list or prose raise",
+            "Do not call `orbit.decision:list` or raise an owner decision.",
+            "The check completes locally.",
+        ),
+        (
+            "Colon show with infinitive decision object",
+            "Call `orbit.decision:show` to open the existing decision.",
+            "The existing decision is opened.",
+        ),
+        (
             "Noun subject mention with file cue",
             "Update the file that parses `orbit.decision.raise`.",
             "The parser handles valid inputs.",
+        ),
+        (
+            "Subject-only mention with non-tool noun",
+            "Create a file documenting `orbit.decision.raise`.",
+            "The file documents the tool.",
         ),
         (
             "Meta-noun after end of 6-word window",
