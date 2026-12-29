@@ -58,7 +58,11 @@ the experiment's ID or name):
 | `orbit experiment assign [OPTIONS] --task <TASK_ID> --arm <ARM> <ID>` | Force a nonterminal task into an active arm of a running shadow or live experiment, when it has no assignment there or only an `explicit_crew` exclusion. | `orbit experiment show <ID>` |
 | `orbit experiment conclude [OPTIONS] --reason <REASON> <ID>` | Finish and record the chosen arm with `--arm <ARM>`, or omit `--arm` to record none. | `orbit experiment readout <ID>` |
 | `orbit experiment abandon [OPTIONS] --reason <REASON> <ID>` | End without recording a conclusion. | `orbit experiment show <ID>` |
-| `orbit experiment remove [OPTIONS] --reason <REASON> <ID>` | Remove a finished experiment that never applied a treatment. | `orbit experiment list` (confirm it is absent) |
+| `orbit experiment remove [OPTIONS] --reason <REASON> <ID>` | Remove an eligible draft, concluded or abandoned experiment; refused if it ran live and assigned tasks or concluded with an arm (even shadow). | `orbit experiment list` (confirm it is absent) |
+
+Complete state and history restrictions for `remove` (including running
+and paused experiments): [Remove a finished
+experiment](https://orbit-cli.com/how-to/experiments/#remove-a-finished-experiment).
 
 ### Operator MCP lifecycle tools
 

@@ -442,11 +442,13 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
       );
       let reloaded = null;
       let notFound = error.code === "request_not_found";
+      let readFailure = showEndpoint.refusal || "Decision read unavailable";
       if (showEndpoint.url) {
         try {
           const fresh = await fetchJson(showEndpoint.url);
           if (fresh && fresh.id === request.id) reloaded = fresh;
         } catch (readError) {
+          readFailure = readError?.message || String(readError);
           if (readError?.code === "request_not_found" || readError?.status === 404) {
             notFound = true;
           }
@@ -460,7 +462,13 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
         hooks.redrawDetail();
         return;
       }
-      const line = staleDecisionLine(error, reloaded?.state || (notFound ? "closed" : ""));
+      if (!reloaded && !notFound) {
+        decisionLoads.set(key, { state: "error", message: readFailure });
+        decisionOutcomes.set(key, { state: "refused", text: refusalText(error) });
+        hooks.redrawDetail();
+        return;
+      }
+      const line = staleDecisionLine(error, reloaded?.state || "closed");
       decisionLoads.set(
         key,
         reloaded ? { state: "loaded", request: reloaded } : { state: "closed", message: line },

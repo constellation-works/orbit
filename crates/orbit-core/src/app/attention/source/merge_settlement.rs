@@ -207,23 +207,38 @@ fn standing(
         | MergeSettlementRefusalCode::UnmetCriteriaHeld
         | MergeSettlementRefusalCode::UnverifiedMergedHead => return None,
     }
-    if current_completion_hold(subject.task.status, history).is_some() {
-        return Some(Standing::CompletionHold);
+    if let Some(hold) = current_completion_hold(subject.task.status, history) {
+        let names_hold = match refusal.code {
+            // A session link names a recorded hold with this sentence; a
+            // completion.hold rule match carries `hold.summary()` to relink.
+            MergeSettlementRefusalCode::ApprovalInsufficient => {
+                refusal.reason.contains("The operator answers the hold:")
+            }
+            MergeSettlementRefusalCode::SettlementRefused => {
+                refusal.reason.contains(&hold.summary())
+                    || refusal.reason.contains("The operator answers the hold:")
+            }
+            MergeSettlementRefusalCode::NotApproved
+            | MergeSettlementRefusalCode::UnmetCriteriaHeld
+            | MergeSettlementRefusalCode::UnverifiedMergedHead => false,
+        };
+        if names_hold {
+            return Some(Standing::CompletionHold);
+        }
     }
-    let mut open: Vec<_> = decision_requests_from_history(subject.task, history, None, subject.now)
-        .into_iter()
-        .filter(|request| request.state == DecisionRequestState::Open)
-        .collect();
-    // The operator's own decision comes first.
-    open.sort_by_key(|request| !request.awaits_operator());
-    let open_decision = open.into_iter().next();
-    if open_decision.is_some()
-        || refusal
-            .reason
-            .contains("an operator decision is still open")
+    if refusal
+        .reason
+        .contains("an operator decision is still open")
         || refusal.reason.contains("The operator answers the decision")
     {
-        return Some(Standing::Decision(open_decision.map(Box::new)));
+        let mut open: Vec<_> =
+            decision_requests_from_history(subject.task, history, None, subject.now)
+                .into_iter()
+                .filter(|request| request.state == DecisionRequestState::Open)
+                .collect();
+        // The operator's own decision comes first.
+        open.sort_by_key(|request| !request.awaits_operator());
+        return Some(Standing::Decision(open.into_iter().next().map(Box::new)));
     }
     refusal
         .reason

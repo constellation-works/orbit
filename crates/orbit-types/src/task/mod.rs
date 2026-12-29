@@ -16,6 +16,7 @@ mod mutation_proposal;
 mod os_requirement;
 mod pilot_summary;
 mod plan;
+mod publication_only;
 mod readiness;
 mod receipt;
 mod regression;
@@ -164,6 +165,7 @@ pub use os_requirement::{
 };
 pub use pilot_summary::PilotCommentView;
 pub use plan::{TaskPlan, TaskPlanCheckpoint, TaskPlanSuccessCriterion};
+pub use publication_only::{PublicationOnlyRestore, restore_publication_only_change};
 pub use readiness::{
     READINESS_WAIVED_TAG, ReadinessGap, ReadinessGapCode, ReadinessSeverity, ReadinessStage,
     ReadinessWaiver, TaskPilotState, TaskReadiness, backlog_footprint_warning,

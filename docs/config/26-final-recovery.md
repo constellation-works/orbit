@@ -184,8 +184,12 @@ To start over instead, discard the candidate with
 
 A run that pushed without an authenticated pull request, for example when `pr_open`
 failed, gets a different review. It also needs an operator. It offers only **Keep
-blocked**. Once the run stops, the operator discards the candidate with
-`orbit task requeue <id> --discard-candidate --reason '<why the candidate should be discarded>'`.
+blocked**. Once the run stops, if the read-only resume check permits it, use
+`orbit job resume <run>` to continue the same run from its checkpoints. If the
+check is unavailable or refuses resume, inspect the run first. Requeue cannot
+adopt the publication, and explicit source repair cannot adopt an initial push
+without inherited source-repair input. To start over, discard the candidate with
+`orbit task requeue <id> --discard-candidate --reason '<why the candidate should be discarded>'`. A failed `pr_open` is eligible for explicit source repair only when its source already carries operator source-repair input and the failed attempt is authenticated.
 
 ### An interrupted run
 
