@@ -294,6 +294,7 @@ Each settlement's typed `accounting` (`outcome`, `counts_as_failure`, `reason`) 
 | `upgrade_paused` | `false` | `upgrade_quiesce`: an Orbit upgrade paused the leaf. |
 | `delivery_hold` | `false` | `delivery_stale_branch`: `worktree_setup` left a retained stale branch or untouched owner base checkout for inspection; `no_diff_expected_changed`: a tagged claim retained changes for operator correction. |
 | `provider_limit_hold` | `false` | `provider_limit`: a provider release recorded a usage-limit root cause. |
+| `provider_unavailable_hold` | `false` | `provider_unavailable`: a `provider` `release` with `evidence: provider_unavailable` and no `provider_limit` root code. |
 | `git_object_link_hold` | `false` | `git_object_link_escape`: a `transient` release whose leaf recorded an external hard link in the executor's Git object store. |
 | `policy_decision_hold` | `false` | `unresolved_policy_decision`: failed `candidate` whose `task_blocked_by_agent` root parses as that blocker kind with nonempty evidence. |
 | `baseline_red` | `false` | `baseline_red`: a `release` with `failure_class` `baseline_red` and `evidence` `baseline_red`. |
