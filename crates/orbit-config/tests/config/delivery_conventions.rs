@@ -43,6 +43,10 @@ fn delivery_templates_refuse_unknown_placeholders_and_missing_markers_at_load() 
             ["pr.reviewers", "'--admin'"],
         ),
         (
+            "[pr]\nawaiting_approval_label = \" \"\n",
+            ["pr.awaiting_approval_label", "empty"],
+        ),
+        (
             "[pr]\nbody_template = \"../outside.md\"\n",
             ["pr.body_template", ".."],
         ),

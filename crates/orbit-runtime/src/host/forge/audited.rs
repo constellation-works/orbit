@@ -293,6 +293,25 @@ impl TaskPrForge for AuditedTaskPrForge {
         )?
     }
 
+    fn add_pull_request_label(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        label: &str,
+    ) -> Result<(), OrbitError> {
+        self.inner.add_pull_request_label(repo_root, number, label)
+    }
+
+    fn remove_pull_request_label(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        label: &str,
+    ) -> Result<(), OrbitError> {
+        self.inner
+            .remove_pull_request_label(repo_root, number, label)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     fn with_env(&self, env: &orbit_common::Env) -> Option<Arc<dyn TaskPrForge>> {
         self.inner

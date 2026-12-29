@@ -13,8 +13,8 @@ pub(in crate::registry::settings) use path::{
 };
 pub(crate) use primitive::resolve_bounded_range;
 pub(in crate::registry::settings) use primitive::{
-    normalize_logins, resolve_at, resolve_choice, resolve_material_fields, resolve_name_list,
-    resolve_non_empty, resolve_optional_choice, resolve_optional_non_empty,
+    normalize_logins, resolve_at, resolve_choice, resolve_label, resolve_material_fields,
+    resolve_name_list, resolve_non_empty, resolve_optional_choice, resolve_optional_non_empty,
     resolve_required_fields,
 };
 pub(crate) use runtime::DEFAULT_FINAL_RECOVERY_CREWS;

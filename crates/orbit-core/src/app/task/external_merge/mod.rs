@@ -165,7 +165,7 @@ pub(crate) use refresh::{
 pub(crate) use refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode};
 pub(crate) use refusal::{current_merge_settlement_refusal, inspect_pull_request_command};
 pub use rescued::settle_recovered_claim_merge;
-pub(crate) use waiting::{offer_completion_wait, pending_operator_merge};
+pub(crate) use waiting::{manual_merge_pending, offer_completion_wait, pending_operator_merge};
 
 #[cfg(feature = "test-support")]
 pub use auto_land::{LANDING_FOLLOW_UP_EVENT, LandingFollowUp};

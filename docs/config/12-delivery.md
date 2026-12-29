@@ -40,6 +40,7 @@ A delivery is how Orbit gets one task's change into the repository: a branch, co
 | `pr.missing_required_section` | `draft` | `draft`: open the PR as a draft (with a note under any unfilled heading). `refuse`: open no PR and fail `pr_open`. Both record a `pr_section_gap` history event |
 | `pr.required_fields` | `[]` | Line-oriented `Key: value` field names that must be non-empty and non-placeholder in the rendered PR body before ready publication. A gap follows `pr.missing_required_section`. See [Require line-oriented evidence fields](#require-line-oriented-evidence-fields) |
 | `pr.labels` | `[]` | Labels that `gh pr create` applies to each PR Orbit opens |
+| `pr.awaiting_approval_label` | unset | Label kept on a pull request while only a person's approval is missing ([details](#mark-pull-requests-that-wait-only-for-approval)) |
 | `pr.task_tag_labels` | `[]` | Allowlist of task tags mirrored as PR labels, matched exactly (case-sensitive) |
 | `pr.task_type_labels` | `{}` | Table mapping `feature`, `bug`, `refactor` or `chore` to a PR label name. Unknown types are refused |
 | `pr.reviewers` | `[]` | Reviewers, as logins or `org/team`, requested on each PR Orbit opens |
@@ -177,7 +178,30 @@ After Orbit creates or reuses a PR, it adds the union of two sets. One is the al
 
 Orbit creates missing labels and accepts existing ones without changing their color or description. Then it adds the labels. Label creation and application use normal transient retries.
 
-Any remaining failure is warned and recorded in the `pr_open` output, in `task_labels.applied` and `task_labels.failed` (label and reason). The PR step still succeeds with its original decision and PR identity. Orbit never removes labels or syncs later task edits.
+Any remaining failure is warned and recorded in the `pr_open` output, in `task_labels.applied` and `task_labels.failed` (label and reason). The PR step still succeeds with its original decision and PR identity. Orbit never removes these labels or syncs later task edits.
+
+### Mark pull requests that wait only for approval
+
+Set `pr.awaiting_approval_label` to a label name to find, in GitHub's own list, the pull requests that need only a person's yes:
+
+```toml
+[pr]
+awaiting_approval_label = "awaiting approval"
+```
+
+Unset, the default, Orbit sends no such label request. The owner's setting applies, also to pull requests a follower opens. The scheduler pass on the owner host adds the label while all of these hold for the pull request's current head:
+
+1. A person must approve the landing: a [`completion.hold`](11-review.md#completionhold--keep-risky-completions-in-review) rule holds the delivery, or `workflow.distributed_completion` is `review`, and nobody has approved yet.
+2. Someone other than the author accepted exactly this head. That is Orbit's own review certificate, or an accepted review verdict recorded through `orbit.task.update`. A comment never counts. A later verdict on the same head that requests changes cancels it.
+3. The required checks passed and the branch has no conflict.
+
+The next pass takes the label off after an approval, a new head, a merge or a close. Orbit sends a request only when the state changes. It logs a failed label call and tries again on the next pass. The delivery does not wait for it. Changing the name moves the label. After you remove the setting, take remaining labels off by hand.
+
+The label is a sign. Orbit never reads it as an approval or a hold, so adding or removing it by hand changes nothing about the delivery. It has these limits:
+
+- A verdict needs a task in review with its pull request linked. Link a pull request you opened by hand before the review. One without a task never gets the label.
+- Orbit refuses a verdict while a follower's claim on the task is open. Such a delivery gets the label only through Orbit's own review certificate.
+- "Someone other than the author" compares what the records say about who wrote and who reviewed. Agents report their own names and sessions, so it is not proof of an independent review.
 
 ## Require sections in the pull request body
 

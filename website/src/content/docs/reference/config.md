@@ -395,6 +395,7 @@ The rules and template placeholders are in
 | `pr.missing_required_section` | **Advanced.** string · **Default:** `draft`<br>When a required section or field is unfilled: `draft` opens the pull request as a draft; `refuse` opens none. |
 | `pr.required_fields` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Line-oriented `Key: value` fields that must be non-empty and non-placeholder in the rendered pull request body before ready publication. |
 | `pr.labels` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Labels applied to each pull request Orbit opens. |
+| `pr.awaiting_approval_label` | **Advanced.** string · **Default:** Unset<br>Label kept on a pull request while only a person's approval is missing. Unset sends no label request. The label is a sign only and approves nothing. |
 | `pr.task_tag_labels` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Exact, case-sensitive allowlist of task tags mirrored as pull request labels. |
 | `pr.task_type_labels` | **Advanced.** table&lt;string,string&gt; · **Default:** `{}`<br>Map `feature`, `bug`, `refactor` or `chore` to a label name, such as `{ bug = "bug" }`. |
 | `pr.reviewers` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Reviewers (logins or `org/team`) requested on each pull request Orbit opens. |

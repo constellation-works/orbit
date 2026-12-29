@@ -88,6 +88,10 @@ pub(crate) trait TaskReviewPort {
         publication: &NativePublicationIdentity,
     ) -> Result<Option<orbit_types::workflow::ReviewCertificate>, OrbitError>;
 
+    /// The head Orbit's own passed review certificate for `task` covers,
+    /// authenticated by the owner ledger, or `None`. No remote read.
+    fn certified_review_head(&self, task: &Task) -> Result<Option<String>, OrbitError>;
+
     /// Recheck the artifact and latest attempt locally under the settlement lock.
     fn confirm_replacement_review(
         &self,

@@ -345,6 +345,47 @@ pub fn close_pull_request(number: u64, comment: &str) -> ExecRequest {
     )
 }
 
+/// Add one label to a pull request, beside the labels it already has.
+pub fn add_pull_request_label(number: u64, label: &str) -> ExecRequest {
+    super::gh_exec_request(
+        vec![
+            "api".into(),
+            format!("repos/{{owner}}/{{repo}}/issues/{number}/labels"),
+            "--method".into(),
+            "POST".into(),
+            "--silent".into(),
+            "--raw-field".into(),
+            format!("labels[]={label}"),
+        ],
+        None,
+        TIMEOUT_SLOW_MS,
+    )
+}
+
+/// Take one label off a pull request. GitHub answers 404 when it is not there.
+pub fn remove_pull_request_label(number: u64, label: &str) -> ExecRequest {
+    let encoded: String = label
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    super::gh_exec_request(
+        vec![
+            "api".into(),
+            format!("repos/{{owner}}/{{repo}}/issues/{number}/labels/{encoded}"),
+            "--method".into(),
+            "DELETE".into(),
+            "--silent".into(),
+        ],
+        None,
+        TIMEOUT_SLOW_MS,
+    )
+}
+
 /// Rerun the failed jobs of one workflow run.
 pub fn rerun_failed_jobs(run_id: u64) -> ExecRequest {
     super::gh_exec_request(

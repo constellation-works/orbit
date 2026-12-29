@@ -195,6 +195,14 @@ pub(in crate::registry::settings) fn resolve_name_list(
     Ok(names)
 }
 
+/// One optional label name, admitted by the rules of [`resolve_name_list`].
+pub(in crate::registry::settings) fn resolve_label(
+    raw: Option<String>,
+    key: &str,
+) -> Result<Option<String>, OrbitError> {
+    Ok(resolve_name_list(raw.map(|label| vec![label]), key)?.pop())
+}
+
 pub(in crate::registry::settings) fn resolve_required_fields(
     raw: Option<Vec<String>>,
     key: &str,

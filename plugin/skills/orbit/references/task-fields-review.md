@@ -3,6 +3,7 @@
 ## Contents
 
 - [Review verdict](#review-verdict)
+  - [Recorded verdict](#recorded-verdict)
   - [Hand-delivered completion](#hand-delivered-completion)
 - [Severity rubric](#severity-rubric)
 - [Scorecard weights](#scorecard-weights)
@@ -46,6 +47,26 @@ entry, and the criterion that cites it, and repeats this list.
 `expected_run_id` must be the task's last run ID, `job_run_id` in
 `orbit task show`, or null when the task has no run. Any other value is refused
 with `reviewed run binding changed`, and the refusal names the expected run.
+
+### Recorded verdict
+
+An accepted write on a task with a linked pull request also adds one
+`review_verdict_recorded` history event. Its decision has kind
+`review_verdict` and these fields:
+
+- `decision`: `accept` or `changes_requested`;
+- `head`: the exact head commit the verdict covers;
+- `pull_request`: the pull request URL;
+- `reviewer`: the reviewer's name as recorded.
+
+No extra input is needed. A refused verdict adds no event, and a comment that
+looks like a verdict is not one. `pr.awaiting_approval_label` reads this event.
+
+The event has two limits. It needs a task in `review` with its pull request
+linked, so link a pull request opened by hand first; a task whose execution
+claim is still open refuses a verdict. Reviewers report their own
+name and session, so the event is no proof of an independent review and
+approves nothing.
 
 ### Hand-delivered completion
 

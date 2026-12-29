@@ -64,6 +64,7 @@ pub use crate::builtin::github::run::view::{
     build_exec_request as run_view_request, project_run_view,
 };
 pub use crate::builtin::github::task_prs::{
+    add_pull_request_label as add_pull_request_label_request,
     authenticated_login as authenticated_login_request,
     base_check_rollup as base_check_rollup_request,
     bound_branch_pull_request as bound_branch_pull_request_request,
@@ -75,6 +76,7 @@ pub use crate::builtin::github::task_prs::{
     merged_pull_requests as merged_pull_requests_request,
     open_pull_requests as open_pull_requests_request,
     pull_request_blockers as pull_request_blockers_request,
+    remove_pull_request_label as remove_pull_request_label_request,
     rerun_failed_jobs as rerun_failed_jobs_request, review_delivery as review_delivery_request,
     review_delivery_head_activity as review_delivery_head_activity_request,
     view_pull_request as view_pull_request_request,

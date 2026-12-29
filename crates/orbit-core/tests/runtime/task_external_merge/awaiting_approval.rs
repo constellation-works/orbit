@@ -1,0 +1,488 @@
+//! `pr.awaiting_approval_label` marks a pull request while only a person's
+//! approval is missing: a person is asked, someone other than the author
+//! accepted this head, and the required checks passed on it.
+
+use orbit_core::app::task::with_task_write_provenance;
+use orbit_types::desktop::{
+    DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
+    DesktopTaskRequest,
+};
+use orbit_types::identity::{RecordActor, RecordActorKind};
+use orbit_types::task::{
+    REVIEW_VERDICT_RECORDED_EVENT, RecordedReviewVerdict, TaskWriteProvenance,
+};
+
+use super::auto_landing::delivery_run;
+use super::*;
+
+crate::scenario_table!(
+    awaiting_approval,
+    the_label_follows_an_accepted_verdict_on_the_current_head,
+    a_completion_rule_asks_a_person_when_the_workspace_does_not,
+    each_missing_condition_keeps_the_label_off,
+    only_an_accepted_verdict_of_someone_else_counts,
+    an_approved_handoff_loses_the_label,
+    landing_and_closing_take_the_label_off,
+    a_refused_label_call_is_repeated_and_leaves_the_delivery_alone,
+    without_a_configured_name_no_label_request_is_sent
+);
+
+const ADDED: &str = "+8801 awaiting approval";
+
+const REMOVED: &str = "-8801 awaiting approval";
+
+const NEXT_HEAD: &str = "1111111111111111111111111111111111111111";
+
+const AUTHOR: &str = "author-session";
+
+const REVIEWER: &str = "reviewer-session";
+
+/// The label is configured and a person approves every landing.
+const EVERY_LANDING: &str = r#"
+[pr]
+awaiting_approval_label = "awaiting approval"
+[workflow]
+distributed_completion = "review"
+"#;
+
+/// The label is configured and only a completion rule asks for a person.
+const RULES_ONLY: &str = r#"
+[pr]
+awaiting_approval_label = "awaiting approval"
+[workflow]
+distributed_completion = "done"
+"#;
+
+/// A delivered task in review, with the pull request a verdict reads.
+struct Delivery {
+    _path: orbit_common::test_env::ScopedEnv,
+    bin: tempfile::TempDir,
+    fx: Fixture,
+    task: String,
+}
+
+impl Delivery {
+    /// Written and moved to review by [`AUTHOR`].
+    fn new(config: &str) -> Self {
+        let (path, bin) = provider();
+        let fx = Fixture::with_config(config);
+        let task = fx.add_task("Labelled delivery", TaskStatus::Backlog, &[LAND_PR]);
+        let delivery = Self {
+            _path: path,
+            bin,
+            fx,
+            task,
+        };
+        delivery.pull_request("orbit/fixture", "main");
+        delivery.head(LAND_HEAD);
+        delivery.move_to(InProgress, AUTHOR);
+        delivery.move_to(Review, AUTHOR);
+        delivery.script_forge();
+        delivery
+    }
+
+    fn script_forge(&self) {
+        self.fx
+            .forge
+            .script_land(&self.task, &self.fx.base, &[], Mergeable);
+    }
+
+    fn move_to(&self, status: TaskStatus, session: &str) {
+        as_session(session, || {
+            task::update_task_as_human(
+                &self.fx.runtime,
+                &self.task,
+                task::TaskUpdateParams {
+                    status: Some(status),
+                    execution_summary: Some("Delivered.".into()),
+                    ..Default::default()
+                },
+                "claude".into(),
+            )
+        })
+        .unwrap_or_else(|error| panic!("{status:?}: {error}"));
+    }
+
+    fn pull_request(&self, branch: &str, base: &str) {
+        std::fs::write(self.bin.path().join("refs"), format!("{branch} {base}")).unwrap();
+    }
+
+    /// The pull request's head, as the provider and the forge report it.
+    fn head(&self, head: &str) {
+        let refs = std::fs::read_to_string(self.bin.path().join("refs")).unwrap();
+        let (branch, base) = refs.split_once(' ').unwrap();
+        let answer = json!({
+            "number": LAND_PR, "state": "OPEN", "headRefName": branch, "headRefOid": head,
+            "baseRefName": base, "statusCheckRollup": [],
+            "url": format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+        });
+        std::fs::write(self.bin.path().join("pr.json"), answer.to_string()).unwrap();
+        self.fx.forge.move_head(head);
+    }
+
+    fn verdict(
+        &self,
+        decision: DesktopReviewDecision,
+        head: &str,
+        session: &str,
+    ) -> Result<(), OrbitError> {
+        let runtime = &self.fx.runtime;
+        let access = ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        };
+        let task = task::get_task(runtime.stored(), &self.task).unwrap();
+        let evidence = vec!["execution_summary".to_string()];
+        let request = DesktopTaskRequest {
+            request_id: format!("{session}-{decision:?}-{head}"),
+            operation: DesktopTaskOperation::Review {
+                id: self.task.clone(),
+                expected_revision: task::desktop_task_snapshot(runtime, &self.task, &access)
+                    .unwrap()
+                    .revision,
+                complete: false,
+                verdict: DesktopReviewVerdict {
+                    decision,
+                    rationale: "Read the change.".into(),
+                    criteria: task
+                        .acceptance_criteria
+                        .iter()
+                        .map(|criterion| DesktopCriterionOutcome {
+                            criterion: criterion.clone(),
+                            met: true,
+                            evidence: evidence.clone(),
+                        })
+                        .collect(),
+                    evidence,
+                    expected_run_id: task.job_run_id.clone(),
+                    expected_head: Some(head.into()),
+                },
+            },
+        };
+        as_session(session, || {
+            task::desktop_task_write(runtime, request, None, None, &access).map(|_| ())
+        })
+    }
+
+    fn accept(&self, head: &str, session: &str) {
+        self.verdict(DesktopReviewDecision::Accept, head, session)
+            .expect("the verdict is accepted");
+    }
+
+    fn verdicts(&self) -> Vec<RecordedReviewVerdict> {
+        task::get_task_history(self.fx.runtime.stored(), &self.task)
+            .unwrap()
+            .iter()
+            .filter_map(RecordedReviewVerdict::from_entry)
+            .cloned()
+            .collect()
+    }
+
+    /// The label requests one owner pass sends.
+    fn pass(&self) -> Vec<String> {
+        tick(&self.fx, false, false);
+        self.fx.forge.take_label_requests()
+    }
+
+    fn sends(&self, want: &[&str], case: &str) {
+        assert_eq!(self.pass(), want, "{case}");
+    }
+
+    fn append(&self, entry: TaskHistoryEntry) {
+        EngineHost::new(&self.fx.runtime)
+            .apply_task_automation_update(
+                &self.task,
+                TaskAutomationUpdate {
+                    append_history: vec![entry],
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .unwrap();
+    }
+
+    fn hold(&self) {
+        self.append(
+            TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT).with_decision(Some(
+                TaskDecision::CompletionHeld(CompletionHold {
+                    rule: "guarded".into(),
+                    field: CompletionHoldField::Paths,
+                    pattern: "shared.txt".into(),
+                    matched: "shared.txt".into(),
+                    matched_task_id: None,
+                    run_id: "jrun-held".into(),
+                }),
+            )),
+        );
+    }
+}
+
+/// A stand-in `gh`, first on `PATH`, that answers pull request reads from a
+/// file.
+fn provider() -> (orbit_common::test_env::ScopedEnv, tempfile::TempDir) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let gh = bin.path().join("gh");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\n[ \"$1 $2\" = \"pr view\" ] || {{ echo \"unexpected: gh $*\" >&2; exit 1; }}\n\
+             exec cat '{}'\n",
+            bin.path().join("pr.json").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let scoped = orbit_common::test_env::scoped([("PATH", Some(path.to_str().unwrap()))]);
+    (scoped, bin)
+}
+
+fn agent_session(session: &str) -> RecordActor {
+    let mut actor = RecordActor::new(RecordActorKind::AgentSession, "claude");
+    actor.session_id = Some(session.into());
+    actor
+}
+
+/// Run `write` as the agent session `session`.
+fn as_session<T>(session: &str, write: impl FnOnce() -> T) -> T {
+    let provenance = TaskWriteProvenance {
+        actor: Some(Box::new(agent_session(session))),
+        ..TaskWriteProvenance::new(None, None)
+    };
+    with_task_write_provenance(provenance, write)
+}
+
+fn the_label_follows_an_accepted_verdict_on_the_current_head() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    delivery.sends(&[], "nobody accepted the head yet");
+    delivery.accept(LAND_HEAD, REVIEWER);
+    let recorded = delivery.verdicts();
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    assert_eq!(recorded[0].decision, DesktopReviewDecision::Accept);
+    assert_eq!(recorded[0].head, LAND_HEAD);
+    assert_eq!(
+        recorded[0].pull_request,
+        format!("https://github.com/owner/repository/pull/{LAND_PR}")
+    );
+    assert!(!recorded[0].reviewer.is_empty());
+
+    delivery.sends(&[ADDED], "the state begins");
+    delivery.sends(&[], "a pass without a change sends nothing");
+    delivery.head(NEXT_HEAD);
+    delivery.sends(&[REMOVED], "a new head has no review");
+    delivery.sends(&[], "the removal is not repeated");
+    delivery.accept(NEXT_HEAD, REVIEWER);
+    delivery.sends(&[ADDED], "the new head is accepted");
+    assert!(delivery.fx.forge.merges().is_empty());
+    delivery
+        .fx
+        .assert_status(&delivery.task, Review, "a sign approves nothing");
+}
+
+fn a_completion_rule_asks_a_person_when_the_workspace_does_not() {
+    let delivery = Delivery::new(RULES_ONLY);
+    delivery.accept(LAND_HEAD, REVIEWER);
+    delivery.sends(&[], "nobody is asked to approve this landing");
+    delivery.hold();
+    delivery.sends(&[ADDED], "a completion rule holds the delivery");
+}
+
+fn each_missing_condition_keeps_the_label_off() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    delivery.accept(LAND_HEAD, REVIEWER);
+    let forge = &delivery.fx.forge;
+    forge.report_failed_checks(&["Test"]);
+    delivery.sends(&[], "a required check failed");
+    forge.report_failed_checks(&[]);
+    forge.script_pending_checks(&[], &["Test"]);
+    delivery.sends(&[], "a required check is running");
+    forge.script_pending_checks(&[], &[]);
+    forge.report_no_required_checks(true);
+    delivery.sends(&[], "no required check has passed");
+    forge.report_no_required_checks(false);
+    delivery.sends(&[ADDED], "all three hold");
+    forge.report_failed_checks(&["Test"]);
+    delivery.sends(&[REMOVED], "a check turned red");
+    forge.report_failed_checks(&[]);
+    delivery
+        .verdict(
+            DesktopReviewDecision::ChangesRequested,
+            LAND_HEAD,
+            "second-reviewer",
+        )
+        .unwrap();
+    delivery.sends(&[], "a later verdict asks for changes");
+}
+
+fn only_an_accepted_verdict_of_someone_else_counts() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    let refused = delivery
+        .verdict(DesktopReviewDecision::Accept, NEXT_HEAD, REVIEWER)
+        .expect_err("a verdict on another head is refused");
+    assert!(refused.to_string().contains("head changed"), "{refused}");
+    assert!(
+        delivery.verdicts().is_empty(),
+        "a refused verdict leaves no event"
+    );
+
+    delivery.accept(LAND_HEAD, REVIEWER);
+    let comment = task::get_task_comments(delivery.fx.runtime.stored(), &delivery.task)
+        .unwrap()
+        .pop()
+        .expect("the verdict's comment")
+        .message;
+    assert!(comment.contains("desktop_review_verdict="), "{comment}");
+    drop(delivery);
+
+    let imitated = Delivery::new(EVERY_LANDING);
+    as_session(REVIEWER, || {
+        task::update_task_as_human(
+            &imitated.fx.runtime,
+            &imitated.task,
+            task::TaskUpdateParams {
+                comment: Some(comment),
+                ..Default::default()
+            },
+            "codex".into(),
+        )
+    })
+    .unwrap();
+    assert!(imitated.verdicts().is_empty());
+    imitated.sends(&[], "a comment with a verdict's text is no verdict");
+    imitated.accept(LAND_HEAD, AUTHOR);
+    assert_eq!(imitated.verdicts().len(), 1);
+    imitated.sends(&[], "the author's own verdict does not count");
+    assert_eq!(
+        imitated.fx.forge.reads(),
+        0,
+        "the forge is not asked before someone else accepted a head"
+    );
+}
+
+fn an_approved_handoff_loses_the_label() {
+    let fx = Fixture::with_config(EVERY_LANDING);
+    let head = "a".repeat(40);
+    let by_session = |session: &str, event: &str| {
+        let mut entry = TaskHistoryEntry::new(Utc::now(), "claude", event);
+        entry.actor = Some(Box::new(agent_session(session)));
+        entry
+    };
+    let mut started = by_session(AUTHOR, "status_changed");
+    started.to_status = Some(InProgress);
+    let mut returned = by_session(AUTHOR, "status_changed");
+    returned.from_status = Some(InProgress);
+    returned.to_status = Some(TaskStatus::Backlog);
+    let accepted = by_session(REVIEWER, REVIEW_VERDICT_RECORDED_EVENT).with_decision(Some(
+        TaskDecision::ReviewVerdict(RecordedReviewVerdict {
+            decision: DesktopReviewDecision::Accept,
+            head: head.clone(),
+            pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+            reviewer: "claude".into(),
+        }),
+    ));
+    // An open claim refuses a verdict, so this one came before it.
+    *fx.history_before_claim.borrow_mut() = vec![started, returned, accepted];
+    let handoff = fx.handed_off(LAND_PR, Authority::Unapproved);
+    fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
+    fx.forge.move_head(&head);
+    let labels = || {
+        task::refresh_awaiting_approval_labels(&fx.runtime).unwrap();
+        fx.forge.take_label_requests()
+    };
+    assert_eq!(labels(), [ADDED], "the handoff waits for its approval");
+
+    let candidate =
+        orbit_core::app::review::accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
+            .unwrap()
+            .handoff
+            .candidate;
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    )
+    .with_handoff_observation(HandoffObservation {
+        footprint_widening: vec![],
+        candidate: candidate.clone(),
+        required_commands: vec![],
+        owner_completion_authority: None,
+        review: None,
+        known_red: vec![],
+        light_delivery: vec![],
+    });
+    mutate(
+        &fx,
+        &operator,
+        "approve",
+        ClaimMutation::ApproveHandoff {
+            handoff_id: handoff.handoff_id.clone(),
+            candidate,
+        },
+    )
+    .expect("the operator approves the handoff");
+    assert_eq!(labels(), [REMOVED], "the approval is no longer missing");
+    fx.assert_status(&handoff.task, Review, "the landing has not run yet");
+}
+
+fn landing_and_closing_take_the_label_off() {
+    let landed = Delivery::new(EVERY_LANDING);
+    landed.accept(LAND_HEAD, REVIEWER);
+    landed.sends(&[ADDED], "waits for a person");
+    delivery_run(&landed.fx, &landed.task, "done", JobRunState::Success, None);
+    landed.sends(&[REMOVED], "the owner landed it");
+    landed.fx.assert_done(&landed.task, "landed");
+    drop(landed);
+
+    let closed = Delivery::new(EVERY_LANDING);
+    closed.accept(LAND_HEAD, REVIEWER);
+    closed.sends(&[ADDED], "waits for a person");
+    closed.fx.forge.0.lock().unwrap().land_pull = None;
+    closed.sends(&[REMOVED], "the pull request is closed");
+}
+
+fn a_refused_label_call_is_repeated_and_leaves_the_delivery_alone() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    delivery.accept(LAND_HEAD, REVIEWER);
+    let refuse = |reason: Option<&str>| {
+        delivery.fx.forge.0.lock().unwrap().label_refusal = reason.map(str::to_string);
+    };
+    refuse(Some("label calls are refused"));
+    delivery.sends(&[ADDED], "refused");
+    delivery.sends(&[ADDED], "tried again");
+    refuse(None);
+    delivery.sends(&[ADDED], "confirmed");
+    delivery.sends(&[], "settled");
+    refuse(Some("label calls are refused"));
+    delivery_run(
+        &delivery.fx,
+        &delivery.task,
+        "done",
+        JobRunState::Success,
+        None,
+    );
+    delivery.sends(&[REMOVED], "a refused removal does not stop the landing");
+    delivery
+        .fx
+        .assert_done(&delivery.task, "landed despite the refusal");
+    refuse(None);
+    delivery.sends(&[REMOVED], "removed after the task left review");
+    delivery.sends(&[], "settled");
+}
+
+fn without_a_configured_name_no_label_request_is_sent() {
+    let delivery = Delivery::new("[workflow]\ndistributed_completion = \"review\"\n");
+    delivery.accept(LAND_HEAD, REVIEWER);
+    delivery.sends(&[], "no label is configured");
+    assert_eq!(delivery.fx.forge.reads(), 0, "nor is the forge read for it");
+    let task = task::get_task(delivery.fx.runtime.stored(), &delivery.task).unwrap();
+    let awaited = task::awaited_approval(&delivery.fx.runtime, &task)
+        .unwrap()
+        .expect("the state itself does not depend on the label");
+    assert_eq!(
+        (awaited.pull_request, awaited.head.as_str()),
+        (LAND_PR, LAND_HEAD)
+    );
+}

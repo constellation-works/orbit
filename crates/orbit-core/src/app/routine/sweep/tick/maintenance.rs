@@ -131,6 +131,17 @@ pub(super) fn run_pre_admission_maintenance(
         },
     );
 
+    // Runs after settlement and landing, so a pull request that just landed
+    // loses its label in the same pass. Owner entries only.
+    workspaces::each_workspace_in_tick(
+        discovered.entries.iter(),
+        deadline,
+        skipped_workspaces,
+        Some("sweep.approval_labels_failed"),
+        (&mut *timer, SweepStep::ApprovalLabels),
+        |_, runtime| task::refresh_awaiting_approval_labels(runtime),
+    );
+
     // Fleet notices linked to a done task in another workspace this host
     // owns are materialized closed here; reads already report them closed,
     // so this only keeps the store honest. Like settlement it starts no
