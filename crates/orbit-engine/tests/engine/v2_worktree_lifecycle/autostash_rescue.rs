@@ -488,6 +488,63 @@ fn a_non_utf8_checkout_path_is_preserved() {
     );
 }
 
+/// Git names a separate Git directory in bytes: taken as trimmed text, or
+/// decoded lossily, it is a directory that is not there.
+fn a_separate_git_directory_is_read_under_its_own_name() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    let mut names: Vec<&[u8]> = vec![b"store "];
+    // macOS refuses a name that is not UTF-8.
+    if cfg!(target_os = "linux") {
+        names.push(b"store-\xff");
+    }
+    for name in names {
+        for backend in ["merge", "--merge"] {
+            let case = format!("{} {backend}", name.escape_ascii());
+            let stopped = Stopped::new(backend);
+            let repo = &stopped.fixture.repo;
+            let store = repo.parent().unwrap().join(OsStr::from_bytes(name));
+            let moved = Command::new("git")
+                .args(["init", "--quiet", "--separate-git-dir"])
+                .arg(&store)
+                .current_dir(repo)
+                .status()
+                .unwrap();
+            assert!(moved.success() && store.is_dir(), "{case}: {moved}");
+            // The interrupted merge keeps a present checkout, as it does with
+            // the usual layout.
+            if backend == "merge" {
+                for delete in [false, true] {
+                    let report = &stopped.collect(delete).reports[0];
+                    assert_eq!(
+                        report.action, "skipped:autostash_unsaved",
+                        "{case}: {report:?}"
+                    );
+                    assert!(stopped.checkout.path.exists(), "{case}");
+                }
+            }
+
+            fs::remove_dir_all(&stopped.checkout.path).unwrap();
+            let dry = stopped.collect(false);
+            assert_eq!(dry.reports.len(), 1, "{case}: {dry:?}");
+            assert_eq!(dry.reports[0].action, "would_save_autostash", "{case}");
+            let result = stopped.collect(true);
+            let report = &result.reports[0];
+            assert_eq!(report.action, "saved_autostash", "{case}: {report:?}");
+            let recovery = report.recovery.as_ref().unwrap();
+            expire_unreachable_objects(repo);
+            assert_restores(
+                repo,
+                &format!("{}^1", recovery.location),
+                &recovery.location,
+                &case,
+            );
+        }
+    }
+}
+
 fn an_untrusted_gitdir_record_conservatively_protects_autostash() {
     for case in ["symlink", "directory", "oversized"] {
         let stopped = Stopped::new("merge");
@@ -703,6 +760,10 @@ fn autostash_gc_contracts() {
             (
                 "an_interrupted_merge_keeps_its_put_aside_edits",
                 an_interrupted_merge_keeps_its_put_aside_edits,
+            ),
+            (
+                "a_separate_git_directory_is_read_under_its_own_name",
+                a_separate_git_directory_is_read_under_its_own_name,
             ),
             (
                 "a_hand_deleted_worktree_does_not_lose_its_put_aside_edits",
