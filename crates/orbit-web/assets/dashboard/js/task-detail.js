@@ -5,7 +5,7 @@ import { absTimeNode, canMutateTask, isSmallViewport, pullRequestLink, refreshTa
 import { lastKnownConsole } from './distributed.js';
 import { buildDeliveryPanel } from './delivery-panel.js';
 import { buildDeliveryWarning } from './delivery-section.js';
-import { deliveryShowsHold } from './delivery-state.js';
+import { currentClaim, deliveryShowsHold } from './delivery-state.js';
 import { buildTaskMeta, buildStageStrip } from './task-lifecycle.js';
 import { buildActionsRow } from './task-actions.js';
 import { forgetTaskDetailLoad, taskDetailState } from './task-data.js';
@@ -244,11 +244,23 @@ export function buildTaskDetail(task, context, drain = null) {
   // shifts. It repaints only when the read changes.
   const pullRequest = pullRequestLink(task);
   const attentionSlot = el("div", { class: "task-attention-slot" });
-  const holdRow = { node: null };
+  const holdRow = { node: null, note: null };
   let deliverySignature = null;
+  const paintHoldRow = (console) => {
+    if (!holdRow.node) return;
+    const claims = console?.claims || [];
+    holdRow.node.hidden = deliveryShowsHold(claims, task.completion_hold, { completion: console?.completion ?? null });
+    const claim = currentClaim(claims);
+    const openClaim = Boolean(claim && (claim.unsettled === true || (claim.phase === "handed_off" && claim.unsettled !== false)));
+    const runId = task.completion_hold?.run_id || "?";
+    holdRow.note.textContent = openClaim
+      ? `Hold recorded on run ${runId}. See Delivery for the current attempt.`
+      : `Run ${runId} was authorized to complete this task; approve it to finish.`;
+  };
   const paintDelivery = (console) => {
-    // Hide the Overview hold row only when Delivery shows this same hold.
-    if (holdRow.node) holdRow.node.hidden = deliveryShowsHold(console.claims, task.completion_hold, { completion: console.completion });
+    // Hide the Overview hold row only when Delivery shows this same hold, and
+    // point to Delivery instead of ordinary approval while a claim is open.
+    paintHoldRow(console);
     // The age grows with every read and is shown nowhere.
     const signature = JSON.stringify(console, (key, value) => (key === "age_seconds" ? undefined : value));
     if (signature === deliverySignature) return;
@@ -329,11 +341,12 @@ export function buildTaskDetail(task, context, drain = null) {
   // in review, with what it matched and the run it held.
   if (task.completion_hold && typeof task.completion_hold === "object") {
     const hold = task.completion_hold;
+    holdRow.note = el("p", { class: "muted" });
     holdRow.node = addField(disclosures, "Held for review", el("div", { class: "completion-hold" }, [
       el("p", { text: taskHistory.completionHoldSummary(hold) }),
-      el("p", { class: "muted", text: `Run ${hold.run_id || "?"} was authorized to complete this task; approve it to finish.` }),
+      holdRow.note,
     ]), true, false);
-    holdRow.node.hidden = Boolean(known && deliveryShowsHold(known.claims, task.completion_hold, { completion: known.completion }));
+    paintHoldRow(known);
   }
   if (Array.isArray(task.owed_criteria) && task.owed_criteria.length) {
     const hasOutstandingCriteria = task.owed_criteria.some((entry) => entry.state !== "met");

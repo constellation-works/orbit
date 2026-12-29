@@ -324,7 +324,7 @@ The Delivery tab answers three questions in order: what is happening, whether th
 - **Actions.** Only those that apply. **Approve for landing** acts at once. The others open a dialog that names what happens or what is lost and requires a reason: **Try landing again** (**Try landing now** while Orbit waits), **Withdraw approval** and **End this attempt** (**Move the task** after a failure), which offers only the statuses the owner supplied. The last two cannot be undone and stand apart at the end. While a merge is not confirmed neither shows.
 - **Earlier attempts.** One line each with how it ended and when; it opens to its own run, facts and technical detail.
 
-An outcome or a refusal shows in one line above the state. When the current attempt is the stopped landing a `completion.hold` record names, that hold shows here and not under Overview; otherwise Overview keeps it.
+An outcome or a refusal shows in one line above the state. When the current attempt is the stopped landing a `completion.hold` record names, that hold shows here and not under Overview; otherwise Overview keeps it, pointing to Delivery instead of ordinary approval while the current claim is open.
 
 The Delivery tab re-reads owner claim state when a decision is stale. A successful read confirms the refresh. A failed read shows its error and **Retry**. Up to 50 recent task claim payloads are shared within a workspace visit. A payload is fresh for ten seconds. Older entries can paint the warning while a new read loads, and switching workspace clears them.
 
