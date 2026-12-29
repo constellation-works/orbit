@@ -11,8 +11,8 @@ use crate::runtime::plugin::sandbox_mask::plugin_trees_masked;
 
 /// One row per enabled plugin whose grant records no digest of its files, and
 /// per program outside a plugin's folder that changed since it was granted.
-/// Every such plugin keeps running. Files that changed inside a folder are a
-/// refusal, which the load reports.
+/// Also reports followed programs whose current targets cannot be used or read.
+/// Files that changed inside a folder are a refusal, which the load reports.
 ///
 /// Empty inside an agent sandbox, which cannot see the grant records.
 pub fn plugin_file_doctor(runtime: &Host) -> Result<Vec<PluginDoctorResult>, OrbitError> {
