@@ -506,16 +506,7 @@ pub fn validate_task_relations_for_source(
     // Existing edges are assumed acyclic; this check only rejects new edges that close a cycle.
     validate_orb_task_id(source_id)?;
     let mut seen = BTreeSet::new();
-    for edge in existing_edges {
-        validate_orb_task_id(&edge.source)?;
-        validate_orb_task_id(&edge.target)?;
-        if edge.source == edge.target {
-            return Err(TaskError::Invalid(format!(
-                "task relation from '{}' must not target itself",
-                edge.source
-            )));
-        }
-    }
+    validate_relation_edges(existing_edges)?;
     for relation in relations {
         validate_target_for(relation.relation_type, &relation.target)?;
         if relation.regression.is_some()
@@ -563,6 +554,50 @@ pub fn validate_task_relations_for_source(
         }
     }
 
+    Ok(())
+}
+
+/// [`validate_task_relations_for_source`] for every source of one replacement
+/// set, against `edges`: the whole graph once the set lands, so it holds each
+/// source's own relations too.
+///
+/// The verdict is the same, but the cost grows with `edges` rather than with
+/// sources times edges. Only a graph that holds a cycle is checked again source
+/// by source, to tell a cycle a source closes from one that was already there.
+pub fn validate_task_relations_for_sources(
+    sources: &[(&str, &[TaskRelation])],
+    edges: &[TaskRelationEdge],
+) -> Result<(), TaskError> {
+    validate_relation_edges(edges)?;
+    for (source_id, relations) in sources {
+        validate_task_relations_for_source(source_id, relations, &[])?;
+    }
+    if [
+        RelationCycleFamily::Blocking,
+        RelationCycleFamily::Hierarchy,
+    ]
+    .into_iter()
+    .all(|family| family_is_acyclic(family, edges))
+    {
+        return Ok(());
+    }
+    for (source_id, relations) in sources {
+        validate_task_relations_for_source(source_id, relations, edges)?;
+    }
+    Ok(())
+}
+
+fn validate_relation_edges(edges: &[TaskRelationEdge]) -> Result<(), TaskError> {
+    for edge in edges {
+        validate_orb_task_id(&edge.source)?;
+        validate_orb_task_id(&edge.target)?;
+        if edge.source == edge.target {
+            return Err(TaskError::Invalid(format!(
+                "task relation from '{}' must not target itself",
+                edge.source
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -787,6 +822,38 @@ fn relation_graph_for_family(
         }
     }
     graph
+}
+
+/// Whether one family's edges hold no cycle: remove every task no remaining
+/// edge points at until none is left, which a cycle's own tasks never allow.
+fn family_is_acyclic(family: RelationCycleFamily, edges: &[TaskRelationEdge]) -> bool {
+    let mut targets: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut incoming: BTreeMap<&str, usize> = BTreeMap::new();
+    for edge in edges {
+        if cyclic_relation_family(edge.relation_type) == Some(family) {
+            targets.entry(&edge.source).or_default().push(&edge.target);
+            incoming.entry(&edge.source).or_default();
+            *incoming.entry(&edge.target).or_default() += 1;
+        }
+    }
+    let mut ready = incoming
+        .iter()
+        .filter(|(_, count)| **count == 0)
+        .map(|(id, _)| *id)
+        .collect::<Vec<_>>();
+    let mut removed = 0;
+    while let Some(id) = ready.pop() {
+        removed += 1;
+        for target in targets.get(id).into_iter().flatten() {
+            if let Some(count) = incoming.get_mut(target) {
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(target);
+                }
+            }
+        }
+    }
+    removed == incoming.len()
 }
 
 fn reaches(graph: &BTreeMap<OrbitId, BTreeSet<OrbitId>>, start: &str, target: &str) -> bool {
