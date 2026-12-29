@@ -151,7 +151,8 @@ output also says:
 - `recommendation`: the recommended answer and its `source`. `orbit_checked` means
   Orbit recommends the answer and has just checked it, with a `reason` and
   `checked_at`. `agent_opinion` is the pick of the agent that asked.
-  `not_checked` means Orbit could not check it.
+  `not_checked` means Orbit could not check it, or has not: a list never checks
+  advice to keep a task blocked, but `show` does.
 
 
 ```bash

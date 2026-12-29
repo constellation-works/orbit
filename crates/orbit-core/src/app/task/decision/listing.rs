@@ -459,16 +459,25 @@ pub fn decision_request_shown(
         Ok(requests) => requests
             .into_iter()
             .find(|request| request.id == request_id)
-            .map(|request| {
-                let mut value = decision_request_json(&request);
+            .map(|mut request| {
+                let mut resume_check = None;
                 if request.state == DecisionRequestState::Open
                     && request.gate == DecisionGate::BlockTriage
                     && let Ok(task) = task::observe_task(rt.stored(), &owner)
                     && let Ok(history) = task::get_task_history(rt.stored(), &owner)
-                    && let Some(resume_check) = super::admissibility::decision_resume_check_json(
-                        rt, &task, &history, &request,
-                    )
                 {
+                    super::admissibility::check_waiting_recommendation(
+                        rt,
+                        &task,
+                        &history,
+                        &mut request,
+                    );
+                    resume_check = super::admissibility::decision_resume_check_json(
+                        rt, &task, &history, &request,
+                    );
+                }
+                let mut value = decision_request_json(&request);
+                if let Some(resume_check) = resume_check {
                     value["resume_check"] = resume_check;
                 }
                 super::act::attach_act_cards(

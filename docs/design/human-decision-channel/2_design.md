@@ -1125,7 +1125,10 @@ The digest no longer returns `model_answered` or `assist_demoted`.
   now, with `reason` and `checked_at`), `agent_opinion` (the pick of the agent that wrote
   the options) or `not_checked` (Orbit's own, not checked or not checkable, or a request
   too old to say). Only `orbit_checked` may be shown as recommended. Approving a review or
-  landing a pull request is never recommended.
+  landing a pull request is never recommended. Advice to keep a task blocked holds only
+  while no other answer can go through, and checking those can read the forge. So only
+  `show` makes that check, ending at the first failed read; everywhere else the advice is
+  `not_checked`, and no list waits for the forge on its account.
 - **Neither widens authority.** Who may answer a request, a resident included, is decided
   from `risk_tier` and `recommended` as before; no rule reads `undo` or `recommendation`.
 - **Category.** Derived and stored at raise: `<workspace_id>/<gate>`, or

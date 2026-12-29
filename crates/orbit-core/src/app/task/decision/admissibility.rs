@@ -106,8 +106,7 @@ pub(super) fn recheck_open_decision_requests(
             if matches!(check, AnswerCheck::Refused) {
                 request.recommended = None;
             } else {
-                request.marks.recommendation =
-                    recommendation(rt, task, history, request, &rec_id, &check);
+                request.marks.recommendation = recommendation(request, &rec_id, &check);
             }
         }
     }
@@ -220,11 +219,9 @@ fn unchecked(request: &DecisionRequest, answer: String) -> DecisionRecommendatio
 }
 
 /// Where the recommendation of `answer_id`, which `check` did not refuse,
-/// comes from; `None` when the request should show none.
+/// comes from; `None` when the request should show none. Waiting is left
+/// unchecked: see [`check_waiting_recommendation`].
 fn recommendation(
-    rt: &Run,
-    task: &Task,
-    history: &[TaskHistoryEntry],
     request: &DecisionRequest,
     answer_id: &str,
     check: &AnswerCheck,
@@ -239,30 +236,68 @@ fn recommendation(
     {
         return Some(found);
     }
-    let reason = if answer_id == "dismiss" {
-        // Waiting is right only while no other answer can go through.
-        let mut unread = false;
-        for other in request.answers.iter().filter(|other| other.id != answer_id) {
-            match check_answer(rt, task, history, request, &other.id) {
-                AnswerCheck::Refused => {}
-                AnswerCheck::Accepted => return None,
-                AnswerCheck::NotChecked => unread = true,
-            }
-        }
-        if unread {
-            return Some(found);
-        }
-        "No other answer can go through now, and this one changes nothing."
+    if answer_id == "dismiss" {
+        found.reason = "Orbit checks this when you open the request.".to_string();
     } else if request.human_action.is_some() {
         found.reason = "Orbit cannot see whether the action was taken.".to_string();
-        return Some(found);
     } else {
-        "The task is still blocked, and it can go back to the backlog now."
-    };
+        mark_checked(
+            &mut found,
+            "The task is still blocked, and it can go back to the backlog now.",
+        );
+    }
+    Some(found)
+}
+
+fn mark_checked(found: &mut DecisionRecommendation, reason: &str) {
     found.source = DecisionRecommendationSource::OrbitChecked;
     found.reason = reason.to_string();
     found.checked_at = Some(chrono::Utc::now());
-    Some(found)
+}
+
+/// Check Orbit's own advice to wait, which is right only while no other answer
+/// can go through. Each other answer that returns the task to the backlog can
+/// read the forge, so only the read of one request makes this check: a list
+/// never waits for it. The first read that fails ends the check.
+pub(super) fn check_waiting_recommendation(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    request: &mut DecisionRequest,
+) {
+    let waits = request.category.is_some()
+        && recommended_by_orbit(request, "dismiss")
+        && request.marks.recommendation.as_ref().is_some_and(|found| {
+            found.answer == "dismiss" && found.source == DecisionRecommendationSource::NotChecked
+        });
+    if !waits {
+        return;
+    }
+    let mut checked = AnswerCheck::Accepted;
+    for other in request.answers.iter().filter(|other| other.id != "dismiss") {
+        match check_answer(rt, task, history, request, &other.id) {
+            AnswerCheck::Refused => {}
+            AnswerCheck::Accepted => {
+                checked = AnswerCheck::Refused;
+                break;
+            }
+            AnswerCheck::NotChecked => {
+                checked = AnswerCheck::NotChecked;
+                break;
+            }
+        }
+    }
+    match (checked, request.marks.recommendation.as_mut()) {
+        (AnswerCheck::Refused, _) => request.marks.recommendation = None,
+        (AnswerCheck::Accepted, Some(found)) => mark_checked(
+            found,
+            "No other answer can go through now, and this one changes nothing.",
+        ),
+        (AnswerCheck::NotChecked, Some(found)) => {
+            found.reason = "Orbit could not check this now.".to_string();
+        }
+        (_, None) => {}
+    }
 }
 
 /// Optional `resume_check` projection for `GET /api/decisions/{id}` /
