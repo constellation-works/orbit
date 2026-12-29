@@ -265,7 +265,7 @@ Interpret the classes as follows:
 |---|---|
 | `code` | The failure cites a file changed by the candidate head, or that same head failed the same check again on a rerun. |
 | `flaky` | The same head later passed the same check without a new commit. |
-| `infrastructure` | The landing classification was `inherited` or `transient`: the base fails the same check, a declared infrastructure signature or the runner or network failed the check, the provider stopped the job (`cancelled` or `timed_out`, classified from the conclusion without reading a log), or a configured dependency-handoff step failed. The record's `landing_class` and `evidence` name which cause applied. |
+| `infrastructure` | The base fails the same check, a declared infrastructure signature or the runner or network failed the check, the provider stopped the job (`cancelled` or `timed_out`, classified from the conclusion without reading a log), or a configured dependency-handoff step failed under the log-free rule in [`workflow.ci_infrastructure_retry.handoff_steps`](/reference/config/): every failed job belongs to one workflow run and each failed in a single matching step; any other shape is classified from each job's log. For a record first written `infrastructure`, its `landing_class` is `inherited` or `transient` and its `evidence` names the cause. For a record upgraded from `unknown`, `landing_class` and `evidence` still describe the first record; the cause is in the upgrading `changes` entry's `evidence`. |
 | `unknown` | The available evidence did not establish one of the other causes. |
 
 The report is not the check log. Use the task, full head, check and, when
