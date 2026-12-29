@@ -23,11 +23,12 @@ use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_definition_snapshot;
 use crate::app::run::read_run_state;
 use crate::app::run::show_job_run;
+use crate::app::run::show_job_run_observed;
 use crate::app::run::unrepaired_check_repair;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::TaskRecords;
-use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
+use crate::app::task::{RunResumableCheck, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
@@ -103,12 +104,66 @@ pub(crate) struct PinnedRunDefinition {
     pub(crate) yaml: String,
 }
 
+/// Whether resume planning is admitting a real resume (which may reconcile
+/// stale runs and replay pending coordination commits) or checking
+/// resumability without side effects.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResumePlanMode {
+    /// Real submission path: reconciles stale runs and settles pending claims.
+    Admit,
+    /// Strict no-mutation read on an already-stopped run.
+    Observe,
+    /// Strict no-mutation read from `final_recovery` while the run itself may
+    /// still be `Running` just before finalization marks it `Failed`.
+    ObserveFinalRecovery,
+}
+
+impl ResumePlanMode {
+    fn is_observational(self) -> bool {
+        !matches!(self, Self::Admit)
+    }
+}
+
 /// Resolve the source run, its checkpoints, and its retry lineage.
 ///
 /// Shared by production detached submission and the in-process test
 /// fixtures, so admission and checkpoint rules stay aligned.
 pub(crate) fn plan_job_run_resume(rt: &Run, source_run_id: &str) -> Result<ResumePlan, OrbitError> {
-    plan_resume(rt, source_run_id, None)
+    plan_resume(rt, source_run_id, None, ResumePlanMode::Admit)
+}
+
+/// Check without side effects whether `orbit job resume <source_run_id>` would
+/// be admitted right now: reads stored run/claim/task records without
+/// reconciling stale runs or replaying pending coordination commits, checks
+/// active lineage runs and reused worktree presence.
+pub(crate) fn observe_job_run_resumable(rt: &Run, source_run_id: &str) -> RunResumableCheck {
+    observe_resumable_with_mode(rt, source_run_id, ResumePlanMode::Observe)
+}
+
+/// [`observe_job_run_resumable`] for `final_recovery`, which runs before the
+/// failing run's finalization flips its state from `Running` to `Failed`.
+pub(crate) fn observe_job_run_resumable_for_final_recovery(
+    rt: &Run,
+    source_run_id: &str,
+) -> RunResumableCheck {
+    observe_resumable_with_mode(rt, source_run_id, ResumePlanMode::ObserveFinalRecovery)
+}
+
+fn observe_resumable_with_mode(
+    rt: &Run,
+    source_run_id: &str,
+    mode: ResumePlanMode,
+) -> RunResumableCheck {
+    match plan_resume(rt, source_run_id, None, mode)
+        .and_then(|plan| plan.refuse_missing_reused_worktree())
+    {
+        Ok(()) => RunResumableCheck::Resumable,
+        Err(OrbitError::JobValidation(reason)) => RunResumableCheck::NotResumable(reason),
+        Err(error @ OrbitError::NotFound { .. }) => {
+            RunResumableCheck::NotResumable(error.to_string())
+        }
+        Err(error) => RunResumableCheck::Unavailable(error.to_string()),
+    }
 }
 
 /// Plan an out-of-run auto-fix of the pull request `source_run_id`
@@ -123,13 +178,14 @@ pub(crate) fn plan_completion_repair_resume(
     source_run_id: &str,
     repair: &Value,
 ) -> Result<ResumePlan, OrbitError> {
-    plan_resume(rt, source_run_id, Some(repair))
+    plan_resume(rt, source_run_id, Some(repair), ResumePlanMode::Admit)
 }
 
 fn plan_resume(
     rt: &Run,
     source_run_id: &str,
     repair: Option<&Value>,
+    mode: ResumePlanMode,
 ) -> Result<ResumePlan, OrbitError> {
     // Refuse before show_job_run can reconcile local liveness. Settled claims
     // retain immutable bindings, so even a revoked attempt cannot resume.
@@ -151,8 +207,13 @@ fn plan_resume(
     // leaves its task's commit lease behind, and resume is the
     // command the operator reaches for next; it must replay that journal
     // like every other runtime read does, not refuse until something
-    // unrelated happens to.
-    let claims = task::resolve_execution_claims(rt.stored()).map_err(|error| {
+    // unrelated happens to. Observational checks stay strictly non-repairing.
+    let claims = if mode.is_observational() {
+        task::inspect_live_execution_claims(rt.stored())
+    } else {
+        task::resolve_execution_claims(rt.stored())
+    }
+    .map_err(|error| {
         let partition = rt
             .base()
             .workspace_id()
@@ -180,7 +241,17 @@ fn plan_resume(
     }
     // `show_job_run` reconciles a stale Running owner first, so a run
     // orphaned by SIGKILL flips to Interrupted before the state guard.
-    let source = show_job_run(rt, source_run_id)?;
+    // Observational checks read stored state without mutating it.
+    let mut source = if mode.is_observational() {
+        show_job_run_observed(rt.stored(), source_run_id)?
+    } else {
+        show_job_run(rt, source_run_id)?
+    };
+    let in_final_recovery =
+        mode == ResumePlanMode::ObserveFinalRecovery && source.state == JobRunState::Running;
+    if in_final_recovery {
+        source.state = JobRunState::Failed;
+    }
     if source.input.as_ref().is_some_and(|input| {
         input
             .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
@@ -384,6 +455,21 @@ fn plan_resume(
         .map(|state| review_checkpoints(&definition, state))
         .unwrap_or_default();
     let (ancestors, lineage) = resume_lineage_run_ids(rt.stored(), &source)?;
+    if mode.is_observational() {
+        for member in &lineage {
+            if in_final_recovery && member == &source.run_id {
+                continue;
+            }
+            if let Some(run) = get_job_run_backend(rt.stored(), member)?
+                && !run.state.is_terminal()
+            {
+                return Err(OrbitError::JobValidation(format!(
+                    "job run '{source_run_id}' cannot be resumed while lineage run '{}' is {}",
+                    run.run_id, run.state
+                )));
+            }
+        }
+    }
     let checkpoint_batch_id = resume_state.as_ref().and_then(checkpoint_ownership_id);
     let attempt = source.attempt.saturating_add(1);
     // Before the plan exists, so neither submission path can seed
@@ -394,6 +480,7 @@ fn plan_resume(
         &input,
         resume_state.as_ref(),
         &lineage,
+        mode.is_observational(),
     )?;
 
     Ok(ResumePlan {
@@ -542,10 +629,16 @@ fn refuse_foreign_resume_binding(
     input: &Value,
     resume_state: Option<&PipelineState>,
     lineage: &BTreeSet<String>,
+    observational: bool,
 ) -> Result<(), OrbitError> {
     let mut refused = Vec::new();
     for task_id in resume_binding_task_ids(input, resume_state) {
-        let task = match task::get_task(rt, &task_id) {
+        let task_result = if observational {
+            task::observe_task(rt, &task_id)
+        } else {
+            task::get_task(rt, &task_id)
+        };
+        let task = match task_result {
             Ok(task) => task,
             Err(OrbitError::NotFound { .. }) => continue,
             Err(error) => return Err(error),

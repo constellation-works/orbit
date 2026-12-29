@@ -17,7 +17,8 @@ use super::request::FinalRecoveryRequest;
 use crate::app::port::TaskJob;
 use crate::app::task::provider_hold::MuseSuccesses;
 use crate::app::task::{
-    self, SYSTEM_ACTOR_LABEL, TaskPublicationPort, TaskRecordUpdateParams, TaskRecords,
+    self, PipelineWaitPublication, SYSTEM_ACTOR_LABEL, TaskPublicationPort, TaskRecordUpdateParams,
+    TaskRecords,
 };
 use crate::runtime::Run;
 use crate::runtime::run::task_coupling::provider_hold::same_provider;
@@ -179,8 +180,14 @@ impl RecoveryWaitMaintenance for Run {
                 let summary = format!("Final recovery's wait for {} expired.", wait.after);
                 let history = wait_history(&row.history);
                 let publication = TaskJob(self).pipeline_wait_publication(&row.task)?;
+                let resumable =
+                    matches!(publication, Some(PipelineWaitPublication::Unresumable(_)))
+                        .then(|| row.task.job_run_id.as_deref())
+                        .flatten()
+                        .map(|run_id| (run_id, TaskJob(self).observe_run_resumable(run_id)));
                 let raise = RaisedDecision::review_wait_decision(
                     publication,
+                    resumable,
                     &expired_wait_sentence(&wait.after),
                     history,
                     &row.task,

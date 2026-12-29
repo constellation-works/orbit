@@ -404,7 +404,10 @@ pub(super) fn request_pilot_after_decision_rewrite(
 /// The task stays proposed and the request stays open, so a later
 /// answer can still land once the pilot prepares the task or a
 /// verdict resolves the hold.
-pub(super) fn ensure_proposal_admissible(rt: &Host, task_id: &str) -> Result<(), OrbitError> {
+pub(in crate::app::task::decision) fn ensure_proposal_admissible(
+    rt: &Host,
+    task_id: &str,
+) -> Result<(), OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
     if task.status != TaskStatus::Proposed {
         // The approval path itself reports the wrong status.

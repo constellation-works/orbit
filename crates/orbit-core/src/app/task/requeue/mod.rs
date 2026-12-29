@@ -77,7 +77,7 @@ use operator::operator_discard_hint;
 pub(crate) use authentication::{
     BacklogReturnOverride, authenticate_published_backlog_return,
     authenticate_published_backlog_return_with, backlog_return_refused_locally,
-    current_run_requeue_stands, preserved_source_run_id,
+    current_run_requeue_stands, job_resume_command, preserved_source_run_id,
 };
 pub use candidate::task_has_discardable_candidate;
 pub(crate) use candidate::{
