@@ -8,7 +8,7 @@ use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::git::{git_output, git_output_with_env};
 
 /// The action of a worktree kept because such edits are not proven saved.
 pub(super) const UNSAVED_ACTION: &str = "skipped:autostash_unsaved";
@@ -17,6 +17,10 @@ const STATE_FILES: [&str; 2] = ["rebase-merge/autostash", "rebase-apply/autostas
 
 /// A state file holds one object id and a newline.
 const STATE_FILE_LIMIT: u64 = 128;
+
+/// A partial clone answers for a missing object by fetching it, which writes to
+/// the repository and proves nothing is held here.
+const NO_LAZY_FETCH: [(&str, &str); 1] = [("GIT_NO_LAZY_FETCH", "1")];
 
 /// The text of a state file, `None` when there is none. A worker could write
 /// this directory, so a link, a pipe or a long file is refused unread.
@@ -48,7 +52,9 @@ pub(super) fn commits(
     path: &Path,
     branch_tip: &str,
 ) -> Result<Vec<String>, String> {
-    let read = |args: &[&str]| git_output(env, path, args).map_err(|error| error.to_string());
+    let read = |args: &[&str]| {
+        git_output_with_env(env, path, args, &NO_LAZY_FETCH).map_err(|error| error.to_string())
+    };
     let admin = read(&["rev-parse", "--absolute-git-dir"])?;
     let mut found = Vec::new();
     for name in STATE_FILES {
@@ -79,6 +85,7 @@ pub(super) fn commits(
             "--not",
             "HEAD",
             branch_tip,
+            "--",
         ])
         .map_err(unreadable)?;
         found.push(commit);

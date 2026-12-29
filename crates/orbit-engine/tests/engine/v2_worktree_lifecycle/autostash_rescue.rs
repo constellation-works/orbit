@@ -25,6 +25,7 @@ impl StoppedRebase {
         let (_, checkout) = setup_checkout(&host, TASK_ID, RUN_ID);
         let path = &checkout.path;
         // The conflict is on the last commit, so HEAD already holds the notes.
+        commit_file(path, "notes.txt", "first draft\n");
         commit_file(path, "notes.txt", "committed\n");
         commit_file(path, "base.txt", "branch version\n");
         commit_file(&fixture.repo, "base.txt", "base version\n");
@@ -193,6 +194,79 @@ fn a_branch_checked_out_over_the_rebase_keeps_the_worktree() {
     }
 }
 
+/// The loose object file holding `spec`.
+fn loose_object(repo: &Path, spec: &str) -> PathBuf {
+    let oid = git(repo, &["rev-parse", spec]);
+    repo.join(".git/objects").join(&oid[..2]).join(&oid[2..])
+}
+
+/// Whether the repository holds `spec` without asking its promisor remote.
+fn held_locally(repo: &Path, spec: &str) -> bool {
+    std::process::Command::new("git")
+        .args(["cat-file", "-e", spec])
+        .current_dir(repo)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// In a partial clone Git answers for a missing object by fetching it, which
+/// would write to the repository, on a dry run too, and prove nothing is held.
+fn a_partial_clone_fetches_nothing_to_prove_an_autostash() {
+    let stopped = StoppedRebase::new("--merge");
+    let repo = &stopped.fixture.repo;
+    let oid = fs::read_to_string(&stopped.autostash).unwrap();
+    // A full copy made the promisor remote, so every fetch would succeed.
+    let promisor = repo.parent().unwrap().join("promisor");
+    let promisor_path = promisor.to_str().unwrap();
+    git(
+        repo,
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            "--no-hardlinks",
+            ".",
+            promisor_path,
+        ],
+    );
+    git(&promisor, &["config", "uploadpack.allowFilter", "true"]);
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialclone", "promisor"),
+        ("remote.promisor.url", promisor_path),
+        ("remote.promisor.promisor", "true"),
+    ] {
+        git(repo, &["config", key, value]);
+    }
+
+    // Older history a blobless clone would not hold, and the autostash does
+    // not need.
+    let old = git(
+        repo,
+        &[
+            "rev-parse",
+            &format!("{}~2:notes.txt", stopped.checkout.branch),
+        ],
+    );
+    fs::remove_file(loose_object(repo, &old)).unwrap();
+    let dry = stopped.collect(false);
+    assert_eq!(dry.reports[0].action, "would_remove", "{dry:?}");
+
+    let put_aside = git(repo, &["rev-parse", &format!("{}:notes.txt", oid.trim())]);
+    let object = loose_object(repo, &put_aside);
+    let held = fs::read(&object).unwrap();
+    fs::remove_file(&object).unwrap();
+    stopped.assert_kept("content only the promisor holds");
+    assert!(!held_locally(repo, &put_aside));
+
+    fs::write(&object, held).unwrap();
+    let result = stopped.collect(true);
+    assert_eq!(result.reports[0].action, "removed", "{result:?}");
+    assert!(!held_locally(repo, &old));
+}
+
 #[test]
 fn autostash_gc_contracts() {
     isolated_in(module_path!(), "autostash_gc_contracts", || {
@@ -204,6 +278,10 @@ fn autostash_gc_contracts() {
             (
                 "an_autostash_that_cannot_be_proven_saved_keeps_the_worktree",
                 an_autostash_that_cannot_be_proven_saved_keeps_the_worktree,
+            ),
+            (
+                "a_partial_clone_fetches_nothing_to_prove_an_autostash",
+                a_partial_clone_fetches_nothing_to_prove_an_autostash,
             ),
             (
                 "a_branch_checked_out_over_the_rebase_keeps_the_worktree",
