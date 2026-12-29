@@ -2742,6 +2742,18 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
             "orbit.decision.raise",
         ),
         (
+            "Colon list paired with opening a new decision",
+            "Call `orbit.decision:list` and open a decision.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Affirmative read verb or prose raise",
+            "Check `orbit.decision:list` or raise an owner decision.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
             "Direct-object family action raise",
             "Call the tool `orbit.decision` action `raise`.",
             json!({}),
@@ -2895,6 +2907,21 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
             "Colon show with infinitive decision object",
             "Call `orbit.decision:show` to open the existing decision.",
             "The existing decision is opened.",
+        ),
+        (
+            "Colon list and opening the existing decision",
+            "Call `orbit.decision:list` and open the existing decision.",
+            "The existing decision is opened.",
+        ),
+        (
+            "Negated check or prose raise",
+            "Do not check `orbit.decision:list` or raise an owner decision.",
+            "The check completes locally.",
+        ),
+        (
+            "Negated read or open",
+            "Do not read `orbit.decision:show` or open a decision.",
+            "The check completes locally.",
         ),
         (
             "Noun subject mention with file cue",

@@ -17,8 +17,9 @@ pub(in crate::app::task::pilot) const FEASIBILITY_RULES: &str = "pilot_feasibili
 /// Version `"1"` was the pre-versioned prompt-only digest; `"2"` covers the
 /// `claimed_decision_route` classifier fixes in `unrouted_decision_raise_action`;
 /// `"3"` restores coordinated prose raises, negated verb checks on family-action
-/// invocations, and direct-object tool cues.
-pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "3";
+/// invocations, and direct-object tool cues; `"4"` clears opening an existing
+/// decision and negated read verbs beside a non-raise decision tool.
+pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "4";
 
 pub(in crate::app::task::pilot) const SANDBOXED_GIT_METADATA: &str = "sandboxed_git_metadata";
 
@@ -132,6 +133,32 @@ const PROSE_RAISE_VERBS: &[&str] = &[
     "create",
     "creates",
     "creating",
+];
+
+/// Read verbs whose negation carries across `or`, like a negated raise cue.
+/// `list` and `show` are left out: they are also tokens of the tool names.
+const DECISION_READ_VERBS: &[&str] = &[
+    "check",
+    "checks",
+    "checking",
+    "consult",
+    "consults",
+    "consulting",
+    "inspect",
+    "inspects",
+    "inspecting",
+    "query",
+    "queries",
+    "querying",
+    "read",
+    "reads",
+    "reading",
+    "search",
+    "searches",
+    "searching",
+    "view",
+    "views",
+    "viewing",
 ];
 
 const DECISION_DENIAL_OR_PAST_PHRASES: &[&str] = &[
@@ -401,7 +428,7 @@ fn sentence_delegates_decision_raise(sentence: &str) -> Option<&'static str> {
 
 fn clause_delegates_prose_in_clause(clause: &str) -> bool {
     if !has_non_raise_decision_tool(clause) {
-        return clause_delegates_prose_decision_raise(clause);
+        return clause_delegates_prose_decision_raise(clause, false);
     }
     let mut prev_negated = false;
     for (coord, sub) in split_coordinated_subclauses(clause) {
@@ -411,7 +438,7 @@ fn clause_delegates_prose_in_clause(clause: &str) -> bool {
             && !is_denial_or_past_clause(sub)
             && !has_affirmed_resolution(sub)
             && !has_non_raise_decision_tool(sub)
-            && clause_delegates_prose_decision_raise(sub)
+            && clause_delegates_prose_decision_raise(sub, true)
         {
             return true;
         }
@@ -463,7 +490,10 @@ fn clause_negates_invocation(words: &[String]) -> bool {
         return true;
     }
     words.iter().enumerate().any(|(idx, word)| {
-        (TOOL_RAISE_CUES.contains(&word.as_str()) || PROSE_RAISE_VERBS.contains(&word.as_str()))
+        let word = word.as_str();
+        (TOOL_RAISE_CUES.contains(&word)
+            || PROSE_RAISE_VERBS.contains(&word)
+            || DECISION_READ_VERBS.contains(&word))
             && is_negated_before(words, idx)
     })
 }
@@ -685,7 +715,9 @@ fn is_read_only_decision_action(clause: &str) -> bool {
     has_read_action && !has_raise_action
 }
 
-fn clause_delegates_prose_decision_raise(clause: &str) -> bool {
+/// `beside_decision_read` marks a subclause coordinated with a non-raise
+/// decision tool, where opening an existing decision reads it.
+fn clause_delegates_prose_decision_raise(clause: &str, beside_decision_read: bool) -> bool {
     let words = normalized_words(clause);
     for (idx, word) in words.iter().enumerate() {
         if !PROSE_RAISE_VERBS.contains(&word.as_str())
@@ -715,6 +747,12 @@ fn clause_delegates_prose_decision_raise(clause: &str) -> bool {
         if rest[..decision_off]
             .iter()
             .any(|token| matches!(token.as_str(), "no" | "not" | "never"))
+        {
+            continue;
+        }
+        if beside_decision_read
+            && matches!(word.as_str(), "open" | "opens" | "opening")
+            && rest[..decision_off].iter().any(|token| token == "existing")
         {
             continue;
         }
