@@ -1685,6 +1685,7 @@ fn a_spawned_remote_is_operator_matched_and_stopped_on_shutdown() {
         false,
         false,
         true,
+        false,
     );
 }
 
@@ -1698,6 +1699,7 @@ fn a_preoccupied_reserved_port_still_spawns_operator_matched_remote() {
         true,
         false,
         true,
+        false,
     );
 }
 
@@ -1718,6 +1720,20 @@ fn a_spawn_bind_collision_still_spawns_operator_matched_remote() {
         false,
         true,
         false,
+        false,
+    );
+}
+
+/// A transient foreign listener leaves before the held first attach child
+/// binds. The successful attach/spawn pair needs no collision retry.
+#[test]
+fn a_released_foreign_listener_allows_first_attach_spawn_pair() {
+    spawned_remote_scenario(
+        "host_forward::a_released_foreign_listener_allows_first_attach_spawn_pair",
+        false,
+        false,
+        true,
+        true,
     );
 }
 
@@ -1730,6 +1746,7 @@ fn spawned_remote_scenario(
     preoccupied: bool,
     fail_first_spawn_bind: bool,
     take_reserved: bool,
+    release_reserved_before_bind: bool,
 ) {
     isolated(test_name, || {
         let b = Fixture::host("hostb", "HB");
@@ -1772,7 +1789,18 @@ fn spawned_remote_scenario(
             let first = stub.calls()[0].clone();
             let reserved = forwarded_port(&first);
             let mut foreign_probes = Vec::new();
-            if take_reserved {
+            let released_foreign_listener = if release_reserved_before_bind {
+                assert!(
+                    take_reserved && !preoccupied,
+                    "a released foreign listener needs an unoccupied reserved port"
+                );
+                Some(hold_port(reserved).unwrap_or_else(|| {
+                    panic!("could not hold reserved port {reserved} for the release trace")
+                }))
+            } else {
+                None
+            };
+            if take_reserved && !release_reserved_before_bind {
                 let foreign_identity = Some(json!({"hosts": [{
                     "local": true, "machine_id": b.machine_id(),
                 }]}));
@@ -1804,6 +1832,7 @@ fn spawned_remote_scenario(
                     foreign_probes.push(probes);
                 }
             }
+            drop(released_foreign_listener);
             fs::write(
                 stub.bin()
                     .join(format!("release-{}", first["pid"].as_i64().unwrap())),
@@ -1835,6 +1864,17 @@ fn spawned_remote_scenario(
                     port_held,
                     expected,
                 );
+            if release_reserved_before_bind {
+                assert_eq!(
+                    calls.len(),
+                    2,
+                    "the released foreign listener must allow the first attach/spawn pair: {calls:?}, {events:?}"
+                );
+                assert_eq!(
+                    (successful_attach_index, spawn_index, retried_spawns),
+                    (0, 1, 0)
+                );
+            }
             if fail_first_spawn_bind {
                 assert!(
                     retried_spawns >= 1,
@@ -1874,8 +1914,8 @@ fn assert_spawned_remote_calls(
     expected_command: &str,
 ) -> (usize, usize, usize) {
     assert!(
-        calls.len() >= 3,
-        "failed allocation, successful attach probe, then spawn: {calls:?}"
+        calls.len() >= 2,
+        "successful attach probe, then spawn (with any earlier retries): {calls:?}"
     );
     assert_eq!(events.len(), calls.len(), "one bind event per ssh call");
     let event_for_call = |call: &Value| {
@@ -2001,6 +2041,32 @@ fn assert_spawned_remote_calls(
     assert_eq!(forwarded_port(successful_attach), forwarded_port(spawn));
     assert_eq!(spawn["command"], expected_command);
     (successful_attach_index, spawn_index, retried_spawns)
+}
+
+#[test]
+fn successful_attach_spawn_trace_needs_no_collision_retry() {
+    let command = "orbit web serve --no-open --operator --port 7878";
+    let calls: Vec<Value> = [(1, "attach"), (2, "spawn")]
+        .into_iter()
+        .map(|(pid, mode)| {
+            json!({"pid": pid, "mode": mode, "argv": ["-L", "127.0.0.1:12345:localhost:7878"],
+                   "command": command})
+        })
+        .collect();
+    let events: Vec<Value> = calls
+        .iter()
+        .map(|call| {
+            json!({
+                "pid": call["pid"], "mode": call["mode"], "port": 12345,
+                "errno": Value::Null,
+            })
+        })
+        .collect();
+
+    assert_eq!(
+        assert_spawned_remote_calls(&calls, &events, &calls[0]["pid"], 12345, false, command),
+        (0, 1, 0)
+    );
 }
 
 #[test]
