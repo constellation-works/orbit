@@ -57,6 +57,8 @@ pub(crate) struct ResumePlan {
     /// The batch id the reused checkpoints will keep handing to delivery steps.
     /// `None` when nothing is reused (`worktree_setup` re-runs and re-claims).
     pub(crate) checkpoint_batch_id: Option<String>,
+    /// Delivery targets recorded by holds in the reused checkpoint ancestry.
+    pub(super) quota_delivery_task_ids: BTreeSet<String>,
     /// Audit required before an automatically recovered merge can run.
     pub(crate) merge_quota_recovery: Option<super::submit::MergeQuotaRecovery>,
     /// Definition pinned beside the source run. `None` for a catalog-backed
@@ -154,13 +156,8 @@ impl ResumePlan {
     /// the input named no task list, so all lineage-owned tasks are in scope.
     fn scoped_task_ids(&self) -> Option<BTreeSet<String>> {
         let mut scoped = task_ids_from_input(&self.input);
-        if let (Some(scoped), Some(hold)) = (
-            scoped.as_mut(),
-            self.resume_state
-                .as_ref()
-                .and_then(|state| state.pull_drain.pr_open_graphql_quota_hold.as_ref()),
-        ) {
-            scoped.extend(hold.delivery_task_ids.iter().cloned());
+        if let Some(scoped) = scoped.as_mut() {
+            scoped.extend(self.quota_delivery_task_ids.iter().cloned());
         }
         scoped
     }
@@ -548,6 +545,33 @@ fn plan_resume(
         }
     }
     let checkpoint_batch_id = resume_state.as_ref().and_then(checkpoint_ownership_id);
+    // A resumed checkpoint clears its hold. The nearest ancestral hold on
+    // the same reused batch identifies the delivery being continued; siblings
+    // and older deliveries cannot expand its task set.
+    let mut quota_delivery_task_ids = BTreeSet::new();
+    if let Some(state) = resume_state.as_ref() {
+        if let Some(hold) = &state.pull_drain.pr_open_graphql_quota_hold {
+            quota_delivery_task_ids.extend(hold.delivery_task_ids.iter().cloned());
+        } else if let Some(batch) = checkpoint_batch_id.as_deref() {
+            let mut cursor = source.retry_source_run_id.clone();
+            for _ in 0..RESUME_LINEAGE_MAX_HOPS {
+                let Some(ancestor) = cursor.take() else { break };
+                let Some(run) = get_job_run_backend(rt.stored(), &ancestor)? else {
+                    break;
+                };
+                if let Some(state) = read_run_state(rt.stored(), &ancestor)?
+                    && state.run_id == ancestor
+                    && state.job_id == source.job_id
+                    && checkpoint_ownership_id(&state).as_deref() == Some(batch)
+                    && let Some(hold) = &state.pull_drain.pr_open_graphql_quota_hold
+                {
+                    quota_delivery_task_ids.extend(hold.delivery_task_ids.iter().cloned());
+                    break;
+                }
+                cursor = run.retry_source_run_id;
+            }
+        }
+    }
     let attempt = source.attempt.saturating_add(1);
     // Before the plan exists, so neither submission path can seed
     // checkpoints or start a step for a binding this lineage does not own.
@@ -557,6 +581,7 @@ fn plan_resume(
         &input,
         resume_state.as_ref(),
         &lineage,
+        &quota_delivery_task_ids,
         mode.is_observational(),
     )?;
 
@@ -569,6 +594,7 @@ fn plan_resume(
         ancestors,
         review_checkpoints,
         checkpoint_batch_id,
+        quota_delivery_task_ids,
         merge_quota_recovery: None,
         pinned_definition,
         completion_repair: repair.is_some(),
@@ -706,10 +732,13 @@ fn refuse_foreign_resume_binding(
     input: &Value,
     resume_state: Option<&PipelineState>,
     lineage: &BTreeSet<String>,
+    quota_delivery_task_ids: &BTreeSet<String>,
     observational: bool,
 ) -> Result<(), OrbitError> {
     let mut refused = Vec::new();
-    for task_id in resume_binding_task_ids(input, resume_state) {
+    let mut task_ids = resume_binding_task_ids(input, resume_state);
+    task_ids.extend(quota_delivery_task_ids.iter().cloned());
+    for task_id in task_ids {
         let task_result = if observational {
             task::observe_task(rt, &task_id)
         } else {

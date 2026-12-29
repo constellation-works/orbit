@@ -1615,6 +1615,20 @@ fn resume_refuses_blocked_split_set_quota_hold_delivery_task_overlapping_executi
     ) {
         return;
     }
+    split_set_quota_hold_resume(false);
+}
+
+#[test]
+fn resume_failed_descendant_readmits_split_set_quota_delivery_task() {
+    if run_isolated_test(
+        "resume_ownership::resume_failed_descendant_readmits_split_set_quota_delivery_task",
+    ) {
+        return;
+    }
+    split_set_quota_hold_resume(true);
+}
+
+fn split_set_quota_hold_resume(descendant: bool) {
     use orbit_store::contract::{
         AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase,
         ExecutionLocation as ClaimLocation, JobRunStepParams,
@@ -1754,6 +1768,13 @@ fn resume_refuses_blocked_split_set_quota_hold_delivery_task_overlapping_executi
         }),
         "Run 2 must recouple the split-set delivery task"
     );
+    // A worker seeds the reused checkpoints while clearing the old hold.
+    let mut child_state = source_state.clone();
+    child_state.run_id = child.run_id.clone();
+    child_state.pull_drain.pr_open_graphql_quota_hold = None;
+    fx.jobs
+        .write_run_state(&child.run_id, &child_state)
+        .unwrap();
     fx.jobs
         .mark_job_run_running(&child.run_id, Utc::now(), std::process::id())
         .unwrap();
@@ -1780,6 +1801,27 @@ fn resume_refuses_blocked_split_set_quota_hold_delivery_task_overlapping_executi
             "{tid} must be blocked by descendant Run 2"
         );
     }
+
+    // A lineage-owned task absent from the delivery hold must stay untouched.
+    let unrelated = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Unrelated lineage task".into(),
+            description: "Not admitted by this delivery.".into(),
+            acceptance_criteria: vec!["Remain unchanged.".into()],
+            plan: "1. Remain outside the delivery.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    fx.bind(&unrelated, &source);
+    let unrelated_before = task::get_task(fx.runtime.stored(), &unrelated).unwrap();
+    let unrelated_history = task::get_task_history(fx.runtime.stored(), &unrelated).unwrap();
+    let holder_before = task::get_task(fx.runtime.stored(), &holder.id).unwrap();
 
     // 3. Insert a live execution claim overlapping only `delivery_task`'s footprint.
     let holder_run_id = "jrun-holder-split-overlap";
@@ -1831,9 +1873,10 @@ fn resume_refuses_blocked_split_set_quota_hold_delivery_task_overlapping_executi
     let input_artifacts_before =
         task::get_task_artifacts(fx.runtime.stored(), &input_task).unwrap();
 
-    // 4. Resuming Run 1 must be refused pre-insert while the claim is live.
+    let resume_source = if descendant { &child.run_id } else { &source };
+    // Refuse before insertion while the delivery footprint is claimed.
     let error =
-        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+        orbit_core::app::run::submit_resume_run(&fx.runtime, resume_source, Some("operator"), None)
             .expect_err(
                 "resume must refuse pre-insert when quota-hold delivery task overlaps claim",
             );
@@ -1897,7 +1940,7 @@ fn resume_refuses_blocked_split_set_quota_hold_delivery_task_overlapping_executi
         .unwrap();
     drop(connection);
     let resumed =
-        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+        orbit_core::app::run::submit_resume_run(&fx.runtime, resume_source, Some("operator"), None)
             .expect("resume succeeds once the holding execution claim clears");
     assert_eq!(
         fx.jobs
@@ -1905,7 +1948,19 @@ fn resume_refuses_blocked_split_set_quota_hold_delivery_task_overlapping_executi
             .unwrap()
             .unwrap()
             .retry_source_run_id,
-        Some(source.clone()),
+        Some(resume_source.clone()),
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &unrelated).unwrap(),
+        unrelated_before
+    );
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), &unrelated).unwrap(),
+        unrelated_history
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &holder.id).unwrap(),
+        holder_before
     );
     for tid in [&input_task, &delivery_task] {
         let readmitted = task::get_task(fx.runtime.stored(), tid).unwrap();
