@@ -529,8 +529,6 @@ pub(crate) use update_input::{
 pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
 pub(crate) use validation_tool::positive_validation_tools;
 pub(crate) use what_landed::{landing_receipt, refuse_unlanded, task_landing};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use write::TaskWriteMetadata;
 pub(crate) use write::{
     DashboardPageReads, TaskWriteResponsePolicy, active_task_triage_map,
     job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
@@ -580,6 +578,7 @@ pub use row::{TaskListFilter, TaskListQuery};
 pub use transient_infra::TransientInfraBlockedTask;
 pub use update_input::TaskUpdateInput;
 pub use web::dashboard_answer_operation;
+pub use write::TaskWriteMetadata;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -682,9 +681,6 @@ pub use update::{
     force_update_task_with_identity, update_task_as_human, update_task_from_activity,
     update_task_with_identity,
 };
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use write::TaskWriteMetadata;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use write::with_artifact_put_after_write_hook;

@@ -153,9 +153,9 @@ impl TaskWriteMetadata {
         }
     }
 
-    /// The metadata a tool answer carries, for a surface (the local
-    /// CLI) that re-renders a tool write in its own profile.
-    fn from_tool_answer(answer: &Value) -> Self {
+    /// The metadata a tool answer carries, for a surface that renders
+    /// an already-returned write (the local and routed CLI).
+    pub fn from_tool_answer(answer: &Value) -> Self {
         let strings = |key: &str| {
             answer
                 .get(key)

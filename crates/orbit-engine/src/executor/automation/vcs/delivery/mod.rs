@@ -32,8 +32,11 @@ pub(crate) use auto_fix::{
     AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
     provider_authenticated_published_head, recovery_published_head,
 };
-pub(crate) use complete::forge_observation_hold_message;
 pub(in crate::executor::automation) use complete::pr_complete;
+pub(crate) use complete::{
+    adapt_forge_observation_hold_for_source_repair, forge_observation_hold_message,
+    source_repair_forge_observation_hold_message,
+};
 pub(crate) use completion_hold::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
 pub use completion_hold::{
     MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,

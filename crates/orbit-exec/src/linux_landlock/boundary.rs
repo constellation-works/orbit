@@ -2,7 +2,6 @@
 
 use cw_sandbox::landlock::{Boundary, Extra, Notice};
 use orbit_common::OrbitError;
-use orbit_common::env_vars;
 use orbit_common::security::child_env::env_pair;
 use orbit_common::tracing;
 use std::path::{Path, PathBuf};
@@ -27,7 +26,9 @@ const WRITABLE_DEVICES: &[&str] = &["/dev/null", "/dev/tty", "/dev/zero", "/dev/
 /// both: a host grant never reopens a denied or excluded path.
 ///
 /// Every path is absolute. A relative one refuses the spawn, also when it comes
-/// from the child's `HOME`, `CARGO_HOME` or `XDG_CONFIG_HOME`.
+/// from `HOME`, `TMPDIR` or another single-path tool state variable in the
+/// child's environment. A relative entry of `PATH` or of another directory list
+/// is skipped instead.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LandlockBoundary {
     /// Directories (read as trees) or files the child may read and execute.
@@ -111,7 +112,8 @@ pub fn linux_landlock_boundary_grants(
     // denied tree or one above it (`$GH_CONFIG_DIR`, `$ORBIT_ROOT`). Grants
     // are a union, so they are carved too or they would reopen it.
     let host_grants = host::host_read_grants(&environment);
-    let mut uncarved = host::program_grants(&req.program, &environment);
+    let program = host::locate_program(&req.program, &environment)?;
+    let mut uncarved = host::program_grants(program.as_deref());
     uncarved.extend(
         WRITABLE_DEVICES
             .iter()
@@ -138,19 +140,15 @@ pub fn linux_landlock_boundary_grants(
     Ok(compiled.grants)
 }
 
-/// Refuse a relative `HOME`, `CARGO_HOME` or `XDG_CONFIG_HOME` in the child's
-/// environment before any host grant is compiled from it. Tool state grants are
-/// joined onto these values, and a relative one would otherwise resolve against
-/// this process's working directory. An empty value is unset, as the host
-/// grants treat it.
+/// Refuse a relative `HOME` or tool state variable in the child's environment
+/// before any host grant is compiled from it. A relative value would resolve
+/// against this process's working directory. An empty value is unset, as the
+/// host grants treat it.
 fn refuse_relative_state_roots(environment: &[(String, String)]) -> Result<(), OrbitError> {
-    for variable in [
-        env_vars::HOME,
-        env_vars::CARGO_HOME,
-        env_vars::XDG_CONFIG_HOME,
-    ] {
+    for variable in host::state_root_variables() {
         if let Some(value) = env_pair(environment, variable).filter(|value| !value.is_empty())
             && !Path::new(value).is_absolute()
+            && !host::is_bare_program_name(variable, value)
         {
             return Err(OrbitError::InvalidInput(format!(
                 "{variable} `{value}` is not an absolute path"

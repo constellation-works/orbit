@@ -53,6 +53,15 @@ run published a pull request, or with a pull request or preserved candidate no
 handoff receipt binds, is refused with the same discard/explicit-source-repair
 guidance and stays `blocked` with nothing written.
 
+When the read-only check permits it,
+`orbit job resume <run>` continues the same stopped run from its checkpoints. If the
+check is unavailable or refuses resume, inspect the run first.
+
+An initial push without
+a successful `pr_open` cannot be adopted by requeue or explicit source repair without
+inherited source-repair input. The failed-open exception requires that input and an
+authenticated failed `pr_open` attempt. To start over, explicitly discard the candidate.
+
 An authenticated failure-handoff publication (or none on record) returns to
 `backlog`, recording the requeue's preservation when there is one to resume; an
 update with `--discard-candidate` still discards the candidate and closes its pull

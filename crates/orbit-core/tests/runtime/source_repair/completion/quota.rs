@@ -651,6 +651,33 @@ pub(crate) fn declined_quota_record_holds_the_run_without_a_record() {
         // GitHub's own refusal names the reset, in UTC with a `Z`.
         let reset = reset.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         assert!(message.contains(&reset), "{guard}: {message}");
+        if guard == "source_repair_run" {
+            assert!(
+                message.contains("operator source-repair authority covers one attempt only"),
+                "{guard}: {message}"
+            );
+            assert!(
+                message.contains(&format!("orbit job resume {}", f.source.run_id)),
+                "{guard}: {message}"
+            );
+            assert!(
+                message.contains("explicit source-repair request"),
+                "{guard}: {message}"
+            );
+            assert!(
+                !message.contains("resuming the held run reads the forge again"),
+                "{guard}: {message}"
+            );
+        } else {
+            assert!(
+                message.contains("resuming the held run reads the forge again"),
+                "{guard}: {message}"
+            );
+            assert!(
+                !message.contains("operator source-repair authority covers one attempt only"),
+                "{guard}: {message}"
+            );
+        }
         let record = f
             .runtime
             .stored()

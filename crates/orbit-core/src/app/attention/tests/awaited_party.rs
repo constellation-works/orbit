@@ -158,6 +158,36 @@ fn each_kind_and_detail_waits_for_one_party() {
             json!({"code": "settlement_refused"}),
             A,
         ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "settlement_refused", "operator_act": "check_proof"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "settlement_refused", "operator_act": "completion_hold"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "settlement_refused", "operator_act": "open_decision"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "settlement_refused", "operator_act": "review_certificate"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "not_approved"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "approval_insufficient"}),
+            O,
+        ),
         ("merge_settlement_refused", none(), O),
         ("claim_stale", json!({"run_alive": true}), A),
         ("claim_stale", none(), O),

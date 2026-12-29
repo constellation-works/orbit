@@ -7,10 +7,36 @@ use orbit_types::workflow::current_completion_hold;
 use serde_json::json;
 
 use super::{Subject, item, subject as subject_helpers};
+use crate::app::attention::awaited_party::OPERATOR_ACT;
 use crate::app::resident::ShortfallHolds;
 use crate::app::task::{self, MergeSettlementRefusal, MergeSettlementRefusalCode};
 
 const KIND: AttentionKind = AttentionKind::MergeSettlementRefused;
+
+/// What stands against a refused settlement and picks its next step.
+enum Standing {
+    /// Required or hosted checks lack passing proof.
+    CheckProof,
+    CompletionHold,
+    /// The refusal names an open decision; `None` once none is recorded.
+    Decision(Option<Box<DecisionRequest>>),
+    MissingReview,
+}
+
+impl Standing {
+    /// The wire name of the act only the operator may take, if one is left.
+    fn operator_act(&self) -> Option<&'static str> {
+        match self {
+            Self::CheckProof => Some("check_proof"),
+            Self::CompletionHold => Some("completion_hold"),
+            Self::Decision(request) => request
+                .as_ref()
+                .is_some_and(|request| request.awaits_operator())
+                .then_some("open_decision"),
+            Self::MissingReview => Some("review_certificate"),
+        }
+    }
+}
 
 pub(super) fn merge_settlement_refused_item(
     subject: &Subject<'_>,
@@ -20,7 +46,7 @@ pub(super) fn merge_settlement_refused_item(
     else {
         return Ok(None);
     };
-    let next = next_action(subject, history, &refusal);
+    let standing = standing(subject, history, &refusal);
     let reason = format_reason(&refusal);
     let mut detail = json!({
         "code": refusal.code,
@@ -30,6 +56,13 @@ pub(super) fn merge_settlement_refused_item(
     if let Some(merge_commit) = &refusal.merge_commit {
         detail["merge_commit"] = json!(merge_commit);
     }
+    // Every other code's party follows from the code alone.
+    if refusal.code == MergeSettlementRefusalCode::SettlementRefused
+        && let Some(act) = standing.as_ref().and_then(Standing::operator_act)
+    {
+        detail[OPERATOR_ACT] = json!(act);
+    }
+    let next = next_action(subject, history, &refusal, standing);
     let state = json!({
         "code": refusal.code,
         "pr_number": refusal.pull_request.to_string(),
@@ -154,46 +187,117 @@ fn missing_review_next(subject: &Subject<'_>, refusal: &MergeSettlementRefusal) 
     }
 }
 
-fn standing_hold_or_review_next(
+fn standing(
     subject: &Subject<'_>,
     history: &[TaskHistoryEntry],
     refusal: &MergeSettlementRefusal,
-) -> Option<AttentionNext> {
-    if current_completion_hold(subject.task.status, history).is_some() {
-        let mut next = approve_without_also(
-            subject,
-            "Answer the recorded completion hold by approving the task",
-        );
-        next.also.push(subject.show_next());
-        return Some(next);
+) -> Option<Standing> {
+    match refusal.code {
+        MergeSettlementRefusalCode::SettlementRefused
+            if refusal
+                .reason
+                .contains("required checks lack passing proof")
+                || refusal.reason.contains("lacks passing hosted checks") =>
+        {
+            return Some(Standing::CheckProof);
+        }
+        MergeSettlementRefusalCode::SettlementRefused
+        | MergeSettlementRefusalCode::ApprovalInsufficient => {}
+        MergeSettlementRefusalCode::NotApproved
+        | MergeSettlementRefusalCode::UnmetCriteriaHeld
+        | MergeSettlementRefusalCode::UnverifiedMergedHead => return None,
     }
-    let open_decision = decision_requests_from_history(subject.task, history, None, subject.now)
-        .into_iter()
-        .find(|request| request.state == DecisionRequestState::Open);
-    if open_decision.is_some()
-        || refusal
-            .reason
-            .contains("an operator decision is still open")
-        || refusal.reason.contains("The operator answers the decision")
-    {
-        return Some(open_decision_next(subject, open_decision.as_ref()));
+    if let Some(hold) = current_completion_hold(subject.task.status, history) {
+        let names_hold = match refusal.code {
+            // A session link names a recorded hold with this sentence; a
+            // completion.hold rule match carries `hold.summary()` to relink.
+            MergeSettlementRefusalCode::ApprovalInsufficient => {
+                refusal.reason.contains("The operator answers the hold:")
+            }
+            MergeSettlementRefusalCode::SettlementRefused => {
+                refusal.reason.contains(&hold.summary())
+                    || refusal.reason.contains("The operator answers the hold:")
+            }
+            MergeSettlementRefusalCode::NotApproved
+            | MergeSettlementRefusalCode::UnmetCriteriaHeld
+            | MergeSettlementRefusalCode::UnverifiedMergedHead => false,
+        };
+        if names_hold {
+            return Some(Standing::CompletionHold);
+        }
     }
     if refusal
         .reason
-        .contains("the required review does not cover")
+        .contains("an operator decision is still open")
+        || refusal.reason.contains("The operator answers the decision")
     {
-        return Some(missing_review_next(subject, refusal));
+        let mut open: Vec<_> =
+            decision_requests_from_history(subject.task, history, None, subject.now)
+                .into_iter()
+                .filter(|request| request.state == DecisionRequestState::Open)
+                .collect();
+        // The operator's own decision comes first.
+        open.sort_by_key(|request| !request.awaits_operator());
+        return Some(Standing::Decision(open.into_iter().next().map(Box::new)));
     }
-    None
+    refusal
+        .reason
+        .contains("the required review does not cover")
+        .then_some(Standing::MissingReview)
+}
+
+fn standing_next(
+    subject: &Subject<'_>,
+    refusal: &MergeSettlementRefusal,
+    standing: Standing,
+) -> AttentionNext {
+    match standing {
+        Standing::CheckProof => check_proof_next(subject, refusal),
+        Standing::CompletionHold => {
+            let mut next = approve_without_also(
+                subject,
+                "Answer the recorded completion hold by approving the task",
+            );
+            next.also.push(subject.show_next());
+            next
+        }
+        Standing::Decision(request) => open_decision_next(subject, request.as_deref()),
+        Standing::MissingReview => missing_review_next(subject, refusal),
+    }
+}
+
+fn check_proof_next(subject: &Subject<'_>, refusal: &MergeSettlementRefusal) -> AttentionNext {
+    AttentionNext {
+        summary: format!(
+            "Inspect merged PR #{} checks on {} before approving or retrying settlement",
+            refusal.pull_request,
+            short_sha(&refusal.head_sha),
+        ),
+        tool: None,
+        input: None,
+        command: task::inspect_pull_request_command(refusal.pull_request),
+        needs: Vec::new(),
+        also: vec![
+            approve_without_also(
+                subject,
+                "Approve the task after verifying the merged PR checks",
+            ),
+            settle_merged_next(
+                subject,
+                "Retry settlement once verified check evidence is available",
+            ),
+            subject.show_next(),
+        ],
+    }
 }
 
 fn approval_insufficient_next(
     subject: &Subject<'_>,
-    history: &[TaskHistoryEntry],
     refusal: &MergeSettlementRefusal,
+    standing: Option<Standing>,
 ) -> AttentionNext {
-    if let Some(next) = standing_hold_or_review_next(subject, history, refusal) {
-        return next;
+    if let Some(standing) = standing {
+        return standing_next(subject, refusal, standing);
     }
     if refusal.reason.contains("The operator answers the hold:") {
         let mut next = settle_merged_next(
@@ -229,6 +333,7 @@ fn next_action(
     subject: &Subject<'_>,
     history: &[TaskHistoryEntry],
     refusal: &MergeSettlementRefusal,
+    standing: Option<Standing>,
 ) -> AttentionNext {
     match refusal.code {
         // Only the operator's own link approves the head that merged.
@@ -242,7 +347,7 @@ fn next_action(
             ),
         ),
         MergeSettlementRefusalCode::ApprovalInsufficient => {
-            approval_insufficient_next(subject, history, refusal)
+            approval_insufficient_next(subject, refusal, standing)
         }
         MergeSettlementRefusalCode::UnmetCriteriaHeld => {
             if refusal.reason.contains("recover-claim") {
@@ -319,38 +424,9 @@ fn next_action(
                 subject.show_next(),
             ],
         },
-        MergeSettlementRefusalCode::SettlementRefused
-            if refusal
-                .reason
-                .contains("required checks lack passing proof")
-                || refusal.reason.contains("lacks passing hosted checks") =>
-        {
-            AttentionNext {
-                summary: format!(
-                    "Inspect merged PR #{} checks on {} before approving or retrying settlement",
-                    refusal.pull_request,
-                    short_sha(&refusal.head_sha),
-                ),
-                tool: None,
-                input: None,
-                command: task::inspect_pull_request_command(refusal.pull_request),
-                needs: Vec::new(),
-                also: vec![
-                    approve_without_also(
-                        subject,
-                        "Approve the task after verifying the merged PR checks",
-                    ),
-                    settle_merged_next(
-                        subject,
-                        "Retry settlement once verified check evidence is available",
-                    ),
-                    subject.show_next(),
-                ],
-            }
-        }
         MergeSettlementRefusalCode::SettlementRefused => {
-            if let Some(next) = standing_hold_or_review_next(subject, history, refusal) {
-                return next;
+            if let Some(standing) = standing {
+                return standing_next(subject, refusal, standing);
             }
             let mut next = settle_merged_next(
                 subject,
