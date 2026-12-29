@@ -17,13 +17,13 @@ use crate::app::port;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::ensure_post_deploy_criteria_met;
-use crate::app::task::external_merge::manual_link;
 use crate::app::task::external_merge::model::BacklogDelivery;
 use crate::app::task::external_merge::persistence::owner_publication_revision;
 use crate::app::task::external_merge::refusal::refused;
 use crate::app::task::external_merge::refusal::{
     MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError,
 };
+use crate::app::task::external_merge::{manual_link, session_link};
 use crate::app::task::{TaskPublicationPort, TaskReviewPort, TaskRunReadPort};
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -136,7 +136,11 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
     if let Some(linked) = &candidate.manual_link {
         // The operator's link is the only proof a hand-opened pull request
         // has: it never falls through to the delivery-identity match.
-        return manual_link::linked_delivery_merge(&task.id, linked, matching);
+        let landing = manual_link::linked_delivery_merge(&task.id, linked, matching)?;
+        if let Some(landing) = &landing {
+            session_link::require_approval(rt, &task.id, linked, &landing.merged)?;
+        }
+        return Ok(landing);
     }
     if matches!(
         candidate.backlog_delivery,

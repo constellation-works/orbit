@@ -150,6 +150,8 @@ A pull request opened by hand is not a delivery pull request. It settles its tas
 operator links it with `orbit task update <task-id> --delivery-pr <number> --delivery-head
 <commit>`, and then only from a merge of exactly that head with passing required checks and any
 review Orbit requires of that head.
+Where the host setting `machine.delivery.agent_link` is on, an identified agent session may link
+too, while the pull request is open. See `references/task-fields-projections.md`.
 
 ### `orbit workspace readiness`
 
