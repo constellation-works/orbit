@@ -223,7 +223,10 @@ impl Route {
     }
 
     fn fd(&self) -> i32 {
-        self.session.host_route_fd().expect("the route is open")
+        self.session
+            .host_route_fd()
+            .expect("the route is open")
+            .as_raw_fd()
     }
 }
 
@@ -780,7 +783,10 @@ fn a_stopping_route_lets_go_of_a_call_still_running() {
         session,
         _root,
     } = with_teardown_grace(Duration::from_millis(50), || Route::open(&host));
-    let route = session.host_route_fd().expect("the route is open");
+    let route = session
+        .host_route_fd()
+        .expect("the route is open")
+        .as_raw_fd();
 
     let slow = send_call(route, &call(SLOW));
     host.wait_for_dispatched(1);

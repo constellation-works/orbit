@@ -194,8 +194,9 @@ fn completion_budget_expired_holds_without_intent_and_keeps_failure_with_intent_
     );
 
     // Through `handoff_land` -> `LandingPoll::refresh_base`: an expired
-    // non-skipped base-update reservation propagates `CompletionBudgetExpired`
-    // past `stop_on` so `settle_failure` holds behind `ForgeObservationUnavailable`.
+    // non-skipped base-update reservation holds as `CompletionBudgetExpired`
+    // with no waiting gate, naming the expired reservation instead of waking
+    // the owner waiting-gate sweep.
     let reservation = PrBaseUpdateReservation {
         execution: "handoff-0".into(),
         repository: "owner/repo".into(),
@@ -231,16 +232,16 @@ fn completion_budget_expired_holds_without_intent_and_keeps_failure_with_intent_
             "poll_interval_seconds": 5,
         }),
     )
-    .expect_err("refresh_base expiry must hold");
+    .expect_err("refresh_base expired reservation holds");
     assert!(
         matches!(
             propagated,
             OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                refusal: DeliveryRefusal::CompletionBudgetExpired,
                 ..
             }
         ),
-        "refresh_base expiry must hold as ForgeObservationUnavailable, got {propagated:?}"
+        "refresh_base expired reservation must hold as CompletionBudgetExpired, got {propagated:?}"
     );
     let refresh_updates = refresh_host.updates.lock().expect("updates lock");
     assert_eq!(refresh_updates.len(), 1);
@@ -250,12 +251,26 @@ fn completion_budget_expired_holds_without_intent_and_keeps_failure_with_intent_
     );
     let refresh_refusal: OwnerLandingRefusal =
         serde_json::from_str(&refresh_updates[0].evidence).expect("decode landing refusal");
+    assert_eq!(refresh_refusal.waiting_gate, None);
     assert_eq!(
-        refresh_refusal.waiting_gate,
-        Some(LandingWaitGate::ForgeObservationUnavailable)
-    );
-    assert_eq!(
-        refresh_refusal.observation["completion_budget_expired"],
+        refresh_refusal.observation["base_update_reservation_expired"],
         true
+    );
+    assert_eq!(refresh_refusal.observation["reservation_deadline_ms"], 1);
+    assert_eq!(
+        refresh_refusal.observation["reservation_cause"],
+        "absent_emission"
+    );
+    assert!(
+        refresh_refusal
+            .reason
+            .value
+            .contains("persisted base-update reservation")
+            && refresh_refusal
+                .reason
+                .value
+                .contains("will not retry automatically"),
+        "expected expired-reservation guidance, got: {}",
+        refresh_refusal.reason.value
     );
 }

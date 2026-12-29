@@ -18,7 +18,7 @@ crate::scenario_table!(
 );
 
 /// A fixture whose repository has its landing branch with one unrelated commit.
-pub(super) fn repository() -> Fixture {
+fn repository() -> Fixture {
     let fx = Fixture::new();
     let repo = fx.runtime.base().paths().repo_root.clone();
     settlement_git(&repo, &["init", "-q"]);

@@ -50,7 +50,7 @@ pub(crate) use lifecycle::{
     is_operator_rescue_close, live_local_run_owning, live_local_run_owning_except,
     task_status_transition_allowed, task_status_transition_required_field,
 };
-pub(super) use listed::answer_listed;
+pub(super) use listed::admit_listed;
 pub use listed::{ListedAnswer, ListedTask};
 pub(in crate::app::task) use reject::archive_task_with_identity;
 pub use reject::{delete_task_guarded, reject_task};

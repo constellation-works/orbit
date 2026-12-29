@@ -370,9 +370,6 @@ impl PluginBackendSpec {
             caller_write_rules: Vec::new(),
             unsandboxed: self.sandbox == PluginSandbox::None
                 && self.granted(PluginGrant::Unsandboxed),
-            // Set by `with_callback_session` once the session exists.
-            callback_fd: None,
-            host_route_fd: None,
         })
     }
 

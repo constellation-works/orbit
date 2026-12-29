@@ -103,13 +103,6 @@ pub(crate) trait TaskRunReadPort {
     /// carried completion authority (`completion: done`) or is still live.
     fn delivery_run_authorized_completion(&self, task_id: &str) -> Result<bool, OrbitError>;
 
-    /// Why Attention shows `task` as held in review, if it does.
-    fn review_hold_reason(
-        &self,
-        task: &Task,
-        history: &[TaskHistoryEntry],
-    ) -> Result<Option<String>, OrbitError>;
-
     /// The repairs pull request `pr_number` has spent of its automatic
     /// repair budget, read from the task's repair ledger in `history`.
     fn pr_repairs_spent(

@@ -9,13 +9,15 @@ use orbit_core::app::task::{DashboardAction, DashboardOperation, ListedAnswer, L
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::writes::{self, WebTaskMutationMeta, run_audited_web_task_mutation};
+use super::writes::{
+    self, WebTaskMutationMeta, human_comment_author, run_audited_web_task_mutation,
+};
 use crate::api::routines::dashboard_caller;
 use crate::api::write_caller::WebWriteCaller;
 use crate::api::{bad_request, helpers, map_runtime_error, validate_id};
 use crate::state::{DashboardState, WsCore};
 
-/// The most tasks one list answers. Each may ask the forge what was merged.
+/// The most tasks one list answers.
 const MAX_LISTED_TASKS: usize = 100;
 
 /// Body for `POST /tasks/answer`. An answer that is not a [`ListedAnswer`]
@@ -78,23 +80,19 @@ pub(in crate::api) async fn answer_task_list(
             .map(|entry| {
                 let id = entry.id.clone();
                 // The names and details a single answer's record carries.
-                let (verb, detail) = match body.answer {
-                    ListedAnswer::CloseMerged => (
-                        "close",
-                        json!({ "status": "done", "confirmed_run_count": 0 }),
-                    ),
-                    ListedAnswer::StartProposal => ("approve", json!({})),
-                };
+                let author = human_comment_author(None);
                 let mut meta = WebTaskMutationMeta::new(
                     WebWriteCaller(caller.0.clone()),
-                    verb,
-                    Some(id.clone()),
-                    detail,
+                    "decision_answer",
+                    None,
+                    json!({ "decision_id": entry.request, "answer": body.answer.answer_id() }),
                 );
+                meta.role = Some(author.clone());
                 meta.origin = origin.clone();
                 let action = DashboardAction::AnswerListed {
                     entry,
                     answer: body.answer,
+                    author,
                 };
                 match run_audited_web_task_mutation(&core, meta, action)
                     .and_then(Outcome::into_answer)

@@ -24,7 +24,7 @@ pub fn spawn_under_linux_landlock_boundary(
     env: &orbit_common::Env,
     req: &ExecRequest,
     boundary: &LandlockBoundary,
-    inherited_fds: &[InheritedFd],
+    inherited_fds: &[InheritedFd<'_>],
 ) -> Result<Child, OrbitError> {
     let scope = plugin_scope(&probe(), boundary.deny_tcp)?;
     // Found once, so that `exec` cannot search `PATH` again and start another
@@ -66,7 +66,7 @@ fn spawn_restricted(
     req: &ExecRequest,
     grants: &[LandlockPathGrant],
     scope: Scope,
-    inherited_fds: &[InheritedFd],
+    inherited_fds: &[InheritedFd<'_>],
 ) -> Result<Child, OrbitError> {
     use crate::sandbox_error::sandbox_error;
 
@@ -97,7 +97,7 @@ fn spawn_restricted(
     _req: &ExecRequest,
     _grants: &[LandlockPathGrant],
     _scope: Scope,
-    _inherited_fds: &[InheritedFd],
+    _inherited_fds: &[InheritedFd<'_>],
 ) -> Result<Child, OrbitError> {
     // `plugin_scope` has already refused: there is no Landlock here.
     Err(OrbitError::PolicyDenied(probe().detail))

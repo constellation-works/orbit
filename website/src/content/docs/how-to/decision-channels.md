@@ -116,11 +116,17 @@ question and get the existing request.
 If the filer and act digests match but the bindings have moved, the open request
 is stale:
 
+- Without `--task`, Orbit first returns any current exact match. A stale request
+  with the same filer and ordered act digests remains open when that current
+  request is reused.
 - With `--task` naming its holder, the new request replaces it on that holder,
-  provided every open agent-raised request there is such a stale one.
+  only when every open agent-raised request there is a stale act request from
+  the same filer with the same ordered act digests.
 - Without `--task`, Orbit supersedes the stale requests on holders it filed
   itself, archives each of those holders whose requests have all been superseded
-  or have expired, and files a new holder. A stale request on any other task
+  or have expired, then checks admission for a new holder. The request caps and
+  configured-human-crew requirement can refuse it after the stale requests have
+  been superseded, leaving no new holder. A stale request on any other task
   stays open.
 
 Otherwise, if the holder already has a different open agent or act request — for

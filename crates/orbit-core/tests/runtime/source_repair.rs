@@ -109,9 +109,11 @@ use admission_write_back::{
 };
 use completion::base_wait::{
     completion_requeues_under_base_wait_before_asking_recovery,
+    dismiss_of_a_wait_review_closed_mid_press_reports_the_request_state,
     expired_published_base_wait_settles_through_its_options,
     published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
     push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidance,
+    resident_dismiss_of_a_published_wait_review_is_refused_without_a_forge_read,
     shown_wait_advice_is_dropped_when_the_task_leaves_blocked_mid_read,
 };
 use completion::mutation::{
@@ -1164,6 +1166,8 @@ crate::scenario_table!(
     published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
     shown_wait_advice_is_dropped_when_the_task_leaves_blocked_mid_read,
     push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidance,
+    dismiss_of_a_wait_review_closed_mid_press_reports_the_request_state,
+    resident_dismiss_of_a_published_wait_review_is_refused_without_a_forge_read,
 );
 
 crate::scenario_table!(
