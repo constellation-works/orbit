@@ -1080,6 +1080,10 @@ spec:
       permitted edits and authority boundaries. Derive these rules from that
       workspace, never from Orbit-specific ownership assumptions. Selectors
       alone neither forbid a needed companion edit nor grant a reserved edit.
+      Where those guides state where code belongs, in layout rules or an
+      architecture map, check the place the task names for new code against
+      them, and if it contradicts them, report an `evidence_gaps` entry citing
+      the rule instead of confirming those paths.
       Walk direct and transitive predecessors, visiting each task once with
       `orbit.task.show` and inspecting its description, criteria, plan,
       selectors, status and own predecessors. Read `blocked_by` predecessors
