@@ -1062,6 +1062,50 @@ fn a_conflicting_candidate_is_handed_to_the_implementer_with_its_conflict() {
     let unmerged = git(&checkout, &["diff", "--name-only", "--diff-filter=U"]);
     assert!(unmerged.is_empty(), "no merge state is left behind");
     assert_resume_recorded(&preserved, "resumed_repaired");
+
+    let quoted_file = "résumé\tcase.txt";
+    let git_quoted_spelling = "\"r\\303\\251sum\\303\\251\\tcase.txt\"";
+    let (fixture, host) = Fixture::hosted();
+    commit_file(&fixture.repo, quoted_file, "v1\n");
+    git(&fixture.repo, &["push", "origin", BASE]);
+    let (_, candidate_checkout) = setup_checkout(&host, RESUME_TASK, FAILED_RUN);
+    let candidate = commit_file(&candidate_checkout.path, quoted_file, "candidate\n");
+    host.add_run(job_run(
+        FAILED_RUN,
+        JobRunState::Failed,
+        json!({ "task_ids": [RESUME_TASK] }),
+    ));
+    let preserved = PreservedCandidate {
+        fixture,
+        host,
+        candidate,
+        branch: candidate_checkout.branch,
+    };
+    preserved.preserve_step("validate");
+    preserved.host.set_status(RESUME_TASK, TaskStatus::Backlog);
+    let base = commit_file(&preserved.fixture.repo, quoted_file, "v2\n");
+    preserved.require(&["exit 99"]);
+    let (setup, resumed) = preserved.resumed();
+    assert_resumed("quoted-conflict", &resumed, "resumed_repaired", true);
+    assert_eq!(resumed["repair"]["trigger"], "conflict");
+    assert_eq!(resumed["repair"]["conflicting_paths"], json!([quoted_file]));
+    assert_ne!(
+        resumed["repair"]["conflicting_paths"],
+        json!([git_quoted_spelling]),
+        "quoted Git display text must not be reported as the pathname: {resumed}"
+    );
+    let checkout = workspace(&setup);
+    assert_eq!(head(&checkout), base);
+    let conflicted = read(checkout.join(quoted_file));
+    assert!(
+        conflicted.contains("<<<<<<<")
+            && conflicted.contains("candidate")
+            && conflicted.contains("v2"),
+        "the implementer starts from both sides: {conflicted}"
+    );
+    let unmerged = git(&checkout, &["diff", "--name-only", "--diff-filter=U", "-z"]);
+    assert!(unmerged.is_empty(), "no merge state is left behind");
+    assert_resume_recorded(&preserved, "resumed_repaired");
 }
 
 /// A carried candidate is judged at the final gate; a candidate failure
