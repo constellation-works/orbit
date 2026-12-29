@@ -22,7 +22,7 @@ crate::scenario_table!(
     retargeted_merged_delivery_records_one_refusal
 );
 
-fn query_attention(fx: &Fixture, fields: Value) -> Value {
+pub(super) fn query_attention(fx: &Fixture, fields: Value) -> Value {
     let session = ToolSessionContext {
         effective_capabilities: [McpCapability::Operator].into(),
         ..Default::default()

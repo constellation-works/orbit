@@ -76,6 +76,26 @@ fn assert_doubt(fx: &Fixture, task: &str, code: &str, why: &str, case: &str) {
     assert_eq!(last["code"], code, "{case}: {last}");
 }
 
+/// The single `merge_settlement_refused` attention item for `task`.
+fn settlement_attention(fx: &Fixture, task: &str, case: &str) -> Value {
+    let response = settlement_refusal::query_attention(
+        fx,
+        json!({"kind": "merge_settlement_refused", "task": task}),
+    );
+    let items = response["items"].as_array().expect("attention items");
+    assert_eq!(items.len(), 1, "{case}: {response}");
+    items[0].clone()
+}
+
+fn also_commands(item: &Value) -> Vec<&str> {
+    item["next"]["also"]
+        .as_array()
+        .expect("also array")
+        .iter()
+        .filter_map(|alt| alt["command"].as_str())
+        .collect()
+}
+
 fn a_session_links_only_with_the_setting_on_and_its_link_closes_the_task() {
     for route in Route::ALL {
         let fx = Fixture::new();
@@ -381,6 +401,21 @@ fn a_session_link_written_late_closes_nothing() {
     assert_eq!(link_note["session"]["open_at_link"], false, "{link_note}");
     let why = "was not written while the pull request was open";
     assert_doubt(&fx, &task, "not_approved", why, "written after the merge");
+    let item = settlement_attention(&fx, &task, "written after the merge");
+    assert_eq!(item["detail"]["code"], "not_approved", "{item}");
+    assert!(item["next"]["tool"].is_null(), "{item}");
+    assert!(
+        item["next"]["command"].as_str().unwrap().contains(&format!(
+            "task update {task} --delivery-pr {REVIEW_PR} --delivery-head {REVIEW_HEAD}"
+        )),
+        "{item}"
+    );
+    assert!(
+        also_commands(&item)
+            .iter()
+            .any(|cmd| cmd.contains(&format!("task show {task}"))),
+        "{item}"
+    );
     link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the operator approves the merged head");
     assert_eq!(fx.settle_all().len(), 1);
     fx.assert_done(&task, "closed on the operator's approval");
@@ -432,11 +467,50 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
     assert_doubt(&fx, &task, code, why, "a required review");
     let remedy = "Only Orbit's review certificate for that head ends this";
     assert_doubt(&fx, &task, code, remedy, "its remedy");
+    let item = settlement_attention(&fx, &task, "missing review certificate");
+    assert_eq!(item["detail"]["code"], code, "{item}");
+    let cmd = item["next"]["command"].as_str().unwrap();
+    assert!(cmd.contains(&format!("gh pr view {REVIEW_PR}")), "{item}");
+    assert!(!cmd.contains("--delivery-pr"), "{item}");
+    assert!(
+        item["next"]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("linking again will not clear it"),
+        "{item}"
+    );
+    let alts = also_commands(&item);
+    assert!(
+        alts.iter()
+            .any(|alt| alt.contains(&format!("task update {task} --approve")))
+            && alts
+                .iter()
+                .any(|alt| alt.contains(&format!("task settle-merged {task}")))
+            && alts
+                .iter()
+                .any(|alt| alt.contains(&format!("task show {task}"))),
+        "{item}"
+    );
     // An operator's link meets the same required review.
     link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the operator links the head");
     for route in Route::ALL {
         route.refusal(&fx, &task, "review also holds an operator's link");
     }
+    let op_item = settlement_attention(&fx, &task, "operator link missing review");
+    assert_eq!(op_item["detail"]["code"], "settlement_refused", "{op_item}");
+    assert!(
+        op_item["next"]["command"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("gh pr view {REVIEW_PR}")),
+        "{op_item}"
+    );
+    assert!(
+        also_commands(&op_item)
+            .iter()
+            .any(|alt| alt.contains(&format!("task update {task} --approve"))),
+        "{op_item}"
+    );
     record_review(&fx, &task, REVIEW_HEAD, |_| {});
     assert_eq!(fx.settle_all().len(), 1, "Orbit's certificate ends it");
     fx.assert_done(&task, "reviewed at the linked head");
@@ -465,12 +539,39 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
         "agent_request".into(),
         Utc::now(),
     );
+    let request_id = request.id.clone();
     let note = serde_json::to_string(&request).unwrap();
     append_history(&fx, &task, DECISION_REQUESTED_EVENT, note);
     merge_linked(&fx);
     let why = "an operator decision is still open";
     assert_doubt(&fx, &task, code, why, "an open decision");
     assert_doubt(&fx, &task, code, "answers the decision", "its remedy");
+    let item = settlement_attention(&fx, &task, "open decision");
+    assert_eq!(item["detail"]["code"], code, "{item}");
+    assert_eq!(item["next"]["tool"], "orbit.decision", "{item}");
+    assert_eq!(item["next"]["input"]["action"], "show", "{item}");
+    assert_eq!(item["next"]["input"]["id"], request_id, "{item}");
+    let cmd = item["next"]["command"].as_str().unwrap();
+    assert!(
+        cmd.contains(&format!("decision show {request_id}")),
+        "{item}"
+    );
+    assert!(!cmd.contains("--delivery-pr"), "{item}");
+    let alts = also_commands(&item);
+    assert!(
+        alts.iter()
+            .any(|alt| alt.contains(&format!("decision answer {request_id} 'accept'")))
+            && alts
+                .iter()
+                .any(|alt| alt.contains(&format!("decision answer {request_id} 'hold'")))
+            && alts
+                .iter()
+                .any(|alt| alt.contains(&format!("task settle-merged {task}")))
+            && alts
+                .iter()
+                .any(|alt| alt.contains(&format!("task show {task}"))),
+        "{item}"
+    );
 }
 
 /// A workspace with a `paths` hold rule on `guarded`, whose pull request
@@ -525,6 +626,28 @@ fn a_session_link_is_held_by_a_hold_rule_that_matches_its_diff() {
                 .as_str()
                 .unwrap()
                 .to_string();
+            let item = settlement_attention(&fx, &task, "matched completion hold rule");
+            assert_eq!(item["detail"]["code"], "approval_insufficient", "{item}");
+            assert!(item["next"]["tool"].is_null(), "{item}");
+            assert!(
+                item["next"]["summary"]
+                    .as_str()
+                    .unwrap()
+                    .contains("completion hold rule"),
+                "{item}"
+            );
+            assert!(
+                item["next"]["command"].as_str().unwrap().contains(&format!(
+                    "task update {task} --delivery-pr {REVIEW_PR} --delivery-head {head}"
+                )),
+                "{item}"
+            );
+            assert!(
+                also_commands(&item)
+                    .iter()
+                    .any(|cmd| cmd.contains(&format!("task show {task}"))),
+                "{item}"
+            );
             link(&fx, &task, REVIEW_PR, &head).expect("the operator approves the head");
             assert_eq!(fx.settle_all().len(), 1, "the operator's link ends it");
         } else {
@@ -587,6 +710,22 @@ fn a_recorded_task_hold_keeps_a_session_link_open() {
     assert_doubt(&fx, &task, code, why, "a recorded hold");
     let remedy = format!("orbit task update {task} --approve");
     assert_doubt(&fx, &task, code, &remedy, "its remedy");
+    let item = settlement_attention(&fx, &task, "recorded completion hold");
+    assert_eq!(item["detail"]["code"], code, "{item}");
+    assert_eq!(item["next"]["tool"], "orbit.task.update", "{item}");
+    assert_eq!(item["next"]["input"]["status"], "done", "{item}");
+    let cmd = item["next"]["command"].as_str().unwrap();
+    assert!(
+        cmd.contains(&format!("task update {task} --approve")),
+        "{item}"
+    );
+    assert!(!cmd.contains("--delivery-pr"), "{item}");
+    assert!(
+        also_commands(&item)
+            .iter()
+            .any(|alt| alt.contains(&format!("task show {task}"))),
+        "{item}"
+    );
     link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the operator links the head");
     for route in Route::ALL {
         route.refusal(
@@ -595,6 +734,16 @@ fn a_recorded_task_hold_keeps_a_session_link_open() {
             "the hold also stands against an operator's link",
         );
     }
+    let op_item = settlement_attention(&fx, &task, "operator link recorded hold");
+    assert_eq!(op_item["detail"]["code"], "settlement_refused", "{op_item}");
+    assert_eq!(op_item["next"]["tool"], "orbit.task.update", "{op_item}");
+    assert!(
+        op_item["next"]["command"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("task update {task} --approve")),
+        "{op_item}"
+    );
     task::approve_task(&fx.runtime, &task, None, None).expect("approval answers the hold");
     fx.assert_done(&task, "the operator answered the hold");
 }
