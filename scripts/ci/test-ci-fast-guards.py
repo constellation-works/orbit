@@ -6357,6 +6357,43 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         self.assertNotIn(f"{self.DOC}:2", result.stderr)
         self.assertNotIn(f"{self.DOC}:4", result.stderr)
 
+    def test_ended_at_matches_only_at_word_boundaries(self):
+        label = "ended at"
+        self.panel.write_text(f'export const title = "{label}";\n')
+        self.git("add", ".")
+        self.git("commit", "-qm", "ended at label base")
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        cases = (
+            # Triggering input: the label is only the suffix of a longer word.
+            ("word-suffix false positive",
+             "# Overview\n\nConsent is suspended at the recorded digest.\n", True),
+            # Near variant on the other edge: the label's last word is only
+            # the prefix of a longer word.
+            ("word-prefix false positive",
+             "# Overview\n\nThe run ended atomically, without a crash.\n", True),
+            # Genuine reference adjacent to punctuation on both sides.
+            ("punctuation-adjacent genuine reference",
+             "# Overview\n\nThe tooltip said (ended at) noon.\n", False),
+            # Unrelated control: neither the label nor its suffix word appears.
+            ("unrelated control",
+             "# Overview\n\nThe channel resumed at dawn.\n", True),
+        )
+        for name, text, passes in cases:
+            with self.subTest(name=name):
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.git("clean", "-qfd")
+                self.panel.write_text("export const title = 'New Panel';\n")
+                self.doc.write_text(text)
+                result = self.run_check()
+                if passes:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertNotIn(label, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(f'"{label}"', result.stderr)
+                    self.assertIn(self.PANEL, result.stderr)
+                    self.assertIn(f"{self.DOC}:3", result.stderr)
+
     def remove_label_keeping(self, retained):
         """Remove the panel's label while other first-party files keep `retained`."""
         # Start from the last committed base even when a previous subtest
