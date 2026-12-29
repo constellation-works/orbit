@@ -33,6 +33,18 @@ pub struct PrBaseUpdateReservation {
     pub evidence: Value,
 }
 
+impl PrBaseUpdateReservation {
+    /// Whether the original deadline still limits later attempts. Base-inherited
+    /// and auto-fix refreshes (`base_inherited_refresh`, `inherited`,
+    /// `auto_fix_landed`) manage their own later retries.
+    pub fn bounds_later_attempts(&self) -> bool {
+        !matches!(
+            self.evidence.get("cause").and_then(Value::as_str),
+            Some(PR_BASE_INHERITED_REFRESH_CAUSE | "inherited" | "auto_fix_landed")
+        )
+    }
+}
+
 /// Why a base-update admission was refused. Consumers match the variant,
 /// never the rendered message; `Display` preserves the historical wording.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,18 +135,6 @@ pub fn latest_pr_base_update_reservation(
         .find(|row| {
             row.repository == repository && row.pr_number.parse::<u64>().ok() == Some(pr_number)
         }))
-}
-
-impl PrBaseUpdateReservation {
-    /// Whether the original deadline still limits later attempts. Base-inherited
-    /// and auto-fix refreshes (`base_inherited_refresh`, `inherited`,
-    /// `auto_fix_landed`) manage their own later retries.
-    pub fn bounds_later_attempts(&self) -> bool {
-        !matches!(
-            self.evidence.get("cause").and_then(Value::as_str),
-            Some(PR_BASE_INHERITED_REFRESH_CAUSE | "inherited" | "auto_fix_landed")
-        )
-    }
 }
 
 /// One update per repository/PR, or at most three for one handoff's

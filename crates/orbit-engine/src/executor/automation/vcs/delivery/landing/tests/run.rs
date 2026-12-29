@@ -12,23 +12,19 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use crate::context::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate};
 use crate::executor::automation::vcs::delivery::landing::run::{
     LandingPass, handoff_land, settle_failure,
 };
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::operations::completion_deadline::with_prerequisite_clock;
 use crate::impl_test_host;
 
 #[derive(Default)]
 struct RecordingHost {
     updates: Mutex<Vec<HandoffLandingUpdate>>,
     history: Vec<TaskHistoryEntry>,
-    /// A clock to move forward when the history is read.
-    clock_on_history: Option<(Arc<AtomicU64>, u64)>,
 }
 
 impl_test_host! {
@@ -60,9 +56,6 @@ impl_test_host! { impl RuntimeHostRunSettings for RecordingHost {} }
 impl_test_host! {
     impl RunLifecycle for RecordingHost {
         fn get_task_history(&self, _task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-            if let Some((clock, to)) = &self.clock_on_history {
-                clock.store(*to, Ordering::SeqCst);
-            }
             Ok(self.history.clone())
         }
     }
@@ -230,7 +223,6 @@ fn completion_budget_expired_holds_without_intent_and_keeps_failure_with_intent_
             surface: None,
             caller: None,
         }],
-        ..RecordingHost::default()
     };
     let propagated = handoff_land(
         &refresh_host,
@@ -281,70 +273,4 @@ fn completion_budget_expired_holds_without_intent_and_keeps_failure_with_intent_
         "expected expired-reservation guidance, got: {}",
         refresh_refusal.reason.value
     );
-}
-
-/// A reservation that is still running does not turn a spent attempt into an
-/// expired reservation: the stop stays behind the forge gate and is retried.
-#[test]
-fn a_spent_attempt_with_a_live_reservation_stays_retryable() {
-    const NOW_MS: u64 = 1_800_000_000_000;
-    let reservation = PrBaseUpdateReservation {
-        execution: "handoff-0".into(),
-        repository: "owner/repo".into(),
-        pr_number: "42".into(),
-        head_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
-        head_branch: "task/example".into(),
-        base_branch: "agent-main".into(),
-        base_sha: "cccccccccccccccccccccccccccccccccccccccc".into(),
-        deadline_ms: NOW_MS + 3_600_000,
-        evidence: json!({ "cause": "absent_emission" }),
-    };
-    let clock = Arc::new(AtomicU64::new(NOW_MS));
-    let host = RecordingHost {
-        history: vec![TaskHistoryEntry {
-            actor: None,
-            at: Utc::now(),
-            by: "system".into(),
-            event: PR_BASE_UPDATE_RESERVED_EVENT.into(),
-            note: Some(serde_json::to_string(&reservation).expect("serialize reservation")),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: None,
-            surface: None,
-            caller: None,
-        }],
-        // Past the attempt's 30 seconds, well inside the reservation.
-        clock_on_history: Some((Arc::clone(&clock), NOW_MS + 60_000)),
-        ..RecordingHost::default()
-    };
-    let input = json!({
-        "handoff_id": "handoff-1",
-        "max_wait_seconds": 30,
-        "poll_interval_seconds": 5,
-    });
-    let held = with_prerequisite_clock(
-        move || clock.load(Ordering::SeqCst),
-        |_, _| {},
-        || handoff_land(&host, &input),
-    )
-    .expect_err("a spent attempt holds");
-    assert!(
-        matches!(
-            held,
-            OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::ForgeObservationUnavailable,
-                ..
-            }
-        ),
-        "{held:?}"
-    );
-    let updates = host.updates.lock().expect("updates lock");
-    let refusal: OwnerLandingRefusal =
-        serde_json::from_str(&updates[0].evidence).expect("decode landing refusal");
-    assert_eq!(
-        refusal.waiting_gate,
-        Some(LandingWaitGate::ForgeObservationUnavailable)
-    );
-    assert_eq!(refusal.observation["completion_budget_expired"], true);
 }
