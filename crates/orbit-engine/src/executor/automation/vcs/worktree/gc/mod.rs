@@ -1,3 +1,4 @@
+mod autostash;
 mod classify;
 mod collector;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

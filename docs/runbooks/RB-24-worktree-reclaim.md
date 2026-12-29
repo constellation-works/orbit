@@ -253,6 +253,26 @@ six contain index stages 0 through 3 as trees. This preserves unmerged
 versions and edits as well as the branch's unpublished commits. A dry run
 reports `would_remove` without creating the ref.
 
+A rebase run with `--autostash` puts the staged and unstaged edits aside before
+it starts, and records them only in a file under the rebase state directory.
+Collection saves that stash commit as the recovery ref's parent 7. To get the
+edits back, check out the original branch commit and apply it with its index:
+
+```bash
+git worktree add --detach <directory> '<ref>^2'
+```
+
+```bash
+git -C <directory> stash apply --index '<ref>^7'
+```
+
+`skipped:autostash_unsaved` keeps a worktree whose put-aside edits are not
+proven saved: the state file cannot be read or does not name a complete commit,
+or the worktree is back on a branch while the file remains. `detail` says which.
+For a worktree back on its branch, run `git rebase --quit` in it: Git moves the
+edits to the stash list, which the repository keeps, and the next sweep can
+collect the worktree.
+
 Inspect the reported ref with `git show <ref>:<path>` for working content, `git show <ref>^2` for the original branch, or `git show <ref>^<stage-parent>:<path>` for an index version (parent 3 is stage 0, through parent 6 for stage 3). This is a recovery snapshot, not a resumable rebase. Keep the ref until its content is no longer needed; delete it explicitly with `git update-ref -d <ref>` when finished. If the snapshot cannot preserve the candidate or changes during collection, GC retains the worktree. In particular, an ignored path in the index keeps it: a scratch index could miss that path’s separate working version.
 
 ### Restore from a rescue patch and manage patch storage

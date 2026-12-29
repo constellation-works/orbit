@@ -5,6 +5,7 @@ use orbit_types::workflow::JobRun;
 use std::fs;
 use std::path::Path;
 
+use super::autostash;
 use super::leftovers::worker_may_be_alive;
 use super::paths::{branch_name, removal_bytes};
 use super::rescue::delete_run_branch;
@@ -183,6 +184,14 @@ pub(super) fn rescue_rebase_worktree(
         report.detail = Some(reason);
         Ok(report)
     };
+    let put_aside = match autostash::commits(env, path) {
+        Ok(value) => value,
+        Err(reason) => {
+            report.action = autostash::UNSAVED_ACTION.into();
+            report.detail = Some(reason);
+            return Ok(report);
+        }
+    };
     let before = match snapshot(env, path, branch) {
         Ok(value) => value,
         Err(reason) => return retain(report, format!("rebase recovery refused: {reason}")),
@@ -224,11 +233,14 @@ pub(super) fn rescue_rebase_worktree(
             Err(error) => return retain(report, format!("cannot preserve index: {error}")),
         }
     }
+    // Parents from 7 carry the edits `rebase --autostash` put aside, each as
+    // the stash commit Git made of them.
+    parents.extend(put_aside.iter().cloned());
     let message = format!(
         concat!(
             "Orbit interrupted rebase recovery\n\nRun: {}\nBranch: {}\n",
             "Tree: working files; parents 1-2: detached HEAD and original branch; ",
-            "parents 3-6: index stages 0-3."
+            "parents 3-6: index stages 0-3; parent 7, if present: autostashed edits."
         ),
         run.run_id, branch
     );
@@ -258,7 +270,8 @@ pub(super) fn rescue_rebase_worktree(
         commit: saved,
     });
     match snapshot(env, path, branch) {
-        Ok(current) if current == before => {}
+        Ok(current)
+            if current == before && autostash::commits(env, path).as_ref() == Ok(&put_aside) => {}
         _ => {
             return retain(
                 report,

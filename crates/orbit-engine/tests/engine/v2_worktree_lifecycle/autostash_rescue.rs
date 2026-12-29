@@ -1,0 +1,194 @@
+//! A rebase started with `--autostash` keeps the edits it put aside only in a
+//! file under its state directory, so collecting the worktree must save them
+//! first or keep it.
+
+use super::dirty_rescue::{expire_unreachable_objects, git_ok};
+use super::*;
+
+const RUN_ID: &str = "jrun-autostash-gc";
+
+const TASK_ID: &str = "T-AUTOSTASH-GC";
+
+/// A settled task's checkout stopped on a conflict, with one tracked file
+/// whose staged and unstaged edits Git put aside before the rebase.
+struct StoppedRebase {
+    fixture: Fixture,
+    host: LifecycleHost,
+    checkout: Checkout,
+    autostash: PathBuf,
+}
+
+impl StoppedRebase {
+    fn new(backend: &str) -> Self {
+        let fixture = Fixture::new();
+        let host = LifecycleHost::new(&fixture.repo);
+        let (_, checkout) = setup_checkout(&host, TASK_ID, RUN_ID);
+        let path = &checkout.path;
+        // The conflict is on the last commit, so HEAD already holds the notes.
+        commit_file(path, "notes.txt", "committed\n");
+        commit_file(path, "base.txt", "branch version\n");
+        commit_file(&fixture.repo, "base.txt", "base version\n");
+        fs::write(path.join("notes.txt"), "staged before rebase\n").unwrap();
+        git(path, &["add", "notes.txt"]);
+        fs::write(path.join("notes.txt"), "unstaged before rebase\n").unwrap();
+        assert!(!git_ok(
+            path,
+            &["rebase", backend, "--autostash", "agent-main"]
+        ));
+        assert_eq!(
+            fs::read_to_string(path.join("notes.txt")).unwrap(),
+            "committed\n"
+        );
+        let admin = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"]));
+        let state = if backend == "--merge" {
+            "rebase-merge"
+        } else {
+            "rebase-apply"
+        };
+        let autostash = admin.join(state).join("autostash");
+        assert!(autostash.is_file(), "{backend}");
+        host.set_status(TASK_ID, TaskStatus::Done);
+        Self {
+            fixture,
+            host,
+            checkout,
+            autostash,
+        }
+    }
+
+    fn collect(&self, delete: bool) -> orbit_engine::WorktreeGcResult {
+        let run = job_run(RUN_ID, JobRunState::Failed, setup_input(&[TASK_ID], RUN_ID));
+        orbit_engine::collect_worktrees(
+            &self.fixture.repo,
+            std::slice::from_ref(&run),
+            &self.host,
+            &orbit_engine::WorktreeGcOptions {
+                delete,
+                rescue_dirty: true,
+                run_id: Some(RUN_ID.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn assert_kept(&self, case: &str) {
+        for delete in [false, true] {
+            let report = &self.collect(delete).reports[0];
+            assert_eq!(
+                report.action, "skipped:autostash_unsaved",
+                "{case}: {report:?}"
+            );
+            assert!(report.detail.is_some(), "{case}: {report:?}");
+            assert!(self.checkout.path.exists(), "{case}");
+            assert!(self.autostash.exists(), "{case}");
+        }
+    }
+}
+
+fn the_edits_put_aside_outlive_the_collected_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = StoppedRebase::new(backend);
+        let repo = &stopped.fixture.repo;
+        let dry = stopped.collect(false);
+        assert_eq!(dry.reports[0].action, "would_remove", "{backend}: {dry:?}");
+        let result = stopped.collect(true);
+        let report = &result.reports[0];
+        assert_eq!(report.action, "removed", "{backend}: {report:?}");
+        assert!(!stopped.checkout.path.exists(), "{backend}");
+        let recovery = &report.recovery.as_ref().unwrap().location;
+        expire_unreachable_objects(repo);
+
+        // The restore an operator runs: the original branch commit, then the
+        // edits with their index.
+        let restore = stopped.fixture.repo.parent().unwrap().join("restore");
+        let restore_path = restore.to_str().unwrap();
+        let tip = format!("{recovery}^2");
+        git(repo, &["worktree", "add", "--detach", restore_path, &tip]);
+        let autostash = format!("{recovery}^7");
+        git(&restore, &["stash", "apply", "--index", &autostash]);
+        assert_eq!(
+            fs::read_to_string(restore.join("notes.txt")).unwrap(),
+            "unstaged before rebase\n",
+            "{backend}"
+        );
+        assert_eq!(
+            git(&restore, &["show", ":notes.txt"]),
+            "staged before rebase",
+            "{backend}"
+        );
+    }
+}
+
+fn an_autostash_that_cannot_be_proven_saved_keeps_the_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = StoppedRebase::new(backend);
+        let oid = fs::read_to_string(&stopped.autostash).unwrap();
+
+        // A name Git could resolve is not the recorded commit.
+        fs::write(&stopped.autostash, "HEAD\n").unwrap();
+        stopped.assert_kept("not an object id");
+
+        fs::remove_file(&stopped.autostash).unwrap();
+        fs::create_dir(&stopped.autostash).unwrap();
+        stopped.assert_kept("unreadable file");
+        fs::remove_dir(&stopped.autostash).unwrap();
+
+        fs::write(&stopped.autostash, &oid).unwrap();
+        let spec = format!("{}:notes.txt", oid.trim());
+        let blob = git(&stopped.fixture.repo, &["rev-parse", &spec]);
+        let object = stopped
+            .fixture
+            .repo
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]);
+        fs::remove_file(object).unwrap();
+        stopped.assert_kept("missing content");
+    }
+}
+
+fn a_branch_checked_out_over_the_rebase_keeps_the_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = StoppedRebase::new(backend);
+        let path = &stopped.checkout.path;
+        git(path, &["checkout", "--force", &stopped.checkout.branch]);
+        assert!(stopped.autostash.is_file(), "{backend}");
+        assert_eq!(git(path, &["status", "--porcelain"]), "", "{backend}");
+        stopped.assert_kept("clean on its branch");
+
+        fs::write(path.join("notes.txt"), "later edit\n").unwrap();
+        stopped.assert_kept("dirty on its branch");
+
+        // What the report tells the operator to run.
+        git(path, &["checkout", "--", "notes.txt"]);
+        git(path, &["rebase", "--quit"]);
+        let result = stopped.collect(true);
+        assert_eq!(result.reports[0].action, "removed", "{result:?}");
+        assert_eq!(
+            git(&stopped.fixture.repo, &["show", "stash@{0}:notes.txt"]),
+            "unstaged before rebase",
+            "{backend}"
+        );
+    }
+}
+
+#[test]
+fn autostash_gc_contracts() {
+    isolated_in(module_path!(), "autostash_gc_contracts", || {
+        crate::git_fixture::run_scenarios(&[
+            (
+                "the_edits_put_aside_outlive_the_collected_worktree",
+                the_edits_put_aside_outlive_the_collected_worktree,
+            ),
+            (
+                "an_autostash_that_cannot_be_proven_saved_keeps_the_worktree",
+                an_autostash_that_cannot_be_proven_saved_keeps_the_worktree,
+            ),
+            (
+                "a_branch_checked_out_over_the_rebase_keeps_the_worktree",
+                a_branch_checked_out_over_the_rebase_keeps_the_worktree,
+            ),
+        ]);
+    });
+}
