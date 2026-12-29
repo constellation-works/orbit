@@ -101,6 +101,12 @@ impl From<OrbitError> for SweepMergeError {
     }
 }
 
+/// The command Orbit suggests for a look at pull request `number`. Without
+/// `--json`, older `gh` versions ask GitHub for a field it retired and fail.
+pub(crate) fn inspect_pull_request_command(number: u64) -> String {
+    format!("gh pr view {number} --json url,state,headRefOid,mergeStateStatus,statusCheckRollup")
+}
+
 /// The newest sweep settlement refusal recorded during `task`'s current
 /// `review` episode, along with when it was recorded.
 ///
