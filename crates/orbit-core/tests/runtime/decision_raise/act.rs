@@ -672,19 +672,23 @@ fn unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises() {
         "{anon_err}"
     );
 
-    // One MCP session cannot exceed 5 open requests even across distinct `model` claims.
+    // One MCP session cannot exceed 5 open requests even across distinct `model`
+    // claims, nor when some records hold its ID in clear and some its digest.
+    let session = "0a7a2f0e-3c56-4a0e-9d43-6f1f6f0b7c11";
+    let digest = orbit_types::identity::session_id_digest(session).unwrap();
     let models = ["claude", "codex", "gemini", "grok", "muse"];
     let mut first_holder_id = String::new();
     let mut first_request_id = String::new();
     for (index, model) in models.iter().enumerate() {
-        let raised = call_with_session("mcp-session-a", Some(model), &targets[index]).unwrap();
+        let form = if index % 2 == 0 { session } else { &digest };
+        let raised = call_with_session(form, Some(model), &targets[index]).unwrap();
         if index == 0 {
             first_holder_id = raised["task_id"].as_str().unwrap().to_string();
             first_request_id = raised["id"].as_str().unwrap().to_string();
         }
     }
     let task_count_at_cap = task::list_task_metadata(fx.runtime.stored()).unwrap().len();
-    let session_capped = call_with_session("mcp-session-a", Some("muse"), &targets[5]).unwrap_err();
+    let session_capped = call_with_session(session, Some("muse"), &targets[5]).unwrap_err();
     assert!(
         session_capped.to_string().contains("MCP session"),
         "{session_capped}"
@@ -712,7 +716,7 @@ fn unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises() {
             },
         )
         .unwrap();
-    let reopened = call_with_session("mcp-session-a", Some("claude"), &targets[6]).unwrap();
+    let reopened = call_with_session(&digest, Some("claude"), &targets[6]).unwrap();
     assert_eq!(reopened["deduplicated"], false);
     assert_eq!(status(&fx, &first_holder_id), TaskStatus::Archived);
 }
