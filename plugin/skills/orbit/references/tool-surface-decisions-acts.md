@@ -130,9 +130,9 @@ The bindings record, at the raise:
   task IDs in the input, such as `dependencies` on `orbit.task.add`, are not
   bound. With `task_id` on the raise, the match is limited to that holder.
 
-Without `task_id`, Orbit returns a current exact match before scanning for
-stale requests; a stale request with the same filer and digests stays open
-when reused.
+Without `task_id`, Orbit returns a current match before stale
+requests; a stale request with the same filer and ordered act digests
+stays open when Orbit reuses the current exact match.
 
 When the filer and act digests match an open request but its bindings have moved:
 
