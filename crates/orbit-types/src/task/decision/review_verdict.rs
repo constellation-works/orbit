@@ -27,6 +27,10 @@ pub struct RecordedReviewVerdict {
     pub pull_request: String,
     /// The reviewer's name as the write recorded it.
     pub reviewer: String,
+    /// Whether the reviewer reported a security review. False on a record
+    /// written before reviewers could say so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub security_review: bool,
 }
 
 impl RecordedReviewVerdict {

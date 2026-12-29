@@ -891,6 +891,7 @@ fn attempt_completion(
                             evidence: vec!["execution_summary".into()],
                             expected_run_id: task.job_run_id.clone(),
                             expected_head: None,
+                            security_review: false,
                         },
                         complete: true,
                     },

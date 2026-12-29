@@ -177,6 +177,7 @@ impl Delivery {
                     evidence,
                     expected_run_id: task.job_run_id.clone(),
                     expected_head: Some(head.into()),
+                    security_review: false,
                 },
             },
         };
@@ -470,6 +471,7 @@ fn an_approved_handoff_loses_the_label() {
             head: head.clone(),
             pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
             reviewer: "codex".into(),
+            security_review: false,
         }),
     ));
     // An open claim refuses a verdict, so this one came before it.

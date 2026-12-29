@@ -46,6 +46,7 @@ fn request(f: &Fixture, observed: &DesktopTaskSnapshot, key: &str) -> DesktopTas
                 evidence: vec!["execution_summary".into()],
                 expected_run_id: observed.task.job_run_id.clone(),
                 expected_head: observed.reviewed_head.clone(),
+                security_review: false,
             },
         },
     }

@@ -64,6 +64,10 @@ pub struct DesktopReviewVerdict {
     pub evidence: Vec<String>,
     pub expected_run_id: Option<String>,
     pub expected_head: Option<String>,
+    /// Whether the reviewer reports this as a security review of that head.
+    /// Left out when false, so an earlier client's request digest holds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub security_review: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

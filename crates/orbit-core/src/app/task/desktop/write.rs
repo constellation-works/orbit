@@ -316,6 +316,7 @@ pub fn desktop_task_write(
                             head,
                             pull_request: url,
                             reviewer: actor.clone(),
+                            security_review: verdict.security_review,
                         };
                         append_history.push(
                             TaskHistoryEntry::new(

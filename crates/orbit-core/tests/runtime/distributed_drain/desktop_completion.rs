@@ -695,6 +695,7 @@ fn verdict(task: &Value, head: &str, run: &str) -> DesktopReviewVerdict {
         evidence: vec!["execution_summary".into(), PR_URL.into()],
         expected_run_id: Some(run.into()),
         expected_head: Some(head.into()),
+        security_review: false,
     }
 }
 

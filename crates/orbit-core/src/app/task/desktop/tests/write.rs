@@ -224,6 +224,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
                 evidence: vec!["execution_summary".into()],
                 expected_run_id: None,
                 expected_head: Some(PR_HEAD.into()),
+                security_review: false,
             },
             complete: true,
         },

@@ -19,6 +19,8 @@ without repeating its fields; the host still checks them.
   string, `met` is a boolean, and `evidence` is an array of strings.
 - `evidence` is an array of strings.
 - `expected_run_id` and `expected_head` are a string or null.
+- `security_review` is a boolean, false when left out. Set it only when you
+  reviewed that head for security.
 
 `decision`, `rationale`, `criteria` and `evidence` are required. A review write
 also requires `request_id` and `expected_revision` from task show with
@@ -57,7 +59,8 @@ An accepted write on a task with a linked pull request also adds one
 - `decision`: `accept` or `changes_requested`;
 - `head`: the exact head commit the verdict covers;
 - `pull_request`: the pull request URL;
-- `reviewer`: the reviewer's name as recorded.
+- `reviewer`: the reviewer's name as recorded;
+- `security_review`: present, and true, only for a security review.
 
 No extra input is needed. A refused verdict adds no event, and a comment that
 looks like a verdict is not one. `pr.awaiting_approval_label` reads this event.

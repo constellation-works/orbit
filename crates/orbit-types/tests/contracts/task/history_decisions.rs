@@ -475,6 +475,7 @@ fn check_review_verdict_history() {
         head: "a".repeat(40),
         pull_request: "https://github.com/owner/repository/pull/17".into(),
         reviewer: "claude".into(),
+        security_review: false,
     };
     let decision = TaskDecision::ReviewVerdict(verdict.clone());
     let typed = entry(REVIEW_VERDICT_RECORDED_EVENT, None, Some(decision.clone()));

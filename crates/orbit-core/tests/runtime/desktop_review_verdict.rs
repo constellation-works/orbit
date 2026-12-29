@@ -106,6 +106,7 @@ fn review(
                 evidence: owned(verdict_evidence),
                 expected_run_id: None,
                 expected_head: None,
+                security_review: false,
             },
         },
     }
