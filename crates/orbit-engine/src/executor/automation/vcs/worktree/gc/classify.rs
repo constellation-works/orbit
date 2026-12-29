@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::autostash;
 use super::leftovers::{is_failed_removal_leftover, reclaim_failed_removal_leftover};
 use super::parked::{Parked, parked_commits_survive, parked_hold};
 use super::paths::{attributed_task_ids, branch_name, removal_bytes, worktree_lock};
@@ -292,6 +293,11 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
             return Ok(report);
         }
     };
+    if !rebasing && let Some(reason) = autostash::left_behind(process_env, path)? {
+        report.action = autostash::UNSAVED_ACTION.to_string();
+        report.detail = Some(reason);
+        return Ok(report);
+    }
     if rebasing {
         if !options.rescue_dirty {
             report.action = "skipped:dirty_rescue_candidate".to_string();
