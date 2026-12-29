@@ -5,7 +5,9 @@ use orbit_types::task::{
     TaskRelationType, TaskStatus, normalize_task_tags, validate_os_tags,
 };
 
-use super::field::{DocumentOriginals, apply_envelope_fields};
+use super::field::{
+    DocumentOriginals, apply_envelope_fields, guard_claimed_hold_tags, is_operator_hold_change,
+};
 use super::history::{
     OperatorClaimComment, append_comment_rows, append_history_entries, append_status_event,
     classify_operator_claim_comment, guard_claimed_post_deploy_owed, guard_expected_status,
@@ -236,80 +238,104 @@ impl TaskV2Store {
                 "task actor must not be empty".to_string(),
             ));
         }
-        self.with_task_lock(id, || {
-            let mut bundle = self.read_existing_bundle(id)?;
-            let originals = DocumentOriginals::capture(&bundle);
-            let mut pending = self.bundle_store.begin_pending_write(id)?;
-            #[cfg(test)]
-            pending_document_write_checkpoint::run();
-            let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
-            let updated_at = Utc::now();
-            let edits =
-                apply_envelope_fields(&mut bundle, fields, updated_at, &mut pending_events)?;
-            if fields.dependencies.is_some()
-                || fields.source_task_id.is_some()
-                || fields.relations.is_some()
-            {
-                self.registry.validate_task_relations(
-                    &self.workspace_id,
-                    id,
-                    &bundle.envelope.relations,
-                )?;
-            }
-            self.write_document_bodies(id, &mut bundle, fields)?;
-            record_document_events(
-                &mut bundle,
-                fields,
-                &originals,
-                edits.previous_title,
-                updated_at,
-                &mut pending_events,
-            );
+        if is_operator_hold_change(fields) {
+            self.with_task_comment_lock(id, |claimed| self.write_task_document(id, fields, claimed))
+        } else {
+            self.with_task_lock(id, || self.write_task_document(id, fields, false))
+        }
+    }
 
-            let publishes_envelope = edits.changed
-                || fields.hold.is_some()
-                || fields.description.is_some()
-                || fields.acceptance_criteria.is_some()
-                || fields.plan.is_some()
-                || fields.execution_summary.is_some();
-            let sealed_at = if publishes_envelope {
-                Some(match edits.creation_sealed_at {
-                    Some(sealed_at) => sealed_at,
-                    None => {
-                        let context_files = bundle.envelope.context_files.clone();
-                        append_creation_grant(
-                            &mut bundle,
-                            &context_files,
-                            &[],
-                            &fields.actor,
-                            updated_at,
-                            &mut pending_events,
-                        )?
+    /// One document write under the lock its caller took. `claimed` is true
+    /// only for an operator's hold change admitted under an execution claim.
+    fn write_task_document(
+        &self,
+        id: &str,
+        fields: &TaskDocumentUpdateParams,
+        claimed: bool,
+    ) -> Result<crate::contract::TaskRow, OrbitError> {
+        let mut bundle = self.read_existing_bundle(id)?;
+        let originals = DocumentOriginals::capture(&bundle);
+        let mut pending = self.bundle_store.begin_pending_write(id)?;
+        #[cfg(test)]
+        pending_document_write_checkpoint::run();
+        let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
+        let updated_at = Utc::now();
+        let edits = apply_envelope_fields(&mut bundle, fields, updated_at, &mut pending_events)?;
+        if claimed {
+            guard_claimed_hold_tags(&originals.envelope.tags, &bundle.envelope.tags)?;
+        }
+        if fields.dependencies.is_some()
+            || fields.source_task_id.is_some()
+            || fields.relations.is_some()
+        {
+            self.registry.validate_task_relations(
+                &self.workspace_id,
+                id,
+                &bundle.envelope.relations,
+            )?;
+        }
+        self.write_document_bodies(id, &mut bundle, fields)?;
+        record_document_events(
+            &mut bundle,
+            fields,
+            &originals,
+            edits.previous_title,
+            updated_at,
+            &mut pending_events,
+        );
+
+        let publishes_envelope = edits.changed
+            || fields.hold.is_some()
+            || fields.description.is_some()
+            || fields.acceptance_criteria.is_some()
+            || fields.plan.is_some()
+            || fields.execution_summary.is_some();
+        let sealed_at = if publishes_envelope {
+            Some(match edits.creation_sealed_at {
+                Some(sealed_at) => sealed_at,
+                // A claimed task's creation grant is the claim's to keep: it
+                // stays as current as it was, and nothing is recorded.
+                None if claimed => bundle.envelope.context_creation_sealed_at.map(|sealed| {
+                    if sealed == originals.envelope.updated_at {
+                        updated_at
+                    } else {
+                        sealed
                     }
-                })
-            } else {
-                None
-            };
-            stamp_pending_events(
-                &mut bundle.events,
-                &mut pending_events,
-                fields.write_provenance.as_ref(),
-            );
-            self.bundle_store.append_events(id, &pending_events)?;
-            if let Some(sealed_at) = sealed_at {
-                bundle.envelope.updated_at = updated_at;
-                bundle.envelope.context_creation_sealed_at = sealed_at;
-                self.bundle_store
-                    .publish_pending_envelope(&mut pending, id, &bundle.envelope)?;
-                pending.finish()?;
-                self.publish_task_index(&bundle.envelope, "task document update")?;
-            } else {
-                pending.finish()?;
-            }
-            // The in-memory bundle is the post-write row. Callers answer from
-            // it instead of reading the bundle they just published.
-            self.row_from_bundle(bundle)
-        })
+                }),
+                None => {
+                    let context_files = bundle.envelope.context_files.clone();
+                    append_creation_grant(
+                        &mut bundle,
+                        &context_files,
+                        &[],
+                        &fields.actor,
+                        updated_at,
+                        &mut pending_events,
+                    )?
+                }
+            })
+        } else {
+            None
+        };
+        stamp_pending_events(
+            &mut bundle.events,
+            &mut pending_events,
+            fields.write_provenance.as_ref(),
+        );
+        self.bundle_store.append_events(id, &pending_events)?;
+        if let Some(sealed_at) = sealed_at {
+            bundle.envelope.updated_at = updated_at;
+            bundle.envelope.context_creation_sealed_at = sealed_at;
+            self.bundle_store
+                .publish_pending_envelope(&mut pending, id, &bundle.envelope)?;
+            pending.finish()?;
+            self.publish_task_index(&bundle.envelope, "task document update")?;
+        } else {
+            pending.finish()?;
+        }
+        // The in-memory bundle is the post-write row. Callers answer from
+        // it instead of reading the bundle they just published.
+        self.row_from_bundle(bundle)
     }
 
     /// Pre-flight form of the work-start guard in [`Self::update_task_history`]:

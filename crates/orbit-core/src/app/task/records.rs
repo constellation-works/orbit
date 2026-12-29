@@ -534,6 +534,7 @@ impl TaskRecordService<'_> {
                     orchestrator: params.orchestrator.clone(),
                     origin: params.origin,
                     context_creation: params.context_creation.clone(),
+                    operator_hold: params.operator_hold,
                     write_provenance: write_provenance.clone(),
                 },
             )?);

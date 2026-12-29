@@ -538,3 +538,113 @@ fn a_handed_off_claim_admits_operator_post_deploy_records_and_refuses_all_other_
         "post-deploy record leaves the claim and reservation untouched"
     );
 }
+
+/// The task projection without what a hold change may change: the hold, the
+/// `no-drain` tag, the history and `updated_at`.
+fn without_hold(mut task: Value) -> Value {
+    let object = task.as_object_mut().unwrap();
+    for field in ["hold", "history", "updated_at", "readiness"] {
+        object.remove(field);
+    }
+    if let Some(tags) = object.get_mut("tags").and_then(Value::as_array_mut) {
+        tags.retain(|tag| tag != "no-drain");
+    }
+    task
+}
+
+#[test]
+fn an_operator_sets_and_releases_a_hold_alone_under_an_execution_claim() {
+    if crate::isolated_test::run_in_child(
+        "claimed_operator_comment::an_operator_sets_and_releases_a_hold_alone_under_an_execution_claim",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(
+            &fixture.root,
+            Path::new(shown["orbit_root"].as_str().unwrap()),
+        )
+        .unwrap(),
+        ActorIdentity::human("claim-fixture"),
+    );
+    let id = fixture.json(&["task", "list", "--json"])[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    fixture.json(&[
+        "task",
+        "update",
+        &id,
+        "--plan",
+        "Run under the claim.",
+        "--json",
+    ]);
+    claim(&runtime, &id);
+    let journal = coordination(&runtime);
+    let before = fixture.json(&["task", "show", &id, "--json"]);
+
+    let set = [
+        "--hold-reason",
+        "Wait for the vendor",
+        "--hold-until",
+        "Release is confirmed",
+    ];
+    // A hold with any other field, or from an agent, keeps the refusal.
+    let operator: &[(&str, &str)] = &[("ORBIT_OPERATOR", "1")];
+    let refused: [Refusal; 7] = [
+        (&["--comment", "why"], operator),
+        (&["--title", "Renamed"], operator),
+        (&["--tag", "late"], operator),
+        (&["--status", "review"], operator),
+        (&["--plan", "Another plan."], operator),
+        (&[], &[("ORBIT_AGENT_NAME", "claude")]),
+        (&[], &[("ORBIT_TASK_ACTOR_KIND", "agent")]),
+    ];
+    for (extra, env) in refused {
+        let mut args = vec!["task", "update", &id];
+        args.extend_from_slice(&set);
+        args.extend_from_slice(extra);
+        assert_fenced(&fixture, &id, &args, env, &before);
+    }
+    let input = json!({"id": id, "hold": {"reason": "why", "until": "when"}}).to_string();
+    assert_fenced(
+        &fixture,
+        &id,
+        &["tool", "run", "orbit.task.update", "--input", &input],
+        &[],
+        &before,
+    );
+
+    if crate::confined_answer::defer_confined_answer(
+        "claimed_operator_comment::an_operator_sets_and_releases_a_hold_alone_under_an_execution_claim",
+    ) {
+        return;
+    }
+
+    let mut args = vec!["task", "update", &id];
+    args.extend_from_slice(&set);
+    args.push("--json");
+    fixture.json_as_operator(&args);
+    let held = fixture.json(&["task", "show", &id, "--json"]);
+    assert_eq!(held["hold"]["reason"], "Wait for the vendor", "{held}");
+    assert_eq!(without_hold(held.clone()), without_hold(before.clone()));
+    // An agent cannot release what the operator holds under the claim.
+    assert_fenced(
+        &fixture,
+        &id,
+        &["task", "update", &id, "--release-hold"],
+        &[("ORBIT_AGENT_NAME", "claude")],
+        &held,
+    );
+    fixture.json_as_operator(&["task", "update", &id, "--release-hold", "--json"]);
+    let released = fixture.json(&["task", "show", &id, "--json"]);
+    assert!(released["hold"].is_null(), "{released}");
+    assert_eq!(without_hold(released), without_hold(before));
+    assert_eq!(
+        coordination(&runtime),
+        journal,
+        "a hold leaves the claim, its receipt and reservation untouched"
+    );
+}

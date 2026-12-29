@@ -39,9 +39,10 @@ use crate::app::task::transition::{
 };
 use crate::app::task::what_landed::{TaskLanding, admit_done, observe_for_done};
 use crate::app::task::{
-    SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort, TaskRecordUpdateParams,
-    TaskRecords, TaskResidentPort, TaskReviewPort, TaskRunReadPort, TaskUpdateParams,
-    assemble_task_attribution, build_task_comments, describe_optional_field_value,
+    ClaimAdmittedEffect, SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort,
+    TaskRecordUpdateParams, TaskRecords, TaskResidentPort, TaskReviewPort, TaskRunReadPort,
+    TaskUpdateParams, assemble_task_attribution, build_task_comments,
+    describe_optional_field_value,
 };
 use crate::runtime::Run;
 use crate::runtime::context::trusted_write_identity;
@@ -203,12 +204,14 @@ pub(super) fn update_task_applied_deferring_effects(
     // post-deploy measurement record under a `handed_off` claim) may land under
     // an execution claim. Its lock admits the claim; the write itself is
     // re-classified below and by the store, which refuses anything more.
-    let operator_comment = context.operator_decision_authority
+    // Setting or releasing the hold alone is admitted the same way: a held
+    // delivery would otherwise merge, or wait for a release nobody can give.
+    let claim_admitted = context.operator_decision_authority
         && !context.system_writer
         && context.agent.is_none()
         && context.model.is_none()
         && !agent_context_declared(&orbit_common::Env::capture())
-        && params.is_comment_only();
+        && params.claim_admitted_effect().is_some();
     // A write that can publish a live mandate takes the seat admission
     // boundary before the task lock: the seat check scans other tasks'
     // bundles, which must never happen while waiting on a writer that holds
@@ -220,7 +223,7 @@ pub(super) fn update_task_applied_deferring_effects(
     });
     let write = move || {
         task::with_task_write_provenance(provenance, || {
-            if operator_comment {
+            if claim_admitted {
                 task::with_task_comment_write_locked(rt.stored(), id, || {
                     update_task_locked(rt, id, params, context, forge)
                 })
@@ -443,7 +446,7 @@ pub(super) fn update_task_locked(
     if !tool_approval {
         ensure_seat_admitted(&TaskResident(rt), id, &task, &params)?;
     }
-    let comment_only = params.is_comment_only();
+    let claim_admitted = params.claim_admitted_effect();
     if params.review_settlement.is_some() && (!system_writer || params.comment.is_none()) {
         return Err(OrbitError::PolicyDenied(
             "review settlement metadata requires a system verdict comment".to_string(),
@@ -937,6 +940,7 @@ pub(super) fn update_task_locked(
         (Some(crew), None) => Some(format!("{HUMAN_CREW_BYPASS_NOTE} '{crew}'")),
         (None, note) => note,
     };
+    let operator_alone = operator_write && !agent_context_declared(&orbit_common::Env::capture());
     // Read before the write, so an unreadable assessment refuses it.
     let approval_warnings = if approves_proposal {
         approval_blocker_warnings(rt.stored(), id)?
@@ -962,9 +966,9 @@ pub(super) fn update_task_locked(
                 append_history: append_history.clone(),
                 append_comments: append_comments.clone(),
                 expected_status: expected_status.map(|status| vec![status]),
-                operator_comment: comment_only
-                    && operator_write
-                    && !agent_context_declared(&orbit_common::Env::capture()),
+                operator_comment: operator_alone
+                    && claim_admitted == Some(ClaimAdmittedEffect::Comment),
+                operator_hold: operator_alone && claim_admitted == Some(ClaimAdmittedEffect::Hold),
                 ..TaskRecordUpdateParams::from(params)
             },
         )?;

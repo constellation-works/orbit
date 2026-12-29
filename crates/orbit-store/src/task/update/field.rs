@@ -115,6 +115,96 @@ pub(super) fn apply_envelope_fields(
     Ok(edits)
 }
 
+/// Whether the write is an operator's hold change and addresses no other field.
+/// It is the only document write an execution claim admits.
+pub(super) fn is_operator_hold_change(fields: &TaskDocumentUpdateParams) -> bool {
+    let TaskDocumentUpdateParams {
+        operator_hold,
+        tags,
+        // A set hold arrives with its text, a release with the tag removed.
+        hold: _,
+        actor: _,
+        write_provenance: _,
+        title,
+        description,
+        acceptance_criteria,
+        dependencies,
+        relations,
+        granted_tools,
+        requires_labels,
+        not_before,
+        plan,
+        execution_summary,
+        context_files,
+        created_by,
+        planned_by,
+        implemented_by,
+        priority,
+        complexity,
+        task_type,
+        external_refs,
+        pr_status,
+        source_task_id,
+        job_run_id,
+        job_run_machine,
+        crew,
+        crew_source,
+        orchestrator,
+        origin,
+        context_creation,
+    } = fields;
+    *operator_hold
+        && tags.is_some()
+        && title.is_none()
+        && description.is_none()
+        && acceptance_criteria.is_none()
+        && dependencies.is_none()
+        && relations.is_none()
+        && granted_tools.is_none()
+        && requires_labels.is_none()
+        && not_before.is_none()
+        && plan.is_none()
+        && execution_summary.is_none()
+        && context_files.is_none()
+        && created_by.is_none()
+        && planned_by.is_none()
+        && implemented_by.is_none()
+        && priority.is_none()
+        && complexity.is_none()
+        && task_type.is_none()
+        && external_refs.is_none()
+        && pr_status.is_none()
+        && source_task_id.is_none()
+        && job_run_id.is_none()
+        && job_run_machine.is_none()
+        && crew.is_none()
+        && crew_source.is_none()
+        && orchestrator.is_none()
+        && origin.is_none()
+        && context_creation.is_empty()
+}
+
+/// Under the task's lock: a hold change admitted under an execution claim
+/// leaves every tag but `no-drain` as the claim found it.
+pub(super) fn guard_claimed_hold_tags(
+    before: &[String],
+    after: &[String],
+) -> Result<(), OrbitError> {
+    let others = |tags: &[String]| -> std::collections::BTreeSet<String> {
+        tags.iter()
+            .filter(|tag| *tag != NO_DRAIN_TAG)
+            .cloned()
+            .collect()
+    };
+    if others(before) == others(after) {
+        Ok(())
+    } else {
+        Err(OrbitError::InvalidInput(
+            "a hold change under an execution claim changes no other tag".into(),
+        ))
+    }
+}
+
 pub(in crate::task) fn require_hold_tag(tags: &[String]) -> Result<(), OrbitError> {
     if tags.iter().any(|tag| tag == NO_DRAIN_TAG) {
         Ok(())

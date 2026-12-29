@@ -515,6 +515,8 @@ A recorded hold, one with a reason and a release condition, also stops the merge
 - **Nobody is exempt.** A person who lands the task is refused too. The refusal names the reason, the release condition, who set the hold and the command that releases it.
 - **The wait has no end of its own.** The run or landing stops as [`delivery_task_held`](30-validation-holds.md#delivery_task_held) and spends no retry.
 - **The answer tells you what still moves.** Setting a hold on a task with a live run, an open claim or a delivery in review returns a warning that names it.
+- **Under an execution claim, only a person can change the hold.** A claimed or handed-off task refuses every other write, so set or release the hold as the operator, with nothing else in the same command. The claim, its handoff and its review stay as they are.
+- **A release is not an approval.** It ends this hold only. A `completion.hold` rule, an open decision or an unmet criterion still stops the merge.
 
 A hold comes too late for a merge that Orbit has already sent. It also does not reach a merge that someone makes on the forge itself, such as GitHub's automatic merge. Switch that off on the pull request.
 

@@ -63,6 +63,8 @@ pub(crate) struct TaskRecordUpdateParams {
     /// comment-only update; the store admits it under an execution claim
     /// only when its sole effect is one comment [ORB-16723].
     pub(crate) operator_comment: bool,
+    /// Set for a hold change a human operator makes and nothing else.
+    pub(crate) operator_hold: bool,
 }
 
 impl TaskRecordUpdateParams {
@@ -339,9 +341,9 @@ pub struct TaskUpdateParams {
 }
 
 impl TaskUpdateParams {
-    /// Whether the update's only requested effect is appending its comment:
-    /// the one shape an execution claim admits from an operator [ORB-16723].
-    pub(crate) fn is_comment_only(&self) -> bool {
+    /// The single effect an execution claim admits from an operator, when the
+    /// update requests nothing else [ORB-16723, ORB-43666].
+    pub(crate) fn claim_admitted_effect(&self) -> Option<ClaimAdmittedEffect> {
         let Self {
             // Transport context and flags that change nothing on their own.
             trusted_artifact_origin: _,
@@ -381,8 +383,7 @@ impl TaskUpdateParams {
             finding_acceptance,
             shortfall_acceptance,
         } = self;
-        comment.is_some()
-            && finding_acceptance.is_none()
+        let nothing_else = finding_acceptance.is_none()
             && shortfall_acceptance.is_none()
             && review_settlement.is_none()
             && title.is_none()
@@ -391,7 +392,6 @@ impl TaskUpdateParams {
             && dependencies.is_none()
             && relations.is_none()
             && tags.is_none()
-            && hold.is_none()
             && granted_tools.is_none()
             && requires_labels.is_none()
             && not_before.is_none()
@@ -413,6 +413,20 @@ impl TaskUpdateParams {
             && upsert_artifacts.is_empty()
             && !discard_candidate
             && manual_delivery.is_none()
-            && lands_nothing.is_none()
+            && lands_nothing.is_none();
+        match (nothing_else, comment, hold) {
+            (true, Some(_), None) => Some(ClaimAdmittedEffect::Comment),
+            (true, None, Some(_)) => Some(ClaimAdmittedEffect::Hold),
+            _ => None,
+        }
     }
+}
+
+/// What an operator may change on a task that an execution claim protects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaimAdmittedEffect {
+    /// Append one comment.
+    Comment,
+    /// Set or release the hold.
+    Hold,
 }

@@ -305,7 +305,7 @@ pub(crate) use os_readout::TaskOsReadout;
 pub(crate) use owner_source_identity::{
     OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct, RunResumableCheck,
 };
-pub(crate) use params::TaskRecordUpdateParams;
+pub(crate) use params::{ClaimAdmittedEffect, TaskRecordUpdateParams};
 pub(crate) use paths::ContextCreationAuthorization;
 pub(crate) use paths::context_workspace_root;
 #[cfg(test)]

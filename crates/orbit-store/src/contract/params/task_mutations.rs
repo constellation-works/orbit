@@ -139,6 +139,11 @@ pub struct TaskDocumentUpdateParams {
     /// `context_files` changes: grants for kept selectors survive, these are
     /// added, and grants for removed selectors are revoked.
     pub context_creation: Vec<String>,
+    /// Set only by `orbit-core` for a hold change it authorized as a human
+    /// operator's. While an execution claim protects the task, the store
+    /// admits such a write only when its sole effect is setting or releasing
+    /// the hold; every other unscoped write stays refused.
+    pub operator_hold: bool,
     /// Surface and caller provenance stamped onto human-attributed document events.
     pub write_provenance: Option<TaskWriteProvenance>,
 }
