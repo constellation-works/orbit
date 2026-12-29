@@ -374,6 +374,10 @@ pub(super) fn read_base_branch_history(
     let mut commits = Vec::new();
     let mut next = base["target"]["oid"].as_str();
     while let Some(sha) = next.filter(|sha| orbit_types::plugin::is_full_commit_id(sha)) {
+        // The query asked for no more than this, so a longer chain repeats.
+        if commits.len() == BASE_HISTORY_COMMITS {
+            break;
+        }
         let Some(commit) = nodes.iter().find(|node| node["oid"] == sha) else {
             break;
         };

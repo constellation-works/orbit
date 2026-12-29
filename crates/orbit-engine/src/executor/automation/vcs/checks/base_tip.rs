@@ -54,9 +54,10 @@ impl<H: HostEnvironment + ?Sized> BaseHistory<'_, H> {
     /// The newest commit, from `start` back along first-parent history,
     /// whose `job` ran to success or failure, with that job. A commit whose
     /// same job is still running is read past and noted. `None` when a commit
-    /// lists that job more than once, a listing or the history cannot be
-    /// read, or no commit within [`BASE_WALK_LIMIT`] and
-    /// [`BASE_HISTORY_LIMIT`] ran it to a result.
+    /// lists that job more than once or ended it in any other way than those
+    /// two or without a verdict, a listing or the history cannot be read, or
+    /// no commit within [`BASE_WALK_LIMIT`] and [`BASE_HISTORY_LIMIT`] ran it
+    /// to a result.
     fn decisive(
         &mut self,
         process_env: &dyn VcsEnvironment,
@@ -103,7 +104,14 @@ impl<H: HostEnvironment + ?Sized> BaseHistory<'_, H> {
                         behind_running,
                     });
                 }
-                [_] => silent += 1,
+                [found]
+                    if found
+                        .conclusion
+                        .value()
+                        .is_some_and(CiJobConclusion::no_verdict) =>
+                {
+                    silent += 1;
+                }
                 _ => return None,
             }
         }
@@ -285,7 +293,13 @@ pub(in crate::executor::automation::vcs) struct BaseTipQuery<'a> {
 /// [`BASE_WALK_LIMIT`] commits, whose same job ran to success or failure. A
 /// commit whose CI skipped or cancelled the job (a docs-only commit, or a
 /// queued run a newer push replaced) or lists no such job says nothing about
-/// it, so the read moves to its first parent.
+/// it, so the read moves to its first parent. A job that timed out, never
+/// started, or ended in a way this read does not know is not such a silence:
+/// it is no evidence, and nothing older stands in for it.
+///
+/// A green commit behind the tip counts only when it contains every commit
+/// recorded red for this head. Without that, a recorded red commit whose rerun
+/// was cancelled would be passed by, and an older green one would count.
 ///
 /// A same job still running says nothing yet either. Waiting for it alone
 /// never ends on a base that moves faster than its checks finish, so the read
@@ -394,15 +408,23 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<H: HostEnvir
                 continue;
             }
             let fork_red = fork_job.filter(|fork_job| fork_job.concluded(CiJobConclusion::Failure));
-            if base.behind_running
-                && !(fork_point.is_some()
+            let counts = if base.behind_running {
+                fork_point.is_some()
                     && proves_repair(
                         &host.run_settings().execution.delivery,
                         &query,
                         &base.commit,
                         fork_red.as_ref().map(|fork_red| fork_red.commit.as_str()),
-                    ))
-            {
+                    )
+            } else {
+                base.commit == tip
+                    || contains_recorded_red(
+                        &host.run_settings().execution.delivery,
+                        &query,
+                        &base.commit,
+                    )
+            };
+            if !counts {
                 return Ok(None);
             }
             evidence.push(BaseTipCheck {
@@ -494,24 +516,32 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<H: HostEnvir
 /// Whether `green`, a base commit behind a running one, proves the base was
 /// repaired for the head of `query`: it contains every commit recorded red for
 /// that head and `fork_red`, at least one of them is known, and the head does
-/// not contain it already. An unreadable record proves nothing.
+/// not contain it already.
 fn proves_repair(
     process_env: &dyn VcsEnvironment,
     query: &BaseTipQuery<'_>,
     green: &str,
     fork_red: Option<&str>,
 ) -> bool {
-    let Some(recorded) = query.recorded_red else {
-        return false;
-    };
-    let mut red = recorded
-        .iter()
-        .map(String::as_str)
-        .chain(fork_red)
-        .peekable();
-    red.peek().is_some()
-        && red.all(|red| contains(process_env, query.workspace, red, green))
+    let red_known = fork_red.is_some() || query.recorded_red.is_some_and(|red| !red.is_empty());
+    red_known
+        && contains_recorded_red(process_env, query, green)
+        && fork_red.is_none_or(|red| contains(process_env, query.workspace, red, green))
         && !contains(process_env, query.workspace, green, query.head)
+}
+
+/// Whether the base commit `green` contains every commit recorded red for the
+/// head of `query`. An unreadable record proves nothing.
+fn contains_recorded_red(
+    process_env: &dyn VcsEnvironment,
+    query: &BaseTipQuery<'_>,
+    green: &str,
+) -> bool {
+    query.recorded_red.is_some_and(|recorded| {
+        recorded
+            .iter()
+            .all(|red| contains(process_env, query.workspace, red, green))
+    })
 }
 
 /// The jobs of the latest push run of each workflow on `commit` of

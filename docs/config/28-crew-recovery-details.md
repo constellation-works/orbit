@@ -437,8 +437,10 @@ commit proves the repair, or when its jobs cannot be read.
   ends the hold too.
 - The refresh then runs when the head is behind. It merges the current tip, and the pull
   request's own required checks on the new head decide the merge.
-- A newest finished result that is red keeps the hold. So does a base job that cannot be
-  read.
+- A green commit behind the tip must contain every base commit recorded red for this head,
+  also when nothing is running.
+- A newest finished result that is red keeps the hold. So does a base job that timed out,
+  never started or cannot be read.
 - When only an older commit finishes, an unchanged tip can hide it from the cheap poll. The
   full read every ten minutes finds it.
 - Once a head is recorded that way (`pr_auto_fix_base_red`), a later poll that cannot read

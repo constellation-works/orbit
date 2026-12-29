@@ -255,28 +255,37 @@ fn a_change_during_a_red_base_wait_is_read_in_full() {
 /// The wait then rests on the newest finished commit behind it: a green one
 /// that contains the recorded red commit refreshes the head onto the running
 /// tip, and the refreshed head merges only on its own required checks. A newer
-/// red one, or a green one older than the recorded red, keeps the wait.
+/// red one, a newer one that timed out, never started or ended in an unknown
+/// way, or a green one older than the recorded red keeps the wait. The last
+/// also holds when nothing runs: the recorded red commit's rerun was cancelled
+/// and the tip changes documents only.
 #[test]
 fn a_green_commit_behind_a_running_tip_ends_the_wait() {
     auto_fix_table(
         "auto_fix::red_base_wait::a_green_commit_behind_a_running_tip_ends_the_wait",
-        "repaired repaired_behind_cancelled refreshed_head_fails newer_red green_before_recorded_red",
+        "repaired repaired_behind_cancelled refreshed_head_fails newer_red newer_timed_out \
+         newer_startup_failure newer_stale green_before_recorded_red green_before_cancelled_red",
         |case, row| {
             let (fx, host) = opened_review(row);
             fs::write(fx.forge.join("serve-base-checks"), "").unwrap();
             plant_commit_ci(&fx, &fx.candidate, 11, "failure", SHARED);
             plant_commit_ci(&fx, &fx.local_tip(BASE), 21, "failure", SHARED);
-            if case == "green_before_recorded_red" {
+            let green_first = case.starts_with("green_before_");
+            if green_first {
                 let green = land_on_base(&fx, "green for a while");
                 plant_commit_ci(&fx, &green, 26, "success", "");
             }
             let red = land_on_base(&fx, "red");
             plant_commit_ci(&fx, &red, 31, "failure", SHARED);
-            if case == "green_before_recorded_red" {
-                // The recorded red commit is running again from the poll that
-                // first sees the new tip, so an older green one is the newest
-                // finished commit.
-                stage_commit_jobs(&fx, &red, 5, Some(&[("test", "")]));
+            if green_first {
+                // The recorded red commit runs again, or that rerun was
+                // cancelled, from the poll that first sees the new tip, so an
+                // older green one is the newest finished commit.
+                let rerun = match case {
+                    "green_before_cancelled_red" => "cancelled",
+                    _ => "",
+                };
+                stage_commit_jobs(&fx, &red, 5, Some(&[("test", rerun)]));
             }
             let refreshes = case.starts_with("repaired") || case == "refreshed_head_fails";
             // Five polls, and the publication's own read of the old head.
@@ -294,7 +303,11 @@ fn a_green_commit_behind_a_running_tip_ends_the_wait() {
                 if wait != 4 {
                     return;
                 }
-                if change != "green_before_recorded_red" {
+                if change == "green_before_cancelled_red" {
+                    land_docs_only_tip(&changing);
+                    return;
+                }
+                if !change.starts_with("green_before_") {
                     let fixed = land_on_base(&changing, "fix the base");
                     plant_commit_ci(&changing, &fixed, 41, "success", "");
                 }
@@ -302,6 +315,11 @@ fn a_green_commit_behind_a_running_tip_ends_the_wait() {
                     "newer_red" => {
                         let red = land_on_base(&changing, "red again");
                         plant_commit_ci(&changing, &red, 51, "failure", SHARED);
+                    }
+                    "newer_timed_out" | "newer_startup_failure" | "newer_stale" => {
+                        let stopped = land_on_base(&changing, "no verdict to trust");
+                        let conclusion = change.trim_start_matches("newer_");
+                        plant_commit_ci(&changing, &stopped, 51, conclusion, "");
                     }
                     "repaired_behind_cancelled" => {
                         let replaced = land_on_base(&changing, "its queued run was replaced");
