@@ -16,7 +16,7 @@ use orbit_types::workflow::UNMET_CRITERIA_HELD_EVENT;
 use serde_json::{Value, json};
 
 use super::auto_landing::delivery_run;
-use super::manual_link::{BRANCH, checks, link, link_fields, open_pr, operator_command};
+use super::manual_link::{BRANCH, checks, link_fields, open_pr, operator_command};
 use super::session_link::path_rule_repo;
 use super::*;
 
