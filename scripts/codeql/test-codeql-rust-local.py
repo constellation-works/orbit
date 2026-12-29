@@ -895,6 +895,69 @@ class LocalCodeqlTests(unittest.TestCase):
         self.assertIn("rustup is required on PATH", result.stderr)
         self.assertFalse((cold_missing / "rust-1.99.0").exists())
 
+    def test_run_scoped_toolchain_does_not_reuse_default_mode_result(self):
+        # A passing default-mode result in the same scratch must never satisfy
+        # an explicit --run-scoped-toolchain invocation, and vice versa.
+        first = self.run_script("fixture.qls")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        default_dir = self.run_dir(first)
+        self.assertTrue((default_dir / "inputs.sha256").is_file())
+        self.assertTrue((default_dir / "results.sarif").is_file())
+
+        self.calls_file.write_text("")
+        failed = self.run_script("--run-scoped-toolchain", "fixture.qls", STUB_INSTALL_FAIL="1")
+        self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+        self.assertEqual(failed.stdout, "")
+        self.assertEqual([call["name"] for call in self.calls()], ["rustup"])
+        self.assertIn("1.99.0", failed.stderr)
+        self.assertIn("Read-only file system (os error 30)", failed.stderr)
+        self.assertIn("no query was run", failed.stderr)
+        failed_dir = self.run_dir(failed)
+        self.assertNotEqual(failed_dir, default_dir)
+        self.assertFalse((failed_dir / "results.sarif").exists())
+        self.assertFalse((failed_dir / "inputs.sha256").exists())
+        self.assertEqual(list(self.scratch.rglob("results.sarif")), [default_dir / "results.sarif"])
+
+        self.calls_file.write_text("")
+        scoped = self.run_script("--run-scoped-toolchain", "fixture.qls")
+        self.assertEqual(scoped.returncode, 0, scoped.stderr)
+        scoped_dir = self.run_dir(scoped)
+        self.assertNotEqual(scoped_dir, default_dir)
+        self.assertEqual([call["name"] for call in self.calls()], ["rustup", "codeql", "codeql"])
+        for call in self.calls():
+            self.assertEqual(call["env"]["RUSTUP_HOME"], str(scoped_dir / "rustup"))
+        self.assertTrue((scoped_dir / "inputs.sha256").is_file())
+        self.assertNotEqual((scoped_dir / "inputs.sha256").read_text(),
+                            (default_dir / "inputs.sha256").read_text())
+
+        self.calls_file.write_text("")
+        scoped_reused = self.run_script("--run-scoped-toolchain", "fixture.qls")
+        self.assertEqual(scoped_reused.returncode, 0, scoped_reused.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.run_dir(scoped_reused), scoped_dir)
+
+        self.calls_file.write_text("")
+        default_reused = self.run_script("fixture.qls")
+        self.assertEqual(default_reused.returncode, 0, default_reused.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.run_dir(default_reused), default_dir)
+
+        # Reverse direction: a passing run-scoped result does not satisfy default mode.
+        reverse_scratch = self.root / "reverse scratch"
+        self.use_scratch(reverse_scratch)
+        self.calls_file.write_text("")
+        only_scoped = self.run_script("--run-scoped-toolchain", "fixture.qls")
+        self.assertEqual(only_scoped.returncode, 0, only_scoped.stderr)
+        only_scoped_dir = self.run_dir(only_scoped)
+
+        self.calls_file.write_text("")
+        default_after_scoped = self.run_script("fixture.qls")
+        self.assertEqual(default_after_scoped.returncode, 0, default_after_scoped.stderr)
+        default_after_dir = self.run_dir(default_after_scoped)
+        self.assertNotEqual(default_after_dir, only_scoped_dir)
+        self.assertEqual([call["name"] for call in self.calls()], ["codeql", "codeql"])
+        self.assert_isolated()
+
     def test_warm_read_only_cache_is_used_without_writing(self):
         self.assertEqual(self.run_script("fixture.ql").returncode, 0)
         for directory in (self.cache, self.cache / "rust-1.99.0", self.cache / "slots"):
