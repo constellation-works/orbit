@@ -9,6 +9,7 @@ use crate::confined_answer::defer_confined_answer;
 
 /// The one refusal every loosening edit gets.
 const LOOSENED: &str = "may only be switched on, run more often";
+
 const SHIPPED_REVIEWS: [&str; 4] = [
     "code-review",
     "delivery-code-review",
