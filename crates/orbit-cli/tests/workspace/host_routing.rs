@@ -1838,6 +1838,68 @@ fn routed_task_update_prints_the_owners_advisories() {
         assert_eq!(shown, json!(["file:src/present.rs"]), "{args:?}");
     }
 
+    // Closing stderr before a routed update that warns must not panic or drop
+    // the stdout acknowledgement or JSON after the owner has applied it.
+    let remote_id = routed.remote_task.as_str();
+    for (format, flag) in [("text", ""), ("json", "--json")] {
+        let selector = format!("file:src/closed-stderr-{format}.rs");
+        let args = cmd!("task update {remote_id} {flag} --context {selector}");
+        let warning = creation_intent(&selector);
+        routed.take_remote_argv();
+        let before_history = task::get_task_history(routed.remote_runtime.stored(), remote_id)
+            .expect("remote history before")
+            .len();
+        let (reader, writer) = std::io::pipe().expect("stderr pipe");
+        drop(reader);
+        let mut command = routed.fleet.process(
+            &routed.fleet.local.home,
+            &routed.fleet.local_repo,
+            &strs(&args),
+        );
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(writer));
+        let output = command
+            .spawn()
+            .expect("spawn orbit")
+            .wait_with_output()
+            .expect("wait for orbit");
+        let output = expect_ok(output, &strs(&args));
+        let after_history = task::get_task_history(routed.remote_runtime.stored(), remote_id)
+            .expect("remote history after");
+        let mut added_events = after_history[before_history..]
+            .iter()
+            .map(|entry| entry.event.as_str())
+            .collect::<Vec<_>>();
+        added_events.sort_unstable();
+        assert_eq!(
+            added_events,
+            vec!["context_creation_authorized", "updated"],
+            "{args:?} applied once on owner"
+        );
+        assert_eq!(
+            routed.take_remote_argv().len(),
+            1,
+            "{args:?} dialed the owner once"
+        );
+        let stored =
+            task::get_task(routed.remote_runtime.stored(), remote_id).expect("stored remote task");
+        assert_eq!(stored.context_files, vec![selector.clone()], "{args:?}");
+        if flag.is_empty() {
+            has(
+                &out(&output),
+                &format!("Updated task '{remote_id}' on host 'bravo'"),
+                "acknowledged with closed stderr",
+            );
+        } else {
+            let response = parse(&output.stdout, &args);
+            assert_eq!(response["host"]["name"], "bravo", "{args:?}");
+            assert_eq!(response["context_files"], json!([selector]), "{args:?}");
+            assert_eq!(response["warnings"], json!([warning]), "{args:?}");
+        }
+    }
+
     // The tool answer the routed CLI renders from carries the same field.
     let mut client = StdioClient::spawn(&routed.fleet, FEDERATED);
     let answer = client.call_ok(
