@@ -27,6 +27,11 @@ use crate::executor::automation::vcs::operations::{
 use crate::executor::automation::vcs::pr::answer::ReviewedMergeOutcome;
 use crate::executor::automation::vcs::pr::{self, ReadView};
 
+const FORGE_OBSERVATION_HOLD_SUFFIX: &str = concat!(
+    "; no merge or auto-merge request was sent; the task stays in review and resuming the held ",
+    "run reads the forge again",
+);
+
 /// The provider response from a merge request plus any preflight Bubblewrap
 /// coverage verified for that exact head.
 pub(super) struct RequestedMerge {
@@ -232,16 +237,50 @@ pub(super) fn base_read_failure<H: RunLifecycle + ?Sized>(
     }
 }
 
+fn source_repair_hold_suffix(run_id: &str) -> String {
+    format!(
+        "; no merge or auto-merge request was sent; the task stays in review; generic \
+         `orbit job resume {run_id}` is refused because operator source-repair authority covers \
+         one attempt only; after the reset, inspect and submit a new explicit source-repair \
+         request (if this attempt published a new head), review and merge the pull request and \
+         run `orbit task settle-merged <task-id>`, or discard it back to backlog"
+    )
+}
+
 /// [ORB-19430] The diagnostic of a run held because completion's read-only
 /// forge observation kept failing with a transport error; `cause` is the
 /// failure's original text.
 pub(crate) fn forge_observation_hold_message(cause: &str) -> String {
     format!(
-        "{}: completion could not read the forge before sending a merge or auto-merge request ({cause}); \
-         no merge or auto-merge request was sent; the task stays in review and resuming the held run \
-         reads the forge again",
+        "{}: completion could not read the forge before sending a merge or auto-merge request ({cause}){FORGE_OBSERVATION_HOLD_SUFFIX}",
         DeliveryRefusal::ForgeObservationUnavailable.error_code()
     )
+}
+
+/// The diagnostic of an explicit source-repair run held because completion's
+/// local `core` quota guard refused a read-only forge observation; `cause` is
+/// the failure's original text. Generic resume rejects `SOURCE_REPAIR_KEY`
+/// before examining the hold, so this names one-attempt recovery guidance
+/// instead of promising resume.
+pub(crate) fn source_repair_forge_observation_hold_message(run_id: &str, cause: &str) -> String {
+    format!(
+        "{}: completion could not read the forge before sending a merge or auto-merge request ({cause}){}",
+        DeliveryRefusal::ForgeObservationUnavailable.error_code(),
+        source_repair_hold_suffix(run_id),
+    )
+}
+
+/// Replace [`forge_observation_hold_message`]'s generic-resume guidance with
+/// one-attempt source-repair guidance when the step input did not carry
+/// `SOURCE_REPAIR_KEY`.
+pub(crate) fn adapt_forge_observation_hold_for_source_repair(
+    run_id: &str,
+    message: String,
+) -> String {
+    match message.strip_suffix(FORGE_OBSERVATION_HOLD_SUFFIX) {
+        Some(prefix) => format!("{prefix}{}", source_repair_hold_suffix(run_id)),
+        None => message,
+    }
 }
 
 /// Read reservations after pre-observation repair adoption/publication as well

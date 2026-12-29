@@ -146,7 +146,10 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - `update --origin <ORIGIN>`: Replacement provenance category, not free text: operator_request,
   orchestrator_initiative, automation.
 - `update --context <CONTEXT_FILES>`: Replace the whole context selector list; to extend, resend existing ones too
-  (empty string clears).
+  (empty string clears). A newly granted missing `file:` selector with an existing parent directory records creation
+  intent and warns when `--allow-missing-context` is absent; re-sending an existing grant does not repeat the
+  automatic warning. An update's warnings, unverified selectors and unresolved crew print on stderr, also when another
+  host holds the task.
 - `update --approve`: Take the next approval step (proposed -> backlog, review -> done); no field edits or `--status`.
 - `update --discard-candidate`: Operator only: discard the last failed run's preserved candidate; pair with
   `--status backlog` to requeue.

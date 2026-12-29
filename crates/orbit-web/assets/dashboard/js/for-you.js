@@ -2,8 +2,9 @@
 // Pure vanilla JS, split into ES modules with no build step.
 //
 // Lists the items whose `awaits` is `operator`, from every workspace the host
-// serves, whichever one is selected. The selected workspace comes from
-// Attention's own read, the others from a second one made after it: one read of
+// serves, whichever one is selected. The page asks for those alone, so no list
+// of other entries pushes one out, and gets the others as a count. The selected
+// workspace is read first, the rest by a second read after it: one read of
 // everything can run out of time on a busy workspace and lose it whole. An item
 // is a sentence, a muted line and one action; its kind, host and run are behind
 // it. Presses, answers and links are Attention's own. "Nothing waits" is said
@@ -18,6 +19,8 @@ import {
   formatDateTime,
   getHostRevision,
   getWorkspace,
+  hostLabel,
+  isAggregateView,
   isHttpUrl,
   isMultiWorkspace,
   onClockZoneChange,
@@ -30,10 +33,10 @@ import {
 import {
   acknowledgedOf,
   attentionActionHooks,
-  attentionRead,
   degradedEntries,
   degradedMessageText,
   hostsOf,
+  onAttentionAct,
   onAttentionRead,
   openAttention,
   refreshAttention,
@@ -72,7 +75,8 @@ const $ = (id) => document.getElementById(id);
 // A phone lies on a table with this page open. A read this old is made again
 // on the next dashboard tick, never while an item is open.
 const REREAD_AFTER_MS = 5 * 60_000;
-// The read of every workspace is the dearer one, so it is made less often.
+// The read of every workspace is the dearer one, so it is made less often, as
+// is Attention's read behind its count in the rail.
 const REREAD_ELSEWHERE_AFTER_MS = 15 * 60_000;
 
 // A group of more than GROUP_MAX lines shows the first GROUP_SHOWN of them.
@@ -128,42 +132,72 @@ function staleNoticeNode(text) {
   return node;
 }
 
-// The read of all workspaces for one host. It outlives a workspace switch, as
-// its answer does not depend on the selection.
-let elsewhere = null;
-
-function elsewhereIsCurrent(entry) {
-  return Boolean(entry) && entry.host === getHostRevision();
-}
+// The page's two reads: `near` of the selected workspace, or of all in the
+// aggregate view, and `far` of all while one workspace is selected. `far`
+// outlives a workspace switch, as its answer does not depend on the selection.
+const reads = { near: null, far: null };
 
 /// Whether the selected workspace leaves others of this host out of sight.
 function hasElsewhere() {
   return isMultiWorkspace() && Boolean(getWorkspace());
 }
 
-/// Reads all workspaces, one read at a time. A call that finds one running asks
+/// What a read covers now, or null when the page has no use for it.
+function scopeOf(slot) {
+  if (slot === "far") return hasElsewhere() ? "all" : null;
+  return isAggregateView() ? "all" : getWorkspace() || "all";
+}
+
+function readKey(slot) {
+  const scope = scopeOf(slot);
+  return scope === null ? null : `${getHostRevision()}:${scope}`;
+}
+
+/// The read kept for `slot`, when it is of the current host and scope.
+function heldRead(slot) {
+  const entry = reads[slot];
+  return entry && entry.key === readKey(slot) ? entry : null;
+}
+
+/// Makes one read of `slot`, one at a time. A call that finds one running asks
 /// for another after it, as what the running one read may already be old.
-async function readElsewhere() {
-  if (!hasElsewhere()) return;
-  if (elsewhereIsCurrent(elsewhere) && elsewhere.busy) {
-    elsewhere.again = true;
-    return;
+function readSlot(slot) {
+  const key = readKey(slot);
+  if (key === null) return Promise.resolve();
+  const kept = heldRead(slot);
+  if (kept?.busy) {
+    kept.again = true;
+    return kept.promise;
   }
-  const kept = elsewhereIsCurrent(elsewhere) ? elsewhere : null;
-  const entry = { host: getHostRevision(), busy: true, settledAt: 0, body: kept?.body || null, receivedAt: kept?.receivedAt || 0, failed: false };
-  elsewhere = entry;
+  const entry = { key, busy: true, again: false, settledAt: 0, body: kept?.body || null, receivedAt: kept?.receivedAt || 0, failure: kept?.failure || null };
+  reads[slot] = entry;
+  const query = `?workspace=${encodeURIComponent(scopeOf(slot))}&awaits=operator`;
+  entry.promise = (async () => {
+    try {
+      const { body, unavailable } = await requestAttention(captureWorkspaceVisit(), query);
+      if (unavailable) Object.assign(entry, { body: null, failure: { unavailable: true } });
+      else if (Array.isArray(body?.items)) Object.assign(entry, { body, receivedAt: Date.now(), failure: null });
+      else entry.failure = { message: "the server returned no attention envelope" };
+    } catch (error) {
+      // `fetch` rejects with a TypeError when no answer came at all.
+      entry.failure = { message: error.message || String(error), unanswered: error instanceof TypeError };
+    }
+    Object.assign(entry, { busy: false, settledAt: Date.now() });
+    if (heldRead(slot) !== entry) return;
+    renderForYou();
+    if (entry.again) void readSlot(slot);
+  })();
   renderForYou();
-  try {
-    const { body } = await requestAttention(captureWorkspaceVisit(), "?workspace=all");
-    if (Array.isArray(body?.items)) Object.assign(entry, { body, receivedAt: Date.now() });
-    else entry.failed = true;
-  } catch (_) {
-    entry.failed = true;
+  return entry.promise;
+}
+
+/// A press made elsewhere leaves both reads old.
+function expireReads() {
+  for (const entry of Object.values(reads)) {
+    if (!entry) continue;
+    entry.settledAt = 0;
+    if (entry.busy) entry.again = true;
   }
-  Object.assign(entry, { busy: false, settledAt: Date.now() });
-  if (entry !== elsewhere || !elsewhereIsCurrent(entry)) return;
-  renderForYou();
-  if (entry.again) void readElsewhere();
 }
 
 const SEVERITY_ORDER = ["critical", "high", "medium", "low"];
@@ -177,31 +211,56 @@ function compareItems(left, right) {
   return since(left) === since(right) ? 0 : since(left) - since(right);
 }
 
-/// Both reads as one: `items` of every workspace, the `bodies` they came in, when
-/// the older half arrived, and whether the other half is `pending` or `lost`.
+/// Both reads as one: `items` of every workspace, the `bodies` they came in, the
+/// `others` they left to other parties, when the older half arrived, and whether
+/// the other half is `pending` or `lost`.
 function forYouRead() {
-  const near = attentionRead();
+  const near = heldRead("near");
+  const far = heldRead("far");
   const selected = getWorkspace();
-  const far = hasElsewhere() && elsewhereIsCurrent(elsewhere) ? elsewhere : null;
-  const nearIds = new Set(Array.isArray(near.body?.items) ? near.body.items.map((item) => item?.id).filter(Boolean) : []);
-  const outside = (body) => (near.body ? {
+  const nearIds = new Set((near?.body?.items || []).map((item) => item?.id).filter(Boolean));
+  const outside = (body) => (near?.body ? {
     ...body,
     items: body.items.filter((item) => item.workspace?.id !== selected && !nearIds.has(item?.id)),
     degraded: (Array.isArray(body.degraded) ? body.degraded : []).filter((entry) => entry?.scope !== `workspace:${selected}`),
   } : body);
-  const bodies = [near.body, far?.body ? outside(far.body) : null].filter(Boolean);
-  const times = [near.receivedAt, far?.body ? far.receivedAt : null].filter(Boolean);
-  const pending = hasElsewhere() && !far?.body && !far?.failed;
+  const bodies = [near?.body, far?.body ? outside(far.body) : null].filter(Boolean);
+  const times = [near?.body ? near.receivedAt : null, far?.body ? far.receivedAt : null].filter(Boolean);
+  // The read of all counts every workspace; `near` stands in until it lands.
+  const widest = far?.body || near?.body;
   return {
     known: bodies.length > 0,
     bodies,
-    pending,
-    lost: Boolean(far?.failed),
+    pending: hasElsewhere() && !far?.body && !far?.failure,
+    lost: Boolean(far?.failure),
     items: bodies.flatMap((body) => body.items).sort(compareItems),
+    others: {
+      count: widest ? othersOf(widest).count : 0,
+      incidents: [near?.body, far?.body].filter(Boolean).flatMap((body) => othersOf(body).incidents),
+    },
     receivedAt: times.length ? Math.min(...times) : null,
-    failure: near.failure,
-    busy: near.busy || Boolean(far?.busy),
+    failure: near?.failure || null,
+    busy: Boolean(near?.busy || far?.busy),
   };
+}
+
+function isIncident(item) {
+  return item.kind === "notice_open" && item.detail?.notice_kind === "incident";
+}
+
+/// What a read left to other parties: how many open items, and the incidents
+/// among all. An older host ignores `awaits` and sends everything, so its items
+/// say it. Host warnings are Health's and incidents have their own line.
+function othersOf(body) {
+  const listedIncidents = body.items.filter(isIncident);
+  if (body.others) {
+    const incidents = Array.isArray(body.others.incidents) ? body.others.incidents : [];
+    const count = Object.entries(body.others.by_kind || {})
+      .reduce((sum, [kind, n]) => (kind === "host_unhealthy" ? sum : sum + n), 0);
+    return { count: count - incidents.length, incidents: [...listedIncidents, ...incidents] };
+  }
+  const count = body.items.filter((item) => !waitsForOperator(item) && item.kind !== "host_unhealthy" && !isIncident(item)).length;
+  return { count, incidents: listedIncidents };
 }
 
 /// Whether an item, or what a gap of the read may have missed, waits for the
@@ -280,9 +339,10 @@ function byCause(lines) {
 const BESIDE_WORK = new Set(["host_unhealthy", "notice_open", "resident_stalled"]);
 
 /// A failing check of the doctor stops no work, however severe it calls itself,
-/// unless it asks for a sign-in.
+/// unless it asks for a sign-in or says that work stands still.
 function stopsNoWork(item) {
-  return item.kind === "host_unhealthy" && item.detail?.cause === "doctor" && item.detail.sign_in_needed !== true;
+  return item.kind === "host_unhealthy" && item.detail?.cause === "doctor"
+    && item.detail.sign_in_needed !== true && item.detail.work_stopped !== true;
 }
 
 function groupRank(lines) {
@@ -317,11 +377,12 @@ function isOpenLine(line) {
 /// item is made again.
 function itemHooksFor(item) {
   const refreshItem = () => {
-    if (!hasElsewhere() || item.workspace?.id === getWorkspace()) attentionActionHooks.refresh();
-    else {
-      clearDecisionCardCache();
-      void readElsewhere();
-    }
+    clearDecisionCardCache();
+    const near = !hasElsewhere() || Boolean(heldRead("near")?.body?.items.some((held) => held.id === item.id));
+    void readSlot(near ? "near" : "far");
+    // An item of no workspace is in both reads.
+    if (near && !item.workspace?.id) void readSlot("far");
+    void refreshAttention();
   };
   return {
     ...attentionActionHooks,
@@ -643,28 +704,30 @@ function missedEntries(read) {
   return read.bodies.flatMap(degradedEntries).filter(waitsForOperator);
 }
 
-/// What the read does not cover, one line per part: silent hosts, workspaces
-/// read in part or not at all, and items past a read's limit. Empty when it
-/// covers all that may wait for the operator.
+/// The places a read's limit left items of the operator unread. A host that
+/// ignores `awaits` cut a mixed list, so any of them may be among the rest.
+function cutPlaces(body) {
+  if (!body.counts?.truncated) return [];
+  if (!body.others) return [hostLabel()];
+  return (body.counts.cut_places || []).map((place) => workspaceDisplayName(place) || place);
+}
+
+/// What the read does not cover, one line per part: silent hosts, and places
+/// read in part or not at all. Empty when it covers all that may wait for the
+/// operator.
 function gapsOf(read) {
   const silent = new Set(read.bodies.flatMap((body) => [...unansweredHosts(body), ...acknowledgedOf(body)])
     .map((host) => host.name || host.machine_id));
-  const partly = new Set(missedEntries(read)
-    .map((entry) => scopeName(entry.scope || "a source"))
-    .filter((name) => ![...silent].some((host) => host && host.toLowerCase() === name.toLowerCase())));
+  const partly = new Set([
+    ...missedEntries(read).map((entry) => scopeName(entry.scope || "a source")),
+    ...read.bodies.flatMap(cutPlaces),
+  ].filter((name) => ![...silent].some((host) => host && host.toLowerCase() === name.toLowerCase())));
   const parts = [];
   if (read.pending) parts.push("Other workspaces are still being read");
   if (read.lost) parts.push("Other workspaces could not be read");
   if (silent.size) parts.push(`${listed([...silent])} did not answer`);
   if (partly.size > NAMES_SHOWN) parts.push(`${partly.size} workspaces were read only in part`);
   else if (partly.size) parts.push(`${listed([...partly])} ${partly.size === 1 ? "was" : "were"} read only in part`);
-  for (const body of read.bodies) {
-    if (!body.counts?.truncated) continue;
-    const { matching, returned } = body.counts;
-    const counted = Number.isFinite(matching) && Number.isFinite(returned);
-    const part = counted ? `${returned} of ${matching} items were read` : "Not every item was read";
-    if (!parts.includes(part)) parts.push(part);
-  }
   return parts;
 }
 
@@ -773,7 +836,7 @@ export function renderForYou() {
   }
   const nodes = [];
   // The drain's facts and its readiness land after the page does.
-  const closing = (mine = []) => closingNode(read, mine, renderForYou);
+  const closing = () => closingNode(read, renderForYou);
   if (read.failure) nodes.push(failureNode(read));
   if (!read.known) {
     renderForYouCount(null);
@@ -795,7 +858,7 @@ export function renderForYou() {
   if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(":scope > .for-you-gaps")));
   if (mine.length) nodes.push(...groups.map((group) => (group.lines.length > 1 ? groupNode(group) : lineNode(group.lines[0]))));
   else nodes.push(emptyNode(read, gaps));
-  nodes.push(closing(mine));
+  nodes.push(closing());
   renderForYouCount(mine);
   syncForYou(body, nodes, groups);
 }
@@ -804,17 +867,21 @@ export function renderForYou() {
 /// selected workspace first, then the others, never both at once.
 export async function openForYou() {
   renderForYou();
-  await openAttention({ rereadAfterMs: openItemId ? Infinity : REREAD_AFTER_MS });
+  const due = (entry, after) => !entry || (!entry.busy && !openItemId && Date.now() - entry.settledAt >= after);
+  const onScreen = () => Boolean($("for-you-body")?.offsetParent);
+  const near = heldRead("near");
+  if (due(near, REREAD_AFTER_MS)) await readSlot("near");
+  else await near.promise;
   // The page may have been left while the first read ran.
-  if (!hasElsewhere() || !$("for-you-body")?.offsetParent) return;
-  const old = elsewhereIsCurrent(elsewhere) ? Date.now() - elsewhere.settledAt : Infinity;
-  if (old === Infinity || (!openItemId && !elsewhere.busy && old >= REREAD_ELSEWHERE_AFTER_MS)) void readElsewhere();
+  if (!onScreen()) return;
+  if (hasElsewhere() && due(heldRead("far"), REREAD_ELSEWHERE_AFTER_MS)) await readSlot("far");
+  if (onScreen()) void openAttention({ rereadAfterMs: REREAD_ELSEWHERE_AFTER_MS });
 }
 
 export async function refreshForYou() {
-  await refreshAttention();
   clearDecisionCardCache();
-  await readElsewhere();
+  await readSlot("near");
+  await readSlot("far");
 }
 
 export function wireForYouPanel() {
@@ -831,5 +898,6 @@ export function wireForYouPanel() {
     if (redraw) redraws += 1;
     renderForYou();
   });
+  onAttentionAct(expireReads);
   onClockZoneChange(renderForYou);
 }

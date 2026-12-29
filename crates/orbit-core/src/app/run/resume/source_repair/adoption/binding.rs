@@ -1,6 +1,7 @@
 //! Authenticate a stopped repair's branch adoption without reusing authority.
 
 use orbit_common::SourceRepairAuthorityRefusal;
+use orbit_types::task::{PublicationOnlyRestore, restore_publication_only_change};
 use orbit_types::workflow::{RunCompletion, run_completion};
 
 use crate::app::run::get_job_run_backend;
@@ -274,35 +275,18 @@ fn match_task_before_admission_crew_changes(
         .filter(|(_, entry)| entry.at >= since)
     {
         if reconcile_publication_write_back {
-            if entry.by == "system"
-                && let Some(released) = orbit_types::task::released_recovery_selectors(entry)
-            {
-                // Only what a recovery had added and nobody took over since
-                // can go back; any other removal changed the task's scope.
-                let outstanding =
-                    orbit_types::task::outstanding_recovery_selectors(&entries[..index]);
-                if outstanding.is_none_or(|added| {
-                    released.iter().any(|selector| {
-                        !added.contains_key(selector) || earlier.context_files.contains(selector)
-                    })
-                }) {
-                    return Ok(false);
+            // A no-drain hold or a release of unused recovery selectors is
+            // not a change of what was published. Certificate reconciliation
+            // undoes the same two entries.
+            match restore_publication_only_change(&mut earlier, entry, &entries[..index]) {
+                PublicationOnlyRestore::Inconsistent => return Ok(false),
+                PublicationOnlyRestore::Restored => {
+                    if task_digest(&earlier)? == expected {
+                        return Ok(true);
+                    }
+                    continue;
                 }
-                earlier.context_files.extend(released);
-                if task_digest(&earlier)? == expected {
-                    return Ok(true);
-                }
-                continue;
-            }
-            if let Some(change) = drain_hold_change(entry) {
-                if tag_set(&earlier.tags) != tag_set(&change.tags) {
-                    return Ok(false);
-                }
-                earlier.tags = change.previous;
-                if task_digest(&earlier)? == expected {
-                    return Ok(true);
-                }
-                continue;
+                PublicationOnlyRestore::Unrelated => {}
             }
         }
         if entry.event == orbit_types::task::CREW_REDRAWN_EVENT {
@@ -342,20 +326,6 @@ fn match_task_before_admission_crew_changes(
         }
     }
     Ok(false)
-}
-
-fn tag_set(tags: &[String]) -> BTreeSet<&str> {
-    tags.iter().map(String::as_str).collect()
-}
-
-/// A tag write whose only effect is to set or remove the `no-drain` hold. It
-/// decides when the task may start, never what it delivers.
-fn drain_hold_change(entry: &TaskHistoryEntry) -> Option<orbit_types::task::TagsChanged> {
-    let change = orbit_types::task::TagsChanged::from_entry(entry).ok()??;
-    tag_set(&change.previous)
-        .symmetric_difference(&tag_set(&change.tags))
-        .eq([&orbit_types::task::NO_DRAIN_TAG])
-        .then_some(change)
 }
 
 /// The admission window of this repair run, when its link and selected crew

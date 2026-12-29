@@ -518,6 +518,29 @@ pub(crate) fn preserved_candidate_bound_with(
     ))
 }
 
+/// Whether giving up `task` could give up a finished change: a pull request,
+/// a candidate a later run could go on with, one its stopped run held, or
+/// one its run pushed. Wider than [`preserved_candidate_bound_with`], which
+/// answers only what a requeue refuses. `None` when the task's run belongs to
+/// another machine and nothing here shows a change, or a read failed.
+pub(crate) fn finished_change_at_stake(
+    rt: &Run,
+    task: &Task,
+    history: &[orbit_types::task::TaskHistoryEntry],
+) -> Option<bool> {
+    if task.github_pr_number().is_some()
+        || stopped_run_holds_candidate_with(rt.stored(), task, Some(history)).ok()?
+        || preserved_candidate_bound_with(rt, task, Some(history), true).ok()?
+        || run_published_through_pipeline(rt, task).ok()?
+        || TaskJob(rt)
+            .observe_unbound_publication(task, history)
+            .ok()?
+    {
+        return Some(true);
+    }
+    (task.job_run_id.is_none() || rt.stored().task_run_is_local(task)).then_some(false)
+}
+
 /// Whether admission offers a candidate `task`'s stopped run held, rather
 /// than the latest claim settlement. The run id matches only together
 /// with the machine, the same linkage admission uses.

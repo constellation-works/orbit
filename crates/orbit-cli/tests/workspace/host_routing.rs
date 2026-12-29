@@ -18,13 +18,14 @@ use orbit_types::task::{TaskArtifact, TaskComplexity, TaskHistoryEntry, TaskStat
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::child_guard::ChildGuard;
 use crate::git_repo;
 use crate::host_dashboard::Dashboard;
 use crate::host_fleet::{Fleet, Install};
@@ -333,6 +334,68 @@ impl Drop for StdioClient {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Bound both process exit and stdout EOF, including when a descendant holds the pipe.
+fn closed_stderr_output(command: &mut Command, args: &[String], timeout: Duration) -> Output {
+    let mut child = ChildGuard::spawn(command).expect("spawn orbit");
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = sender.send(result);
+    });
+    let deadline = Instant::now() + timeout;
+    let mut status = None;
+    let mut output = None;
+    loop {
+        if status.is_none() {
+            status = child.try_wait().expect("poll orbit");
+        }
+        if output.is_none() {
+            match receiver.try_recv() {
+                Ok(result) => output = Some(result.expect("read orbit stdout")),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(error) => panic!("stdout reader failed for {args:?}: {error}"),
+            }
+        }
+        if let Some(status) = status
+            && let Some(stdout) = output.take()
+        {
+            return Output {
+                status,
+                stdout,
+                stderr: Vec::new(),
+            };
+        }
+        assert!(
+            Instant::now() < deadline,
+            "stalled invocation {args:?} after {timeout:?}; {}",
+            orbit_common::test_env::host_load()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn closed_stderr_command_deadline_reports_stall() {
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", "exec sleep 30"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let args = vec!["stalled fixture command".to_string()];
+    let started = Instant::now();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        closed_stderr_output(&mut command, &args, Duration::from_millis(100));
+    }))
+    .expect_err("stalled command must time out");
+    let message = panic.downcast_ref::<String>().expect("timeout diagnostic");
+    assert!(message.contains("stalled fixture command"), "{message}");
+    assert!(message.contains("host load average"), "{message}");
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 /// The argv words of a whitespace-separated command line.
@@ -1774,6 +1837,183 @@ fn a_plugin_verb_routes_like_the_raw_tool_call() {
     routed.assert_nothing_dialed("a refused dry run delivers nothing");
 }
 
+/// A routed `task update` once printed only its acknowledgement, dropping the
+/// advisories the owning host returned. Local and routed writes must report
+/// the same ones, once each, and leave stdout to the response.
+fn routed_task_update_prints_the_owners_advisories() {
+    let routed = Routed::new();
+    for repo in [&routed.fleet.local_repo, &routed.bravo.repo()] {
+        fs::create_dir_all(repo.join("src")).expect("create src");
+        fs::write(repo.join("src/present.rs"), "").expect("write present.rs");
+    }
+    let advisories = |output: &Output| {
+        err(output)
+            .lines()
+            .filter(|line| line.starts_with("warning: "))
+            .map(ToOwned::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let creation_intent = |selector: &str| {
+        format!(
+            "selector `{selector}` does not exist; recording creation intent because its \
+             parent directory exists"
+        )
+    };
+    let local = (routed.local_task.as_str(), String::new());
+    let remote = routed.routes().map(|r| (routed.remote_task.as_str(), r));
+
+    for (index, (id, route)) in std::iter::once(local).chain(remote).enumerate() {
+        for (format, flag) in [("text", ""), ("json", "--json")] {
+            let selector = format!("file:src/{format}-{index}.rs");
+            let args = cmd!("task update {id} {route} {flag} --context {selector}");
+            let output = routed.ok_with(&args, &[]);
+            let warning = creation_intent(&selector);
+            assert_eq!(
+                advisories(&output),
+                [format!("warning: {warning}")],
+                "{args:?}"
+            );
+            if flag.is_empty() {
+                has(
+                    &out(&output),
+                    &format!("Updated task '{id}'"),
+                    "acknowledged",
+                );
+            } else {
+                let response = parse(&output.stdout, &args);
+                assert_eq!(response["warnings"], json!([warning]), "{args:?}");
+            }
+        }
+
+        let args = cmd!("task update {id} {route} --json --context file:src/present.rs");
+        let output = routed.ok_with(&args, &[]);
+        assert_eq!(advisories(&output), Vec::<String>::new(), "{args:?}");
+        assert!(parse(&output.stdout, &args).get("warnings").is_none());
+
+        let args = cmd!("task update {id} {route} --context file:nodir/missing.rs");
+        let output = routed.run(&args, &[]);
+        assert!(!output.status.success(), "{args:?} must be refused");
+        assert_eq!(out(&output), "", "{args:?}");
+        assert_eq!(advisories(&output), Vec::<String>::new(), "{args:?}");
+        let shown = routed.json(&cmd!(
+            "task show {id} {route} --fields context_files --json"
+        ));
+        assert_eq!(shown, json!(["file:src/present.rs"]), "{args:?}");
+    }
+
+    // Closing stderr before a routed update that warns must not panic or drop
+    // the stdout acknowledgement or JSON after the owner has applied it.
+    let remote_id = routed.remote_task.as_str();
+    for (format, flag) in [("text", ""), ("json", "--json")] {
+        let selector = format!("file:src/closed-stderr-{format}.rs");
+        let args = cmd!("task update {remote_id} {flag} --context {selector}");
+        let warning = creation_intent(&selector);
+        routed.take_remote_argv();
+        let before_history = task::get_task_history(routed.remote_runtime.stored(), remote_id)
+            .expect("remote history before")
+            .len();
+        let (reader, writer) = std::io::pipe().expect("stderr pipe");
+        drop(reader);
+        let mut command = routed.fleet.process(
+            &routed.fleet.local.home,
+            &routed.fleet.local_repo,
+            &strs(&args),
+        );
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(writer));
+        let output = closed_stderr_output(
+            &mut command,
+            &args,
+            orbit_common::test_env::FIXTURE_STEP_DEADLINE,
+        );
+        let output = expect_ok(output, &strs(&args));
+        let after_history = task::get_task_history(routed.remote_runtime.stored(), remote_id)
+            .expect("remote history after");
+        let mut added_events = after_history[before_history..]
+            .iter()
+            .map(|entry| entry.event.as_str())
+            .collect::<Vec<_>>();
+        added_events.sort_unstable();
+        assert_eq!(
+            added_events,
+            vec!["context_creation_authorized", "updated"],
+            "{args:?} applied once on owner"
+        );
+        assert_eq!(
+            routed.take_remote_argv().len(),
+            1,
+            "{args:?} dialed the owner once"
+        );
+        let stored =
+            task::get_task(routed.remote_runtime.stored(), remote_id).expect("stored remote task");
+        assert_eq!(stored.context_files, vec![selector.clone()], "{args:?}");
+        if flag.is_empty() {
+            has(
+                &out(&output),
+                &format!("Updated task '{remote_id}' on host 'bravo'"),
+                "acknowledged with closed stderr",
+            );
+        } else {
+            let response = parse(&output.stdout, &args);
+            assert_eq!(response["host"]["name"], "bravo", "{args:?}");
+            assert_eq!(response["context_files"], json!([selector]), "{args:?}");
+            assert_eq!(response["warnings"], json!([warning]), "{args:?}");
+        }
+    }
+
+    // The tool answer the routed CLI renders from carries the same field.
+    let mut client = StdioClient::spawn(&routed.fleet, FEDERATED);
+    let answer = client.call_ok(
+        "orbit_task_update",
+        json!({
+            "id": routed.remote_task,
+            "context_files": ["file:src/mcp.rs"],
+            "model": "codex",
+        }),
+    );
+    assert_eq!(
+        answer["warnings"],
+        json!([creation_intent("file:src/mcp.rs")])
+    );
+
+    // A crew defined when the task was filed and removed since.
+    for (home, repo, route) in [
+        (&routed.fleet.local.home, &routed.fleet.local_repo, ""),
+        (
+            &routed.bravo.home,
+            &routed.bravo.repo(),
+            "--host bravo --workspace bravo-ws",
+        ),
+    ] {
+        let config = home.join(".orbit/config.toml");
+        let baseline = fs::read_to_string(&config).expect("read config");
+        let mut defined: toml_edit::DocumentMut = baseline.parse().expect("parse config");
+        defined["crews"]["removed"]["provider"] = toml_edit::value("codex");
+        defined["crews"]["removed"]["model"] = toml_edit::value("gpt-6-sol");
+        fs::write(&config, defined.to_string()).expect("define crew");
+        let params = TaskAddParams {
+            crew: Some("removed".into()),
+            ..low("filed for a removed crew")
+        };
+        let id = task::add_task(&owner_runtime(home, repo), params)
+            .expect("fixture task")
+            .id
+            .to_string();
+        fs::write(&config, baseline).expect("remove crew");
+
+        let output = routed.ok_with(&cmd!("task update {id} {route} --comment note"), &[]);
+        let lines = advisories(&output);
+        assert_eq!(lines.len(), 1, "route {route:?}: {lines:?}");
+        has(
+            &lines[0],
+            &format!("warning: crew for task {id} could not be resolved: "),
+            route,
+        );
+    }
+}
+
 #[test]
 fn host_routing_contracts_0() {
     contract_wrapper!(
@@ -1796,6 +2036,7 @@ fn host_routing_contracts_1() {
         local_task_commands_refuse_remote_selection_without_delivering_or_mutating,
         routed_status_notes_use_owner_validation,
         routed_task_update_refusals_offer_a_command_that_works,
+        routed_task_update_prints_the_owners_advisories,
         host_flag_resolves_to_the_selector_that_host_lists,
         a_shell_without_a_capability_reads_no_attention_through_a_selector,
     );

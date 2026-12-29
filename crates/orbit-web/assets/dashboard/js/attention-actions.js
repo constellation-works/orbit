@@ -395,6 +395,12 @@ function ensureDecisionLoad(item, decisionId, hooks) {
     .then((result) => {
       if (!visit.isCurrent() || decisionLoads.get(key) !== entry) return;
       decisionLoads.set(key, result);
+      // A refusal kept while the answer's confirmation read failed is stale
+      // once a later read finds the request closed or gone.
+      const closed = result.state === "loaded"
+        ? result.request.state !== "open"
+        : result.code === "request_not_found" || result.status === 404;
+      if (closed && decisionOutcomes.get(key)?.unconfirmed) decisionOutcomes.delete(key);
       hooks.redrawDetail();
     });
   return entry;
@@ -442,11 +448,13 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
       );
       let reloaded = null;
       let notFound = error.code === "request_not_found";
+      let readFailure = showEndpoint.refusal || "Decision read unavailable";
       if (showEndpoint.url) {
         try {
           const fresh = await fetchJson(showEndpoint.url);
           if (fresh && fresh.id === request.id) reloaded = fresh;
         } catch (readError) {
+          readFailure = readError?.message || String(readError);
           if (readError?.code === "request_not_found" || readError?.status === 404) {
             notFound = true;
           }
@@ -460,7 +468,13 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
         hooks.redrawDetail();
         return;
       }
-      const line = staleDecisionLine(error, reloaded?.state || (notFound ? "closed" : ""));
+      if (!reloaded && !notFound) {
+        decisionLoads.set(key, { state: "error", message: readFailure });
+        decisionOutcomes.set(key, { state: "refused", text: refusalText(error), unconfirmed: true });
+        hooks.redrawDetail();
+        return;
+      }
+      const line = staleDecisionLine(error, reloaded?.state || "closed");
       decisionLoads.set(
         key,
         reloaded ? { state: "loaded", request: reloaded } : { state: "closed", message: line },

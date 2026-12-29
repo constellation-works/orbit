@@ -7,9 +7,9 @@ use orbit_common::governance::attention::page::{
 };
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
-    AttentionCounts, AttentionCursor, AttentionCursorStatus, AttentionDegraded, AttentionEnvelope,
-    AttentionHost, AttentionItem, AttentionKind, AttentionWorkspace, McpCapability,
-    ToolSessionContext,
+    AttentionAwaits, AttentionCounts, AttentionCursor, AttentionCursorStatus, AttentionDegraded,
+    AttentionEnvelope, AttentionHost, AttentionItem, AttentionKind, AttentionOthers,
+    AttentionWorkspace, McpCapability, ToolSessionContext,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +52,9 @@ pub(super) const ATTENTION_SOURCE_TIMEOUT_SECONDS: u64 = 10;
 ///
 /// The former `attention.per_workspace_item_cap` default, fixed when the key was removed [ORB-22808].
 const ATTENTION_PER_WORKSPACE_ITEM_CAP: usize = 200;
+
+/// The degraded code of a workspace cut at [`ATTENTION_PER_WORKSPACE_ITEM_CAP`].
+const ITEM_CAP: &str = "item_cap";
 
 /// Workspaces one attention read reads at once.
 ///
@@ -265,6 +268,7 @@ impl AttentionQueryExec<'_> {
         let mut source_costs = BTreeMap::new();
         let mut matching_before_cap = 0usize;
         let mut capped = false;
+        let mut others = filter.others();
         let mut stale_selectors = Vec::new();
         let targets = if matches!(scope, WorkspaceScope::Current) {
             vec![current_target()?]
@@ -432,7 +436,9 @@ impl AttentionQueryExec<'_> {
             for item in &mut candidates.items {
                 item.awaits = awaited_party::attention_awaits(item);
             }
-            candidates.items.retain(|item| filter.matches(item));
+            candidates
+                .items
+                .retain(|item| filter.matches_but_awaits(item));
             // A lookup by id drops the rest first, so no cap can cut it.
             candidates
                 .items
@@ -441,25 +447,17 @@ impl AttentionQueryExec<'_> {
             candidates.items.retain(|item| {
                 item.kind != AttentionKind::NoticeOpen || seen_notice_items.insert(item.id.clone())
             });
+            if let Some(others) = others.as_mut() {
+                filter.set_apart_others(&mut candidates.items, others);
+            }
             matching_before_cap += candidates.items.len();
             attention_order(&mut candidates.items);
-            let cap = ATTENTION_PER_WORKSPACE_ITEM_CAP;
-            if candidates.items.len() > cap {
-                let dropped = candidates.items[cap..]
-                    .iter()
-                    .map(|item| item.kind.as_str())
-                    .collect::<BTreeSet<_>>();
-                for kind in dropped {
-                    candidates.degraded.push(source::workspace_degraded(
-                        &workspace,
-                        kind,
-                        "item_cap",
-                        format!("Per-workspace candidate cap {cap} reached"),
-                    ));
-                }
-                candidates.items.truncate(cap);
-                capped = true;
+            for entry in &mut candidates.degraded {
+                entry.awaits = awaited_party::gap_awaits(entry);
             }
+            let cut = cap_workspace_items(&mut candidates.items, &workspace, filter.candidate_read);
+            capped |= !cut.is_empty();
+            candidates.degraded.extend(cut);
             items.extend(candidates.items.into_iter().map(|mut item| {
                 item.next.name_tool_family();
                 item
@@ -502,16 +500,28 @@ impl AttentionQueryExec<'_> {
             echoed.remove("wait_grant");
         }
         echoed["workspace"] = serde_json::json!(workspaces);
+        // A cap entry already names whose items it cut.
         for entry in &mut degraded {
-            entry.awaits = awaited_party::gap_awaits(entry);
+            if entry.code != ITEM_CAP {
+                entry.awaits = awaited_party::gap_awaits(entry);
+            }
         }
         let response = if filter.candidate_read {
-            attention_candidate_envelope(echoed, items, degraded, matching_before_cap, capped, now)
+            attention_candidate_envelope(
+                echoed,
+                items,
+                others,
+                degraded,
+                matching_before_cap,
+                capped,
+                now,
+            )
         } else {
             attention_public_page(
                 AttentionPageInput {
                     filters: echoed,
                     items,
+                    others,
                     degraded,
                     hosts: Vec::new(),
                     acknowledged,
@@ -710,6 +720,50 @@ impl WorkspaceRead {
     }
 }
 
+/// Cut one workspace's ordered items to the cap, returning one degraded entry
+/// per kind that lost an item, each naming whose items it lost.
+///
+/// A candidate read also keeps the operator's first [`ATTENTION_PER_WORKSPACE_ITEM_CAP`]
+/// items past the cap: the aggregator applies `awaits` to what arrives, so
+/// other parties' items must not push the operator's out.
+fn cap_workspace_items(
+    items: &mut Vec<AttentionItem>,
+    workspace: &AttentionWorkspace,
+    candidate_read: bool,
+) -> Vec<AttentionDegraded> {
+    let cap = ATTENTION_PER_WORKSPACE_ITEM_CAP;
+    let mut operator_items = 0;
+    let mut position = 0;
+    let mut dropped = BTreeMap::new();
+    items.retain(|item| {
+        let operator = item.awaits == AttentionAwaits::Operator;
+        operator_items += usize::from(operator);
+        position += 1;
+        let kept = position <= cap || (candidate_read && operator && operator_items <= cap);
+        if !kept {
+            // Operator sorts over agent, and agent over held.
+            let party = dropped.entry(item.kind).or_insert(item.awaits);
+            if operator || *party == AttentionAwaits::Held {
+                *party = item.awaits;
+            }
+        }
+        kept
+    });
+    dropped
+        .into_iter()
+        .map(|(kind, awaits)| {
+            let mut entry = source::workspace_degraded(
+                workspace,
+                kind.as_str(),
+                ITEM_CAP,
+                format!("Per-workspace candidate cap {cap} reached"),
+            );
+            entry.awaits = awaits;
+            entry
+        })
+        .collect()
+}
+
 fn workspace_unavailable_degraded(
     workspace: &AttentionWorkspace,
     filter: &AttentionFilter,
@@ -837,6 +891,7 @@ pub fn query_with_timeouts_for_test(
 fn attention_candidate_envelope(
     filters: Value,
     mut items: Vec<AttentionItem>,
+    others: Option<AttentionOthers>,
     degraded: Vec<AttentionDegraded>,
     matching: usize,
     truncated: bool,
@@ -861,6 +916,7 @@ fn attention_candidate_envelope(
             by_kind,
             by_severity,
             unchanged: None,
+            cut_places: Vec::new(),
         },
         cursor: AttentionCursor {
             next: cursor::encode_attention_cursor(now.timestamp().max(0) as u64, &[]),
@@ -869,6 +925,7 @@ fn attention_candidate_envelope(
         },
         message: format!("{} candidate items", items.len()),
         items,
+        others,
         hosts: Vec::new(),
         acknowledged: Vec::new(),
         degraded,

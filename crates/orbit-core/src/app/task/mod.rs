@@ -177,8 +177,8 @@ pub(crate) use decision::{
 pub(crate) use decision::{
     DecisionListProfile, answer_decision_request_as_human, decision_request_shown,
     get_decision_request, get_task_decision_requests, list_decision_requests,
-    list_decision_requests_projected, open_decisions_json, raise_agent_decision_request,
-    reverse_decision_answer, set_decision_rule_auto,
+    list_decision_requests_projected, open_decisions_json, reverse_decision_answer,
+    set_decision_rule_auto,
 };
 pub(crate) use decision::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
@@ -186,8 +186,8 @@ pub(crate) use decision::{
     list_decision_requests_with_warnings, list_open_task_decision_requests,
     listed_open_decisions_json, local_task_decision_requests,
     observe_local_task_decision_requests_in, open_decision_summaries_json,
-    open_decisions_compact_json, search_decision_history, show_task_decision_requests_in,
-    task_decision_requests_in,
+    open_decisions_compact_json, raise_orbit_decision_request, search_decision_history,
+    show_task_decision_requests_in, task_decision_requests_in,
 };
 pub(crate) use decision::{
     call_card, checked_write_call, complete_when_every_act_applied, free_form_act_digest,
@@ -431,10 +431,11 @@ pub(crate) use records::{
 };
 pub(crate) use requeue::{
     CandidateRequeue, HandoffReceipt, authenticate_published_backlog_return,
-    authenticate_published_backlog_return_with, current_run_requeue_stands, handoff_receipt,
-    is_requeue_record, job_resume_command, preserved_candidate_bound_with,
-    requeue_blocked_task_as_resident, rewrite_strands_candidate, rewrite_strands_candidate_with,
-    run_published_through_pipeline, unsettled_run, unsettled_run_with, write_candidate_requeue,
+    authenticate_published_backlog_return_with, current_run_requeue_stands,
+    finished_change_at_stake, handoff_receipt, is_requeue_record, job_resume_command,
+    preserved_candidate_bound_with, requeue_blocked_task_as_resident, rewrite_strands_candidate,
+    rewrite_strands_candidate_with, run_published_through_pipeline, unsettled_run,
+    unsettled_run_with, write_candidate_requeue,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use requeue::{
@@ -526,8 +527,6 @@ pub(crate) use update_input::{
 pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
 pub(crate) use validation_tool::positive_validation_tools;
 pub(crate) use what_landed::{landing_receipt, refuse_unlanded, task_landing};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use write::TaskWriteMetadata;
 pub(crate) use write::{
     DashboardPageReads, TaskWriteResponsePolicy, active_task_triage_map,
     job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
@@ -577,6 +576,7 @@ pub use row::{TaskListFilter, TaskListQuery};
 pub use transient_infra::TransientInfraBlockedTask;
 pub use update_input::TaskUpdateInput;
 pub use web::dashboard_answer_operation;
+pub use write::TaskWriteMetadata;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -679,9 +679,6 @@ pub use update::{
     force_update_task_with_identity, update_task_as_human, update_task_from_activity,
     update_task_with_identity,
 };
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use write::TaskWriteMetadata;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use write::with_artifact_put_after_write_hook;

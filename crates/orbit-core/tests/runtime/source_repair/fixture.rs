@@ -588,6 +588,17 @@ impl Fixture {
         host
     }
 
+    /// Require review before a pull request and reopen the runtime on that
+    /// configuration. The store is unchanged.
+    pub(super) fn require_review_before_pr(&mut self) {
+        self.reconfigure(|text| {
+            text.replace(
+                "before_pr = false\nbefore_landing = false",
+                "before_pr = true",
+            )
+        });
+    }
+
     /// Admit final recovery on this fixture's runtime: give it a crew pool
     /// and reopen the runtime on that configuration.
     pub(super) fn enable_final_recovery(&mut self) {

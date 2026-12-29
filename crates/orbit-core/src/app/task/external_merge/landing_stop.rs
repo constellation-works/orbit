@@ -564,7 +564,7 @@ pub(super) fn ask_when_stood(
                 });
             let request_id = match open {
                 Some(request) => Some(request.id),
-                None => match task::raise_agent_decision_request(
+                None => match task::raise_orbit_decision_request(
                     rt,
                     AgentDecisionRaise {
                         task_id: holder.clone(),

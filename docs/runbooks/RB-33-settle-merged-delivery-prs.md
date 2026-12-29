@@ -92,12 +92,26 @@ A task settles only when all of these hold:
     skipped or neutral. When the policy requires checks, at least one required
     check must explicitly succeed. A host-authenticated replacement of an
     owner publication also needs an explicit required success even when the
-    policy requires none. Required review must cover the merged head, and no
-    open decision may remain. A merge by hand does not stand in for these
-    gates.
-  - If settlement refuses for missing checks or review, inspect
-    `merge_settlement_refused` in task history, complete the missing evidence
-    for the exact merged head, then retry `orbit task settle-merged <task-id>`.
+    policy requires none. Required review must cover that head: the
+    certificate's verdict passed, its validation is complete, and its task
+    meaning still matches. That meaning is the title, description, acceptance
+    criteria, plan, selectors, tags, relations and type. Status, priority,
+    comments, history and the execution summary are excluded, so editing them
+    does not stale the certificate. Two publication-only edits made after the
+    certificate was issued change tags or selectors and can still preserve it:
+    setting or removing `no-drain`, and Orbit releasing unused selectors that
+    recovery added. Any other change to the meaning stales it. No open decision
+    may remain. A merge by hand does not stand in for these gates.
+  - If `orbit task settle-merged <task-id>` refuses for missing checks or
+    review, start with the reason it prints. A direct command refusal does not
+    itself write a `merge_settlement_refused` history entry; that entry is
+    available only if the owner sweep later records a structured refusal (see
+    [PR-close skip recovery](#interrupted-completion-check-evidence-and-pr-close-skips)).
+    When complete evidence for the exact merged head becomes readable, retry
+    `orbit task settle-merged <task-id>`. If it refuses again, work from the
+    reason in that command's output and complete the missing evidence for the
+    exact merged head. Look for `merge_settlement_refused` in task history
+    only if a sweep recorded one.
     If the preservation record, accepted head or landing branch cannot be
     established, leave the task open for delivery-pipeline recovery or
     independent operator review; a comment cannot supply publication or check
@@ -131,7 +145,7 @@ For a stopped native completion, Orbit checks the recorded repository URL, PR nu
 
 Orbit reads the required checks again for the exact merged head. A replacement needs a known policy and at least one explicit required success, even when the policy does not require checks. Missing, pending, failed, cancelled, skipped or neutral required checks keep the task open. A replacement of a preserved backlog owner publication needs the same proof. Review obligations, open decisions, completion holds and acceptance criteria still apply. The settlement note identifies the run, replacement authority, published and replacement commits, and merge.
 
-If the PR already merged, inspect `merge_settlement_refused` in task history. For `unverified_merged_head`, compare both commits against the run's publication and review records. For missing check evidence, rerun the checks on that exact head if available. Once the evidence is complete, retry `orbit task settle-merged <task-id>` in the owning workspace. If identity or checks cannot be established, leave the task open for independent operator review. A comment cannot supply publication evidence and the sweep never closes the task administratively.
+If the PR already merged, start with the reason `orbit task settle-merged <task-id>` prints; a sweep that saw the refusal may also have recorded `merge_settlement_refused` in task history. For `unverified_merged_head`, compare both commits against the run's publication and review records. For missing check evidence, rerun the checks on that exact head if available. Once the evidence is complete, retry `orbit task settle-merged <task-id>` in the owning workspace. If identity or checks cannot be established, leave the task open for independent operator review. A comment cannot supply publication evidence and the sweep never closes the task administratively.
 
 ### Unmet criteria and settlement
 
@@ -179,7 +193,9 @@ The required-check rollup classifier always treats `SKIPPED` and `NEUTRAL` resul
 - **Zero substantive post-merge failures or reruns**: no check run or workflow run on the merged head remained unfinished, was rerun (`run_attempt > 1`) after merge, or concluded `FAILURE`, `CANCELLED`, `TIMED_OUT`, `ACTION_REQUIRED`, `STARTUP_FAILURE`, `STALE`, or `NEUTRAL` after merge (including separate non-close workflow runs such as `ready_for_review` evidence runs).
 - **Authenticated close-only bookkeeping**: every post-merge check run touching a required check belongs to a distinct, first-attempt (`run_attempt == 1`), `pull_request`-triggered workflow run created within the PR-close window at or after `mergedAt`, bound to the same PR, head branch, app, and workflow identity, whose suite and every job concluded `SKIPPED`. Unprovable event identity (such as a non-workflow check run, `workflow_dispatch`, `push`, or missing workflow-run record), truncated history, missing or ambiguous timestamps, or a changed policy requirement fails closed.
 
-When interrupted-completion check verification refuses settlement, the refusal and `merge_settlement_refused` attention item name the missing or inconclusive checks, distinguish genuinely absent pre-merge proof from unproven post-merge activity or an incomplete timeline, and point to a safe recovery action: inspect the merged PR's checks (`gh pr view <pr> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`), verify whether the merged head satisfies repository requirements (or land a follow-up fix), and either approve the task (`orbit task update <task-id> --approve`) or retry `orbit task settle-merged <task-id>` if complete forge evidence becomes readable. Repeated sweeps deduplicate identical refusals while the task stays in `review`.
+When interrupted-completion check verification refuses settlement, start with the reason printed by `orbit task settle-merged <task-id>`. That direct refusal may have no `merge_settlement_refused` history entry: the entry is written only when the owner sweep sees a structured refusal and successfully records it. Repeated identical sweep refusals for the same head are deduplicated.
+
+The refusal distinguishes genuinely absent pre-merge proof from unproven post-merge activity or an incomplete timeline. If evidence was incomplete or not readable, retry `orbit task settle-merged <task-id>` once complete forge evidence becomes readable. Genuinely absent pre-merge proof cannot be supplied by a check run that finishes after the merge. Inspect the exact merged head's checks (`gh pr view <pr> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`) and verify it against repository requirements. For a preserved backlog task, take it over with `orbit task update <task-id> --status in-progress`; land a follow-up fix first if the merged head does not meet those requirements. For other interrupted-completion tasks, approve with `orbit task update <task-id> --approve` only after verifying the head or landing a follow-up fix.
 
 ### What settlement records
 

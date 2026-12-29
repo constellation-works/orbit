@@ -26,7 +26,7 @@ use super::held_observation::{held_observation_fixture, hold_on_forge_observatio
 use super::*;
 
 /// The fixture's forge with required checks it cannot report.
-struct UnreadableChecksForge(ChecksForge);
+pub(super) struct UnreadableChecksForge(pub(super) ChecksForge);
 
 impl TaskPrForge for UnreadableChecksForge {
     fn open_pull_requests(

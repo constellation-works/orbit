@@ -1,11 +1,13 @@
-use orbit_core::app::task::Written;
+use orbit_core::app::task::{TaskWriteMetadata, Written};
 use orbit_types::task::TaskHistoryEntry;
 use serde_json::Value;
 use std::fmt::Write as _;
+use std::io::Write as _;
 
 use crate::output::common::color;
 use crate::output::common::color::Domain;
 use crate::output::common::render::detail_text;
+use crate::output::common::sink;
 use crate::output::common::table::Table;
 use crate::output::common::timestamp::short_utc_str;
 
@@ -46,7 +48,10 @@ pub(super) fn format_task_history_event(entry: &TaskHistoryEntry) -> String {
 pub(super) fn warn_unresolved_crew(doc: &serde_json::Map<String, Value>) {
     if let Some(reason) = doc.get("crew_unresolved").and_then(Value::as_str) {
         let id = doc.get("id").and_then(Value::as_str).unwrap_or_default();
-        eprintln!(
+        // Advisories are best effort: a closed stderr must not panic after a
+        // successful read or write, or lose its stdout response.
+        let _ = writeln!(
+            sink::stderr(),
             "warning: crew for task {} could not be resolved: {}",
             detail_text(id),
             detail_text(reason)
@@ -54,29 +59,34 @@ pub(super) fn warn_unresolved_crew(doc: &serde_json::Map<String, Value>) {
     }
 }
 
-/// A task write's document: the shared full-record projection of the
-/// stored task, carrying the write's metadata. Rendering stays here: each
-/// warning is also printed to stderr so a text-mode caller sees it, as is
-/// an unresolved crew.
-pub(super) fn task_write_json(written: Written) -> (Value, orbit_types::task::Task) {
-    let Written {
-        document,
-        task,
-        warnings,
-        context_files_unverified,
-    } = written;
-    for warning in &warnings {
-        eprintln!("warning: {}", detail_text(warning));
+/// A task write's advisories on stderr, so a text-mode caller sees them:
+/// the write's warnings, its unverified selectors and the unresolved crew
+/// `document` names. Local and routed writes both report through here.
+pub(crate) fn warn_task_write(metadata: &TaskWriteMetadata, document: &Value) {
+    for warning in &metadata.warnings {
+        let _ = writeln!(sink::stderr(), "warning: {}", detail_text(warning));
     }
-    if !context_files_unverified.is_empty() {
-        eprintln!(
+    if !metadata.context_files_unverified.is_empty() {
+        let _ = writeln!(
+            sink::stderr(),
             "warning: context selectors stored without a verified target: {}",
-            detail_text(&context_files_unverified.join(", "))
+            detail_text(&metadata.context_files_unverified.join(", "))
         );
     }
     if let Some(doc) = document.as_object() {
         warn_unresolved_crew(doc);
     }
+}
+
+/// A local task write's document: the shared full-record projection of the
+/// stored task, after reporting the write's advisories.
+pub(super) fn task_write_json(written: Written) -> (Value, orbit_types::task::Task) {
+    let Written {
+        document,
+        task,
+        metadata,
+    } = written;
+    warn_task_write(&metadata, &document);
     (document, task)
 }
 

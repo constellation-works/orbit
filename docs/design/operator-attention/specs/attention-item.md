@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: attention item kinds with their source of truth, the item and response schema, severity derivation and the next action"
-last_validated: 2026-12-26
+last_validated: 2026-12-28
 title: Spec — Attention item
 owner: claude
 status: Draft
@@ -354,7 +354,9 @@ Orbit itself, settles it. What Orbit cannot classify is `operator`: an item too 
 one too few is missed. Every new kind takes its value from this rule.
 
 One exhaustive match over `kind` and typed `detail` (`app/attention/awaited_party.rs` in `orbit-core`)
-derives the value, never the words of a reason; a new kind does not compile without one. An item
+derives the value, never the words of a reason; a new kind does not compile without one. The
+`host_unhealthy` rule is in `orbit-common` (`governance/attention/host.rs`), so the federated
+aggregator applies it to the items it builds. An item
 with `detail.decision_awaits_operator` is `operator` whatever its kind. Otherwise:
 
 | Kind | `operator` | `agent` | `held` |
@@ -366,12 +368,17 @@ with `detail.decision_awaits_operator` is `operator` whatever its kind. Otherwis
 | `pilot_hold` | `stable_tier_breaking`, `operator_validation`, `host_operational`, `native_os` | `pilot_duplicate`, `pilot_already_landed`, `pilot_assessment_stale`, `pilot_footprint_unresolved` | |
 | `review_waiting` | `approval`, `completion_hold`, `review_budget`, `unmet_criteria_held`; a `delivery_hold` that only a new or resumed delivery settles | a `delivery_hold` that a repair or a later pass settles (below) | |
 | `review_delivery_stalled` | landing stopped with a green base (the retry is an operator act) | otherwise | |
-| `merge_settlement_refused` | `unmet_criteria_held`, `unverified_merged_head` (approving and reconciling are operator acts) | `settlement_refused` | |
+| `merge_settlement_refused` | `unmet_criteria_held`, `unverified_merged_head`, `not_approved`, `approval_insufficient` (approving, linking and reconciling are operator acts); `settlement_refused` with `detail.operator_act` | `settlement_refused` without `detail.operator_act` | |
 | `claim_stale` | no live run | `detail.run_alive` | |
 | `ci_red` | its repair waits for an OS no serving host has | otherwise | |
-| `host_unhealthy` | a sign-in check (`detail.sign_in_needed`), an error, or an unreachable or skewed host | doctor warnings only | |
+| `host_unhealthy` | a sign-in check (`detail.sign_in_needed`) or work that stands still (`detail.work_stopped`, [conditions](../2_design.md#which-entries-wait-for-the-operator)) | otherwise | |
 | `notice_open` | `warn` | `incident`, `info` | `maintenance` |
 | `resident_stalled` | an unfilled seat or a disabled cycle routine | otherwise | |
+
+A `settlement_refused` item carries `detail.operator_act` when an operator step stands against it:
+`check_proof` (required or hosted checks lack passing proof), `completion_hold` (a recorded hold is
+active), `open_decision` (an open decision for the operator) or `review_certificate` (no review
+certificate covers the merged head).
 
 A held delivery (`review_waiting` with `detail.waiting_on: "delivery_hold"`) is `agent` for
 `delivery_repair_dispatched`, `delivery_landing_conflict`, `delivery_base_checks_pending`,
@@ -388,8 +395,10 @@ so `base_chase_exhausted` is classified as `agent` in `awaited_party.rs` but not
 Every `degraded` entry carries `awaits` too: whose items could be missing from the read. It is
 `agent` or `held` only when every item of the entry's kind waits for that party, taken from the
 same rule per kind as the items (`run_failed` is `agent`, `held_ready` is `held`). A kind whose
-value depends on the detail, a kind Orbit does not know, a host scope, a cut (`item_cap`,
-`response_truncated`) and an entry from a host that predates the field are `operator`. So a
+value depends on the detail, a kind Orbit does not know, a host scope, a `response_truncated`
+cut and an entry from a host that predates the field are `operator`. An `item_cap` entry knows
+what it dropped: it is `operator` when an operator item was among them, else `agent`, else
+`held`. So a
 reader may call a read complete for the operator when no entry says `operator`. Nothing is left
 out of `degraded`.
 
@@ -418,7 +427,7 @@ and are not waiting on a single task.
 | `act_failed` | high | high | none; `refs` carries `decision_id` and `task_id`, `detail` carries `gate`, optional `entry`/`words`, `state`, optional `run_id`/`code`, and optional `filer`; `expires_at` is omitted because the request is already answered |
 | `review_waiting` | low for `approval`, `completion_hold` and `unmet_criteria_held`; medium for `delivery_hold` and `review_budget` | high | `review_budget` and `delivery_hold` start at medium |
 | `review_delivery_stalled` | medium | high | 30 minutes qualifies a PR condition. Severity follows the regular age thresholds |
-| `merge_settlement_refused` | medium | high | none; `refs` carries `task_id` and `pr_number`, `detail` carries `code`, `pr_number`, `head_sha` and optional `merge_commit`, and severity follows the regular age thresholds |
+| `merge_settlement_refused` | medium | high | none; `refs` carries `task_id` and `pr_number`, `detail` carries `code`, `pr_number`, `head_sha` and optional `merge_commit` and `operator_act`, and severity follows the regular age thresholds |
 | `run_failed` | medium | high | high when `detail.held_claim` is true (a live claim; a settled claim does not raise severity) |
 | `run_stuck` | medium | high | high when the run holds a claim |
 | `claim_stale` | high | high | none |
@@ -497,6 +506,10 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   `unsupported`; see [attention-cursor](./attention-cursor.md).
 - `hosts` is present when more than the local host was in scope.
 - `acknowledged` lists registered peers skipped because an operator marked them offline (`machine_id`, `name`, `reason`, `set_by`, `since`, and optional `until`); omitted when empty. See [attention-federation](./attention-federation.md#unreachable-hosts-are-items).
+- `others` is present only on a public response to a read that selects `awaits`: `by_kind`
+  counts the items that pass every other filter but wait for another party, and `incidents`
+  holds the open incident notices among them as whole items. On such a read, `counts.cut_places`
+  names the workspaces (or hosts) of asked-for items the public limit left out.
 - `degraded[].awaits` says whose items could be missing
   ([Who a gap could miss](#who-a-gap-could-miss)).
 - `degraded[].code` is one of `capability`, `source_unavailable`, `source_timeout`, `item_cap`

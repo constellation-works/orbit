@@ -197,6 +197,7 @@ pub mod test_support {
     use crate::adapter::command::RunDispatch;
     use crate::app::routine::{SweepContext, run_sweep_pass};
     use crate::app::run;
+    use crate::app::task;
     use crate::app::task::ci_sweep_resolution::{CiSweepResolution, refuse_resolved_repair};
     use crate::app::task::pilot::feasibility_rules_digest;
     use crate::runtime::host_signal::FixedHostSignals;
@@ -349,6 +350,12 @@ pub mod test_support {
         id: &str,
     ) -> Result<(), orbit_common::OrbitError> {
         refuse_resolved_repair(runtime, id)
+    }
+
+    /// Why a resident may not settle `request`, by the rule its answers and
+    /// its delivery recovery both read.
+    pub fn resident_triage_refusal(request: &orbit_types::task::DecisionRequest) -> Option<String> {
+        task::resident_triage_refusal(request)
     }
 
     /// Delivery repository identity reads on this thread.
