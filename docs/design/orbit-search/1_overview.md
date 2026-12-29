@@ -38,16 +38,18 @@ accepted handoff, and any deferred branch observation it lands in the same
 commit) re-indexes its task from the settled row before returning, so the
 recorded sidecar coverage — comment bodies and artifact paths — vouches only
 for chunks the index currently holds. A replayed claim mutation commits
-nothing and leaves the index untouched, and tasks whose text did not change
-retain the indexed fast path with no bundle-document reads. A write that cannot
-read the settled row indexes task fields only and records that coverage even when
-its chunks are unchanged, so the fast path falls back to bundle reads until a
-sidecar-aware write covers the task again ([ORB-24636]). Paragraph-first word chunks are bounded to 256 words;
+nothing and leaves the index untouched. Indexing reads the current task and
+sidecars under its shared bundle lock, so an older attempt cannot replace newer
+text. If the sidecar row cannot be read, a readable current task is indexed
+without sidecar coverage and any pending repair remains due.
+Paragraph-first word chunks are bounded to 256 words;
 long paragraphs overlap by 32 words. SQLite triggers maintain the external-content
 `corpus_fts` table over `chunks`. Each task replacement and a complete task rebuild
-are transactional. Failed incidental writes leave the task authoritative and
-emit a repair warning; `orbit search reindex` repairs coverage after imports or
-restores and removes stale sources.
+are transactional. If index contention outlasts the busy timeout, the saved
+task gets a durable repair mark and the owner scheduler retries from its current
+state. Other index failures retain their existing warnings and recovery;
+`orbit search reindex` repairs coverage after imports or restores and removes
+stale sources.
 
 Search quotes whitespace-separated query terms individually and joins them with
 FTS5 AND, preserving non-adjacent matching. BM25 chunk order rolls up to first-hit
