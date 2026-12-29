@@ -190,7 +190,7 @@ pub(crate) use decision::{
     observe_local_task_decision_requests_in, open_decision_summaries_json,
     open_decisions_compact_json, raise_orbit_decision_request,
     resident_recovery_decision_requests_in, search_decision_history,
-    show_task_decision_requests_in, task_decision_requests_in,
+    show_task_decision_requests_in, shown_answer, task_decision_requests_in,
 };
 pub(crate) use decision::{
     call_card, checked_write_call, complete_when_every_act_applied, free_form_act_digest,

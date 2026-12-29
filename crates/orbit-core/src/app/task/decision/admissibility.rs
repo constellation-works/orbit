@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use super::act::{checked_write_call, moved_bindings, operator_session};
 use super::answering::{ensure_proposal_admissible, option_returns_blocked_task_to_backlog};
 use super::backlog_return::refused_backlog_returns;
+use super::wording::shown_answer;
 use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task;
 use crate::app::task::pilot::{TaskPilotSubmitError, pilot_admission_hold};
@@ -275,7 +276,7 @@ fn recommendation(
     {
         mark_checked(
             &mut found,
-            "The task is still blocked, and it can go back to the backlog now.",
+            "It is still stopped, and nothing keeps it from being tried again.",
         );
     }
     Some(found)
@@ -363,13 +364,14 @@ pub(super) fn ensure_waiting_advice_holds(
     let OtherAnswers::Accepted(other) = check_other_answers(rt, &task, &history, request) else {
         return Ok(());
     };
+    let (label, _) = shown_answer(request, other);
     Err(OrbitError::decision_refused(
         DecisionRefusalCode::AnswerNotApplicable,
         format!(
             "keeping task {} blocked is no longer recommended, because `{}` (answer `{}`) can \
              go through now; nothing was applied and the request stays open. Refresh the \
              decision and choose that answer, or leave the request open to keep the task blocked",
-            task.id, other.label, other.id
+            task.id, label, other.id
         ),
     ))
 }
