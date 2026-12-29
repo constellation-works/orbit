@@ -271,6 +271,7 @@ pub(super) fn accepted_landing(fx: &Fixture, host: DeliveryHost) -> AcceptedLand
             automatic_retries_spent: false,
             operator_approved: false,
             owner_distributed_completion_done: false,
+            earlier_recorded_pull_requests: Vec::new(),
             candidate: orbit_types::workflow::handoff::HandoffCandidate {
                 repository: "orbit/test".into(),
                 source_branch: BRANCH.into(),
