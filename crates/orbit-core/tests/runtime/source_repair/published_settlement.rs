@@ -1,5 +1,7 @@
 //! Final recovery preserves a timed-out owner publication for external settlement.
 
+#[path = "published_settlement/certified_requeue.rs"]
+mod certified_requeue;
 #[path = "published_settlement/close_skip_evidence.rs"]
 mod close_skip_evidence;
 #[path = "published_settlement/close_skip_fixture.rs"]
@@ -868,6 +870,13 @@ fn a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold() {
     }
 }
 
+/// A certificate recorded on the published meaning still settles after a
+/// no-drain hold or an unused recovery-selector release, and still refuses a
+/// substantive change or a missing, rejected or mismatched review.
+fn a_certified_requeued_publication_keeps_review_across_a_hold_or_released_selector() {
+    certified_requeue::a_certified_requeued_publication_keeps_review_across_a_hold_or_released_selector();
+}
+
 /// Only selectors a recorded recovery had added can be put back. An entry
 /// that claims to release one the task always had hides no change of scope.
 fn a_release_of_a_selector_no_recovery_added_hides_no_change() {
@@ -1330,4 +1339,5 @@ crate::scenario_table!(
     a_twice_requeued_publication_settles_only_at_its_last_published_head,
     a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold,
     a_release_of_a_selector_no_recovery_added_hides_no_change,
+    a_certified_requeued_publication_keeps_review_across_a_hold_or_released_selector,
 );

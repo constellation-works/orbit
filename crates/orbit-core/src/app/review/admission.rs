@@ -272,26 +272,10 @@ pub(super) fn handoff_landing_review_ready_with(
             return Ok(false);
         }
     }
-    let meanings = certificate
-        .task_ids
-        .iter()
-        .map(|id| {
-            let loaded_task;
-            let covered_task = if id == &task.id {
-                task
-            } else {
-                loaded_task = task::get_task(rt, id)?;
-                &loaded_task
-            };
-            let digest = orbit_automation::review::task_meaning_digest(covered_task)
-                .map_err(super::automation_error)?;
-            Ok((id.clone(), digest))
-        })
-        .collect::<Result<Vec<_>, OrbitError>>()?;
-    if orbit_automation::review::combined_task_meaning_digest(&meanings)
-        .map_err(super::automation_error)?
-        != certificate.task_meaning_digest
-    {
+    // A no-drain hold or an unused recovery-selector release after the
+    // certificate still leaves the signed meaning in place. Head, verdict
+    // and every other change do not.
+    if !super::certificate_meaning::certificate_meaning_current(rt, task, &certificate)? {
         return Ok(false);
     }
     // The immutable owner ledger authenticates the artifact's certificate.
