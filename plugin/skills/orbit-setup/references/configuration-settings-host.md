@@ -154,8 +154,9 @@ No `[acts]` setting lowers these acts, even with `acts.machine_approval = "on"`:
   already `on` before upgrading to this rule.
 - Presence-keyed `delivery_pr`/`delivery_head` on `orbit.task.update` and
   `expected_enabled` on `orbit.auto_task.add`/`orbit.auto_task.update`.
-- `waive_batch` on `orbit.auto_task.update` (presence-keyed), and `enabled` set
-  to `false` there on a review Orbit ships.
+- `waive_batch` on `orbit.auto_task.update` (presence-keyed), and any
+  `orbit.auto_task` `add` or `update` of a review Orbit ships other than setting
+  `enabled` to `true`.
 - `script` acts that would first grant the script ("Grant and run").
 - `free_form` acts naming `ORBIT_*` (checked after quote/backslash removal; any
   word containing `ORBIT_` counts, including `[[acts.allow]]`) or with
