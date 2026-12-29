@@ -2,7 +2,7 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-28
+updated_date: 2026-12-29
 last_validated: 2026-12-20
 status: Accepted
 feature: human-decision-channel
@@ -1133,7 +1133,13 @@ The digest no longer returns `model_answered` or `assist_demoted`.
   landing a pull request is never recommended. Advice to keep a task blocked holds only
   while no other answer can go through, and checking those can read the forge. So only
   `show` makes that check, ending at the first failed read; everywhere else the advice is
-  `not_checked`, and no list waits for the forge on its account.
+  `not_checked`, and no list waits for the forge on its account. `show` first confirms, on
+  the records it judges the other answers against, that the request is still open and
+  keeping the task blocked still applies; otherwise it shows no recommendation. A press of
+  that advised answer makes the check again before the task lock: once another answer can go
+  through, the press is refused with the reason, records nothing and leaves the request open.
+  Keeping the task blocked then means leaving the request unanswered. A check that cannot be
+  made refuses nothing.
 - **Neither widens authority.** Who may answer a request, a resident included, is decided
   from `risk_tier` and `recommended` as before; no rule reads `undo` or `recommendation`.
 - **Category.** Derived and stored at raise: `<workspace_id>/<gate>`, or

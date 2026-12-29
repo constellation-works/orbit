@@ -645,7 +645,7 @@ task_prefix = "REM"
 #[test]
 fn a_confined_callback_to_another_local_workspace_is_refused_before_store_open() {
     use orbit_exec::{EnvironmentMode, ExecRequest, LandlockBoundary, StdinMode};
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsFd, AsRawFd};
 
     // Landlock children are raw `Child`s with no supervisor, so each wait
     // below enforces this deadline itself.
@@ -741,7 +741,7 @@ fn a_confined_callback_to_another_local_workspace_is_refused_before_store_open()
         &request,
         &boundary,
         &[orbit_exec::InheritedFd {
-            source: descriptor,
+            source: fixture.credential.as_fd(),
             target: descriptor,
         }],
     )
@@ -765,7 +765,7 @@ fn a_confined_callback_to_another_local_workspace_is_refused_before_store_open()
             &request,
             &boundary,
             &[orbit_exec::InheritedFd {
-                source: descriptor,
+                source: fixture.credential.as_fd(),
                 target: descriptor,
             }],
         )

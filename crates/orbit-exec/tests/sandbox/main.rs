@@ -16,6 +16,8 @@ mod crate_parity;
 #[cfg(target_os = "linux")]
 #[path = "../support/git.rs"]
 mod git_test_support;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod inherited_descriptor;
 mod linux_credentials;
 mod linux_landlock;
 mod linux_masks;

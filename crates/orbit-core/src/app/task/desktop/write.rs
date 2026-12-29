@@ -6,7 +6,10 @@ use orbit_common::security::redaction::redact_all;
 use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
 use orbit_types::desktop::*;
-use orbit_types::task::{DesktopMutationReceipt, Task, TaskDecision, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    DesktopMutationReceipt, REVIEW_VERDICT_RECORDED_EVENT, RecordedReviewVerdict, Task,
+    TaskDecision, TaskHistoryEntry, TaskStatus,
+};
 use orbit_types::tool::ToolSessionContext;
 
 use super::authorization::{desktop_completion_allowed, desktop_status_allowed};
@@ -136,8 +139,11 @@ pub fn desktop_task_write(
             return desktop_write_result(rt, &id, true, Some(&request.request_id), session);
         }
     }
-    let pull_request = if let DesktopTaskOperation::Review { verdict, .. } = &request.operation {
-        desktop_observe_pr_head(rt, &task::get_task(rt.stored(), &id)?, verdict)?
+    let pull_request = if let DesktopTaskOperation::Review {
+        verdict, complete, ..
+    } = &request.operation
+    {
+        desktop_observe_pr_head(rt, &task::get_task(rt.stored(), &id)?, verdict, *complete)?
     } else {
         None
     };
@@ -301,6 +307,25 @@ pub fn desktop_task_write(
                         audit.push_str(&format!("\npull_request={url}"));
                     }
                     comment = Some(audit);
+                    if let Some((head, url)) = pull_request
+                        .as_ref()
+                        .and_then(|pr| Some((pr.head.clone(), pr.url.clone()?)))
+                    {
+                        let recorded = RecordedReviewVerdict {
+                            decision: verdict.decision,
+                            head,
+                            pull_request: url,
+                            reviewer: actor.clone(),
+                        };
+                        append_history.push(
+                            TaskHistoryEntry::new(
+                                chrono::Utc::now(),
+                                actor.clone(),
+                                REVIEW_VERDICT_RECORDED_EVENT,
+                            )
+                            .with_decision(Some(TaskDecision::ReviewVerdict(recorded))),
+                        );
+                    }
                 }
                 DesktopTaskOperation::Create { .. } => unreachable!(),
             }

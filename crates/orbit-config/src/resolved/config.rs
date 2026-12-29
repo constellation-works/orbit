@@ -74,6 +74,8 @@ pub struct PrSettings {
     /// Failed-step name patterns of dependency handoffs
     /// (`workflow.ci_infrastructure_retry.handoff_steps`). Empty declares none.
     pub ci_handoff_steps: Vec<String>,
+    /// `pr.awaiting_approval_label`, or `None` to label nothing.
+    pub awaiting_approval_label: Option<String>,
     /// `pr.publish_held_task_text`, as configured. What it leaves unpublished
     /// is in `conventions`.
     pub publish_held_task_text: bool,
@@ -513,6 +515,7 @@ impl SnapshotProjection {
                 ci_handoff_steps: snapshot
                     .workflow_ci_infrastructure_retry_handoff_steps
                     .clone(),
+                awaiting_approval_label: snapshot.pr_awaiting_approval_label.clone(),
                 publish_held_task_text: snapshot.pr_publish_held_task_text,
                 conventions: snapshot.delivery_conventions(),
             },

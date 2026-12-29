@@ -93,7 +93,12 @@ pub(super) fn run_pre_admission_maintenance(
         Some("sweep.external_merge_settlement_failed"),
         (&mut *timer, SweepStep::ExternalMerges),
         |workspace, runtime| {
-            if let Err(error) = runtime.stored().stores().task_records().repair_search() {
+            if let Err(error) = runtime
+                .stored()
+                .stores()
+                .task_records()
+                .repair_search(Some(deadline))
+            {
                 tracing::warn!(workspace = %workspace.name, %error, "search repair pass failed");
             }
             let settled = task::settle_externally_merged_tasks(runtime)?;
@@ -133,6 +138,17 @@ pub(super) fn run_pre_admission_maintenance(
             }
             Ok(())
         },
+    );
+
+    // Runs after settlement and landing, so a pull request that just landed
+    // loses its label in the same pass. Owner entries only.
+    workspaces::each_workspace_in_tick(
+        discovered.entries.iter(),
+        deadline,
+        skipped_workspaces,
+        Some("sweep.approval_labels_failed"),
+        (&mut *timer, SweepStep::ApprovalLabels),
+        |_, runtime| task::refresh_awaiting_approval_labels(runtime, now_utc),
     );
 
     // Fleet notices linked to a done task in another workspace this host

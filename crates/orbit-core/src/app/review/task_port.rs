@@ -354,6 +354,26 @@ impl TaskReviewPort for TaskPort<'_> {
         Ok(matches.then_some(cert))
     }
 
+    fn certified_review_head(&self, task: &Task) -> Result<Option<String>, OrbitError> {
+        let rt = self.0.stored();
+        let Some(artifact) = task::get_task_artifact(rt, &task.id, REVIEW_GATE_ARTIFACT)? else {
+            return Ok(None);
+        };
+        let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
+            return Ok(None);
+        };
+        let head = &certificate.final_candidate.commit;
+        let covered = super::admission::handoff_landing_review_ready_with(
+            rt,
+            task,
+            Some(head),
+            None,
+            true,
+            super::admission::HeadRefresh::Exact(&certificate),
+        )?;
+        Ok(covered.then(|| head.clone()))
+    }
+
     fn confirm_replacement_review(
         &self,
         task: &Task,

@@ -295,6 +295,15 @@ macro_rules! assemble_config_settings {
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<Vec<String>>| resolve_name_list(raw, "pr.labels"),
     },
+    pr_awaiting_approval_label: Option<String> => String {
+        key: "pr.awaiting_approval_label", value_type: "string",
+        description: "Label kept on a pull request while only a person's approval is missing.",
+        section: ConfigSection::Delivery, order: 178,
+        tier: ConfigKeyTier::Advanced,
+        allowed: format("one label name"),
+        detail: "Unset sends no label request. The label is a sign only and approves nothing.",
+        resolve: |raw: Option<String>| resolve_label(raw, "pr.awaiting_approval_label"),
+    },
     pr_task_tag_labels: Vec<String> => Vec<String> {
         key: "pr.task_tag_labels", value_type: "array<string>",
         description: "Task tags to mirror as pull request labels.",

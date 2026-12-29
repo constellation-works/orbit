@@ -523,7 +523,7 @@ fn a_live_or_too_recent_dirty_worktree_is_never_removed() {
     );
 }
 
-fn expire_unreachable_objects(repo: &Path) {
+pub(super) fn expire_unreachable_objects(repo: &Path) {
     git(
         repo,
         &[
@@ -537,7 +537,7 @@ fn expire_unreachable_objects(repo: &Path) {
     git(repo, &["gc", "--prune=now"]);
 }
 
-fn git_ok(current_dir: &Path, args: &[&str]) -> bool {
+pub(super) fn git_ok(current_dir: &Path, args: &[&str]) -> bool {
     crate::git_test_support::command()
         .args(args)
         .current_dir(current_dir)

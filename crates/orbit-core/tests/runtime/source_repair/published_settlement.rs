@@ -23,7 +23,9 @@ use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
     DecisionGate, DecisionRequest, ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskHistoryEntry,
 };
-use orbit_types::workflow::POST_DEPLOY_OWED_EVENT;
+use orbit_types::workflow::{
+    POST_DEPLOY_OWED_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
+};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -645,6 +647,110 @@ fn preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy() {
         task::get_task(runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Backlog
     );
+}
+
+fn report_partials(f: &Fixture, criteria: Value) {
+    let report = json!({"run_id": f.source.run_id, "criteria": criteria});
+    append_history(f, UNMET_CRITERIA_REPORTED_EVENT, Some(report.to_string()));
+}
+
+fn checks_partial() -> Value {
+    json!({"criterion": 1, "status": "partial", "reason": "the PR checks prove it",
+           "owed_to": "required_checks"})
+}
+
+fn a_requeued_publication_meets_a_partial_owed_to_its_merged_checks() {
+    for automatic in [false, true] {
+        let f = requeued_publisher();
+        report_partials(&f, json!([checks_partial()]));
+        let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
+        if automatic {
+            let settled = task::settle_externally_merged_tasks(&runtime).unwrap();
+            assert_eq!(settled.len(), 1);
+        } else {
+            task::settle_externally_merged_task(&runtime, &f.task).unwrap();
+        }
+        assert_eq!(
+            task::get_task(runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Done,
+            "automatic={automatic}"
+        );
+        let history = task::get_task_history(runtime.stored(), &f.task).unwrap();
+        assert!(
+            history
+                .iter()
+                .any(|entry| entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT),
+            "automatic={automatic}"
+        );
+    }
+}
+
+/// Each refused read leaves the sweep able to read the same merge again. The
+/// last case records an unmet-criteria hold: the policy requires no check and
+/// the head has reported none yet.
+fn a_requeued_publication_owing_checks_is_read_again_until_they_pass() {
+    let f = requeued_publisher();
+    report_partials(&f, json!([checks_partial()]));
+    let merge = external_merge(&f);
+    let cases: [(&str, CheckChange); 7] = [
+        ("failed", |checks| {
+            checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks);
+        }),
+        ("unreported", |checks| {
+            checks.unreported_required_checks = std::mem::take(&mut checks.passed_required_checks);
+        }),
+        ("inconclusive", |checks| {
+            checks.inconclusive_required_checks =
+                std::mem::take(&mut checks.passed_required_checks);
+        }),
+        ("unknown policy", |checks| {
+            checks.requires_status_checks = None
+        }),
+        ("another head", |checks| checks.head_sha = "0".repeat(40)),
+        ("another pull request", |checks| checks.pull.number += 1),
+        ("none reported", |checks| {
+            checks.requires_status_checks = Some(false);
+            checks.passed_required_checks.clear();
+        }),
+    ];
+    for (case, checks) in cases {
+        assert_refused(
+            &runtime_with_checks(&f, merge.clone(), checks),
+            &f.task,
+            case,
+        );
+    }
+    let runtime = runtime_with_merge(&f, Some(merge), None);
+    assert_eq!(
+        task::settle_externally_merged_tasks(&runtime)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Done
+    );
+}
+
+fn passing_checks_leave_other_holds_on_a_requeued_publication() {
+    for case in ["ordinary partial", "beside an owed one", "post deploy"] {
+        let f = requeued_publisher();
+        let ordinary = json!({"criterion": 2, "status": "partial", "reason": "docs missing"});
+        match case {
+            "ordinary partial" => report_partials(&f, json!([ordinary])),
+            "beside an owed one" => report_partials(&f, json!([checks_partial(), ordinary])),
+            _ => {
+                report_partials(&f, json!([checks_partial()]));
+                let owed = json!({"run_id": f.source.run_id, "criteria": [
+                    {"criterion": 2, "host": "deployment", "command": "measure", "target": "pass"}
+                ]});
+                append_history(&f, POST_DEPLOY_OWED_EVENT, Some(owed.to_string()));
+            }
+        }
+        let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
+        assert_refused(&runtime, &f.task, case);
+    }
 }
 
 fn final_recovery_publication_settles_through_both_entry_points() {
@@ -1335,6 +1441,9 @@ crate::scenario_table!(
     published_settlement_after_system_changes,
     a_requeued_publication_settles_after_its_context_is_released_or_held,
     a_requeued_publication_needs_its_required_checks_to_settle,
+    a_requeued_publication_meets_a_partial_owed_to_its_merged_checks,
+    a_requeued_publication_owing_checks_is_read_again_until_they_pass,
+    passing_checks_leave_other_holds_on_a_requeued_publication,
     a_footprint_held_publication_needs_its_required_checks_to_settle,
     a_twice_requeued_publication_settles_only_at_its_last_published_head,
     a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold,

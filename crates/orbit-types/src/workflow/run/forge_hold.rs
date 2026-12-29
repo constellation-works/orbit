@@ -88,6 +88,34 @@ impl ForgeUnavailableHold {
     }
 }
 
+/// A local delivery run whose `pr_open` pull request lookup was refused by
+/// the local GitHub `graphql` quota guard.
+///
+/// Stored on `PipelineState.pull_drain.pr_open_graphql_quota_hold` while the
+/// run is held on that refusal. Once `reset_epoch_seconds` has passed, the
+/// clock resumes the held run once from its checkpoints without an operator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrOpenGraphqlQuotaHold {
+    /// Unix seconds at which the exhausted GitHub `graphql` quota window ends.
+    pub reset_epoch_seconds: u64,
+    /// When this run held.
+    pub held_at: DateTime<Utc>,
+    /// The tasks `pr_open` admitted as its delivery, when distinct from or
+    /// narrower than the job's input tasks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivery_task_ids: Vec<String>,
+}
+
+impl PrOpenGraphqlQuotaHold {
+    /// The recorded reset time as an instant, or `None` when out of range.
+    #[must_use]
+    pub fn reset_at(&self) -> Option<DateTime<Utc>> {
+        i64::try_from(self.reset_epoch_seconds)
+            .ok()
+            .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+    }
+}
+
 /// Whether a step failure says the forge refused its push past the budget.
 /// The code decides; the marker classifies records written without one.
 #[must_use]

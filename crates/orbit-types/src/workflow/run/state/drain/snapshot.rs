@@ -133,6 +133,13 @@ pub struct PullDrainState {
     /// hold and checkpoints, but clears this run-local acknowledgement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forge_hold_expired_at: Option<DateTime<Utc>>,
+    /// The `pr_open` GraphQL quota hold this run ended on. Present only while
+    /// the run's outcome is that hold: finalization writes it for an unclaimed,
+    /// non-source-repair local run and clears it on any other outcome, and
+    /// resume seeding starts without it so a resumed run carries one only if it
+    /// holds the same way itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_open_graphql_quota_hold: Option<crate::workflow::PrOpenGraphqlQuotaHold>,
 }
 
 impl PullDrainState {

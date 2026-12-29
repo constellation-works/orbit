@@ -8,7 +8,7 @@ use super::{
     CandidateResumeDecision, CiFailureIdentity, ClaimCandidateKept, CodeScanningAlertEvidence,
     CodeScanningGroupEvidence, DesktopMutationReceipt, FindingVerification, LandingRepairEvidence,
     PilotAdmissionVerdict, PublicationSettlingObservation, RecordedCrewAssignment,
-    RecordedFinalRecovery, RunFailureBlock,
+    RecordedFinalRecovery, RecordedReviewVerdict, RunFailureBlock,
 };
 use crate::plugin::is_sha1_commit_id;
 use crate::task::{
@@ -491,6 +491,10 @@ pub enum TaskDecision {
     /// [`PullRequestDeliveryEvidence::from_history_entry`], which decodes
     /// legacy notes only when no decision is recorded.
     PullRequestDelivered(PullRequestDeliveryEvidence),
+    /// A review verdict Orbit accepted on a pull request head, recorded on
+    /// [`REVIEW_VERDICT_RECORDED_EVENT`](super::REVIEW_VERDICT_RECORDED_EVENT).
+    /// Read it through [`RecordedReviewVerdict::from_entry`].
+    ReviewVerdict(RecordedReviewVerdict),
 }
 }
 

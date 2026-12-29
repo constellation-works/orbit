@@ -14,8 +14,9 @@ use orbit_core::app::task::{
 };
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{
-    AgentDecisionOptionInput, DecisionActState, DecisionBinding, DecisionGate, DecisionRequest,
-    DecisionRequestState, DecisionUndoState, Task, TaskHistoryEntry, agent_decision_answers,
+    AgentDecisionOptionInput, DecisionActState, DecisionBinding, DecisionGate,
+    DecisionRecommendationSource, DecisionRequest, DecisionRequestState, DecisionUndoState, Task,
+    TaskHistoryEntry, agent_decision_answers,
 };
 use orbit_types::workflow::{JobRunState, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT};
 
@@ -240,6 +241,24 @@ fn a_stop_asks_once_after_thirty_minutes_and_never_again_for_its_head() {
             DecisionUndoState::Yes
         ]
     );
+    // Orbit wrote the options and its pick, but nothing has checked the
+    // pick: the provenance is Orbit's, the source is not_checked.
+    assert_eq!(raised[0].raised_by, "orbit_request", "{raised:?}");
+    let recommendation = raised[0]
+        .marks
+        .recommendation
+        .as_ref()
+        .expect("the stop carries a recommendation");
+    assert_eq!(recommendation.answer, "1", "{recommendation:?}");
+    assert_eq!(
+        recommendation.source,
+        DecisionRecommendationSource::NotChecked,
+        "{recommendation:?}"
+    );
+    assert_eq!(recommendation.checked_at, None, "{recommendation:?}");
+    let shown = task::decision_request_shown(&fx.runtime, &raised[0].id, None).unwrap();
+    assert_eq!(shown["recommendation"]["answer"], "1", "{shown}");
+    assert_eq!(shown["recommendation"]["source"], "not_checked", "{shown}");
     assert_eq!(raised[0].topic, None, "never answered from precedent");
     assert_eq!(
         labels(&raised[0]),
@@ -367,6 +386,16 @@ fn a_capped_or_expired_request_is_raised_again_on_the_same_holder() {
             .id
         })
         .collect::<Vec<_>>();
+    // The same filer name on an agent's own raise changes nothing: the
+    // filer is a label the caller names itself, the mechanism is not.
+    let shown = task::decision_request_shown(&fx.runtime, &capped[0], None).unwrap();
+    assert_eq!(shown["filer"], "owner-landing", "{shown}");
+    assert_eq!(shown["raised_by"], "agent_request", "{shown}");
+    assert_eq!(shown["recommendation"]["answer"], "1", "{shown}");
+    assert_eq!(
+        shown["recommendation"]["source"], "agent_opinion",
+        "{shown}"
+    );
 
     owner_pass(&fx);
     owner_pass(&fx);

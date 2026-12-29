@@ -160,7 +160,9 @@ spec:
        `git diff <base.commit>..HEAD`, the affected callers, and the implementer's
        execution summary in the manifest. A green summary or CI result is not
        evidence; verify claims in code. Then review correctness, error paths,
-       tests, docs and the workspace guide's standards. For a hard timing
+       tests, docs and the workspace guide's standards. Where the workspace
+       has layout rules, review the place of new code against them.
+       For a hard timing
        criterion, apply Hard timing claims before choosing the verdict.
     5. Root `CHANGELOG.md`: follow any changelog/release policy in the
        target workspace's own guide (`AGENTS.md`/`CLAUDE.md`, or linked

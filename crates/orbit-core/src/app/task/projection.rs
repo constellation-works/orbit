@@ -205,7 +205,10 @@ impl TaskListProjection {
             Value::String(TASK_SUMMARY_PROJECTION.to_string()),
         );
         object.insert("comment_count".to_string(), json!(row.comments.len()));
-        object.insert("history_count".to_string(), json!(row.history.len()));
+        object.insert(
+            "history_count".to_string(),
+            json!(super::record_json::visible_history(task, &row.history).len()),
+        );
         object.insert("artifact_count".to_string(), json!(row.artifacts.len()));
         object.insert(
             "status_transitions".to_string(),

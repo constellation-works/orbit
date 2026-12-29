@@ -1,6 +1,7 @@
-//! Deterministic interleavings at the answer path: one hook runs after the
-//! request lookup and before the task lock under which the answer is judged
-//! and applied, and one runs after a landing answer's unlocked forge reads
+//! Deterministic interleavings at the decision paths: one hook runs after the
+//! request lookup and before the read that judges the request (the task lock
+//! under which an answer is applied, or a show's recommendation check), and one
+//! runs after a landing answer's unlocked forge reads
 //! and before its locked pre-merge fence, so a test can land a competing
 //! task write in either window. A lock probe marks the span of a landing
 //! admission's task write lock so a test can see git commands that run
@@ -54,7 +55,7 @@ fn with_hook<T>(
     operation()
 }
 
-pub(super) fn notify() {
+pub(in crate::app::task::decision) fn notify() {
     take_and_run(&HOOK);
 }
 
@@ -63,7 +64,8 @@ pub(in crate::app::task::decision) fn notify_landing_merge() {
 }
 
 /// Run `operation` with `hook` called once, on this thread, between a
-/// decision answer's request lookup and its locked apply.
+/// decision answer's request lookup and its locked apply, or between a shown
+/// request's read and its recommendation check.
 pub fn with_decision_answer_checkpoint<T>(
     hook: impl FnOnce() + 'static,
     operation: impl FnOnce() -> T,

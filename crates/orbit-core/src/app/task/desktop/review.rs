@@ -149,12 +149,50 @@ pub(super) fn desktop_observe_pr_head(
     rt: &Run,
     task: &Task,
     verdict: &DesktopReviewVerdict,
+    complete: bool,
 ) -> Result<Option<DesktopPullRequest>, OrbitError> {
-    let pull_request = desktop_current_pull_request(rt, task)?;
+    let mut pull_request = desktop_current_pull_request(rt, task)?;
+    if pull_request.is_none() && verdict.expected_head.is_some() && !complete {
+        pull_request = manually_linked_pull_request(rt, task)?;
+    }
     if verdict.expected_head.as_deref() != pull_request.as_ref().map(|pr| pr.head.as_str()) {
         return Err(invalid("linked PR head changed since review"));
     }
     Ok(pull_request)
+}
+
+/// The pull request a manual link names, while it is still at the linked
+/// head. A verdict that names a head may review it; it never completes the
+/// task, which stays the link's own settlement.
+fn manually_linked_pull_request(
+    rt: &Run,
+    task: &Task,
+) -> Result<Option<DesktopPullRequest>, OrbitError> {
+    let history = task::get_task_history(rt.stored(), &task.id)?;
+    let Some(link) = task::linked_delivery_head(&history) else {
+        return Ok(None);
+    };
+    let status = read_pull_request_status(rt, &link.url)?;
+    if status.number != Some(link.pull_request)
+        || !status
+            .url
+            .as_deref()
+            .is_some_and(|url| same_pull_request_url(url, &link.url))
+    {
+        return Err(invalid(
+            "the provider answered for a different pull request than the task links",
+        ));
+    }
+    if status.head_sha.as_deref() != Some(link.head.as_str()) {
+        return Err(invalid(
+            "the linked pull request moved past the linked head; link its current head first",
+        ));
+    }
+    Ok(Some(DesktopPullRequest {
+        head: link.head,
+        url: status.url,
+        completion_refusal: None,
+    }))
 }
 
 /// The task's pull request as the provider reports it now, looked up by
