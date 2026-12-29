@@ -11,7 +11,8 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
-    Redaction, ToolOnlyRegistration, UnknownFields, both, free_text, operation_registry, required,
+    Redaction, ToolOnlyRegistration, UnknownFields, both, free_text, operation_registry,
+    preserve_empty, required,
 };
 
 /// The experiment noun's shared declaration.
@@ -367,14 +368,14 @@ const REWEIGHT: OperationSpec<ExperimentVerb> = OperationSpec {
     ),
 };
 
-const CONCLUDE_ARM: &[ParamSpec] = &[both(
+const CONCLUDE_ARM: &[ParamSpec] = &[preserve_empty(both(
     "arm",
     ParamType::String,
     "The arm chosen as the winner. Omit to conclude with no winner.",
     CliArgKind::flag("arm"),
     "The arm chosen as the winner (omit for none)",
     Redaction::None,
-)];
+))];
 
 const CONCLUDE: OperationSpec<ExperimentVerb> = OperationSpec {
     verb: ExperimentVerb::Conclude,
