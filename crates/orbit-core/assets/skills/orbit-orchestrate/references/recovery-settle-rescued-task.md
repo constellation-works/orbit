@@ -56,11 +56,16 @@ Outside those preserved backlog routes, a merged head with any other commit
 does not count unless it is such a replacement.
 An owed post-deploy measurement still needs the operator's met record.
 
-For a preserved backlog refusal, inspect `merge_settlement_refused` in task
-history. Complete missing checks or review on the exact merged head, then retry
-`orbit task settle-merged <task-id>`. If its binding, head or landing branch
-cannot be authenticated, leave the task open for pipeline recovery or operator
-review. A comment cannot prove publication or checks.
+For a preserved backlog refusal, start with the reason printed by
+`orbit task settle-merged <task-id>`; it writes no history event.
+`merge_settlement_refused` appears in task history only when the owner sweep
+records it.
+
+Retry when complete evidence becomes readable. Genuinely absent pre-merge
+proof cannot be supplied after merge: verify the exact head meets requirements,
+then take over with `orbit task update <task-id> --status in-progress` and land
+a follow-up fix if needed. Leave it open for recovery or review if its binding,
+head or branch cannot be authenticated.
 
 A PR opened by hand is not a delivery PR, whatever its branch or body says, and
 settlement refuses with `Orbit recorded no delivery pull request for it`. Link

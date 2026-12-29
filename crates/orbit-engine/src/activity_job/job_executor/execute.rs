@@ -499,18 +499,34 @@ fn completion_quota_refusal(
         ),
     }
     if hold.fallback.is_none() && declined_quota_can_hold(ctx) {
-        // Without the authenticated record this is an ordinary observation
-        // hold: a resume reads the forge and applies every gate again.
         let reset = github_quota_reset_text(hold.reset_epoch_seconds);
+        let cause = format!("{message}; `core` reads may resume at {reset}");
+        let message = if ctx.input.get(SOURCE_REPAIR_KEY).is_some() {
+            // Operator source-repair authority covers one attempt only, so
+            // generic resume rejects this held run before checking the hold.
+            vcs::source_repair_forge_observation_hold_message(&ctx.run_id, &cause)
+        } else {
+            // Without the authenticated record this is an ordinary observation
+            // hold: a resume reads the forge and applies every gate again.
+            vcs::forge_observation_hold_message(&cause)
+        };
         return DispatchError::DeliveryRefused {
             cause: None,
             action: "pr_complete".into(),
             refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
-            message: vcs::forge_observation_hold_message(&format!(
-                "{message}; `core` reads may resume at {reset}"
-            )),
+            message,
         };
     }
+    let message = if hold.fallback
+        == Some(orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable)
+        && ctx.input.get(SOURCE_REPAIR_KEY).is_some()
+    {
+        // `repaired_quota_failure` runs inside `pr_complete`, whose step input
+        // omits `SOURCE_REPAIR_KEY`; replace the generic-resume tail here.
+        vcs::adapt_forge_observation_hold_for_source_repair(&ctx.run_id, message)
+    } else {
+        message
+    };
     unadmitted_completion_quota(hold, message)
 }
 

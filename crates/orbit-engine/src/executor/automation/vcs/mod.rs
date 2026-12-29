@@ -45,7 +45,6 @@ pub use commit::{
 };
 pub use deferral_probe::run_deferral_probe;
 pub(crate) use deferred_sandbox::{ImplementerLane, accept_implementer_deferral};
-pub(crate) use delivery::forge_observation_hold_message;
 pub(crate) use delivery::{
     AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
     provider_authenticated_published_head, recovery_published_head,
@@ -55,6 +54,10 @@ pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub use delivery::{
     MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,
     merged_pull_completion_hold, paths_have_unresolved_adoption_conflicts,
+};
+pub(crate) use delivery::{
+    adapt_forge_observation_hold_for_source_repair, forge_observation_hold_message,
+    source_repair_forge_observation_hold_message,
 };
 pub(crate) use delivery::{
     check_named_base_ci_tests, record_implementer_unmet_criteria, record_met_by_pipeline,
