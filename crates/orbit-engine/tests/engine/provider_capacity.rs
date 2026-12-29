@@ -1088,6 +1088,29 @@ fn unrecorded_completion_core_quota_holds_only_unsent_publications() {
                 message.contains("2027-01-15T08:00:00+00:00"),
                 "{label}: {message}"
             );
+            if label == "source repair" {
+                assert!(
+                    message.contains("operator source-repair authority covers one attempt only"),
+                    "{label}: {message}"
+                );
+                assert!(
+                    message.contains("orbit job resume unrecorded-completion-quota"),
+                    "{label}: {message}"
+                );
+                assert!(
+                    !message.contains("resuming the held run reads the forge again"),
+                    "{label}: {message}"
+                );
+            } else {
+                assert!(
+                    message.contains("resuming the held run reads the forge again"),
+                    "{label}: {message}"
+                );
+                assert!(
+                    !message.contains("operator source-repair authority covers one attempt only"),
+                    "{label}: {message}"
+                );
+            }
             assert!(host.calls("handoff").is_empty(), "{label}");
         } else {
             assert!(

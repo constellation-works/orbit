@@ -40,7 +40,7 @@ Resume accepts the states below. Any other state errors with `resume requires an
 |---|---|
 | `interrupted`, `failed`, `timeout` | Resume accepts it. |
 | `held`, push refused by the forge | Resume accepts it. See [A delivery held for the forge](./RB-30-environment-and-provider-holds.md#a-delivery-held-for-the-forge). |
-| `held` as `delivery_forge_observation_unavailable` | The completion or publication could not read the forge. Resume accepts it, except for a run an [explicit source repair](../config/30-validation-holds.md#an-explicit-source-repair-held-before-pr_open-succeeded) admitted. See [An unchanged published completion observation](#an-unchanged-published-completion-observation). |
+| `held` as `delivery_forge_observation_unavailable` | The completion or publication could not read the forge. Resume accepts it, except for a run an [explicit source repair](../config/30-validation-holds.md#delivery_forge_observation_unavailable) admitted (before `pr_open` succeeded or at completion). See [An unchanged published completion observation](#an-unchanged-published-completion-observation). |
 | `held` as `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge request before sending it. An owner drain with `--complete` resumes eligible runs after the reset. You can also resume the run manually once quota returns. |
 | `held` as `operator_stopped` | The host manager stopped the run. Resume accepts it. |
 | `held`, stopped by an implementer's blocker | Resume refuses it, with salvage steps in [a task blocked by an implementer's blocker](./RB-31-operator-decision-holds.md#a-task-blocked-by-an-implementers-blocker). |
@@ -299,7 +299,7 @@ The same hold ends a run in these cases:
 - a read happened after the completion budget expired;
 - a read that repair, reservation or source-repair provenance kept from the authenticated retry;
 - the local `graphql` quota guard refused `pr_open`'s pull request lookup in a local run and that refusal stopped the job. The task stays `in-progress`; [resume it after the reset](../config/30-validation-holds.md#delivery_forge_observation_unavailable). A nested branch refusal whose join still succeeds records only the lookup refusal and reset on the step and task comment without held-handoff or resume guidance; generic `orbit job resume` refuses a succeeded run;
-- the local `core` quota guard refused a completion read in an unrepaired publication or a source-repair run, with no merge or auto-merge request recorded, and Orbit declined the [authenticated quota record](../config/30-validation-holds.md#delivery_forge_observation_unavailable).
+- the local `core` quota guard refused a completion read in an unrepaired publication or a source-repair run, with no merge or auto-merge request recorded, and Orbit declined the [authenticated quota record](../config/30-validation-holds.md#delivery_forge_observation_unavailable). The diagnostic names the reset. For an ordinary local publication, `orbit job resume <run>` reads the forge again after the reset; for an explicit source-repair run, generic resume is refused because its authority covers one attempt only, so after the reset inspect and submit a new explicit recovery request (if this attempt published a new head), review and merge the pull request and run `orbit task settle-merged <task-id>`, or discard it back to `backlog`.
 
 ### Holds after a merge request or in auto-fix
 
