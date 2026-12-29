@@ -15,6 +15,7 @@ use super::binding::{
     resume_binding_task_ids, review_checkpoints, task_ids_from_input,
 };
 use super::completion_repair::{grant_completion_repair, rewind_to_completion};
+use super::quota_scope::{quota_delivery_task_ids, read_resume_state};
 use crate::app::run::auto_fix_stopped;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::handed_back_hold;
@@ -36,7 +37,7 @@ use crate::runtime::run::task_coupling::resumed_task_run_id;
 /// Maximum `retry_source_run_id` hops walked upward from the resume source.
 /// A lineage this deep is pathological; the bound keeps a corrupted cycle from
 /// turning resume planning into an unbounded scan.
-const RESUME_LINEAGE_MAX_HOPS: usize = 64;
+pub(super) const RESUME_LINEAGE_MAX_HOPS: usize = 64;
 
 /// How many of the job's most recent runs are scanned for lineage descendants.
 pub(super) const RESUME_LINEAGE_SCAN_LIMIT: usize = 500;
@@ -240,6 +241,18 @@ fn observe_resumable_with_mode(
     }
 }
 
+/// [`observe_job_run_resumable`] for integration tests: `Err` carries the
+/// verdict's reason.
+#[cfg(feature = "test-support")]
+pub fn observe_job_run_resumable_for_test(rt: &Run, source_run_id: &str) -> Result<(), String> {
+    match observe_job_run_resumable(rt, source_run_id) {
+        RunResumableCheck::Resumable => Ok(()),
+        RunResumableCheck::NotResumable(reason) | RunResumableCheck::Unavailable(reason) => {
+            Err(reason)
+        }
+    }
+}
+
 /// Plan an out-of-run auto-fix of the pull request `source_run_id`
 /// opened: the ordinary resume, rewound to rerun the last completion
 /// round the source reached and everything after it, with `auto_fix`
@@ -369,7 +382,7 @@ fn plan_resume(
     // resumption (an evidence hold queues a fresh review on receipt).
     let forge_held = source.state == JobRunState::Held
         && (held_refusal(&source) == Some(DeliveryRefusal::ForgeObservationUnavailable)
-            || read_run_state(rt.stored(), &source.run_id)?
+            || read_resume_state(rt.stored(), &source.run_id)?
                 .is_some_and(|state| state.pull_drain.forge_hold.is_some()));
     // Completion can safely re-observe the PR after a failed-job log
     // became unreadable. The typed refusal also covers throttled reads;
@@ -480,7 +493,7 @@ fn plan_resume(
     // step succeeded: it carries the frozen definitions, the admission
     // time and deadline, task bindings and succeeded branches, which a
     // resume must preserve rather than remint or reset.
-    let mut resume_state = read_run_state(rt.stored(), &source.run_id)?.filter(|state| {
+    let mut resume_state = read_resume_state(rt.stored(), &source.run_id)?.filter(|state| {
         state.auto_task.is_some()
             || state
                 .step_states
@@ -545,33 +558,10 @@ fn plan_resume(
         }
     }
     let checkpoint_batch_id = resume_state.as_ref().and_then(checkpoint_ownership_id);
-    // A resumed checkpoint clears its hold. The nearest ancestral hold on
-    // the same reused batch identifies the delivery being continued; siblings
-    // and older deliveries cannot expand its task set.
-    let mut quota_delivery_task_ids = BTreeSet::new();
-    if let Some(state) = resume_state.as_ref() {
-        if let Some(hold) = &state.pull_drain.pr_open_graphql_quota_hold {
-            quota_delivery_task_ids.extend(hold.delivery_task_ids.iter().cloned());
-        } else if let Some(batch) = checkpoint_batch_id.as_deref() {
-            let mut cursor = source.retry_source_run_id.clone();
-            for _ in 0..RESUME_LINEAGE_MAX_HOPS {
-                let Some(ancestor) = cursor.take() else { break };
-                let Some(run) = get_job_run_backend(rt.stored(), &ancestor)? else {
-                    break;
-                };
-                if let Some(state) = read_run_state(rt.stored(), &ancestor)?
-                    && state.run_id == ancestor
-                    && state.job_id == source.job_id
-                    && checkpoint_ownership_id(&state).as_deref() == Some(batch)
-                    && let Some(hold) = &state.pull_drain.pr_open_graphql_quota_hold
-                {
-                    quota_delivery_task_ids.extend(hold.delivery_task_ids.iter().cloned());
-                    break;
-                }
-                cursor = run.retry_source_run_id;
-            }
-        }
-    }
+    let quota_delivery_task_ids = match resume_state.as_ref() {
+        Some(state) => quota_delivery_task_ids(rt.stored(), &definition, &source, state)?,
+        None => BTreeSet::new(),
+    };
     let attempt = source.attempt.saturating_add(1);
     // Before the plan exists, so neither submission path can seed
     // checkpoints or start a step for a binding this lineage does not own.
