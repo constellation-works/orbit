@@ -1380,6 +1380,51 @@ fn blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh() {
     }
 }
 
+/// A present but malformed `resume_refresh` receipt is refused before the
+/// preparation refresh runs; only an absent receipt starts at zero.
+fn malformed_resume_refresh_receipt_is_refused_on_preparation_refresh() {
+    let malformed = [
+        Value::Null,
+        json!({
+            "kind": "other",
+            "source_run_id": FAILED_RUN,
+            "previous_base_sha": "abc",
+            "attempt": 1,
+            "max_attempts": 1,
+        }),
+        json!({
+            "kind": "stale_delivery_checkpoint",
+            "source_run_id": "  ",
+            "previous_base_sha": "abc",
+            "attempt": 1,
+            "max_attempts": 1,
+        }),
+        json!({
+            "kind": "stale_delivery_checkpoint",
+            "source_run_id": FAILED_RUN,
+            "previous_base_sha": "abc",
+            "attempt": 0,
+            "max_attempts": 1,
+        }),
+    ];
+    for receipt in malformed {
+        let mut setup = setup_sync_base_refresh_fixture("blocked_pr_refused", None);
+        setup.resume.step_outputs.get_mut(&2).unwrap()["resume_refresh"] = receipt;
+        let err = run_resumed_task_pr_pipeline(&setup.host, NEXT_RUN, &setup.job, &setup.resume)
+            .expect_err("malformed resume_refresh must fail");
+        assert!(
+            matches!(
+                &err,
+                DispatchError::WorktreeIntegrity {
+                    code: "resume_preservation_unverified",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+}
+
 fn setup_sync_base_refresh_fixture(
     decision: &str,
     pr_number: Option<&str>,
@@ -3851,5 +3896,6 @@ worktree_families! {
         blocked_pr_refused_preservation_commit_resumes_through_git_commit,
         blocked_pr_refused_sync_base_failure_refreshes_prepare_branch,
         blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh,
+        malformed_resume_refresh_receipt_is_refused_on_preparation_refresh,
     ],
 }
