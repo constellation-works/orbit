@@ -34,6 +34,19 @@ const FOREIGN_MACHINE: &str = "hm_9ca6004473492f06";
 
 const FOREIGN_NAME: &str = "Daniels-Mac-mini.local";
 
+/// Which run of the split-set lineage is resumed, and how far it delivered.
+#[derive(Clone, Copy, PartialEq)]
+enum SplitSetResume {
+    /// The held run itself.
+    HeldSource,
+    /// A failed descendant that never finished `pr_open`.
+    DescendantHeldStepPending,
+    /// A failed descendant that finished `pr_open` but not `pr_promote`.
+    DescendantPromotionPending,
+    /// A failed descendant whose only unfinished step delivers nothing.
+    DescendantHoldResolved,
+}
+
 fn run_isolated_test(test_name: &str) -> bool {
     const CHILD: &str = "ORBIT_TEST_RESUME_OWNERSHIP_CHILD";
     if std::env::var(CHILD).as_deref() == Ok(test_name) {
@@ -110,6 +123,82 @@ impl Fixture {
             jobs,
             local,
         }
+    }
+
+    /// Replace the fixture job's steps with the given `(id, action)` pairs.
+    /// The substitute worker never runs them; resume planning reads them.
+    fn set_job_steps(&self, steps: &[(&str, &str)]) {
+        let steps: String = steps
+            .iter()
+            .map(|(id, action)| {
+                format!(
+                    "    - id: {id}\n      spec:\n        type: deterministic\n        \
+                     action: {action}\n"
+                )
+            })
+            .collect();
+        std::fs::write(
+            self._root
+                .path()
+                .join(format!("home/.orbit/resources/jobs/{JOB}.yaml")),
+            format!(
+                "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {JOB}\nspec:\n  \
+                 state: enabled\n  steps:\n{steps}"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// Settle a running run as held on the `pr_open` quota.
+    fn hold_run(&self, run: &str) {
+        let now = Utc::now();
+        self.jobs
+            .complete_job_run_step(
+                run,
+                &orbit_store::contract::JobRunStepParams {
+                    lock_wait_ms: None,
+                    step_index: 1,
+                    target_type: orbit_types::workflow::JobTargetType::Activity,
+                    target_id: "diagnostic".into(),
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: Some(1),
+                    exit_code: None,
+                    agent_response_json: None,
+                    state: JobRunState::Held,
+                    error_code: Some(
+                        orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
+                            .error_code()
+                            .into(),
+                    ),
+                    error_message: Some("held on graphql quota".into()),
+                },
+            )
+            .unwrap();
+        self.jobs
+            .finalize_job_run(run, JobRunState::Held, now, None)
+            .unwrap();
+    }
+
+    fn corrupt_run_state(&self, run: &str) {
+        let workspace = self.runtime.base().workspace_id().unwrap();
+        self.runtime
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .with_transaction(|tx| {
+                let changed = tx
+                    .connection()
+                    .execute(
+                        "UPDATE job_run_states SET pipeline_state_json='{' \
+                         WHERE workspace_id=?1 AND run_id=?2",
+                        rusqlite::params![workspace, run],
+                    )
+                    .map_err(|error| OrbitError::Store(error.to_string()))?;
+                assert_eq!(changed, 1, "{run} has a checkpoint to damage");
+                Ok(())
+            })
+            .unwrap();
     }
 
     fn located(&self, location: ExecutionLocation) -> Arc<JobRuns> {
@@ -1615,7 +1704,7 @@ fn resume_refuses_blocked_split_set_quota_hold_delivery_task_overlapping_executi
     ) {
         return;
     }
-    split_set_quota_hold_resume(false);
+    split_set_quota_hold_resume(SplitSetResume::HeldSource);
 }
 
 #[test]
@@ -1625,17 +1714,104 @@ fn resume_failed_descendant_readmits_split_set_quota_delivery_task() {
     ) {
         return;
     }
-    split_set_quota_hold_resume(true);
+    split_set_quota_hold_resume(SplitSetResume::DescendantHeldStepPending);
 }
 
-fn split_set_quota_hold_resume(descendant: bool) {
+#[test]
+fn resume_failed_descendant_keeps_the_quota_delivery_task_while_promotion_is_pending() {
+    if run_isolated_test(
+        "resume_ownership::resume_failed_descendant_keeps_the_quota_delivery_task_while_promotion_is_pending",
+    ) {
+        return;
+    }
+    split_set_quota_hold_resume(SplitSetResume::DescendantPromotionPending);
+}
+
+#[test]
+fn resume_after_checkpointed_pr_open_ignores_the_resolved_quota_hold() {
+    if run_isolated_test(
+        "resume_ownership::resume_after_checkpointed_pr_open_ignores_the_resolved_quota_hold",
+    ) {
+        return;
+    }
+    split_set_quota_hold_resume(SplitSetResume::DescendantHoldResolved);
+}
+
+#[test]
+fn resume_reads_an_unreadable_ancestor_only_when_it_may_hold_the_delivery() {
+    if run_isolated_test(
+        "resume_ownership::resume_reads_an_unreadable_ancestor_only_when_it_may_hold_the_delivery",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.set_job_steps(&[("worktree", "worktree_setup"), ("pr_open", "pr_open")]);
+
+    // A failed ancestor's row rules out a hold, so its checkpoint is not needed.
+    let task = fx.task();
+    let ancestor = fx.failed_run(&fx.jobs, &task, "batch-failed", None);
+    let descendant = fx.failed_run(&fx.jobs, &task, "batch-failed", Some(&ancestor));
+    fx.bind(&task, &descendant);
+    fx.corrupt_run_state(&ancestor);
+    orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, &descendant)
+        .expect("an unneeded unreadable ancestor keeps the check available");
+    orbit_core::app::run::submit_resume_run(&fx.runtime, &descendant, Some("operator"), None)
+        .expect("an unneeded unreadable ancestor does not block the resume");
+
+    // A held ancestor may record the delivery this resume still has to make.
+    let held_task = fx.task();
+    let held = fx
+        .jobs
+        .insert_job_run(
+            JOB,
+            1,
+            Utc::now(),
+            Some(json!({"task_ids": [held_task]})),
+            None,
+        )
+        .unwrap()
+        .run_id;
+    fx.jobs
+        .write_run_state(
+            &held,
+            &PipelineState::new(held.clone(), JOB.into(), json!({})),
+        )
+        .unwrap();
+    fx.jobs
+        .mark_job_run_running(&held, Utc::now(), std::process::id())
+        .unwrap();
+    fx.hold_run(&held);
+    let retry = fx.failed_run(&fx.jobs, &held_task, "batch-held", Some(&held));
+    fx.bind(&held_task, &retry);
+    fx.corrupt_run_state(&held);
+    let reason = orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, &retry)
+        .expect_err("a needed unreadable hold makes the check fail");
+    let error =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &retry, Some("operator"), None)
+            .expect_err("a needed unreadable hold refuses the resume");
+    for message in [reason, error.to_string()] {
+        assert!(message.contains(&held), "{message}");
+        assert!(message.contains("invalid pipeline_state_json"), "{message}");
+    }
+}
+
+fn split_set_quota_hold_resume(case: SplitSetResume) {
     use orbit_store::contract::{
         AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase,
-        ExecutionLocation as ClaimLocation, JobRunStepParams,
+        ExecutionLocation as ClaimLocation,
     };
-    use orbit_types::workflow::{DeliveryRefusal, JobTargetType, PrOpenGraphqlQuotaHold};
+    use orbit_types::workflow::PrOpenGraphqlQuotaHold;
 
     let fx = Fixture::new();
+    let last_step = match case {
+        SplitSetResume::DescendantPromotionPending => ("promote_tasks", "pr_promote"),
+        _ => ("notify", "sleep"),
+    };
+    fx.set_job_steps(&[
+        ("worktree", "worktree_setup"),
+        ("pr_open", "pr_open"),
+        last_step,
+    ]);
     let repo = fx._root.path().join("repo");
     std::fs::write(repo.join("shared.rs"), "fn shared() {}\n").unwrap();
     std::fs::write(repo.join("sibling.rs"), "fn sibling() {}\n").unwrap();
@@ -1724,32 +1900,7 @@ fn split_set_quota_hold_resume(descendant: bool) {
     fx.jobs
         .mark_job_run_running(&source, now, std::process::id())
         .unwrap();
-    fx.jobs
-        .complete_job_run_step(
-            &source,
-            &JobRunStepParams {
-                lock_wait_ms: None,
-                step_index: 1,
-                target_type: JobTargetType::Activity,
-                target_id: "diagnostic".into(),
-                started_at: now,
-                finished_at: now,
-                duration_ms: Some(1),
-                exit_code: None,
-                agent_response_json: None,
-                state: JobRunState::Held,
-                error_code: Some(
-                    DeliveryRefusal::ForgeObservationUnavailable
-                        .error_code()
-                        .into(),
-                ),
-                error_message: Some("held on graphql quota".into()),
-            },
-        )
-        .unwrap();
-    fx.jobs
-        .finalize_job_run(&source, JobRunState::Held, now, None)
-        .unwrap();
+    fx.hold_run(&source);
     fx.bind(&input_task, &source);
     fx.bind(&delivery_task, &source);
 
@@ -1772,6 +1923,14 @@ fn split_set_quota_hold_resume(descendant: bool) {
     let mut child_state = source_state.clone();
     child_state.run_id = child.run_id.clone();
     child_state.pull_drain.pr_open_graphql_quota_hold = None;
+    if matches!(
+        case,
+        SplitSetResume::DescendantPromotionPending | SplitSetResume::DescendantHoldResolved
+    ) {
+        let pr_open = json!({"pr_number": "41"});
+        child_state.record_step(1, JobRunState::Success, Some(pr_open.clone()), None);
+        child_state.record_pipeline_output("pr_open", pr_open);
+    }
     fx.jobs
         .write_run_state(&child.run_id, &child_state)
         .unwrap();
@@ -1873,7 +2032,45 @@ fn split_set_quota_hold_resume(descendant: bool) {
     let input_artifacts_before =
         task::get_task_artifacts(fx.runtime.stored(), &input_task).unwrap();
 
-    let resume_source = if descendant { &child.run_id } else { &source };
+    let resume_source = if case == SplitSetResume::HeldSource {
+        &source
+    } else {
+        &child.run_id
+    };
+    if case == SplitSetResume::DescendantHoldResolved {
+        // The claim covers only a task no remaining step delivers.
+        orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, resume_source)
+            .expect("a resolved hold leaves the run resumable");
+        let resumed = orbit_core::app::run::submit_resume_run(
+            &fx.runtime,
+            resume_source,
+            Some("operator"),
+            None,
+        )
+        .expect("a resolved hold's delivery footprint does not block the retry");
+        assert_eq!(
+            task::get_task(fx.runtime.stored(), &delivery_task).unwrap(),
+            delivery_before
+        );
+        assert_eq!(
+            task::get_task_history(fx.runtime.stored(), &delivery_task).unwrap(),
+            delivery_history_before
+        );
+        let readmitted = task::get_task(fx.runtime.stored(), &input_task).unwrap();
+        assert_eq!(readmitted.status, TaskStatus::InProgress);
+        assert_eq!(
+            task::get_task_history(fx.runtime.stored(), &input_task)
+                .unwrap()
+                .last()
+                .unwrap()
+                .decision,
+            Some(TaskDecision::ResumeCoupling {
+                owner_run_id: source.clone(),
+                resumed_run_id: resumed.run_id,
+            })
+        );
+        return;
+    }
     // Refuse before insertion while the delivery footprint is claimed.
     let error =
         orbit_core::app::run::submit_resume_run(&fx.runtime, resume_source, Some("operator"), None)
