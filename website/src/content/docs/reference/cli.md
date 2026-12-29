@@ -46,9 +46,9 @@ the same flag.
 | `orbit host remove <host>` | Remove a [remote Orbit host](/how-to/multi-host/). |
 | `orbit plugin list\|show <name>\|doctor` \| `validate <dir>` | [Inspect plugins](/how-to/plugins/) or check a plugin source without installing it. |
 | `orbit plugin add <source>` \| `scaffold <namespace>` \| `migrate <binary>` | [Install a plugin](/how-to/plugins/), generate a starter, or convert v1 tool sidecars ([manifest reference](/reference/plugin-manifest/)). |
-| `orbit plugin test <dir>` \| `sync` \| `upgrade\|enable\|disable <name>` | Test conformance cases, sync pinned plugins, upgrade, enable, or disable a plugin. |
+| `orbit plugin test <dir>` \| `sync` \| `upgrade <name> <source>` \| `enable\|disable <name>` | Test conformance cases, sync pinned plugins, upgrade, enable, or disable a plugin. |
 | `orbit plugin secret list <plugin>` \| `set\|rm <plugin> <name>` | Manage a plugin's [declared secrets](/how-to/plugins/#set-secrets); values are never shown. |
-| `orbit plugin remove <name>` | Uninstall a plugin. |
+| `orbit plugin remove <name> --confirm` | Uninstall a plugin. Requires `--confirm`. |
 | `orbit migrate` | List pending `.orbit` migrations; `--confirm` applies them. The `--backfill-*` and `--adopt-authority` options are [repairs](/how-to/workspace-maintenance/#inspect-and-apply-migrations). |
 | `orbit completions <bash\|zsh\|fish>` | Print a static completion script for Orbit's built-in commands to stdout. See the [installation guide](/getting-started/install/#shell-completions) to load the zsh script. |
 
