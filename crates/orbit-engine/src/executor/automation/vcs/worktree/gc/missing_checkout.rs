@@ -11,7 +11,6 @@ use super::autostash::{self, MERGE_FILE, REBASE_FILES, UNSAVED_ACTION};
 use super::state_file::{self, NAME_LIMIT};
 use super::sweep::WorktreeGcReport;
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::git_output;
 
 /// Save or protect the put-aside edits of every worktree whose checkout is
 /// gone, whichever run or operator made it: a prune takes them all.
@@ -20,8 +19,12 @@ pub(super) fn keep_put_aside_edits(
     repo_root: &Path,
     delete: bool,
 ) -> Result<Vec<WorktreeGcReport>, OrbitError> {
-    let common = git_output(env, repo_root, &["rev-parse", "--git-common-dir"])?;
-    let directory = repo_root.join(common).join("worktrees");
+    let common = repo_root.join(autostash::git_directory(
+        env,
+        repo_root,
+        "--git-common-dir",
+    )?);
+    let directory = common.join("worktrees");
     let failed = |error: std::io::Error| {
         OrbitError::Execution(format!(
             "failed to inspect worktree entries under '{}': {error}",
@@ -30,7 +33,11 @@ pub(super) fn keep_put_aside_edits(
     };
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        // Only a repository that never linked a worktree lacks the directory.
+        // Without the repository itself, nothing is known and nothing pruned.
+        Err(error) if error.kind() == ErrorKind::NotFound && common.is_dir() => {
+            return Ok(Vec::new());
+        }
         Err(error) => return Err(failed(error)),
     };
     let mut reports = Vec::new();
