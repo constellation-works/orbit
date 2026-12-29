@@ -5,7 +5,7 @@
 // needs a look of its own. They are one step with one button. Orbit judges each
 // again when it is pressed and answers for each: one refusal stops no other.
 
-import { captureWorkspaceVisit, el, postJson, refusalText } from './common.js';
+import { captureWorkspaceVisit, el, refusalText, requestJson } from './common.js';
 import { bindItemNavLink, itemEndpoint } from './attention-actions.js';
 import { answerReadOnlyNote } from './decision-act.js';
 import { plural } from './for-you-words.js';
@@ -57,8 +57,9 @@ function targetRefusal(items) {
 /// Send the ticked entries, one list for each workspace (chunked at
 /// `MAX_LISTED_TASKS`), and sort them by what Orbit answered. A target with a
 /// write refusal is never sent. A list that got no answer leaves its entries as
-/// they were.
-async function start(items) {
+/// they were. Stops before sending another chunk once `visit` is no longer
+/// current; requests already sent may finish.
+async function start(items, visit) {
   const lists = new Map();
   const started = [];
   const refused = [];
@@ -71,14 +72,19 @@ async function start(items) {
     if (!lists.has(url)) lists.set(url, []);
     lists.get(url).push(item);
   }
+  // Keep each `itemEndpoint`-resolved URL intact so an unprefixed serving-host
+  // target is never rewritten under a later host selection.
+  const requestVisit = { ...visit, path: (path) => path };
   for (const [url, listed] of lists) {
     for (let offset = 0; offset < listed.length; offset += MAX_LISTED_TASKS) {
+      if (!visit.isCurrent()) return { started, refused };
       const chunk = listed.slice(offset, offset + MAX_LISTED_TASKS);
       const tasks = chunk.map((item) => ({
         id: item.refs.task_id, version: item.detail.listed_start.version, request: item.refs.decision_id,
       }));
       try {
-        const { results } = await postJson(url, { answer: "start_proposal", tasks });
+        const { results } = await requestJson(url, "POST", { answer: "start_proposal", tasks }, requestVisit);
+        if (!visit.isCurrent()) return { started, refused };
         const byId = new Map((results || []).map((result) => [result.id, result]));
         for (const item of chunk) {
           const result = byId.get(item.refs.task_id);
@@ -86,6 +92,9 @@ async function start(items) {
           else refused.push({ item, reason: reasonWords(result?.reason || "Orbit gave no answer for it.", item.refs.task_id) });
         }
       } catch (error) {
+        if (!visit.isCurrent() || error?.code === "stale_workspace_visit") {
+          return { started, refused };
+        }
         for (const item of chunk) refused.push({ item, reason: refusalText(error) });
       }
     }
@@ -127,9 +136,10 @@ export function groupBody(items, hooks) {
     const visit = captureWorkspaceVisit();
     busy = true;
     hooks.redraw();
-    const { started, refused } = await start(ticked);
+    const { started, refused } = await start(ticked, visit);
     busy = false;
     if (visit.isCurrent()) hooks.answered(started, refused);
+    else hooks.redraw();
   });
   return [
     el("p", { class: "for-you-why", text: "Every check before the start has passed. To reject one, open it." }),
