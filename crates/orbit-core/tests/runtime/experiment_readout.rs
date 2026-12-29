@@ -1473,7 +1473,18 @@ fn early_conclusion_reason_survives_the_ordinary_horizon() {
     let start = |name: &str, min_sample: usize| {
         start_experiment(&runtime, name, "total_tokens", definition(min_sample)).id
     };
-    let conclude = |id: &str| change(&runtime, id, ExperimentChange::Conclude { arm: None });
+    let conclude = |id: &str| {
+        experiment::change_experiment(
+            &runtime,
+            id,
+            ExperimentChange::Conclude { arm: None },
+            ExperimentActor {
+                actor: "readout-test".into(),
+                reason: Some("readout horizon check".into()),
+            },
+        )
+        .unwrap()
+    };
     // One settled outcome per arm.
     let settle_each_arm = |id: &str| {
         for (arm, tokens) in [("control", 200), ("treatment", 100)] {
