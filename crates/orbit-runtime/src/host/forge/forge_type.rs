@@ -163,6 +163,17 @@ pub struct BaseBranchChecks {
     pub green: bool,
 }
 
+/// One base-branch commit and how its required checks ended there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseCommitChecks {
+    /// The commit the checks ran on.
+    pub sha: String,
+    /// `Passed` when every required check succeeded and `Failed` when one
+    /// failed. `Pending` when the commit says neither: a check is running,
+    /// missing, skipped or cancelled. `None` when its checks cannot be read.
+    pub state: Option<orbit_engine::CheckState>,
+}
+
 /// One GitHub Actions run of the base branch's CI on a merge commit, for an
 /// operator to read. It is no proof: it carries no
 /// [`ObservedEvidence`](orbit_types::workflow::ObservedEvidence), so nothing
@@ -404,6 +415,17 @@ pub trait TaskPrForge: Send + Sync {
         _branch: &str,
         _deadline: std::time::Instant,
     ) -> Result<Option<BaseBranchChecks>, OrbitError> {
+        Ok(None)
+    }
+
+    /// Observe the branch's newest commits along its first-parent history,
+    /// tip first and up to a fixed bound. `None` when this forge cannot tell.
+    fn base_branch_history(
+        &self,
+        _repo_root: &Path,
+        _branch: &str,
+        _deadline: std::time::Instant,
+    ) -> Result<Option<Vec<BaseCommitChecks>>, OrbitError> {
         Ok(None)
     }
 

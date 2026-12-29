@@ -33,7 +33,7 @@ use crate::executor::automation::vcs::pr::{
 };
 
 /// The longest a hold stands on one full read. It bounds what the comparison
-/// cannot see, such as a rerun on a commit behind the tip or a head check
+/// cannot see, such as a run that finishes on a commit behind the tip or a head check
 /// change while GraphQL cannot serve the rollup.
 const REREAD_AFTER_MS: u64 = 10 * 60 * 1000;
 
