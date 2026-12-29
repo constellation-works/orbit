@@ -11,7 +11,7 @@ stays within its assigned task.
 
 ## Operating loop
 
-1. Inspect the owning workspace with `orbit attention --json` and `orbit run readiness --json`.
+1. Inspect the owning workspace with the `orbit.attention` MCP tool (agent sessions) or `orbit attention --json` (operator shell) and `orbit run readiness --json`.
 2. Before filing a finding, search the owning task store with `orbit tool run orbit.search --input '{"query":"<distinctive terms>","kind":"task","all":true,"workspace":"<selector>"}'`.
 3. File authorized work as `proposed` with `orbit tool run orbit.task.add --input '{"workspace":"<selector>","title":"<title>","description":"<description>","complexity":"<level>"}'` and the fields in [Search, then author](references/loop-author.md#search-then-author).
 4. Prepare it with `orbit run task-pilot <task-id>`, then inspect the task and assessment with `orbit task show <task-id>` before choosing a crew or promoting.

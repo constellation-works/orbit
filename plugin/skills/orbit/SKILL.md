@@ -11,7 +11,7 @@ checklist. An injected task snapshot is your starting context.
 
 ## Operator attention
 
-Start an orchestrator or on-call inspection with `orbit attention --json` or the read-only `orbit.attention` tool.
+Agents start an orchestrator or on-call inspection with the read-only `orbit.attention` MCP tool; `orbit attention --json` is for an operator shell.
 
 Task-level kinds cover pilot warnings and holds, human-waiting blocks, open decisions, open act requests (`act_open`), settled reviews, stalled review deliveries and ready backlog tasks held only by `no-drain`.
 Runtime kinds report failed or stuck runs, possibly stale claims and stale owner-base deliveries. They require Operator capability or a live resident cycle for its covered workspaces.
