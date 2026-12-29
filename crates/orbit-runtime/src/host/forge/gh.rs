@@ -447,7 +447,7 @@ impl TaskPrForge for GhTaskPrForge {
     ) -> Result<(), OrbitError> {
         match task_forge_gh_request(
             &self.env,
-            orbit_tools::github_cli::remove_pull_request_label_request(number, label),
+            orbit_tools::github_cli::remove_pull_request_label_request(number, label)?,
             repo_root,
             "PR label remove",
         ) {

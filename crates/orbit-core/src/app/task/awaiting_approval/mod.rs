@@ -15,6 +15,8 @@ use orbit_types::desktop::DesktopReviewDecision;
 use orbit_types::task::{RecordedReviewVerdict, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::current_completion_hold;
 use orbit_types::workflow::handoff::HandoffDelivery;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task::desktop::pull_number;
@@ -45,6 +47,23 @@ pub struct AwaitedApproval {
 ///
 /// The forge is read only once the first two can hold.
 pub fn awaited_approval(rt: &Run, task: &Task) -> Result<Option<AwaitedApproval>, OrbitError> {
+    match accepted_heads(rt, task)? {
+        Some(accepted) => read_awaited_approval(rt, &accepted),
+        None => Ok(None),
+    }
+}
+
+/// What the records alone say: a person is asked about `pull_request`, and
+/// each of `heads` is accepted and not approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct AcceptedHeads {
+    pull_request: u64,
+    heads: BTreeSet<String>,
+}
+
+/// The accepted heads of `task` while a person is asked to approve it, or
+/// `None` when no head is. Reads no forge.
+fn accepted_heads(rt: &Run, task: &Task) -> Result<Option<AcceptedHeads>, OrbitError> {
     if task.status != TaskStatus::Review {
         return Ok(None);
     }
@@ -60,26 +79,34 @@ pub fn awaited_approval(rt: &Run, task: &Task) -> Result<Option<AwaitedApproval>
         .filter(|link| link.by_operator && link.pull_request == pull_request)
         .map(|link| link.head);
     let certified = TaskReview(rt).certified_review_head(task)?;
-    let ready = |head: &str| {
-        if approved.as_deref() == Some(head) {
-            return false;
-        }
-        match newest_independent_verdict(task, &history, pull_request, head) {
-            Some(verdict) => verdict.decision == DesktopReviewDecision::Accept,
-            None => certified.as_deref() == Some(head),
-        }
-    };
-    let any_ready = certified.as_deref().is_some_and(ready)
-        || history
-            .iter()
-            .filter_map(RecordedReviewVerdict::from_entry)
-            .any(|verdict| ready(&verdict.head));
-    if !any_ready {
-        return Ok(None);
-    }
+    let heads: BTreeSet<String> = history
+        .iter()
+        .filter_map(RecordedReviewVerdict::from_entry)
+        .map(|verdict| verdict.head.clone())
+        .chain(certified.clone())
+        .filter(|head| approved.as_ref() != Some(head))
+        .filter(
+            |head| match newest_independent_verdict(task, &history, pull_request, head) {
+                Some(verdict) => verdict.decision == DesktopReviewDecision::Accept,
+                None => certified.as_ref() == Some(head),
+            },
+        )
+        .collect();
+    Ok((!heads.is_empty()).then_some(AcceptedHeads {
+        pull_request,
+        heads,
+    }))
+}
+
+/// Whether the pull request's current head is one of the `accepted` ones, with
+/// its required checks passed and no conflict.
+fn read_awaited_approval(
+    rt: &Run,
+    accepted: &AcceptedHeads,
+) -> Result<Option<AwaitedApproval>, OrbitError> {
     let forge = rt.host().task_pr_forge();
     let repo_root = &rt.base().paths().repo_root;
-    let Some(checks) = forge.pull_request_required_checks(repo_root, pull_request)? else {
+    let Some(checks) = forge.pull_request_required_checks(repo_root, accepted.pull_request)? else {
         return Ok(None);
     };
     let green = !checks.conflicting
@@ -87,8 +114,8 @@ pub fn awaited_approval(rt: &Run, task: &Task) -> Result<Option<AwaitedApproval>
         && checks.pending_required_checks.is_empty()
         && task::incomplete_required_checks_reason(&checks).is_none();
     Ok(
-        (green && ready(&checks.head_sha)).then_some(AwaitedApproval {
-            pull_request,
+        (green && accepted.heads.contains(&checks.head_sha)).then_some(AwaitedApproval {
+            pull_request: accepted.pull_request,
             head: checks.head_sha,
         }),
     )
@@ -157,12 +184,19 @@ fn newest_independent_verdict<'a>(
     })
 }
 
-/// Whether the records name someone other than the author as the reviewer.
-/// The sessions that started the work or moved it to review are the author's:
-/// one model can write in one session and review in another, and a session
-/// that names itself differently stays the same writer. Sending work back from
-/// review is the reviewer's act and makes nobody an author. Without a session
-/// on both sides the names decide, and an unknown author is never ruled out.
+/// Whether the records name someone other than the author as the reviewer. An
+/// author that cannot be told is never ruled out.
+///
+/// The sessions that started the work, moved it to review or linked its pull
+/// request are the author's, in this attempt and in every earlier one: one
+/// model can write in one session and review in another, and a session that
+/// names itself differently stays the same writer. Sending work back from
+/// review is the reviewer's act and makes nobody an author.
+///
+/// Sessions alone decide only when each of those acts in the current attempt
+/// names one; an operator's own link is an approval and no such act. Otherwise part of the attempt was written by someone no session
+/// names, such as a run, and the reviewer must also bear another name than the
+/// recorded implementer. An earlier attempt never answers for the current one.
 fn independent_of_the_author(
     task: &Task,
     history: &[TaskHistoryEntry],
@@ -177,22 +211,37 @@ fn independent_of_the_author(
             // A redacted ID names no particular session.
             .filter(|session| !session.contains("[REDACTED"))
     };
-    let authors: Vec<_> = history
-        .iter()
-        .filter(|entry| {
-            entry.from_status != Some(TaskStatus::Review)
-                && matches!(
-                    entry.to_status,
-                    Some(TaskStatus::InProgress | TaskStatus::Review)
-                )
-        })
-        .filter_map(session)
-        .collect();
-    match session(verdict) {
-        Some(reviewer) if !authors.is_empty() => !authors.contains(&reviewer),
-        _ => task
-            .implemented_by
-            .as_deref()
-            .is_some_and(|author| !author.trim().eq_ignore_ascii_case(reviewer.trim())),
+    let working =
+        |status: TaskStatus| matches!(status, TaskStatus::InProgress | TaskStatus::Review);
+    let by_the_author = |entry: &&TaskHistoryEntry| {
+        task::links_a_delivery(entry)
+            || entry.from_status != Some(TaskStatus::Review) && entry.to_status.is_some_and(working)
+    };
+    let reviewer_session = session(verdict);
+    if reviewer_session.is_some()
+        && history
+            .iter()
+            .filter(by_the_author)
+            .any(|entry| session(entry) == reviewer_session)
+    {
+        return false;
     }
+    let attempt_start = history
+        .iter()
+        .rposition(|entry| entry.to_status.is_some_and(|status| !working(status)))
+        .map_or(0, |last| last + 1);
+    let mut attempt = history[attempt_start..]
+        .iter()
+        .filter(by_the_author)
+        .filter(|entry| !task::is_operator_link(entry))
+        .peekable();
+    if attempt.peek().is_none() {
+        return false;
+    }
+    if reviewer_session.is_some() && attempt.all(|entry| session(entry).is_some()) {
+        return true;
+    }
+    task.implemented_by
+        .as_deref()
+        .is_some_and(|author| !author.trim().eq_ignore_ascii_case(reviewer.trim()))
 }

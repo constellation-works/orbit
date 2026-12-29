@@ -27,7 +27,11 @@ crate::scenario_table!(
     a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head,
     an_operators_link_approves_its_head_and_a_sessions_link_does_not,
     landing_and_closing_take_the_label_off,
-    a_refused_label_call_is_repeated_and_leaves_the_delivery_alone,
+    a_failing_label_call_waits_longer_each_time_and_leaves_the_delivery_alone,
+    a_changed_state_starts_its_own_request_without_a_wait,
+    one_forge_answer_stands_for_five_minutes_unless_the_records_change,
+    the_session_that_linked_the_head_is_an_author,
+    an_earlier_attempt_never_hides_the_author_of_the_current_one,
     without_a_configured_name_no_label_request_is_sent,
     github_gets_one_request_per_label_change
 );
@@ -64,6 +68,8 @@ struct Delivery {
     bin: tempfile::TempDir,
     fx: Fixture,
     task: String,
+    /// Minutes the passes so far have moved the clock.
+    minutes: std::cell::Cell<i64>,
 }
 
 impl Delivery {
@@ -86,6 +92,7 @@ impl Delivery {
             bin,
             fx,
             task,
+            minutes: std::cell::Cell::new(0),
         };
         delivery.pull_request("orbit/fixture", "main");
         delivery.head(LAND_HEAD);
@@ -184,7 +191,7 @@ impl Delivery {
     }
 
     /// An agent session links the open pull request at `head`.
-    fn session_links(&self, head: &str) {
+    fn session_links(&self, head: &str, session_id: &str) {
         let fx = &self.fx;
         std::fs::write(
             fx.runtime.base().global_root().join("config.toml"),
@@ -192,13 +199,10 @@ impl Delivery {
         )
         .unwrap();
         open_pr(fx, LAND_PR, head, &fx.base);
-        session_update(
-            fx,
-            session(&[McpCapability::Agent]),
-            &self.task,
-            link_fields(LAND_PR, head),
-        )
-        .expect("a session links the pull request");
+        let mut linking = session(&[McpCapability::Agent]);
+        linking.origin_session_id = Some(session_id.into());
+        session_update(fx, linking, &self.task, link_fields(LAND_PR, head))
+            .expect("a session links the pull request");
     }
 
     fn verdicts(&self) -> Vec<RecordedReviewVerdict> {
@@ -210,14 +214,17 @@ impl Delivery {
             .collect()
     }
 
-    /// The label requests one owner pass sends.
-    fn pass(&self) -> Vec<String> {
-        tick(&self.fx, false, false);
-        self.fx.forge.take_label_requests()
+    /// The label requests an owner pass sends `minutes` after the last one.
+    fn sends_after(&self, minutes: i64, want: &[&str], case: &str) {
+        self.minutes.set(self.minutes.get() + minutes);
+        let now = Utc::now() + chrono::Duration::minutes(self.minutes.get());
+        tick_at(&self.fx, false, false, now);
+        assert_eq!(self.fx.forge.take_label_requests(), want, "{case}");
     }
 
+    /// [`Self::sends_after`] once the last forge answer no longer stands.
     fn sends(&self, want: &[&str], case: &str) {
-        assert_eq!(self.pass(), want, "{case}");
+        self.sends_after(6, want, case);
     }
 
     fn append(&self, entry: TaskHistoryEntry) {
@@ -270,6 +277,18 @@ fn provider() -> (orbit_common::test_env::ScopedEnv, tempfile::TempDir) {
     .unwrap();
     let scoped = orbit_common::test_env::scoped([("PATH", Some(path.to_str().unwrap()))]);
     (scoped, bin)
+}
+
+fn set_implementer(fx: &Fixture, task: &str, name: &str) {
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            task,
+            TaskAutomationUpdate {
+                implemented_by: Some(name.into()),
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
 }
 
 fn agent_session(session: &str) -> RecordActor {
@@ -394,6 +413,44 @@ fn only_an_accepted_verdict_of_someone_else_counts() {
     );
 }
 
+fn the_session_that_linked_the_head_is_an_author() {
+    // AUTHOR moved the task; another session wrote the change and links it.
+    let delivery = Delivery::opened_by_hand();
+    delivery.session_links(LAND_HEAD, "linking-session");
+    delivery.accept(LAND_HEAD, "linking-session");
+    delivery.sends(&[], "the linking session accepts its own delivery");
+    delivery.accept(LAND_HEAD, REVIEWER);
+    delivery.sends(&[ADDED], "a session that wrote nothing accepts it");
+}
+
+fn an_earlier_attempt_never_hides_the_author_of_the_current_one() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    delivery.move_to(TaskStatus::Backlog, AUTHOR);
+    // The next attempt is a run's: no session, only the implementer's name.
+    for status in [InProgress, Review] {
+        EngineHost::new(&delivery.fx.runtime)
+            .apply_task_automation_update(
+                &delivery.task,
+                TaskAutomationUpdate {
+                    status: Some(status),
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .unwrap();
+    }
+    delivery.accept(LAND_HEAD, REVIEWER);
+    let reviewer = delivery.verdicts()[0].reviewer.clone();
+    set_implementer(&delivery.fx, &delivery.task, &reviewer);
+    delivery.sends(&[], "the reviewer bears the implementer's name");
+    set_implementer(&delivery.fx, &delivery.task, "another-model");
+    delivery.sends(&[ADDED], "another name than the implementer's");
+    delivery.accept(LAND_HEAD, AUTHOR);
+    delivery.sends(
+        &[],
+        "a session of the earlier attempt still wrote part of it",
+    );
+}
+
 fn an_approved_handoff_loses_the_label() {
     let fx = Fixture::with_config(EVERY_LANDING);
     let head = "a".repeat(40);
@@ -412,16 +469,21 @@ fn an_approved_handoff_loses_the_label() {
             decision: DesktopReviewDecision::Accept,
             head: head.clone(),
             pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
-            reviewer: "claude".into(),
+            reviewer: "codex".into(),
         }),
     ));
     // An open claim refuses a verdict, so this one came before it.
-    *fx.history_before_claim.borrow_mut() = vec![started, returned, accepted];
+    // No session names the follower's run, so the names decide.
+    *fx.update_before_claim.borrow_mut() = Some(TaskAutomationUpdate {
+        append_history: vec![started, returned, accepted],
+        implemented_by: Some("claude".into()),
+        ..TaskAutomationUpdate::default()
+    });
     let handoff = fx.handed_off(LAND_PR, Authority::Unapproved);
     fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
     fx.forge.move_head(&head);
     let labels = || {
-        task::refresh_awaiting_approval_labels(&fx.runtime).unwrap();
+        task::refresh_awaiting_approval_labels(&fx.runtime, Utc::now()).unwrap();
         fx.forge.take_label_requests()
     };
     assert_eq!(labels(), [ADDED], "the handoff waits for its approval");
@@ -466,7 +528,7 @@ fn a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head() {
         .verdict(DesktopReviewDecision::Accept, LAND_HEAD, REVIEWER)
         .expect_err("no pull request is linked yet");
     assert!(refused.to_string().contains("head changed"), "{refused}");
-    delivery.session_links(LAND_HEAD);
+    delivery.session_links(LAND_HEAD, AUTHOR);
     delivery.accept(LAND_HEAD, REVIEWER);
     assert_eq!(delivery.verdicts()[0].head, LAND_HEAD);
     delivery.sends(&[ADDED], "accepted at the linked head");
@@ -487,7 +549,7 @@ fn an_operators_link_approves_its_head_and_a_sessions_link_does_not() {
     let delivery = Delivery::new(EVERY_LANDING);
     let fx = &delivery.fx;
     delivery.accept(LAND_HEAD, REVIEWER);
-    delivery.session_links(LAND_HEAD);
+    delivery.session_links(LAND_HEAD, AUTHOR);
     delivery.sends(&[ADDED], "a session's link approves nothing");
     link(fx, &delivery.task, LAND_PR, LAND_HEAD).expect("the operator links it");
     delivery.sends(&[REMOVED], "the operator approved this head");
@@ -511,18 +573,27 @@ fn landing_and_closing_take_the_label_off() {
     closed.sends(&[REMOVED], "the pull request is closed");
 }
 
-fn a_refused_label_call_is_repeated_and_leaves_the_delivery_alone() {
+fn a_failing_label_call_waits_longer_each_time_and_leaves_the_delivery_alone() {
     let delivery = Delivery::new(EVERY_LANDING);
     delivery.accept(LAND_HEAD, REVIEWER);
     let refuse = |reason: Option<&str>| {
         delivery.fx.forge.0.lock().unwrap().label_refusal = reason.map(str::to_string);
     };
     refuse(Some("label calls are refused"));
-    delivery.sends(&[ADDED], "refused");
-    delivery.sends(&[ADDED], "tried again");
+    delivery.sends_after(0, &[ADDED], "refused");
+    delivery.sends_after(1, &[], "the next pass waits");
+    delivery.sends_after(5, &[ADDED], "tried again after five minutes");
+    delivery.sends_after(6, &[], "the second wait is longer");
+    delivery.sends_after(5, &[ADDED], "tried again after ten minutes");
+    for _ in 0..6 {
+        // The fixture's read budget is meant for one landing.
+        delivery.fx.forge.0.lock().unwrap().reads = 0;
+        delivery.sends_after(121, &[ADDED], "never later than two hours");
+    }
     refuse(None);
-    delivery.sends(&[ADDED], "confirmed");
+    delivery.sends_after(121, &[ADDED], "confirmed");
     delivery.sends(&[], "settled");
+
     refuse(Some("label calls are refused"));
     delivery_run(
         &delivery.fx,
@@ -531,13 +602,51 @@ fn a_refused_label_call_is_repeated_and_leaves_the_delivery_alone() {
         JobRunState::Success,
         None,
     );
-    delivery.sends(&[REMOVED], "a refused removal does not stop the landing");
+    delivery.sends_after(1, &[REMOVED], "the removal starts without a wait");
     delivery
         .fx
         .assert_done(&delivery.task, "landed despite the refusal");
     refuse(None);
+    delivery.sends_after(1, &[], "a refused removal waits too");
     delivery.sends(&[REMOVED], "removed after the task left review");
     delivery.sends(&[], "settled");
+}
+
+fn a_changed_state_starts_its_own_request_without_a_wait() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    delivery.accept(LAND_HEAD, REVIEWER);
+    delivery.sends(&[ADDED], "waits for a person");
+    delivery.fx.forge.0.lock().unwrap().label_refusal = Some("refused".into());
+    delivery.fx.forge.report_failed_checks(&["Test"]);
+    delivery.sends(&[REMOVED], "a check turned red");
+    delivery.fx.forge.report_failed_checks(&[]);
+    delivery.fx.forge.0.lock().unwrap().label_refusal = None;
+    delivery.sends(
+        &[ADDED],
+        "green again: the label may be off, so it is asked for once more",
+    );
+    delivery.sends(&[], "settled");
+}
+
+fn one_forge_answer_stands_for_five_minutes_unless_the_records_change() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    delivery.accept(LAND_HEAD, REVIEWER);
+    delivery.sends(&[ADDED], "waits for a person");
+    assert_eq!(delivery.fx.forge.reads(), 1);
+    for _ in 0..4 {
+        delivery.sends_after(1, &[], "unchanged");
+    }
+    assert_eq!(delivery.fx.forge.reads(), 1, "the first answer stands");
+    delivery.sends_after(1, &[], "unchanged");
+    assert_eq!(delivery.fx.forge.reads(), 2, "five minutes are over");
+    delivery
+        .verdict(
+            DesktopReviewDecision::ChangesRequested,
+            LAND_HEAD,
+            "second-reviewer",
+        )
+        .unwrap();
+    delivery.sends_after(1, &[REMOVED], "a new verdict counts at once");
 }
 
 fn without_a_configured_name_no_label_request_is_sent() {
@@ -584,6 +693,11 @@ fn github_gets_one_request_per_label_change() {
     forge
         .remove_pull_request_label(scratch.path(), LAND_PR, label)
         .expect("a label that is not there is removed");
+    for name in ["", " ", ".", "..", "two\nlines"] {
+        forge
+            .remove_pull_request_label(scratch.path(), LAND_PR, name)
+            .expect_err("a name that is no single path segment sends nothing");
+    }
     let calls = std::fs::read_to_string(scratch.path().join("calls")).unwrap();
     let labels = "api repos/{owner}/{repo}/issues/8801/labels";
     assert_eq!(

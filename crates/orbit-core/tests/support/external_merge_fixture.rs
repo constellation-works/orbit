@@ -640,8 +640,8 @@ pub(crate) struct Fixture {
     /// `failed` result for it, recorded on the next claimed task before its
     /// claim binds: a bound claim refuses both writes.
     pub(crate) measured_before_claim: std::cell::RefCell<Option<(OwedCriterion, &'static str)>>,
-    /// History the next claimed task carries before its claim binds.
-    pub(crate) history_before_claim: std::cell::RefCell<Vec<TaskHistoryEntry>>,
+    /// What is recorded on the next claimed task before its claim binds.
+    pub(crate) update_before_claim: std::cell::RefCell<Option<TaskAutomationUpdate>>,
 }
 
 impl Fixture {
@@ -702,7 +702,7 @@ impl Fixture {
             handoff_unmet_criteria: std::cell::RefCell::new(Some(Vec::new())),
             handoff_owed_criteria: std::cell::RefCell::new(Vec::new()),
             measured_before_claim: std::cell::RefCell::new(None),
-            history_before_claim: std::cell::RefCell::new(Vec::new()),
+            update_before_claim: std::cell::RefCell::new(None),
         }
     }
 
@@ -814,17 +814,10 @@ impl Fixture {
         if let Some((owed, outcome)) = self.measured_before_claim.borrow_mut().take() {
             self.record_earlier_measurement(&task, owed, outcome);
         }
-        let earlier = self.history_before_claim.take();
-        if !earlier.is_empty() {
+        if let Some(update) = self.update_before_claim.take() {
             orbit_core::test_support::EngineHost::new(&self.runtime)
-                .apply_task_automation_update(
-                    &task,
-                    TaskAutomationUpdate {
-                        append_history: earlier,
-                        ..Default::default()
-                    },
-                )
-                .expect("record the earlier history");
+                .apply_task_automation_update(&task, update)
+                .expect("record the earlier update");
         }
         let boundary = self.boundary();
         let ship = AdmissionShipContract {
@@ -1417,6 +1410,16 @@ impl RoutineWorkspaceProvider for TickProvider {
 }
 
 pub(crate) fn tick(fx: &Fixture, dry_run: bool, replica: bool) -> SweepOutcome {
+    tick_at(fx, dry_run, replica, Utc::now())
+}
+
+/// [`tick`] with the pass's clock at `now`.
+pub(crate) fn tick_at(
+    fx: &Fixture,
+    dry_run: bool,
+    replica: bool,
+    now: chrono::DateTime<Utc>,
+) -> SweepOutcome {
     orbit_core::test_support::run_sweep_at(
         &fx.runtime.base().global_root(),
         SweepOptions {
@@ -1431,7 +1434,7 @@ pub(crate) fn tick(fx: &Fixture, dry_run: bool, replica: bool) -> SweepOutcome {
             runtime: fx.runtime.clone(),
             replica,
         },
-        Utc::now(),
+        now,
     )
     .expect("the tick runs")
 }

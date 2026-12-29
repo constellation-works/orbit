@@ -195,13 +195,13 @@ Unset, the default, Orbit sends no such label request. The owner's setting appli
 2. Someone other than the author accepted exactly this head. That is Orbit's own review certificate, or an accepted review verdict recorded through `orbit.task.update`. A comment never counts. A later verdict on the same head that requests changes cancels it.
 3. The required checks passed and the branch has no conflict.
 
-The next pass takes the label off after an approval, a new head, a merge or a close. Orbit sends a request only when the state changes. It logs a failed label call and tries again on the next pass. The delivery does not wait for it. Changing the name moves the label. After you remove the setting, take remaining labels off by hand.
+Orbit takes the label off after an approval, a new head, a merge or a close. It reads a pull request's head and checks at most every five minutes while the task's records stay the same, so a new head can keep the label that long. It sends a label request only when the state changes. It logs a failed request and tries again after 5 minutes, then waits twice as long each time, up to 2 hours. The delivery does not wait for it. The name must not be `.` or `..`, start with `-` or contain a control character. Changing it moves the label. After you remove the setting, take remaining labels off by hand.
 
 The label is a sign. Orbit never reads it as an approval or a hold, so adding or removing it by hand changes nothing about the delivery. It has these limits:
 
 - A verdict needs a task in review with its pull request linked. Link one you opened by hand at its current head with `--delivery-pr` and `--delivery-head` before the review. An operator's own link already approves that head, so only an [agent session's link](02-machine.md) leads to the label. A pull request without a task never gets it.
 - Orbit refuses a verdict while a follower's claim on the task is open. Such a delivery gets the label only through Orbit's own review certificate.
-- "Someone other than the author" compares what the records say about who wrote and who reviewed. Agents report their own names and sessions, so it is not proof of an independent review.
+- "Someone other than the author" compares what the records say about who wrote and who reviewed. The sessions that started the task, moved it to review or linked its pull request count as the author's. If a part of the current attempt names no session, the reviewer must also have another name than the recorded implementer. When the author cannot be told, there is no label. Agents report their own names and sessions, so it is not proof of an independent review.
 
 ## Require sections in the pull request body
 

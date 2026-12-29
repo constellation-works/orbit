@@ -388,7 +388,16 @@ pub fn add_pull_request_label(number: u64, label: &str) -> ExecRequest {
 }
 
 /// Take one label off a pull request. GitHub answers 404 when it is not there.
-pub fn remove_pull_request_label(number: u64, label: &str) -> ExecRequest {
+///
+/// Refuses a name that would not stay one segment of the path: without a name
+/// the same request takes every label off, and encoding a dot segment does not
+/// stop a URL parser from resolving it.
+pub fn remove_pull_request_label(number: u64, label: &str) -> Result<ExecRequest, OrbitError> {
+    if matches!(label.trim(), "" | "." | "..") || label.chars().any(char::is_control) {
+        return Err(OrbitError::InvalidInput(format!(
+            "{label:?} is not a label that can be taken off a pull request"
+        )));
+    }
     let encoded: String = label
         .bytes()
         .map(|byte| match byte {
@@ -398,7 +407,7 @@ pub fn remove_pull_request_label(number: u64, label: &str) -> ExecRequest {
             _ => format!("%{byte:02X}"),
         })
         .collect();
-    super::gh_exec_request(
+    Ok(super::gh_exec_request(
         vec![
             "api".into(),
             format!("repos/{{owner}}/{{repo}}/issues/{number}/labels/{encoded}"),
@@ -408,7 +417,7 @@ pub fn remove_pull_request_label(number: u64, label: &str) -> ExecRequest {
         ],
         None,
         TIMEOUT_SLOW_MS,
-    )
+    ))
 }
 
 /// Rerun the failed jobs of one workflow run.

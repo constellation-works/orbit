@@ -139,7 +139,7 @@ pub(super) fn run_pre_admission_maintenance(
         skipped_workspaces,
         Some("sweep.approval_labels_failed"),
         (&mut *timer, SweepStep::ApprovalLabels),
-        |_, runtime| task::refresh_awaiting_approval_labels(runtime),
+        |_, runtime| task::refresh_awaiting_approval_labels(runtime, now_utc),
     );
 
     // Fleet notices linked to a done task in another workspace this host

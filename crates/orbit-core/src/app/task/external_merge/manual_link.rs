@@ -247,6 +247,11 @@ pub(super) struct ManualDeliveryLink {
 }
 
 impl ManualDeliveryLink {
+    /// Whether the operator wrote it, and not an agent session.
+    fn is_operators(&self) -> bool {
+        self.authority != ManualLinkAuthority::AgentSession && self.session.is_none()
+    }
+
     /// Whether `other` binds the same delivery, whatever either replaced.
     fn same_delivery(&self, other: &Self) -> bool {
         let unlinked = |link: &Self| Self {
@@ -369,15 +374,31 @@ pub(in crate::app::task) fn linked_manual_pull_request(
     Ok(newest_link(history)?.map(|(_, linked)| linked.link.pull_request))
 }
 
+/// Whether `entry` is a manual link, whoever wrote it.
+pub(crate) fn links_a_delivery(entry: &TaskHistoryEntry) -> bool {
+    entry.event == MANUAL_DELIVERY_LINKED_EVENT
+}
+
+/// Whether `entry` is an operator's own link, which approves a delivery
+/// rather than handing one in. An unreadable link is not.
+pub(crate) fn is_operator_link(entry: &TaskHistoryEntry) -> bool {
+    links_a_delivery(entry)
+        && entry
+            .note
+            .as_deref()
+            .and_then(|note| serde_json::from_str::<ManualDeliveryLink>(note).ok())
+            .is_some_and(|link| link.is_operators())
+}
+
 /// The pull request and head the task's newest manual link names. An
 /// unreadable link names none.
 pub(crate) fn linked_delivery_head(history: &[TaskHistoryEntry]) -> Option<LinkedDeliveryHead> {
     let (_, linked) = newest_link(history).ok()??;
     Some(LinkedDeliveryHead {
+        by_operator: linked.link.is_operators(),
         pull_request: linked.link.pull_request,
         url: linked.link.url,
         head: linked.link.head_sha,
-        by_operator: linked.link.session.is_none(),
     })
 }
 
