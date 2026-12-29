@@ -7,6 +7,7 @@ use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
     CYCLIC_RELATION_TYPES, TaskEnvelopeV2, TaskRelation, TaskRelationEdge, TaskRelationType,
     is_valid_orb_task_id, task_id_prefix, validate_orb_task_id, validate_task_relations_for_source,
+    validate_task_relations_for_sources,
 };
 use rusqlite::{Connection, params, params_from_iter};
 use std::collections::{BTreeMap, BTreeSet};
@@ -222,10 +223,15 @@ fn task_relation_edges(envelope: &TaskEnvelopeV2) -> Vec<TaskRelationEdge> {
 /// A target that is not registered is accepted and indexed as written. Refusing
 /// it here would leave the whole workspace without an index; writes, import and
 /// restore refuse it before it reaches a bundle.
+///
+/// `superseded` names tasks whose indexed edges a later write of the same
+/// rebuild replaces. Those edges are ignored, so they cannot close a cycle that
+/// the finished rebuild does not hold; that later write is checked in turn.
 pub(super) fn validate_replacement_relations(
     conn: &Connection,
     partition_id: &str,
-    envelopes: &[TaskEnvelopeV2],
+    envelopes: &[&TaskEnvelopeV2],
+    superseded: &BTreeSet<&str>,
 ) -> Result<(), OrbitError> {
     if envelopes.is_empty() {
         return Ok(());
@@ -239,27 +245,29 @@ pub(super) fn validate_replacement_relations(
 
     let replacement_edges = envelopes
         .iter()
-        .flat_map(task_relation_edges)
+        .flat_map(|envelope| task_relation_edges(envelope))
         .collect::<Vec<_>>();
     let replacement_sources = envelopes
         .iter()
-        .map(|envelope| envelope.id.clone())
+        .map(|envelope| envelope.id.as_str())
         .collect::<BTreeSet<_>>();
 
     let seeds = cycle_walk_seeds(&[], &replacement_edges);
     let mut validation_edges = reachable_cycle_family_edges(conn, &seeds)?
         .into_iter()
         .filter(|edge| {
-            !replacement_sources.contains(&edge.source) && is_valid_orb_task_id(&edge.target)
+            !replacement_sources.contains(edge.source.as_str())
+                && !superseded.contains(edge.source.as_str())
+                && is_valid_orb_task_id(&edge.target)
         })
         .collect::<Vec<_>>();
     validation_edges.extend(replacement_edges);
 
-    for envelope in envelopes {
-        validate_task_relations_for_source(&envelope.id, &envelope.relations, &validation_edges)
-            .map_err(OrbitError::from)?;
-    }
-    Ok(())
+    let sources = envelopes
+        .iter()
+        .map(|envelope| (envelope.id.as_str(), envelope.relations.as_slice()))
+        .collect::<Vec<_>>();
+    validate_task_relations_for_sources(&sources, &validation_edges).map_err(Into::into)
 }
 
 /// Every edge in `envelopes` whose task target is not registered, in

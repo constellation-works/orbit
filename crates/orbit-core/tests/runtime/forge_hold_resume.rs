@@ -1381,6 +1381,125 @@ fn search_repair_skips_unreadable_task_and_repairs_later_pending_tasks() {
 }
 
 #[test]
+fn scheduled_search_repair_skips_a_held_shard_and_honors_deadline() {
+    if run_isolated_test(
+        "forge_hold_resume::scheduled_search_repair_skips_a_held_shard_and_honors_deadline",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let mut ids = Vec::new();
+    while ids.len() < 2 {
+        let candidate = task::add_task(
+            &fx.runtime,
+            TaskAddParams {
+                title: format!("repair candidate {}", ids.len()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        if ids.first().is_none_or(|first: &String| {
+            blake3::hash(first.as_bytes()).as_bytes()[0]
+                != blake3::hash(candidate.as_bytes()).as_bytes()[0]
+        }) {
+            ids.push(candidate);
+        }
+    }
+    ids.sort();
+    let stores = fx.runtime.stored().stores();
+    for id in &ids {
+        stores
+            .task_coordination()
+            .set_search_repair_pending(id, true)
+            .unwrap();
+    }
+    let shard = blake3::hash(ids[0].as_bytes()).as_bytes()[0];
+    let target = fx
+        .runtime
+        .base()
+        .persistence()
+        .semantic_db
+        .parent()
+        .unwrap()
+        .join(".search-index-locks")
+        .join(format!("shard-{shard:02x}"));
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _lock = orbit_common::fs::io::hold_exclusive_file_lock_options(
+            &target,
+            "test shard",
+            Default::default(),
+        )
+        .unwrap();
+        ready_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    });
+    ready_rx.recv().unwrap();
+    let started = std::time::Instant::now();
+    task::repair_search_for_test(&fx.runtime, started + std::time::Duration::from_secs(2)).unwrap();
+    let pending = stores.task_coordination().pending_search_repairs().unwrap();
+    assert!(pending.contains(&ids[0]));
+    assert!(!pending.contains(&ids[1]), "a free shard must still repair");
+    let started = std::time::Instant::now();
+    task::repair_search_for_test(&fx.runtime, started + std::time::Duration::from_millis(100))
+        .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&ids[0])
+    );
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+}
+
+#[test]
+fn scheduled_search_repair_bounds_database_busy_by_deadline() {
+    if run_isolated_test(
+        "forge_hold_resume::scheduled_search_repair_bounds_database_busy_by_deadline",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "pending deadline".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stores = fx.runtime.stored().stores();
+    stores
+        .task_coordination()
+        .set_search_repair_pending(&task.id, true)
+        .unwrap();
+    let lock = rusqlite::Connection::open(&fx.runtime.base().persistence().semantic_db).unwrap();
+    lock.execute(
+        "DELETE FROM chunks WHERE source_kind = 'task' AND source_id = ?1",
+        [&task.id],
+    )
+    .unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = std::time::Instant::now();
+    let _ =
+        task::repair_search_for_test(&fx.runtime, started + std::time::Duration::from_millis(150));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&task.id)
+    );
+}
+
+#[test]
 fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair() {
     if run_isolated_test(
         "forge_hold_resume::search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair",
@@ -1451,19 +1570,37 @@ fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair(
 
     // Part 2: creating a task while the index is held does not stall admission or unrelated reads.
     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (create_at_index_tx, create_at_index_rx) = std::sync::mpsc::channel();
+    let (create_proceed_tx, create_proceed_rx) = std::sync::mpsc::channel();
     let creator_runtime = fx.runtime.clone();
     let creator = std::thread::spawn(move || {
-        task::add_task(
-            &creator_runtime,
-            TaskAddParams {
-                title: "Blocked create".into(),
-                description: "blockedcreatebeacon".into(),
-                ..Default::default()
+        task::with_search_index_write_checkpoint(
+            move || {
+                assert!(
+                    !orbit_store::TaskCommitBoundary::in_boundary_section(),
+                    "search index write must run outside task commit boundary"
+                );
+                create_at_index_tx.send(()).unwrap();
+                create_proceed_rx
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+            },
+            || {
+                task::add_task(
+                    &creator_runtime,
+                    TaskAddParams {
+                        title: "Blocked create".into(),
+                        description: "blockedcreatebeacon".into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
             },
         )
-        .unwrap()
     });
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    create_at_index_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
 
     let admission_started = std::time::Instant::now();
     stores
@@ -1478,6 +1615,7 @@ fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair(
     let read_waited = read_started.elapsed();
     assert_eq!(read.id, other.id);
 
+    create_proceed_tx.send(()).unwrap();
     let created = creator.join().unwrap();
     lock.execute_batch("ROLLBACK").unwrap();
 
@@ -1531,6 +1669,260 @@ fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair(
             .pending_search_repairs()
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn normal_update_releases_task_and_partition_locks_before_search_index_and_clock_probe() {
+    if run_isolated_test(
+        "forge_hold_resume::normal_update_releases_task_and_partition_locks_before_search_index_and_clock_probe",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let stores = fx.runtime.stored().stores();
+    // Open semantic.db first with a short busy timeout so SQLite contention
+    // fails promptly after our deterministic lock-freedom checks complete.
+    let index = orbit_common::storage::sqlite::with_sqlite_busy_timeout(500, || {
+        stores.lexical_index().unwrap().store().unwrap().clone()
+    });
+    let target = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Contended update target".into(),
+            description: "initial target text".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let other = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Unrelated task".into(),
+            description: "unrelated readable text".into(),
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let lock = rusqlite::Connection::open(&fx.runtime.base().persistence().semantic_db).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    let (index_entered_tx, index_entered_rx) = std::sync::mpsc::channel();
+    let (index_proceed_tx, index_proceed_rx) = std::sync::mpsc::channel();
+    let (probe_entered_tx, probe_entered_rx) = std::sync::mpsc::channel();
+    let (probe_proceed_tx, probe_proceed_rx) = std::sync::mpsc::channel();
+
+    let updater_runtime = fx.runtime.clone();
+    let target_id = target.id.clone();
+    let updater = std::thread::spawn(move || {
+        task::with_search_index_write_checkpoint(
+            move || {
+                assert!(
+                    !orbit_store::TaskCommitBoundary::in_boundary_section(),
+                    "normal task update must release task commit boundary before search indexing"
+                );
+                index_entered_tx.send(()).unwrap();
+                index_proceed_rx
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+            },
+            move || {
+                task::with_search_clock_probe_checkpoint(
+                    move || {
+                        assert!(
+                            !orbit_store::TaskCommitBoundary::in_boundary_section(),
+                            "clock-manager health probe must run outside task commit boundary"
+                        );
+                        probe_entered_tx.send(()).unwrap();
+                        probe_proceed_rx
+                            .recv_timeout(std::time::Duration::from_secs(10))
+                            .unwrap();
+                    },
+                    || {
+                        task::update_task_as_human(
+                            &updater_runtime,
+                            &target_id,
+                            task::TaskUpdateParams {
+                                description: Some("contendednormalupdatebeacon".into()),
+                                ..Default::default()
+                            },
+                            "test".into(),
+                        )
+                        .unwrap()
+                    },
+                )
+            },
+        )
+    });
+
+    // Wait deterministically until the normal update has committed and reached
+    // the semantic.db write, with semantic.db still write-locked.
+    index_entered_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+
+    // Unrelated same-partition exclusive admission, same-task write lock, and
+    // reads must all complete while semantic.db remains write-locked.
+    stores
+        .task_coordination()
+        .commit_boundary()
+        .with_admission(|| Ok(()))
+        .unwrap();
+    stores
+        .tasks()
+        .with_task_write_lock(&target.id, &mut || Ok(()))
+        .unwrap();
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &other.id).unwrap().id,
+        other.id
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &target.id)
+            .unwrap()
+            .description,
+        "contendednormalupdatebeacon"
+    );
+
+    // Let the index attempt hit SQLite busy timeout and proceed to the
+    // clock-manager health probe while semantic.db stays write-locked.
+    index_proceed_tx.send(()).unwrap();
+    probe_entered_rx
+        .recv_timeout(std::time::Duration::from_secs(15))
+        .unwrap();
+
+    // While paused at the clock-manager health probe, task and partition locks
+    // must remain free and the durable repair mark must already be recorded.
+    stores
+        .task_coordination()
+        .commit_boundary()
+        .with_admission(|| Ok(()))
+        .unwrap();
+    stores
+        .tasks()
+        .with_task_write_lock(&target.id, &mut || Ok(()))
+        .unwrap();
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&target.id),
+        "durable repair mark must be recorded before the clock-manager probe"
+    );
+
+    probe_proceed_tx.send(()).unwrap();
+    let updated = updater.join().unwrap();
+    assert_eq!(updated.description, "contendednormalupdatebeacon");
+    assert!(
+        !index
+            .substring_task_ids("contendednormalupdatebeacon")
+            .unwrap()
+            .contains(&target.id),
+        "contended text is not yet in semantic.db while write-locked"
+    );
+
+    // A task transition whose implementation calls `task_records().update`
+    // inside `with_task_write_locked` must also release its locks before
+    // indexing.
+    let (approve_index_tx, approve_index_rx) = std::sync::mpsc::channel();
+    let (approve_proceed_tx, approve_proceed_rx) = std::sync::mpsc::channel();
+    let approver_runtime = fx.runtime.clone();
+    let approve_target_id = other.id.clone();
+    let approver = std::thread::spawn(move || {
+        task::with_search_index_write_checkpoint(
+            move || {
+                assert!(
+                    !orbit_store::TaskCommitBoundary::in_boundary_section(),
+                    "locked transition must release task commit boundary before search indexing"
+                );
+                approve_index_tx.send(()).unwrap();
+                approve_proceed_rx
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+            },
+            || {
+                task::approve_task(
+                    &approver_runtime,
+                    &approve_target_id,
+                    Some("approved during contention".into()),
+                    Some("approvedundercontentionbeacon".into()),
+                )
+                .unwrap()
+            },
+        )
+    });
+    approve_index_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    stores
+        .task_coordination()
+        .commit_boundary()
+        .with_admission(|| Ok(()))
+        .unwrap();
+    stores
+        .tasks()
+        .with_task_write_lock(&other.id, &mut || Ok(()))
+        .unwrap();
+
+    // Release semantic.db before letting the approval finish indexing, then
+    // update `target` to newer text and verify repair publishes only the latest.
+    lock.execute_batch("ROLLBACK").unwrap();
+    approve_proceed_tx.send(()).unwrap();
+    approver.join().unwrap();
+    assert!(
+        index
+            .substring_task_ids("approvedundercontentionbeacon")
+            .unwrap()
+            .contains(&other.id),
+        "deferred post-boundary indexing publishes the approved task comment"
+    );
+
+    // Keep the durable repair mark active across a newer contended write, then
+    // verify the repair sweep publishes the latest text and settles the mark.
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &target.id,
+        task::TaskUpdateParams {
+            description: Some("latestcontendedupdatebeacon".into()),
+            ..Default::default()
+        },
+        "test".into(),
+    )
+    .unwrap();
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&target.id),
+        "contended update retains a durable repair mark"
+    );
+
+    fx.tick();
+    assert!(
+        index
+            .substring_task_ids("latestcontendedupdatebeacon")
+            .unwrap()
+            .contains(&target.id),
+        "repair publishes the latest text after contention clears"
+    );
+    assert!(
+        !index
+            .substring_task_ids("contendednormalupdatebeacon")
+            .unwrap()
+            .contains(&target.id),
+        "older contended text is replaced by the latest text"
+    );
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .is_empty(),
+        "repair marks settle after publishing"
     );
 }
 

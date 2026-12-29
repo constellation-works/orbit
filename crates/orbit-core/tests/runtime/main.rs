@@ -25,6 +25,8 @@
 
 #[path = "../support/admission.rs"]
 mod admission_test_support;
+#[path = "../support/claim_read.rs"]
+mod claim_read;
 #[path = "../support/external_merge_fixture.rs"]
 mod external_merge_fixture;
 #[path = "../support/fixture_root.rs"]

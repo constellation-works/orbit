@@ -53,6 +53,20 @@ fn reserve_attempt(
     })
 }
 
+/// Create an old store's file as owner-only (0600) before Orbit opens it. Orbit
+/// repairs an ordinary (0644) store file to 0600 only where it can do so safely,
+/// and refuses elsewhere on purpose (ORB-20977), so the fixture must not depend
+/// on the umask.
+fn create_owner_only_database(path: &Path) {
+    std::fs::File::create(path).expect("create owner-only database fixture");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .expect("restrict database fixture to its owner");
+    }
+}
+
 fn table_snapshot(connection: &Connection, table: &str) -> (String, Vec<Vec<Value>>) {
     let definition = connection
         .query_row(
@@ -95,6 +109,7 @@ fn shipped_authority_shapes_adopt_without_reshaping_or_losing_old_writes() {
             let root = global.path().join("state/recovery-authority");
             std::fs::create_dir_all(&root).expect("legacy root");
             let path = root.join(FILE_NAME);
+            create_owner_only_database(&path);
             let old = Connection::open(&path).expect("old binary open");
             let mut preserved = Vec::new();
             for index in 0..TABLES.len() {

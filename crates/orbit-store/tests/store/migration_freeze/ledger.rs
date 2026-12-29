@@ -318,6 +318,7 @@ fn stamp_newer_database_with(
 }
 
 fn seed_pre_ledger_fixture(path: &Path) {
+    crate::support::create_owner_only_database(path);
     let conn = Connection::open(path).expect("seed pre-ledger db");
     conn.execute_batch(
         "CREATE TABLE tools (
@@ -925,6 +926,7 @@ fn breaking_newer_database_refuses_and_names_the_first_missing_migration() {
         return;
     }
     let path = std::env::current_dir().unwrap().join("orbit.db");
+    crate::support::create_owner_only_database(&path);
     let conn = Connection::open(&path).expect("open fixture connection");
     drop(conn);
     drop(Store::open(&path).expect("apply schema"));
@@ -1010,6 +1012,7 @@ fn v1_upgrade_and_fresh_database_have_identical_columns() {
     drop(Store::open(&fresh_path).expect("migrate fresh database"));
     let fresh = Connection::open(fresh_path).unwrap();
     let legacy_path = root.join("legacy.db");
+    crate::support::create_owner_only_database(&legacy_path);
     let legacy = Connection::open(&legacy_path).expect("open legacy database");
     legacy
         .execute_batch(SHIPPED_V1_SCHEMA)

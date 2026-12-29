@@ -269,7 +269,7 @@ fn every_worker_launch_outranks_the_user_manager_as_an_oom_victim() {
         ),
         ("containment disabled", None, Ok(())),
     ] {
-        let mut base = Command::new("sh");
+        let mut base = Command::new("/bin/sh");
         base.args(["-c", "cat /proc/self/oom_score_adj"])
             .env("PATH", &path);
         let mut command = contain_worker_command_with_availability(

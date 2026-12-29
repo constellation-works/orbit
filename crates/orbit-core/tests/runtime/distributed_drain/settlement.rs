@@ -20,7 +20,7 @@ fn another_session_machine_cannot_bind_or_settle_a_followers_claim() {
     let leaf = pair.running_leaf(&drain, 1);
     let record = pair.admission(&leaf);
     let claim = record.receipt.as_ref().unwrap().claim.as_ref().unwrap();
-    let claims_before = pair.owner_claims();
+    let claims_before = crate::claim_read::without_age(pair.owner_claims());
     let task_before = pair.owner_task(&claim.task_id);
     let wrong_session = ToolSessionContext {
         caller_machine_id: Some("hm_other_follower".into()),
@@ -64,7 +64,10 @@ fn another_session_machine_cannot_bind_or_settle_a_followers_claim() {
         matches!(&error, OrbitError::InvalidInput(message) if message == "mutation_mismatch"),
         "bind replay must refuse a change to its recorded session machine: {error}"
     );
-    assert_eq!(pair.owner_claims(), claims_before);
+    assert_eq!(
+        crate::claim_read::without_age(pair.owner_claims()),
+        claims_before
+    );
     assert_eq!(pair.owner_task(&claim.task_id), task_before);
 
     // The claim is bound: it is ended neither without a run nor by another
@@ -93,7 +96,10 @@ fn another_session_machine_cannot_bind_or_settle_a_followers_claim() {
             "run {run:?}: {error}"
         );
     }
-    assert_eq!(pair.owner_claims(), claims_before);
+    assert_eq!(
+        crate::claim_read::without_age(pair.owner_claims()),
+        claims_before
+    );
 
     let matching_session = ToolSessionContext {
         caller_machine_id: Some(FOLLOWER.into()),

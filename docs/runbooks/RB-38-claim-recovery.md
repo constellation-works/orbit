@@ -77,6 +77,7 @@ These outcomes are held, not failed:
 | `upgrade_paused` | A `transient` settlement whose leaf recorded `upgrade_quiesce`. |
 | `delivery_hold` | An `environment` settlement whose leaf recorded `delivery_stale_branch` or `no_diff_expected_changed`. |
 | `provider_limit_hold` | A `provider` release with `provider_unavailable` evidence and a recorded `provider_limit` root code. |
+| `provider_unavailable_hold` | A `provider` release with `provider_unavailable` evidence and no `provider_limit` root code. Incompatible kinds or classes, absent typed evidence, and legacy records without a settlement record stay counted as failures. |
 | `git_object_link_hold` | A `transient` release whose leaf recorded `git_object_link_escape`: the executor's Git object store has an external hard link. The claim is released, and the pull drain stops claiming on that host for the rest of its window. |
 | `baseline_red` | A `release` with `failure_class: baseline_red` and `evidence: baseline_red`. The base is red, and the owner holds the task until it passes. |
 | `complete_no_diff` | A failed `candidate` settlement with `evidence: final_recovery` whose owning task history recorded an owner-verified `final_recovery_completed` transition for the claim's bound leaf run id (`reason: final_recovery_completed`). |

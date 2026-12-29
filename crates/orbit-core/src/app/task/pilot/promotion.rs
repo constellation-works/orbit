@@ -21,7 +21,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use super::drain_promotion::{ExplicitAssessmentReuse, PromotionPolicy, classify_reuse};
-use super::feasibility::SANDBOXED_GIT_METADATA;
+use super::feasibility::{CLAIMED_DECISION_ROUTE, SANDBOXED_GIT_METADATA};
 use super::{CONTRACT_CONFLICTS, VALIDATION_TOOL_WARNINGS};
 use crate::app::task::get_task_history;
 use crate::app::task::has_open_plugin_decision;
@@ -350,6 +350,7 @@ fn declares_unresolved_footprint(field: &str, finding: &Value) -> bool {
 /// this flag.
 pub(super) fn finding_holds_promotion(field: &str, finding: &Value) -> bool {
     declares_sandboxed_git_metadata(field, finding)
+        || declares_claimed_decision_route(field, finding)
         || declares_unresolved_footprint(field, finding)
         || !(matches!(field, "surface_warnings" | "utility_warnings")
             && finding.get("holds_promotion").and_then(Value::as_bool) == Some(false)
@@ -361,6 +362,10 @@ pub(super) fn finding_holds_promotion(field: &str, finding: &Value) -> bool {
 
 fn declares_sandboxed_git_metadata(field: &str, finding: &Value) -> bool {
     field == "utility_warnings" && finding["hold"] == SANDBOXED_GIT_METADATA
+}
+
+fn declares_claimed_decision_route(field: &str, finding: &Value) -> bool {
+    field == "utility_warnings" && finding["hold"] == CLAIMED_DECISION_ROUTE
 }
 
 /// Plain or structured finding text, shared with warning normalization.
@@ -447,6 +452,7 @@ fn holds_promotion(
             || declares_unresolved_footprint(field, finding)
             || declares_undecided_consequential(finding)
             || declares_sandboxed_git_metadata(field, finding)
+            || declares_claimed_decision_route(field, finding)
             || blocked_by_holds_promotion(finding, dependencies, is_done))
 }
 

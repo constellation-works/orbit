@@ -792,7 +792,7 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
     let drain = pair.run_drain();
     let (running, worker) = pair.running_leaf_with_worker(&drain, 2);
     let queued = pair.queued_leaf(&drain, 2);
-    let claims_before = pair.owner_claims();
+    let claims_before = crate::claim_read::without_age(pair.owner_claims());
     let state_before =
         orbit_core::app::run::read_run_state(pair.follower.stored(), &drain).unwrap();
 
@@ -822,7 +822,10 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
         assert_eq!(pair.admission(leaf).settlement, None);
         assert_eq!(pair.owner_status(&pair.claimed_task(leaf)), "in-progress");
     }
-    assert_eq!(pair.owner_claims(), claims_before);
+    assert_eq!(
+        crate::claim_read::without_age(pair.owner_claims()),
+        claims_before
+    );
     assert!(pair.wire.calls("orbit.drain.claim.settle").is_empty());
     assert_eq!(
         pending_pull_settlements(pair.follower.stored())
