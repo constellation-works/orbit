@@ -126,6 +126,7 @@ Release the hold with `orbit task update <task-id> --release-hold`. What happens
 | One task through a pull request, with completion authority | The owner's next pass merges it. |
 | An accepted handoff that the owner lands | The owner's next pass opens a new landing attempt, without a backoff. |
 | Several tasks in one pull request, or a local delivery | Run `orbit job resume <run_id>`. Nothing carries it on by itself. |
+| An operator source repair | It cannot be resumed. Submit a new source-repair request, or review and merge the pull request yourself. |
 
 - **Everything is read again.** The merge needs the same reviewed head, a current base, green checks and no matching `completion.hold` rule. A head that changed or a check that turned red stops it, as it would without the hold.
 - **A required check must have passed.** The owner's pass leaves a pull request without a passed required check to you. Merge it with the land action.

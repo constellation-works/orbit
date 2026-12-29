@@ -88,7 +88,7 @@ fn completion_refusals_hold_the_run_and_pass_its_parents() {
         ),
         (
             "task_held",
-            json!({"reviewDecision": "APPROVED", "statusCheckRollup": [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]}),
+            json!({"baseRefName": "main", "reviewDecision": "APPROVED", "statusCheckRollup": [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]}),
             Some(DeliveryRefusal::TaskHeld),
             "Wait for the vendor",
         ),
@@ -207,8 +207,10 @@ fn completion_outcome(
             ),
         ).replace(
             "*) echo \"unexpected",
-            "'api repos/'*'/rules/branches/'*) echo '[]' ;;\n*) echo \"unexpected",
+            "'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*'/rules/branches/'*) echo '[]' ;;\n*) echo \"unexpected",
         );
+        let green = json!({"data":{"repository":{"pullRequest":{"headRefOid":"published-head","baseRefName":"main","baseRef":{"target":{"oid":"base-tip"}},"commits":{"nodes":[{"commit":{"oid":"published-head","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true}]}}}}]}}}}});
+        let script = script.replace(&required_checks.to_string(), &green.to_string());
         std::fs::write(&gh, script).unwrap();
     }
     let working_gh = std::fs::read_to_string(&gh).unwrap();
@@ -626,9 +628,10 @@ fn completion_outcome(
         );
         let calls = std::fs::read_to_string(&calls).unwrap();
         assert!(
-            calls
-                .lines()
-                .all(|line| line == "pr view" || line == "api graphql"),
+            calls.lines().all(|line| line == "pr view"
+                    || line == "api graphql"
+                    // The held attempt read the merge policy as well.
+                    || (case == "task_held" && !line.contains("/merge"))),
             "the resumed completion only reads the forge: {calls}"
         );
     }

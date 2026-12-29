@@ -738,11 +738,13 @@ fn setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold() {
         .unwrap()
         .value;
         let item = &answer["items"][0];
-        let text = |value: &Value| value.as_str().unwrap_or_else(|| panic!("{case}: {answer}"));
-        (
-            text(&item["reason"]).to_string(),
-            text(&item["next"]["command"]).to_string(),
-        )
+        let text = |value: &Value| -> String {
+            value
+                .as_str()
+                .unwrap_or_else(|| panic!("{case}: {answer}"))
+                .to_string()
+        };
+        (text(&item["reason"]), text(&item["next"]["command"]))
     };
     let (reason, command) = next("held");
     assert!(reason.contains("Wait for the vendor"), "{reason}");
