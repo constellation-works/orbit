@@ -11,7 +11,7 @@ use orbit_types::workflow::{JobRun, JobRunState, current_completion_hold};
 
 use super::land::{bubblewrap_landing_evidence, required_checks_evidence, unproven_owed_checks};
 use super::model::HeadObservedEvidence;
-use super::refusal::refused;
+use super::refusal::{inspect_pull_request_command, refused};
 use super::waiting::{native_completion, wait_path};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
@@ -311,15 +311,16 @@ fn safe_recovery_action(
     allow_retry: bool,
     accept: &str,
 ) -> String {
+    let inspect = inspect_pull_request_command(number);
     if allow_retry {
         format!(
-            "inspect pull request #{number} checks and workflow runs on {head} (`gh pr view {number}`), \
+            "inspect pull request #{number} checks and workflow runs on {head} (`{inspect}`), \
              then retry `orbit task settle-merged {id}` once complete evidence is readable or \
              {accept} after verifying the merged head"
         )
     } else {
         format!(
-            "inspect pull request #{number} checks on {head} (`gh pr view {number}`) and verify whether \
+            "inspect pull request #{number} checks on {head} (`{inspect}`) and verify whether \
              the merged head satisfies the repository's requirements (or land a follow-up fix), then \
              {accept}"
         )

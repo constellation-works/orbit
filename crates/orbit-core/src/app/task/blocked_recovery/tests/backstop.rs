@@ -1404,7 +1404,9 @@ fn complete_no_diff_needs_a_covering_commit_on_the_base() {
 }
 
 fn assert_run_failure_block_typed_and_legacy_reads() {
-    use crate::app::task::blocked_recovery::episode::{BlockEpisode, BlockSource};
+    use crate::app::task::blocked_recovery::episode::{
+        BlockEpisode, BlockSource, read_run_failure_block,
+    };
     use crate::app::task::transition::infra_blocked_in_rows;
     use orbit_store::contract::TaskRow;
     use orbit_types::task::{MissingLauncher, RunFailureBlock, missing_launcher_message};
@@ -1627,6 +1629,55 @@ fn assert_run_failure_block_typed_and_legacy_reads() {
     assert_eq!(elided_found.len(), 1);
     assert_eq!(elided_found[0].program, "/opt/bin/codex");
     assert_eq!(elided_found[0].provider, "codex");
+
+    // A sensitive value inside a gate's job id does not turn its failure into
+    // a run failure. Any other job id stays masked.
+    {
+        let _env = orbit_common::test_env::scoped([("EXAMPLE_TOKEN", Some("pipeline"))]);
+        for (job_id, recorded, source) in [
+            (
+                "task_gate_pipeline",
+                "task_gate_pipeline",
+                BlockSource::GateFailed,
+            ),
+            (
+                "task_auto_pipeline",
+                "task_auto_pipeline",
+                BlockSource::GateFailed,
+            ),
+            (
+                "custom_pipeline",
+                "custom_[REDACTED_ENV]",
+                BlockSource::RunFailed,
+            ),
+        ] {
+            let update = blocked_workflow_failure_update(job_id, "jrun-written", None, None);
+            let entry = blocked_entry(
+                "workflow_run_failed",
+                update.status_note.as_deref(),
+                update.status_decision,
+            );
+            assert_eq!(BlockSource::of(&entry), Some(source), "{job_id}");
+            let block = read_run_failure_block(&entry).failure.expect("typed block");
+            assert_eq!(block.job_id, recorded);
+        }
+    }
+
+    // A sensitive value inside a defined code does not hide the operator's
+    // hold from recovery.
+    let _env = orbit_common::test_env::scoped([("EXAMPLE_TOKEN", Some("repair"))]);
+    let held = orbit_engine::blocked_workflow_held_update(
+        "task_pr_pipeline",
+        "jrun-held",
+        Some("delivery_source_repair_decision"),
+        None,
+    );
+    let held_entry = blocked_entry(
+        "workflow_run_failed",
+        held.status_note.as_deref(),
+        held.status_decision,
+    );
+    assert!(BlockEpisode::current(&blocked_task(Some("jrun-held")), &[held_entry]).is_none());
 
     // 3. `claim_failed` reads run_id through `ClaimFailedNote::parse`, with
     //    today's fallback only for notes that do not parse.

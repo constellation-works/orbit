@@ -189,7 +189,7 @@ task. A measure that cannot be derived reports `not_derivable`, never zero.
 ### Experiment tools
 
 Mutating experiment verbs (`create`, `update`, `clone`, `start`, `pause`,
-`resume`, `reweight`, `assign`, `conclude`, `abandon`, and CLI-only `delete`)
+`resume`, `reweight`, `assign`, `conclude`, `abandon`, and CLI-only `remove`)
 require operator capability; agent sessions are refused. `show`, `list` and
 `readout` are read-only.
 
@@ -232,24 +232,21 @@ require operator capability; agent sessions are refused. `show`, `list` and
   running experiment (shadow or live), recording `forced=true`. Existing arm
   assignments, other exclusions and overlapping experiment surfaces are refused.
 - `orbit.experiment.conclude` concludes a running or paused experiment,
-  recording the chosen arm (or none), the reason, and the readout JSON at that
-  moment on the conclusion event (which `orbit experiment show` returns). A
-  chosen arm files one proposed task naming the experiment, arm, readout verdict
-  and overlay; no arm files nothing. Assignment stops.
-  - A fresh admission gets no overlay from the concluded experiment, but another
-    running live experiment whose population the task matches can still apply
-    its overlay to that admission. Already-admitted runs and claims keep their
-    captured treatment for supported surfaces (instructions, skills, tools,
-    crew), including on resume.
-  - Allowlisted config values remain stored in the capture for compatibility but
-    have no per-run effect. Concluding changes no configuration or repository
-    file.
+  recording the chosen arm (or none), reason, and readout JSON on the
+  conclusion event (`orbit experiment show` returns it). A chosen arm files one
+  proposed promotion task; no arm files nothing. Assignment stops.
+  - Omit `arm` (or pass JSON `null` where accepted) for no winner; a blank `arm`
+    or `reason` is refused with no write. Outer whitespace is trimmed.
+  - Fresh admissions get no overlay from it, though other running live
+    experiments still apply. Admitted runs and claims keep their captured
+    treatment (instructions, skills, tools, crew), including on resume.
+  - Allowlisted config values remain in the capture for compatibility with no
+    per-run effect. Concluding changes no configuration or repository file.
 - `orbit.experiment.delete` (operator CLI only) deletes a draft, concluded or
-  abandoned experiment with its arms, events and assignments. It is refused for
-  running or paused experiments, any that ran live and assigned tasks to arms
-  (their crews and runs cite it), and any experiment concluded with an arm (its
-  promotion task names it), including shadow experiments. Shadow experiments
-  concluded without an arm applied nothing and can be deleted.
+  abandoned experiment with its arms, events and assignments. Refused for
+  running or paused experiments, any that ran live and assigned tasks, and any
+  concluded with an arm (even shadow). Shadow experiments concluded without an
+  arm can be deleted.
 - `orbit.experiment.readout` compares experiment arms read-only (outcomes,
   intervals, differences, verdict) from its assignments and Orbit records;
   `--metric` narrows the report while the verdict stays on the primary metric

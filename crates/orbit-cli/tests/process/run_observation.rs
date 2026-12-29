@@ -2356,7 +2356,45 @@ fn doctor_warns_when_the_replicas_gates_differ_from_the_owners(fx: &Fixture) {
         msg,
         "`pr.required_fields` is [] here but [`Cases`, `Validation`] on the owner",
     );
-    contains(row["remediation"].as_str().unwrap(), "`pr.required_fields`");
+    contains(
+        row["remediation"].as_str().unwrap(),
+        "`orbit config get <key>`",
+    );
+
+    // An owner that reports its settings: the row names each one it
+    // overrides here, and is silent about the rest.
+    let mut settings = json!({
+        "title_template": null, "body_template": null, "task_url_template": null,
+        "agent_sections": [], "required_sections": [], "required_fields": [],
+        "missing_required_section": "draft", "labels": [], "reviewers": [],
+        "task_tag_labels": [], "task_type_labels": {},
+        "publish_held_task_text": false, "withheld_text_tags": [],
+    });
+    let reported = |settings: &Value| {
+        json!({
+            "owner_validation_gates": {
+                "required_validation_commands": [], "baseline_commands": [],
+            },
+            "owner_pull_request_settings": settings,
+        })
+    };
+    set_input(reported(&settings));
+    assert_eq!(fx.doctor_row("pull-gates")["status"], "ok");
+    settings["title_template"] = json!("{{title}} for the owner");
+    settings["publish_held_task_text"] = json!(true);
+    set_input(reported(&settings));
+    let row = fx.doctor_row("pull-gates");
+    assert_eq!(row["status"], "warning");
+    let msg = row["message"].as_str().unwrap();
+    contains(
+        msg,
+        "`pr.title_template` is unset here but `{{title}} for the owner` on the owner",
+    );
+    contains(
+        msg,
+        "`pr.publish_held_task_text` is `false` here but `true` on the owner",
+    );
+    assert!(!msg.contains("pr.labels"), "{msg}");
 
     // When both match, the row is ok with its existing message.
     set_input(json!({

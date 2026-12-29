@@ -96,6 +96,7 @@ export function claimsForTask(payload, taskId) {
 /// do, and the owner's `distributed_completion` setting. A replica has no claims.
 export function taskConsole(payload, taskId) {
   return {
+    ownerRead: payload?.owner_workspace === true && Array.isArray(payload.claims),
     claims: payload?.owner_workspace === false ? [] : claimsForTask(payload, taskId),
     capabilities: payload?.capabilities || {},
     completion: payload?.distributed_completion || null,

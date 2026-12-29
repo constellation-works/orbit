@@ -247,6 +247,7 @@ export function buildTaskDetail(task, context, drain = null) {
   const holdRow = { node: null, note: null };
   let deliverySignature = null;
   const known = lastKnownConsole(task.id);
+  let lastConsole = known;
   let claimReadState = known ? "ready" : "pending";
   const paintHoldRow = (console, state = claimReadState) => {
     if (!holdRow.node) return;
@@ -261,6 +262,11 @@ export function buildTaskDetail(task, context, drain = null) {
       holdRow.note.textContent = `Hold recorded on run ${runId}. Delivery state could not be read; see Delivery to retry.`;
       return;
     }
+    if (!console?.ownerRead) {
+      holdRow.node.hidden = false;
+      holdRow.note.textContent = `Hold recorded on run ${runId}. Check delivery state in the owner workspace.`;
+      return;
+    }
     const claims = console?.claims || [];
     holdRow.node.hidden = deliveryShowsHold(claims, task.completion_hold, { completion: console?.completion ?? null });
     const claim = currentClaim(claims);
@@ -271,6 +277,7 @@ export function buildTaskDetail(task, context, drain = null) {
   };
   const paintDelivery = (console) => {
     claimReadState = "ready";
+    lastConsole = console;
     // Hide the Overview hold row only when Delivery shows this same hold, and
     // point to Delivery instead of ordinary approval while a claim is open.
     paintHoldRow(console, "ready");
@@ -284,9 +291,18 @@ export function buildTaskDetail(task, context, drain = null) {
     });
     attentionSlot.replaceChildren(...(warning ? [warning] : []));
   };
-  const paintDeliveryError = () => {
-    claimReadState = "failed";
-    paintHoldRow(null, "failed");
+  // A read that failed, or with `reading` the retry of it that is in flight.
+  const paintDeliveryUnread = (error, reading = false) => {
+    claimReadState = reading ? "pending" : "failed";
+    paintHoldRow(null, claimReadState);
+    if (!lastConsole) return;
+    // Clear so a subsequent successful reread repaints even with the same payload.
+    deliverySignature = null;
+    const warning = buildDeliveryWarning(lastConsole.claims, {
+      ...lastConsole, pullRequest, hold: task.completion_hold, readError: error || "unknown error", reading,
+      onAction: (action) => taskWhyStuck.pressDeliveryAction(detail, action),
+    });
+    attentionSlot.replaceChildren(...(warning ? [warning] : []));
   };
   if (known) paintDelivery(known);
 
@@ -492,7 +508,8 @@ export function buildTaskDetail(task, context, drain = null) {
   delivery.appendChild(buildDeliveryPanel(task.id, {
     onTaskChanged: () => refreshTasks(context),
     onConsole: paintDelivery,
-    onConsoleError: paintDeliveryError,
+    onConsoleError: (error) => paintDeliveryUnread(error),
+    onConsoleRetry: (error) => paintDeliveryUnread(error, true),
     onContent: (rendered) => detail.setTabAvailable("delivery", rendered),
     hold: task.completion_hold,
     pullRequest,

@@ -157,7 +157,7 @@ pub(super) fn scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps
             && direct.contains("genuinely absent pre-merge proof")
             && direct.contains("macOS")
             && direct.contains("SKIPPED")
-            && direct.contains("gh pr view 1343")
+            && direct.contains("gh pr view 1343 --json ")
             && direct.contains("--approve"),
         "absent pre-merge macOS proof must be diagnosed with safe recovery: {direct}"
     );
@@ -187,7 +187,10 @@ pub(super) fn scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps
     let attention = fx.query_refusal_attention();
     let items = attention["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "{attention}");
-    assert_eq!(items[0]["next"]["command"], "gh pr view 1343");
+    assert_eq!(
+        items[0]["next"]["command"],
+        "gh pr view 1343 --json url,state,headRefOid,mergeStateStatus,statusCheckRollup"
+    );
     let first_fp = items[0]["fingerprint"].as_str().unwrap().to_string();
 
     assert!(fx.sweep().unwrap().is_empty());
@@ -226,7 +229,7 @@ pub(super) fn scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps
             && noise_err.contains("50246128738")
             && noise_err.contains("Ubuntu")
             && noise_err.contains("macOS")
-            && noise_err.contains("gh pr view 1343"),
+            && noise_err.contains("gh pr view 1343 --json "),
         "substantive post-merge failure must fail closed as unproven post-merge activity: \
          {noise_err}"
     );
@@ -249,7 +252,7 @@ pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_a
                         json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
                 });
             }),
-            &["did not match the final head", "gh pr view 1337"],
+            &["did not match the final head", "gh pr view 1337 --json "],
         ),
         (
             "stale head in actions/runs",
@@ -955,7 +958,7 @@ pub(super) fn existing_review_candidate_decision_hold_and_owed_check_gates_stay_
         assert!(
             owed_err.contains("lacks passing hosted checks")
                 && owed_err.contains("Windows")
-                && owed_err.contains("gh pr view 1337"),
+                && owed_err.contains("gh pr view 1337 --json "),
             "{owed_err}"
         );
     }

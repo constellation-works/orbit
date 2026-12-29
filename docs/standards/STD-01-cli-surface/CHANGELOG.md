@@ -2,6 +2,8 @@
 
 Version history of [STD-01](STD-01.md). Adopting repos pin the `version:` in its frontmatter as `STD-01@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **v9 (2026-12-28):** R41 now keeps eight through ten commands flat at every level, caps every group at ten, limits singletons and orders subcommands by stage. Adopters moving to v9 must update their command declarations, tree tests and reviewed R24 help goldens together (source: ORB-42688).
+  - R42 closes the main heading list, records placements by tool and puts generated `help` last on flat main pages. On grouped main pages it still ends `Setup` (source: ORB-42688).
 - **v8 (2026-12-22):** R22: a flag and its help text fit on one line of at most 100 columns, with the allowed values and the default given once; a value list too long for the line gets its own heading on the page, and longer explanation moves to the usage document (standard-56).
   - Added R41: a help page with more than seven commands shows them under short headings, at most seven to a group, at every level; the shared Setup group is exempt from the limit (standard-54).
   - Added R42: the setup commands the CLIs share stand first on the main help page under `Setup`, in one order and with one set of descriptions (standard-55).

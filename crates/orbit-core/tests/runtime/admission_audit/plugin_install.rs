@@ -774,3 +774,62 @@ fn doctor_reports_deleted_and_dangling_external_plugin_programs() {
         .expect("create dangling symlink");
     assert_unreadable_reported("dangling symlink");
 }
+
+#[test]
+fn legacy_file_consent_tracks_enabled_state_on_replacement() {
+    let test = "legacy_file_consent_tracks_enabled_state_on_replacement";
+    if !super::plugin_fixture::enter_isolated_child(module_path!(), test) {
+        return;
+    }
+    for (enabled, force_add) in [(false, true), (false, false), (true, false)] {
+        let fixture = PluginFixture::new();
+        let initial = fixture.write_plugin(PluginSpecFixture::new("first", "demo"));
+        install_plugin(
+            fixture.runtime.host(),
+            initial.to_str().unwrap(),
+            &PluginAddOptions {
+                enable: enabled,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let witness = orbit_core::runtime::plugin::grants::plugin_grant_witness_path(
+            &fixture.global_root,
+            "demo",
+        );
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&witness).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("files");
+        std::fs::write(&witness, serde_json::to_vec_pretty(&old).unwrap()).unwrap();
+        let mut next = PluginSpecFixture::new("second", "demo");
+        next.version = "1.0.1";
+        let replacement = fixture.write_plugin(next);
+        let source = replacement.to_str().unwrap();
+        let change = if force_add {
+            orbit_core::app::plugin::add_plugin(
+                fixture.runtime.host(),
+                source,
+                &PluginAddOptions {
+                    force: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .code_change
+        } else {
+            upgrade_plugin(
+                fixture.runtime.host(),
+                "demo",
+                Some(source),
+                &PluginUpgradeOptions::default(),
+            )
+            .unwrap()
+            .code_change
+        };
+        assert_eq!(change.expect("changed files").granted, enabled);
+        let content =
+            orbit_core::runtime::plugin::grants::recorded_content(&fixture.global_root, "demo")
+                .unwrap();
+        assert_eq!(content.files.unwrap().granted, enabled);
+    }
+}
