@@ -1983,7 +1983,8 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::PrAutoFixOutOfRunStart(_)
         | TaskDecision::PrAutoFixAdmitted(_)
         | TaskDecision::PrChecksRetrigger(_)
-        | TaskDecision::PullRequestDelivered(_) => true,
+        | TaskDecision::PullRequestDelivered(_)
+        | TaskDecision::ReviewVerdict(_) => true,
     };
     assert!(!is_known_variant);
 
