@@ -14,7 +14,9 @@ use orbit_types::workflow::{JobRun, JobRunStartOutcome, JobRunState};
 
 use super::EngineHost;
 use crate::adapter::engine_host::runtime_host::{claims, executors, task_automation};
-use crate::app::automation::{accepted_action_coverage, record_direct_landing_intent};
+use crate::app::automation::{
+    accepted_action_coverage, record_direct_landing_intent, withdraw_direct_landing_intent,
+};
 use crate::app::resident::ResidentCycleEvent::ModelLaunched;
 use crate::app::resident::record_resident_cycle_event_for_run;
 use crate::app::task;
@@ -68,6 +70,13 @@ impl RunLifecycle for EngineHost<'_> {
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
         record_direct_landing_intent(self.runtime, request)
+    }
+
+    fn withdraw_direct_landing_intent(
+        &self,
+        request: &orbit_types::workflow::automation::DirectLandingRequest,
+    ) -> Result<(), OrbitError> {
+        withdraw_direct_landing_intent(self.runtime, request)
     }
 
     fn record_direct_landing(

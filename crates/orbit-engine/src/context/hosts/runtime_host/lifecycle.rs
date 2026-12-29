@@ -43,6 +43,12 @@ pub trait RunLifecycle: Send + Sync {
         &self,
         request: &orbit_types::workflow::automation::DirectLandingRequest,
     ) -> Result<(), OrbitError>;
+    /// Take back the intent of a direct landing that was refused before the
+    /// branch moved, so a later landing of the same work records its own.
+    fn withdraw_direct_landing_intent(
+        &self,
+        request: &orbit_types::workflow::automation::DirectLandingRequest,
+    ) -> Result<(), OrbitError>;
     /// Record a direct landing after its branch moved from `before_commit`
     /// to `after_commit`: the per-task diff stats of the landed change. A
     /// host without a store records nothing.

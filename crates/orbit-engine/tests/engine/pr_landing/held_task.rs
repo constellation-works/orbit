@@ -1,7 +1,10 @@
 //! A hold set while a delivery runs stops every merge the delivery's own run
 //! sends, whichever of its tasks carries the hold.
 
+use orbit_types::workflow::pr_completion_has_merge_provenance;
+
 use super::*;
+use crate::held_fixture::{LastRead, assert_no_hold_text};
 
 const PEER_TASK: &str = "ORB-PEER";
 
@@ -61,6 +64,66 @@ fn a_batch_with_one_held_task_sends_no_merge() {
             locked(&host.tasks).get_mut(PEER_TASK).unwrap().tags = vec!["no-drain".into()];
             action_ok(&host, "git_merge", &batch_merge_input(&fx));
             assert_eq!(fx.merge_requests(), squash(&fx.candidate));
+        },
+    );
+}
+
+#[test]
+fn a_completion_refused_at_the_last_read_sends_nothing_and_goes_on_later() {
+    isolated(
+        "held_task::a_completion_refused_at_the_last_read_sends_nothing_and_goes_on_later",
+        |sandbox| {
+            for (index, last) in LastRead::ALL.into_iter().enumerate() {
+                let sandbox = sandbox.join(index.to_string());
+                std::fs::create_dir_all(&sandbox).unwrap();
+                let (fx, host) = fx_host(&sandbox);
+                open_for_completion(&fx, &host);
+                *locked(&host.at_intent) = Some(last);
+                let error = complete_with_logical_clock(&host, &fx.complete_input()).unwrap_err();
+                assert_held(&error);
+                assert!(fx.merge_requests().is_empty(), "{last:?}");
+                assert!(
+                    !pr_completion_has_merge_provenance(&host.history(TASK_ID)),
+                    "{last:?}: the recorded attempt is proven unsent"
+                );
+
+                *locked(&host.task_unreadable) = false;
+                set_hold(&host, TASK_ID, false);
+                complete_with_logical_clock(&host, &fx.complete_input()).expect("the task is free");
+                assert_eq!(fx.merge_requests(), squash(&fx.candidate), "{last:?}");
+            }
+        },
+    );
+}
+
+#[test]
+fn the_text_of_a_hold_reaches_no_pull_request_and_no_commit() {
+    isolated(
+        "held_task::the_text_of_a_hold_reaches_no_pull_request_and_no_commit",
+        |sandbox| {
+            let (fx, host) = fx_host(sandbox);
+            // The hold stands from before the pull request opens to its merge.
+            set_hold(&host, TASK_ID, true);
+            open_for_completion(&fx, &host);
+            let error = complete_with_logical_clock(&host, &fx.complete_input()).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&crate::held_fixture::hold().reason),
+                "Orbit itself names the reason: {error}"
+            );
+            set_hold(&host, TASK_ID, false);
+            complete_with_logical_clock(&host, &fx.complete_input()).expect("released");
+
+            let payloads = host.pr_create_payloads();
+            assert!(!payloads.is_empty());
+            for payload in payloads {
+                assert_no_hold_text("new pull request", &payload.to_string());
+            }
+            let sent = fx.forge_state("arguments").unwrap();
+            assert!(sent.contains("merge"), "{sent}");
+            assert_no_hold_text("GitHub request", &sent);
+            assert_no_hold_text("commits", &fx.git(&["log", "--all", "--format=%B"]));
         },
     );
 }

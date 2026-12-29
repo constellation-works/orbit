@@ -30,8 +30,9 @@ pub(crate) fn task_hold_notice(rt: &Stored, task: &Task) -> Result<Option<String
         return Ok(None);
     };
     Ok(Some(format!(
-        "task '{}' is held: {moving}. The hold stops no merge that was already sent, and none \
-         that someone makes on the forge, such as GitHub's automatic merge",
+        "task '{}' is held: {moving}. Orbit reads the hold one last time directly before it \
+         sends a merge, so a hold set after that read comes too late. It stops no merge that \
+         someone makes on the forge, such as GitHub's automatic merge",
         task.id
     )))
 }

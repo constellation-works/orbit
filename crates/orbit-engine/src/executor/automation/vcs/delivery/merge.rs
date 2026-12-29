@@ -295,8 +295,8 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         Ok(lost) => batch.unread_base(&lost.detail, &lost.error),
         Err(stale) => stale,
     })?;
-    let send_merge = pr::merger(host, clear_merge(host, &task_ids)?)?;
-    let response = send_merge(request)?;
+    let send_merge = pr::merger(host)?;
+    let response = send_merge(request, clear_merge(host, &task_ids)?)?;
     batch.confirm(&view, &response)?;
 
     // Best-effort remote branch cleanup.  Some repos have GitHub's

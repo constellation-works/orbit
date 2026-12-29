@@ -9,7 +9,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::merge_quota::record_unsent_merge;
+use super::merge_quota::{record_refused_merge, record_unsent_merge};
 use super::poll::state::DriveScope;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
@@ -415,13 +415,6 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
     if let Some(preflight) = &preflight_bubblewrap {
         mutation_note[POST_HANDOFF_EVIDENCE_FIELD] = json!([&preflight.evidence]);
     }
-    let send_merge = pr::merger(host, clear_merge(host, &task_ids)?)?;
-    append_completion_history(
-        host,
-        &context.tasks,
-        PR_COMPLETION_MUTATION_STARTED_EVENT,
-        mutation_note.to_string(),
-    )?;
     let mut request = json!({
         "pr": pr_number,
         "strategy": strategy.as_str(),
@@ -444,7 +437,23 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
             pr_number,
         )?);
     }
-    let response = match send_merge(request) {
+    let send_merge = pr::merger(host)?;
+    append_completion_history(
+        host,
+        &context.tasks,
+        PR_COMPLETION_MUTATION_STARTED_EVENT,
+        mutation_note.to_string(),
+    )?;
+    // The last read before the send: everything the request needs is ready.
+    let clearance = match clear_merge(host, &task_ids) {
+        Ok(clearance) => clearance,
+        Err(error) => {
+            return Err(record_refused_merge(
+                host, &context, attempt_id, pr_number, error,
+            ));
+        }
+    };
+    let response = match send_merge(request, clearance) {
         Ok(response) => response,
         Err(error) => {
             return Err(record_unsent_merge(

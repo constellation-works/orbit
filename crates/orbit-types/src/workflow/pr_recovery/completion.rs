@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use super::ledger::read_pr_ledger_note;
 use crate::task::{TaskDecision, TaskHistoryEntry};
-use crate::workflow::PrLedgerError;
+use crate::workflow::{DeliveryRefusal, PrLedgerError};
 
 /// Written before a completion merge, auto-merge, local rebase or local
 /// base-refresh merge is attempted. Only a matching local refusal before
@@ -119,7 +119,7 @@ impl MergeQuotaRecoveryRecord {
     }
 }
 
-/// Quota evidence that discharges one write-ahead merge attempt.
+/// Evidence that discharges one write-ahead merge attempt: it was never sent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrCompletionMutationUnsent {
     /// The unique attempt identifier written before invoking the operation.
@@ -128,10 +128,40 @@ pub struct PrCompletionMutationUnsent {
     pub run_id: String,
     /// The pull request selector passed to the operation.
     pub pr_number: String,
-    /// The exhausted GitHub quota bucket.
-    pub resource: String,
-    /// Unix seconds at which the exhausted window ends.
-    pub reset_epoch_seconds: u64,
+    /// Why the merge was not sent.
+    #[serde(flatten)]
+    pub cause: UnsentMergeCause,
+}
+
+/// What kept a recorded merge attempt from being sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum UnsentMergeCause {
+    /// The host's quota guard refused the request.
+    Quota {
+        /// The exhausted GitHub quota bucket.
+        resource: String,
+        /// Unix seconds at which the exhausted window ends.
+        reset_epoch_seconds: u64,
+    },
+    /// The last read before the send refused the delivery.
+    Refused {
+        /// The refusal the run ended with.
+        refusal: DeliveryRefusal,
+    },
+}
+
+impl PrCompletionMutationUnsent {
+    /// The exhausted quota bucket and its reset, or `None` for another cause.
+    pub fn quota(&self) -> Option<(&str, u64)> {
+        match &self.cause {
+            UnsentMergeCause::Quota {
+                resource,
+                reset_epoch_seconds,
+            } => Some((resource, *reset_epoch_seconds)),
+            UnsentMergeCause::Refused { .. } => None,
+        }
+    }
 }
 
 /// Write-ahead records paired with any later system proof that the exact
@@ -151,8 +181,9 @@ pub fn pr_completion_mutation_attempts(
             if proof.attempt_id.is_empty()
                 || proof.run_id.is_empty()
                 || proof.pr_number.is_empty()
-                || !matches!(proof.resource.as_str(), "core" | "graphql")
-                || proof.reset_epoch_seconds == 0
+                || proof.quota().is_some_and(|(resource, reset)| {
+                    !matches!(resource, "core" | "graphql") || reset == 0
+                })
             {
                 return None;
             }

@@ -1,8 +1,8 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    CrewSource, NO_DRAIN_TAG, TaskDocumentKind, TaskEnvelopeV2, TaskEventRowV2, TaskRelation,
-    TaskRelationType, normalize_task_tags, validate_os_tags,
+    CrewSource, NO_DRAIN_TAG, TaskDocumentKind, TaskEnvelopeV2, TaskEventRowV2, TaskHold,
+    TaskHoldInput, TaskRelation, TaskRelationType, normalize_task_tags, validate_os_tags,
 };
 
 use crate::contract::TaskDocumentUpdateParams;
@@ -73,9 +73,17 @@ pub(super) fn apply_envelope_fields(
         bundle.envelope.tags = tags;
         edits.changed = true;
     }
-    if let Some(hold) = &fields.hold {
-        hold.validate()?;
-        require_hold_tag(&bundle.envelope.tags)?;
+    match &fields.hold {
+        Some(TaskHoldInput::Set(hold)) => {
+            hold.validate()?;
+            require_hold_tag(&bundle.envelope.tags)?;
+        }
+        Some(TaskHoldInput::Release) if require_hold_tag(&bundle.envelope.tags).is_ok() => {
+            return Err(OrbitError::InvalidInput(
+                "hold release conflicts with no-drain in tags".into(),
+            ));
+        }
+        Some(TaskHoldInput::Release) | None => {}
     }
     if let Some(value) = &fields.granted_tools {
         bundle.envelope.granted_tools = orbit_types::task::normalize_required_tools(value.clone());
@@ -120,9 +128,9 @@ pub(super) fn apply_envelope_fields(
 pub(super) fn is_operator_hold_change(fields: &TaskDocumentUpdateParams) -> bool {
     let TaskDocumentUpdateParams {
         operator_hold,
-        tags,
-        // A set hold arrives with its text, a release with the tag removed.
-        hold: _,
+        hold,
+        // Judged under the lock by `guard_claimed_hold`.
+        tags: _,
         actor: _,
         write_provenance: _,
         title,
@@ -154,7 +162,7 @@ pub(super) fn is_operator_hold_change(fields: &TaskDocumentUpdateParams) -> bool
         context_creation,
     } = fields;
     *operator_hold
-        && tags.is_some()
+        && hold.is_some()
         && title.is_none()
         && description.is_none()
         && acceptance_criteria.is_none()
@@ -185,11 +193,19 @@ pub(super) fn is_operator_hold_change(fields: &TaskDocumentUpdateParams) -> bool
 }
 
 /// Under the task's lock: a hold change admitted under an execution claim
-/// leaves every tag but `no-drain` as the claim found it.
-pub(super) fn guard_claimed_hold_tags(
+/// leaves every tag but `no-drain` as the claim found it, and a release ends a
+/// recorded hold. A bare `no-drain` tag is no hold, so the claim keeps it.
+pub(super) fn guard_claimed_hold(
+    change: Option<&TaskHoldInput>,
+    held: Option<&TaskHold>,
     before: &[String],
     after: &[String],
 ) -> Result<(), OrbitError> {
+    if matches!(change, Some(TaskHoldInput::Release)) && held.is_none() {
+        return Err(OrbitError::InvalidInput(
+            "the task has no recorded hold to release".into(),
+        ));
+    }
     let others = |tags: &[String]| -> std::collections::BTreeSet<String> {
         tags.iter()
             .filter(|tag| *tag != NO_DRAIN_TAG)

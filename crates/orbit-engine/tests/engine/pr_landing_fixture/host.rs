@@ -61,6 +61,9 @@ pub(super) struct DeliveryHost {
     pub(super) fail_evidence_writes: Mutex<bool>,
     /// Task-history events whose automation writes this host refuses.
     pub(super) fail_history_events: Mutex<Vec<String>>,
+    /// Found by the task reads that follow the next recorded merge intent.
+    pub(super) at_intent: Mutex<Option<crate::held_fixture::LastRead>>,
+    pub(super) task_unreadable: Mutex<bool>,
     pub(super) before_merge: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Run once, when the named scripted action is dispatched.
     pub(super) before_scripted: Mutex<Option<ScriptedHook>>,

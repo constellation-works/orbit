@@ -655,3 +655,148 @@ fn an_operator_sets_and_releases_a_hold_alone_under_an_execution_claim() {
         "a hold leaves the claim, its receipt and reservation untouched"
     );
 }
+
+/// Call `orbit.task.update` once over `orbit mcp serve --operator` and return
+/// the server's answer.
+fn update_over_operator_mcp(fixture: &Fixture, input: &Value) -> String {
+    let requests = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "hold-test", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "orbit_task_update", "arguments": input}}),
+    ]
+    .map(|request| format!("{request}\n"))
+    .concat();
+    let served = fixture
+        .command(&["mcp", "serve", "--operator"])
+        .write_stdin(requests)
+        .output()
+        .unwrap();
+    String::from_utf8(served.stdout)
+        .unwrap()
+        .lines()
+        .find(|line| serde_json::from_str::<Value>(line).is_ok_and(|answer| answer["id"] == 2))
+        .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&served.stderr)))
+        .to_string()
+}
+
+#[test]
+fn a_claimed_hold_is_judged_by_the_recorded_hold_not_by_the_tag() {
+    const NAME: &str =
+        "claimed_operator_comment::a_claimed_hold_is_judged_by_the_recorded_hold_not_by_the_tag";
+    if crate::isolated_test::run_in_child(NAME) {
+        return;
+    }
+    if crate::confined_answer::defer_confined_answer(NAME) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(
+            &fixture.root,
+            Path::new(shown["orbit_root"].as_str().unwrap()),
+        )
+        .unwrap(),
+        ActorIdentity::human("claim-fixture"),
+    );
+    for (phase, status) in [
+        ("claimed", TaskStatus::InProgress),
+        ("handed_off", TaskStatus::Review),
+    ] {
+        let id = task::add_task(
+            &runtime,
+            task::TaskAddParams {
+                title: format!("Tagged and {phase}"),
+                description: "A bare no-drain tag is no hold.".into(),
+                plan: "Run under the claim.".into(),
+                tags: vec!["late".into(), "no-drain".into()],
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string();
+        claim_with_phase(&runtime, &id, phase, status);
+        let journal = coordination(&runtime);
+        let show = || fixture.json(&["task", "show", &id, "--json"]);
+        let refused_everywhere = |input: Value| {
+            let before = show();
+            assert_fenced(
+                &fixture,
+                &id,
+                &[
+                    "tool",
+                    "run",
+                    "orbit.task.update",
+                    "--input",
+                    &input.to_string(),
+                ],
+                &[("ORBIT_OPERATOR", "1")],
+                &before,
+            );
+            let answer = update_over_operator_mcp(&fixture, &input);
+            assert!(
+                answer.contains(FENCE) && answer.contains("ask the operator"),
+                "{phase}: {answer}"
+            );
+            assert_eq!(
+                show(),
+                before,
+                "{phase}: an operator's MCP session wrote nothing"
+            );
+        };
+
+        // A bare tag is no hold: there is nothing to release.
+        let bare = show();
+        assert!(bare["hold"].is_null(), "{bare}");
+        let release = ["task", "update", &id, "--release-hold"];
+        let refused = fixture
+            .command(&release)
+            .env("ORBIT_OPERATOR", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            !refused.status.success() && stderr.contains("no recorded hold"),
+            "{phase}: {stderr}"
+        );
+        assert_eq!(show(), bare, "{phase}: the tag stays");
+        refused_everywhere(json!({"id": id, "hold": {"reason": "why", "until": "when"}}));
+
+        // The first hold on the tagged task, then a replacement.
+        for reason in ["Wait for the vendor", "Wait for the second vendor"] {
+            fixture.json_as_operator(&[
+                "task",
+                "update",
+                &id,
+                "--hold-reason",
+                reason,
+                "--hold-until",
+                "It is confirmed",
+                "--json",
+            ]);
+            let held = show();
+            assert_eq!(held["hold"]["reason"], reason, "{phase}: {held}");
+            assert_eq!(
+                held["tags"], bare["tags"],
+                "{phase}: the tags are unchanged"
+            );
+        }
+        refused_everywhere(json!({"id": id, "hold": {}}));
+
+        fixture.json_as_operator(&["task", "update", &id, "--release-hold", "--json"]);
+        let released = show();
+        assert!(released["hold"].is_null(), "{phase}: {released}");
+        assert_eq!(released["tags"], json!(["late"]), "{phase}");
+        assert_eq!(released["status"], bare["status"], "{phase}");
+        assert_eq!(
+            coordination(&runtime),
+            journal,
+            "{phase}: the claim is untouched"
+        );
+    }
+}

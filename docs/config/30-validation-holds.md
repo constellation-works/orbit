@@ -133,7 +133,7 @@ Release the hold with `orbit task update <task-id> --release-hold`. What happens
 - **The wait costs nothing.** It spends no landing retry, and a resumed run gets a new completion deadline. `orbit job resume` is refused while the hold stands.
 - **The review stays valid** for the head it covers, however long the wait lasts. Setting or releasing the hold, during the review or after it, does not change that.
 - **The files stay locked.** The task keeps its footprint locks while it waits. When they keep other tasks out of every drain for two hours, `orbit attention` reports `parked_lock`.
-- **A task that cannot be read is not merged.** Nothing shows then that it is free.
+- **A task that cannot be read waits the same way.** Nothing shows then that it is free. The delivery goes on once the task can be read and carries no hold.
 
 ### `delivery_merge_in_progress`
 

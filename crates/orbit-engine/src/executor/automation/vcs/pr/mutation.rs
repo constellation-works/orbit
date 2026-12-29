@@ -68,12 +68,11 @@ pub(in crate::executor::automation::vcs) fn prepare_publication<H: HostEnvironme
 }
 
 /// Select before writing the merge intent. Only an explicitly private host
-/// may route a merge through the legacy dispatcher. The sender carries the
-/// clearance its merge needs.
+/// may route a merge through the legacy dispatcher. The sender takes the
+/// clearance with the request, so the hold is asked after the intent is written.
 pub(in crate::executor::automation::vcs) fn merger<H: HostEnvironment + ?Sized>(
     host: &H,
-    _clearance: MergeClearance,
-) -> Result<impl FnOnce(Value) -> Result<Value, OrbitError> + '_, OrbitError> {
+) -> Result<impl FnOnce(Value, MergeClearance) -> Result<Value, OrbitError> + '_, OrbitError> {
     let merger = match host.pr_merger() {
         Binding::Bound(port) => {
             port.authorize()?;
@@ -86,7 +85,7 @@ pub(in crate::executor::automation::vcs) fn merger<H: HostEnvironment + ?Sized>(
             ));
         }
     };
-    Ok(move |request| match merger {
+    Ok(move |request, _clearance| match merger {
         Some(port) => port.merge(MergeRequest(request)),
         None => host.run_private_vcs_operation(operations::PR_MERGE, request),
     })

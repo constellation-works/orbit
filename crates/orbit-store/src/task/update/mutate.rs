@@ -1,12 +1,13 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    TASK_ARTIFACT_SCHEMA_VERSION, TaskCommentRowV2, TaskEventRowV2, TaskHistoryEntry, TaskRelation,
-    TaskRelationType, TaskStatus, normalize_task_tags, validate_os_tags,
+    TASK_ARTIFACT_SCHEMA_VERSION, TaskCommentRowV2, TaskEventRowV2, TaskHistoryEntry, TaskHold,
+    TaskHoldInput, TaskRelation, TaskRelationType, TaskStatus, normalize_task_tags,
+    validate_os_tags,
 };
 
 use super::field::{
-    DocumentOriginals, apply_envelope_fields, guard_claimed_hold_tags, is_operator_hold_change,
+    DocumentOriginals, apply_envelope_fields, guard_claimed_hold, is_operator_hold_change,
 };
 use super::history::{
     OperatorClaimComment, append_comment_rows, append_history_entries, append_status_event,
@@ -368,7 +369,14 @@ impl TaskV2Store {
         let updated_at = Utc::now();
         let edits = apply_envelope_fields(&mut bundle, fields, updated_at, &mut pending_events)?;
         if claimed {
-            guard_claimed_hold_tags(&originals.envelope.tags, &bundle.envelope.tags)?;
+            // No event is appended yet, so this is the hold the claim found.
+            let held = TaskHold::from_events(&originals.envelope.tags, &bundle.events);
+            guard_claimed_hold(
+                fields.hold.as_ref(),
+                held.as_ref(),
+                &originals.envelope.tags,
+                &bundle.envelope.tags,
+            )?;
         }
         if fields.dependencies.is_some()
             || fields.source_task_id.is_some()
@@ -391,7 +399,7 @@ impl TaskV2Store {
         );
 
         let publishes_envelope = edits.changed
-            || fields.hold.is_some()
+            || matches!(fields.hold, Some(TaskHoldInput::Set(_)))
             || fields.description.is_some()
             || fields.acceptance_criteria.is_some()
             || fields.plan.is_some()

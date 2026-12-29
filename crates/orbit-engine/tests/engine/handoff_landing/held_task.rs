@@ -68,14 +68,95 @@ fn a_released_landing_still_refuses_a_check_that_turned_red() {
     assert_not_sent(&forge, &["pr.merge"], "red check");
 }
 
+/// A stop that waits for the hold question to be answered: held by a hold, or
+/// by a task nobody could read.
+fn assert_waits(error: &OrbitError, last: LastRead) {
+    match last {
+        LastRead::Held => assert_held(error),
+        LastRead::Unreadable => assert!(
+            matches!(
+                error,
+                OrbitError::DeliveryRefused {
+                    refusal: DeliveryRefusal::TaskHeld,
+                    message,
+                    ..
+                } if message.contains("could not be read")
+            ),
+            "{error}"
+        ),
+    }
+}
+
 #[test]
-fn a_task_that_cannot_be_read_does_not_merge() {
-    let (_sandbox, forge, head, _) = forge_fixture(false, false);
-    forge.job(&head, passed(1, 11));
-    forge.with_state(|s| s.task_unreadable = true);
-    let error = land_now(&forge).expect_err("nothing shows that the task is free");
-    assert!(error.to_string().contains("task record"), "{error}");
-    assert_not_sent(&forge, &["pr.merge"], "unreadable task");
+fn a_task_held_or_unreadable_at_the_last_read_sends_no_merge_and_lands_later() {
+    for last in LastRead::ALL {
+        let (_sandbox, forge, head, _) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        forge.with_state(|s| s.at_intent = Some(last));
+        assert_waits(&land_now(&forge).expect_err("nothing merges"), last);
+        assert_not_sent(&forge, NO_RERUN_UPDATE_OR_MERGE, "refused at the last read");
+        assert_eq!(gate_of(&forge.last_evidence()), Some(GATE), "{last:?}");
+        let settled: Vec<_> = forge
+            .updates
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|update| match &update.step {
+                ResolveIntent { merged, .. } => Some(*merged),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            settled,
+            [false],
+            "{last:?}: the intent is settled as unsent"
+        );
+
+        forge.with_state(|s| {
+            s.held = false;
+            s.task_unreadable = false;
+        });
+        assert_landed(land_now(&forge), "the task is free");
+        assert_eq!(forge.sent("pr.merge").len(), 1, "{last:?}");
+        for (operation, input) in forge.ops.lock().unwrap().iter() {
+            crate::held_fixture::assert_no_hold_text(operation, &input.to_string());
+        }
+    }
+}
+
+#[test]
+fn a_local_landing_refused_at_the_last_read_leaves_the_branch_and_withdraws_its_intent() {
+    crate::git_fixture::isolated(
+        module_path!(),
+        "a_local_landing_refused_at_the_last_read_leaves_the_branch_and_withdraws_its_intent",
+        || {
+            for last in LastRead::ALL {
+                let (_sandbox, host) = owner_fixture();
+                let base = git_rev(&host.repo, "main");
+                *host.at_intent.lock().unwrap() = Some(last);
+                assert_waits(&land(&host).expect_err("nothing lands"), last);
+                assert_eq!(git_rev(&host.repo, "main"), base, "{last:?}");
+                assert!(host.intents.lock().unwrap().is_empty(), "{last:?}");
+                assert_eq!(host.last_step(), Some(STOP));
+                assert!(
+                    host.steps
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|step| matches!(step, ResolveIntent { merged: false, .. })),
+                    "{last:?}: the intent is settled as unsent"
+                );
+
+                host.held.store(false, Ordering::SeqCst);
+                host.unreadable.store(false, Ordering::SeqCst);
+                assert_landed(land(&host), "the task is free");
+                assert_eq!(
+                    git_rev(&host.repo, "main"),
+                    host.context.candidate.candidate.commit
+                );
+            }
+        },
+    );
 }
 
 #[test]

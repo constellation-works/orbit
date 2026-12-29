@@ -24,6 +24,17 @@ pub(in crate::executor::automation::vcs) struct BatchResult {
     pub(in crate::executor::automation::vcs) after: String,
 }
 
+/// What surrounds the move of a base branch: its intent is recorded first, the
+/// clearance is the last read before the move, and a refusal withdraws the
+/// intent.
+pub(in crate::executor::automation::vcs) struct MergeGate<'a> {
+    pub(in crate::executor::automation::vcs) record_intent:
+        &'a dyn Fn(String, String) -> Result<(), OrbitError>,
+    pub(in crate::executor::automation::vcs) clear:
+        &'a dyn Fn() -> Result<MergeClearance, OrbitError>,
+    pub(in crate::executor::automation::vcs) withdraw_intent: &'a dyn Fn(String, String),
+}
+
 /// One inspected batch checkout and the linked checkout holding its base.
 pub(in crate::executor::automation::vcs) struct Batch {
     repo_root: PathBuf,
@@ -100,8 +111,7 @@ impl Batch {
     pub(in crate::executor::automation::vcs) fn integrate(
         &self,
         integration: &Integration<'_>,
-        clear: &dyn Fn() -> Result<MergeClearance, OrbitError>,
-        record_intent: &dyn Fn(String, String) -> Result<(), OrbitError>,
+        gate: &MergeGate<'_>,
     ) -> Result<BatchResult, OrbitError> {
         let env = integration.environment();
         for attempt in 0..=MAX_REBASE_RETRY_ATTEMPTS {
@@ -114,14 +124,24 @@ impl Batch {
                     after: before,
                 });
             }
-            // Asked again on every attempt: a rebase takes time.
-            let clearance = clear()?;
-            if is_ancestor(env, &self.repo_root, &before, &candidate)? {
-                record_intent(before.clone(), candidate.clone())?;
+            let intended = is_ancestor(env, &self.repo_root, &before, &candidate)?;
+            if intended {
+                (gate.record_intent)(before.clone(), candidate.clone())?;
             }
             // Recheck on every attempt, after base synchronization and intent
             // recording: operator files can appear while the candidate is built.
             ensure_base_checkout_ready(env, &self.base_checkout, Some(&candidate))?;
+            // The last read before the base moves, on every attempt: a rebase
+            // takes time.
+            let clearance = match (gate.clear)() {
+                Ok(clearance) => clearance,
+                Err(error) => {
+                    if intended {
+                        (gate.withdraw_intent)(before, candidate);
+                    }
+                    return Err(error);
+                }
+            };
             if integration.fast_forward(&self.base_checkout, &candidate, clearance)? {
                 let after = git_output(env, &self.base_checkout, &["rev-parse", "HEAD"])?;
                 if after != before && after != candidate {

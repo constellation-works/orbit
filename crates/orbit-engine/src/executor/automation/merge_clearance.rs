@@ -14,7 +14,9 @@ use crate::context::RunLifecycle;
 pub struct MergeClearance(());
 
 /// Read each task again and clear the merge that delivers them, or refuse it
-/// with the first hold found. A task that cannot be read clears nothing.
+/// with the first hold found. Ask directly before the send, after every other
+/// preparation. A task that cannot be read counts as held: nothing shows that
+/// it is free, and the delivery goes on once a read shows that.
 ///
 /// This is not a `completion.hold` rule: it records nothing, and releasing the
 /// hold leaves every such rule in force.
@@ -28,12 +30,26 @@ pub fn clear_merge<H: RunLifecycle + ?Sized>(
         ));
     }
     for id in task_ids {
-        let task = host.get_task(id)?;
+        let task = host
+            .get_task(id)
+            .map_err(|error| unread_task_refusal(id, &error))?;
         if let Some(refusal) = held_merge_refusal(&task) {
             return Err(refusal);
         }
     }
     Ok(MergeClearance(()))
+}
+
+fn unread_task_refusal(id: &str, error: &OrbitError) -> OrbitError {
+    tracing::warn!(task_id = %id, %error, "a merge waits: its task could not be read");
+    OrbitError::DeliveryRefused {
+        cause: None,
+        refusal: DeliveryRefusal::TaskHeld,
+        message: format!(
+            "task {id} could not be read directly before the merge, so a hold cannot be ruled \
+             out and nothing was merged: {error}"
+        ),
+    }
 }
 
 /// The refusal a held task's merge gets, or `None` when it carries no hold.

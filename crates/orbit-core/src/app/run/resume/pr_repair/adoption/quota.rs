@@ -225,7 +225,9 @@ fn admit(
     }
 
     let proofs: Vec<_> = pr_completion_mutation_attempts(&history)
-        .filter_map(|(_, proof)| proof.filter(|proof| proof.pr_number == pr))
+        .filter_map(|(_, proof)| {
+            proof.filter(|proof| proof.pr_number == pr && proof.quota().is_some())
+        })
         .collect();
     if !proofs.iter().any(|proof| proof.run_id == batch) {
         return Err((
@@ -235,7 +237,8 @@ fn admit(
     }
     let reset = proofs
         .iter()
-        .map(|proof| proof.reset_epoch_seconds)
+        .filter_map(|proof| proof.quota())
+        .map(|(_, reset)| reset)
         .max()
         .unwrap_or_default();
     let reset_at = i64::try_from(reset)
@@ -260,7 +263,11 @@ fn admit(
         run_id: run.run_id.clone(),
         batch_id: batch.to_string(),
         checkout: PathBuf::from(checkout),
-        resources: proofs.into_iter().map(|proof| proof.resource).collect(),
+        resources: proofs
+            .iter()
+            .filter_map(|proof| proof.quota())
+            .map(|(resource, _)| resource.to_owned())
+            .collect(),
         reset,
         reset_at,
         attempt: earlier + 1,

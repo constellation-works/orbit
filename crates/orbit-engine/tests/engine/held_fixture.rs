@@ -28,3 +28,22 @@ pub(crate) fn task(id: &str, held: bool) -> Task {
     task.hold = held.then(hold);
     task
 }
+
+/// What the last read before a merge finds after everything else was judged.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LastRead {
+    Held,
+    Unreadable,
+}
+
+impl LastRead {
+    pub(crate) const ALL: [Self; 2] = [Self::Held, Self::Unreadable];
+}
+
+/// `text` carries nothing of [`hold`], which can name private reasons.
+pub(crate) fn assert_no_hold_text(what: &str, text: &str) {
+    let hold = hold();
+    for private in [&hold.reason, &hold.until] {
+        assert!(!text.contains(private.as_str()), "{what}: {text}");
+    }
+}

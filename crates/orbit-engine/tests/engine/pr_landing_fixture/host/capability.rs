@@ -14,6 +14,7 @@ use orbit_types::task::{
     ContextWideningStep, ExternalRef, Task, TaskArtifact, TaskComment, TaskDecision,
     TaskHistoryEntry, TaskPriority, TaskStatus, push_external_ref_if_missing,
 };
+use orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT;
 use orbit_types::workflow::handoff::TaskHandoff;
 use orbit_types::workflow::{
     DeferralProbe, FLAKY_VALIDATION_EVENT, FlakyValidation, JobRun, NamespaceProbe,
@@ -30,6 +31,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{DeliveryHost, Res, locked};
+use crate::held_fixture::LastRead;
 use crate::pr_landing::{BASE, RUN_ID, TASK_ID, auto_fix, git};
 
 impl_test_host! {
@@ -326,6 +328,9 @@ impl_test_host! {
         }
 
         fn get_task(&self, task_id: &str) -> Res<Task> {
+            if *locked(&self.task_unreadable) {
+                return Err(OrbitError::Store("task record is damaged".into()));
+            }
             locked(&self.tasks)
                 .get(task_id)
                 .cloned()
@@ -397,6 +402,16 @@ impl_test_host! {
             let task = tasks
                 .get_mut(task_id)
                 .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, task_id.to_string()))?;
+            let intended = update
+                .append_history
+                .iter()
+                .any(|entry| entry.event == PR_COMPLETION_MUTATION_STARTED_EVENT);
+            if intended && let Some(last) = locked(&self.at_intent).take() {
+                match last {
+                    LastRead::Held => task.hold = Some(crate::held_fixture::hold()),
+                    LastRead::Unreadable => *locked(&self.task_unreadable) = true,
+                }
+            }
             if let Some(status) = update.status {
                 task.status = status;
             }

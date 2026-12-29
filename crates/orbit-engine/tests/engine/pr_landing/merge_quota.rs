@@ -991,8 +991,7 @@ fn local_merge_quota_holds_and_reobserves_before_resending() {
                 assert!(!pr_completion_has_mutation_provenance(&history));
                 let proof = unsent_proof(&history);
                 assert_eq!(proof.pr_number, PR_NUMBER);
-                assert_eq!(proof.resource, github_quota::RESOURCE_CORE);
-                assert_eq!(proof.reset_epoch_seconds, reset);
+                assert_eq!(proof.quota(), Some((github_quota::RESOURCE_CORE, reset)));
                 assert_held_candidate(&fx, &host);
                 let reads = fx.status_reads();
                 let checks = fx.forge_state("required-checks-reads").unwrap();
@@ -1391,7 +1390,7 @@ fn local_quota_refusal_of_unpinned_merge_names_graphql() {
             let history = host.history(TASK_ID);
             assert!(!pr_completion_has_mutation_provenance(&history));
             assert_eq!(
-                unsent_proof(&history).resource,
+                unsent_proof(&history).quota().unwrap().0,
                 github_quota::RESOURCE_GRAPHQL
             );
         },

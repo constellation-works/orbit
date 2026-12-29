@@ -4,7 +4,7 @@ use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_tools::github_quota::{RESOURCE_CORE, RESOURCE_GRAPHQL, SharedReset};
 use orbit_types::workflow::{
     DeliveryRefusal, PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent,
-    pr_completion_mutation_attempts,
+    UnsentMergeCause, pr_completion_mutation_attempts,
 };
 use std::collections::BTreeMap;
 
@@ -46,21 +46,12 @@ pub(super) fn record_unsent_merge<H: RunLifecycle + ?Sized>(
         attempt_id,
         run_id: context.batch_id.clone(),
         pr_number: pr_number.into(),
-        resource: resource.into(),
-        reset_epoch_seconds: reset,
+        cause: UnsentMergeCause::Quota {
+            resource: resource.into(),
+            reset_epoch_seconds: reset,
+        },
     };
-    let note = match serde_json::to_string(&proof) {
-        Ok(note) => note,
-        Err(error) => {
-            return OrbitError::Execution(format!("could not encode unsent merge proof: {error}"));
-        }
-    };
-    if let Err(error) = mutation::append_completion_history(
-        host,
-        &context.tasks,
-        PR_COMPLETION_MUTATION_UNSENT_EVENT,
-        note,
-    ) {
+    if let Err(error) = record_proof(host, context, &proof) {
         return error;
     }
     let message = hold_message(pr_number, resource, reset);
@@ -80,6 +71,46 @@ pub(super) fn record_unsent_merge<H: RunLifecycle + ?Sized>(
         refusal: REFUSAL,
         message,
     }
+}
+
+/// Discharge the write-ahead intent of a merge that the last read before the
+/// send refused, and answer with that refusal.
+pub(super) fn record_refused_merge<H: RunLifecycle + ?Sized>(
+    host: &H,
+    context: &HandoffContext,
+    attempt_id: String,
+    pr_number: &str,
+    error: OrbitError,
+) -> OrbitError {
+    let OrbitError::DeliveryRefused { refusal, .. } = &error else {
+        return error;
+    };
+    let proof = PrCompletionMutationUnsent {
+        attempt_id,
+        run_id: context.batch_id.clone(),
+        pr_number: pr_number.into(),
+        cause: UnsentMergeCause::Refused { refusal: *refusal },
+    };
+    match record_proof(host, context, &proof) {
+        Ok(()) => error,
+        Err(unrecorded) => unrecorded,
+    }
+}
+
+fn record_proof<H: RunLifecycle + ?Sized>(
+    host: &H,
+    context: &HandoffContext,
+    proof: &PrCompletionMutationUnsent,
+) -> Result<(), OrbitError> {
+    let note = serde_json::to_string(proof).map_err(|error| {
+        OrbitError::Execution(format!("could not encode unsent merge proof: {error}"))
+    })?;
+    mutation::append_completion_history(
+        host,
+        &context.tasks,
+        PR_COMPLETION_MUTATION_UNSENT_EVENT,
+        note,
+    )
 }
 
 pub(super) fn merge_request_failure(error: OrbitError, context: String) -> OrbitError {
@@ -115,10 +146,12 @@ pub(super) fn check_merge_quota_resume<H: RunLifecycle + ?Sized>(
     for task in &context.tasks {
         let history = host.get_task_history(&task.id)?;
         for (_, proof) in pr_completion_mutation_attempts(&history) {
-            if let Some(proof) = proof.filter(|proof| proof.pr_number == pr_number) {
+            if let Some(proof) = proof.filter(|proof| proof.pr_number == pr_number)
+                && let Some((resource, until)) = proof.quota()
+            {
                 same_publication |= proof.run_id == context.batch_id;
-                let reset = resets.entry(proof.resource).or_insert(0);
-                *reset = (*reset).max(proof.reset_epoch_seconds);
+                let reset = resets.entry(resource.to_owned()).or_insert(0);
+                *reset = (*reset).max(until);
             }
         }
     }
