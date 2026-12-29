@@ -117,22 +117,6 @@ impl ManualLinkAuthority {
     }
 }
 
-/// Whether `by` is the label of an agent family or of one of its models.
-fn names_an_agent(by: &str) -> bool {
-    let by = by.trim();
-    all_agent_families().contains(&by) || agent_from_model(by).is_some()
-}
-
-/// Whether the operator made this link in their own name: the writer is no
-/// agent. A session served with operator authority writes an operator's link
-/// too, but an agent wrote that one, and it answers no rule that keeps the
-/// task for the operator.
-fn made_by_the_operator(link: &ManualDeliveryLink, by: &str, actor: Option<&RecordActor>) -> bool {
-    link.is_operators()
-        && !names_an_agent(by)
-        && actor.is_none_or(|actor| actor.actor_kind == RecordActorKind::Human)
-}
-
 /// What an admitted caller states when linking: the pull request, the exact
 /// head delivered and, when there is one, where the reading of it stands. The
 /// base is never stated: it is the task's own delivery branch. Only the
@@ -335,6 +319,22 @@ pub(crate) struct ObservedManualDelivery {
     caller_machine_id: Option<String>,
 }
 
+/// Whether `by` is the label of an agent family or of one of its models.
+fn names_an_agent(by: &str) -> bool {
+    let by = by.trim();
+    all_agent_families().contains(&by) || agent_from_model(by).is_some()
+}
+
+/// Whether the operator made this link in their own name: the writer is no
+/// agent. A session served with operator authority writes an operator's link
+/// too, but an agent wrote that one, and it answers no rule that keeps the
+/// task for the operator.
+fn made_by_the_operator(link: &ManualDeliveryLink, by: &str, actor: Option<&RecordActor>) -> bool {
+    link.is_operators()
+        && !names_an_agent(by)
+        && actor.is_none_or(|actor| actor.actor_kind == RecordActorKind::Human)
+}
+
 /// The refusal of a link whose writer cannot have held operator authority,
 /// or cannot be attributed at all.
 fn operator_only(id: &str, by: &str, actor: Option<&RecordActor>) -> OrbitError {
@@ -449,10 +449,10 @@ fn newest_link(
         return Ok(Some((
             index,
             LinkedManualDelivery {
-                by_the_operator,
                 link,
                 by: entry.by.clone(),
                 at: entry.at,
+                by_the_operator,
             },
         )));
     }

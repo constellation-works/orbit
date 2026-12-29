@@ -35,6 +35,10 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for DraftLanding<'_> {
+        fn get_task(&self, id: &str) -> Res<Task> {
+            RunLifecycle::get_task(self.follower, id)
+        }
+
         fn get_task_history(&self, id: &str) -> Res<Vec<TaskHistoryEntry>> {
             RunLifecycle::get_task_history(self.follower, id)
         }
