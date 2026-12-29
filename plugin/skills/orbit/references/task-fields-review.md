@@ -70,7 +70,9 @@ The event has limits. It needs a task in `review` with its pull request linked,
 so link one opened by hand first, with `delivery_pr` and `delivery_head`. The
 verdict must name that head in `expected_head` and cannot set `complete`. A task whose execution claim is open refuses a verdict. Reviewers report their own
 name and session, so the event is no proof of an independent review and
-approves nothing. One effect goes further: when a person merges a held pull
+approves nothing.
+
+One effect goes further: when a person merges a held pull
 request by hand, the newest independent verdict on exactly the merged head
 releases the completion hold if it accepts with `security_review` true and was
 recorded before the merge.

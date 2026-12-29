@@ -162,11 +162,10 @@ fn higher_approval_needed(
             },
             "manual delivery link",
         )?
+        && let Some(why) = unreleased(rt.stored(), &task, &history, merged, hold.summary())?
     {
-        if let Some(why) = unreleased(rt.stored(), &task, &history, merged, hold.summary())? {
-            let ends = relink(task_id, linked.link.pull_request, &merged.head_sha);
-            return Ok(Some((why, ends)));
-        }
+        let ends = relink(task_id, linked.link.pull_request, &merged.head_sha);
+        return Ok(Some((why, ends)));
     }
     if !TaskReview(rt).handoff_landing_review_ready(&task, Some(&merged.head_sha), None)? {
         return Ok(Some((

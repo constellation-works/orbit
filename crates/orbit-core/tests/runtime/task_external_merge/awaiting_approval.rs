@@ -111,32 +111,6 @@ impl Delivery {
         delivery
     }
 
-    fn script_forge(&self) {
-        self.fx
-            .forge
-            .script_land(&self.task, &self.fx.base, &[], Mergeable);
-    }
-
-    fn move_to(&self, status: TaskStatus, session: &str) {
-        as_session(session, || {
-            task::update_task_as_human(
-                &self.fx.runtime,
-                &self.task,
-                task::TaskUpdateParams {
-                    status: Some(status),
-                    execution_summary: Some("Delivered.".into()),
-                    ..Default::default()
-                },
-                "claude".into(),
-            )
-        })
-        .unwrap_or_else(|error| panic!("{status:?}: {error}"));
-    }
-
-    fn pull_request(&self, branch: &str, base: &str) {
-        std::fs::write(self.bin.path().join("refs"), format!("{branch} {base}")).unwrap();
-    }
-
     /// The pull request's head, as the provider and the forge report it.
     pub(super) fn head(&self, head: &str) {
         let refs = std::fs::read_to_string(self.bin.path().join("refs")).unwrap();
@@ -210,6 +184,32 @@ impl Delivery {
     pub(super) fn accept(&self, head: &str, session: &str) {
         self.verdict(DesktopReviewDecision::Accept, head, session)
             .expect("the verdict is accepted");
+    }
+
+    fn script_forge(&self) {
+        self.fx
+            .forge
+            .script_land(&self.task, &self.fx.base, &[], Mergeable);
+    }
+
+    fn move_to(&self, status: TaskStatus, session: &str) {
+        as_session(session, || {
+            task::update_task_as_human(
+                &self.fx.runtime,
+                &self.task,
+                task::TaskUpdateParams {
+                    status: Some(status),
+                    execution_summary: Some("Delivered.".into()),
+                    ..Default::default()
+                },
+                "claude".into(),
+            )
+        })
+        .unwrap_or_else(|error| panic!("{status:?}: {error}"));
+    }
+
+    fn pull_request(&self, branch: &str, base: &str) {
+        std::fs::write(self.bin.path().join("refs"), format!("{branch} {base}")).unwrap();
     }
 
     /// An agent session links the open pull request at `head`.
