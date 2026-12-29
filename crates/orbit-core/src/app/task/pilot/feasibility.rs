@@ -15,8 +15,10 @@ pub(in crate::app::task::pilot) const FEASIBILITY_RULES: &str = "pilot_feasibili
 /// Bump this whenever a Rust-only classifier change alters whether an
 /// unchanged task is held or cleared while `task_pilot.yaml` stays identical.
 /// Version `"1"` was the pre-versioned prompt-only digest; `"2"` covers the
-/// `claimed_decision_route` classifier fixes in `unrouted_decision_raise_action`.
-pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "2";
+/// `claimed_decision_route` classifier fixes in `unrouted_decision_raise_action`;
+/// `"3"` restores coordinated prose raises, negated verb checks on family-action
+/// invocations, and direct-object tool cues.
+pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "3";
 
 pub(in crate::app::task::pilot) const SANDBOXED_GIT_METADATA: &str = "sandboxed_git_metadata";
 
@@ -56,6 +58,19 @@ const CUE_CLAUSE_BREAKERS: &[&str] = &[
 ];
 
 const ROUTE_PREPOSITIONS: &[&str] = &["with", "via", "through", "to", "by", "using"];
+
+const INVOCATION_OBJECT_NOUNS: &[&str] = &[
+    "tool",
+    "action",
+    "operation",
+    "op",
+    "command",
+    "cmd",
+    "method",
+    "endpoint",
+    "rpc",
+    "api",
+];
 
 const TOOL_RAISE_CUES: &[&str] = &[
     "ask",
@@ -367,7 +382,7 @@ fn sentence_delegates_decision_raise(sentence: &str) -> Option<&'static str> {
         if let Some(tool) = clause_delegates_decision_tool(trimmed) {
             return Some(tool);
         }
-        if !has_non_raise_decision_tool(trimmed) && clause_delegates_prose_decision_raise(trimmed) {
+        if clause_delegates_prose_in_clause(trimmed) {
             return Some(DECISION_RAISE_TOOL);
         }
     }
@@ -377,11 +392,80 @@ fn sentence_delegates_decision_raise(sentence: &str) -> Option<&'static str> {
         if let Some(tool) = clause_delegates_decision_tool(&lower) {
             return Some(tool);
         }
-        if !has_non_raise_decision_tool(&lower) && clause_delegates_prose_decision_raise(&lower) {
+        if clause_delegates_prose_in_clause(&lower) {
             return Some(DECISION_RAISE_TOOL);
         }
     }
     None
+}
+
+fn clause_delegates_prose_in_clause(clause: &str) -> bool {
+    if !has_non_raise_decision_tool(clause) {
+        return clause_delegates_prose_decision_raise(clause);
+    }
+    let mut prev_negated = false;
+    for (coord, sub) in split_coordinated_subclauses(clause) {
+        let sub_negated = clause_negates_invocation(&normalized_words(sub));
+        let negated_by_or = coord == Some("or") && prev_negated;
+        if !negated_by_or
+            && !is_denial_or_past_clause(sub)
+            && !has_affirmed_resolution(sub)
+            && !has_non_raise_decision_tool(sub)
+            && clause_delegates_prose_decision_raise(sub)
+        {
+            return true;
+        }
+        prev_negated = sub_negated || (coord == Some("or") && prev_negated);
+    }
+    false
+}
+
+fn split_coordinated_subclauses(clause: &str) -> Vec<(Option<&str>, &str)> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut prev_coord: Option<&str> = None;
+    let mut chars = clause.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        let word_start = idx;
+        let mut word_end = idx + ch.len_utf8();
+        while let Some(&(next_idx, next_ch)) = chars.peek() {
+            if next_ch.is_whitespace() {
+                break;
+            }
+            word_end = next_idx + next_ch.len_utf8();
+            chars.next();
+        }
+        let token = &clause[word_start..word_end];
+        if matches!(token, "and" | "or" | "but" | "then") {
+            let before = clause[start..word_start].trim();
+            if !before.is_empty() {
+                parts.push((prev_coord, before));
+            }
+            prev_coord = Some(token);
+            start = word_end;
+        }
+    }
+    let tail = clause[start..].trim();
+    if !tail.is_empty() {
+        parts.push((prev_coord, tail));
+    }
+    parts
+}
+
+fn clause_negates_invocation(words: &[String]) -> bool {
+    if words
+        .first()
+        .is_some_and(|w| matches!(w.as_str(), "not" | "never" | "without"))
+    {
+        return true;
+    }
+    words.iter().enumerate().any(|(idx, word)| {
+        (TOOL_RAISE_CUES.contains(&word.as_str()) || PROSE_RAISE_VERBS.contains(&word.as_str()))
+            && is_negated_before(words, idx)
+    })
 }
 
 fn has_non_raise_decision_tool(text: &str) -> bool {
@@ -475,8 +559,13 @@ fn mention_delegates_decision_tool(before_words: &[String], after_words: &[Strin
         .find(|(_, pair)| pair[0] == "action" && pair[1] == "raise")
         .map(|(idx, _)| idx)
     {
-        return !is_negated_before(before_words, before_words.len())
-            && !is_negated_before(after_words, action_idx);
+        if is_negated_before(before_words, before_words.len())
+            || is_negated_before(after_words, action_idx)
+        {
+            return false;
+        }
+        return governing_cue_index(before_words)
+            .is_none_or(|cue_idx| !is_negated_before(before_words, cue_idx));
     }
     let Some(cue_idx) = governing_cue_index(before_words) else {
         return false;
@@ -520,8 +609,13 @@ fn governing_cue_index(before_words: &[String]) -> Option<usize> {
                 let between = before_words[idx + 1].as_str();
                 ROUTE_PREPOSITIONS.contains(&between)
                     || matches!(between, "a" | "an" | "the" | "it" | "this")
+                    || INVOCATION_OBJECT_NOUNS.contains(&between)
             }
-            _ => has_route_prep || coordinated_tool,
+            _ => {
+                has_route_prep
+                    || coordinated_tool
+                    || is_direct_tool_object(&before_words[idx + 1..])
+            }
         };
         if governs {
             return Some(idx);
@@ -530,18 +624,43 @@ fn governing_cue_index(before_words: &[String]) -> Option<usize> {
     None
 }
 
+fn is_direct_tool_object(between: &[String]) -> bool {
+    let Some((head, modifiers)) = between.split_last() else {
+        return false;
+    };
+    if !INVOCATION_OBJECT_NOUNS.contains(&head.as_str()) {
+        return false;
+    }
+    match modifiers {
+        [] => true,
+        [first] => !DECISION_NEGATION_TOKENS.contains(&first.as_str()),
+        [det, modifier] => {
+            (CUE_DETERMINERS.contains(&det.as_str()) || ROUTE_PREPOSITIONS.contains(&det.as_str()))
+                && !DECISION_NEGATION_TOKENS.contains(&modifier.as_str())
+        }
+        _ => false,
+    }
+}
+
 fn has_route_preposition_before(before_words: &[String]) -> bool {
-    let Some(last) = before_words.last().map(String::as_str) else {
+    let mut tail = before_words;
+    if tail
+        .last()
+        .is_some_and(|word| INVOCATION_OBJECT_NOUNS.contains(&word.as_str()))
+    {
+        tail = &tail[..tail.len() - 1];
+    }
+    let Some(last) = tail.last().map(String::as_str) else {
         return false;
     };
     if ROUTE_PREPOSITIONS.contains(&last) {
         return true;
     }
     matches!(last, "a" | "an" | "the")
-        && before_words
+        && tail
             .len()
             .checked_sub(2)
-            .and_then(|idx| before_words.get(idx))
+            .and_then(|idx| tail.get(idx))
             .is_some_and(|prev| ROUTE_PREPOSITIONS.contains(&prev.as_str()))
 }
 
