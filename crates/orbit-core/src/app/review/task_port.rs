@@ -306,7 +306,7 @@ impl TaskReviewPort for TaskPort<'_> {
         )
     }
 
-    fn accepted_review_candidate(
+    fn recorded_review_candidate(
         &self,
         task: &Task,
         publication: &task::NativePublicationIdentity,
@@ -327,23 +327,35 @@ impl TaskReviewPort for TaskPort<'_> {
         }
         let root = super::gate::lineage_root(self.0.host(), &publication.publisher)?;
         let base = self.0.base();
-        let paths = base.paths();
-        let source = Source::new(&paths.repo_root, base.env());
-        let head = &cert.final_candidate.commit;
         let lineage = super::lineage_key(
             &base.workspace_id()?,
             &cert.task_ids,
             &publication.base_branch,
             &root,
         );
+        let source = Source::new(&base.paths().repo_root, base.env());
+        let matches = cert.lineage_key == lineage
+            && source.repository().map_err(super::automation_error)? == cert.repository;
+        Ok(matches.then_some(cert))
+    }
+
+    fn accepted_review_candidate(
+        &self,
+        task: &Task,
+        publication: &task::NativePublicationIdentity,
+    ) -> Result<Option<ReviewCertificate>, OrbitError> {
+        let Some(cert) = self.recorded_review_candidate(task, publication)? else {
+            return Ok(None);
+        };
+        let base = self.0.base();
+        let source = Source::new(&base.paths().repo_root, base.env());
+        let head = &cert.final_candidate.commit;
         // A git read that did not finish propagates, so the caller retries
         // instead of recording a mismatch it never observed.
-        let matches = cert.lineage_key == lineage
-            && source.repository().map_err(super::automation_error)? == cert.repository
-            && source
-                .find_revision(&publication.base_sha)
-                .map_err(super::automation_error)?
-                .is_some_and(|base| base == cert.base)
+        let matches = source
+            .find_revision(&publication.base_sha)
+            .map_err(super::automation_error)?
+            .is_some_and(|base| base == cert.base)
             && source
                 .find_revision(head)
                 .map_err(super::automation_error)?

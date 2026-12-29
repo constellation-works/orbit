@@ -434,6 +434,8 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
     // that hold is recorded.
     // A replacement is only a possibility at this point. The merge and its
     // current publication/review authority are verified before any write.
+    // Reading that merge is what fetches a reviewed head this checkout lacks,
+    // so selection must not require the head's objects.
     let replacement = stage != SettlementStage::PreMerge
         && revoked.is_none()
         && backlog_delivery.is_none()
@@ -445,7 +447,7 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
             .is_some_and(|proof| {
                 proof.replaced_head.is_some()
                     || TaskReview(rt)
-                        .accepted_review_candidate(&task, &proof)
+                        .recorded_review_candidate(&task, &proof)
                         .ok()
                         .flatten()
                         .is_some_and(|cert| cert.final_candidate.commit != proof.head)
