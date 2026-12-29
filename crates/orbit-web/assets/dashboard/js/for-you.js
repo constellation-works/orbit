@@ -63,7 +63,7 @@ import {
   listed,
 } from './attention-words.js';
 import { answering, cardBody, forgetCards } from './for-you-cards.js';
-import { restNode } from './for-you-closing.js';
+import { bodyCoversIncidents, restNode } from './for-you-closing.js';
 import { forYouSentence, forYouStepSentence, plural, spanText, stopsWork, waitedSeconds } from './for-you-words.js';
 
 const $ = (id) => document.getElementById(id);
@@ -183,6 +183,74 @@ function compareItems(left, right) {
   return since(left) === since(right) ? 0 : since(left) - since(right);
 }
 
+function addLabel(labels, value) {
+  if (typeof value === "string" && value) labels.add(value.toLowerCase());
+}
+
+function hasLabel(labels, value) {
+  return typeof value === "string" && value.length > 0 && labels.has(value.toLowerCase());
+}
+
+/// Whether a `counts.cut_places` label from the all-workspace read is proven to
+/// belong only to `selected` and is already covered by `nearBody`.
+function isSelectedCutCovered(place, selected, nearBody, body) {
+  const nearCovered = Boolean(nearBody?.others)
+    && !nearBody.counts?.truncated
+    && !acknowledgedOf(nearBody).length
+    && !unansweredHosts(nearBody).length
+    && !degradedEntries(nearBody).some((entry) => waitsForOperator(entry)
+      && (!entry.scope || entry.scope === `workspace:${selected}` || entry.scope.startsWith("host:")));
+  if (!nearCovered || typeof place !== "string" || !place) return false;
+  if (!Array.isArray(body.filters?.workspace)) return false;
+  const selectedPlaces = new Set([selected, workspaceDisplayName(selected)].filter(Boolean));
+  const otherPlaces = new Set();
+  let sawSelected = false;
+  for (const workspace of body.filters.workspace) {
+    if (!workspace || typeof workspace !== "object" || typeof workspace.id !== "string" || !workspace.id) {
+      return false;
+    }
+    if (workspace.id === selected) {
+      sawSelected = true;
+      if (workspace.name) selectedPlaces.add(workspace.name);
+    } else {
+      addLabel(otherPlaces, workspace.id);
+      addLabel(otherPlaces, workspace.name);
+    }
+  }
+  if (!sawSelected || !selectedPlaces.has(place)) return false;
+  const hostLabels = new Set();
+  const recordHost = (host) => {
+    addLabel(hostLabels, host?.name);
+    addLabel(hostLabels, host?.machine_id);
+  };
+  const recordBody = (source) => {
+    if (!source) return;
+    for (const host of [...hostsOf(source), ...acknowledgedOf(source)]) recordHost(host);
+    for (const entry of degradedEntries(source)) {
+      if (entry.scope.startsWith("host:")) addLabel(hostLabels, entry.scope.slice("host:".length));
+      else if (entry.scope.startsWith("workspace:") && entry.scope !== `workspace:${selected}`) {
+        addLabel(otherPlaces, entry.scope.slice("workspace:".length));
+        addLabel(otherPlaces, scopeName(entry.scope));
+      }
+    }
+    const items = [
+      ...(Array.isArray(source.items) ? source.items : []),
+      ...(Array.isArray(source.others?.incidents) ? source.others.incidents : []),
+    ];
+    for (const item of items) {
+      recordHost(item?.host);
+      if (item?.workspace?.id && item.workspace.id !== selected) {
+        addLabel(otherPlaces, item.workspace.id);
+        addLabel(otherPlaces, item.workspace.name);
+      }
+    }
+  };
+  recordBody(body);
+  recordBody(nearBody);
+  if (!hostsOf(body).length && !hostsOf(nearBody).length) addLabel(hostLabels, hostLabel());
+  return !hasLabel(hostLabels, place) && !hasLabel(otherPlaces, place);
+}
+
 /// Both reads as one: `items` of every workspace, the `bodies` they came in, the
 /// `others` they left to other parties, when the older half arrived, and whether
 /// the other half is `pending` or `lost`.
@@ -191,24 +259,28 @@ function forYouRead() {
   const far = heldRead("far");
   const selected = getWorkspace();
   const nearIds = new Set((near?.body?.items || []).map((item) => item?.id).filter(Boolean));
+  const nearNoticesCovered = bodyCoversIncidents(near?.body);
+  const nearIncidentKeys = new Set(
+    (near?.body ? othersOf(near.body).incidents : []).map((item) => item?.refs?.notice_id || item?.id).filter(Boolean),
+  );
   const keepOutside = (item) => item.workspace?.id !== selected && !nearIds.has(item?.id);
+  const keepIncident = (item) => {
+    const id = item?.id;
+    const noticeKey = item?.refs?.notice_id || id;
+    if ((id && nearIds.has(id)) || (noticeKey && nearIncidentKeys.has(noticeKey))) return false;
+    return !nearNoticesCovered || item.workspace?.id !== selected;
+  };
   const outside = (body) => {
     if (!near?.body) return body;
-    const selectedPlaces = new Set([selected, workspaceDisplayName(selected)].filter(Boolean));
-    if (Array.isArray(body.filters?.workspace)) {
-      for (const workspace of body.filters.workspace) {
-        if (workspace?.id === selected && workspace.name) selectedPlaces.add(workspace.name);
-      }
-    }
     const counts = Array.isArray(body.counts?.cut_places)
-      ? { ...body.counts, cut_places: body.counts.cut_places.filter((place) => !selectedPlaces.has(place)) }
+      ? { ...body.counts, cut_places: body.counts.cut_places.filter((place) => !isSelectedCutCovered(place, selected, near.body, body)) }
       : body.counts;
     const others = body.others && Array.isArray(body.others.incidents)
-      ? { ...body.others, incidents: body.others.incidents.filter(keepOutside) }
+      ? { ...body.others, incidents: body.others.incidents.filter(keepIncident) }
       : body.others;
     return {
       ...body,
-      items: body.items.filter(keepOutside),
+      items: body.items.filter((item) => (isIncident(item) ? keepIncident(item) : keepOutside(item))),
       others,
       counts,
       degraded: (Array.isArray(body.degraded) ? body.degraded : []).filter((entry) => entry?.scope !== `workspace:${selected}`),

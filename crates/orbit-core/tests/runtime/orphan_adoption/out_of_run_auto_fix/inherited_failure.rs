@@ -250,6 +250,43 @@ fn a_green_commit_behind_a_running_tip_ends_the_wait() {
     assert_not_started(&pass, &leaf.task);
 }
 
+#[test]
+fn skipped_or_neutral_tip_waits_for_the_newest_finished_ancestor() {
+    for conclusion in ["SKIPPED", "NEUTRAL"] {
+        let fx = fixture();
+        let drain = fx.drain();
+        let leaf = fx.stopped_leaf(153, "review", Shelf::Review);
+        fx.blocked(&leaf, PUBLISHED, BOT, false, &[SHARD]);
+        record_inherited(&fx, &leaf, PUBLISHED, true);
+
+        // The forge classifies both conclusions as pending and the tip as not green.
+        moving_base(
+            &fx,
+            &[
+                ("tip", Some(CheckState::Pending)),
+                ("base-0", Some(CheckState::Failed)),
+            ],
+        );
+        let pass = fx.pass(&drain, "review", true);
+        assert_skip_with(&pass, &leaf.task, "base_red", &["still red at base-0"]);
+        assert!(refreshes(&fx).is_empty(), "{conclusion}: {pass}");
+
+        moving_base(
+            &fx,
+            &[
+                ("tip", Some(CheckState::Pending)),
+                ("green", Some(CheckState::Passed)),
+                ("base-0", Some(CheckState::Failed)),
+            ],
+        );
+        let pass = fx.pass(&drain, "review", true);
+        let started = started_of(&pass, &leaf.task);
+        assert_eq!(started["base_sha"], "tip", "{conclusion}: {pass}");
+        assert_eq!(started["green_base_sha"], "green", "{conclusion}: {pass}");
+        assert_eq!(refreshes(&fx).len(), 1);
+    }
+}
+
 /// A recorded red commit older than the commits the forge lists is found in
 /// the local checkout; one the checkout does not know keeps the wait.
 #[test]

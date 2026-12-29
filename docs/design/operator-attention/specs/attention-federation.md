@@ -154,7 +154,7 @@ It is not merged as the destination's full candidate set.
 
 The destination returns every post-filter item it derived, bounded only by
 the fixed cap of 200 per workspace, highest severity first, plus operator items past position 200
-up to the workspace's first 200 operator items overall (at most 400 items total).
+up to the workspace's first 200 operator items overall (at most 400 items total per workspace).
 Items the cap drops are absent from `items`. Each such workspace contributes `degraded`
 code `item_cap`. On this read, `counts.matching` is the post-filter count before that cap,
 `counts.returned` is the length of `items`, and `counts.truncated` is true only when the
@@ -256,13 +256,19 @@ The outer `truncated: true` on poll 1 means the public page cut the merged set. 
 not mean a destination was partial. Rule 3 returns 501..600 on poll 2. Two destinations of
 300 items each merge to the same set of 600 before that outer limit.
 
-**Source cap.** One workspace, 250 post-filter items, cap 200. When no operator items appear
-past position 200 (or all 200 operator slots are already filled in the first 200), the candidate
-read returns the 200 highest-severity items, `counts.matching` 250, `counts.returned` 200,
-`counts.truncated` true, and one `item_cap` entry; any operator items past position 200 that
-still fall within the workspace's first 200 operator items overall are also retained (so
-`counts.returned` can exceed 200, up to 400). The merged set is those returned items. Later polls
-do not return the dropped items. The degraded entry is the record of the cut.
+**Source cap.** One workspace, 250 post-filter items, cap 200. `counts.matching` is 250 and
+`counts.returned` is a subset between 200 and 250 (the general maximum of 400 is per workspace
+and requires at least 400 candidates). When no operator items appear in positions 201..250 (or
+all 200 operator slots are already filled in the first 200), the candidate read returns the 200
+highest-severity items, `counts.returned` 200, `counts.truncated` true, and one `item_cap` entry
+per dropped kind. When some, but not all, items in positions 201..250 are operator items within
+the workspace's first 200 operator items overall, those items are also retained (`counts.returned`
+201..249, `counts.truncated` true, one `item_cap` entry per dropped kind). If positions 201..250
+all wait for the operator and at most 150 of the first 200 do (for example, none of the first
+200 wait for the operator), all 250 items are retained: `counts.returned` is 250,
+`counts.truncated` is false, and there is no `item_cap` entry. The merged set is those returned
+items; later polls do not return any dropped items, and the `item_cap` entries are the record of
+the cut.
 
 ### Budgets
 

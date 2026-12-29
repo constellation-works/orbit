@@ -375,6 +375,9 @@ spec:
     4. Scope is the task's intent, not its selectors. Change any path the
        work needs (a new test, a caller, a re-export) and explain why in the
        summary; Orbit widens the task's selectors over every path you change.
+       Where the workspace has layout rules, they decide where new code goes,
+       not a selector or an existing folder; say so in the summary when that
+       changes the place.
        To declare a selector yourself, read the durable `context_files` with
        `orbit.task.show`, then send `orbit.task.update` the deduplicated union
        of ALL existing selectors plus yours (`allow_missing_context: true` for

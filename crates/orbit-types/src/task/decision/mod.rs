@@ -24,6 +24,7 @@ mod record;
 mod recovery;
 mod request;
 mod review_settlement;
+mod review_verdict;
 mod run_transition;
 
 pub use agent_request::{
@@ -99,6 +100,7 @@ pub use review_settlement::{
     REVIEW_SETTLED_EVENT, RecordedReviewFinding, RecordedReviewSettlement, ReviewSettlementGate,
     recorded_review_settlements,
 };
+pub use review_verdict::{REVIEW_VERDICT_RECORDED_EVENT, RecordedReviewVerdict};
 pub use run_transition::{
     MissingLauncher, RunFailureBlock, missing_launcher_in, missing_launcher_message,
 };

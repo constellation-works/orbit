@@ -171,6 +171,11 @@ resident grant alone cannot settle either option.
 | **Keep blocked** (recommended) | Leaves the task blocked and keeps its pull request |
 | **Requeue — resume the pull request** | Returns the task to backlog, so its next run resumes that pull request. Refused until every required check on the pull request's recorded head has passed |
 
+The recommendation to keep the task blocked holds only while the requeue cannot go
+through. Orbit checks again when **Keep blocked** is pressed. Once the requeue can go
+through, it refuses that answer, records nothing and leaves the request open. To keep
+the task blocked then, leave the request unanswered.
+
 To requeue once the base is green:
 
 1. Rerun the pull request's failed required checks.

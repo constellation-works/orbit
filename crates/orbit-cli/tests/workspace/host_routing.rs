@@ -398,6 +398,213 @@ fn closed_stderr_command_deadline_reports_stall() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
+/// Observe readiness or EOF without leaving a blocked FIFO reader behind.
+#[cfg(target_os = "linux")]
+fn observe_fifo(
+    file: &mut fs::File,
+    readiness: bool,
+    timeout: Duration,
+    mut child: Option<&mut ChildGuard>,
+) -> std::io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    let mut received = Vec::new();
+    loop {
+        if let Some(child) = child.as_deref_mut()
+            && let Some(status) = child.try_wait()?
+        {
+            return Err(std::io::Error::other(format!(
+                "fixture exited before readiness: {status}"
+            )));
+        }
+        let mut bytes = [0; 64];
+        match file.read(&mut bytes) {
+            Ok(0) if !readiness => return Ok(()),
+            Ok(0) => {}
+            Ok(count) if readiness => {
+                received.extend_from_slice(&bytes[..count]);
+                if received == b"ready\n" {
+                    return Ok(());
+                }
+                if !b"ready\n".starts_with(&received) {
+                    return Err(std::io::Error::other("unexpected FIFO readiness"));
+                }
+            }
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "unexpected FIFO data after readiness",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                if readiness {
+                    "FIFO readiness timed out"
+                } else {
+                    "FIFO EOF timed out"
+                },
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn open_fifo_observer(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// Poll a fixture process with a deadline, including after a kill.
+#[cfg(target_os = "linux")]
+fn wait_fixture(
+    child: &mut ChildGuard,
+    timeout: Duration,
+) -> std::io::Result<std::process::ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "fixture exit timed out",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A killed fixture runs no destructors, so its separately grouped command
+/// must still die with it.
+#[cfg(target_os = "linux")]
+#[test]
+fn closed_stderr_command_dies_with_its_fixture() {
+    use std::os::unix::process::ExitStatusExt;
+
+    const NAME: &str = "host_routing::closed_stderr_command_dies_with_its_fixture";
+    const FIFO: &str = "ORBIT_TEST_CLOSED_STDERR_FIFO";
+    const MODE: &str = "ORBIT_TEST_CLOSED_STDERR_MODE";
+    const BOUND: Duration = Duration::from_secs(10);
+    const SHORT: Duration = Duration::from_millis(200);
+
+    if let Some(fifo) = std::env::var_os(FIFO) {
+        match std::env::var(MODE).expect("fixture mode").as_str() {
+            "early" => std::process::exit(73),
+            "after-ready" => {
+                let mut writer = fs::OpenOptions::new()
+                    .write(true)
+                    .open(fifo)
+                    .expect("open FIFO");
+                writer.write_all(b"ready\n").expect("write readiness");
+                std::process::exit(73);
+            }
+            "missing-writer" => {
+                std::thread::sleep(Duration::from_secs(30));
+                return;
+            }
+            "live" => {}
+            mode => panic!("unknown fixture mode: {mode}"),
+        }
+        // The descendant writes readiness and retains the FIFO across exec.
+        let mut command = Command::new("sh");
+        let script = r#"exec 3>"$1"; sh -c 'echo ready >&3; exec sleep 30' & wait"#;
+        command
+            .args(["-c", script, "sh"])
+            .arg(fifo)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let args = vec!["orphaned fixture command".to_string()];
+        closed_stderr_output(&mut command, &args, Duration::from_secs(60));
+        return;
+    }
+
+    orbit_common::test_env::assert_child_test_exists(NAME);
+    let root = tempfile::tempdir().expect("fixture root");
+    let fifo = root.path().join("held");
+    orbit_common::test_env::create_fixture_fifo(&fifo).expect("fixture FIFO");
+    let mut held = open_fifo_observer(&fifo).expect("open FIFO observer");
+    let spawn = |mode: &str| {
+        let mut command = Command::new(std::env::current_exe().expect("test binary"));
+        orbit_common::test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .args(["--exact", NAME, "--nocapture"])
+            .env(FIFO, &fifo)
+            .env(MODE, mode);
+        ChildGuard::new(command.spawn().expect("spawn fixture"))
+    };
+
+    for mode in ["early", "after-ready"] {
+        let mut child = spawn(mode);
+        // Force the post-readiness exit to precede observation; observe the
+        // early exit directly while it happens.
+        if mode == "after-ready" {
+            assert_eq!(
+                wait_fixture(&mut child, BOUND)
+                    .expect("fixture exit")
+                    .code(),
+                Some(73)
+            );
+        }
+        let started = Instant::now();
+        let error = observe_fifo(&mut held, true, BOUND, Some(&mut child))
+            .expect_err("exited fixture must fail readiness");
+        assert!(
+            error
+                .to_string()
+                .contains("fixture exited before readiness"),
+            "{error}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // Drain the post-exit readiness before the next fixture.
+        let mut bytes = [0; 64];
+        let _ = held.read(&mut bytes);
+    }
+
+    let mut child = spawn("missing-writer");
+    assert_eq!(
+        observe_fifo(&mut held, true, SHORT, Some(&mut child))
+            .expect_err("missing writer")
+            .kind(),
+        std::io::ErrorKind::TimedOut
+    );
+    child.kill().expect("kill missing-writer fixture");
+    assert_eq!(
+        wait_fixture(&mut child, BOUND)
+            .expect("reap missing-writer fixture")
+            .signal(),
+        Some(libc::SIGKILL)
+    );
+
+    let mut child = spawn("live");
+    observe_fifo(&mut held, true, BOUND, Some(&mut child)).expect("fixture command readiness");
+    assert_eq!(
+        observe_fifo(&mut held, false, SHORT, None)
+            .expect_err("live writer holds FIFO")
+            .kind(),
+        std::io::ErrorKind::TimedOut
+    );
+    child.kill().expect("kill ready fixture");
+    assert_eq!(
+        wait_fixture(&mut child, BOUND)
+            .expect("reap fixture")
+            .signal(),
+        Some(libc::SIGKILL),
+        "fixture must be killed, not exit independently"
+    );
+    observe_fifo(&mut held, false, BOUND, None)
+        .expect("the command group outlived its killed fixture");
+}
+
 /// The argv words of a whitespace-separated command line.
 fn argv(line: &str) -> Vec<String> {
     line.split_whitespace().map(ToOwned::to_owned).collect()

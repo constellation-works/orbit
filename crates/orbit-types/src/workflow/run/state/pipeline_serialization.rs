@@ -45,6 +45,7 @@ impl Serialize for PipelineState {
         };
 
         let compressed = self.terminal_pipeline_compressed;
+        let pr_open_quota_hold = &self.pull_drain.pr_open_graphql_quota_hold;
         fields! {
             run_id: &self.run_id => false,
             job_id: &self.job_id => false,
@@ -88,6 +89,7 @@ impl Serialize for PipelineState {
             final_recovery: &self.final_recovery => self.final_recovery.is_none(),
             forge_hold: &self.pull_drain.forge_hold => self.pull_drain.forge_hold.is_none(),
             forge_hold_expired_at: &self.pull_drain.forge_hold_expired_at => self.pull_drain.forge_hold_expired_at.is_none(),
+            pr_open_graphql_quota_hold: pr_open_quota_hold => pr_open_quota_hold.is_none(),
             trigger: &self.trigger => self.trigger.is_none(),
             env_pass_unset: &self.env_pass_unset => self.env_pass_unset.is_empty(),
             crew_env_unset: &self.crew_env_unset => self.crew_env_unset.is_empty(),

@@ -325,47 +325,6 @@ impl TaskRegistryStore {
         self.write_workspace_repo_fingerprint(partition_id, repo_fingerprint, true)
     }
 
-    fn write_workspace_repo_fingerprint(
-        &self,
-        partition_id: &str,
-        repo_fingerprint: &str,
-        rebind: bool,
-    ) -> Result<WorkspaceBinding, OrbitError> {
-        let partition_id = validate_partition_id(partition_id)?;
-        if repo_fingerprint.trim() != repo_fingerprint || repo_fingerprint.is_empty() {
-            return Err(OrbitError::InvalidInput(
-                "workspace repository fingerprint must be non-empty and trimmed".to_string(),
-            ));
-        }
-        self.db.write(|tx| {
-            let existing = workspace_by_id(tx, &partition_id)?
-                .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, partition_id.clone()))?;
-            match existing.repo_fingerprint.as_deref() {
-                Some(current)
-                    if current == repo_fingerprint
-                        || git_remotes_equivalent(current, repo_fingerprint).unwrap_or(false) => {}
-                Some(_) if !rebind => {
-                    return Err(OrbitError::InvalidInput(format!(
-                        "workspace '{partition_id}' is registered with a different source-repository fingerprint; inspect `orbit workspace source-remote show --json` and use `orbit workspace source-remote rebind --remote <URL>` on the declared owner machine for a repository transfer"
-                    )));
-                }
-                _ => {
-                    tx.execute(
-                        "UPDATE workspace_bindings
-                         SET repo_fingerprint = ?2, updated_at = ?3
-                         WHERE workspace_id = ?1",
-                        params![partition_id, repo_fingerprint, now_string()],
-                    )
-                    .map_err(sqlite_store_error)?;
-                }
-            }
-            let binding = workspace_by_id(tx, &partition_id)?.ok_or_else(|| {
-                OrbitError::Store("failed to read fingerprinted workspace binding".to_string())
-        })?;
-        Ok(binding)
-        })
-    }
-
     pub fn find_rebind_candidates(
         &self,
         repo_root: &Path,
@@ -492,5 +451,48 @@ impl TaskRegistryStore {
         let orbit_dir = normalize_path(orbit_dir);
         let conn = self.read()?;
         workspace_by_orbit_dir(&conn, &orbit_dir)
+    }
+
+    fn write_workspace_repo_fingerprint(
+        &self,
+        partition_id: &str,
+        repo_fingerprint: &str,
+        rebind: bool,
+    ) -> Result<WorkspaceBinding, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        if repo_fingerprint.trim() != repo_fingerprint || repo_fingerprint.is_empty() {
+            return Err(OrbitError::InvalidInput(
+                "workspace repository fingerprint must be non-empty and trimmed".to_string(),
+            ));
+        }
+        self.db.write(|tx| {
+            let existing = workspace_by_id(tx, &partition_id)?
+                .ok_or_else(|| {
+                    OrbitError::not_found(NotFoundKind::Workspace, partition_id.clone())
+                })?;
+            match existing.repo_fingerprint.as_deref() {
+                Some(current)
+                    if current == repo_fingerprint
+                        || git_remotes_equivalent(current, repo_fingerprint).unwrap_or(false) => {}
+                Some(_) if !rebind => {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "workspace '{partition_id}' is registered with a different source-repository fingerprint; inspect `orbit workspace source-remote show --json` and use `orbit workspace source-remote rebind --remote <URL>` on the declared owner machine for a repository transfer"
+                    )));
+                }
+                _ => {
+                    tx.execute(
+                        "UPDATE workspace_bindings
+                         SET repo_fingerprint = ?2, updated_at = ?3
+                         WHERE workspace_id = ?1",
+                        params![partition_id, repo_fingerprint, now_string()],
+                    )
+                    .map_err(sqlite_store_error)?;
+                }
+            }
+            let binding = workspace_by_id(tx, &partition_id)?.ok_or_else(|| {
+                OrbitError::Store("failed to read fingerprinted workspace binding".to_string())
+        })?;
+        Ok(binding)
+        })
     }
 }

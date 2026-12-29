@@ -5,6 +5,8 @@
 
 mod auto_landing;
 #[cfg(unix)]
+mod awaiting_approval;
+#[cfg(unix)]
 mod base_ci_run;
 mod close_refusal;
 mod close_without_landing;

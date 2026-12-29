@@ -455,6 +455,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "pr.awaiting_approval_label": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "pr.body_template": {
       "scope": "built-in",
       "state": "unset",

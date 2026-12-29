@@ -22,6 +22,7 @@ use orbit_types::workflow::activity_job::{V2AuditEvent, V2AuditEventKind};
 use orbit_types::workflow::{
     DeliveryRefusal, FORGE_UNAVAILABLE_ERROR_CODE, FORGE_UNAVAILABLE_EXPIRED_EVENT,
     FinalRecoveryCheckpoint, ForgeUnavailableHold, JobRunState, JobTargetType, PipelineState,
+    PrOpenGraphqlQuotaHold, SOURCE_REPAIR_KEY,
 };
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::json;
@@ -345,6 +346,10 @@ impl Fixture {
     }
 
     fn tick(&self) {
+        self.tick_at(chrono::Utc::now());
+    }
+
+    fn tick_at(&self, now: DateTime<Utc>) {
         let sweep = orbit_core::test_support::run_sweep_at(
             &self.global,
             SweepOptions::default(),
@@ -353,10 +358,96 @@ impl Fixture {
                 machine_name: "test-host".into(),
             },
             &SingleWorkspace(self.runtime.clone()),
-            chrono::Utc::now(),
+            now,
         )
         .expect("sweep runs");
         assert!(!sweep.lock_busy);
+    }
+
+    fn held_pr_open_quota_delivery(
+        &self,
+        extra_input: serde_json::Map<String, serde_json::Value>,
+        hold: Option<PrOpenGraphqlQuotaHold>,
+        refusal: DeliveryRefusal,
+    ) -> (String, String) {
+        let task = task::add_task(
+            &self.runtime,
+            TaskAddParams {
+                title: "pr_open quota hold fixture".to_string(),
+                description: "A task held at pr_open on local graphql quota.".to_string(),
+                acceptance_criteria: vec!["Delivered.".to_string()],
+                plan: "1. Deliver it.".to_string(),
+                complexity: TaskComplexity::Medium,
+                task_type: Some(TaskType::Bug),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        let mut input = json!({
+            "task_ids": [task], "workspace_path": self._root.path().join("repo"),
+        });
+        input.as_object_mut().unwrap().extend(extra_input);
+        let run = self
+            .jobs
+            .insert_job_run("test_pipeline", 1, Utc::now(), Some(input.clone()), None)
+            .unwrap();
+        orbit_core::test_support::EngineHost::new(&self.runtime)
+            .apply_task_automation_update(
+                &task,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::InProgress),
+                    job_run_id: Some(run.run_id.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let mut worker = Command::new("true").spawn().unwrap();
+        worker.wait().unwrap();
+        self.jobs
+            .mark_job_run_running(&run.run_id, Utc::now(), worker.id())
+            .unwrap();
+
+        let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), input);
+        state.record_step(
+            0,
+            JobRunState::Success,
+            Some(json!({"job_run_id": run.run_id})),
+            None,
+        );
+        state.pull_drain.pr_open_graphql_quota_hold = hold.map(|mut hold| {
+            if hold.delivery_task_ids.is_empty() {
+                hold.delivery_task_ids = vec![task.clone()];
+            }
+            hold
+        });
+        self.jobs.write_run_state(&run.run_id, &state).unwrap();
+        let now = Utc::now();
+        self.jobs
+            .complete_job_run_step(
+                &run.run_id,
+                &JobRunStepParams {
+                    lock_wait_ms: None,
+                    step_index: 1,
+                    target_type: JobTargetType::Activity,
+                    target_id: "diagnostic".to_string(),
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: Some(1),
+                    exit_code: None,
+                    agent_response_json: None,
+                    state: JobRunState::Held,
+                    error_code: Some(refusal.error_code().to_string()),
+                    error_message: Some("held".to_string()),
+                },
+            )
+            .unwrap();
+        self.jobs
+            .finalize_job_run(&run.run_id, JobRunState::Held, now, None)
+            .unwrap();
+        (task, run.run_id)
     }
 
     fn retries(&self, run: &str) -> usize {
@@ -1508,5 +1599,177 @@ fn search_lock_warning_names_reindex_without_active_clock() {
             .iter()
             .map(|r| (&r.task_id, &r.message))
             .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn the_clock_resumes_a_pr_open_graphql_quota_hold_once_after_reset_and_not_before() {
+    if run_isolated_test(
+        "forge_hold_resume::the_clock_resumes_a_pr_open_graphql_quota_hold_once_after_reset_and_not_before",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let held_at = Utc::now();
+    let reset_epoch_seconds = u64::try_from(held_at.timestamp()).unwrap() + 1_800;
+    let reset_at =
+        DateTime::from_timestamp(i64::try_from(reset_epoch_seconds).unwrap(), 0).unwrap();
+
+    let (task, held_run) = fx.held_pr_open_quota_delivery(
+        Default::default(),
+        Some(PrOpenGraphqlQuotaHold {
+            reset_epoch_seconds,
+            held_at,
+            delivery_task_ids: Vec::new(),
+        }),
+        DeliveryRefusal::ForgeObservationUnavailable,
+    );
+
+    // Before the recorded reset: leave the run held.
+    fx.tick_at(reset_at - Duration::seconds(1));
+    assert_eq!(fx.retries(&held_run), 0, "must not resume before reset");
+    assert_eq!(fx.status(&task), TaskStatus::InProgress);
+
+    // At/after the recorded reset: resume once without an operator.
+    fx.tick_at(reset_at);
+    assert_eq!(fx.retries(&held_run), 1, "must resume after reset");
+    let resumed = &fx.jobs.job_run_retries(&held_run, 1).unwrap()[0];
+    assert_eq!(
+        resumed.retry_source_run_id.as_deref(),
+        Some(held_run.as_str())
+    );
+    let resumed_state = fx.jobs.read_run_state(&resumed.run_id).unwrap().unwrap();
+    assert_eq!(
+        resumed_state.pull_drain.pr_open_graphql_quota_hold, None,
+        "resumed run must not inherit the source run's pr_open quota hold"
+    );
+    assert_eq!(fx.status(&task), TaskStatus::InProgress);
+
+    // A later tick must not resume the source run a second time.
+    fx.tick_at(reset_at + Duration::minutes(5));
+    assert_eq!(fx.retries(&held_run), 1, "must resume at most once");
+}
+
+#[test]
+fn pr_open_graphql_quota_clock_resume_skips_claimed_source_repair_other_holds_and_moved_tasks() {
+    if run_isolated_test(
+        "forge_hold_resume::pr_open_graphql_quota_clock_resume_skips_claimed_source_repair_other_holds_and_moved_tasks",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let held_at = Utc::now() - Duration::hours(1);
+    let reset_epoch_seconds =
+        u64::try_from((Utc::now() - Duration::minutes(5)).timestamp()).unwrap();
+    let after_reset = Utc::now();
+    let make_hold = || PrOpenGraphqlQuotaHold {
+        reset_epoch_seconds,
+        held_at,
+        delivery_task_ids: Vec::new(),
+    };
+
+    // Eligible local pr_open graphql quota hold (control case).
+    let (_, eligible_run) = fx.held_pr_open_quota_delivery(
+        Default::default(),
+        Some(make_hold()),
+        DeliveryRefusal::ForgeObservationUnavailable,
+    );
+
+    // Claimed run carrying claimed input flag.
+    let mut claimed_input = serde_json::Map::new();
+    claimed_input.insert("claimed".to_string(), json!(true));
+    let (_, claimed_run) = fx.held_pr_open_quota_delivery(
+        claimed_input,
+        Some(make_hold()),
+        DeliveryRefusal::ForgeObservationUnavailable,
+    );
+
+    // Explicit operator source-repair run.
+    let mut source_repair_input = serde_json::Map::new();
+    source_repair_input.insert(SOURCE_REPAIR_KEY.to_string(), json!({}));
+    let (_, source_repair_run) = fx.held_pr_open_quota_delivery(
+        source_repair_input,
+        Some(make_hold()),
+        DeliveryRefusal::ForgeObservationUnavailable,
+    );
+
+    // Other ForgeObservationUnavailable hold without the typed pr_open quota record.
+    let (_, other_obs_run) = fx.held_pr_open_quota_delivery(
+        Default::default(),
+        None,
+        DeliveryRefusal::ForgeObservationUnavailable,
+    );
+
+    // Another delivery refusal (MergeQuotaUnsent), even if a record were present.
+    let (_, merge_quota_run) = fx.held_pr_open_quota_delivery(
+        Default::default(),
+        Some(make_hold()),
+        DeliveryRefusal::MergeQuotaUnsent,
+    );
+
+    // Another delivery refusal (CheckEvidenceInconclusive).
+    let (_, check_evidence_run) = fx.held_pr_open_quota_delivery(
+        Default::default(),
+        None,
+        DeliveryRefusal::CheckEvidenceInconclusive,
+    );
+
+    // Held run whose task was already moved back to backlog by an operator.
+    let (requeued_task, requeued_run) = fx.held_pr_open_quota_delivery(
+        Default::default(),
+        Some(make_hold()),
+        DeliveryRefusal::ForgeObservationUnavailable,
+    );
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &requeued_task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    // Held run whose task was already taken over by an unrelated run.
+    let (taken_task, taken_run) = fx.held_pr_open_quota_delivery(
+        Default::default(),
+        Some(make_hold()),
+        DeliveryRefusal::ForgeObservationUnavailable,
+    );
+    fx.admit_unrelated_run(&taken_task);
+
+    fx.tick_at(after_reset);
+
+    assert_eq!(fx.retries(&eligible_run), 1, "eligible local hold resumes");
+    assert_eq!(fx.retries(&claimed_run), 0, "claimed run is skipped");
+    assert_eq!(
+        fx.retries(&source_repair_run),
+        0,
+        "operator source-repair run is skipped"
+    );
+    assert_eq!(
+        fx.retries(&other_obs_run),
+        0,
+        "other ForgeObservationUnavailable hold is skipped"
+    );
+    assert_eq!(
+        fx.retries(&merge_quota_run),
+        0,
+        "MergeQuotaUnsent hold is skipped"
+    );
+    assert_eq!(
+        fx.retries(&check_evidence_run),
+        0,
+        "CheckEvidenceInconclusive hold is skipped"
+    );
+    assert_eq!(
+        fx.retries(&requeued_run),
+        0,
+        "hold whose task left in-progress is skipped"
+    );
+    assert_eq!(
+        fx.retries(&taken_run),
+        0,
+        "hold whose task moved to an unrelated run is skipped"
     );
 }

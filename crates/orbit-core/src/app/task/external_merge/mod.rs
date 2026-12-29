@@ -136,7 +136,7 @@ use model::SETTLEABLE_STATUSES;
 use refusal::refused;
 
 pub use auto_land::land_completion_authorized_tasks;
-pub(crate) use candidate::{delivery_target_branch, recorded_pull_requests};
+pub(crate) use candidate::{delivery_target_branch, operator_approved, recorded_pull_requests};
 pub(crate) use close_refusal::{
     ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
 };
@@ -149,8 +149,8 @@ pub(crate) use land::{
 pub(crate) use landing_stop::{LandingStops, STALLED_REVIEW_AFTER};
 pub use manual_link::ManualDeliveryBind;
 pub(crate) use manual_link::{
-    ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
-    observe_manual_delivery,
+    ObservedManualDelivery, ensure_link_update_keeps_its_terms, is_operator_link,
+    linked_delivery_head, links_a_delivery, manual_delivery_link_entry, observe_manual_delivery,
 };
 pub(super) use manual_link::{linked_manual_pull_request, pull_request_repository};
 pub(crate) use merge_audit::{
@@ -168,7 +168,7 @@ pub(crate) use refresh::{
 pub(crate) use refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode};
 pub(crate) use refusal::{current_merge_settlement_refusal, inspect_pull_request_command};
 pub use rescued::settle_recovered_claim_merge;
-pub(crate) use waiting::{offer_completion_wait, pending_operator_merge};
+pub(crate) use waiting::{manual_merge_pending, offer_completion_wait, pending_operator_merge};
 
 #[cfg(feature = "test-support")]
 pub use auto_land::{LANDING_FOLLOW_UP_EVENT, LandingFollowUp};

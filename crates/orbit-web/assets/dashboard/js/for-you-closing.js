@@ -4,13 +4,26 @@
 import { el } from './common.js';
 import { acknowledgedOf, degradedEntries, unansweredHosts } from './attention.js';
 
-// Whether the reads cover all that the line counts: every host and workspace
-// answered whole, and no source that may hold such an item was left out. A cut
+// Whether one read covers every host, workspace and source `hides` names. A cut
 // list leaves the others uncounted only on a host that ignores `awaits`.
+function bodyCovers(body, hides) {
+  return Boolean(body)
+    && (Boolean(body.others) || !body.counts?.truncated)
+    && !acknowledgedOf(body).length
+    && !unansweredHosts(body).length
+    && !degradedEntries(body).some(hides);
+}
+
+/// Whether one read has complete open-incident notice evidence.
+export function bodyCoversIncidents(body) {
+  return bodyCovers(body, mayHideIncident);
+}
+
+// Whether the reads cover all that the line counts: every host and workspace
+// answered whole, and no source that may hold such an item was left out.
 function covers(read, bodies) {
   if (read.pending || read.lost) return false;
-  return bodies.every((body) => (body.others || !body.counts?.truncated) && !acknowledgedOf(body).length
-    && !unansweredHosts(body).length && !degradedEntries(body).some(mayHideOtherItem));
+  return bodies.every((body) => bodyCovers(body, mayHideOtherItem));
 }
 
 // Kinds whose every item waits for the operator (awaited_party.rs Rule::All(Operator)).
@@ -27,6 +40,17 @@ const OPERATOR_ONLY_KINDS = new Set([
 const TRUNCATION_CODES = new Set(["item_cap", "response_truncated"]);
 
 const isTruncatedGap = (entry) => TRUNCATION_CODES.has(entry.code);
+
+// Whether a degraded entry may hide an open incident notice. A host-scoped
+// capability denial only withholds doctor health checks, not notices.
+function mayHideIncident(entry) {
+  if (!entry.kind || entry.kind === "notice_open" || entry.kind === "all") return true;
+  if (isTruncatedGap(entry)) return true;
+  if (entry.scope.startsWith("host:")) {
+    return !(entry.kind === "host_unhealthy" && entry.code === "capability");
+  }
+  return false;
+}
 
 // Whether a degraded entry may hide an item with an agent or on hold. Only a
 // workspace-scoped, non-truncated gap of a strictly operator-only kind cannot.

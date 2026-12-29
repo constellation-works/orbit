@@ -28,6 +28,7 @@ mod add;
 mod artifact_export;
 pub mod artifact_put_result;
 mod audit;
+mod awaiting_approval;
 mod base_revision;
 mod baseline_hold;
 mod baseline_repair;
@@ -119,6 +120,7 @@ mod write;
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
+pub use awaiting_approval::{AwaitedApproval, awaited_approval, refresh_awaiting_approval_labels};
 pub(crate) use base_revision::{commit_at, read_blob_at};
 pub(crate) use base_revision::{fetched_base_commit, run_base_revision, workspace_base_revision};
 pub(crate) use baseline_hold::refresh_baseline_holds_step;
@@ -224,9 +226,9 @@ pub(crate) use external_merge::{
     LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
     audited_forge_merge, audited_private_vcs_merge, confirm_forge_merge_base,
     current_merge_settlement_refusal, delivery_target_branch, incomplete_required_checks_reason,
-    inspect_pull_request_command, open_recorded_pull_requests, preflight_handoff_landing,
-    recorded_pull_requests, refresh_held_delivery_pull_request, refresh_run_delivery_pull_request,
-    settle_externally_merged_task_as,
+    inspect_pull_request_command, manual_merge_pending, open_recorded_pull_requests,
+    preflight_handoff_landing, recorded_pull_requests, refresh_held_delivery_pull_request,
+    refresh_run_delivery_pull_request, settle_externally_merged_task_as,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use external_merge::{
@@ -238,8 +240,9 @@ pub(crate) use external_merge::{
     ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
 };
 pub(crate) use external_merge::{
-    ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
-    observe_manual_delivery,
+    ObservedManualDelivery, ensure_link_update_keeps_its_terms, is_operator_link,
+    linked_delivery_head, links_a_delivery, manual_delivery_link_entry, observe_manual_delivery,
+    operator_approved,
 };
 pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
