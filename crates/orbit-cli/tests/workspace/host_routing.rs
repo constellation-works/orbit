@@ -5,6 +5,8 @@
 //! (`BR`) reached through the fake `ssh` (see `host_fleet`). Everything B
 //! reports — its workspace, its refusals — is what B's own binary answered.
 
+mod handoff_revocation;
+
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
@@ -2735,9 +2737,19 @@ fn routed_task_writes_match_local_identity_and_empty_update_checks() {
     );
 }
 
-/// Seed a live `running` execution claim on `runtime` for `task_id` with its
-/// matching `in-progress` status, bound leaf run, and `pulled_by` history.
 fn seed_live_running_claim(runtime: &Run, task_id: &str, claim_id: &str) {
+    use orbit_core::test_support::fixture_store::contract::ExecutionClaimPhase;
+
+    seed_live_claim(runtime, task_id, claim_id, ExecutionClaimPhase::Running);
+}
+
+/// Seed a running or handed-off claim with its task status, bound run, and pull history.
+fn seed_live_claim(
+    runtime: &Run,
+    task_id: &str,
+    claim_id: &str,
+    phase: orbit_core::test_support::fixture_store::contract::ExecutionClaimPhase,
+) {
     use orbit_core::test_support::fixture_store;
     use orbit_core::test_support::fixture_store::contract::{
         AdmissionRunContext, ClaimInspection, ClaimRun, ExecutionClaim, ExecutionClaimPhase,
@@ -2805,6 +2817,7 @@ fn seed_live_running_claim(runtime: &Run, task_id: &str, claim_id: &str) {
         .apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
+                status: (phase == ExecutionClaimPhase::HandedOff).then_some(TaskStatus::Review),
                 append_history: vec![pulled],
                 ..Default::default()
             },
@@ -2828,7 +2841,7 @@ fn seed_live_running_claim(runtime: &Run, task_id: &str, claim_id: &str) {
         footprint: vec!["file:src/main.rs".into()],
         reservation_id: format!("res-{claim_id}"),
         reservation_expires_at: now.clone(),
-        phase: ExecutionClaimPhase::Running,
+        phase,
         repair: None,
     };
     let inspection = ClaimInspection {

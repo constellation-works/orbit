@@ -7,17 +7,14 @@ use orbit_common::governance::notice::NoticeVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_mcp::federated::{MachineQualifiedSelector, is_id_routed_tool};
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
-use orbit_types::tool::{
-    McpCapability, McpIdRouteDeclaration, McpToolScope, ToolSessionContext, tool_family,
-    tool_operation_name,
-};
+use orbit_types::tool::{McpCapability, ToolSessionContext, tool_family, tool_operation_name};
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::path::Path;
 
 use super::request::{
     caller_authority, caller_authority_for_declared_model, carry_declared_model, deliver,
-    input_declared_model, supports_workspace_routed_task,
+    input_declared_model, is_workspace_routed_task,
 };
 use crate::command::attention::AttentionCommand;
 use crate::command::run::RunSubcommand;
@@ -665,21 +662,6 @@ fn routed_command_id(command: &TaskSubcommand) -> Option<&str> {
         }
         _ => None,
     }
-}
-
-/// Whether this task command routes by an explicit workspace selector
-/// (`--host <owner> --workspace <ws>` or host-qualified `--workspace`),
-/// selected from its registry metadata rather than a task-id prefix.
-fn is_workspace_routed_task(command: &TaskSubcommand) -> bool {
-    let TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) = command else {
-        return false;
-    };
-    let spec = invocation.spec;
-    spec.mcp_scope == Some(McpToolScope::WorkspaceRequired)
-        && spec.id_route == McpIdRouteDeclaration::Unspecified
-        && spec.cli_params().any(|(param, _)| param.name == "host")
-        && spec.wire_params().any(|param| param.name == "workspace")
-        && supports_workspace_routed_task(spec.verb)
 }
 
 /// The task id this command addresses, when it is an id-routed call.
