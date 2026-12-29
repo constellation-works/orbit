@@ -284,19 +284,19 @@ fn distributed_claim_console_filtered_at(
         let current = claim_is_current_on_task(rt.stored(), claim);
         row["current"] = serde_json::json!(current);
         row["recover_targets"] = claim_recover_targets_json(rt, claim, current)?;
-        // Always set the key (object or null) so the Delivery section can tell
-        // a server-computed "not waiting" from an older owner omitting the key.
-        let awaiting = if facts.phase == ExecutionClaimPhase::HandedOff
+        // Set `awaiting_approval` only when the cache agrees with current local
+        // records so an absent, unreadable, or stale observation is never
+        // reported as proof that a recorded completion hold ended.
+        if facts.phase == ExecutionClaimPhase::HandedOff
             && let Some(cache) = &awaiting_cache
             && let (Ok(task), Ok(history)) = (
                 task::get_task(rt.stored(), &claim.claim.task_id),
                 task::get_task_history(rt.stored(), &claim.claim.task_id),
-            ) {
-            cache.get_json(rt, &task, &history)
-        } else {
-            None
-        };
-        row["awaiting_approval"] = awaiting.unwrap_or(serde_json::Value::Null);
+            )
+            && let Some(awaiting) = cache.get_json(rt, &task, &history)
+        {
+            row["awaiting_approval"] = awaiting;
+        }
         rows.push(row);
     }
 
