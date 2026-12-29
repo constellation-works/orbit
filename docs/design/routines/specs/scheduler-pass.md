@@ -314,9 +314,10 @@ is finished. What a pass decides, and when, stays as it was.
 
 - **Open tasks.** Both steps check the index only against the files of tasks whose indexed
   status is open. A status, decision or blocked listing never needs the others.
-- **Blocked tasks** are read once per pass for the recheck and the recovery decision, and
-  again only when the recheck settled one. Each settlement still reads its task under the
-  write lock.
+- **Blocked tasks** are read once per pass and shared between the recheck and the recovery
+  decision, and read again before dispatch only when the recheck settled a task (or failed),
+  or when settling an undecided recovery run recorded a decision. Each settlement still reads
+  its task under the write lock.
 - **Recovery runs** are read only when a blocked episode has no decision yet. Leftover
   checkouts are found by walking the checkouts on disk.
 - **The breaker** reads the three newest fires of a routine, and twenty only when skipped

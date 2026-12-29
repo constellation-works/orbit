@@ -12,8 +12,11 @@ use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_core::runtime::Run;
-use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
+use orbit_core::runtime::task_pr_forge::{
+    ForgePullRequest, MergedPullRequest, PullRequestBlockers, TaskPrForge,
+};
 use orbit_engine::RunLifecycle;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskHistoryEntry,
 };
@@ -45,8 +48,12 @@ use completion_wait::{
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
 };
 
+/// Turns a merge whose required checks passed into another case.
+type CheckChange = fn(&mut PullRequestBlockers);
+
 struct MergeObserver {
     merge: Option<MergedPullRequest>,
+    checks: CheckChange,
     before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -57,6 +64,22 @@ impl TaskPrForge for MergeObserver {
             update();
         }
         Ok(self.merge.iter().cloned().collect())
+    }
+
+    fn merged_pull_request_checks(
+        &self,
+        _: &Path,
+        merge: &MergedPullRequest,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        let mut checks = PullRequestBlockers {
+            pull: merge.pull.clone(),
+            head_sha: merge.head_sha.clone(),
+            passed_required_checks: vec!["CI".into()],
+            requires_status_checks: Some(true),
+            ..Default::default()
+        };
+        (self.checks)(&mut checks);
+        Ok(Some(checks))
     }
 
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
@@ -81,13 +104,40 @@ fn runtime_with_merge(
         f.runtime.clone(),
         Arc::new(MergeObserver {
             merge,
+            checks: |_| {},
             before_read: Mutex::new(before_read),
         }),
     )
 }
 
+/// The merge is there, but its required checks are as `checks` leaves them.
+fn runtime_with_checks(f: &Fixture, merge: MergedPullRequest, checks: CheckChange) -> Run {
+    orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(MergeObserver {
+            merge: Some(merge),
+            checks,
+            before_read: Mutex::new(None),
+        }),
+    )
+}
+
 fn requeued_publisher() -> Fixture {
+    requeued_publisher_after(|_| {})
+}
+
+/// [`requeued_publisher`], running `before_requeue` while the publisher still
+/// holds the task, so the preserved record covers what it changes.
+fn requeued_publisher_after(before_requeue: impl FnOnce(&Fixture)) -> Fixture {
     let (mut f, checkout) = completion::fixture_with_auto_fix(false);
+    before_requeue(&f);
+    requeue_after_expired_wait(&mut f, &checkout);
+    f
+}
+
+/// End the publisher's completion wait past its deadline and let final
+/// recovery put the task back in the backlog.
+fn requeue_after_expired_wait(f: &mut Fixture, checkout: &Path) {
     let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
@@ -138,7 +188,7 @@ fn requeued_publisher() -> Fixture {
     f.source.state = JobRunState::Failed;
     f.source.finished_at = Some(Utc::now());
     f.source.pid = None;
-    published_owner::save_run(&f, &f.source);
+    published_owner::save_run(f, &f.source);
     assert_eq!(
         task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Backlog
@@ -149,7 +199,106 @@ fn requeued_publisher() -> Fixture {
             .iter()
             .any(|entry| { entry.event == "published_owner_requeued" })
     );
-    f
+}
+
+/// Resume the requeued delivery, change its candidate and publish the new
+/// head on the same pull request, as a run with a review repair does.
+fn republish_with_a_changed_head(f: &mut Fixture) -> PathBuf {
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let (run, setup) = published_owner::next_with(
+        f,
+        json!({"task_ids":[f.task],"completion":"done","auto_fix":false}),
+    );
+    let id = run.run_id.clone();
+    let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
+    // Runs one host action of this run, with the fields all of them take.
+    let act = |action: &str, fields: Value| {
+        let mut input = json!({"job_run_id": id, "workspace_path": checkout});
+        for (key, value) in fields.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        f.action(action, input)
+    };
+    let step = |index, name, output: Value| {
+        published_owner::checkpoint(f, &id, index, name, output.clone());
+        output
+    };
+    let (tasks, base_sha) = (json!([f.task]), &setup["base_sha"]);
+    let base_ref = &setup["base_ref"];
+    let resumed = act(
+        "candidate_resume",
+        json!({
+            "task_ids": tasks,
+            "base_sha": base_sha,
+            "prior_job_run_id": setup["prior_job_run_id"],
+        }),
+    );
+    let resumed = step(8, "resume_candidate", resumed);
+    assert_eq!(resumed["outcome"], "resumed_carried", "{resumed}");
+    assert_eq!(resumed["source_run_id"], f.source.run_id);
+    std::fs::write(checkout.join("source.txt"), "repaired after review\n").unwrap();
+    let commit = act(
+        "git_commit",
+        json!({"scope": "all", "base_sha": base_sha, "base_ref": base_ref}),
+    );
+    step(1, "commit", commit);
+    let prepared = act(
+        "pr_prepare",
+        json!({
+            "completed_task_ids": tasks,
+            "base": "main",
+            "base_sync": "remote",
+            "authenticate_preparation": true,
+        }),
+    );
+    let prepared = step(2, "prepare_branch", prepared);
+    let mut sync = prepared.clone();
+    sync["step_id"] = json!("sync_base");
+    sync["completed_task_ids"] = tasks.clone();
+    sync["preparation"] = prepared;
+    step(3, "sync_base", act("git_rebase", sync));
+    let validated = act(
+        "candidate_validate",
+        json!({"completed_task_ids": tasks, "base_sha": f.base}),
+    );
+    let validated = step(4, "validate", validated);
+    assert_eq!(validated["decision"], "passed");
+    let settled = f.action("review_gate_settle", json!({"admission":{"applies":false}}));
+    step(5, "review_gate_settle", settled);
+    let pushed = act(
+        "git_push",
+        json!({"branch": f.branch, "base": "main", "base_ref": base_ref}),
+    );
+    let pushed = step(6, "push", pushed);
+    assert_eq!(pushed["remote_sha_before"], f.head);
+    let head = git(&checkout, &["rev-parse", "HEAD"]);
+    assert_ne!(head, f.head);
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["headRefOid"] = json!(head);
+    std::fs::write(&f.answer, answer.to_string()).unwrap();
+    let mut publication = json!({
+        "completed_task_ids": tasks,
+        "head": f.branch,
+        "base": "main",
+        "base_ref": base_ref,
+        "base_sha": f.base,
+    });
+    let opened = step(7, "pr_open", act("pr_open", publication.clone()));
+    assert_eq!(opened["pr_reused"], true, "{opened}");
+    publication["pr_number"] = json!("17");
+    publication["pr_url"] = opened["pr_url"].clone();
+    step(9, "promote", act("pr_promote", publication));
+    f.head = head;
+    f.source = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &id).unwrap();
+    checkout
 }
 
 fn external_merge(f: &Fixture) -> MergedPullRequest {
@@ -265,6 +414,234 @@ fn final_recovery_publication_settles_through_both_entry_points() {
             .unwrap();
         assert!(entry.note.as_ref().unwrap().contains(&merge.merge_commit));
     }
+}
+
+/// What Orbit does to a requeued task on its own, or a hold that only delays
+/// its next start, leaves the delivery it published as it was. The merge of
+/// that pull request must still settle the task from the backlog.
+fn a_requeued_publication_settles_after_its_context_is_released_or_held() {
+    for (released, held) in [(true, false), (false, true), (true, true)] {
+        let case = format!("released={released} held={held}");
+        let f = requeued_publisher_after(|f| {
+            if released {
+                record_one_pushed_branch(f);
+                std::fs::write(f.repo.join("stale.txt"), "not in the candidate\n").unwrap();
+                orbit_core::test_support::EngineHost::new(&f.runtime)
+                    .widen_task_context_files(
+                        &f.task,
+                        &f.source.run_id,
+                        orbit_types::task::ContextWideningStep::Recovery,
+                        "step_failure_recovery",
+                        &["stale.txt".into()],
+                    )
+                    .unwrap();
+            }
+        });
+        if released {
+            release_recovery_context(&f);
+        }
+        if held {
+            hold_from_drains(&f);
+        }
+        let merge = external_merge(&f);
+        let runtime = runtime_with_merge(&f, Some(merge.clone()), None);
+        let settled = task::settle_externally_merged_task(&runtime, &f.task)
+            .unwrap_or_else(|error| panic!("{case}: {error}"));
+        assert_eq!(settled.previous_status, TaskStatus::Backlog, "{case}");
+        assert_eq!(settled.merge_commit, merge.merge_commit, "{case}");
+        assert_eq!(
+            task::get_task(runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Done,
+            "{case}"
+        );
+    }
+}
+
+/// A requeue preserves the pull request, never a proof of its checks. Its
+/// merge settles the task only when the merged head passed them.
+fn a_requeued_publication_needs_its_required_checks_to_settle() {
+    let f = requeued_publisher();
+    let merge = external_merge(&f);
+    let cases: [(&str, CheckChange); 4] = [
+        ("failed", |checks| {
+            checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks);
+        }),
+        ("unreported", |checks| {
+            checks.unreported_required_checks = std::mem::take(&mut checks.passed_required_checks);
+        }),
+        ("no passing check", |checks| {
+            checks.passed_required_checks.clear();
+        }),
+        ("another head", |checks| checks.head_sha = "0".repeat(40)),
+    ];
+    for (case, checks) in cases {
+        let runtime = runtime_with_checks(&f, merge.clone(), checks);
+        let error = task::settle_externally_merged_task(&runtime, &f.task)
+            .expect_err(case)
+            .to_string();
+        assert!(error.contains("required checks"), "{case}: {error}");
+        assert!(
+            error.contains(&format!(
+                "orbit task update {} --status in-progress",
+                f.task
+            )) && !error.contains("--approve"),
+            "{case}: {error}"
+        );
+        assert_refused(&runtime, &f.task, case);
+    }
+    task::settle_externally_merged_task(&runtime_with_merge(&f, Some(merge), None), &f.task)
+        .unwrap();
+}
+
+/// Final recovery requeues a delivery, the next run publishes a changed head
+/// on the same pull request, and final recovery requeues that one too. The
+/// second record is the delivery: only the merge of its head settles it.
+fn a_twice_requeued_publication_settles_only_at_its_last_published_head() {
+    let mut f = requeued_publisher();
+    record_one_pushed_branch(&f);
+    let (first_run, first_head) = (f.source.run_id.clone(), f.head.clone());
+    let checkout = republish_with_a_changed_head(&mut f);
+    requeue_after_expired_wait(&mut f, &checkout);
+    assert_ne!(f.source.run_id, first_run);
+    hold_from_drains(&f);
+    let merge = external_merge(&f);
+    let mut superseded = merge.clone();
+    superseded.head_sha = first_head;
+    assert_refused(
+        &runtime_with_merge(&f, Some(superseded), None),
+        &f.task,
+        "the head of the first delivery",
+    );
+    let runtime = runtime_with_merge(&f, Some(merge.clone()), None);
+    let settled = task::settle_externally_merged_task(&runtime, &f.task).unwrap();
+    assert_eq!(settled.previous_status, TaskStatus::Backlog);
+    assert_eq!(settled.merge_commit, merge.merge_commit);
+    assert_eq!(
+        task::get_task(runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Done
+    );
+}
+
+/// The same undo must not carry a change of what the task delivers past the
+/// record: another tag written with the hold, or a new description.
+fn a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold() {
+    for changed in ["tag", "description"] {
+        let f = requeued_publisher();
+        hold_from_drains_with(&f, (changed == "tag").then_some("security"));
+        if changed == "description" {
+            orbit_core::adapter::tool_execution::run_tool(
+                &f.runtime,
+                "orbit.task.update",
+                json!({"id": f.task, "description": "Deliver something else."}),
+            )
+            .unwrap();
+        }
+        let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
+        let error = task::settle_externally_merged_task(&runtime, &f.task)
+            .expect_err(changed)
+            .to_string();
+        assert!(
+            error.contains("no delivery pull request recorded"),
+            "{changed}: {error}"
+        );
+        assert_eq!(
+            task::get_task(runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Backlog,
+            "{changed}"
+        );
+    }
+}
+
+/// Only selectors a recorded recovery had added can be put back. An entry
+/// that claims to release one the task always had hides no change of scope.
+fn a_release_of_a_selector_no_recovery_added_hides_no_change() {
+    let f = requeued_publisher();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let removed = task.context_files.first().expect("a selector").clone();
+    let kept: Vec<_> = task.context_files.into_iter().skip(1).collect();
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({"id": f.task, "context_files": kept}),
+    )
+    .unwrap();
+    append_history(
+        &f,
+        orbit_types::task::RECOVERY_CONTEXT_RECONCILED_EVENT,
+        Some(json!({"selectors": [removed]}).to_string()),
+    );
+    let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
+    assert_refused(&runtime, &f.task, "a release without its widening");
+}
+
+/// A resumed delivery pushes the branch its first run opened. The shared
+/// fixture names another branch in the first run, which no pull request shows.
+fn record_one_pushed_branch(f: &Fixture) {
+    let runs = f
+        .runtime
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            task_id: Some(f.task.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    for run in runs.iter().filter(|run| run.run_id != f.source.run_id) {
+        let Some(mut state) =
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &run.run_id).unwrap()
+        else {
+            continue;
+        };
+        if state.pipeline["push"]["branch"].is_string() {
+            state.pipeline["push"]["branch"] = json!(f.branch);
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &state).unwrap();
+        }
+    }
+}
+
+/// The admission pass that takes a recovery-added selector off the task once
+/// the published candidate does not need it.
+fn release_recovery_context(f: &Fixture) {
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["headRefName"] = json!(f.branch);
+    answer["headRefOid"] = json!(f.head);
+    std::fs::write(&f.answer, answer.to_string()).unwrap();
+    let runtime = runtime_with_merge(f, None, None);
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .run_deterministic(
+            "list_backlog_tasks",
+            &json!({}),
+            &json!({}),
+            orbit_tools::ToolContext::default(),
+        )
+        .unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert!(
+        !task.context_files.contains(&"file:stale.txt".to_string()),
+        "{:?}",
+        task.context_files
+    );
+}
+
+fn hold_from_drains(f: &Fixture) {
+    hold_from_drains_with(f, None);
+}
+
+fn hold_from_drains_with(f: &Fixture, extra_tag: Option<&str>) {
+    let mut tags = task::get_task(f.runtime.stored(), &f.task).unwrap().tags;
+    tags.extend(extra_tag.map(str::to_string));
+    tags.push(orbit_types::task::NO_DRAIN_TAG.into());
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({
+            "id": f.task,
+            "tags": tags,
+            "hold": {"reason": "Landed by hand", "until": "The merge settles the task"},
+        }),
+    )
+    .unwrap();
 }
 
 fn local_base_refresh_without_publication_checkpoint_stays_unsettled() {
@@ -587,6 +964,7 @@ fn settlement_refuses_a_task_in_another_workspace() {
         .unwrap(),
         Arc::new(MergeObserver {
             merge: Some(merge),
+            checks: |_| {},
             before_read: Mutex::new(None),
         }),
     );
@@ -624,4 +1002,13 @@ crate::scenario_table!(
     an_empty_policy_holds_settlement_on_every_reported_check,
     an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check,
     unreported_checks_from_apply_configured_gates_are_not_overwritten
+);
+
+crate::scenario_table!(
+    published_settlement_after_system_changes,
+    a_requeued_publication_settles_after_its_context_is_released_or_held,
+    a_requeued_publication_needs_its_required_checks_to_settle,
+    a_twice_requeued_publication_settles_only_at_its_last_published_head,
+    a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold,
+    a_release_of_a_selector_no_recovery_added_hides_no_change,
 );

@@ -1138,11 +1138,15 @@
         },
         "delivery_pr": {
           "type": "integer",
-          "description": "Operator only: link a manual PR; needs delivery_head and no description, criteria, run or artifact edit."
+          "description": "Gated: link a PR; needs delivery_head."
         },
         "delivery_head": {
           "type": "string",
           "description": "Full PR head SHA."
+        },
+        "delivery_reading": {
+          "type": "string",
+          "description": "Reading reference."
         },
         "lands_nothing": {
           "type": "string",

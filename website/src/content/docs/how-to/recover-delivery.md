@@ -390,7 +390,7 @@ The sweep retries a stop only when all of these hold:
   alone releases no other stop. Once the gate clears, the landing job still
   rechecks the candidate and every gate before it merges.
 
-Explicit retries count toward the same three. **Retry landing** and
+Explicit retries count toward the same three. **Try landing again** and
 `orbit task retry-handoff` each open the next attempt, and the sweep stops once
 attempt 4 exists. An explicit retry from attempt 1 therefore leaves the sweep
 two retries. An explicit retry stays available after the sweep's retries are
@@ -398,7 +398,7 @@ spent.
 
 For any other stop, such as a conflict, a candidate failure or a review refusal,
 the sweep does not retry. Resolve the cause the stop names, then retry with
-**Retry landing** or `orbit task retry-handoff`. The retry names the attempt,
+**Try landing again** or `orbit task retry-handoff`. The retry names the attempt,
 candidate and base commits accepted for that handoff. The request must match
 that exact stopped attempt and those immutable commit pins. Before reserving the
 retry, Orbit reads the pull request's current forge head again. That head may

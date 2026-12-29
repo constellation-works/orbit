@@ -781,6 +781,13 @@ fn handoff_approval_respects_open_revision_decisions() {
                 let replay = server.send("POST", uri, body);
                 assert!(replay.status().is_success());
                 assert_eq!(count_authorizations(), 1);
+                let console = body_json(get(
+                    &server,
+                    "/distributed/claims?workspace=ws_http_fixture&state=all&detail=true",
+                ));
+                assert_eq!(console["distributed_completion"], "review", "{console}");
+                let landing = &console["claims"][0]["handoff"]["landing"];
+                assert_eq!(landing["automatic_retries_spent"], false, "{console}");
             }
         },
     );

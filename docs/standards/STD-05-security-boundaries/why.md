@@ -49,6 +49,8 @@ Orbit's `SECURITY.md` states the resulting policy: canonicalize the target, or t
 
 **R14.** *Candidate S3.* F2026-08-081: a variable with a secret-bearing name held an ordinary English word. Value matching then replaced every plain-English use of that word in a stored task summary with `[REDACTED_ENV]`, corrupting the record. ORB-12084: an unanchored provider-key pattern matched inside an ordinary hyphenated identifier and truncated it mid-word in a stored task. Over-redaction destroys the audit trail that redaction is meant to protect, and it teaches operators to turn redaction off. Orbit therefore skips values shorter than four characters and a small set of ordinary words, and it anchors credential patterns so they do not match inside identifiers.
 
+A shape alone can match an innocent fragment of an identifier. A known live secret still leaks if a caller joins it to a prefix or suffix. The ordinary-word rule still applies when deciding which values are secrets.
+
 **R15.** *Source: Orbit positioning, not a tacit candidate.* `docs/principles/01-positioning.md` lists "Bring-your-own-credentials" as a non-negotiable: "API keys belong to the operator; Orbit is pass-through." `docs/principles/02-data-handling.md`: "Orbit never stores a provider key in its own state." A copy of a credential in the tool's state is one more place to leak from, and one more place a rotation misses.
 
 **R16.** *Candidate S4.* A browser on the same machine can reach a loopback socket. DNS rebinding makes an attacker's hostname resolve to `127.0.0.1`, so the browser treats the response as same-origin:

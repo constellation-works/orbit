@@ -3,7 +3,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, git_command, git_common_dir, run_git};
-use orbit_common::governance::authorization::INPUT_DEPENDENT_OPERATION_FLOORS;
+use orbit_common::governance::authorization::{
+    INPUT_DEPENDENT_OPERATION_FLOORS, TASK_LINK_DELIVERY_OPERATION_ID,
+};
 use orbit_tools::ToolContext;
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::tool_allowed;
@@ -131,11 +133,27 @@ impl Host {
                 Some(name),
             )?;
         }
-        self.authorize_input_floors(
+        // `machine.delivery.agent_link` opens the delivery link floor, alone,
+        // to an identified agent session. Every other floor the input meets
+        // still applies, and the handler records the admission.
+        let link_opened = INPUT_DEPENDENT_OPERATION_FLOORS.iter().any(|floor| {
+            floor.operation == TASK_LINK_DELIVERY_OPERATION_ID && floor.applies(name, input)
+        }) && self.delivery_link_open_to(
+            &tool_context.session_context,
+            &self.session_record_actor(
+                &tool_context.session_context,
+                resident_cycle_run_id(tool_context).as_deref(),
+                None,
+                tool_context.agent_name.as_deref(),
+                tool_context.model_name.as_deref(),
+            ),
+        )?;
+        self.authorize_floors_except(
             name,
             input,
             &tool_context.session_context,
             capability_enforcement,
+            link_opened.then_some(TASK_LINK_DELIVERY_OPERATION_ID),
         )
     }
 
@@ -150,9 +168,22 @@ impl Host {
         session_context: &ToolSessionContext,
         capability_enforcement: CapabilityEnforcement,
     ) -> Result<(), OrbitError> {
+        self.authorize_floors_except(name, input, session_context, capability_enforcement, None)
+    }
+
+    /// [`Self::authorize_input_floors`], leaving out the one operation the
+    /// caller was already admitted to by other means.
+    fn authorize_floors_except(
+        &self,
+        name: &str,
+        input: &Value,
+        session_context: &ToolSessionContext,
+        capability_enforcement: CapabilityEnforcement,
+        admitted: Option<&str>,
+    ) -> Result<(), OrbitError> {
         for floor in INPUT_DEPENDENT_OPERATION_FLOORS
             .iter()
-            .filter(|floor| floor.applies(name, input))
+            .filter(|floor| floor.applies(name, input) && Some(floor.operation) != admitted)
         {
             let act_target = match (name, floor.operation) {
                 (

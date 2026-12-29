@@ -6,7 +6,7 @@
 //! that response by provider field name. Unknown fields are ignored.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::PrInfrastructureEvidence;
+use orbit_types::workflow::{PrInfrastructureEvidence, RequiredGate};
 use serde_json::Value;
 
 use super::ReadView;
@@ -71,6 +71,9 @@ impl CurrentGatesAnswer {
 #[derive(Debug)]
 pub(in crate::executor::automation::vcs) struct PolicyGates {
     pub(in crate::executor::automation::vcs) failed_workflow_runs: Vec<PrInfrastructureEvidence>,
+    /// Policy-required checks named by the base branch's effective rules and
+    /// classic branch protection.
+    pub(in crate::executor::automation::vcs) required: Vec<RequiredGate>,
     /// Policy-required checks the head has not reported at all.
     pub(in crate::executor::automation::vcs) missing: Vec<String>,
     /// Policy-required checks the head reported still running, with no
@@ -124,6 +127,7 @@ impl PolicyGates {
             .unwrap_or_default();
         Ok(Self {
             failed_workflow_runs,
+            required,
             missing,
             pending,
             failed,
@@ -131,11 +135,6 @@ impl PolicyGates {
             head_workflow_present,
         })
     }
-}
-
-struct RequiredGate {
-    context: String,
-    app_id: Option<u64>,
 }
 
 struct GateCheckRun {

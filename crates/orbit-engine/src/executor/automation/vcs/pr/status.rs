@@ -17,6 +17,17 @@ enum Source<'a> {
     Private(Box<dyn Reader + 'a>),
 }
 
+/// Answer from a red-base hold PR status probe without REST rollup fallback.
+pub(in crate::executor::automation::vcs) enum HoldStatus {
+    /// PR status with GraphQL rollup (or no deferred REST fallback).
+    Ready(PullRequestStatus),
+    /// GraphQL could not return the rollup without REST fallback (executor
+    /// fault or truncation). PR metadata is fresh; head checks were not read.
+    RollupUnavailable(PullRequestStatus),
+    /// GraphQL rollup reported a different head SHA than the PR view.
+    HeadMoved,
+}
+
 /// A borrowed view with no publication or merge capability.
 pub struct ReadView<'a> {
     source: Source<'a>,
@@ -100,6 +111,31 @@ impl<'a> ReadView<'a> {
             deadline_ms,
         })?;
         Ok(PullRequestStatus::from_status_response(&answer))
+    }
+
+    /// Read PR merge/review fields and GraphQL rollup without falling back to
+    /// the multi-call REST rollup during an established red-base hold.
+    pub(in crate::executor::automation::vcs) fn hold_status(
+        &self,
+        workspace: &Path,
+        number: &str,
+        deadline_ms: Option<u64>,
+    ) -> Result<HoldStatus, OrbitError> {
+        let answer = self.read(Query::HoldStatus {
+            workspace,
+            number,
+            deadline_ms,
+        })?;
+        let deferred = answer.get("rollup_deferred").and_then(Value::as_str);
+        if deferred == Some("head_moved") {
+            return Ok(HoldStatus::HeadMoved);
+        }
+        let status = PullRequestStatus::from_status_response(&answer);
+        if deferred.is_some() {
+            Ok(HoldStatus::RollupUnavailable(status))
+        } else {
+            Ok(HoldStatus::Ready(status))
+        }
     }
 
     pub(in crate::executor::automation::vcs) fn required_checks(
@@ -215,6 +251,21 @@ impl Query<'_> {
                     "deadline_ms":deadline_ms, "identity_only":true
                 }),
             ),
+            Self::HoldStatus {
+                workspace,
+                number,
+                deadline_ms,
+            } => {
+                let mut input = json!({
+                    "pr": number,
+                    "workspace_path": workspace.to_string_lossy(),
+                    "no_rest_rollup": true,
+                });
+                if let Some(deadline) = deadline_ms {
+                    input["deadline_ms"] = json!(deadline);
+                }
+                (operations::PR_STATUS, input)
+            }
             Self::RequiredChecks(input) => (operations::PR_REQUIRED_CHECKS, input),
             Self::CommitCheckRuns(input) => (operations::CI_COMMIT_CHECK_RUNS, input),
             Self::CurrentGates(input) => (operations::CI_CURRENT_GATES, input),

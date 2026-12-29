@@ -326,6 +326,17 @@ source of the value (**Default**, **Unset**, **Workspace**, **Global**, or
 **Environment**), and **Edit**. A key you cannot change here shows
 **Read-only** with the reason.
 
+The muted line beneath a row's effective value shows its accepted form and
+lower-layer values. Only a lower-layer list of rules is summarized by its
+entry count; other lower-layer values, including key/value tables, are
+printed in full on the row. **Edit** opens the full values at each layer
+and the value you would get if the setting were removed.
+
+Table values show their first three rules in the row, with **N more** for the
+rest. A rule with a long path list has its own **N more paths** disclosure
+after the first three paths. This per-rule disclosure is separate from the
+outer **N more** control for the remaining rules.
+
 Routines, auto-task definitions, and the workspace registry (`base_branch`,
 `ship_mode`) are not editable here; **Workflow** shows the registry values
 read-only. Writes need an

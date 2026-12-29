@@ -22,7 +22,7 @@ pub(in crate::executor::automation::vcs) const GITHUB_TRANSIENT_RETRY_DELAY: Dur
 /// PR lists, views and status, repository identity and merge capabilities,
 /// and CI and check-annotation reads without a completion deadline. Task-derived
 /// label create and add operations are idempotent: create accepts an existing
-/// label and edit only adds labels, so an ambiguous response can be retried.
+/// label and the add leaves other labels alone, so an ambiguous response can be retried.
 /// Deadline-bounded reads retain their caller's observation recovery.
 /// `pr_open` calls
 /// `PR_LIST` and `PR_VIEW` to check for an existing PR before deciding whether

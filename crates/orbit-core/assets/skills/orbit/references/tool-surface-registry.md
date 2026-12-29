@@ -76,11 +76,13 @@ failed steps by default, or the full log, plus runner checkout evidence.
   `0600` file, written through a staging file and renamed into place. Agent
   sandboxes mask the directory, so an agent reads a cached log only through this
   tool's bounded, redacted response.
-- **Redaction.** Before any byte is stored, each span the response redactor would
-  rewrite is overwritten with `*` bytes of the same length, so byte and line
-  coordinates stay those of the log GitHub served. Every read of a cached log, the
-  read that fills the cache included, renders from that masked copy, so a cold and
-  a warm read return the same output.
+- **Terminal controls and redaction.** Terminal escape sequences and control
+  characters are removed before any log is returned or stored; tab, CR and LF stay.
+  Each span the response redactor rewrites is overwritten with `*` bytes of the same
+  length, keeping coordinates. Byte and line coordinates and
+  `total_bytes` count the log without those sequences. Every read of a cached log,
+  including the read that fills the cache, renders from that masked copy, so cold
+  and warm reads match.
 - **Read rules.** Every read first asks GitHub for the job's or run's status under
   the caller's current credential and checkout. The cache serves a read only when
   that request succeeds and reports the job or run completed. Keys use the host and

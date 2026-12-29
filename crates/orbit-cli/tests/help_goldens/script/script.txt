@@ -5,9 +5,9 @@ Usage: orbit script [OPTIONS] <COMMAND>
 Commands:
   list     List workspace scripts with their entry, digest and grant state
   show     Show one script's manifest facts, grant and staleness
+  history  List recent attempts of one script, refusals included
   grant    Grant one script at its current manifest and entry digests
   revoke   Revoke one script's grant on this host
-  history  List recent attempts of one script, refusals included
 
 Options:
   -h, --help  Print help (-h prints a summary)

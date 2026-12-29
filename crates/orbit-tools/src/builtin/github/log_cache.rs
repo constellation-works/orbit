@@ -1,13 +1,14 @@
 //! A host-side copy of completed GitHub Actions logs, so paging one log in
 //! windows downloads it once instead of once per window.
 //!
-//! The cache holds a *masked* copy of the bytes `gh run view --log*` printed,
-//! never the source itself and never a rendered excerpt: before any byte
-//! reaches the disk, staging files included, every span the response redactor
-//! would rewrite is overwritten with `*` bytes of the same length
-//! ([`RedactedLog`] is the only thing [`LogCache::put`] accepts). Lengths and
-//! line breaks are kept, so byte and line coordinates, step sections and
-//! failure regions are those of the source. Every read of a cacheable log, the
+//! The cache holds a *masked* copy of the bytes `gh` printed, never the source
+//! itself and never a rendered excerpt: before any byte reaches the disk,
+//! staging files included, terminal control sequences are removed and every
+//! span the response redactor would rewrite is overwritten with `*` bytes of
+//! the same length ([`RedactedLog`] is the only thing [`LogCache::put`]
+//! accepts). Masking keeps lengths and line breaks, so byte and line
+//! coordinates, step sections and failure regions are those every read reports
+//! for the log without its control sequences. Every read of a cacheable log, the
 //! read that fills the cache included, replays the masked copy through the
 //! same collector, so a cold and a warm read return the same result.
 //!
@@ -46,6 +47,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use super::terminal::without_terminal_controls;
 use crate::github_run_log_cache::{GITHUB_RUN_LOG_CACHE_DIR, remove_legacy_github_run_log_cache};
 
 /// Total bytes the cache directory may hold. A log is at most 8 MiB (the
@@ -114,20 +116,24 @@ impl LogCacheKey {
     }
 }
 
-/// A completed log with every span the response redactor rewrites masked: the
-/// only form the cache persists.
+/// A completed log without terminal control sequences and with every span the
+/// response redactor rewrites masked: the only form the cache persists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RedactedLog(Vec<u8>);
 
 impl RedactedLog {
-    /// Mask the source bytes `gh` printed, byte for byte. In each line the
-    /// redactor changes, the span between the first and last changed byte
-    /// becomes `*` (a line that is not UTF-8 is masked whole), so what is left
-    /// is text the redacted response shows anyway.
+    /// Remove terminal control sequences from the source bytes `gh` printed,
+    /// then mask the rest byte for byte. In each line the redactor changes,
+    /// the span between the first and last changed byte becomes `*` (a line
+    /// that is not UTF-8 is masked whole), so what is left is text the redacted
+    /// response shows anyway.
     ///
     /// `None` when masking line by line would leave something the redactor
     /// finds only across lines: such a log is not cached.
     pub(crate) fn from_source(source: &[u8]) -> Option<Self> {
+        // First, so a sequence inside a secret cannot hide it from the redactor.
+        let source = without_terminal_controls(source);
+        let source = source.as_ref();
         let text = String::from_utf8_lossy(source);
         let redacted = redact_all(&text);
         if redacted == text {

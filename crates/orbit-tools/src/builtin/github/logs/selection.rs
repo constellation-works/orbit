@@ -18,6 +18,11 @@ pub const MAX_EVIDENCE_LINES: usize = 40;
 /// handful of them and keeps the extra query cost proportional to the run.
 const DEFAULT_MAX_FALLBACK_JOBS: usize = 3;
 
+/// Lets `gh api` print a raw response that holds terminal escape sequences.
+/// GitHub CLI 2.108.0 refuses such a response without it; earlier releases
+/// refuse the flag itself as unknown, before making any request.
+const ALLOW_ESCAPE_SEQUENCES_FLAG: &str = "--allow-escape-sequences";
+
 /// The bytes came from the run-scoped `gh run view --log*` read.
 pub const SOURCE_RUN_LOG: &str = "run_log";
 
@@ -170,6 +175,7 @@ impl RunLogRequests {
                 "api".to_string(),
                 "--method".to_string(),
                 "GET".to_string(),
+                ALLOW_ESCAPE_SEQUENCES_FLAG.to_string(),
                 format!("repos/{}/actions/jobs/{job_id}/logs", self.repository),
             ],
             ..self.run_log.clone()
@@ -189,6 +195,30 @@ impl RunLogRequests {
             ..self.run_log.clone()
         }
     }
+}
+
+/// `request` for a `gh` that failed with `diagnostic` because it does not know
+/// [`ALLOW_ESCAPE_SEQUENCES_FLAG`], and so prints the log without it. `None`
+/// when the failure is anything else, or when `request` does not carry the
+/// flag, so a retry cannot loop.
+pub(super) fn without_unknown_escape_flag(
+    request: &ExecRequest,
+    diagnostic: &str,
+) -> Option<ExecRequest> {
+    let unknown = format!("unknown flag: {ALLOW_ESCAPE_SEQUENCES_FLAG}");
+    if !diagnostic.contains(&unknown)
+        || !request
+            .args
+            .iter()
+            .any(|arg| arg == ALLOW_ESCAPE_SEQUENCES_FLAG)
+    {
+        return None;
+    }
+    let mut request = request.clone();
+    request
+        .args
+        .retain(|arg| arg != ALLOW_ESCAPE_SEQUENCES_FLAG);
+    Some(request)
 }
 
 fn optional_usize(input: &Value, key: &str) -> Result<Option<usize>, OrbitError> {
