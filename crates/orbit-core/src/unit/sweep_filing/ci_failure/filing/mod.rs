@@ -41,6 +41,9 @@ mod file_clusters;
 mod report;
 mod snapshot;
 
+use orbit_types::workflow::{CiEvidenceField, CiEvidenceId, CiEvidenceRateLimit, CiRetryableError};
+use serde_json::Value;
+
 pub(crate) use entry::file_ci_failure_tasks;
 /// Prefix of the dedupe tag, completed by the failure key.
 pub(crate) use orbit_types::task::CI_FAILURE_KEY_TAG_PREFIX;
@@ -78,3 +81,23 @@ pub(super) const DESCRIPTION_LOG_BYTES: usize = 4_000;
 
 /// Runs listed per cluster in the description.
 pub(super) const MAX_LISTED_RUNS: usize = 6;
+
+/// The report stays opaque at the wire boundary; incident decisions do not.
+struct FilingOutcome {
+    report: Value,
+    deferral: Option<FilingDeferral>,
+}
+
+enum FilingDeferral {
+    CollectionIncomplete {
+        retryable_errors: Vec<CiRetryableError>,
+        audit: Value,
+    },
+    RateLimited {
+        rate_limit: CiEvidenceRateLimit,
+    },
+    RunEvidenceIncomplete {
+        deferred_count: usize,
+        run_ids: Vec<CiEvidenceField<CiEvidenceId>>,
+    },
+}

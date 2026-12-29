@@ -67,9 +67,12 @@ pub fn read_run_log(
     })
 }
 
-/// Read the same bounded log, with a caller guard before every subprocess,
-/// including metadata and per-job fallback reads. The guard may clamp the
-/// request timeout or refuse an exhausted absolute budget.
+/// Read the same bounded log, with the caller guard before every read,
+/// including metadata and per-job fallback reads. An older-CLI retry without
+/// `--allow-escape-sequences` reuses the admitted request and remaining
+/// deadline without another guard call; a 401 replacement is guarded again.
+/// The guard may clamp the request timeout or refuse an exhausted absolute
+/// budget.
 pub fn read_run_log_guarded(
     env: &orbit_common::Env,
     requests: &RunLogRequests,

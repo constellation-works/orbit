@@ -87,7 +87,8 @@ pub use catalog_command::{JobCatalog, JobRunsPage};
 pub(crate) use claimed::{
     ClaimedLeaf, authorize_claimed_leaf, captured_final_validation_commands,
     claim_validation_gates, claimed_leaf_admission, claimed_leaf_in_final_recovery,
-    current_claimed_leaf, host_validation_gates, live_claimed_leaf, local_validation_gates,
+    current_claimed_leaf, delivery_pr_config, host_validation_gates, live_claimed_leaf,
+    local_pull_request_settings, local_validation_gates,
 };
 pub(crate) use failure::{failure_root_line, failure_root_sentence};
 pub use history::{

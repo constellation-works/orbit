@@ -11,6 +11,7 @@ mod review;
 use orbit_engine::RunSettings;
 use std::sync::Arc;
 
+use crate::app::run::delivery_pr_config;
 use crate::app::run::ensure_run_not_terminal;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Base;
@@ -100,7 +101,7 @@ impl<'a> EngineHost<'a> {
             ),
             data_root: runtime.base().data_root_path().to_path_buf(),
             actor_model_identity: actor_model_identity(runtime.base()),
-            pr_config: runtime.base().pr_config().clone(),
+            pr_config: delivery_pr_config(runtime),
         };
         Self {
             runtime,
