@@ -127,7 +127,7 @@ A task settles only when all of these hold:
 Merging a pull request by hand is not an approval, however it was delivered. The task stays open while an operator decision is open, a completion hold is recorded or a `completion.hold` rule matches the merged diff. The sweep and `settle-merged` refuse alike. A blocked task's triage question is not such a decision: the merged delivery answers it.
 
 - For a recorded hold, review the merged change, then run `orbit task update <task-id> --approve`.
-- For a rule, approve the task the same way, or [link the merged head](#a-pull-request-you-opened-by-hand), which approves that head.
+- For a rule, approve the task the same way, or [link the merged head](#a-pull-request-you-opened-by-hand) in your own name, which approves that head. A link an agent writes approves nothing, also from a session you served with operator authority.
 - For a decision, answer it. A later pass settles.
 
 ### Which pull requests count
@@ -249,6 +249,7 @@ No second command closes the task. The owner sweep and `orbit task settle-merged
 Linking is the governed operation `orbit.task.link_delivery`. Orbit checks it where it checks every tool call and records each decision in the audit log.
 
 - An operator's own command is admitted, as is a session the operator served with operator authority. The link records which it was, and the history entry names its writer: the person, or the session's agent with its seat and model. No agent writes as a person.
+- Only a link in a person's own name approves the head it names against a `completion.hold` rule. A link an agent writes hands the pull request in, and a task a rule keeps for you stays in review until you approve it or link the head yourself. It never replaces your own link of the same head.
 - A managed run, a runner, automation and any caller nothing identifies are refused with `capability_denied`, and so is an agent's own session unless [this host lets it link](#a-session-the-host-lets-link). A name, a label, a comment or `ORBIT_OPERATOR` in an agent's shell grants nothing.
 - A session served with operator authority that names no agent is refused with `policy_denied`, because its link could not be attributed to a writer. Link from a session whose client identifies its agent, or from your terminal. Settlement applies the same rule when it reads a link, so no link is recorded that could never settle.
 - An agent that is refused raises the update as an `orbit` act with `orbit.decision` (`action: "raise"`). The `[acts]` table never lets an agent link.

@@ -275,8 +275,29 @@ fn command_with(
 
 /// The operator's own `orbit task update` with `fields`, under the recorded
 /// operator override a test process stands in for a terminal with.
-fn operator_command(fx: &Fixture, task: &str, fields: Value) -> Result<(), OrbitError> {
+pub(super) fn operator_command(fx: &Fixture, task: &str, fields: Value) -> Result<(), OrbitError> {
     command_in(fx, &[("ORBIT_OPERATOR", "1")], task, fields)
+}
+
+/// [`operator_command`] for a caller that already holds the process's one
+/// environment scope: the operator's environment is given to the runtime.
+pub(super) fn operator_command_under_a_scope(
+    fx: &Fixture,
+    task: &str,
+    mut fields: Value,
+) -> Result<(), OrbitError> {
+    let vars = orbit_common::Env::capture()
+        .utf8_vars()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .chain([("ORBIT_OPERATOR".to_string(), "1".to_string())])
+        .collect::<Vec<_>>();
+    let runtime = orbit_core::test_support::with_runtime_env(
+        fx.runtime.clone(),
+        orbit_common::Env::from_vars(vars),
+    );
+    fields["id"] = json!(task);
+    fields[TASK_CLI_OPTIONS_PARAM] = json!({});
+    cli_update_task(&runtime, fields)
 }
 
 /// The authorization decisions recorded for the link operation, oldest first.

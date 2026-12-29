@@ -288,11 +288,11 @@ pub fn land_task_pull_request(
     let replacement = publication
         .as_ref()
         .is_some_and(|proof| proof.replaced_head.is_some());
-    // An operator's link approves the head it names, which answers a rule.
+    // The operator's own link approves the head it names, which answers a rule.
     let approved_head = candidate
         .manual_link
         .as_ref()
-        .filter(|linked| linked.link.is_operators() && linked.link.pull_request == number)
+        .filter(|linked| linked.by_the_operator && linked.link.pull_request == number)
         .map(|linked| linked.link.head_sha.clone());
     // A hold keeps its task open after any merge, so none is sent for a pull
     // request whose delivery run carried a held task.

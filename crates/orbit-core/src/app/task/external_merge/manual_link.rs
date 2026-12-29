@@ -95,7 +95,7 @@ impl ManualLinkAuthority {
     /// decide by this, so no link is recorded that settlement would not read.
     fn fits_writer(self, by: &str, actor: Option<&RecordActor>) -> bool {
         let by = by.trim();
-        let agent = all_agent_families().contains(&by) || agent_from_model(by).is_some();
+        let agent = names_an_agent(by);
         if self == Self::AgentSession {
             return agent
                 && actor.is_some_and(|actor| {
@@ -115,6 +115,22 @@ impl ManualLinkAuthority {
                 }
             })
     }
+}
+
+/// Whether `by` is the label of an agent family or of one of its models.
+fn names_an_agent(by: &str) -> bool {
+    let by = by.trim();
+    all_agent_families().contains(&by) || agent_from_model(by).is_some()
+}
+
+/// Whether the operator made this link in their own name: the writer is no
+/// agent. A session served with operator authority writes an operator's link
+/// too, but an agent wrote that one, and it answers no rule that keeps the
+/// task for the operator.
+fn made_by_the_operator(link: &ManualDeliveryLink, by: &str, actor: Option<&RecordActor>) -> bool {
+    link.is_operators()
+        && !names_an_agent(by)
+        && actor.is_none_or(|actor| actor.actor_kind == RecordActorKind::Human)
 }
 
 /// What an admitted caller states when linking: the pull request, the exact
@@ -277,6 +293,9 @@ pub(super) struct LinkedManualDelivery {
     pub(super) link: ManualDeliveryLink,
     pub(super) by: String,
     pub(super) at: DateTime<Utc>,
+    /// Whether the operator made it in their own name, so that it approves
+    /// the head against a `completion.hold` rule.
+    pub(super) by_the_operator: bool,
 }
 
 impl LinkedManualDelivery {
@@ -394,7 +413,7 @@ pub(crate) fn is_operator_link(entry: &TaskHistoryEntry) -> bool {
 /// unreadable link names none.
 pub(crate) fn linked_delivery_head(history: &[TaskHistoryEntry]) -> Option<LinkedDeliveryHead> {
     let (_, linked) = newest_link(history).ok()??;
-    let by_operator = linked.link.is_operators();
+    let by_operator = linked.by_the_operator;
     Some(LinkedDeliveryHead {
         pull_request: linked.link.pull_request,
         url: linked.link.url,
@@ -426,9 +445,11 @@ fn newest_link(
         {
             continue;
         }
+        let by_the_operator = made_by_the_operator(&link, &entry.by, entry.actor.as_deref());
         return Ok(Some((
             index,
             LinkedManualDelivery {
+                by_the_operator,
                 link,
                 by: entry.by.clone(),
                 at: entry.at,
@@ -722,6 +743,16 @@ pub(crate) fn manual_delivery_link_entry(
     if let Some((index, standing)) = standing {
         let since = &history[index..];
         if standing.link.same_delivery(&link) && !shelved_since(since) {
+            return Ok(None);
+        }
+        // An agent's link of the head the operator linked themself would take
+        // their approval back.
+        if standing.by_the_operator
+            && !made_by_the_operator(&link, by, actor.as_deref())
+            && standing.link.pull_request == link.pull_request
+            && standing.link.head_sha == link.head_sha
+            && !shelved_since(since)
+        {
             return Ok(None);
         }
         if link.session.is_some() {

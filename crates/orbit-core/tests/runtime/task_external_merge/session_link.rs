@@ -30,6 +30,7 @@ crate::scenario_table!(
     a_session_link_written_late_closes_nothing,
     a_session_link_stands_over_no_hold_decision_or_review,
     a_session_link_is_held_by_a_hold_rule_that_matches_its_diff,
+    a_rule_is_not_answered_by_a_link_an_agent_writes,
     a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt,
     a_recorded_task_hold_keeps_a_session_link_open,
     an_answered_decision_re_surfaces_the_refusal_under_since
@@ -760,13 +761,34 @@ fn a_session_link_is_held_by_a_hold_rule_that_matches_its_diff() {
                     .any(|cmd| cmd.contains(&format!("task show {task}"))),
                 "{item}"
             );
-            link(&fx, &task, REVIEW_PR, &head).expect("the operator approves the head");
+            operator_command(&fx, &task, link_fields(REVIEW_PR, &head))
+                .expect("the operator approves the head");
             assert_eq!(fx.settle_all().len(), 1, "the operator's link ends it");
         } else {
             assert_eq!(fx.settle_all().len(), 1, "a rule that does not match");
             fx.assert_done(&task, "no rule matched");
         }
     }
+}
+
+/// A rule that keeps the task for the operator is answered by the link they
+/// make themself, not by one an agent writes in a session served with their
+/// authority, which never takes their approval back either.
+fn a_rule_is_not_answered_by_a_link_an_agent_writes() {
+    let (fx, task) = merged_under_a_path_rule("guarded.txt");
+    let head = links(&fx, &task).pop().unwrap()["head_sha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    link(&fx, &task, REVIEW_PR, &head).expect("the captain links");
+    let case = "an agent's link from an operator session";
+    assert_doubt(&fx, &task, "approval_insufficient", "owner sign-off", case);
+
+    operator_command(&fx, &task, link_fields(REVIEW_PR, &head))
+        .expect("the operator links it themself");
+    link(&fx, &task, REVIEW_PR, &head).expect("and the captain links it again");
+    assert_eq!(fx.settle_all().len(), 1);
+    fx.assert_done(&task, "closed on the operator's own link");
 }
 
 fn a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt() {

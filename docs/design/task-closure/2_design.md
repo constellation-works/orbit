@@ -180,10 +180,11 @@ the merge is read refuses that pass. The owner landing job asks the same before 
 delivery somebody else merged or landed, and stops while one stands
 ([review settings](../../config/11-review.md#holds-on-other-routes)).
 
-**What the linked route asks.** An operator's link names a head, and is the operator's approval of
-it, written before or after the merge. So it answers a matching rule. It does not answer a
-recorded hold or an open decision. Every session the host serves with operator authority writes an
-operator's link. A session's link answers none of the three.
+**What the linked route asks.** A link the operator makes themself, in their own name, names a
+head and is their approval of it, written before or after the merge. So it answers a matching
+rule. It does not answer a recorded hold or an open decision. A link an agent writes answers none
+of the three, whether it comes from a session the host serves with operator authority or from one
+`machine.delivery.agent_link` admits. Such a task waits for the operator's approval.
 
 **An approval names what was read.** Between the first reading and the merge the head changed in
 about 14 of the first 23 hand-built tasks (the landing session's estimate): findings were
@@ -196,7 +197,8 @@ before the merge.
 **A link moves only by an act.** A second link replaces the first, and both stay on record. A
 session's link never replaces an operator's: an operator's link is the operator's approval of a
 head, and a session's link is no approval, so replacing it would take the operator's approval
-back on a session's word. A session replaces a session's link, and the operator replaces
+back on a session's word. For the same reason an agent's link from a served session changes
+nothing when it names the head the operator linked themself. A session replaces a session's link, and the operator replaces
 either. A link from inside a run is refused, so no run approves its own work.
 
 **What a link by a session is not.** Today a link gives no right to merge and is no review.

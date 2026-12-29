@@ -14,7 +14,9 @@ use orbit_types::task::{
 };
 
 use super::auto_landing::delivery_run;
-use super::manual_link::{link, link_fields, open_pr, session, session_update};
+use super::manual_link::{
+    link, link_fields, open_pr, operator_command_under_a_scope, session, session_update,
+};
 use super::*;
 
 crate::scenario_table!(
@@ -840,7 +842,10 @@ fn an_operators_link_approves_its_head_and_a_sessions_link_does_not() {
     delivery.accept(LAND_HEAD, REVIEWER);
     delivery.session_links(LAND_HEAD, AUTHOR);
     delivery.sends(&[ADDED], "a session's link approves nothing");
-    link(fx, &delivery.task, LAND_PR, LAND_HEAD).expect("the operator links it");
+    link(fx, &delivery.task, LAND_PR, LAND_HEAD).expect("the captain links it");
+    delivery.sends(&[], "a link an agent writes approves nothing either");
+    operator_command_under_a_scope(fx, &delivery.task, link_fields(LAND_PR, LAND_HEAD))
+        .expect("the operator links it themself");
     delivery.sends(&[REMOVED], "the operator approved this head");
     delivery.hold();
     delivery.sends(&[ADDED], "a link does not end a hold");
