@@ -415,6 +415,8 @@ fn task_decision_requests_with_audit(
     super::raise::refresh_plugin_decision_states(rt.stored(), &mut requests)?;
     if !derive {
         super::handoff_landing::strip_stored_landing_answers(&mut requests);
+        super::admissibility::mark_undo(&mut requests, &|| None);
+        super::admissibility::mark_unchecked_recommendations(&mut requests);
         return Ok(ProjectedDecisionRequests {
             requests,
             unreadable_pilot_evidence,
@@ -429,6 +431,9 @@ fn task_decision_requests_with_audit(
         manifest,
         &mut requests,
     )?;
+    super::admissibility::mark_undo(&mut requests, &|| {
+        task::finished_change_at_stake(rt, task, history)
+    });
     super::admissibility::recheck_open_decision_requests(rt, task, history, &mut requests);
     Ok(ProjectedDecisionRequests {
         requests,

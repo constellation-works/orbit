@@ -10,18 +10,63 @@ use orbit_core::app::task::{
 };
 use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::runtime::task_pr_forge::{
+    ForgePullRequest, LeasePullRequest, PullRequestBlockers, TaskPrForge,
+};
 use orbit_core::test_support::{EngineHost, run_sweep_at};
-use orbit_types::task::DecisionRequestState;
+use orbit_types::task::{DecisionRecommendationSource, DecisionRequestState};
 use orbit_types::workflow::{FinalRecoveryAfter, FinalRecoveryDecision, JobRunState};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::task_delivery::source_repair::assert_card_is_plain;
 use crate::task_delivery::source_repair::escalated_publication::green_forge;
 use crate::task_delivery::source_repair::handoff_requeue;
+use crate::task_delivery::source_repair::held_backlog_act::UnreadableChecksForge;
 use crate::task_delivery::source_repair::published_owner;
 use crate::task_delivery::source_repair::requeue_command::assert_displayed_requeue_commands;
+
+/// A forge that counts the reads of a pull request's checks.
+struct CountingForge(Arc<dyn TaskPrForge>, Arc<AtomicUsize>);
+
+impl TaskPrForge for CountingForge {
+    fn open_pull_requests(&self, repo_root: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        self.0.open_pull_requests(repo_root)
+    }
+
+    fn pull_request_blockers(
+        &self,
+        repo_root: &Path,
+        number: u64,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.pull_request_blockers(repo_root, number)
+    }
+
+    fn lease_pull_request(
+        &self,
+        repo_root: &Path,
+        branch: &str,
+    ) -> Result<Option<LeasePullRequest>, OrbitError> {
+        self.0.lease_pull_request(repo_root, branch)
+    }
+
+    fn authenticated_login(&self, repo_root: &Path) -> Result<String, OrbitError> {
+        self.0.authenticated_login(repo_root)
+    }
+
+    fn close_pull_request(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        comment: &str,
+    ) -> Result<(), OrbitError> {
+        self.0.close_pull_request(repo_root, number, comment)
+    }
+}
 
 /// Discovers only the fixture's workspace for a sweep at a chosen time.
 struct FixtureWorkspace(Run);
@@ -190,6 +235,47 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     let ids: Vec<_> = request.answers.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, ["done", "dismiss"], "{request:?}");
     assert_eq!(request.recommended.as_deref(), Some("dismiss"));
+    // Waiting is Orbit's own advice. Lists, schedulers and residents read it
+    // without asking the forge, so they get it unchecked.
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counting = orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(CountingForge(Arc::new(forge.clone()), reads.clone())),
+    );
+    let listed = task::list_decision_requests(&counting, None, None, false).unwrap();
+    assert_eq!(listed[0].recommended.as_deref(), Some("dismiss"));
+    assert_eq!(
+        listed[0].marks.recommendation.as_ref().unwrap().source,
+        DecisionRecommendationSource::NotChecked
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "a list asks nothing");
+    // Opening the request checks it against the red pull request, once.
+    let recommendation = |rt: &Run| {
+        let shown = task::decision_request_shown(rt, &request.id, None).unwrap();
+        assert_eq!(shown["recommended"], "dismiss");
+        shown["recommendation"].clone()
+    };
+    let checked = recommendation(&counting);
+    assert_eq!(checked["answer"], "dismiss");
+    assert_eq!(checked["source"], "orbit_checked", "{checked}");
+    assert!(checked["checked_at"].is_string(), "{checked}");
+    assert_eq!(reads.swap(0, Ordering::SeqCst), 1);
+    // A forge that cannot be read proves nothing about the other answer.
+    let unreadable = orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(CountingForge(
+            Arc::new(UnreadableChecksForge(forge.clone())),
+            reads.clone(),
+        )),
+    );
+    let unchecked = recommendation(&unreadable);
+    assert_eq!(unchecked["source"], "not_checked", "{unchecked}");
+    assert!(unchecked["checked_at"].is_null(), "{unchecked}");
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        1,
+        "a refused read is not repeated"
+    );
     assert_card_is_plain(request);
     let action = request.operator_detail.as_deref().unwrap_or_default();
     assert!(action.contains("required check"), "{action}");
@@ -220,6 +306,11 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
 
     // Its checks pass on the recorded head after a rerun.
     forge.set(&f.head, &[], &[], &["native"]);
+    assert_eq!(
+        recommendation(&f.runtime),
+        Value::Null,
+        "once the pull request can go on, keeping it blocked is not recommended"
+    );
     let kept = preservations(&f);
     let answered = answer("done").unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);

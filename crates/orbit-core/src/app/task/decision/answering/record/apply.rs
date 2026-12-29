@@ -135,7 +135,7 @@ pub(super) fn apply_decision_answer(
 ) -> Result<DecisionAnswerEffects, OrbitError> {
     let AnswerAdmission {
         resolution_history,
-        backlog_refusals,
+        act_refusals,
     } = admission;
     let task_id = request.task_id.as_str();
     let via = provenance.unwrap_or("operator surface");
@@ -190,15 +190,7 @@ pub(super) fn apply_decision_answer(
                 ));
             }
             let (update, effects) = if request.gate == DecisionGate::ActRequest {
-                admit_act_answer(
-                    rt,
-                    request,
-                    answer_id,
-                    note,
-                    actor_label,
-                    via,
-                    backlog_refusals,
-                )?
+                admit_act_answer(rt, request, answer_id, note, actor_label, via, act_refusals)?
             } else {
                 let consequence = request
                     .answer(answer_id)

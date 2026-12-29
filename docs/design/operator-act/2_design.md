@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-23
+updated_date: 2026-12-28
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -153,7 +153,10 @@ An approval names the request and the option. Under the holder's write lock core
 target fresh. If a binding has moved, the answer is refused as `request_superseded`, naming what
 changed, and nothing is applied. A backlog return is judged again the same way, on the task as it
 stands then, since no binding records what held it at the raise. A hold that arrived after the
-raise supersedes the request before any act is called, so no earlier act applies alone. An approval
+raise supersedes the request before any act is called, so no earlier act applies alone. For the
+operator's own answer, core also asks whether each call can still be made as approved, just before
+the lock: the tool admits it, and a script's or line's card (§4) names no refusal. If one cannot,
+the answer is refused the same way, with the reason, and the request stays open. An approval
 is for those bytes, once (STD-05 §R21).
 
 ### 3.4 What an approval does
@@ -230,8 +233,8 @@ widens a grant.
 "Grant and run" is a grant, so it is the operator's under any table (§5, rule 1). It is a
 standing grant, as every script grant is, and the card says so. The raise binds that offer
 into the act digest. The card and the press both check whether the script still needs a
-grant. If that answer changes, including through revocation or expiry, the act reports
-`grant_changed`. It writes no grant and starts no run. Raise a new request to review the
+grant. If that answer changes, including through revocation or expiry, the operator's answer is
+refused; a change after that check makes the act report `grant_changed`. It writes no grant and starts no run. Raise a new request to review the
 current offer. Older requests retain their run-only digest and cannot write a grant.
 
 **Default approval.** The operator's press, as for every kind while machine approval is off.
@@ -245,7 +248,7 @@ act after [ORB-38938]), and a job may contain a granted script step
 **What runs.** The script step, unchanged: the snapshot of the bytes, the digest check, the
 script profile, the JSON on stdin and stdout, the capped log, and the `script_execution` entry
 on the run. The act's apply row gains the run id and the script's output. A refusal by the
-step, such as `grant_stale` when the bytes changed between the raise and the press, is the row's
+step, such as `grant_stale` when the bytes changed after the press was checked, is the row's
 `failed` code.
 
 ### 4.2 `free_form` acts

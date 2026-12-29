@@ -11,6 +11,7 @@ use orbit_core::app::{DashboardOrigin, Session};
 use orbit_core::composition::{core_for_command, core_for_session};
 use orbit_core::runtime::Run;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
+use orbit_core::test_support::with_decision_answer_checkpoint;
 use orbit_types::task::{
     DecisionActRow, DecisionActState, DecisionRequest, DecisionRequestState, TaskStatus,
 };
@@ -54,28 +55,26 @@ fn grant(fx: &Fixture) {
         .expect("grant the fixture script");
 }
 
-fn expire_grant(fx: &Fixture) {
-    let mut grant = fx
-        .runtime
+fn expire_grant(runtime: &Run, global: &std::path::Path) {
+    let mut grant = runtime
         .stored()
         .verified_script_grant(SCRIPT)
         .unwrap()
         .expect("the fixture script is granted");
-    let bytes = fx
-        .runtime
+    let bytes = runtime
         .stored()
         .granted_script_bytes(SCRIPT)
         .unwrap()
         .expect("the grant has witnessed bytes");
     grant.expires_at = Some((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339());
-    fx.runtime
+    runtime
         .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.script_grant().put(&grant))
         .unwrap();
     orbit_core::runtime::scripts::record_script_grant_witness(
-        &fx.global,
+        global,
         &grant,
         &bytes.manifest,
         &bytes.entry,
@@ -250,6 +249,20 @@ pub(super) fn approve(fx: &Fixture, request_id: &str) -> Result<DecisionRequest,
     .map(|request| *request)
 }
 
+/// The operator's approval is refused with `why`, and the request stays open.
+pub(super) fn assert_press_refused(fx: &Fixture, request_id: &str, why: &str) {
+    let error = approve(fx, request_id).unwrap_err().to_string();
+    assert!(
+        error.contains(why) && error.contains("Nothing was applied"),
+        "{error}"
+    );
+    let request = task::get_decision_request(&fx.runtime, request_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(request.state, DecisionRequestState::Open, "{request:?}");
+    assert!(request.resolution.is_none(), "{request:?}");
+}
+
 /// A dashboard press on option 1.
 pub(super) fn press(
     fx: &Fixture,
@@ -387,7 +400,17 @@ fn a_script_changed_after_the_raise_fails_as_grant_stale() {
     assert_eq!(card["grant_and_run"], false, "{card}");
     assert!(card.get("diff").is_none(), "{card}");
 
-    let answered = approve(&fx, &request_id).unwrap();
+    // The press says why, records nothing and leaves the request open.
+    assert_press_refused(&fx, &request_id, "the script changed since it was asked");
+
+    // Bytes that change only after the press was checked fail the act's row.
+    write_script(&fx, "greeted");
+    let entry = fx.repo.join("tools/greet.sh");
+    let answered = with_decision_answer_checkpoint(
+        move || std::fs::write(entry, "#!/bin/sh\nexit 0\n").unwrap(),
+        || approve(&fx, &request_id),
+    )
+    .unwrap();
     let row = only_row(&answered);
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
     assert_eq!(
@@ -424,18 +447,33 @@ fn a_granted_card_cannot_renew_a_revoked_or_expired_grant() {
         if revoke {
             assert!(fx.runtime.stored().revoke_script(SCRIPT).unwrap());
         } else {
-            expire_grant(&fx);
+            expire_grant(&fx.runtime, &fx.global);
         }
         let before = fx.runtime.stored().verified_script_grant(SCRIPT).unwrap();
         let refreshed = task::decision_request_shown(&fx.runtime, &id, None).unwrap();
         let card = &refreshed["answers"][0]["acts"][0]["card"];
         assert_eq!(card["unavailable"]["code"], "grant_changed", "{card}");
-        let answered = press(&fx, &id, true).unwrap();
-        let row = only_row(&answered);
+        assert_press_refused(&fx, &id, "the grant for script `greet` changed");
         assert_eq!(
             fx.runtime.stored().verified_script_grant(SCRIPT).unwrap(),
             before
         );
+
+        // The same change after the press was checked fails the act's row.
+        grant(&fx);
+        let (runtime, global) = (fx.runtime.clone(), fx.global.clone());
+        let answered = with_decision_answer_checkpoint(
+            move || {
+                if revoke {
+                    assert!(runtime.stored().revoke_script(SCRIPT).unwrap());
+                } else {
+                    expire_grant(&runtime, &global);
+                }
+            },
+            || press(&fx, &id, true),
+        )
+        .unwrap();
+        let row = only_row(&answered);
         assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
         assert_eq!(row.code.as_deref(), Some("grant_changed"));
         assert!(row.run_id.is_none());
@@ -553,7 +591,7 @@ fn script_act_card_offers_grant_and_run_only_for_matching_bytes() {
     let fx = Fixture::new();
     write_script(&fx, "greeted");
     grant(&fx);
-    expire_grant(&fx);
+    expire_grant(&fx.runtime, &fx.global);
     let holder = fx.task("Welcome the new member", "dk");
     let digest = current_script_digest(&fx);
     let request_id = store_script_act_request(&fx, &holder, &digest);

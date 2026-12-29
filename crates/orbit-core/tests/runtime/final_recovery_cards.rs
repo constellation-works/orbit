@@ -6,9 +6,12 @@
 
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_core::app::task;
-use orbit_engine::RunLifecycle;
-use orbit_types::task::{DecisionGate, DecisionRequestState, TaskRelationType, TaskStatus};
-use orbit_types::workflow::FinalRecoveryDecision;
+use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
+use orbit_types::task::{
+    DecisionGate, DecisionRecommendationSource, DecisionRequestState, DecisionUndoState,
+    TaskDecision, TaskHistoryEntry, TaskRelationType, TaskStatus,
+};
+use orbit_types::workflow::{CANDIDATE_HELD_EVENT, FinalRecoveryDecision, HeldCandidate};
 use serde_json::{Value, json};
 
 use super::recovery_fixture::{Fixture, fixture};
@@ -264,6 +267,13 @@ fn a_decide_decision_opens_one_request_with_summary_options_and_recommendation()
     assert_eq!(open["options"].as_array().unwrap().len(), 3, "{open}");
     assert_eq!(open["options"][0]["recommended"], true);
     assert_eq!(open["options"][1]["recommended"], false);
+    // The options are the recovery agent's, so its pick is an opinion.
+    assert_eq!(open["recommendation"]["answer"], "1", "{open}");
+    assert_eq!(open["recommendation"]["source"], "agent_opinion", "{open}");
+    assert!(open["recommendation"].get("checked_at").is_none(), "{open}");
+    for option in open["options"].as_array().unwrap() {
+        assert_eq!(option["undo"]["state"], "yes", "{option}");
+    }
     // The request carries the options, so the comment only points at it.
     let comment = task::get_task_comments(fx.runtime.stored(), &task)
         .unwrap()
@@ -275,6 +285,73 @@ fn a_decide_decision_opens_one_request_with_summary_options_and_recommendation()
     assert!(lines[1].starts_with("diagnosis: "), "{lines:?}");
     assert_eq!(lines[2], format!("decision: {request_id}"), "{lines:?}");
     assert_eq!(lines.len(), 3, "{lines:?}");
+}
+
+/// A stopped run can hold a finished change with no pull request, kept by its
+/// `candidate_held` record alone.
+fn an_answer_that_gives_up_a_held_candidate_is_not_called_undoable() {
+    let fx = fixture();
+    let mut decision = data_semantics_decision();
+    decision["options"][0] = json!({
+        "summary": "Reject it",
+        "consequence": "The task is rejected.",
+        "action": {"kind": "reject"}
+    });
+    let (task, request) = blocked_on_decision(&fx, decision);
+    let marks = || {
+        task::get_decision_request(&fx.runtime, &request)
+            .unwrap()
+            .unwrap()
+            .marks
+            .undo
+    };
+    let states = || {
+        marks()
+            .into_values()
+            .map(|undo| undo.state)
+            .collect::<Vec<_>>()
+    };
+    let write = |update| {
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(&task, update)
+            .unwrap();
+    };
+    write(TaskAutomationUpdate {
+        job_run_id: Some("jrun-stopped".into()),
+        ..Default::default()
+    });
+    assert_eq!(states(), [DecisionUndoState::Yes; 3], "{:?}", marks());
+
+    let blocked = task::get_task(fx.runtime.stored(), &task).unwrap();
+    assert_eq!(blocked.github_pr_number(), None);
+    let held = HeldCandidate {
+        run_id: blocked
+            .job_run_id
+            .clone()
+            .expect("the stopped run is linked"),
+        machine_id: blocked
+            .job_run_machine
+            .as_ref()
+            .map(|at| at.machine_id.clone()),
+        branch: "orbit/candidate".into(),
+        head_sha: "a".repeat(40),
+        failed_step_id: "review".into(),
+        durable_ref: None,
+        carry_failure: None,
+        task_spec_digest: blocked.spec_digest(),
+    };
+    let mut entry = TaskHistoryEntry::new(chrono::Utc::now(), "system", CANDIDATE_HELD_EVENT)
+        .with_note(Some(held.text()));
+    entry.decision = Some(TaskDecision::CandidateHeld(held));
+    write(TaskAutomationUpdate {
+        append_history: vec![entry],
+        ..Default::default()
+    });
+    let undo = marks();
+    assert_eq!(undo["1"].state, DecisionUndoState::No, "{undo:?}");
+    // The rewrites outgrow the candidate without discarding it themselves.
+    assert_eq!(undo["2"].state, DecisionUndoState::NotStated, "{undo:?}");
+    assert_eq!(undo["3"].state, DecisionUndoState::NotStated, "{undo:?}");
 }
 
 fn a_terminal_recovery_option_makes_the_request_irreversible() {
@@ -371,6 +448,60 @@ fn a_requeue_option_rewrites_comments_the_choice_and_closes_the_request() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// Orbit's own answers read as checked only when Orbit could check them, and
+/// a request of the old format never does.
+fn only_orbits_own_checked_answer_reads_as_checked() {
+    let fx = fixture();
+    let task = fx.task(&[]);
+    fx.escalate(&task);
+    let read = || {
+        task::get_task_decision_requests(&fx.runtime, &task)
+            .unwrap()
+            .into_iter()
+            .find(|request| request.state == DecisionRequestState::Open)
+            .unwrap()
+    };
+    let raise = |request: &orbit_types::task::DecisionRequest| {
+        RunLifecycle::apply_task_automation_update(
+            &orbit_core::test_support::EngineHost::new(&fx.runtime),
+            &task,
+            orbit_engine::TaskAutomationUpdate {
+                append_history: vec![request.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    // The answer follows an action only a person can take.
+    let escalated = read();
+    assert_eq!(escalated.recommended.as_deref(), Some("done"));
+    let source = |request: &orbit_types::task::DecisionRequest| {
+        request.marks.recommendation.as_ref().unwrap().source
+    };
+    assert_eq!(source(&escalated), DecisionRecommendationSource::NotChecked);
+
+    let mut plain = escalated.clone();
+    plain.id = "dr-plain".into();
+    plain.human_action = None;
+    raise(&plain);
+    let checked = read();
+    assert_eq!(checked.id, "dr-plain");
+    assert_eq!(source(&checked), DecisionRecommendationSource::OrbitChecked);
+
+    let mut old = plain.clone();
+    old.id = "dr-old".into();
+    old.category = None;
+    raise(&old);
+    assert_eq!(source(&read()), DecisionRecommendationSource::NotChecked);
+
+    // The same answer under an agent's raise is that agent's opinion.
+    let mut foreign = plain;
+    foreign.id = "dr-foreign".into();
+    foreign.raised_by = "agent_request".into();
+    raise(&foreign);
+    assert_eq!(source(&read()), DecisionRecommendationSource::AgentOpinion);
 }
 
 fn a_rewrite_only_option_edits_the_task_and_unblocks_it() {
@@ -696,12 +827,14 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
 crate::scenario_table!(
     final_recovery_cards,
     a_decide_decision_opens_one_request_with_summary_options_and_recommendation,
+    an_answer_that_gives_up_a_held_candidate_is_not_called_undoable,
     a_terminal_recovery_option_makes_the_request_irreversible,
     a_reject_option_settles_the_blocked_task_once,
     a_reject_option_records_its_resolution_before_pull_request_closure,
     deferred_rejection_respects_reconsideration,
     a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task,
     a_requeue_option_rewrites_comments_the_choice_and_closes_the_request,
+    only_orbits_own_checked_answer_reads_as_checked,
     a_rewrite_only_option_edits_the_task_and_unblocks_it,
     a_split_option_files_a_linked_follow_up_and_narrows_the_task,
     an_agent_attributed_answer_is_refused_and_changes_nothing,
