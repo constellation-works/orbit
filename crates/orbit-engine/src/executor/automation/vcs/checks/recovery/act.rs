@@ -153,6 +153,9 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             ));
             return Ok(CheckRecoveryStep::Acted { answered });
         }
+        CiRerunStep::SendFailed(reason) => {
+            return Ok(CheckRecoveryStep::Stop(reason));
+        }
         CiRerunStep::BudgetSpent(reason) | CiRerunStep::NoEditRerunFailed(reason) => {
             return Ok(CheckRecoveryStep::Stop(format!(
                 "{reason}; {}",

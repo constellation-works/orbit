@@ -16,8 +16,9 @@ use crate::contract::*;
 use crate::repository::task_bundle;
 
 /// Landing events an operator may record as task history.
-const RECORDABLE_LANDING_EVENTS: [&str; 5] = [
+const RECORDABLE_LANDING_EVENTS: [&str; 6] = [
     "ci_check_rerun",
+    "ci_check_rerun_send_failed",
     "ci_base_suspect",
     "ci_check_rerun_reserved",
     "ci_infrastructure_retry_backoff",

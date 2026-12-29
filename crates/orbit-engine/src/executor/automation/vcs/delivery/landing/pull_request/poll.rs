@@ -239,14 +239,20 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             );
         }
         if let Some(suspicion) = self.diagnostic["base_suspicion"].as_str() {
-            return self.hold(
-                false,
-                DeliveryRefusal::BaseChecksPending,
-                &format!(
+            let reason = if suspicion.starts_with("CI retry was reserved") {
+                format!(
+                    "pull request #{number} is waiting for a requested CI rerun after \
+                     {max_wait_seconds}s: {suspicion}; next step: inspect the rerun state on \
+                     GitHub and rerun the failed jobs manually or retry landing; the candidate \
+                     stays in review"
+                )
+            } else {
+                format!(
                     "pull request #{number} is waiting for the base's own check result after \
                      {max_wait_seconds}s: the base never recovered before the landing deadline; {suspicion}; the candidate stays in review"
-                ),
-            );
+                )
+            };
+            return self.hold(false, DeliveryRefusal::BaseChecksPending, &reason);
         }
         let reason = format!(
             "pull request #{number} did not reach a merged state within {max_wait_seconds}s{waiting}; the candidate stays in review"

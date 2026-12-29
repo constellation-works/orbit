@@ -99,10 +99,10 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
     };
     match host.admit_ci_rerun(tasks, handoff, &plan, now_ms()?)? {
         CiRerunAdmission::Reserved => {
-            match send_reserved_rerun(host, workspace, tasks, handoff, pr, &plan, deadline_ms)? {
+            match send_reserved_rerun(host, workspace, tasks, handoff, &plan, deadline_ms, 1)? {
                 RerunSend::Answered => Ok(Some((Box::new(plan), true))),
                 RerunSend::UnknownOutcome => Ok(Some((Box::new(plan), false))),
-                RerunSend::NotSent => Ok(None),
+                RerunSend::NotSent | RerunSend::Failed(_) => Ok(None),
             }
         }
         _ => Ok(None),
@@ -254,7 +254,6 @@ pub(in crate::executor::automation::vcs) fn request_no_edit_repair_rerun<
         host,
         tasks,
         None,
-        pr,
         &request,
         plan,
         RerunPurpose::NoEditRepair(&|plan| {

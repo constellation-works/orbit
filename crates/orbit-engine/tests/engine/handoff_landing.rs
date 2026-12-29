@@ -461,6 +461,7 @@ struct ForgeState {
     unreadable: Vec<String>,
     log_timeouts: HashMap<u64, u64>,
     after_rerun: Option<FakeJob>,
+    rerun_replies: VecDeque<Result<(), String>>,
     rerun_plan_error: Option<&'static str>,
     queued_rerun: bool,
     after_update: Option<FakeJob>,
@@ -957,6 +958,9 @@ impl_test_host! {
                     }
                 }
                 "ci.rerun_failed" => {
+                    if let Some(Err(message)) = s.rerun_replies.pop_front() {
+                        return Err(OrbitError::Execution(message));
+                    }
                     let head = s.head.clone();
                     if s.queued_rerun {
                         s.jobs.remove(&head);
@@ -1157,6 +1161,7 @@ impl_test_host! {
             let allowed = matches!(
                 ev,
                 "ci_check_rerun"
+                    | "ci_check_rerun_send_failed"
                     | "ci_base_suspect"
                     | "ci_infrastructure_retry_backoff"
                     | "ci_infrastructure_retry_exhausted"
@@ -4442,6 +4447,7 @@ scenario_family! {
         a_transient_check_failure_respects_the_configured_retry_limit,
         a_check_failure_whose_evidence_cannot_be_read_spends_nothing,
         a_required_aggregate_failure_is_classified_from_its_source_annotations,
+        a_failed_rerun_request_records_error_and_settles_without_blaming_base,
 }
 
 #[cfg(unix)]
@@ -5646,5 +5652,235 @@ fn optional_check_failure_is_consistent_across_event_orders_and_preserves_gating
                 label,
             );
         }
+    }
+}
+
+fn land_with_logical_clock(
+    forge: &FakeForge,
+    max_wait_seconds: u64,
+    poll_interval_seconds: u64,
+    on_wait: impl Fn(u64) + 'static,
+) -> (Result<Value, OrbitError>, u64) {
+    let clock = Rc::new(Cell::new(1_000_000_u64));
+    let waited = Rc::new(Cell::new(0_u64));
+    let now_clock = Rc::clone(&clock);
+    let wait_clock = Rc::clone(&clock);
+    let waited_acc = Rc::clone(&waited);
+    let input = json!({
+        "max_wait_seconds": max_wait_seconds,
+        "poll_interval_seconds": poll_interval_seconds,
+    });
+    let outcome = with_prerequisite_clock(
+        move || {
+            let current = now_clock.get();
+            now_clock.set(current.saturating_add(1));
+            current
+        },
+        |_, _| {},
+        || {
+            with_vcs_retry_wait(
+                move |dur| {
+                    let ms = u64::try_from(dur.as_millis()).unwrap_or(u64::MAX);
+                    wait_clock.set(wait_clock.get().saturating_add(ms));
+                    let total = waited_acc.get().saturating_add(ms);
+                    waited_acc.set(total);
+                    on_wait(total / 1000);
+                },
+                || land_with(forge, input),
+            )
+        },
+    );
+    (outcome, waited.get() / 1000)
+}
+
+fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
+    let secret = "super-secret-rerun-token-123456";
+    let padding = "x".repeat(700);
+    let raw_error =
+        format!("gh run rerun failed: Authorization: Bearer {secret}\nHTTP 502 {padding}");
+    let assert_recorded_failure = |forge: &FakeForge, expected_attempts: &[u32], label: &str| {
+        let notes = forge.history_notes("ci_check_rerun_send_failed");
+        assert_eq!(notes.len(), expected_attempts.len(), "{label}: {notes:?}");
+        for (note, attempt) in notes.iter().zip(expected_attempts) {
+            assert_eq!(
+                note["attempt"].as_u64(),
+                Some(u64::from(*attempt)),
+                "{label}: {note}"
+            );
+            assert_eq!(note["run_id"].as_u64(), Some(1), "{label}: {note}");
+            assert_eq!(note["run_attempt"].as_u64(), Some(1), "{label}: {note}");
+            assert_eq!(note["pr_number"].as_u64(), Some(42), "{label}: {note}");
+            let err = note["error"].as_str().expect("redacted error text");
+            assert!(
+                !err.contains(secret),
+                "{label}: secret leaked in recorded error: {err}"
+            );
+            assert!(
+                err.len() <= 512,
+                "{label}: recorded error exceeded bound ({} bytes): {err}",
+                err.len()
+            );
+            assert!(
+                err.contains("gh run rerun failed"),
+                "{label}: error header missing: {err}"
+            );
+        }
+    };
+
+    // 1a. Failed request that DID start the rerun (attempt rises to 2 and passes).
+    {
+        let label = "failed_request_started_and_passed";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let observer = Rc::clone(&forge);
+        let head_copy = head.clone();
+        let (outcome, _waited) = land_with_logical_clock(forge.as_ref(), 300, 15, move |secs| {
+            if secs == 15 {
+                observer.with_state(|s| {
+                    let mut started = passed(1, 12);
+                    started.run_attempt = 2;
+                    started.event = "pull_request";
+                    s.job_times.insert(12, (at("14:02"), at("14:03")));
+                    s.jobs.insert(head_copy.clone(), started);
+                });
+            }
+        });
+        assert_landed(outcome, label);
+        forge.assert_sent("ci.rerun_failed", 1, label);
+        assert_eq!(forge.history_count("ci_check_rerun_reserved"), 1, "{label}");
+        assert_eq!(forge.history_count("ci_check_rerun"), 0, "{label}");
+        assert_recorded_failure(&forge, &[1], label);
+    }
+
+    // 1b. Failed request that DID start the rerun (attempt rises to 2 and fails again):
+    // even past the retry wait, the higher attempt prevents any resend.
+    {
+        let label = "failed_request_started_and_failed_at_attempt_2";
+        let (_sb, forge, head, base) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, UNTOUCHED_TEST_FAILURE));
+        forge.job(&base, passed(2, 21));
+        set_times(&forge, &[(11, "14:00", "14:01"), (21, "14:02", "14:03")]);
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+        });
+        let observer = Rc::clone(&forge);
+        let head_copy = head.clone();
+        let (outcome, _waited) = land_with_logical_clock(forge.as_ref(), 90, 30, move |secs| {
+            if secs == 30 {
+                observer.with_state(|s| {
+                    let mut started = failed(1, 12, UNTOUCHED_TEST_FAILURE);
+                    started.run_attempt = 2;
+                    started.event = "pull_request";
+                    s.job_times.insert(12, (at("14:04"), at("14:05")));
+                    s.jobs.insert(head_copy.clone(), started);
+                });
+            }
+        });
+        outcome.expect_err(label);
+        forge.assert_sent("ci.rerun_failed", 1, label);
+        assert_eq!(forge.history_count("ci_check_rerun_reserved"), 1, "{label}");
+        assert_recorded_failure(&forge, &[1], label);
+    }
+
+    // 2. Failed request that did NOT start: stays completed at attempt 1,
+    // waits the short window without resending, then sends exactly once more
+    // within the same reservation and budget and lands.
+    {
+        let label = "failed_request_did_not_start_retries_once";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.set_after_rerun(passed(1, 12));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let observer = Rc::clone(&forge);
+        let (outcome, waited) = land_with_logical_clock(forge.as_ref(), 300, 15, move |secs| {
+            if secs < 60 {
+                observer.assert_sent("ci.rerun_failed", 1, "must wait before resending");
+            }
+        });
+        assert_landed(outcome, label);
+        assert!(
+            waited >= 60,
+            "{label}: expected short wait before retry, got {waited}s"
+        );
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        assert_eq!(
+            forge.history_count("ci_check_rerun_reserved"),
+            1,
+            "{label}: retry spends no further budget"
+        );
+        assert_eq!(forge.history_count("ci_check_rerun"), 1, "{label}");
+        assert_recorded_failure(&forge, &[1], label);
+    }
+
+    // 3. Two failed requests stop at once without waiting for the deadline,
+    // naming the rerun and its next step and never mentioning the base.
+    {
+        let label = "two_failed_rerun_requests_stop_immediately";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.rerun_replies
+                .push_back(Err(format!("gh run rerun second failure: Bearer {secret}")));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let (outcome, waited) = land_with_logical_clock(&forge, 3600, 15, |_| {});
+        let err = outcome.expect_err(label);
+        assert!(
+            waited < 120,
+            "{label}: must stop without waiting for the 3600s deadline (waited {waited}s)"
+        );
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        forge.assert_none(NO_MERGE_OR_UPDATE, label);
+        forge.assert_step(STOP, label);
+        assert_eq!(
+            forge.history_count("ci_check_rerun_reserved"),
+            1,
+            "{label}: no further budget spent"
+        );
+        assert_eq!(forge.history_count("ci_check_rerun"), 0, "{label}");
+        let notes = forge.history_notes("ci_check_rerun_send_failed");
+        assert_eq!(notes.len(), 2, "{label}: {notes:?}");
+        for (note, attempt) in notes.iter().zip([1_u64, 2_u64]) {
+            assert_eq!(note["attempt"].as_u64(), Some(attempt), "{label}: {note}");
+            let msg = note["error"].as_str().unwrap();
+            assert!(!msg.contains(secret), "{label}: secret leaked: {msg}");
+            assert!(msg.len() <= 512, "{label}: unbounded error: {msg}");
+        }
+        let reason = forge.stop_reason();
+        assert_contains(
+            &reason,
+            &[
+                "rerun",
+                "run 1",
+                "attempt 1",
+                "never started",
+                "next step",
+                "gh run rerun second failure",
+            ],
+            label,
+        );
+        assert!(
+            !reason.to_ascii_lowercase().contains("base"),
+            "{label}: stop reason must not mention the base: {reason}"
+        );
+        assert!(
+            !reason.contains(secret),
+            "{label}: secret leaked in stop: {reason}"
+        );
+        assert!(
+            !err.to_string().to_ascii_lowercase().contains("base"),
+            "{label}: error must not mention the base: {err}"
+        );
     }
 }
