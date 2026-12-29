@@ -746,7 +746,8 @@ fn resume_binding_is_lineage(
 ///
 /// Scope is deliberately narrow: only tasks currently stamped with a run id
 /// from `plan.lineage`, further intersected with the run input's own
-/// `task_ids` when it names any, and never a task still owned by a
+/// `task_ids` and recorded quota-hold delivery tasks when input names any,
+/// and never a task still owned by a
 /// *live* run in that lineage (an earlier resume that is still executing
 /// keeps its claim). Per-task write failures are logged and skipped — one
 /// task must not strand the rest of the bundle — and the downstream
@@ -760,7 +761,15 @@ pub(crate) fn reconcile_resume_task_ownership(
     plan: &ResumePlan,
     resumed_run_id: &str,
 ) -> Result<Vec<String>, OrbitError> {
-    let scoped = task_ids_from_input(&plan.input);
+    let mut scoped = task_ids_from_input(&plan.input);
+    if let (Some(scoped), Some(hold)) = (
+        scoped.as_mut(),
+        plan.resume_state
+            .as_ref()
+            .and_then(|state| state.pull_drain.pr_open_graphql_quota_hold.as_ref()),
+    ) {
+        scoped.extend(hold.delivery_task_ids.iter().cloned());
+    }
     let mut visited = BTreeSet::new();
     let mut reconciled = Vec::new();
 
