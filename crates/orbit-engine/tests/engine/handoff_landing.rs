@@ -5774,10 +5774,40 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
         assert_recorded_failure(&forge, &[1], label);
     }
 
-    // 3. Two failed requests stop at once without waiting for the deadline,
-    // naming the rerun and its next step and never mentioning the base.
+    // The second request can start the run even though its reply is lost.
     {
-        let label = "two_failed_rerun_requests_stop_immediately";
+        let label = "second_failed_request_started_and_passed";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let observer = Rc::clone(&forge);
+        let head_copy = head.clone();
+        let (outcome, waited) = land_with_logical_clock(forge.as_ref(), 300, 15, move |secs| {
+            if secs == 75 {
+                observer.assert_sent("ci.rerun_failed", 2, label);
+                observer.with_state(|s| {
+                    let mut started = passed(1, 12);
+                    started.run_attempt = 2;
+                    started.event = "pull_request";
+                    s.job_times.insert(12, (at("14:02"), at("14:03")));
+                    s.jobs.insert(head_copy.clone(), started);
+                });
+            }
+        });
+        assert_landed(outcome, label);
+        assert!(waited >= 75, "{label}: {waited}");
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        assert_recorded_failure(&forge, &[1, 2], label);
+    }
+
+    // Two unanswered requests remain unknown after the observation window.
+    {
+        let label = "two_failed_rerun_requests_stop_unknown_after_observation";
         let (_sb, forge, head, _) = forge_fixture(true, false);
         forge.job(&head, failed(1, 11, NETWORK_FLAKE));
         forge.with_state(|s| {
@@ -5789,8 +5819,8 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
         let (outcome, waited) = land_with_logical_clock(&forge, 3600, 15, |_| {});
         let err = outcome.expect_err(label);
         assert!(
-            waited < 120,
-            "{label}: must stop without waiting for the 3600s deadline (waited {waited}s)"
+            (120..3600).contains(&waited),
+            "{label}: must observe after the second request before stopping (waited {waited}s)"
         );
         forge.assert_sent("ci.rerun_failed", 2, label);
         forge.assert_none(NO_MERGE_OR_UPDATE, label);
@@ -5816,7 +5846,9 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
                 "rerun",
                 "run 1",
                 "attempt 1",
-                "never started",
+                "unknown outcome",
+                "before retrying",
+                "may have started",
                 "next step",
                 "gh run rerun second failure",
             ],
