@@ -1,6 +1,7 @@
 //! Agent-raised decision requests on human-crew tasks and the holders their acts create.
 
 use orbit_common::OrbitError;
+use orbit_types::identity::is_same_session;
 use orbit_types::task::{
     AgentDecisionOptionInput, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
     ORBIT_REQUEST_MECHANISM, Task, TaskComplexity, TaskOrigin, TaskPriority, TaskRelation,
@@ -298,7 +299,11 @@ impl DecisionRaiseInput<'_> {
                     if let Some(session_id) = mcp_session.as_deref() {
                         let by_session = active
                             .iter()
-                            .filter(|request| request.filer_session.as_deref() == Some(session_id))
+                            .filter(|request| {
+                                request.filer_session.as_deref().is_some_and(|filer| {
+                                    filer == session_id || is_same_session(filer, session_id)
+                                })
+                            })
                             .count();
                         if by_session >= MAX_OPEN_AGENT_DECISIONS_PER_FILER {
                             return Err(OrbitError::PolicyDenied(format!(

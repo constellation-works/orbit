@@ -2,6 +2,7 @@
 
 use orbit_common::Env;
 use orbit_common::security::redaction::redact_all;
+use orbit_runtime::record_actor::recorded_session_id;
 use orbit_types::identity::provider_for_agent_family;
 use orbit_types::tool::{AgentSessionMetadata, ToolSessionContext, record_session_field};
 
@@ -21,7 +22,7 @@ pub(super) fn native_record_session(env: &Env) -> Option<(String, AgentSessionMe
         ("gemini", env.antigravity_conversation_id()),
     ]
     .into_iter()
-    .find_map(|(family, value)| Some((family, metadata(value?.to_str()?)?)))?;
+    .find_map(|(family, value)| Some((family, recorded_session_id(value?.to_str()?)?)))?;
     let session = AgentSessionMetadata {
         provider: provider_for_agent_family(family).map(ToOwned::to_owned),
         model: env
