@@ -24,6 +24,7 @@ crate::scenario_table!(
     a_succeeded_authorised_run_with_a_passed_observation_is_merged,
     a_held_task_is_merged_once_after_its_hold_is_released,
     a_released_hold_leaves_the_completion_rule_in_force,
+    a_hold_on_another_task_of_the_delivery_holds_the_merge,
     a_bare_no_drain_tag_does_not_hold_the_merge,
     a_delivery_without_completion_authority_records_who_merges_it,
     a_stopped_authorised_run_is_not_reported_as_unauthorised,
@@ -667,6 +668,44 @@ fn a_released_hold_leaves_the_completion_rule_in_force() {
     assert_not_landed(&fx, &forge, &task, "both");
     crate::task_hold_fixture::release(&fx.runtime, &task);
     assert_not_landed(&fx, &forge, &task, "the rule alone");
+}
+
+/// Two tasks of one run share its pull request. Landing one of them by name
+/// waits for the other's hold too.
+fn a_hold_on_another_task_of_the_delivery_holds_the_merge() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    let other = fx.task("another task of the delivery");
+    let run = delivery_run_for_tasks_at(
+        &fx,
+        &[&task, &other],
+        "done",
+        JobRunState::Held,
+        Some("delivery_task_held"),
+        Utc::now(),
+    );
+    for id in [&task, &other] {
+        EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                id,
+                TaskAutomationUpdate {
+                    job_run_id: Some(run.clone()),
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .unwrap();
+    }
+    crate::task_hold_fixture::set(&fx.runtime, &other);
+    let refused = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        .expect_err("the other task is held")
+        .to_string();
+    assert!(
+        refused.contains(&format!("task {other} is held")),
+        "{refused}"
+    );
+    assert!(forge.merges().is_empty());
+    crate::task_hold_fixture::release(&fx.runtime, &other);
+    task::land_task_pull_request(&fx.runtime, &task, Some("operator")).expect("released");
+    assert_eq!(forge.merges().len(), 1);
 }
 
 fn a_bare_no_drain_tag_does_not_hold_the_merge() {

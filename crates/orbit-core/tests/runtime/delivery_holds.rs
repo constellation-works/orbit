@@ -88,7 +88,7 @@ fn completion_refusals_hold_the_run_and_pass_its_parents() {
         ),
         (
             "task_held",
-            json!({}),
+            json!({"reviewDecision": "APPROVED", "statusCheckRollup": [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]}),
             Some(DeliveryRefusal::TaskHeld),
             "Wait for the vendor",
         ),
@@ -197,6 +197,20 @@ fn completion_outcome(
         ),
     )
     .unwrap();
+    if case == "task_held" {
+        // Everything a merge needs, so only the hold keeps it back.
+        let capabilities = json!({"data":{"repository":{"autoMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false,"squashMergeAllowed":false,"pullRequest":{"baseRefName":"main","baseRef":{"branchProtectionRule":null}}}}});
+        let script = std::fs::read_to_string(&gh).unwrap().replace(
+            "'api graphql')",
+            &format!(
+                "'repo view') echo '{{\"nameWithOwner\":\"owner/repository\"}}' ;;\n'api graphql') case \"$*\" in *isRequired*) ;; *) echo '{capabilities}'; exit 0 ;; esac;"
+            ),
+        ).replace(
+            "*) echo \"unexpected",
+            "'api repos/'*'/rules/branches/'*) echo '[]' ;;\n*) echo \"unexpected",
+        );
+        std::fs::write(&gh, script).unwrap();
+    }
     let working_gh = std::fs::read_to_string(&gh).unwrap();
     let forge_failure = match case {
         "forge_read" => Some("error connecting to api.github.com"),

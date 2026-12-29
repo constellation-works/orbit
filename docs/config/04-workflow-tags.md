@@ -507,6 +507,17 @@ To read the hold, use `orbit task show`, or `orbit.task.show`. `orbit.task.list`
 - **Outside resident held promotion.** The `promote_held` right applies to eligible `no-auto-approve` proposals. A `no-drain` proposal, or one [held by its tag](#hold-proposals-for-a-person), stays outside that right.
 - **Explicit dispatch still works.** `orbit run ship <id>` runs it. An agent or human can also claim it to `in-progress` and deliver it by hand.
 
+### What a hold does to a delivery that already runs
+
+A recorded hold, one with a reason and a release condition, also stops the merge. A bare `no-drain` tag does not.
+
+- **The work goes on until its merge.** Orbit reads the hold directly before it merges a pull request or moves the base branch. This holds for a run's own completion, the owner's landing, `orbit.workflow` land, a landing answer to a decision request, and local delivery. A batch waits when any of its tasks is held.
+- **Nobody is exempt.** A person who lands the task is refused too. The refusal names the reason, the release condition, who set the hold and the command that releases it.
+- **The wait has no end of its own.** The run or landing stops as [`delivery_task_held`](30-validation-holds.md#delivery_task_held) and spends no retry.
+- **The answer tells you what still moves.** Setting a hold on a task with a live run, an open claim or a delivery in review returns a warning that names it.
+
+A hold comes too late for a merge that Orbit has already sent. It also does not reach a merge that someone makes on the forge itself, such as GitHub's automatic merge. Switch that off on the pull request.
+
 ### How `orbit attention` reports a hold
 
 Orbit leaves the hold in place until a writer releases it. To wait for a date, use `not_before`. To wait for other tasks, use dependencies.
@@ -521,7 +532,7 @@ A `no-drain` task that sits in `review` or `in-progress` for two hours can also 
 
 ### Release the hold
 
-Removing the tag releases the hold. Any of these clears the record and removes the exclusion on the next admission pass:
+Removing the tag releases the hold. Any of these clears the record, removes the exclusion on the next admission pass and lets a [held delivery](30-validation-holds.md#delivery_task_held) go on:
 
 - Send `hold: {}` on update.
 - Use `orbit task update --release-hold`.

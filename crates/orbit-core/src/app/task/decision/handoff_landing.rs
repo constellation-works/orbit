@@ -17,9 +17,8 @@ use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
-use crate::app::task::EngineHostPort;
 use crate::app::task::{
-    HandoffLandingReview, PullRequestMergeAttribution, audited_forge_merge,
+    HandoffLandingReview, PullRequestMergeAttribution, audited_forge_merge, clear_delivery_merge,
     confirm_forge_merge_base,
 };
 use crate::app::task::{TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
@@ -174,9 +173,7 @@ impl AdmittedHandoffLanding<'_> {
         let fresh = confirm_forge_merge_base(forge, repo, number, &pull.blockers)
             .map_err(handoff_answer_refused)?;
         check_handoff_landing_blockers(&fresh, &head_sha, &branch)?;
-        let clearance =
-            orbit_engine::clear_merge(&rt.engine_host(), std::slice::from_ref(&task.id))
-                .map_err(handoff_answer_refused)?;
+        let clearance = clear_delivery_merge(rt, &task.id).map_err(handoff_answer_refused)?;
         let merge_commit = match audited_forge_merge(
             rt.stored(),
             forge,

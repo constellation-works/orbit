@@ -224,7 +224,7 @@ pub(crate) use escalation_triage_step::{
 };
 pub(crate) use external_merge::{
     LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
-    audited_forge_merge, audited_private_vcs_merge, confirm_forge_merge_base,
+    audited_forge_merge, audited_private_vcs_merge, clear_delivery_merge, confirm_forge_merge_base,
     current_merge_settlement_refusal, delivery_target_branch, incomplete_required_checks_reason,
     inspect_pull_request_command, manual_merge_pending, open_recorded_pull_requests,
     preflight_handoff_landing, recorded_pull_requests, refresh_held_delivery_pull_request,

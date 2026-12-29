@@ -22,11 +22,12 @@ use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use crate::runtime::Stored;
+use crate::app::task::{self, EngineHostPort};
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
 use crate::runtime::task_pr_forge::{PullRequestMergeOutcome, TaskPrForge};
+use crate::runtime::{Run, Stored};
 
 /// The audit command every Orbit-initiated pull request merge records.
 const PR_MERGE_AUDIT_COMMAND: &str = "pr_merge";
@@ -41,6 +42,30 @@ pub(crate) struct PullRequestMergeAttribution<'a> {
     pub(crate) step: &'a str,
     /// The task the merge delivers, when one is known.
     pub(crate) task_id: Option<&'a str>,
+}
+
+/// Clear the merge of the delivery that `id` belongs to: neither `id` nor
+/// another task bound to the same run may carry a hold.
+pub(crate) fn clear_delivery_merge(
+    rt: &Run,
+    id: &str,
+) -> Result<orbit_engine::MergeClearance, OrbitError> {
+    let mut delivered = vec![id.to_string()];
+    let named = task::get_task(rt.stored(), id)?;
+    if let Some(run_id) = named.job_run_id.as_deref() {
+        // A run ID is unique on one machine only.
+        let bound =
+            task::list_tasks_filtered(rt.stored(), None, None, None, Some(run_id), None, None)?;
+        delivered.extend(
+            bound
+                .into_iter()
+                .filter(|other| {
+                    other.id != named.id && other.job_run_machine == named.job_run_machine
+                })
+                .map(|other| other.id),
+        );
+    }
+    orbit_engine::clear_merge(&rt.engine_host(), &delivered)
 }
 
 /// Merge `number` at `head_sha` through `forge`, auditing the request and its

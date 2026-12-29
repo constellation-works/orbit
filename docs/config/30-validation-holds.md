@@ -59,6 +59,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_landing_conflict` | Owner landing requires a conflict repair with fresh validation and a new handoff. |
 | `delivery_completion_conflict` | [Details](#delivery_completion_conflict) |
 | `delivery_completion_held` | [Details](#delivery_completion_held) |
+| `delivery_task_held` | [Details](#delivery_task_held) |
 | `delivery_merge_in_progress` | [Details](#delivery_merge_in_progress) |
 | `delivery_merge_quota_unsent` | [Details](#delivery_merge_quota_unsent) |
 | `base_chase_exhausted` | [Details](#base_chase_exhausted) |
@@ -113,6 +114,25 @@ An owner landing under `workflow.distributed_completion = "done"` matched a `[[c
 Review the held candidate, then merge the pull request or land the local candidate. The handed-off claim is still open, so the task cannot be approved (`--approve` and the dashboard refuse it). After a merge, run `orbit task settle-merged <task-id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`; the claim ID is in the task's `pulled_by` history entry. A new recovery to `done` requires a landing already on record, so merge or land first when the task should close on that evidence. Retrying the landing re-evaluates `completion.hold` and holds again until the candidate or rules change. This hold is not handed back by `--auto-fix` and the held run is not resumed.
 
 A landing is a landing record in the task's history, a linked pull request merged into its landing branch, or a commit on that branch, as last fetched, that names the task. Recovery to `done` is refused when nothing landed or the branch or forge could not be read. A task that delivers no change is the exception and recovers without a landing: one tagged `no-diff-expected`, `orchestration`, `resident` or `act-request`, a human crew's decision or act request, a plugin request, or a workspace checkout that is not a git repository. To close a refused task that lands nothing, recover the claim to `review`, then run `orbit task update <task-id> --status done --lands-nothing <reason>` (`lands_nothing` on `orbit.task.update`). Task history keeps the reason. The reason is refused when a landing is found.
+
+### `delivery_task_held`
+
+A task of the delivery carries a [hold](04-workflow-tags.md#what-a-hold-does-to-a-delivery-that-already-runs), so Orbit did not merge. The work, the pull request and the review are kept, and the task stays in `review`, or where it was for a local delivery.
+
+Release the hold with `orbit task update <task-id> --release-hold`. What happens then depends on the delivery:
+
+| Delivery | After the release |
+| --- | --- |
+| One task through a pull request, with completion authority | The owner's next pass merges it. |
+| An accepted handoff that the owner lands | The owner's next pass opens a new landing attempt, without a backoff. |
+| Several tasks in one pull request, or a local delivery | Run `orbit job resume <run_id>`. Nothing carries it on by itself. |
+
+- **Everything is read again.** The merge needs the same reviewed head, a current base, green checks and no matching `completion.hold` rule. A head that changed or a check that turned red stops it, as it would without the hold.
+- **A required check must have passed.** The owner's pass leaves a pull request without a passed required check to you. Merge it with the land action.
+- **The wait costs nothing.** It spends no landing retry, and a resumed run gets a new completion deadline. `orbit job resume` is refused while the hold stands.
+- **The review stays valid** for the head it covers, however long the wait lasts. Setting or releasing the hold, during the review or after it, does not change that.
+- **The files stay locked.** The task keeps its footprint locks while it waits. When they keep other tasks out of every drain for two hours, `orbit attention` reports `parked_lock`.
+- **A task that cannot be read is not merged.** Nothing shows then that it is free.
 
 ### `delivery_merge_in_progress`
 
@@ -315,7 +335,7 @@ Only fresh `MERGED` evidence matching the published and reviewed candidate, PR, 
 
 The auto-fix base-tip comparison and repair-admission recheck of required checks hold a read that persists through the provider's bounded retries as `delivery_forge_observation_unavailable` (a transient transport error or throttle) or `delivery_check_evidence_inconclusive` (an empty, truncated or unparsed answer), with or without that provenance; a credential or permission refusal is an unheld `auto_fix_stopped` failure. They get no in-run observation retry, and the next auto-fix pass hands the task back to completion. In particular, `delivery_evidence_stale` text alone does not establish a hold. Completion's ordinary conflict-recovery path also retains its existing failure and repair semantics.
 
-Resolve the named refusal before starting a new delivery attempt; generic `orbit job resume` is admitted only for `delivery_forge_observation_unavailable` (when the task stays in review, is parked in `blocked`, or is still `in-progress` on a run held at `pr_open`, either on the `graphql` quota or on an adopted owner publication; never for an operator source-repair run, see [above](#delivery_forge_observation_unavailable)), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`, `base_chase_exhausted` and a local `review_budget_exhausted` (after a review-reset). The other holds do not enable it.
+Resolve the named refusal before starting a new delivery attempt; generic `orbit job resume` is admitted only for `delivery_forge_observation_unavailable` (when the task stays in review, is parked in `blocked`, or is still `in-progress` on a run held at `pr_open`, either on the `graphql` quota or on an adopted owner publication; never for an operator source-repair run, see [above](#delivery_forge_observation_unavailable)), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`, `delivery_task_held` (after the release), `base_chase_exhausted` and a local `review_budget_exhausted` (after a review-reset). The other holds do not enable it.
 
 ## A red base is held, not blocked
 
