@@ -13,7 +13,7 @@ use super::merge_quota::record_unsent_merge;
 use super::poll::state::DriveScope;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::clear_merge;
+use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::vcs::commit::handoff::load_handoff_context;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::gate::LostBaseRead;

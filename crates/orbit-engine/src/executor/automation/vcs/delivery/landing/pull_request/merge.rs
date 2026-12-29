@@ -9,7 +9,7 @@ use super::poll::{LandingPoll, Step};
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
-use crate::executor::automation::vcs::clear_merge;
+use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::base::refresh::{
     self as base_refresh, BaseRefreshOwner, RefreshStep,

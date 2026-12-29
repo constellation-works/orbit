@@ -14,7 +14,7 @@ use super::record::{
 use super::run::LandingPass;
 use crate::context::{HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::clear_merge;
+use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::vcs::commit::handoff::executing_git_run;
 use crate::executor::automation::vcs::delivery::completion_hold::{
     ChangedPaths, candidate_commit_changed_paths,

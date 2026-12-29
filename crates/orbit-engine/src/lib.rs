@@ -88,6 +88,7 @@ pub use context::{
 pub use executor::automation::ci::log_signature as ci_log_signature;
 pub use executor::automation::ci::run_event as ci_run_event;
 pub use executor::automation::execute_action as execute_deterministic_action;
+pub use executor::automation::merge_clearance::{MergeClearance, clear_merge, held_merge_refusal};
 pub use executor::automation::review::normalize_review_decision;
 pub use executor::automation::vcs::candidate::claim::CandidateCheckout;
 pub use executor::automation::vcs::candidate::claim::{
@@ -114,7 +115,6 @@ pub use executor::automation::vcs::{
 pub use executor::automation::vcs::{
     HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh,
 };
-pub use executor::automation::vcs::{MergeClearance, clear_merge, held_merge_refusal};
 pub use executor::automation::vcs::{
     MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,
     merged_pull_completion_hold,

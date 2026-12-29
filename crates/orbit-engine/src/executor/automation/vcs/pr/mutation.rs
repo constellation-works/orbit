@@ -5,7 +5,8 @@ use serde_json::Value;
 
 use super::{Binding, MergeRequest, Publication};
 use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::{MergeClearance, operations};
+use crate::executor::automation::merge_clearance::MergeClearance;
+use crate::executor::automation::vcs::operations;
 
 impl Publication {
     pub fn operation(&self) -> &'static str {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use super::resolve_shared_worktree_path;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
-use crate::executor::automation::vcs::MergeClearance;
+use crate::executor::automation::merge_clearance::MergeClearance;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, Integration, base_sync_mode_from_input, git_command_success, git_output,
     git_output_paths, git_output_raw, git_worktrees, is_ancestor, normalize_base_branch,

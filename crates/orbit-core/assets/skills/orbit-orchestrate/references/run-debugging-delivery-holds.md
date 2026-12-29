@@ -36,8 +36,8 @@ attempt](#start-a-new-attempt) says how for a task in `review`. Among delivery
 holds, generic `orbit job resume` admits `operator_stopped`,
 `delivery_forge_observation_unavailable`,
 `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
-`delivery_task_held` (once released), `base_chase_exhausted`, and a local `review_budget_exhausted` (after
-an operator review reset). It never admits an explicit source-repair run.
+`delivery_task_held` once released, `base_chase_exhausted`,
+and local `review_budget_exhausted` (after an operator review reset). It never admits an explicit source-repair run.
 
 When a held or review PR's red checks come from a base failure the base has
 since fixed, an operator can refresh its head onto the base tip instead of

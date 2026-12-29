@@ -134,7 +134,8 @@ impl ReviewHold {
     /// hold completes an unclaimed task in review through `orbit.task.update`,
     /// uses no MCP tool for `settle-merged`, and uses `orbit.task.recover_claim`
     /// for a local candidate's open handed-off claim. A resumable delivery hold
-    /// uses the resume tool, and one that waits for the task's hold releases it. Other delivery holds show their runs.
+    /// uses the resume tool, and one that waits for the task's hold releases it.
+    /// Other delivery holds show their runs.
     #[must_use]
     pub fn next_tool(&self) -> Option<&'static str> {
         match self.kind {

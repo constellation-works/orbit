@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready, ensure_clean_checkout};
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::MergeClearance;
+use crate::executor::automation::merge_clearance::MergeClearance;
 use crate::executor::automation::vcs::git::{Integration, git_output, is_ancestor};
 
 pub(in crate::executor::automation::vcs) enum LocalBase<'a> {

@@ -560,6 +560,32 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
     }
 }
 
+struct WaitingOwnerProvider(Run);
+
+impl RoutineWorkspaceProvider for WaitingOwnerProvider {
+    fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
+        let now = Utc::now();
+        Ok(DiscoveredWorkspaces {
+            entries: vec![(
+                Workspace {
+                    id: self.0.base().workspace_id()?,
+                    name: "waiting-owner".into(),
+                    retired_names: Vec::new(),
+                    owner_machine_id: Some(OWNER.into()),
+                    git_remote: None,
+                    ship_mode: None,
+                    base_branch: "main".into(),
+                    status: WorkspaceStatus::Active,
+                    created_at: now,
+                    updated_at: now,
+                },
+                self.0.clone(),
+            )],
+            ..Default::default()
+        })
+    }
+}
+
 /// More holds than the retry budget has attempts, each longer than its
 /// longest backoff, still leave the landing its whole budget.
 fn a_long_hold_spends_no_landing_retry_and_opens_no_attempt() {
@@ -591,32 +617,6 @@ fn a_long_hold_spends_no_landing_retry_and_opens_no_attempt() {
         "landed"
     );
     assert_eq!(fixture.owner.pair.owner_status(&fixture.task), "done");
-}
-
-struct WaitingOwnerProvider(Run);
-
-impl RoutineWorkspaceProvider for WaitingOwnerProvider {
-    fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
-        let now = Utc::now();
-        Ok(DiscoveredWorkspaces {
-            entries: vec![(
-                Workspace {
-                    id: self.0.base().workspace_id()?,
-                    name: "waiting-owner".into(),
-                    retired_names: Vec::new(),
-                    owner_machine_id: Some(OWNER.into()),
-                    git_remote: None,
-                    ship_mode: None,
-                    base_branch: "main".into(),
-                    status: WorkspaceStatus::Active,
-                    created_at: now,
-                    updated_at: now,
-                },
-                self.0.clone(),
-            )],
-            ..Default::default()
-        })
-    }
 }
 
 fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {

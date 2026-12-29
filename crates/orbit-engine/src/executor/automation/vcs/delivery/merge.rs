@@ -12,11 +12,11 @@ use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
+use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::review::normalize_review_decision;
 use crate::executor::automation::vcs::candidate::{
     base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
 };
-use crate::executor::automation::vcs::clear_merge;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::completion_hold::{
     evaluate_completion_hold, pull_request_changed_paths, record_completion_hold,

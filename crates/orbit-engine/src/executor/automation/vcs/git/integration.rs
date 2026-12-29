@@ -11,7 +11,7 @@ use super::{
 };
 use crate::context::git::IntegrationStep;
 use crate::context::{HostEnvironment, VcsEnvironment};
-use crate::executor::automation::vcs::MergeClearance;
+use crate::executor::automation::merge_clearance::MergeClearance;
 
 pub(in crate::executor::automation::vcs) struct Integration<'a> {
     env: &'a dyn VcsEnvironment,
