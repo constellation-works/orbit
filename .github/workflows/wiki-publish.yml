@@ -1,17 +1,17 @@
 name: wiki-publish
 
-# Copies docs/wiki/ to the repository wiki with the shared wiki-publish action.
+# Copies wiki/ to the repository wiki with the shared wiki-publish action.
 # Started by hand only, and a dry run unless `publish` is ticked, so merging this
 # file publishes nothing.
 #
 # The wiki describes a released version. The run is refused unless the release
 # named on Home.md's "This guide follows" line is published. That line cannot
 # show that the rest of the page is released: text about the next version stays
-# out of docs/wiki/ until that release is out.
+# out of wiki/ until that release is out.
 #
 # The wiki may hold the history up to `adopted` plus this workflow's own
 # commits. After someone edits the wiki by hand, the run stops: copy the edit
-# into docs/wiki/ and move `adopted` to that wiki commit in a reviewed pull
+# into wiki/ and move `adopted` to that wiki commit in a reviewed pull
 # request.
 
 on:
@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   wiki:
-    name: Copy docs/wiki to the wiki
+    name: Copy wiki/ to the wiki
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
