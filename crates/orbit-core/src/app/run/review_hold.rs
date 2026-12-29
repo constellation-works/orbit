@@ -130,14 +130,16 @@ impl ReviewHold {
         }
     }
 
-    /// The MCP tool that performs the next step, when one does. A completion
-    /// hold completes an unclaimed task in review through `orbit.task.update`,
-    /// uses no MCP tool for `settle-merged`, and uses `orbit.task.recover_claim`
-    /// for a local candidate's open handed-off claim. A resumable delivery hold
-    /// uses the resume tool, and one that waits for the task's hold releases it.
-    /// Other delivery holds show their runs.
+    /// The MCP tool that performs the next step, when one does and the reader
+    /// holds its capability. A completion hold completes an unclaimed task in
+    /// review through `orbit.task.update`, uses no MCP tool for `settle-merged`,
+    /// and uses `orbit.task.recover_claim` for a local candidate's open
+    /// handed-off claim. A delivery hold that waits for the task's hold releases
+    /// it. A resumable one uses the resume tool only for an operator reader
+    /// (`orbit.workflow.run.resume` is operator-only); non-operator readers omit
+    /// `tool` and `input`. Other delivery holds show their runs.
     #[must_use]
-    pub fn next_tool(&self) -> Option<&'static str> {
+    pub fn next_tool(&self, operator: bool) -> Option<&'static str> {
         match self.kind {
             ReviewHoldKind::CompletionHold => match &self.handed_off_claim {
                 Some(claim) if claim.local_candidate => Some("orbit.task.recover_claim"),
@@ -146,7 +148,7 @@ impl ReviewHold {
             },
             ReviewHoldKind::DeliveryHold if self.task_held => Some("orbit.task.update"),
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
-                Some("orbit.workflow.run.resume")
+                operator.then_some("orbit.workflow.run.resume")
             }
             ReviewHoldKind::DeliveryHold => Some("orbit.workflow.run.show"),
         }
@@ -155,7 +157,12 @@ impl ReviewHold {
     /// Input for [`Self::next_tool`], using the operation's canonical field
     /// names before family wrapping.
     #[must_use]
-    pub fn next_input(&self, workspace_id: &str, task_id: &str) -> Option<serde_json::Value> {
+    pub fn next_input(
+        &self,
+        workspace_id: &str,
+        task_id: &str,
+        operator: bool,
+    ) -> Option<serde_json::Value> {
         match self.kind {
             ReviewHoldKind::CompletionHold => match &self.handed_off_claim {
                 Some(claim) if claim.local_candidate => Some(serde_json::json!({
@@ -176,6 +183,7 @@ impl ReviewHold {
                 "workspace": workspace_id,
                 "hold": {},
             })),
+            ReviewHoldKind::DeliveryHold if self.resumes_completion() && !operator => None,
             ReviewHoldKind::DeliveryHold => Some(serde_json::json!({
                 "id": self.run_id,
                 "workspace": workspace_id,

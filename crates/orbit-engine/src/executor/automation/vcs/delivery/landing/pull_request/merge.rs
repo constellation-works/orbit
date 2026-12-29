@@ -19,7 +19,7 @@ use crate::executor::automation::vcs::delivery::landing::observe::{
     ensure_no_earlier_merged_pr, observe_candidate,
 };
 use crate::executor::automation::vcs::delivery::landing::record::{
-    behind_base, complete, hold_pr, record, refuse_pr,
+    behind_base, complete, delivered_elsewhere_hold, hold_pr, record, refuse_pr, standing_hold_stop,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
     completion_budget_expired, hold_forge_unavailable, quota_failure, transport_failure,
@@ -311,6 +311,11 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             // handoff's delivery, whatever it merged.
             Err(error) => return Err(self.stop(false, &error.to_string())?),
         };
+        if self.intent.is_none()
+            && let Some(held) = delivered_elsewhere_hold(host, context, self.run_id)?
+        {
+            return Err(held);
+        }
         let mut evidence = json!({
             "delivery": delivered.as_json(),
             "pull_request": self.number,
@@ -519,6 +524,11 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 &head,
                 &pr_number,
             )?);
+        }
+        // Asked here, not where the wait began: a decision can be opened while
+        // the checks run.
+        if let Some(held) = standing_hold_stop(host, context, "before merging")? {
+            return Err(held);
         }
         let send_merge = merger(host)?;
         record(

@@ -15,7 +15,15 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::UNMET_CRITERIA_HELD_EVENT;
 use serde_json::{Value, json};
 
+use super::auto_landing::delivery_run;
+use super::manual_link::{BRANCH, checks, link_fields, open_pr, operator_command};
+use super::session_link::path_rule_repo;
 use super::*;
+
+/// What delivered a published pull request: nothing Orbit ran, or a finished
+/// delivery run bound to the task.
+const DELIVERIES: [Option<JobRunState>; 3] =
+    [None, Some(JobRunState::Success), Some(JobRunState::Held)];
 
 crate::scenario_table!(
     settlement_refusal,
@@ -23,7 +31,10 @@ crate::scenario_table!(
     held_partial_shortfall_surfaces_accept_shortfall_next_step_and_dedupes_by_reason,
     successful_settlement_and_unmerged_pr_record_no_refusal_or_attention,
     retargeted_merged_delivery_records_one_refusal,
-    unrelated_settlement_refusal_keeps_settle_merged_under_hold_or_decision
+    unrelated_settlement_refusal_keeps_settle_merged_under_hold_or_decision,
+    a_recorded_hold_keeps_a_published_delivery_merged_by_hand,
+    an_open_decision_keeps_a_published_delivery_merged_by_hand,
+    a_hold_rule_keeps_a_published_delivery_merged_by_hand
 );
 
 pub(super) fn query_attention(fx: &Fixture, fields: Value) -> Value {
@@ -597,4 +608,99 @@ fn unrelated_settlement_refusal_keeps_settle_merged_under_hold_or_decision() {
     );
     let item = single_refusal_item(&fx, &decision_task);
     assert_settle_merged_next(&item, &decision_task);
+}
+
+fn bind_delivery(fx: &Fixture, task_id: &str, run: Option<JobRunState>) {
+    let Some(state) = run else {
+        return;
+    };
+    let run = delivery_run(fx, task_id, "done", state, None);
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            task_id,
+            TaskAutomationUpdate {
+                job_run_id: Some(run),
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
+}
+
+/// Neither the sweep nor the targeted command settles `task_id`, and each
+/// names `why`.
+fn assert_merge_held(fx: &Fixture, task_id: &str, code: &str, why: &str, case: &str) {
+    assert!(fx.settle_all().is_empty(), "{case}");
+    assert_eq!(fx.status(task_id), TaskStatus::Review, "{case}");
+    let item = single_refusal_item(fx, task_id);
+    assert_eq!(item["detail"]["code"], code, "{case}: {item}");
+    let error = task::settle_externally_merged_task(&fx.runtime, task_id)
+        .expect_err(case)
+        .to_string();
+    assert!(error.contains(why), "{case}: {error}");
+    assert_eq!(fx.status(task_id), TaskStatus::Review, "{case}");
+}
+
+fn a_recorded_hold_keeps_a_published_delivery_merged_by_hand() {
+    for run in DELIVERIES {
+        let case = format!("recorded hold, run {run:?}");
+        let fx = Fixture::new();
+        let held = fx.add_task("Held delivery", TaskStatus::Review, &[821]);
+        bind_delivery(&fx, &held, run);
+        record_completion_hold(&fx, &held);
+        fx.merge(821, &held, BOT, &fx.base.clone());
+        assert_merge_held(&fx, &held, "settlement_refused", "release-freeze", &case);
+        let item = single_refusal_item(&fx, &held);
+        assert_eq!(item["detail"]["operator_act"], "completion_hold", "{item}");
+    }
+}
+
+fn an_open_decision_keeps_a_published_delivery_merged_by_hand() {
+    for run in DELIVERIES {
+        let case = format!("open decision, run {run:?}");
+        let fx = Fixture::new();
+        let asked = fx.add_task("Delivery under a decision", TaskStatus::Review, &[821]);
+        bind_delivery(&fx, &asked, run);
+        record_open_decision(&fx, &asked);
+        fx.merge(821, &asked, BOT, &fx.base.clone());
+        let why = "an operator decision is still open";
+        assert_merge_held(&fx, &asked, "settlement_refused", why, &case);
+    }
+}
+
+fn a_hold_rule_keeps_a_published_delivery_merged_by_hand() {
+    for run in DELIVERIES {
+        for (guarded, held) in [("guarded.txt", true), ("elsewhere.txt", false)] {
+            let case = format!("rule on {guarded}, run {run:?}");
+            let (fx, head, merge_commit) = path_rule_repo(guarded);
+            let ruled = fx.add_task("Delivery under a rule", TaskStatus::Review, &[821]);
+            bind_delivery(&fx, &ruled, run);
+            fx.merge(821, &ruled, BOT, &fx.base.clone());
+            {
+                let mut forge = fx.forge.0.lock().unwrap();
+                let merged = forge.recent.last_mut().unwrap();
+                merged.head_sha = head.clone();
+                merged.merge_commit = merge_commit;
+            }
+            if !held {
+                assert_eq!(fx.settle_all().len(), 1, "{case}");
+                continue;
+            }
+            assert_merge_held(
+                &fx,
+                &ruled,
+                "approval_insufficient",
+                "owner sign-off",
+                &case,
+            );
+            // A link names a pull request on its own branch, and settlement
+            // of a linked delivery reads the checks on its head.
+            fx.forge.0.lock().unwrap().recent[0].pull.head_branch = BRANCH.into();
+            open_pr(&fx, 821, &head, &fx.base);
+            operator_command(&fx, &ruled, link_fields(821, &head))
+                .expect("the operator approves the head");
+            checks(&fx, 821, &head, |_| {});
+            let settled = task::settle_externally_merged_task(&fx.runtime, &ruled);
+            assert!(settled.is_ok(), "{case}: {settled:?}");
+        }
+    }
 }

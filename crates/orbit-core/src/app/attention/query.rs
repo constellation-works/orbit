@@ -607,7 +607,7 @@ impl WorkspaceRead {
             host,
             filter,
             now,
-            operator: _,
+            operator,
             provider_read,
             workspace_deadline,
             ci_source_timeout,
@@ -655,6 +655,7 @@ impl WorkspaceRead {
             session_context,
             *provider_read,
             progress,
+            *operator,
         ) {
             Ok(candidates) => candidates,
             // Only the shared task listing fails the whole read; what was

@@ -40,7 +40,8 @@ pub fn clear_merge<H: RunLifecycle + ?Sized>(
     Ok(MergeClearance(()))
 }
 
-fn unread_task_refusal(id: &str, error: &OrbitError) -> OrbitError {
+/// The refusal a merge gets while task `id` cannot be read.
+pub fn unread_task_refusal(id: &str, error: &OrbitError) -> OrbitError {
     tracing::warn!(task_id = %id, %error, "a merge waits: its task could not be read");
     OrbitError::DeliveryRefused {
         cause: None,

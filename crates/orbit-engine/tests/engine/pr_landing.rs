@@ -24,7 +24,7 @@ mod draft_handoff;
 mod flaky;
 mod held_task;
 #[path = "pr_landing_fixture/host.rs"]
-mod host;
+pub(crate) mod host;
 mod infrastructure;
 #[path = "pr_landing_fixture/isolation.rs"]
 mod isolation;

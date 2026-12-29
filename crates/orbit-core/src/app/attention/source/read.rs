@@ -80,6 +80,7 @@ pub(in crate::app::attention) fn read_attention_sources(
     session: &ToolSessionContext,
     provider_read: ProviderRead,
     progress: &ReadProgress,
+    operator: bool,
 ) -> Result<AttentionCandidates, OrbitError> {
     let mut result = AttentionCandidates::default();
     if read_non_task_and_guard_sources(context, open_tasks, &mut result, progress).is_break() {
@@ -96,7 +97,7 @@ pub(in crate::app::attention) fn read_attention_sources(
     else {
         return Ok(result);
     };
-    derive_task_attention_items(context, &candidates, &mut result);
+    derive_task_attention_items(context, &candidates, operator, &mut result);
     Ok(result)
 }
 
@@ -405,6 +406,7 @@ fn prepare_task_candidates<'a>(
 fn derive_task_attention_items(
     context: &AttentionSourceContext<'_>,
     candidates: &PreparedTaskCandidates<'_>,
+    operator: bool,
     result: &mut AttentionCandidates,
 ) {
     use AttentionKind as K;
@@ -548,11 +550,14 @@ fn derive_task_attention_items(
                 _ => subject::derive_subject_kind(
                     &subject,
                     kind,
-                    &comments,
-                    &history,
-                    request,
-                    tasks,
-                    dependencies,
+                    &subject::SubjectInputs {
+                        comments: &comments,
+                        history: &history,
+                        request,
+                        tasks,
+                        dependencies,
+                        operator,
+                    },
                 ),
             };
             match derived {

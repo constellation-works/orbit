@@ -1349,6 +1349,96 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
             next["input"], exp,
             "{code} (source_repair={source_repair}): next.input must carry run id and workspace"
         );
+
+        let agent_r = call(
+            &rt,
+            json!({"kind": "review_waiting"}),
+            &session(McpCapability::Agent),
+        );
+        let agent_item = one_item(&agent_r, &format!("agent {code}"));
+        let agent_next = &agent_item["next"];
+        if !source_repair
+            && matches!(
+                code,
+                "delivery_forge_observation_unavailable" | "delivery_merge_quota_unsent"
+            )
+        {
+            assert!(
+                agent_next.get("tool").is_none(),
+                "{code}: agent reader must not get a tool for resumable delivery hold: {agent_item}"
+            );
+            assert!(
+                agent_next.get("input").is_none(),
+                "{code}: agent reader must not get tool input without a tool: {agent_item}"
+            );
+            has(
+                &agent_next["summary"],
+                &format!("orbit job resume {run_id}"),
+            );
+            assert_eq!(agent_next["command"], cmd, "{code}: command stays intact");
+            let hold = orbit_core::app::run::ReviewHold {
+                task_held: false,
+                kind: orbit_core::app::run::ReviewHoldKind::DeliveryHold,
+                code: Some(code.into()),
+                rule: None,
+                field: None,
+                pattern: None,
+                matched: None,
+                run_id: run_id.clone(),
+                pr_number: None,
+                since: now,
+                reason: code.into(),
+                next_summary: format!("Run `orbit job resume {run_id}`."),
+                handed_off_claim: None,
+                source_repair: false,
+            };
+            assert_eq!(hold.next_tool(false), None, "{code}");
+            assert_eq!(hold.next_input(&ws, &tid, false), None, "{code}");
+            assert_eq!(
+                hold.next_tool(true),
+                Some("orbit.workflow.run.resume"),
+                "{code}"
+            );
+            assert_eq!(
+                hold.next_input(&ws, &tid, true),
+                Some(json!({"id": run_id, "workspace": ws})),
+                "{code}"
+            );
+        } else {
+            assert_ne!(
+                agent_next.get("tool").and_then(Value::as_str),
+                Some("orbit.workflow.run.resume"),
+                "{code}: agent reader must never get orbit.workflow.run.resume: {agent_item}"
+            );
+            if source_repair || code == "delivery_pr_draft" {
+                let hold = orbit_core::app::run::ReviewHold {
+                    task_held: false,
+                    kind: orbit_core::app::run::ReviewHoldKind::DeliveryHold,
+                    code: Some(code.into()),
+                    rule: None,
+                    field: None,
+                    pattern: None,
+                    matched: None,
+                    run_id: run_id.clone(),
+                    pr_number: None,
+                    since: now,
+                    reason: code.into(),
+                    next_summary: format!("Inspect run {run_id}."),
+                    handed_off_claim: None,
+                    source_repair,
+                };
+                assert_eq!(
+                    hold.next_tool(false),
+                    Some("orbit.workflow.run.show"),
+                    "{code} (source_repair={source_repair})"
+                );
+                assert_eq!(
+                    hold.next_tool(true),
+                    Some("orbit.workflow.run.show"),
+                    "{code} (source_repair={source_repair})"
+                );
+            }
+        }
     }
 
     // Both completion_hold (ReviewHold::next_command) and unmet_criteria_held

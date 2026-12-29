@@ -68,31 +68,37 @@ fn a_batch_with_one_held_task_sends_no_merge() {
     );
 }
 
-#[test]
-fn a_completion_refused_at_the_last_read_sends_nothing_and_goes_on_later() {
-    isolated(
-        "held_task::a_completion_refused_at_the_last_read_sends_nothing_and_goes_on_later",
-        |sandbox| {
-            for (index, last) in LastRead::ALL.into_iter().enumerate() {
-                let sandbox = sandbox.join(index.to_string());
-                std::fs::create_dir_all(&sandbox).unwrap();
-                let (fx, host) = fx_host(&sandbox);
-                open_for_completion(&fx, &host);
-                *locked(&host.at_intent) = Some(last);
-                let error = complete_with_logical_clock(&host, &fx.complete_input()).unwrap_err();
-                assert_held(&error);
-                assert!(fx.merge_requests().is_empty(), "{last:?}");
-                assert!(
-                    !pr_completion_has_merge_provenance(&host.history(TASK_ID)),
-                    "{last:?}: the recorded attempt is proven unsent"
-                );
+fn refuses_at_the_last_read_and_goes_on_later(sandbox: &Path, last: LastRead) {
+    let (fx, host) = fx_host(sandbox);
+    open_for_completion(&fx, &host);
+    *locked(&host.at_intent) = Some(last);
+    let error = complete_with_logical_clock(&host, &fx.complete_input()).unwrap_err();
+    assert_held(&error);
+    assert!(fx.merge_requests().is_empty(), "{last:?}");
+    assert!(
+        !pr_completion_has_merge_provenance(&host.history(TASK_ID)),
+        "{last:?}: the recorded attempt is proven unsent"
+    );
 
-                *locked(&host.task_unreadable) = false;
-                set_hold(&host, TASK_ID, false);
-                complete_with_logical_clock(&host, &fx.complete_input()).expect("the task is free");
-                assert_eq!(fx.merge_requests(), squash(&fx.candidate), "{last:?}");
-            }
-        },
+    *locked(&host.task_unreadable) = false;
+    set_hold(&host, TASK_ID, false);
+    complete_with_logical_clock(&host, &fx.complete_input()).expect("the task is free");
+    assert_eq!(fx.merge_requests(), squash(&fx.candidate), "{last:?}");
+}
+
+#[test]
+fn a_completion_held_at_the_last_read_sends_nothing_and_goes_on_later() {
+    isolated(
+        "held_task::a_completion_held_at_the_last_read_sends_nothing_and_goes_on_later",
+        |sandbox| refuses_at_the_last_read_and_goes_on_later(sandbox, LastRead::Held),
+    );
+}
+
+#[test]
+fn a_completion_whose_task_is_unreadable_at_the_last_read_goes_on_later() {
+    isolated(
+        "held_task::a_completion_whose_task_is_unreadable_at_the_last_read_goes_on_later",
+        |sandbox| refuses_at_the_last_read_and_goes_on_later(sandbox, LastRead::Unreadable),
     );
 }
 

@@ -24,7 +24,7 @@ use orbit_engine::{
     HandoffLandingUpdate, HostEnvironment, PrConfig, ReviewGate, RunLifecycle,
     TaskAutomationUpdate, dispatch_error_to_orbit, execute_job_with_resume, observe_candidate,
 };
-use orbit_types::task::{Task, TaskHistoryEntry};
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::automation::DirectLandingRequest;
 use orbit_types::workflow::handoff::{
     HandoffArtifactRef, HandoffDelivery, LANDING_WAITING_FOR_BASE_EVENT, LandingWaitGate,
@@ -49,6 +49,7 @@ use tempfile::{TempDir, tempdir};
 
 use crate::git_fixture::LocalIntegration;
 use crate::held_fixture::{self, LastRead};
+use crate::pr_landing::host;
 
 macro_rules! scenario_family {
     ($(#[$attr:meta])* $name:ident: $($row:ident),+ $(,)?) => {
@@ -151,6 +152,10 @@ impl_test_host! {
             Ok(held_fixture::task(id, self.held.load(Ordering::SeqCst)))
         }
 
+        fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(Vec::new())
+        }
+
         fn record_direct_landing_intent(
             &self,
             req: &DirectLandingRequest,
@@ -207,7 +212,17 @@ impl_test_host! { impl HostEnvironment for StaleEvidenceHost {} }
 
 impl_test_host! { impl RuntimeHostRunSettings for StaleEvidenceHost {} }
 
-impl_test_host! { impl RunLifecycle for StaleEvidenceHost {} }
+impl_test_host! {
+    impl RunLifecycle for StaleEvidenceHost {
+        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
+            Ok(unheld_task())
+        }
+
+        fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(Vec::new())
+        }
+    }
+}
 
 impl_test_host! {
     impl ReviewGate for StaleEvidenceHost {
@@ -254,7 +269,17 @@ impl_test_host! {
 
 impl_test_host! { impl RuntimeHostRunSettings for ReconciliationHost {} }
 
-impl_test_host! { impl RunLifecycle for ReconciliationHost {} }
+impl_test_host! {
+    impl RunLifecycle for ReconciliationHost {
+        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
+            Ok(unheld_task())
+        }
+
+        fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(Vec::new())
+        }
+    }
+}
 
 impl_test_host! {
     impl ReviewGate for ReconciliationHost {
@@ -382,7 +407,17 @@ impl_test_host! { impl Dispatch for OpenPullRequestHost {} }
 
 impl_test_host! { impl Recovery for OpenPullRequestHost {} }
 
-impl_test_host! { impl RunLifecycle for OpenPullRequestHost {} }
+impl_test_host! {
+    impl RunLifecycle for OpenPullRequestHost {
+        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
+            Ok(unheld_task())
+        }
+
+        fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(Vec::new())
+        }
+    }
+}
 
 impl_test_host! {
     impl ReviewGate for OpenPullRequestHost {
@@ -1180,6 +1215,11 @@ impl_test_host! {
             Ok(())
         }
     }
+}
+
+/// The task a landing reads its holds from: under review, with none.
+fn unheld_task() -> Task {
+    host::task(TaskStatus::Review)
 }
 
 /// The branch policy answer for a base that neither rulesets nor classic

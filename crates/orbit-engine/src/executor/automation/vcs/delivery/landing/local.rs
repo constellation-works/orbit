@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use super::intent::LandingView;
 use super::observe::{ensure_no_earlier_merged_pr, observe_or_stop, resolve_landing_ref};
 use super::record::{
-    complete, complete_or_hold_stale_evidence, completion_hold_stop, hold_pr, record, stop,
-    stop_for_repair,
+    complete, complete_or_hold_stale_evidence, completion_hold_stop, delivered_elsewhere_hold,
+    hold_pr, record, rules_apply, standing_hold_stop, stop, stop_for_repair,
 };
 use super::run::LandingPass;
 use crate::context::{HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle};
@@ -54,6 +54,10 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
             "candidate": candidate.candidate.commit,
             "verified": "landing_ref_contains_candidate",
         });
+        // An unresolved intent here is this owner's own fast-forward.
+        if let Some(held) = delivered_elsewhere_hold(host, context, run_id)? {
+            return Err(held);
+        }
         return complete(host, context, observed, &evidence);
     }
 
@@ -66,13 +70,16 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
     // fast-forward below moves the branch.
     let settings = host.run_settings();
     let env = &settings.execution.delivery;
-    let changed = candidate_commit_changed_paths(
-        &Checkout::local(env, &workspace),
-        &candidate.base.commit,
-        &candidate.candidate.commit,
-    );
-    if let Some(held) = completion_hold_stop(host, context, &changed, run_id)? {
-        return Err(held);
+    if rules_apply(host, context) {
+        let changed = candidate_commit_changed_paths(
+            &Checkout::local(env, &workspace),
+            &candidate.base.commit,
+            &candidate.candidate.commit,
+        );
+        if let Some(held) = completion_hold_stop(host, context, &changed, run_id, "before merging")?
+        {
+            return Err(held);
+        }
     }
 
     let target = match LocalBase::inspect(
@@ -84,6 +91,9 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
         LocalBase::WrongBranch(reason) => return Err(stop(host, context, &reason)?),
         LocalBase::Ready(target) => target,
     };
+    if let Some(held) = standing_hold_stop(host, context, "before merging")? {
+        return Err(held);
+    }
 
     // A fast-forward is a direct landing with no provider identity, so the
     // owner's delivery consumers learn which task it delivered only from an
@@ -244,7 +254,12 @@ pub(super) fn land_already_landed<H: RunLifecycle + ReviewGate + HostEnvironment
     }
     // [ORB-23365] No diff of its own reaches the base here, so only the
     // task's complexity, type and tags can hold this completion.
-    if let Some(held) = completion_hold_stop(host, context, &ChangedPaths::NoDiff, run_id)? {
+    const ALREADY: &str = "before completing an already-landed delivery";
+    if let Some(held) = standing_hold_stop(host, context, ALREADY)? {
+        return Err(held);
+    }
+    if let Some(held) = completion_hold_stop(host, context, &ChangedPaths::NoDiff, run_id, ALREADY)?
+    {
         return Err(held);
     }
     let evidence = json!({
@@ -285,7 +300,11 @@ pub(super) fn land_no_diff<H: RunLifecycle + ReviewGate + HostEnvironment + ?Siz
     }
     // [ORB-23365] As in `pr_complete`, a no-diff completion is held by the
     // task's complexity, type and tags alone.
-    if let Some(held) = completion_hold_stop(host, context, &ChangedPaths::NoDiff, run_id)? {
+    const EMPTY: &str = "before completing a delivery with no diff";
+    if let Some(held) = standing_hold_stop(host, context, EMPTY)? {
+        return Err(held);
+    }
+    if let Some(held) = completion_hold_stop(host, context, &ChangedPaths::NoDiff, run_id, EMPTY)? {
         return Err(held);
     }
     complete_or_hold_stale_evidence(

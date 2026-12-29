@@ -8,16 +8,22 @@ use orbit_core::runtime::task_pr_forge::ForgeMergeBase;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::JobRunStepParams;
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::handoff::{
     LANDING_CHECKS_OBSERVED_EVENT, LandingChecksObservationState, RecordedLandingChecksObservation,
 };
-use orbit_types::workflow::{JobRunState, JobTargetType};
+use orbit_types::workflow::{
+    COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, JobRunState, JobTargetType,
+};
 
+use super::manual_link::{link_fields, open_pr, operator_command};
+use super::session_link::raise_decision;
 use super::*;
 
 crate::scenario_table!(
     auto_landing,
+    the_land_tool_sends_no_merge_for_a_held_task,
+    auto_landing_sends_no_merge_for_a_held_carried_task,
     a_held_authorised_run_whose_checks_went_green_is_merged_by_the_owner_tick,
     a_held_absent_runs_delivery_is_not_merged_until_a_required_check_passes,
     a_held_inconclusive_evidence_delivery_is_not_merged_without_a_passed_check_and_its_merge_is_audited,
@@ -45,6 +51,130 @@ crate::scenario_table!(
     fresh_check_blockers_on_final_reread_refuse_the_merge,
     landing_refuses_unreported_inconclusive_or_unreadable_checks
 );
+
+/// The land tool merges with no waiting run to answer for the holds, so it asks
+/// them itself: a recorded hold, an open decision, a rule, and the same of
+/// every task the delivery run carried.
+fn the_land_tool_sends_no_merge_for_a_held_task() {
+    const RULE: &str = "[[completion.hold]]\nname = \"owner sign-off\"\n\
+        types = [\"feature\", \"bug\", \"chore\", \"refactor\"]\n";
+    for case in [
+        "recorded hold",
+        "open decision",
+        "rule",
+        "carried task",
+        "carried rule under a link",
+    ] {
+        let fx = Fixture::with_config(if case.contains("rule") { RULE } else { "" });
+        let task = fx.add_task("Held land", TaskStatus::Review, &[LAND_PR]);
+        fx.forge
+            .script_land(&task, &fx.base.clone(), &[], MergeabilityAnswer::Mergeable);
+        let (held, reason) = match case {
+            "recorded hold" => {
+                delivery_run(&fx, &task, "review", JobRunState::Success, None);
+                record_hold(&fx, &task);
+                (task.clone(), "release-freeze")
+            }
+            "open decision" => {
+                raise_decision(&fx, &task);
+                (task.clone(), "operator decision")
+            }
+            "rule" => (task.clone(), "owner sign-off"),
+            "carried rule under a link" => {
+                // The operator's link of the named task answers for it alone.
+                let other = fx.add_task("Carried with it", TaskStatus::Review, &[LAND_PR]);
+                delivery_run_for_tasks_at(
+                    &fx,
+                    &[&task, &other],
+                    "review",
+                    JobRunState::Failed,
+                    None,
+                    Utc::now(),
+                );
+                open_pr(&fx, LAND_PR, LAND_HEAD, &fx.base);
+                operator_command(&fx, &task, link_fields(LAND_PR, LAND_HEAD))
+                    .expect("the operator links the named task");
+                (other, "owner sign-off")
+            }
+            _ => {
+                let other = fx.add_task("Carried with it", TaskStatus::Review, &[LAND_PR]);
+                delivery_run_for_tasks_at(
+                    &fx,
+                    &[&task, &other],
+                    "review",
+                    JobRunState::Success,
+                    None,
+                    Utc::now(),
+                );
+                record_hold(&fx, &other);
+                (other, "release-freeze")
+            }
+        };
+
+        let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect_err(case)
+            .to_string();
+        assert!(
+            error.contains("task_landing_refused") && error.contains(reason),
+            "{case}: {error}"
+        );
+        assert!(error.contains(&held), "{case}: {error}");
+        assert!(
+            fx.forge.merges().is_empty(),
+            "{case}: no merge request leaves"
+        );
+        fx.assert_status(&task, TaskStatus::Review, case);
+    }
+}
+
+/// An older run of its own gave the task completion authority; a later run
+/// delivered it together with another, and that one is held.
+fn auto_landing_sends_no_merge_for_a_held_carried_task() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    let other = fx.add_task("Carried with it", TaskStatus::Review, &[LAND_PR]);
+    delivery_run_for_tasks_at(
+        &fx,
+        &[&task, &other],
+        "review",
+        JobRunState::Success,
+        None,
+        Utc::now() + chrono::Duration::seconds(1),
+    );
+    observe_passed(&fx, &task);
+    record_hold(&fx, &other);
+    assert!(
+        task::land_completion_authorized_tasks(&fx.runtime)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(forge.merges().is_empty(), "no merge request leaves");
+    fx.assert_status(&task, TaskStatus::Review, "the shared delivery waits");
+}
+
+/// Record on `task` the hold a landing records.
+fn record_hold(fx: &Fixture, task: &str) {
+    let hold = CompletionHold {
+        rule: "release-freeze".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "delivery.txt".into(),
+        matched: "delivery.txt".into(),
+        matched_task_id: None,
+        run_id: "jrun-held".into(),
+    };
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                        .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+                ],
+                ..Default::default()
+            },
+        )
+        .expect("record the hold");
+}
 
 /// A finished delivery run carrying `tasks` with `completion`, recorded at `at`.
 pub(super) fn delivery_run_for_tasks_at(
@@ -712,7 +842,7 @@ fn setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold() {
         notice.contains(&format!("run {run} goes on until its merge")),
         "{notice}"
     );
-    assert!(notice.contains("already sent"), "{notice}");
+    assert!(notice.contains("comes too late"), "{notice}");
 
     delivery_run(
         &fx,

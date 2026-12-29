@@ -59,11 +59,13 @@ pub(crate) fn clear_delivery_merge(
     id: &str,
 ) -> Result<orbit_engine::MergeClearance, OrbitError> {
     let mut delivered = vec![id.to_string()];
-    let named = task::get_task(rt.stored(), id)?;
+    let unread = |error: OrbitError| orbit_engine::unread_task_refusal(id, &error);
+    let named = task::get_task(rt.stored(), id).map_err(unread)?;
     if let Some(run_id) = named.job_run_id.as_deref() {
         // A run ID is unique on one machine only.
         let bound =
-            task::list_tasks_filtered(rt.stored(), None, None, None, Some(run_id), None, None)?;
+            task::list_tasks_filtered(rt.stored(), None, None, None, Some(run_id), None, None)
+                .map_err(unread)?;
         delivered.extend(
             bound
                 .into_iter()
