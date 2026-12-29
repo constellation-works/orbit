@@ -89,6 +89,7 @@ When the host owns one active workspace, it opens automatically. If a sole owned
 
 | Rail | Shows |
 |---|---|
+| **[For you](#for-you)** | What only you, the operator, can settle, from every workspace on the selected host. |
 | **[Tasks](/how-to/dashboard/tasks/#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, **[Notices](#notices)**, **[Residents](/how-to/dashboard/runs/#residents)**, and a live **Log**. |
 | **Attention** | What [needs attention](/how-to/attention/) in the selected scope, including other registered hosts: the `orbit attention` items. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
@@ -104,6 +105,23 @@ When the host owns one active workspace, it opens automatically. If a sole owned
 **Jobs** counts pending and running job runs, plus an **N failing** pill when recent runs failed in a row. **Health** counts doctor errors, warnings, and failing routines.
 
 The rail foot shows live load, memory, and disk readings for the host. The top bar shows one chip per provider with its usage, such as `claude 13% ×1.09`. Hover or click a chip for usage windows, reset times, and crew gates.
+
+## For you
+
+**For you** is the first item in the **Work** group of the rail, at `#for-you`. At 760px or narrower it is the first slot in the bottom bar and the start page when the address names no view; wider screens still start on **Tasks**. Its rail and bar counts appear once the first read lands.
+
+It lists only what waits for the operator (`awaits: operator`) — the same choice as `orbit attention --awaits operator` — from **every workspace on the selected host, whichever workspace is selected**. Selecting one workspace does not narrow it: the selected workspace is read first, then the others. Items that wait for an agent or are held on purpose stay off the list; the closing lines at the foot link to the drain, the open incident notices, and how many such items **Attention** holds. An item from an older Orbit with no `awaits` value counts as waiting for the operator. See [Choose scope and filter](/how-to/attention/#choose-scope-and-filter) for the terminal filter and [what kinds `orbit attention` reports](/how-to/attention/#what-kinds-it-reports).
+
+Each item is one line: a sentence saying what happened, a muted line with its task, workspace and age, and one action. Lines are grouped by their sentence, and items about one task or waiting on one cause share a line. **Refresh** reads again, and the header shows when the list was read. “Nothing waits for you” appears only over a complete read; if a host or workspace could not be read whole, the gaps are named above the list instead of a clean empty state, and a failed read offers **Try again** while keeping the last list.
+
+Act on an item with its one action:
+
+- **Answer** unfolds the decision or act card in place; answer it there.
+- **Approve**, **Try again** and **Turn on** are presses: they show the call card first, then run it as the operator. Inside an opened item, a blocked task's step reads **Start again**.
+- **See why** and **See how** unfold the item in place: its reason, its decision or next steps, and its kind, host, workspace, task and run.
+- Other actions link onward — **Open task**, **Open run**, **Open checks**, **Open report**, **Open Doctor**, **Open notices**, **Open routines**, **Open drain**, **Open residents** — to the item's own workspace and host where the target lives in one; **Open checks** opens the check run itself.
+
+Those presses and answers are **Attention**'s own, under the same authority: writes need an [enrolled browser](#enrol-a-browser), and every decision answer and **Attention** next-step write needs [operator capability](/how-to/dashboard/access/#authorization). A control you cannot use is disabled and says why.
 
 ## Notices
 
