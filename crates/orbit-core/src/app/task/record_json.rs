@@ -8,6 +8,7 @@ use orbit_types::task::{
     task_show_record_field_json, task_show_reference_field_json, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{TaskOsReadout, TaskRow};
@@ -464,16 +465,28 @@ fn serialize_error(label: &'static str) -> impl FnOnce(serde_json::Error) -> Orb
     move |error| OrbitError::Execution(format!("serialize task {label}: {error}"))
 }
 
-/// The `history` projection of a task record. Act-council ballots stay sealed
-/// while their request is open, so `act_council_ballot` entries for open act
-/// requests are withheld until that request closes. Every other entry
-/// serializes as stored.
+/// The `history` projection of a task record: [`visible_history`], with each
+/// entry serialized as stored.
 fn history_json(task: &Task, history: &[TaskHistoryEntry]) -> Result<Value, OrbitError> {
+    serde_json::to_value(visible_history(task, history)).map_err(serialize_error("history"))
+}
+
+/// The entries of `history` a task read may show, for every view that serves,
+/// pages or counts it. Act-council ballots stay sealed while their request is
+/// open, so `act_council_ballot` entries for open act requests are withheld
+/// until that request closes.
+///
+/// Request state is read from the history itself: pass the stored task and its
+/// whole history, before paging or clipping either.
+pub(super) fn visible_history<'a>(
+    task: &Task,
+    history: &'a [TaskHistoryEntry],
+) -> Cow<'a, [TaskHistoryEntry]> {
     if !history
         .iter()
         .any(|entry| entry.event == ACT_COUNCIL_BALLOT_EVENT)
     {
-        return serde_json::to_value(history).map_err(serialize_error("history"));
+        return Cow::Borrowed(history);
     }
     let requests = decision_requests_from_history(task, history, None, chrono::Utc::now());
     let open_act_requests: BTreeSet<&str> = requests
@@ -484,9 +497,9 @@ fn history_json(task: &Task, history: &[TaskHistoryEntry]) -> Result<Value, Orbi
         .map(|request| request.id.as_str())
         .collect();
     if open_act_requests.is_empty() {
-        return serde_json::to_value(history).map_err(serialize_error("history"));
+        return Cow::Borrowed(history);
     }
-    let visible: Vec<&TaskHistoryEntry> = history
+    history
         .iter()
         .filter(|entry| {
             if entry.event != ACT_COUNCIL_BALLOT_EVENT {
@@ -504,8 +517,8 @@ fn history_json(task: &Task, history: &[TaskHistoryEntry]) -> Result<Value, Orbi
             };
             !sealed
         })
-        .collect();
-    serde_json::to_value(&visible).map_err(serialize_error("history"))
+        .cloned()
+        .collect()
 }
 
 /// The `comments` projection of a task record. A task-pilot receipt keeps its
