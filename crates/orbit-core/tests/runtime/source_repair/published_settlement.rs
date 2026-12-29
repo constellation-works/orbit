@@ -873,8 +873,8 @@ fn a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold() {
 /// A certificate recorded on the published meaning still settles after a
 /// no-drain hold or an unused recovery-selector release, and still refuses a
 /// substantive change or a missing, rejected or mismatched review.
-fn a_certified_requeued_publication_keeps_review_across_a_hold_or_released_selector() {
-    certified_requeue::a_certified_requeued_publication_keeps_review_across_a_hold_or_released_selector();
+fn a_certified_requeue_keeps_review_through_hold_or_release() {
+    certified_requeue::a_certified_requeue_keeps_review_through_hold_or_release();
 }
 
 /// Only selectors a recorded recovery had added can be put back. An entry
@@ -1339,5 +1339,5 @@ crate::scenario_table!(
     a_twice_requeued_publication_settles_only_at_its_last_published_head,
     a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold,
     a_release_of_a_selector_no_recovery_added_hides_no_change,
-    a_certified_requeued_publication_keeps_review_across_a_hold_or_released_selector,
+    a_certified_requeue_keeps_review_through_hold_or_release,
 );

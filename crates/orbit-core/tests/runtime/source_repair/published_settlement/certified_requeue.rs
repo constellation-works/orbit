@@ -21,7 +21,7 @@ use super::Fixture;
 /// A previously certified publication settles through its matching merge when
 /// only a no-drain hold or an unused recovery selector changed, and refuses
 /// every other case.
-pub(super) fn a_certified_requeued_publication_keeps_review_across_a_hold_or_released_selector() {
+pub(super) fn a_certified_requeue_keeps_review_through_hold_or_release() {
     for case in [
         "hold",
         "released",
