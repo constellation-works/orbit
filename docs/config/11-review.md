@@ -467,7 +467,8 @@ A rule holds when **any** of its fields matches. Write one rule per reason so ea
 - **Owner landing of a claimed leaf under `workflow.distributed_completion = "done"`.** The owner decides the rules before it merges the pull request or fast-forwards the landing branch. It uses the accepted candidate's diff and the owner's rules, in the owner's config.
 - **A held claimed leaf.** The landing attempt stops unmerged and unlanded, with the same comment and `completion_held` record. The landing run ends `held` (`delivery_completion_held`) rather than `failed`, and the task stays in `review`.
 - **The `review` policy.** Under the `review` policy the owner landing holds nothing, because a person already approved every landing there.
-- **Already merged.** A candidate a person already merged or landed is settled as that fact, never held after the fact. The exception is a claimed handoff whose landing stopped and whose report still names a criterion: settling it would also discharge that criterion, so the rules are decided first on the accepted diff, whether evidence or an operator's approval covers the criterion.
+- **Merged by hand.** A pull request someone merged outside Orbit does not close its task while an operator decision is open, a completion hold is recorded or a rule matches the merged diff, whether a run delivered it, a claim since released did, or nothing Orbit ran did. The operator approves the task, or links the merged head, which answers a rule and neither of the other two ([settle merged delivery pull requests](../runbooks/RB-33-settle-merged-delivery-prs.md)).
+- **Already merged, found by the owner landing.** A candidate the landing job finds a person already merged or landed is settled as that fact, never held after the fact. A landing that stopped is settled by external-merge settlement instead, where the bullet above applies.
 
 ### Rule errors
 

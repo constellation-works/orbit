@@ -11,7 +11,9 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
-use super::candidate::{merged_evidence, recover_handed_off_claim_hint, settlement_hold_detail};
+use super::candidate::{
+    merged_evidence, operator_approved, recover_handed_off_claim_hint, settlement_hold_detail,
+};
 use super::interrupted::{merged_landing_evidence, open_decision, standing_hold};
 use super::refusal::{
     MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError, bare_reason, refused,
@@ -97,15 +99,23 @@ pub(super) fn external_handoff_settlement_context(
 /// The fences a stopped handoff's settlement meets: no recorded completion
 /// hold and no open operator decision. Where nothing is owed, an operator's
 /// standing approval releases the hold, never the decision. Local reads only,
-/// so the settlement repeats it under the claim's write lock. A shortfall
+/// so the settlement repeats it under the claim's write lock. The approval
+/// was read before the merge and decided which holds were asked, so one given
+/// or withdrawn since is refused until the next attempt. A shortfall
 /// reported since `evidence` was read never met the `completion.hold` rules,
 /// so it is refused until the next attempt.
 pub(super) fn check_handoff_fences(
     rt: &Stored,
     id: &str,
     evidence: Option<&[ObservedEvidence]>,
-    operator_approved: bool,
+    handoff: &RevokedHandoff,
 ) -> Result<(), OrbitError> {
+    if operator_approved(rt, &handoff.accepted) != handoff.operator_approved {
+        return Err(refused(
+            id,
+            "its completion approval changed after the merge was matched",
+        ));
+    }
     let history = task::get_task_history(rt, id)?;
     let owes_nothing = matches!(UnmetCriteriaReport::current_unmet(&history), Ok(None));
     if !owes_nothing && evidence.is_none() {
@@ -115,7 +125,7 @@ pub(super) fn check_handoff_fences(
         ));
     }
     let task = task::get_task(rt, id)?;
-    let hold = if owes_nothing && operator_approved {
+    let hold = if owes_nothing && handoff.operator_approved {
         open_decision(&task, &history)
     } else {
         standing_hold(&task, &history)
@@ -161,8 +171,8 @@ fn accepted_diff_hold(
         rules,
         task,
         &rt.base().paths().repo_root,
-        &handoff.accepted.base.commit,
-        &handoff.accepted.candidate.commit,
+        &handoff.accepted.handoff.candidate.base.commit,
+        &handoff.accepted.handoff.candidate.candidate.commit,
         &handoff.handoff_id,
     )
 }

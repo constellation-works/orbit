@@ -680,9 +680,10 @@ fn an_answered_decision_re_surfaces_the_refusal_under_since() {
     assert_eq!(items[0]["awaits"], "operator", "{back}");
 }
 
-/// A workspace with a `paths` hold rule on `guarded`, whose pull request
-/// changes `guarded.txt` and merged after a session linked it.
-fn merged_under_a_path_rule(guarded: &str) -> (Fixture, String) {
+/// A workspace with a `paths` hold rule on `guarded`, and a repository whose
+/// delivery changes `guarded.txt` and is merged into the base. Returns the
+/// delivered head and the merge commit.
+pub(super) fn path_rule_repo(guarded: &str) -> (Fixture, String, String) {
     let fx = Fixture::with_config(&format!(
         "[[completion.hold]]\nname = \"owner sign-off\"\npaths = [\"{guarded}\"]\n"
     ));
@@ -706,7 +707,12 @@ fn merged_under_a_path_rule(guarded: &str) -> (Fixture, String) {
     git(&["checkout", "-q", &fx.base]);
     git(&["merge", "-q", "--no-ff", "-m", "merge", BRANCH]);
     let merge_commit = git(&["rev-parse", "HEAD"]);
+    (fx, head, merge_commit)
+}
 
+/// [`path_rule_repo`] with a session's link written before the merge.
+fn merged_under_a_path_rule(guarded: &str) -> (Fixture, String) {
+    let (fx, head, merge_commit) = path_rule_repo(guarded);
     let task = fx.add_task("Delivered by hand under a hold rule", Review, &[]);
     open_pr(&fx, REVIEW_PR, &head, &fx.base);
     let_sessions_link(&fx);
