@@ -1684,6 +1684,7 @@ fn a_spawned_remote_is_operator_matched_and_stopped_on_shutdown() {
         "host_forward::a_spawned_remote_is_operator_matched_and_stopped_on_shutdown",
         false,
         false,
+        true,
     );
 }
 
@@ -1696,30 +1697,50 @@ fn a_preoccupied_reserved_port_still_spawns_operator_matched_remote() {
         "host_forward::a_preoccupied_reserved_port_still_spawns_operator_matched_remote",
         true,
         false,
+        true,
     );
 }
 
-/// Deterministic regression for a spawn losing the local bind race after an
-/// earlier attach probe succeeded: the scenario must accept the reallocated
-/// (attach ok, spawn EADDRINUSE) pair before the final (attach ok, spawn ok).
+/// A spawn losing the local bind race after its attach probe succeeded must
+/// reallocate and still spawn with exactly this session's authority, for
+/// both operator modes. This scenario plans only that one collision: the
+/// product allows three allocations per establish, so one planned collision
+/// leaves a spare allocation for an unrelated process that takes a port
+/// this establish was given. (Planning the reserved-port collision here as
+/// well left no spare and failed on one ambient collision.) The
+/// reserved-port collision is covered above, and
+/// `a_spawn_bind_collision_reallocates_on_a_fresh_port` covers the spawn
+/// collision's fresh-port reallocation alone.
 #[test]
-fn a_spawn_bind_collision_after_reserved_port_still_spawns_operator_matched_remote() {
+fn a_spawn_bind_collision_still_spawns_operator_matched_remote() {
     spawned_remote_scenario(
-        "host_forward::a_spawn_bind_collision_after_reserved_port_still_spawns_operator_matched_remote",
+        "host_forward::a_spawn_bind_collision_still_spawns_operator_matched_remote",
+        false,
         true,
-        true,
+        false,
     );
 }
 
-fn spawned_remote_scenario(test_name: &str, preoccupied: bool, fail_first_spawn_bind: bool) {
+/// Each scenario plans at most one collision (`preoccupied` models who
+/// holds the reserved port; `take_reserved` chooses whether the reserved
+/// port is taken at all), so one ambient collision on top of the planned
+/// one still leaves the product's third allocation to succeed on.
+fn spawned_remote_scenario(
+    test_name: &str,
+    preoccupied: bool,
+    fail_first_spawn_bind: bool,
+    take_reserved: bool,
+) {
     isolated(test_name, || {
         let b = Fixture::host("hostb", "HB");
         let b_server = b.server(true);
         let a = local_for(&b);
         for operator in [false, true] {
-            // F363: hold the initial child after allocation, take its port,
-            // then let its real bind fail. A fresh allocation must still
-            // spawn with exactly this session's authority.
+            // F363: hold the initial child after allocation, optionally
+            // take its port so its real bind fails, then let it proceed.
+            // After the scenario's one planned collision a fresh
+            // allocation must still spawn with exactly this session's
+            // authority.
             let stub = StubSsh::new(json!({"hostb-ssh": {
                 "attach": null,
                 "spawn": port(&b_server),
@@ -1750,36 +1771,38 @@ fn spawned_remote_scenario(test_name: &str, preoccupied: bool, fail_first_spawn_
             });
             let first = stub.calls()[0].clone();
             let reserved = forwarded_port(&first);
-            let foreign_identity = Some(json!({"hosts": [{
-                "local": true, "machine_id": b.machine_id(),
-            }]}));
-            let preoccupying_probes = if preoccupied {
+            let mut foreign_probes = Vec::new();
+            if take_reserved {
+                let foreign_identity = Some(json!({"hosts": [{
+                    "local": true, "machine_id": b.machine_id(),
+                }]}));
+                let preoccupying_probes = if preoccupied {
+                    match TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)) {
+                        Ok(unrelated) => Some(serve_dashboard(unrelated, foreign_identity.clone())),
+                        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => None,
+                        Err(error) => {
+                            panic!("preoccupying listener on reserved port {reserved}: {error}")
+                        }
+                    }
+                } else {
+                    None
+                };
                 match TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)) {
-                    Ok(unrelated) => Some(serve_dashboard(unrelated, foreign_identity.clone())),
-                    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => None,
+                    Ok(foreign) => {
+                        foreign_probes.push(serve_dashboard(foreign, foreign_identity));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                        // An unrelated process or the deterministic
+                        // preoccupier already holds this allocation. ssh's
+                        // bind event below proves it failed and reallocated.
+                    }
                     Err(error) => {
-                        panic!("preoccupying listener on reserved port {reserved}: {error}")
+                        panic!("bind foreign listener on reserved port {reserved}: {error}")
                     }
                 }
-            } else {
-                None
-            };
-            let mut foreign_probes = Vec::new();
-            match TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)) {
-                Ok(foreign) => {
-                    foreign_probes.push(serve_dashboard(foreign, foreign_identity));
+                if let Some(probes) = preoccupying_probes {
+                    foreign_probes.push(probes);
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                    // An unrelated process or the deterministic
-                    // preoccupier already holds this allocation. ssh's
-                    // bind event below proves it failed and reallocated.
-                }
-                Err(error) => {
-                    panic!("bind foreign listener on reserved port {reserved}: {error}")
-                }
-            }
-            if let Some(probes) = preoccupying_probes {
-                foreign_probes.push(probes);
             }
             fs::write(
                 stub.bin()
@@ -1859,13 +1882,8 @@ fn assert_spawned_remote_calls(
     assert_eq!(calls[0]["pid"], *first_pid);
     assert_eq!(calls[0]["mode"], "attach");
     assert_eq!(forwarded_port(&calls[0]), reserved);
-    let first_event = event_for_call(&calls[0]);
-    assert_eq!(
-        first_event["errno"],
-        libc::EADDRINUSE,
-        "every failed call before the successful attach must be a recorded EADDRINUSE collision: {:?}, {first_event:?}",
-        calls[0]
-    );
+    // The first attach either lost the reserved port (EADDRINUSE, handled
+    // in the loop below) or bound it and its spawn retry pair follows.
 
     let spawn_index = calls.len() - 1;
     assert_eq!(
@@ -1880,15 +1898,19 @@ fn assert_spawned_remote_calls(
 
     // Before the final (successful attach, spawn) pair, allow failed attach
     // probes and (successful attach, spawn EADDRINUSE) retry pairs (ORB-25377).
+    // The first allocation may use the reserved port, whether its attach
+    // lost it or its spawn retry pair shares it; later ones never may.
     let mut retried_spawns = 0;
-    let mut index = 1;
+    let mut index = 0;
     while index < successful_attach_index {
         let call = &calls[index];
-        assert_ne!(
-            forwarded_port(call),
-            reserved,
-            "only the first attach may use the deliberately reserved port"
-        );
+        if index > 0 {
+            assert_ne!(
+                forwarded_port(call),
+                reserved,
+                "only the first allocation may use the deliberately reserved port"
+            );
+        }
         let event = event_for_call(call);
         if call["mode"] == "spawn" && event["errno"].is_null() {
             panic!("only the final spawn may bind successfully: {call:?}, {event:?}");
@@ -1903,11 +1925,13 @@ fn assert_spawned_remote_calls(
                 spawn_attempt["mode"], "spawn",
                 "a successful attach before the final attach must be followed by a failed spawn: {call:?}, {spawn_attempt:?}"
             );
-            assert_ne!(
-                forwarded_port(spawn_attempt),
-                reserved,
-                "only the first attach may use the deliberately reserved port"
-            );
+            if index > 0 {
+                assert_ne!(
+                    forwarded_port(spawn_attempt),
+                    reserved,
+                    "only the first allocation may use the deliberately reserved port"
+                );
+            }
             assert_eq!(
                 forwarded_port(spawn_attempt),
                 forwarded_port(call),
