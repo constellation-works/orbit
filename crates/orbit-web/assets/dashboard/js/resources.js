@@ -213,7 +213,8 @@ function selectedClass(classes) {
 }
 
 /// One series per profile of `workClass`: complexities in overlay order, or
-/// the template's single profile. Each ends at its horizon.
+/// the template's single profile. Each ends at its horizon, or one minute
+/// before it when every delivery had finished by then (see `plot`).
 function seriesFor(workClass) {
   const profiles = (lastPayload.profiles || []).filter((profile) => profile.key.work_class === workClass);
   const isTemplate = workClass.startsWith(TEMPLATE_PREFIX);
@@ -566,7 +567,7 @@ function charts(visible, u) {
   const min = lastPayload.min_profile_deliveries;
   const chartNotes = [
     `dimmed, hollow end = sparse: fewer than ${min} deliveries, so admission falls back to a wider profile`,
-    "each line ends at its horizon, where fewer than 1 in 10 deliveries still run",
+    "each line ends at its horizon, where fewer than 1 in 10 deliveries still run; when every delivery had finished by then, its end marker sits one minute earlier, on the last minute drawn",
     visible.some((series) => series.capped)
       ? `a line that reaches ${lastPayload.horizon_cap_minutes} minutes ends at that cap with 1 in 10 or more deliveries still running; later minutes are not drawn`
       : null,
