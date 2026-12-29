@@ -16,8 +16,8 @@ use orbit_common::governance::task::task_id_alias_str;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     DecisionAct, DecisionAction, DecisionAnswer, DecisionGate, DecisionRecommendation,
-    DecisionRecommendationSource, DecisionRequest, DecisionRequestState, OrbitAct,
-    PilotAdmissionVerdict, Task, TaskHistoryEntry, TaskStatus,
+    DecisionRecommendationSource, DecisionRequest, DecisionRequestState, ORBIT_REQUEST_MECHANISM,
+    OrbitAct, PilotAdmissionVerdict, Task, TaskHistoryEntry, TaskStatus,
 };
 use serde_json::{Value, json};
 
@@ -189,14 +189,24 @@ pub(super) fn mark_unchecked_recommendations(requests: &mut [DecisionRequest]) {
     }
 }
 
-/// Whether the recommended `answer_id` is Orbit's own: final recovery and the
-/// pilot-warning triage name their own answers `done` and `dismiss`, and
-/// number the options an agent proposed.
+/// Whether the recommended `answer_id` is one of the built-in answers
+/// Orbit checks itself: final recovery and the pilot-warning triage name
+/// their own answers `done` and `dismiss`, and number the options an agent
+/// proposed instead.
 fn recommended_by_orbit(request: &DecisionRequest, answer_id: &str) -> bool {
     matches!(
         request.raised_by.as_str(),
         "final_recovery" | "pilot_warning_triage"
     ) && matches!(answer_id, "done" | "dismiss")
+}
+
+/// Whether Orbit's own code wrote the recommendation: a built-in answer
+/// above, or any answer of a request raised through the trusted
+/// `orbit_request` mechanism core sets on its internal raises. The filer
+/// is a label the caller names itself, so provenance never reads it: an
+/// agent raise that borrows an internal filer name is still an agent's.
+fn orbit_authored(request: &DecisionRequest, answer_id: &str) -> bool {
+    request.raised_by == ORBIT_REQUEST_MECHANISM || recommended_by_orbit(request, answer_id)
 }
 
 /// A merge is the operator's to judge, so approving a review or landing a
@@ -216,7 +226,7 @@ fn may_be_recommended(request: &DecisionRequest, answer_id: &str) -> bool {
 fn unchecked(request: &DecisionRequest, answer: String) -> DecisionRecommendation {
     // A request recorded before categories does not say who recommended it.
     let known = request.category.is_some();
-    let (source, reason) = if known && !recommended_by_orbit(request, &answer) {
+    let (source, reason) = if known && !orbit_authored(request, &answer) {
         (
             DecisionRecommendationSource::AgentOpinion,
             "This is the opinion of the agent that asked.",
@@ -253,7 +263,11 @@ fn recommendation(
         return None;
     }
     let mut found = unchecked(request, answer_id.to_string());
+    // Provenance alone never checks a recommendation: only the built-in
+    // answers this check judges upgrade, so an internally raised pick
+    // stays not_checked even when its gate's answer would be taken.
     if found.source == DecisionRecommendationSource::NotChecked
+        && recommended_by_orbit(request, answer_id)
         && request.category.is_some()
         && answer_id != "dismiss"
         && request.human_action.is_none()
