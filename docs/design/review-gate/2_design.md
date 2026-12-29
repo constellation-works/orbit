@@ -2036,8 +2036,15 @@ another task matched. A repeat of the same hold by the same run is not
 recorded twice. The `complete_pr` step succeeds with `held_task_ids` and
 `completion_hold` in its output; nothing is reported as failed. The task show
 record projects the hold as `completion_hold` while the task is still in the
-review it was held in; `orbit task show` prints it as `Completion Hold:`, and
-the dashboard shows it under **Held for review** and in the task history — except an owner-landing hold on a claimed leaf whose current stopped landing is the run the hold names, which the Delivery section shows as held for a person instead (the Overview **Held for review** row is then hidden).
+review it was held in; `orbit task show` prints it as `Completion Hold:`. The
+dashboard normally shows it under **Held for review** in Overview and records
+it in task history. For an owner-landing hold on a claimed leaf, the Overview
+row is hidden only while the current stopped landing is the run named by the
+hold and Delivery shows that same hold as held for a person. If approval is
+withdrawn, Delivery shows the withdrawal and Overview keeps the task's current
+completion hold under **Held for review**, even when the stopped landing and
+hold name the same run. The independent task-history entry remains visible in
+either case.
 
 **Worked example.** The [configuration reference](../../config/11-review.md#completionhold--keep-risky-completions-in-review)
 gives an example set of rules for a repository like Orbit's: CI workflows,
