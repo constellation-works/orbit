@@ -203,7 +203,6 @@ pub mod test_support {
     use crate::runtime::host_signal::FixedHostSignals;
     #[cfg(unix)]
     use crate::runtime::plugin::broker::PluginBroker;
-    use orbit_types::task::DecisionRequest;
 
     /// Adapter implementing `orbit-engine`'s host traits over a borrowed
     /// [`FixtureRuntime`], for fixtures that drive engine entry points or host
@@ -355,7 +354,7 @@ pub mod test_support {
 
     /// Why a resident may not settle `request`, by the rule its answers and
     /// its delivery recovery both read.
-    pub fn resident_triage_refusal(request: &DecisionRequest) -> Option<String> {
+    pub fn resident_triage_refusal(request: &orbit_types::task::DecisionRequest) -> Option<String> {
         task::resident_triage_refusal(request)
     }
 
