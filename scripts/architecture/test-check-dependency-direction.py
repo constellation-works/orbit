@@ -731,10 +731,10 @@ class RelativeImportTests(unittest.TestCase):
             for glob_tree in ("self::builder::*", "builder::*", "{base::Partition, builder::*}",
                               "crate::{base::Partition, builder::{inner::*}}"):
                 with self.subTest(glob=glob_tree):
-                    self.assert_guard_rejected(
-                        ("must not glob re-export builder",),
+                    result = self.assert_guard_rejected(
                         files={"lib.rs": f"pub use {glob_tree};\n"}, base=self.runtime, check_stderr_empty=False,
                     )
+                    self.assertIn("must not glob re-export builder", result.stdout)
             self.check_files({
                 "lib.rs": "pub use crate::{base::{Partition, binding::Thing as BaseThing}, builder::Composed};\n",
                 "stored/probe.rs": "use crate::{Partition, BaseThing};\n",

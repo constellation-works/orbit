@@ -68,7 +68,7 @@ pub(super) fn keep_put_aside_edits(
 fn recorded_link(admin: &Path) -> Option<PathBuf> {
     let text = state_file::read(&admin.join("gitdir"), NAME_LIMIT).ok()??;
     let path = text.trim_end_matches(['\n', '\r']);
-    (!path.is_empty() && !path.contains(['\n', '\0'])).then(|| admin.join(path))
+    (!path.is_empty() && !path.contains('\0')).then(|| admin.join(path))
 }
 
 /// A checkout is there only when its `.git` file is: anything else, such as a
