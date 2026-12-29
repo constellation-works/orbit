@@ -14,6 +14,7 @@
 //! Every forge answer is the fixture's; nothing reads a live task.
 
 use orbit_core::app::task::{self, MERGE_SETTLEMENT_REFUSED_EVENT};
+use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, MergedPullRequest, PullRequestBlockers, PullRequestIdentity,
 };
@@ -233,6 +234,34 @@ pub(super) fn session_update(
         session,
     )
     .map(|outcome| outcome.value)
+}
+
+/// `orbit.task.update` on `task` through the operator's own session: one that
+/// names no agent and writes as a person.
+pub(super) fn persons_update(
+    fx: &Fixture,
+    task: &str,
+    mut fields: Value,
+) -> Result<(), OrbitError> {
+    fields["id"] = json!(task);
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Agent, McpCapability::Operator]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    let person = ActorIdentity::human("human:operator");
+    let runtime = orbit_core::runtime::with_actor(fx.runtime.clone(), person);
+    dispatch_tool(
+        &runtime,
+        "orbit.task.update",
+        fields,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session,
+    )
+    .map(|_| ())
 }
 
 pub(super) fn link_fields(number: u64, head: &str) -> Value {

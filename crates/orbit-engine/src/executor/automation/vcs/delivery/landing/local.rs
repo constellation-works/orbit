@@ -9,7 +9,7 @@ use super::intent::LandingView;
 use super::observe::{ensure_no_earlier_merged_pr, observe_or_stop, resolve_landing_ref};
 use super::record::{
     complete, complete_or_hold_stale_evidence, completion_hold_stop, delivered_elsewhere_hold,
-    record, standing_hold_stop, stop, stop_for_repair,
+    record, rules_apply, standing_hold_stop, stop, stop_for_repair,
 };
 use super::run::LandingPass;
 use crate::context::{HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle};
@@ -68,13 +68,16 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
     // fast-forward below moves the branch.
     let settings = host.run_settings();
     let env = &settings.execution.delivery;
-    let changed = candidate_commit_changed_paths(
-        &Checkout::local(env, &workspace),
-        &candidate.base.commit,
-        &candidate.candidate.commit,
-    );
-    if let Some(held) = completion_hold_stop(host, context, &changed, run_id, "before merging")? {
-        return Err(held);
+    if rules_apply(host, context) {
+        let changed = candidate_commit_changed_paths(
+            &Checkout::local(env, &workspace),
+            &candidate.base.commit,
+            &candidate.candidate.commit,
+        );
+        if let Some(held) = completion_hold_stop(host, context, &changed, run_id, "before merging")?
+        {
+            return Err(held);
+        }
     }
 
     let target = match LocalBase::inspect(

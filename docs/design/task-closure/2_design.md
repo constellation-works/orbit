@@ -186,7 +186,8 @@ before they send a merge, for every task the delivery run carried
 head and is their approval of it, written before or after the merge. So it answers a matching
 rule. It does not answer a recorded hold or an open decision. A link an agent writes answers none
 of the three, whether it comes from a session the host serves with operator authority or from one
-`machine.delivery.agent_link` admits. Such a task waits for the operator's approval.
+`machine.delivery.agent_link` admits. Such a task waits for the operator's approval, as does one
+whose link records no actor, which is nobody's.
 
 **An approval names what was read.** Between the first reading and the merge the head changed in
 about 14 of the first 23 hand-built tasks (the landing session's estimate): findings were
