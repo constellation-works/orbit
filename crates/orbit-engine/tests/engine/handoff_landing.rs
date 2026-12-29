@@ -12,7 +12,6 @@
 
 mod log_read;
 
-use crate::pr_landing::host;
 use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
 use orbit_common::{Env, OrbitError};
 use orbit_engine::git::Integrator;
@@ -48,6 +47,7 @@ use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_fixture::LocalIntegration;
+use crate::pr_landing::host;
 
 macro_rules! scenario_family {
     ($(#[$attr:meta])* $name:ident: $($row:ident),+ $(,)?) => {
