@@ -425,8 +425,15 @@ const DELETE: OperationSpec<ExperimentVerb> = OperationSpec {
     cli_path: &["remove"],
     tool_name: "orbit.experiment.delete",
     tool_description: "Delete a draft, concluded or abandoned experiment (operator CLI only). Refusals and rules: the orbit skill's tool-surface-registry.md reference, section `Experiment tools`.",
-    cli_about: "Remove a finished experiment that never applied a treatment",
-    cli_help: CliHelp::NONE,
+    cli_about: "Remove an eligible draft, concluded or abandoned experiment",
+    cli_help: CliHelp {
+        long_about: Some(
+            "Remove an eligible draft, concluded or abandoned experiment with its arms, event log and assignments. Refused if it ran live and assigned tasks, or concluded with an arm (even shadow). Details: the installed orbit skill reference `tool-surface-registry.md`, section `Experiment tools`.",
+        ),
+        after_help: None,
+        flag_order: &[],
+        constraints: &[],
+    },
     effect: Effect::Write,
     params: &[ID, REQUIRED_REASON],
     at_least_one_of: &[],
@@ -577,7 +584,7 @@ operation_registry! {
         Conclude => CONCLUDE,
         /// Abandon an experiment without a conclusion.
         Abandon => ABANDON,
-        /// Delete a finished experiment that never applied a treatment.
+        /// Remove an eligible draft, concluded or abandoned experiment.
         Delete => DELETE,
         /// One experiment with its arms and event log.
         Show => SHOW,
