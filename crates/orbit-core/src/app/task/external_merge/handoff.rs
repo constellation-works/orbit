@@ -4,13 +4,15 @@
 use orbit_common::OrbitError;
 use orbit_engine::{HandoffHeadVerificationError, PullRequestStatus};
 use orbit_store::contract::{ClaimInvocation, HandoffObservation};
-use orbit_types::task::Task;
+use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::handoff::HandoffCandidate;
-use orbit_types::workflow::{ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport};
+use orbit_types::workflow::{
+    CompletionHold, ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport,
+};
 use serde_json::json;
 
 use super::candidate::{merged_evidence, recover_handed_off_claim_hint, settlement_hold_detail};
-use super::interrupted::{merged_landing_evidence, standing_hold};
+use super::interrupted::{merged_landing_evidence, open_decision, standing_hold};
 use super::refusal::{
     MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError, bare_reason, refused,
 };
@@ -92,38 +94,93 @@ pub(super) fn external_handoff_settlement_context(
     }))
 }
 
-/// The fences any shortfall of a stopped handoff meets before its settlement
-/// discharges it: no recorded completion hold and no open operator decision.
-/// Local reads only, so the settlement repeats it under the claim's write
-/// lock. A task with nothing left unmet has no shortfall and passes. A
-/// shortfall reported since `evidence` was read never met the
-/// `completion.hold` rules, so it is refused until the next attempt.
-pub(super) fn check_shortfall_fences(
+/// The fences a stopped handoff's settlement meets: no recorded completion
+/// hold and no open operator decision. Where nothing is owed, an operator's
+/// standing approval releases the hold, never the decision. Local reads only,
+/// so the settlement repeats it under the claim's write lock. A shortfall
+/// reported since `evidence` was read never met the `completion.hold` rules,
+/// so it is refused until the next attempt.
+pub(super) fn check_handoff_fences(
     rt: &Stored,
     id: &str,
     evidence: Option<&[ObservedEvidence]>,
+    operator_approved: bool,
 ) -> Result<(), OrbitError> {
     let history = task::get_task_history(rt, id)?;
-    if matches!(UnmetCriteriaReport::current_unmet(&history), Ok(None)) {
-        return Ok(());
-    }
-    if evidence.is_none() {
+    let owes_nothing = matches!(UnmetCriteriaReport::current_unmet(&history), Ok(None));
+    if !owes_nothing && evidence.is_none() {
         return Err(refused(
             id,
             "its unmet-criteria report changed after the merge was matched",
         ));
     }
-    match standing_hold(&task::get_task(rt, id)?, &history) {
+    let task = task::get_task(rt, id)?;
+    let hold = if owes_nothing && operator_approved {
+        open_decision(&task, &history)
+    } else {
+        standing_hold(&task, &history)
+    };
+    match hold {
         Some(hold) => Err(refused(id, &hold)),
         None => Ok(()),
     }
+}
+
+/// What keeps `handoff` open when its report owes nothing: an open operator
+/// decision, or, unless an operator's approval stands, a recorded completion
+/// hold or a `completion.hold` rule that matches the accepted diff.
+fn hold_with_nothing_owed(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    handoff: &RevokedHandoff,
+) -> Result<Option<String>, OrbitError> {
+    if handoff.operator_approved {
+        return Ok(open_decision(task, history));
+    }
+    let hold = match standing_hold(task, history) {
+        Some(hold) => Some(hold),
+        None => accepted_diff_hold(rt, task, handoff)?.map(|hold| hold.summary()),
+    };
+    Ok(hold.map(|hold| format!("{hold}; {}", complete_after_review_hint(handoff))))
+}
+
+/// The `completion.hold` rule, if any, that the accepted diff of `handoff`
+/// matches.
+fn accepted_diff_hold(
+    rt: &Run,
+    task: &Task,
+    handoff: &RevokedHandoff,
+) -> Result<Option<CompletionHold>, OrbitError> {
+    let rules = rt.base().completion_hold_rules();
+    if rules.is_empty() {
+        return Ok(None);
+    }
+    orbit_engine::candidate_commit_completion_hold(
+        rt.base().env(),
+        rules,
+        task,
+        &rt.base().paths().repo_root,
+        &handoff.accepted.base.commit,
+        &handoff.accepted.candidate.commit,
+        &handoff.handoff_id,
+    )
+}
+
+fn complete_after_review_hint(handoff: &RevokedHandoff) -> String {
+    recover_handed_off_claim_hint(
+        &handoff.claim_id,
+        "done",
+        "to complete it after you review the change",
+    )
 }
 
 /// The post-handoff evidence `handoff`'s settlement observes on `landing`,
 /// whose head the caller has verified as the accepted candidate. Reads only
 /// the kinds the task's report still owes: nothing for a shortfall an
 /// operator's approval accepted. `None` when there is no shortfall to
-/// discharge, or revoked authority may discharge none.
+/// discharge, or revoked authority may discharge none. A held task is refused
+/// whether or not anything is owed.
 ///
 /// A shortfall that would be discharged, by evidence or by that approval,
 /// also meets the owner's `completion.hold` rules on the accepted diff: a
@@ -148,40 +205,28 @@ pub(super) fn stopped_handoff_evidence(
             },
         )
     };
-    let Some(candidate) = &handoff.candidate else {
-        return Ok(None);
-    };
     let history = task::get_task_history(rt.stored(), id)?;
     let report = UnmetCriteriaReport::current_unmet(&history);
+    let task = task::get_task(rt.stored(), id)?;
     if matches!(report, Ok(None)) {
+        return match hold_with_nothing_owed(rt, &task, &history, handoff)? {
+            Some(hold) => Err(refuse(MergeSettlementRefusalCode::SettlementRefused, hold)),
+            None => Ok(None),
+        };
+    }
+    if handoff.candidate.is_none() {
         return Ok(None);
     }
-    let task = task::get_task(rt.stored(), id)?;
     if let Some(hold) = standing_hold(&task, &history) {
         return Err(refuse(MergeSettlementRefusalCode::SettlementRefused, hold));
     }
-    let rules = rt.base().completion_hold_rules();
-    if !rules.is_empty()
-        && let Some(hold) = orbit_engine::candidate_commit_completion_hold(
-            rt.base().env(),
-            rules,
-            &task,
-            &rt.base().paths().repo_root,
-            &candidate.base.commit,
-            &candidate.candidate.commit,
-            &handoff.handoff_id,
-        )?
-    {
+    if let Some(hold) = accepted_diff_hold(rt, &task, handoff)? {
         return Err(refuse(
             MergeSettlementRefusalCode::SettlementRefused,
             format!(
                 "{}; {}",
                 hold.summary(),
-                recover_handed_off_claim_hint(
-                    &handoff.claim_id,
-                    "done",
-                    "to complete it after you review the change",
-                )
+                complete_after_review_hint(handoff)
             ),
         ));
     }

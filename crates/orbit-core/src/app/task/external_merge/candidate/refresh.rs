@@ -113,6 +113,9 @@ pub(in crate::app::task::external_merge) struct RevokedHandoff {
     /// A stopped authorized handoff needs independent candidate/head verification.
     pub(in crate::app::task::external_merge) candidate:
         Option<orbit_types::workflow::handoff::HandoffCandidate>,
+    /// What the owner accepted from the run, whatever became of its authority.
+    pub(in crate::app::task::external_merge) accepted:
+        orbit_types::workflow::handoff::HandoffCandidate,
     /// An operator approved this handoff and that authority still stands, so
     /// the shortfall it reported is accepted.
     pub(in crate::app::task::external_merge) operator_approved: bool,
@@ -719,7 +722,8 @@ fn refresh_handoff_with_claims(
         handoff_id: accepted.handoff_id,
         pull_request: number,
         landing_branch: candidate.landing_branch.clone(),
-        candidate: (authority == Some(LandingStartState::Pending)).then_some(candidate),
+        candidate: (authority == Some(LandingStartState::Pending)).then(|| candidate.clone()),
+        accepted: candidate,
         operator_approved,
         stopped_reason: None,
         retry_command,
@@ -807,7 +811,8 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
         handoff_id: accepted.handoff_id,
         pull_request: number,
         landing_branch: candidate.landing_branch.clone(),
-        candidate: (authority == Some(LandingStartState::Pending)).then_some(candidate),
+        candidate: (authority == Some(LandingStartState::Pending)).then(|| candidate.clone()),
+        accepted: candidate,
         operator_approved,
         stopped_reason: (authority == Some(LandingStartState::Pending))
             .then(|| attempt.and_then(|attempt| attempt.evidence))

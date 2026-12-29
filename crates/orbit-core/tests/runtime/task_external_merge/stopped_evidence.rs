@@ -19,6 +19,8 @@ use std::io::Write;
 use super::close_refusal::{LANDS_ON_BASE, merge_outside_at, owed_measurement};
 use super::*;
 
+const GUARDED: &str = "[[completion.hold]]\nname = \"guarded\"\npaths = [\"delivery.txt\"]\n";
+
 const TEST: &str = "orbit-core::runtime boundary::first";
 
 crate::scenario_table!(
@@ -26,6 +28,8 @@ crate::scenario_table!(
     each_owed_kind_settles_a_stopped_handoff_once_observed,
     a_stopped_handoff_holds_and_names_the_check_it_lacks,
     a_stopped_handoff_without_a_shortfall_reads_no_checks,
+    a_hold_keeps_a_handoff_that_owes_nothing,
+    an_open_decision_keeps_a_handoff_that_owes_nothing,
     revoked_authority_observes_nothing,
     the_claims_own_review_contract_still_refuses
 );
@@ -267,16 +271,91 @@ fn a_stopped_handoff_holds_and_names_the_check_it_lacks() {
 }
 
 fn a_stopped_handoff_without_a_shortfall_reads_no_checks() {
-    // Its checks, and a matching rule, never held a merge already made.
+    // Its checks never held a merge already made; a matching rule does.
     let rule = "[[completion.hold]]\npaths = [\"delivery.txt\"]\n";
     let (fx, handoff) = merged(Authority::Stopped, rule, json!([]));
     checks(&fx, |checks| {
         checks.failed_required_checks = vec!["Lint".into()];
     });
-    fx.settle_one(&handoff.task);
-    assert_landed(&fx, &handoff, "no shortfall");
+    assert_held(&fx, &handoff, &["paths delivery.txt"], "no shortfall");
     assert_eq!(check_reads(&fx), 0);
     assert!(met(&fx, &handoff.task).is_empty());
+}
+
+/// Record on `handoff`'s task the hold the owner's landing records.
+fn record_hold(fx: &Fixture, handoff: &Handoff) {
+    let hold = CompletionHold {
+        rule: "release-freeze".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "delivery.txt".into(),
+        matched: "delivery.txt".into(),
+        matched_task_id: None,
+        run_id: "jrun-held".into(),
+    };
+    append_event(
+        fx,
+        &handoff.task,
+        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+            .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+    );
+}
+
+fn a_hold_keeps_a_handoff_that_owes_nothing() {
+    for authority in [Authority::Stopped, Authority::Revoked] {
+        let case = format!("recorded hold, {authority:?}");
+        let (fx, handoff) = merged(authority, "", json!([]));
+        record_hold(&fx, &handoff);
+        assert_held(&fx, &handoff, &["release-freeze", "recover-claim"], &case);
+
+        let case = format!("matching rule, {authority:?}");
+        let (fx, handoff) = merged(authority, GUARDED, json!([]));
+        assert_held(&fx, &handoff, &["guarded", "recover-claim"], &case);
+    }
+
+    let (fx, handoff) = merged(Authority::Stopped, "", json!([]));
+    fx.settle_one(&handoff.task);
+    assert_landed(&fx, &handoff, "no hold");
+
+    let (fx, handoff) = merged(Authority::ApprovedStopped, GUARDED, json!([]));
+    record_hold(&fx, &handoff);
+    fx.settle_one(&handoff.task);
+    assert_landed(&fx, &handoff, "the operator's approval");
+}
+
+fn an_open_decision_keeps_a_handoff_that_owes_nothing() {
+    for authority in [
+        Authority::Stopped,
+        Authority::ApprovedStopped,
+        Authority::Revoked,
+    ] {
+        let case = format!("{authority:?}");
+        let (fx, handoff) = merged(authority, "", json!([]));
+        ask_decision(&fx, &handoff);
+        let why = ["an operator decision is still open"];
+        assert_held(&fx, &handoff, &why, &case);
+    }
+}
+
+/// Leave an operator decision open on `handoff`'s task.
+fn ask_decision(fx: &Fixture, handoff: &Handoff) {
+    let bound = task::get_task(fx.runtime.stored(), &handoff.task).unwrap();
+    let request = DecisionRequest::new(
+        handoff.task.clone(),
+        DecisionGate::AgentRequest,
+        vec![
+            DecisionAnswer::plain("accept", "Accept", "Proceed"),
+            DecisionAnswer::plain("hold", "Hold", "Keep held"),
+        ],
+        DecisionBinding::for_task(&bound, None),
+        "agent_request".into(),
+        Utc::now(),
+    );
+    append_event(
+        fx,
+        &handoff.task,
+        TaskHistoryEntry::new(Utc::now(), "system", DECISION_REQUESTED_EVENT)
+            .with_note(Some(serde_json::to_string(&request).unwrap())),
+    );
 }
 
 fn revoked_authority_observes_nothing() {

@@ -14,7 +14,7 @@ use super::candidate::{
     recorded_pre_merge, settlement_candidate, settlement_hold_detail, settlement_met,
 };
 use super::handoff::{
-    check_shortfall_fences, external_handoff_settlement_context, stopped_handoff_evidence,
+    check_handoff_fences, external_handoff_settlement_context, stopped_handoff_evidence,
 };
 use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
 use super::refusal::{
@@ -367,7 +367,14 @@ fn write_revoked_handoff_settlement_checked(
             verified_candidate_head: revoked.candidate.as_ref().map(|_| landing.head_sha.clone()),
             observed: evidence.clone().unwrap_or_default(),
         },
-        || check_shortfall_fences(rt.stored(), id, evidence.as_deref()),
+        || {
+            check_handoff_fences(
+                rt.stored(),
+                id,
+                evidence.as_deref(),
+                revoked.operator_approved,
+            )
+        },
     )
     .map_err(|error| {
         SweepMergeError::other(refusal::refused(id, &refusal::bare_reason(id, error)))

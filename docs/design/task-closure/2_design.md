@@ -166,6 +166,12 @@ A pull request built by hand has none, so the owner answers the same question el
 this design the rules are decided on the diff of the pull request that closes the task, as
 `pr_complete` decides them for a run.
 
+**A merge by hand releases no hold.** A follower's stopped or revoked handoff stays open after
+its pull request merges while an operator decision is open. Without the operator's standing
+approval of the handoff it also stays open while a completion hold is recorded or a
+`completion.hold` rule matches the accepted diff, whether or not its report owes anything. Where
+something is owed, a matching rule holds an approved handoff too.
+
 **An approval names what was read.** Between the first reading and the merge the head changed in
 about 14 of the first 23 hand-built tasks (the landing session's estimate): findings were
 repaired and the base was merged in. It never changed between the last reading and the merge. So

@@ -77,6 +77,11 @@ pub(super) fn standing_hold(task: &Task, history: &[TaskHistoryEntry]) -> Option
     if let Some(hold) = current_completion_hold(task.status, history) {
         return Some(hold.summary());
     }
+    open_decision(task, history)
+}
+
+/// The refusal an unanswered operator decision on `task` gives.
+pub(super) fn open_decision(task: &Task, history: &[TaskHistoryEntry]) -> Option<String> {
     decision_requests_from_history(task, history, None, chrono::Utc::now())
         .iter()
         .any(|request| request.state == DecisionRequestState::Open)

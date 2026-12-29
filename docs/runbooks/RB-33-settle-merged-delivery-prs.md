@@ -519,6 +519,8 @@ Whether a report still holds a merged handoff depends on its completion authorit
 - an open operator decision, an outstanding post-deploy measurement, or a recorded completion hold;
 - a `completion.hold` rule that matches the accepted diff, even after an approval. Review the change, then complete the task with the `recover-claim` command in the refusal.
 
+A hold keeps a handoff that owes nothing too, whether its landing stopped or its authority was revoked: an open operator decision, and, unless an operator's approval of the handoff still stands, a recorded completion hold or a matching `completion.hold` rule. Merging the pull request by hand is not an approval. For a hold, review the change, then run the `recover-claim` command in the refusal. For a decision, answer it.
+
 **An operator revoked the authority.** Settlement observes no post-handoff evidence and records no criterion met. While the newest report names any unmet or partial criterion (including one with `owed_to: "merged"`) or cannot be read, even the exact merged pull request stays in `review`.
 
 When the hold cannot clear, recover the claim instead. With `--status done` it accepts the shortfall (or an unreadable report). `--status blocked` or `--status backlog` follows it up (or diagnoses an unreadable report).
