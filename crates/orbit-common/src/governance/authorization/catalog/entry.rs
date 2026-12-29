@@ -224,7 +224,7 @@ pub const DASHBOARD_TASK_ANSWER_LIST: GovernedOperation = GovernedOperation {
     surface: OperationSurface::Dashboard,
     consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
-    rationale: "one press closes or starts several tasks; only the operator answers for all of them",
+    rationale: "one press closes or starts several tasks; only the operator answers for them all",
 };
 
 /// Requeue a blocked task from the dashboard, keeping or discarding its candidate.
