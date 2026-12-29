@@ -60,6 +60,10 @@ impl Stopped {
     }
 
     fn collect(&self, delete: bool) -> orbit_engine::WorktreeGcResult {
+        self.collect_with(delete, true)
+    }
+
+    fn collect_with(&self, delete: bool, rescue_dirty: bool) -> orbit_engine::WorktreeGcResult {
         let run = job_run(RUN_ID, JobRunState::Failed, setup_input(&[TASK_ID], RUN_ID));
         orbit_engine::collect_worktrees(
             &self.fixture.repo,
@@ -67,7 +71,7 @@ impl Stopped {
             &self.host,
             &orbit_engine::WorktreeGcOptions {
                 delete,
-                rescue_dirty: true,
+                rescue_dirty,
                 run_id: Some(RUN_ID.to_string()),
                 ..Default::default()
             },
@@ -376,6 +380,8 @@ fn a_newline_in_a_checkout_path_is_preserved() {
     );
 }
 
+// macOS refuses a path that is not UTF-8.
+#[cfg(target_os = "linux")]
 fn a_non_utf8_checkout_path_is_preserved() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -542,6 +548,73 @@ fn a_separate_git_directory_is_read_under_its_own_name() {
                 &case,
             );
         }
+    }
+}
+
+/// A lock keeps the worktree, not the commit its state file names, and a sweep
+/// that rescues nothing keeps a stopped rebase the same way.
+fn a_kept_worktree_keeps_its_put_aside_edits_through_expiry() {
+    for (backend, locked) in [
+        ("merge", true),
+        ("--merge", true),
+        ("--apply", true),
+        ("--merge", false),
+    ] {
+        let case = format!("{backend}, locked {locked}");
+        let stopped = Stopped::new(backend);
+        let repo = &stopped.fixture.repo;
+        let path = stopped.checkout.path.to_str().unwrap();
+        let action = if locked {
+            git(
+                repo,
+                &["worktree", "lock", "--reason", "kept by hand", path],
+            );
+            "skipped:worktree_locked"
+        } else {
+            "skipped:dirty_rescue_candidate"
+        };
+        let collect = |delete| stopped.collect_with(delete, locked).reports.remove(0);
+
+        let dry = collect(false);
+        assert_eq!(dry.action, action, "{case}: {dry:?}");
+        assert!(dry.recovery.is_none(), "{case}: {dry:?}");
+        assert_eq!(
+            git(repo, &["for-each-ref", "refs/orbit/autostash"]),
+            "",
+            "{case}: a dry run writes no ref"
+        );
+
+        let report = collect(true);
+        assert_eq!(report.action, action, "{case}: {report:?}");
+        let recovery = report.recovery.as_ref().expect(&case);
+        if locked {
+            assert_eq!(
+                report.detail.as_deref(),
+                Some("Git holds this worktree locked: kept by hand"),
+                "{case}"
+            );
+        }
+        expire_unreachable_objects(repo);
+        assert_restores(
+            repo,
+            &format!("{}^1", recovery.location),
+            &recovery.location,
+            &case,
+        );
+        assert!(stopped.autostash.is_file(), "{case}");
+
+        if locked {
+            fs::write(&stopped.autostash, "not a commit\n").unwrap();
+            let report = collect(true);
+            assert_eq!(report.action, action, "{case}: {report:?}");
+            assert!(report.recovery.is_none(), "{case}: {report:?}");
+            let detail = report.detail.as_deref().unwrap();
+            assert!(
+                detail.contains("kept by hand") && detail.contains("does not hold a commit id"),
+                "{case}: {detail}"
+            );
+        }
+        assert!(stopped.checkout.path.exists(), "{case}");
     }
 }
 
@@ -766,6 +839,10 @@ fn autostash_gc_contracts() {
                 a_separate_git_directory_is_read_under_its_own_name,
             ),
             (
+                "a_kept_worktree_keeps_its_put_aside_edits_through_expiry",
+                a_kept_worktree_keeps_its_put_aside_edits_through_expiry,
+            ),
+            (
                 "a_hand_deleted_worktree_does_not_lose_its_put_aside_edits",
                 a_hand_deleted_worktree_does_not_lose_its_put_aside_edits,
             ),
@@ -773,6 +850,7 @@ fn autostash_gc_contracts() {
                 "a_newline_in_a_checkout_path_is_preserved",
                 a_newline_in_a_checkout_path_is_preserved,
             ),
+            #[cfg(target_os = "linux")]
             (
                 "a_non_utf8_checkout_path_is_preserved",
                 a_non_utf8_checkout_path_is_preserved,

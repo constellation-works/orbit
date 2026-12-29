@@ -46,7 +46,8 @@ aside. A worktree whose put-aside edits are not proven saved stays
 (`skipped:autostash_unsaved`); `detail` says why.
 
 A worktree stopped in `merge --autostash` also stays, its commit saved under
-`refs/orbit/autostash/`. For a checkout deleted by hand, a sweep saves the
+`refs/orbit/autostash/`; so is any such commit of a worktree kept for another
+reason, such as a Git lock. For a checkout deleted by hand, a sweep saves the
 put-aside edits there (`saved_autostash`) or locks the entry against pruning.
 
 The patch's base commit is pinned at
