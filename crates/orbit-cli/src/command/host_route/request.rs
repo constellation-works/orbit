@@ -189,7 +189,7 @@ fn task_call(
                 TaskVerb::Update => RoutedCall {
                     name: invocation.spec.tool_name.into(),
                     input: remote_update_input(&invocation.input, &holder.ssh, env)?,
-                    render: Render::TaskWrite { verb: "Updated" },
+                    render: Render::TaskUpdate,
                 },
                 TaskVerb::ArtifactPut => {
                     let mut input = invocation.input.clone();
@@ -203,9 +203,7 @@ fn task_call(
                             Some(&cwd),
                             None,
                         )?,
-                        render: Render::TaskWrite {
-                            verb: "Stored an artifact on",
-                        },
+                        render: Render::ArtifactPut,
                     }
                 }
                 TaskVerb::ArtifactGet => RoutedCall {

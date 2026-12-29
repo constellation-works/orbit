@@ -270,8 +270,7 @@ pub(super) fn operation_fields(
             Ok(Outcome::Written(Box::new(Written {
                 document,
                 task,
-                warnings: metadata.warnings,
-                context_files_unverified: metadata.context_files_unverified,
+                metadata,
             })))
         }
         TaskVerb::Show if command_line && full_record => shown(runtime, answer),
