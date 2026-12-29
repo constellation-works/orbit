@@ -5,8 +5,8 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     DASHBOARD_TASK_CLOSE, DASHBOARD_TASK_NEXT_STEP_RUN, DASHBOARD_TASK_PILOT_ADMISSION,
-    DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED,
-    DESKTOP_TASK_EDIT, GovernedOperation, agent_context_declared,
+    DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REOPEN, DASHBOARD_TASK_REQUEUE,
+    DASHBOARD_TASK_SETTLE_MERGED, DESKTOP_TASK_EDIT, GovernedOperation, agent_context_declared,
 };
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
@@ -128,6 +128,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
 pub(super) fn dashboard_operation(operation: DashboardOperation) -> Operation {
     let subcommand = match operation {
         DashboardOperation::Close => "close",
+        DashboardOperation::Reopen => "reopen",
         DashboardOperation::Requeue => "requeue",
         DashboardOperation::SettleMerged => "settle_merged",
         DashboardOperation::PilotAdmission => "pilot_admission",
@@ -143,6 +144,7 @@ pub(super) fn governed_dashboard_operation(
 ) -> &'static GovernedOperation {
     match operation {
         DashboardOperation::Close => &DASHBOARD_TASK_CLOSE,
+        DashboardOperation::Reopen => &DASHBOARD_TASK_REOPEN,
         DashboardOperation::Requeue => &DASHBOARD_TASK_REQUEUE,
         DashboardOperation::SettleMerged => &DASHBOARD_TASK_SETTLE_MERGED,
         DashboardOperation::PilotAdmission => &DASHBOARD_TASK_PILOT_ADMISSION,
@@ -173,6 +175,7 @@ fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, S
                 "confirmed_runs": request.confirmed_runs,
             }),
         )),
+        DashboardAction::Reopen { id } => Some((DashboardOperation::Reopen, id.clone(), json!({}))),
         DashboardAction::Requeue {
             id,
             discard_candidate,

@@ -5,7 +5,7 @@ use orbit_types::task::{CrewSource, DesktopMutationReceipt, TaskDecision};
 use super::*;
 use crate::claim::active_claim_reason;
 use crate::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
-use crate::repository::task_bundle::history_entry_row;
+use crate::repository::task_bundle::{guard_reopened, history_entry_row};
 
 impl TaskV2Store {
     pub fn read_desktop_task(
@@ -107,6 +107,12 @@ impl TaskV2Store {
                 return Ok(AtomicTaskMutationOutcome::Stale);
             }
             let old_status = b.envelope.status;
+            guard_reopened(
+                id,
+                &b.events,
+                p.status.is_some_and(|status| status != old_status),
+                false,
+            )?;
             if let Some(v) = &p.fields.title {
                 b.envelope.title = v.clone();
             }

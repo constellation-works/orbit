@@ -388,6 +388,8 @@ impl TaskCommitBoundary {
         let target_status = params.status.unwrap_or(current_status);
         let transition =
             (target_status != current_status).then_some((current_status, target_status));
+        // A claim's own status change is never the operator's answer.
+        task_bundle::guard_reopened(&params.task_id, &bundle.events, transition.is_some(), false)?;
 
         let mut next_event = next_sequence(&bundle.events, "EV-");
         let mut events = Vec::new();

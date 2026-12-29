@@ -18,8 +18,8 @@ use crate::contract::{
     TaskHistoryUpdateParams,
 };
 use crate::repository::task_bundle::{
-    TaskBundleV2, TaskDocumentV2, creation_state, event_row, history_entry_row, next_event_id,
-    next_sequence, pending_done_resolves, render_acceptance, tags_changed_event,
+    TaskBundleV2, TaskDocumentV2, creation_state, event_row, guard_reopened, history_entry_row,
+    next_event_id, next_sequence, pending_done_resolves, render_acceptance, tags_changed_event,
 };
 use crate::task::creation_grant::{append_creation_grant, reject_forged_grant};
 use crate::task::{TaskV2Store, stamp_pending_events};
@@ -458,6 +458,12 @@ impl TaskV2Store {
         let current_status = bundle.envelope.status;
         // A refused write begins nothing, so it records no step.
         guard_expected_status(id, fields.expected_status.as_deref(), current_status)?;
+        guard_reopened(
+            id,
+            &bundle.events,
+            fields.status.is_some_and(|status| status != current_status),
+            fields.answers_reopening,
+        )?;
         if let Some(criterion) = claimed_post_deploy_criterion {
             guard_claimed_post_deploy_owed(id, &bundle, criterion)?;
         }

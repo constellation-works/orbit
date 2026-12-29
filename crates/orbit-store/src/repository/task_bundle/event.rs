@@ -1,4 +1,5 @@
 use chrono::Utc;
+use orbit_common::OrbitError;
 use orbit_types::task::{
     TAGS_CHANGED_EVENT, TASK_ARTIFACT_SCHEMA_VERSION, TagsChanged, TaskDecision, TaskEventRowV2,
     TaskHistoryEntry, TaskStatus, pending_resolves_entries,
@@ -104,4 +105,20 @@ pub(crate) fn pending_done_resolves(
         return Vec::new();
     }
     pending_resolves_entries(&bundle.envelope.relations, actor, now)
+}
+
+/// Refuse a status change that is not the operator's while the operator's
+/// reopening of the task stands.
+pub(crate) fn guard_reopened(
+    id: &str,
+    events: &[TaskEventRowV2],
+    changes_status: bool,
+    answers_reopening: bool,
+) -> Result<(), OrbitError> {
+    if changes_status && !answers_reopening && orbit_types::task::reopening_holds(events) {
+        return Err(OrbitError::PolicyDenied(
+            orbit_types::task::reopening_hold_reason(id),
+        ));
+    }
+    Ok(())
 }

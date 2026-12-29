@@ -20,6 +20,7 @@ mod publication_only;
 mod readiness;
 mod receipt;
 mod regression;
+mod reopening;
 mod reservation_owner;
 mod resolves;
 mod schedule;
@@ -176,6 +177,10 @@ pub use receipt::CommentReceipt;
 pub use regression::{
     REGRESSION_RISK_MARKED_EVENT, RegressionClassification, RegressionEscape, RegressionNature,
     RegressionRiskMarks,
+};
+pub use reopening::{
+    CLAIM_REVOKED_EVENT, OPERATOR_TASK_CLOSED_EVENT, OPERATOR_TASK_REOPENED_EVENT, StatusChange,
+    reopening_hold_reason, reopening_holds, standing_dashboard_close,
 };
 pub use reservation_owner::{PipelineChildAdmissionMeta, ReservationOwnerMetadata};
 pub use resolves::{

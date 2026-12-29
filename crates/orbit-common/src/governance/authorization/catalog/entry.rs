@@ -209,6 +209,15 @@ pub const DASHBOARD_TASK_CLOSE: GovernedOperation = GovernedOperation {
     rationale: "stopping running work to close its task requires the owner's operator",
 };
 
+/// Take back a close the operator made on the dashboard.
+pub const DASHBOARD_TASK_REOPEN: GovernedOperation = GovernedOperation {
+    id: "task.reopen",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "done is final for everyone else; only the operator takes back a close they made",
+};
+
 /// Requeue a blocked task from the dashboard, keeping or discarding its candidate.
 pub const DASHBOARD_TASK_REQUEUE: GovernedOperation = GovernedOperation {
     id: "task.requeue",

@@ -3,6 +3,7 @@ mod approve;
 mod close;
 mod lifecycle;
 mod reject;
+mod reopen;
 mod requeue;
 mod start;
 
@@ -51,6 +52,7 @@ pub(crate) use lifecycle::{
 pub(in crate::app::task) use reject::archive_task_with_identity;
 pub use reject::{delete_task_guarded, reject_task};
 pub(crate) use reject::{reject_blocked_task_for_triage_decision, reject_task_with_identity};
+pub(super) use reopen::reopen_from_dashboard;
 pub(crate) use requeue::INFRA_BLOCK_CLEARED_EVENT;
 pub use requeue::InfraBlockedTask;
 pub(crate) use requeue::{

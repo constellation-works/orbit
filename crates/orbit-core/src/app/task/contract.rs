@@ -137,6 +137,7 @@ impl Command<'static> {
                 Self::Decision(DecisionVerb::Answer, input(write))
             }
             DashboardAction::Close { .. }
+            | DashboardAction::Reopen { .. }
             | DashboardAction::Archive { .. }
             | DashboardAction::SettleMerged { .. }
             | DashboardAction::PilotAdmission { .. }
@@ -316,6 +317,8 @@ pub struct DashboardWrite {
 pub enum DashboardOperation {
     /// Close a task and stop its own active runs.
     Close,
+    /// Take back a close made on the dashboard.
+    Reopen,
     /// Requeue a blocked task or discard its published candidate.
     Requeue,
     /// Settle a task whose delivery pull request merged outside Orbit.
@@ -338,6 +341,11 @@ pub enum DashboardAction {
         id: String,
         /// Target status and confirmed runs.
         request: DashboardClose,
+    },
+    /// Take back the operator's own close, while nothing was built on it.
+    Reopen {
+        /// The task.
+        id: String,
     },
     /// Create a task.
     Add {

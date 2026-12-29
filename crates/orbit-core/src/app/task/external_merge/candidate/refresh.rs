@@ -4,7 +4,10 @@ use orbit_store::TaskV2Store;
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, ClaimInspection, ExecutionClaimPhase,
 };
-use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry, TaskStatus, reopening_hold_reason,
+    reopening_holds,
+};
 use orbit_types::workflow::handoff::{
     AcceptedHandoff, HandoffAuthorizationSource, HandoffDelivery, LandingAttempt,
     LandingAttemptState, LandingStartState, LandingStopEvidence,
@@ -375,6 +378,11 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
             "it is '{}'; only a blocked, in-progress, review or backlog task with a preserved delivery settles",
             task.status
         ));
+    }
+    if task.status == TaskStatus::Review
+        && reopening_holds(&task::get_task_history(rt.stored(), &task.id).map_err(reason)?)
+    {
+        return Err(reopening_hold_reason(&task.id));
     }
     let backlog_delivery = if task.status == TaskStatus::Backlog {
         Some(backlog_delivery(rt, &task).map_err(reason)?)
