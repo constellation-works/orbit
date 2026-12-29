@@ -177,7 +177,9 @@ handoff is held the same way on its accepted diff, whether or not its report owe
 operator's standing approval of the handoff releases the recorded hold and the rules, except that
 a rule still holds an approved handoff that owes something. An approval given or withdrawn while
 the merge is read refuses that pass. The owner landing job asks the same before it completes a
-delivery somebody else merged or landed, and stops while one stands
+delivery somebody else merged or landed, and asks the decision and the recorded hold again right
+before a merge or fast-forward of its own. The land tool and owner auto-landing ask all three
+before they send a merge, for every task the delivery run carried
 ([review settings](../../config/11-review.md#holds-on-other-routes)).
 
 **What the linked route asks.** A link the operator makes themself, in their own name, names a
