@@ -6,9 +6,7 @@ use orbit_engine::{HandoffHeadVerificationError, PullRequestStatus};
 use orbit_store::contract::{ClaimInvocation, HandoffObservation};
 use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::handoff::HandoffCandidate;
-use orbit_types::workflow::{
-    CompletionHold, ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport,
-};
+use orbit_types::workflow::{ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport};
 use serde_json::json;
 
 use super::candidate::{
@@ -18,6 +16,7 @@ use super::interrupted::{merged_landing_evidence, open_decision, standing_hold};
 use super::refusal::{
     MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError, bare_reason, refused,
 };
+use super::reviewed_merge::unreleased;
 use super::{MergedPullRequest, RevokedHandoff};
 use crate::app::port::TaskDistributed;
 use crate::app::task;
@@ -109,6 +108,7 @@ pub(super) fn check_handoff_fences(
     id: &str,
     evidence: Option<&[ObservedEvidence]>,
     handoff: &RevokedHandoff,
+    landing: &MergedPullRequest,
 ) -> Result<(), OrbitError> {
     if operator_approved(rt, &handoff.accepted) != handoff.operator_approved {
         return Err(refused(
@@ -128,7 +128,7 @@ pub(super) fn check_handoff_fences(
     let hold = if owes_nothing && handoff.operator_approved {
         open_decision(&task, &history)
     } else {
-        standing_hold(&task, &history)
+        standing_hold(rt, &task, &history, landing)?
     };
     match hold {
         Some(hold) => Err(refused(id, &hold)),
@@ -144,29 +144,32 @@ fn hold_with_nothing_owed(
     task: &Task,
     history: &[TaskHistoryEntry],
     handoff: &RevokedHandoff,
+    landing: &MergedPullRequest,
 ) -> Result<Option<String>, OrbitError> {
     if handoff.operator_approved {
         return Ok(open_decision(task, history));
     }
-    let hold = match standing_hold(task, history) {
+    let hold = match standing_hold(rt.stored(), task, history, landing)? {
         Some(hold) => Some(hold),
-        None => accepted_diff_hold(rt, task, handoff)?.map(|hold| hold.summary()),
+        None => accepted_diff_hold(rt, task, history, handoff, landing)?,
     };
     Ok(hold.map(|hold| format!("{hold}; {}", complete_after_review_hint(handoff))))
 }
 
 /// The `completion.hold` rule, if any, that the accepted diff of `handoff`
-/// matches.
+/// matches and `landing` does not release.
 fn accepted_diff_hold(
     rt: &Run,
     task: &Task,
+    history: &[TaskHistoryEntry],
     handoff: &RevokedHandoff,
-) -> Result<Option<CompletionHold>, OrbitError> {
+    landing: &MergedPullRequest,
+) -> Result<Option<String>, OrbitError> {
     let rules = rt.base().completion_hold_rules();
     if rules.is_empty() {
         return Ok(None);
     }
-    orbit_engine::candidate_commit_completion_hold(
+    let hold = orbit_engine::candidate_commit_completion_hold(
         rt.base().env(),
         rules,
         task,
@@ -174,7 +177,11 @@ fn accepted_diff_hold(
         &handoff.accepted.handoff.candidate.base.commit,
         &handoff.accepted.handoff.candidate.candidate.commit,
         &handoff.handoff_id,
-    )
+    )?;
+    match hold {
+        Some(hold) => unreleased(rt.stored(), task, history, landing, hold.summary()),
+        None => Ok(None),
+    }
 }
 
 fn complete_after_review_hint(handoff: &RevokedHandoff) -> String {
@@ -219,7 +226,7 @@ pub(super) fn stopped_handoff_evidence(
     let report = UnmetCriteriaReport::current_unmet(&history);
     let task = task::get_task(rt.stored(), id)?;
     if matches!(report, Ok(None)) {
-        return match hold_with_nothing_owed(rt, &task, &history, handoff)? {
+        return match hold_with_nothing_owed(rt, &task, &history, handoff, landing)? {
             Some(hold) => Err(refuse(MergeSettlementRefusalCode::SettlementRefused, hold)),
             None => Ok(None),
         };
@@ -227,17 +234,13 @@ pub(super) fn stopped_handoff_evidence(
     if handoff.candidate.is_none() {
         return Ok(None);
     }
-    if let Some(hold) = standing_hold(&task, &history) {
+    if let Some(hold) = standing_hold(rt.stored(), &task, &history, landing)? {
         return Err(refuse(MergeSettlementRefusalCode::SettlementRefused, hold));
     }
-    if let Some(hold) = accepted_diff_hold(rt, &task, handoff)? {
+    if let Some(hold) = accepted_diff_hold(rt, &task, &history, handoff, landing)? {
         return Err(refuse(
             MergeSettlementRefusalCode::SettlementRefused,
-            format!(
-                "{}; {}",
-                hold.summary(),
-                complete_after_review_hint(handoff)
-            ),
+            format!("{hold}; {}", complete_after_review_hint(handoff)),
         ));
     }
     let owed = match report {

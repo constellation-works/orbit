@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::interrupted::standing_hold;
 use super::manual_link::{LinkedManualDelivery, ManualDeliveryLink};
 use super::refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError};
+use super::reviewed_merge::unreleased;
 use crate::app::port::TaskReview;
 use crate::app::task::{self, TaskReviewPort};
 use crate::runtime::Run;
@@ -137,7 +138,7 @@ fn higher_approval_needed(
 ) -> Result<Option<(String, String)>, OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
     let history = task::get_task_history(rt.stored(), task_id)?;
-    if let Some(hold) = standing_hold(&task, &history) {
+    if let Some(hold) = standing_hold(rt.stored(), &task, &history, merged)? {
         let ends = if current_completion_hold(task.status, &history).is_some() {
             format!("The operator answers the hold: `orbit task update {task_id} --approve`")
         } else {
@@ -162,8 +163,10 @@ fn higher_approval_needed(
             "manual delivery link",
         )?
     {
-        let ends = relink(task_id, linked.link.pull_request, &merged.head_sha);
-        return Ok(Some((hold.summary(), ends)));
+        if let Some(why) = unreleased(rt.stored(), &task, &history, merged, hold.summary())? {
+            let ends = relink(task_id, linked.link.pull_request, &merged.head_sha);
+            return Ok(Some((why, ends)));
+        }
     }
     if !TaskReview(rt).handoff_landing_review_ready(&task, Some(&merged.head_sha), None)? {
         return Ok(Some((

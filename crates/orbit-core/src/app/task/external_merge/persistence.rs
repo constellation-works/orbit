@@ -23,6 +23,7 @@ use super::refusal::{
     SweepMergeError,
 };
 use super::rescued::check_recovered_merge;
+use super::reviewed_merge::{review_close_note, unreleased};
 use super::{refusal, rescued};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
@@ -334,6 +335,7 @@ fn write_revoked_handoff_settlement_checked(
     let id = observed.id.as_str();
     let number = landing.pull.number;
     let (_, mut note) = landing_note(landing, None);
+    note.push_str(&review_close_note(rt.stored(), id, landing)?);
     if revoked.candidate.is_some() {
         note.push_str(&format!(
             "; verified accepted candidate plus base merges at head {}",
@@ -396,7 +398,7 @@ fn write_revoked_handoff_settlement_checked(
             verified_candidate_head: revoked.candidate.as_ref().map(|_| landing.head_sha.clone()),
             observed: evidence.clone().unwrap_or_default(),
         },
-        || check_handoff_fences(rt.stored(), id, evidence.as_deref(), revoked),
+        || check_handoff_fences(rt.stored(), id, evidence.as_deref(), revoked, landing),
     )
     .map_err(|error| {
         SweepMergeError::other(refusal::refused(id, &refusal::bare_reason(id, error)))
@@ -481,6 +483,7 @@ fn write_external_merge_settlement_checked(
             (landed, note, None, backlog_delivery, Some(delivery))
         }
     };
+    let note = note + &review_close_note(rt.stored(), id, landing)?;
     let owner_revision = delivery.and_then(|d| d.owner_revision.as_ref());
     // Holds are asked in this writer, so that every route without a handoff
     // meets them. An operator's own link names a head they approve, which
@@ -585,12 +588,14 @@ fn write_external_merge_settlement_checked(
             }
         }
         let history = task::get_task_history(rt.stored(), id)?;
-        let held = write_hold(&task, &history)
-            .map(|why| (MergeSettlementRefusalCode::SettlementRefused, why))
-            .or_else(|| {
-                let why = rule_hold.clone()?;
-                Some((MergeSettlementRefusalCode::ApprovalInsufficient, why))
-            });
+        let held = match write_hold(rt.stored(), &task, &history, landing)? {
+            Some(why) => Some((MergeSettlementRefusalCode::SettlementRefused, why)),
+            None => match rule_hold.clone() {
+                Some(hold) => unreleased(rt.stored(), &task, &history, landing, hold)?
+                    .map(|why| (MergeSettlementRefusalCode::ApprovalInsufficient, why)),
+                None => None,
+            },
+        };
         if let Some((code, why)) = held {
             let error = refusal::refused(id, &why);
             refused_detail = Some(MergeSettlementRefusal {

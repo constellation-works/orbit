@@ -687,6 +687,13 @@ pub(super) fn path_rule_repo(guarded: &str) -> (Fixture, String, String) {
     let fx = Fixture::with_config(&format!(
         "[[completion.hold]]\nname = \"owner sign-off\"\npaths = [\"{guarded}\"]\n"
     ));
+    let (head, merge_commit) = delivery_commits(&fx);
+    (fx, head, merge_commit)
+}
+
+/// A delivery of `guarded.txt` on [`BRANCH`], merged into the base of `fx`:
+/// its head and merge commit.
+pub(super) fn delivery_commits(fx: &Fixture) -> (String, String) {
     let repo = fx.runtime.base().paths().repo_root.clone();
     let git = |args: &[&str]| settlement_git(&repo, args);
     for args in [
@@ -707,7 +714,7 @@ pub(super) fn path_rule_repo(guarded: &str) -> (Fixture, String, String) {
     git(&["checkout", "-q", &fx.base]);
     git(&["merge", "-q", "--no-ff", "-m", "merge", BRANCH]);
     let merge_commit = git(&["rev-parse", "HEAD"]);
-    (fx, head, merge_commit)
+    (head, merge_commit)
 }
 
 /// [`path_rule_repo`] with a session's link written before the merge.

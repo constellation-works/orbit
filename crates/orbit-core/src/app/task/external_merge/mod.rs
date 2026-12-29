@@ -127,6 +127,7 @@ mod persistence;
 mod refresh;
 mod refusal;
 mod rescued;
+mod reviewed_merge;
 mod session_link;
 mod waiting;
 

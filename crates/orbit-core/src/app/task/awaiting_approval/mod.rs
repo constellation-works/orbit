@@ -87,7 +87,7 @@ fn accepted_heads(rt: &Run, task: &Task) -> Result<Option<AcceptedHeads>, OrbitE
         .filter(|head| approved.as_ref() != Some(head))
         .filter(
             |head| match newest_independent_verdict(task, &history, pull_request, head) {
-                Some(verdict) => verdict.decision == DesktopReviewDecision::Accept,
+                Some((_, verdict)) => verdict.decision == DesktopReviewDecision::Accept,
                 None => certified.as_ref() == Some(head),
             },
         )
@@ -168,19 +168,21 @@ fn pull_request_awaiting_a_person(
 }
 
 /// The newest verdict on `head` of `pull_request` from someone other than the
-/// author.
-fn newest_independent_verdict<'a>(
+/// author, with the entry that records it.
+pub(in crate::app::task) fn newest_independent_verdict<'a>(
     task: &Task,
     history: &'a [TaskHistoryEntry],
     pull_request: u64,
     head: &str,
-) -> Option<&'a RecordedReviewVerdict> {
+) -> Option<(&'a TaskHistoryEntry, &'a RecordedReviewVerdict)> {
     history.iter().rev().find_map(|entry| {
-        RecordedReviewVerdict::from_entry(entry).filter(|verdict| {
-            verdict.head == head
-                && pull_number(&verdict.pull_request) == Some(pull_request)
-                && independent_of_the_author(task, history, entry, &verdict.reviewer)
-        })
+        RecordedReviewVerdict::from_entry(entry)
+            .filter(|verdict| {
+                verdict.head == head
+                    && pull_number(&verdict.pull_request) == Some(pull_request)
+                    && independent_of_the_author(task, history, entry, &verdict.reviewer)
+            })
+            .map(|verdict| (entry, verdict))
     })
 }
 

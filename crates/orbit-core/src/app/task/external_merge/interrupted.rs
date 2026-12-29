@@ -13,12 +13,13 @@ use orbit_types::workflow::{JobRun, JobRunState, current_completion_hold};
 use super::land::{bubblewrap_landing_evidence, required_checks_evidence, unproven_owed_checks};
 use super::model::HeadObservedEvidence;
 use super::refusal::{inspect_pull_request_command, refused};
+use super::reviewed_merge::unreleased;
 use super::waiting::{native_completion, wait_path};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
 use crate::app::task::{self, TaskPublicationPort, TaskReviewPort, TaskRunReadPort};
-use crate::runtime::Run;
 use crate::runtime::task_pr_forge::{MergedChecksProofGap, MergedPullRequest, PullRequestBlockers};
+use crate::runtime::{Run, Stored};
 
 /// A published native delivery at least entered completion. A matching
 /// completion deadline comes from that step's own host checkpoint.
@@ -73,12 +74,31 @@ pub(super) fn interrupted_completion(rt: &Run, task: &Task) -> Result<bool, Orbi
 }
 
 /// The recorded completion hold or open operator decision that keeps `task`
-/// from completing, whatever its merge proves.
-pub(super) fn standing_hold(task: &Task, history: &[TaskHistoryEntry]) -> Option<String> {
-    if let Some(hold) = current_completion_hold(task.status, history) {
-        return Some(hold.summary());
+/// from completing, whatever its merge proves. A security review of the merged
+/// head releases the hold, never the decision.
+pub(super) fn standing_hold(
+    rt: &Stored,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    merged: &MergedPullRequest,
+) -> Result<Option<String>, OrbitError> {
+    Ok(match recorded_hold(rt, task, history, merged)? {
+        Some(hold) => Some(hold),
+        None => open_decision(task, history),
+    })
+}
+
+/// The recorded completion hold that `merged` does not release.
+fn recorded_hold(
+    rt: &Stored,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    merged: &MergedPullRequest,
+) -> Result<Option<String>, OrbitError> {
+    match current_completion_hold(task.status, history) {
+        Some(hold) => unreleased(rt, task, history, merged, hold.summary()),
+        None => Ok(None),
     }
-    open_decision(task, history)
 }
 
 /// The refusal an unanswered operator decision on `task` gives.
@@ -89,12 +109,17 @@ pub(super) fn open_decision(task: &Task, history: &[TaskHistoryEntry]) -> Option
 /// [`standing_hold`] as the write that settles without a handoff asks it. A
 /// blocked task's triage question does not count there: it asks how to get the
 /// task going again, which its merged delivery answers.
-pub(super) fn write_hold(task: &Task, history: &[TaskHistoryEntry]) -> Option<String> {
-    if let Some(hold) = current_completion_hold(task.status, history) {
-        return Some(hold.summary());
-    }
-    open_decision_where(task, history, |request| {
-        task.status != TaskStatus::Blocked || request.gate != DecisionGate::BlockTriage
+pub(super) fn write_hold(
+    rt: &Stored,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    merged: &MergedPullRequest,
+) -> Result<Option<String>, OrbitError> {
+    Ok(match recorded_hold(rt, task, history, merged)? {
+        Some(hold) => Some(hold),
+        None => open_decision_where(task, history, |request| {
+            task.status != TaskStatus::Blocked || request.gate != DecisionGate::BlockTriage
+        }),
     })
 }
 
@@ -122,7 +147,7 @@ pub(super) fn merged_landing_evidence(
 ) -> Result<Vec<HeadObservedEvidence>, OrbitError> {
     let id = &task.id;
     let history = task::get_task_history(rt.stored(), id)?;
-    if let Some(hold) = standing_hold(task, &history) {
+    if let Some(hold) = standing_hold(rt.stored(), task, &history, merge)? {
         return Err(refused(id, &hold));
     }
     if let Some(proof) = replacement
@@ -136,8 +161,9 @@ pub(super) fn merged_landing_evidence(
             &merge.head_sha,
             &proof.publisher,
         )?
+        && let Some(why) = unreleased(rt.stored(), task, &history, merge, hold.summary())?
     {
-        return Err(refused(id, &hold.summary()));
+        return Err(refused(id, &why));
     }
     let review = TaskReview(rt);
     if !review.handoff_landing_review_ready(task, Some(&merge.head_sha), None)? {

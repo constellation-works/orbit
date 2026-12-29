@@ -58,7 +58,7 @@ pub(super) fn query_attention(fx: &Fixture, fields: Value) -> Value {
     response
 }
 
-fn refusal_entries(fx: &Fixture, task_id: &str) -> Vec<MergeSettlementRefusal> {
+pub(super) fn refusal_entries(fx: &Fixture, task_id: &str) -> Vec<MergeSettlementRefusal> {
     task::get_task_history(fx.runtime.stored(), task_id)
         .unwrap()
         .into_iter()
@@ -72,7 +72,7 @@ fn refusal_entries(fx: &Fixture, task_id: &str) -> Vec<MergeSettlementRefusal> {
         .collect()
 }
 
-fn unmet_criterion_report(criterion: usize, reason: &str) -> Value {
+pub(super) fn unmet_criterion_report(criterion: usize, reason: &str) -> Value {
     json!({
         "run_id": "jrun-impl",
         "criteria": [{
@@ -83,7 +83,7 @@ fn unmet_criterion_report(criterion: usize, reason: &str) -> Value {
     })
 }
 
-fn record_unmet_hold_event(fx: &Fixture, task_id: &str, note: &str) {
+pub(super) fn record_unmet_hold_event(fx: &Fixture, task_id: &str, note: &str) {
     orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             task_id,
@@ -423,7 +423,7 @@ fn record_refusal(
     );
 }
 
-fn record_completion_hold(fx: &Fixture, task_id: &str) -> CompletionHold {
+pub(super) fn record_completion_hold(fx: &Fixture, task_id: &str) -> CompletionHold {
     let hold = CompletionHold {
         rule: "release-freeze".into(),
         field: CompletionHoldField::Paths,
@@ -441,7 +441,7 @@ fn record_completion_hold(fx: &Fixture, task_id: &str) -> CompletionHold {
     hold
 }
 
-fn record_open_decision(fx: &Fixture, task_id: &str) -> String {
+pub(super) fn record_open_decision(fx: &Fixture, task_id: &str) -> String {
     let bound = task::get_task(fx.runtime.stored(), task_id).unwrap();
     let request = DecisionRequest::new(
         task_id.to_string(),

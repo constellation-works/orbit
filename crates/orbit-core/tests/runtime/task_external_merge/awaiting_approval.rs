@@ -42,9 +42,9 @@ const REMOVED: &str = "-8801 awaiting approval";
 
 const NEXT_HEAD: &str = "1111111111111111111111111111111111111111";
 
-const AUTHOR: &str = "author-session";
+pub(super) const AUTHOR: &str = "author-session";
 
-const REVIEWER: &str = "reviewer-session";
+pub(super) const REVIEWER: &str = "reviewer-session";
 
 /// The label is configured and a person approves every landing.
 const EVERY_LANDING: &str = r#"
@@ -63,18 +63,18 @@ distributed_completion = "done"
 "#;
 
 /// A delivered task in review, with the pull request a verdict reads.
-struct Delivery {
+pub(super) struct Delivery {
     _path: orbit_common::test_env::ScopedEnv,
     bin: tempfile::TempDir,
-    fx: Fixture,
-    task: String,
+    pub(super) fx: Fixture,
+    pub(super) task: String,
     /// Minutes the passes so far have moved the clock.
     minutes: std::cell::Cell<i64>,
 }
 
 impl Delivery {
     /// Written and moved to review by [`AUTHOR`].
-    fn new(config: &str) -> Self {
+    pub(super) fn new(config: &str) -> Self {
         Self::with_pull_requests(config, &[LAND_PR])
     }
 
@@ -129,7 +129,7 @@ impl Delivery {
     }
 
     /// The pull request's head, as the provider and the forge report it.
-    fn head(&self, head: &str) {
+    pub(super) fn head(&self, head: &str) {
         let refs = std::fs::read_to_string(self.bin.path().join("refs")).unwrap();
         let (branch, base) = refs.split_once(' ').unwrap();
         let answer = json!({
@@ -141,11 +141,22 @@ impl Delivery {
         self.fx.forge.move_head(head);
     }
 
-    fn verdict(
+    pub(super) fn verdict(
         &self,
         decision: DesktopReviewDecision,
         head: &str,
         session: &str,
+    ) -> Result<(), OrbitError> {
+        self.review(decision, head, session, false)
+    }
+
+    /// [`Self::verdict`] as a review that may say it was a security review.
+    pub(super) fn review(
+        &self,
+        decision: DesktopReviewDecision,
+        head: &str,
+        session: &str,
+        security_review: bool,
     ) -> Result<(), OrbitError> {
         let runtime = &self.fx.runtime;
         let access = ToolSessionContext {
@@ -177,7 +188,7 @@ impl Delivery {
                     evidence,
                     expected_run_id: task.job_run_id.clone(),
                     expected_head: Some(head.into()),
-                    security_review: false,
+                    security_review,
                 },
             },
         };
@@ -186,7 +197,7 @@ impl Delivery {
         })
     }
 
-    fn accept(&self, head: &str, session: &str) {
+    pub(super) fn accept(&self, head: &str, session: &str) {
         self.verdict(DesktopReviewDecision::Accept, head, session)
             .expect("the verdict is accepted");
     }
