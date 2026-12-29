@@ -119,6 +119,51 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/common.js"),
     ),
     (
+        "/static/js/shared/press.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/press.js"),
+    ),
+    (
+        "/static/js/shared/scope.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/scope.js"),
+    ),
+    (
+        "/static/js/shared/window.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/window.js"),
+    ),
+    (
+        "/static/js/shared/panel-state.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/panel-state.js"),
+    ),
+    (
+        "/static/js/shared/links.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/links.js"),
+    ),
+    (
+        "/static/js/shared/dom.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/dom.js"),
+    ),
+    (
+        "/static/js/shared/http.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/http.js"),
+    ),
+    (
+        "/static/js/shared/dialogs-sync.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/dialogs-sync.js"),
+    ),
+    (
+        "/static/js/shared/time.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/time.js"),
+    ),
+    (
         "/static/js/record-actor.js",
         JS,
         include_bytes!("../assets/dashboard/js/record-actor.js"),
