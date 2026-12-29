@@ -4844,12 +4844,11 @@ fn experiment_conclude_validates_arm_and_reason_across_cli_and_mcp() {
         check_ptrs!(doc, "/status" => "concluded", "/concluded_arm" => want_arm);
         let last = array_of(doc, "events").last().unwrap();
         assert_eq!(last["reason"], json!(reason));
-        assert_eq!(
-            last["detail"]
-                .get("promotion_task")
-                .is_some_and(Value::is_string),
-            arm.is_some()
-        );
+        let promotion_task = last["detail"].get("promotion_task");
+        match arm {
+            Some(_) => assert!(promotion_task.is_some_and(Value::is_string), "{last}"),
+            None => assert!(promotion_task.is_none(), "{last}"),
+        }
     };
 
     let base_tasks = task_count(&mut cl);
