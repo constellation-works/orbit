@@ -150,6 +150,7 @@ pub(super) fn reject(
     input: &OperationInput,
     agent: Option<String>,
     model: Option<String>,
+    operator: bool,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let id = input.required_string("id")?;
     let note = input.required_string("note")?;
@@ -159,8 +160,11 @@ pub(super) fn reject(
         &id,
         note,
         input.optional_string("comment")?,
-        agent,
-        model,
+        task::TaskUpdateIdentity {
+            agent,
+            model,
+            operator,
+        },
     )?;
     Ok(TaskWriteOutput {
         response: task_write_response_json(

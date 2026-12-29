@@ -173,6 +173,10 @@ pub struct TaskHistoryUpdateParams {
     /// `post_deploy_recorded` entry for an owed criterion while the claim is
     /// `handed_off` [ORB-40870]; every other unscoped write stays refused.
     pub operator_comment: bool,
+    /// Set only by `orbit-core` for a status change it authorized as the
+    /// operator's. Any other status change of a task the operator reopened is
+    /// refused.
+    pub answers_reopening: bool,
     /// Attribution published in this write's own commit, so a transition that
     /// also records who did the work costs one durable commit, not two.
     pub planned_by: Option<Option<String>>,

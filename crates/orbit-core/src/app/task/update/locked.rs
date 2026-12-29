@@ -977,6 +977,7 @@ pub(super) fn update_task_locked(
                 operator_comment: operator_alone
                     && claim_admitted == Some(ClaimAdmittedEffect::Comment),
                 operator_hold: operator_alone && claim_admitted == Some(ClaimAdmittedEffect::Hold),
+                answers_reopening: operator_alone,
                 ..TaskRecordUpdateParams::from(params)
             },
         )?;

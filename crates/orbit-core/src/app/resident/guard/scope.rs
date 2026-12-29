@@ -64,6 +64,16 @@ pub(super) struct ResidentCall<'a> {
     pub(super) input: &'a Value,
 }
 
+/// What a live resident cycle's grant lets its attention read show.
+pub(crate) struct ResidentAttentionScope {
+    /// Canonical IDs of the workspaces the cycle reads runtime attention for:
+    /// its mandate's own workspace and the ones its frozen grant covers.
+    pub(crate) workspaces: BTreeSet<String>,
+    /// Whether the grant holds `recover`, without which the claim inspection
+    /// (`orbit.drain.claims`) refuses the cycle.
+    pub(crate) reads_claims: bool,
+}
+
 /// Where a brokered write that may reach another covered workspace goes,
 /// resolved read-only before it is reserved.
 pub(crate) struct ResidentWriteDestination {
@@ -353,18 +363,18 @@ pub(crate) fn resident_cycle_drain_status_allowed(
     Ok(true)
 }
 
-/// The canonical workspace IDs a live resident cycle may read runtime
-/// attention for: its mandate's own workspace and the ones its frozen
-/// grant covers. `None` for any session that is not the live cycle of a
-/// mandate: no run binding, another job's run, a stale or expired cycle,
-/// a pending task commit, or a lookup that fails. The answer widens no
-/// write: it only lets `orbit.attention` read the runtime kinds for these
-/// workspaces.
+/// The [`ResidentAttentionScope`] of `run_id`. `None` for any session that is
+/// not the live cycle of a mandate: no run binding, another job's run, a stale
+/// or expired cycle, a pending task commit, or a lookup that fails. The answer
+/// widens no write: it only shapes what `orbit.attention` reads.
 pub(crate) fn resident_cycle_attention_scope(
     rt: &Stored,
     run_id: Option<&str>,
-) -> Option<BTreeSet<String>> {
+) -> Option<ResidentAttentionScope> {
     let run_id = run_id.map(str::trim).filter(|id| !id.is_empty())?;
     let (home_ids, grant) = live_cycle_home_grant_local(rt, run_id)?;
-    Some(covered_workspaces_from_grant(rt, home_ids, &grant))
+    Some(ResidentAttentionScope {
+        workspaces: covered_workspaces_from_grant(rt, home_ids, &grant),
+        reads_claims: grant.rights.contains(&ResidentRight::Recover),
+    })
 }

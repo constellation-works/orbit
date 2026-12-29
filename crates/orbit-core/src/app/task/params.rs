@@ -65,6 +65,8 @@ pub(crate) struct TaskRecordUpdateParams {
     pub(crate) operator_comment: bool,
     /// Set for a hold change a human operator makes and nothing else.
     pub(crate) operator_hold: bool,
+    /// The operator moves the task, which also answers a reopening of it.
+    pub(crate) answers_reopening: bool,
 }
 
 impl TaskRecordUpdateParams {

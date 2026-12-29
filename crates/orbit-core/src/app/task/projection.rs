@@ -64,6 +64,7 @@ pub(super) struct TaskListProjection {
     os_readout: Result<TaskOsReadout, String>,
     local_machine_id: Option<String>,
     delivery_attention: DeliveryAttentionRead,
+    awaiting_approval: BTreeMap<String, Value>,
     /// The branch each row's local run recorded, read once for the page.
     run_branches: BTreeMap<String, String>,
     /// Read once, on the page's first proposed or backlog row.
@@ -86,6 +87,7 @@ impl TaskListProjection {
                 .automation_machine_identity()
                 .map(str::to_string),
             delivery_attention: DeliveryAttentionRead::default(),
+            awaiting_approval: BTreeMap::new(),
             run_branches: BTreeMap::new(),
             preparing: OnceCell::new(),
             pilot: OnceCell::new(),
@@ -112,6 +114,11 @@ impl TaskListProjection {
         self
     }
 
+    pub(super) fn with_awaiting_approval(mut self, map: BTreeMap<String, Value>) -> Self {
+        self.awaiting_approval = map;
+        self
+    }
+
     /// The reads this page made for its rows, lent to the detail it bundles.
     /// Call after rendering the detail's own row: the active-triage map is
     /// lent only once a row has read it successfully, and the detail reads
@@ -123,6 +130,7 @@ impl TaskListProjection {
             active_triage: self.active_triage.get().and_then(|read| read.as_ref().ok()),
             preparing: Some(&self.preparing),
             delivery_attention: Some(&self.delivery_attention),
+            awaiting_approval: Some(&self.awaiting_approval),
         }
     }
 
@@ -239,6 +247,9 @@ impl TaskListProjection {
             object.insert("job_run_branch".to_string(), json!(branch));
         }
         insert_delivery_attention(&mut object, &task.id, Some(&self.delivery_attention));
+        if let Some(awaiting) = self.awaiting_approval.get(&task.id) {
+            object.insert("awaiting_approval".to_string(), awaiting.clone());
+        }
         let triage = self
             .active_triage
             .get_or_init(|| {

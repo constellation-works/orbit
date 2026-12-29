@@ -180,9 +180,14 @@ with `--since`. The next response returns only new or changed items.
 To block instead of polling, use `orbit attention wait` with the same item
 filters and `--since`. Wait reads only the workspace or workspaces covered by
 its grant; use `--workspace` to select among them. Unlike an ordinary attention
-query, wait does not accept `--all` or `--host`. To get a grant, call the MCP
-tool with `wait_grant: true` and export the returned token as
-`ORBIT_ATTENTION_WAIT_TOKEN`. `--timeout` defaults to 30 minutes, at most
+query, wait does not accept `--all` or `--host`. To get a grant, call `orbit_attention` with `wait_grant: true` over MCP from a
+session bound to the intended host's workspace (for example, that host's own
+`orbit mcp serve --role agent` session, or a federated session bound to that
+host-qualified workspace with no `all`, `host` or `workspace` argument and
+while that host is not marked offline), and export the returned token as
+`ORBIT_ATTENTION_WAIT_TOKEN`. A federated fan-out read (an unbound session, or
+any call passing `all`, `host` or `workspace`) refuses `wait_grant` and mints
+no grant. `--timeout` defaults to 30 minutes, at most
 24 hours, and `--interval` sets the gap between polls.
 
 Exit code 0 means the wait returned a nonempty attention delta. It can include
@@ -192,7 +197,7 @@ Code 3 means a timeout with no change, 4 means the `degraded` set changed, and
 
 ## From an MCP client
 
-The same read is the `orbit.attention` tool in the
-[`tasks-read` toolset](/how-to/mcp-integration/#toolsets). A session bound to
+The same read is the `orbit_attention` tool (canonical id `orbit.attention`) in
+the [`tasks-read` toolset](/how-to/mcp-integration/#toolsets). A session bound to
 one workspace cannot use `all`, `host` or another workspace to widen its
 scope.

@@ -874,7 +874,7 @@ var require_web_tree_sitter = __commonJS({
                   cSig = cSig.split(",");
                   for (var i in cSig) {
                     var jsArg = cSig[i].split(" ").pop();
-                    jsArgs.push(jsArg.replace("*", ""));
+                    jsArgs.push(jsArg.replaceAll("*", ""));
                   }
                 }
                 var func = `(${jsArgs}) => ${body};`;

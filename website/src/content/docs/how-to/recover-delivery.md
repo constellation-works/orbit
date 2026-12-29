@@ -438,6 +438,136 @@ bounding reservation keeps its original deadline, so use the inspection and
 `orbit task recover-claim` recovery path above instead of expecting a retry to
 clear it.
 
+### Review budgets, baseline dispositions, and revoked handoffs
+
+Three operator-only decisions sit behind a stopped delivery. Run them on the
+task's owner workspace with trusted operator authority; a managed run is
+refused. Each records an audited reason, so name the evidence you relied on,
+not just the outcome you want.
+
+**Reset a spent review budget.** Use this when a delivery stops with
+`review_budget_exhausted` (see [Delivery refusals](#delivery-refusals)) and
+the candidate still deserves a fresh review attempt, but its review lineage
+has spent the budget captured for it. Copy the exact lineage key from the
+refusal or the review manifest; the task must belong to that lineage.
+
+```bash
+TASK_ID='task-id-from-review-refusal'
+LINEAGE_KEY='exact-lineage-key-from-refusal-or-manifest'
+REASON='Why this lineage gets a renewed budget'
+orbit task review-reset "$TASK_ID" --lineage "$LINEAGE_KEY" --reason "$REASON"
+```
+
+The reset closes any open review attempt without a verdict, records the
+decision with the previous budget and consumption, preserves every earlier
+attempt, and zeroes the consumption of that one lineage. By default the
+renewed budget is the budget captured for the lineage. Add
+`--adopt-configured-budget` only when you deliberately want the current
+configured limits instead:
+
+```bash
+TASK_ID='task-id-from-review-refusal'
+LINEAGE_KEY='exact-lineage-key-from-refusal-or-manifest'
+REASON='Adopt the configured review limits'
+orbit task review-reset "$TASK_ID" --lineage "$LINEAGE_KEY" \
+  --reason "$REASON" --adopt-configured-budget
+```
+
+Resetting approves nothing and touches no other lineage. After a local
+`review_budget_exhausted` hold, the held run resumes with
+`orbit job resume <run>` once the reset is recorded. A lost reply has no replay
+key. If the task has a settled review projection for this lineage, the task
+show reads the current ledger's remaining budget:
+
+```bash
+TASK_ID='task-id-from-review-refusal'
+orbit task show "$TASK_ID" --json | jq '.review | {lineage_key, remaining, attempts}'
+```
+
+Confirm the `lineage_key` matches and the remaining budget is restored. The
+projection is absent until review evidence exists, so it cannot confirm every
+reset. If it is absent or the outcome is still unclear, the CLI cannot confirm
+the decision. Keep the run held and have the owner verify the ledger before
+deciding whether to retry: a second successful call appends another audited
+decision and resets the lineage again.
+
+**Accept a baseline failure during reconciliation.** Use this only inside a
+review reconciliation that is already waiting for a baseline disposition —
+for a recovered follower delivery whose pull request merged, first run
+`inspect` and `submit`, then read the outcome (see
+[Attention](/how-to/attention/), which names the same steps for an
+unverified merged head). `status` returns the reconciliation record. Its
+`record.outcome.commands` lists the baseline failures originally awaiting
+disposition, while `record.dispositions[].command` lists failures already
+disposed. After one of several failures is accepted, subtract those disposed
+command values from the original list to see what remains; the status record
+keeps the original list intact.
+
+```bash
+TASK_ID='task-id-from-the-reconciliation'
+RECONCILIATION_ID='reconciliation-id-from-status'
+orbit task reconcile-review status "$TASK_ID" --reconciliation "$RECONCILIATION_ID"
+```
+
+Choose a command from `record.outcome.commands` that is not already in
+`record.dispositions[].command`:
+
+```bash
+TASK_ID='task-id-from-the-reconciliation'
+RECONCILIATION_ID='reconciliation-id-from-status'
+COMMAND='exact command from record.outcome.commands'
+REMEDIATION_COMMIT='full-remediation-commit'
+REASON='Why this pre-existing failure is accepted'
+orbit task reconcile-review accept-baseline "$TASK_ID" \
+  --reconciliation "$RECONCILIATION_ID" --command "$COMMAND" \
+  --remediation "$REMEDIATION_COMMIT" --reason "$REASON"
+```
+
+The command must be one the reconciliation is waiting on, with its failure
+recorded as reproduced on the base. The remediation must be a commit Orbit
+can read in the owner checkout, on the landing branch, that contains the
+commit the provider reports the pull request landed as — for a squash
+landing that is the landed commit, not the pull request head — and is not
+already part of the merged head. Orbit reruns the same command at that
+remediation. If it passes, the disposition is recorded with your reason;
+if it fails, no disposition is recorded, and the failed check and its log
+stay on the reconciliation for you to inspect before landing a fix and
+naming its commit. When every waiting command is disposed, the
+reconciliation is accepted with disposition and the task can complete from
+review; validation of the merged head itself stays recorded as incomplete.
+Repeating the same command with the same remediation returns the recorded
+disposition, while a different remediation for an already disposed command
+is refused. If the reconciliation predates binding the landed commit, or
+the delivery changed since it was observed, submit a new reconciliation
+with a new request key and dispose its failures instead.
+
+**Revoke an accepted handoff.** Use this when an accepted follower handoff
+must no longer be allowed to land — its pending landing authority is
+cancelled before any landing job acts on it. Name the accepted handoff and
+the exact candidate and base commits it was accepted with, plus a durable
+request key:
+
+```bash
+HANDOFF_ID='accepted-handoff-id'
+CANDIDATE_COMMIT='full-candidate-commit'
+BASE_COMMIT='full-base-commit'
+REASON='Why landing authority is withdrawn'
+REQUEST_KEY='operator-chosen-durable-key'
+orbit task revoke-handoff "$HANDOFF_ID" --candidate "$CANDIDATE_COMMIT" \
+  --base "$BASE_COMMIT" --reason "$REASON" --request "$REQUEST_KEY"
+```
+
+The expected commits must match the accepted handoff; a mismatch is refused
+rather than revoking a different handoff. An unresolved merge intent must be
+reconciled first, and a handoff whose landing already completed is refused,
+not revoked after the fact. A successful revocation invalidates that
+handoff's completion authority and leaves the task in `review` — the owner
+sweep never retries a revoked handoff. It does not by itself move the task
+or settle the claim; use `orbit task recover-claim` for that (see
+[Stop, cancel, and settle](/how-to/distributed-drain/#stop-cancel-and-settle)).
+Reuse the same request key with the same inputs to replay the revocation
+after a lost reply.
+
 ## If the blocked task offers Approve and land
 
 A blocked task whose failed run handed off a pull request can offer **Approve

@@ -168,6 +168,7 @@ CLI behavior, state layout, or recovery semantics change.
 | [Run an Older Binary Against a Newer Workspace](./runbooks/RB-49-older-binary-newer-workspace.md) | Decide what an older `orbit` binary may still read or write in a newer workspace, and what it refuses. |
 | [Look Up What a Schema Migration Changed](./runbooks/RB-50-schema-migration-notes.md) | Look up what each store schema migration, the lexical search migration and the context creation grants change, and what that means for older binaries and rollback. |
 | [Why the host refuses a source-repair recovery](./runbooks/RB-51-source-repair-recovery-checks.md) | Explain what the host checks before it adopts a published source-repair branch, PR or run chain, and why it refuses. |
+| [Release the desktop app](./runbooks/RB-52-desktop-release.md) | Release the desktop app's packages, retry a failed publication, verify a download, and set up Apple signing. |
 
 ### Develop and release
 

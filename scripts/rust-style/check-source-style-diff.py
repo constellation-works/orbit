@@ -95,7 +95,7 @@ PINNED = {
     "scripts/rust-style/source_style/vendor/tree-sitter-rust.LICENSE": "31d5b6f4243d5c7c6e1c4ebbbb9f6407bd1457a08bcc4f706521710341acba36",
     "scripts/rust-style/source_style/vendor/tree-sitter-rust.wasm": "0dac14947cb04d94466e3df659f80a4e264c216a60b3eda175eae4cf12ed7a8d",
     "scripts/rust-style/source_style/vendor/web-tree-sitter.LICENSE": "c5cfb43042b6b72045f4ba997834d0a7786d2793d91680868b5815b39f14fc78",
-    "scripts/rust-style/source_style/vendor/web-tree-sitter.cjs": "58137b1846fd25ab3b6ddd352e85301998887a6025439408ec784ea47e1399c4",
+    "scripts/rust-style/source_style/vendor/web-tree-sitter.cjs": "754242bea82ed84cd1ee6b12680cd433d636806bcade66b0f2a2210aba1d2986",
     "scripts/rust-style/source_style/vendor/web-tree-sitter.wasm": "9b169ba3873caa5ecae43a3480e71bda10e54e6ef1105317189269ff0253d77d",
     "scripts/rust-style/source_style/vendor/vscode-tree-sitter-wasm.LICENSE": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
     "rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",

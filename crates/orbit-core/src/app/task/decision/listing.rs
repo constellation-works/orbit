@@ -8,6 +8,7 @@ use orbit_types::task::{
 };
 use serde_json::{Value, json};
 
+use super::wording::{shown_answer, shown_human_action};
 use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::decision::query::PilotEvidencePolicy;
@@ -991,8 +992,14 @@ pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
         value["recommendation"] = json!(request.marks.recommendation);
         for (index, answer) in request.answers.iter().enumerate() {
             if let Some(shown) = value.pointer_mut(&format!("/answers/{index}")) {
+                let (label, consequence) = shown_answer(request, answer);
+                shown["label"] = json!(label);
+                shown["consequence"] = json!(consequence);
                 shown["undo"] = json!(request.marks.undo.get(&answer.id));
             }
+        }
+        if let Some(action) = shown_human_action(request) {
+            value["human_action"] = json!(action);
         }
     }
     if let (Some(apply), Some(fields)) = (request.apply(), value.as_object_mut()) {
@@ -1041,7 +1048,7 @@ pub(crate) fn board_decision_json(request: &DecisionRequest) -> Value {
     if let Some(act) = request.act {
         entry["act"] = json!(act);
     }
-    if let Some(action) = &request.human_action {
+    if let Some(action) = shown_human_action(request) {
         entry["human_action"] = json!(action);
     }
     if let Some(topic) = &request.topic {
@@ -1075,10 +1082,11 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
             .answers
             .iter()
             .map(|answer| {
+                let (label, consequence) = shown_answer(request, answer);
                 json!({
                     "id": answer.id,
-                    "label": answer.label,
-                    "consequence": answer.consequence,
+                    "label": label,
+                    "consequence": consequence,
                     "risk_tier": answer.risk_tier,
                     "recommended": recommended == Some(answer.id.as_str()),
                     "undo": request.marks.undo.get(&answer.id),
@@ -1097,7 +1105,7 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
     if let Some(act) = request.act {
         entry["act"] = json!(act);
     }
-    if let Some(action) = &request.human_action {
+    if let Some(action) = shown_human_action(request) {
         entry["human_action"] = json!(action);
     }
     if let Some(detail) = &request.operator_detail {

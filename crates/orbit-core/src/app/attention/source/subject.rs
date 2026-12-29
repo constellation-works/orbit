@@ -25,6 +25,7 @@ use crate::app::task::TriageCandidacy;
 use crate::app::task::pilot::observe_held_pilot_warnings;
 use crate::app::task::pilot::pilot_admission_hold_in;
 use crate::app::task::pilot::{self, PilotAdmissionHold};
+use crate::app::task::shown_answer;
 use crate::app::task::triage_candidacy;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -310,7 +311,7 @@ pub(super) fn decision_answers(
     offered_answers(request)
         .into_iter()
         .map(|answer| AttentionNext {
-            summary: answer.label.clone(),
+            summary: shown_answer(request, answer).0.into_owned(),
             tool: None,
             input: None,
             command: format!(
@@ -747,6 +748,7 @@ fn derive_shortfall_hold(
                 "criteria": criteria_state,
             });
             let mut item = subject.item(kind, since, &reason, detail, next);
+            item::name_pull_request(&mut item, task);
             if let Some(claim) = &handed_off_claim {
                 item.refs["claim_id"] = json!(claim.claim_id);
                 state["claim_id"] = json!(claim.claim_id);
@@ -772,8 +774,11 @@ fn derive_shortfall_hold(
                 "excluded": false,
             });
             let state = detail.clone();
+            let mut item =
+                subject.item(kind, task.updated_at, &reason, detail, subject.show_next());
+            item::name_pull_request(&mut item, task);
             Ok(Some(KindDerivation {
-                item: subject.item(kind, task.updated_at, &reason, detail, subject.show_next()),
+                item,
                 state,
                 high: false,
             }))
@@ -867,6 +872,7 @@ fn derive_settled_review_certificate(
         }),
         next,
     );
+    item::name_pull_request(&mut item, task);
     let mut state = json!({
         "waiting_on": waiting_on,
         "review_id": certificate.attempt_id,

@@ -47,6 +47,8 @@ pub(super) struct RuntimeAttention<'a> {
     /// suppressed as it was when this map held every task.
     terminal_tasks: BTreeSet<String>,
     pub(super) claims: Vec<ClaimInspection>,
+    /// Whether the reader may call `orbit.drain.claims` in this workspace.
+    reads_claims: bool,
 }
 
 impl RuntimeAttention<'_> {
@@ -663,17 +665,21 @@ impl RuntimeAttention<'_> {
                     "expected_phase".into(),
                     "status".into(),
                 ],
-                also: vec![AttentionNext {
-                    summary: "Inspect current claims and their observed phases".into(),
-                    tool: Some("orbit.drain.claims".into()),
-                    input: Some(claims_input.clone()),
-                    command: format!(
-                        "ORBIT_OPERATOR=1 orbit --workspace '{}' tool run orbit.drain.claims --input '{}'",
-                        self.workspace.id, claims_input
-                    ),
-                    needs: vec![],
-                    also: vec![],
-                }],
+                also: self
+                    .reads_claims
+                    .then(|| AttentionNext {
+                        summary: "Inspect current claims and their observed phases".into(),
+                        tool: Some("orbit.drain.claims".into()),
+                        input: Some(claims_input.clone()),
+                        command: format!(
+                            "orbit --workspace '{}' tool run orbit.drain.claims --input '{}'",
+                            self.workspace.id, claims_input
+                        ),
+                        needs: vec![],
+                        also: vec![],
+                    })
+                    .into_iter()
+                    .collect(),
             };
             // A reservation can run out under a run that is still working, and
             // recovering the claim would discard that work.
@@ -740,6 +746,7 @@ fn parse_claim_time(time: &str) -> Result<DateTime<Utc>, OrbitError> {
 pub(super) fn read_runtime_attention(
     context: &AttentionSourceContext<'_>,
     operator: bool,
+    reads_claims: bool,
     candidates: &mut AttentionCandidates,
     open_tasks: &SharedOpenTasks,
 ) {
@@ -796,6 +803,7 @@ pub(super) fn read_runtime_attention(
             tasks,
             terminal_tasks: BTreeSet::new(),
             claims,
+            reads_claims,
         })
     })();
     let mut sources = match sources {

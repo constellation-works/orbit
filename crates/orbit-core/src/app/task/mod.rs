@@ -120,7 +120,10 @@ mod write;
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
-pub use awaiting_approval::{AwaitedApproval, awaited_approval, refresh_awaiting_approval_labels};
+pub use awaiting_approval::{
+    AwaitedApproval, AwaitingApprovalCache, awaited_approval, awaiting_approval_state_map,
+    cached_awaited_approval, refresh_awaiting_approval, refresh_awaiting_approval_labels,
+};
 pub(crate) use base_revision::{commit_at, read_blob_at};
 pub(crate) use base_revision::{fetched_base_commit, run_base_revision, workspace_base_revision};
 pub(crate) use baseline_hold::refresh_baseline_holds_step;
@@ -190,7 +193,7 @@ pub(crate) use decision::{
     observe_local_task_decision_requests_in, open_decision_summaries_json,
     open_decisions_compact_json, raise_orbit_decision_request,
     resident_recovery_decision_requests_in, search_decision_history,
-    show_task_decision_requests_in, task_decision_requests_in,
+    show_task_decision_requests_in, shown_answer, task_decision_requests_in,
 };
 pub(crate) use decision::{
     call_card, checked_write_call, complete_when_every_act_applied, free_form_act_digest,
@@ -492,7 +495,7 @@ pub(crate) use transient_infra::requeue_cleared_transient_infra_blocks_among;
 pub(crate) use transient_infra::{
     requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks,
 };
-pub use transition::{DashboardClose, InfraBlockedTask};
+pub use transition::{DashboardClose, InfraBlockedTask, ListedAnswer, ListedTask};
 pub(crate) use transition::{
     DeferredApprovalEffects, INFRA_BLOCK_CLEARED_EVENT, admit_task_for_workflow_as_system,
     approve_task_for_dashboard, approve_task_guarded_deferring_effects,
@@ -503,9 +506,10 @@ pub(crate) use transition::{
     ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
     guard_open_approval_decision, has_execution_plan, in_progress_transition_requires_plan,
     is_operator_rescue_close, live_local_run_owning, live_local_run_owning_except,
-    reject_task_for_decision, reject_task_with_identity, run_deferred_approval_effects,
-    task_status_transition_allowed, task_status_transition_required_field,
-    transition_task_to_backlog_with_identity, workflow_admissible_statuses,
+    may_start_in_a_list, reject_task_for_decision, reject_task_with_identity,
+    run_deferred_approval_effects, task_status_transition_allowed,
+    task_status_transition_required_field, transition_task_to_backlog_with_identity,
+    workflow_admissible_statuses,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transition::{

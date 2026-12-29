@@ -35,7 +35,7 @@ All 32 views at 390×800 with the data of a busy workspace, on agent-main `ae920
 
 | Journey | Shows first | Then |
 | --- | --- | --- |
-| Does something need me? | **For you**: what only the operator can settle, most urgent first | One line each for the drain, incidents, and how many items agents hold |
+| Does something need me? | **For you**: what only the operator can settle, worked through from the top | One line that counts what is with agents or on hold |
 | Answer a decision | The question, the choices and what each one does | Who asks and why, then the task |
 | How is the drain? | One sentence: running, idle, stopped or stuck, and since when | Runs in flight, then the controls |
 | What happened to this run? | The outcome in one sentence and the step it stopped at | Steps, then facts, then the raw text |
@@ -47,12 +47,14 @@ A view of its own at `#for-you`, first in the bottom bar, and the start page at 
 below. The bar becomes **For you · Tasks · Drain · Jobs · More**; Health moves under More.
 Wider screens reach the same view from the rail and keep Tasks as the start page.
 
-- An item is a sentence that says what happened, a muted line with task, workspace and age,
-  and its one action. Kind, host and run id are behind the item.
-- It lists only what waits for the operator. It closes with one line each for the drain,
-  open incidents and the items agents hold; Attention stays the complete list.
-- Empty is the good case. It says that nothing waits and when that was read.
-- A host or source that did not answer is named above the list. "Nothing waits" is never
+- An entry says what it asks in one sentence, then its title and a muted line with task,
+  workspace and how long it waits. One entry is open as a card; the others are closed rows.
+- The card gives each answer its own row: the button, what it does, and whether it can be
+  undone. Below 480px of page width the words stand under the button.
+- It lists only what waits for the operator, and closes with one line that counts the rest.
+  Attention stays the complete list.
+- Empty is the good case. It says that nothing needs the operator and when that was read.
+- A host or source that did not answer is named above the list. "Nothing needs you" is never
   shown over a partial read.
 
 ### Who an item waits for
@@ -118,7 +120,7 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
     of what is shown and the way out, and room at the end of a page for the
     floating message).
 12. An Attention row starts with its sentence, and For you closes with one line
-    each for the drain, open incidents and what agents hold (built).
+    for what agents hold (built; the drain has its own page, incidents their banner).
 13. Room to touch, and nothing cut at the edge (built: `css/touch.css` gives each
     kind of control its 44px of height, links in running sentences excepted; titles
     take two lines; held rows, the hot files and the Metrics trends are laid out
