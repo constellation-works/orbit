@@ -55,8 +55,10 @@ pub fn awaited_approval(rt: &Run, task: &Task) -> Result<Option<AwaitedApproval>
     // An operator's link approves the head it names, but ends no hold.
     let approved = current_completion_hold(task.status, &history)
         .is_none()
-        .then(|| task::operator_linked_head(&history, pull_request))
-        .flatten();
+        .then(|| task::linked_delivery_head(&history))
+        .flatten()
+        .filter(|link| link.by_operator && link.pull_request == pull_request)
+        .map(|link| link.head);
     let certified = TaskReview(rt).certified_review_head(task)?;
     let ready = |head: &str| {
         if approved.as_deref() == Some(head) {
@@ -111,10 +113,12 @@ fn pull_request_awaiting_a_person(
     let Some(claim) = handed_off else {
         let asked = held
             || asks_for_every_landing && matches!(completion, DeliveryCompletion::NotAuthorized);
-        return Ok(task
-            .github_pr_number()
-            .filter(|_| asked)
-            .and_then(|number| number.parse().ok()));
+        // A pull request opened by hand is known only by its link.
+        let number = match task.github_pr_number() {
+            Some(number) => number.parse().ok(),
+            None => task::linked_delivery_head(history).map(|link| link.pull_request),
+        };
+        return Ok(number.filter(|_| asked));
     };
     let tasks = rt.stored().stores().tasks();
     let Some(accepted) = tasks.find_accepted_handoff(&claim.claim.claim_id)? else {

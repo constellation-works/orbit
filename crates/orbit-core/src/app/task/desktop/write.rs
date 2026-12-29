@@ -139,8 +139,11 @@ pub fn desktop_task_write(
             return desktop_write_result(rt, &id, true, Some(&request.request_id), session);
         }
     }
-    let pull_request = if let DesktopTaskOperation::Review { verdict, .. } = &request.operation {
-        desktop_observe_pr_head(rt, &task::get_task(rt.stored(), &id)?, verdict)?
+    let pull_request = if let DesktopTaskOperation::Review {
+        verdict, complete, ..
+    } = &request.operation
+    {
+        desktop_observe_pr_head(rt, &task::get_task(rt.stored(), &id)?, verdict, *complete)?
     } else {
         None
     };

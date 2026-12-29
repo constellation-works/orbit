@@ -24,6 +24,7 @@ crate::scenario_table!(
     each_missing_condition_keeps_the_label_off,
     only_an_accepted_verdict_of_someone_else_counts,
     an_approved_handoff_loses_the_label,
+    a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head,
     an_operators_link_approves_its_head_and_a_sessions_link_does_not,
     landing_and_closing_take_the_label_off,
     a_refused_label_call_is_repeated_and_leaves_the_delivery_alone,
@@ -68,9 +69,18 @@ struct Delivery {
 impl Delivery {
     /// Written and moved to review by [`AUTHOR`].
     fn new(config: &str) -> Self {
+        Self::with_pull_requests(config, &[LAND_PR])
+    }
+
+    /// A task that names no pull request until someone links one.
+    fn opened_by_hand() -> Self {
+        Self::with_pull_requests(EVERY_LANDING, &[])
+    }
+
+    fn with_pull_requests(config: &str, pull_requests: &[u64]) -> Self {
         let (path, bin) = provider();
         let fx = Fixture::with_config(config);
-        let task = fx.add_task("Labelled delivery", TaskStatus::Backlog, &[LAND_PR]);
+        let task = fx.add_task("Labelled delivery", TaskStatus::Backlog, pull_requests);
         let delivery = Self {
             _path: path,
             bin,
@@ -118,7 +128,7 @@ impl Delivery {
         let answer = json!({
             "number": LAND_PR, "state": "OPEN", "headRefName": branch, "headRefOid": head,
             "baseRefName": base, "statusCheckRollup": [],
-            "url": format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+            "url": format!("https://github.com/owner/repo/pull/{LAND_PR}"),
         });
         std::fs::write(self.bin.path().join("pr.json"), answer.to_string()).unwrap();
         self.fx.forge.move_head(head);
@@ -171,6 +181,24 @@ impl Delivery {
     fn accept(&self, head: &str, session: &str) {
         self.verdict(DesktopReviewDecision::Accept, head, session)
             .expect("the verdict is accepted");
+    }
+
+    /// An agent session links the open pull request at `head`.
+    fn session_links(&self, head: &str) {
+        let fx = &self.fx;
+        std::fs::write(
+            fx.runtime.base().global_root().join("config.toml"),
+            "[machine.delivery]\nagent_link = true\n",
+        )
+        .unwrap();
+        open_pr(fx, LAND_PR, head, &fx.base);
+        session_update(
+            fx,
+            session(&[McpCapability::Agent]),
+            &self.task,
+            link_fields(LAND_PR, head),
+        )
+        .expect("a session links the pull request");
     }
 
     fn verdicts(&self) -> Vec<RecordedReviewVerdict> {
@@ -269,7 +297,7 @@ fn the_label_follows_an_accepted_verdict_on_the_current_head() {
     assert_eq!(recorded[0].head, LAND_HEAD);
     assert_eq!(
         recorded[0].pull_request,
-        format!("https://github.com/owner/repository/pull/{LAND_PR}")
+        format!("https://github.com/owner/repo/pull/{LAND_PR}")
     );
     assert!(!recorded[0].reviewer.is_empty());
 
@@ -431,23 +459,35 @@ fn an_approved_handoff_loses_the_label() {
     fx.assert_status(&handoff.task, Review, "the landing has not run yet");
 }
 
+fn a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head() {
+    let delivery = Delivery::opened_by_hand();
+    let fx = &delivery.fx;
+    let refused = delivery
+        .verdict(DesktopReviewDecision::Accept, LAND_HEAD, REVIEWER)
+        .expect_err("no pull request is linked yet");
+    assert!(refused.to_string().contains("head changed"), "{refused}");
+    delivery.session_links(LAND_HEAD);
+    delivery.accept(LAND_HEAD, REVIEWER);
+    assert_eq!(delivery.verdicts()[0].head, LAND_HEAD);
+    delivery.sends(&[ADDED], "accepted at the linked head");
+
+    delivery.head(NEXT_HEAD);
+    let refused = delivery
+        .verdict(DesktopReviewDecision::Accept, NEXT_HEAD, REVIEWER)
+        .expect_err("the link names the earlier head");
+    assert!(
+        refused.to_string().contains("link its current head"),
+        "{refused}"
+    );
+    delivery.sends(&[REMOVED], "a new head has no review");
+    fx.assert_status(&delivery.task, Review, "a verdict closes nothing");
+}
+
 fn an_operators_link_approves_its_head_and_a_sessions_link_does_not() {
     let delivery = Delivery::new(EVERY_LANDING);
     let fx = &delivery.fx;
-    std::fs::write(
-        fx.runtime.base().global_root().join("config.toml"),
-        "[machine.delivery]\nagent_link = true\n",
-    )
-    .unwrap();
     delivery.accept(LAND_HEAD, REVIEWER);
-    open_pr(fx, LAND_PR, LAND_HEAD, &fx.base);
-    session_update(
-        fx,
-        session(&[McpCapability::Agent]),
-        &delivery.task,
-        link_fields(LAND_PR, LAND_HEAD),
-    )
-    .expect("a session links the pull request");
+    delivery.session_links(LAND_HEAD);
     delivery.sends(&[ADDED], "a session's link approves nothing");
     link(fx, &delivery.task, LAND_PR, LAND_HEAD).expect("the operator links it");
     delivery.sends(&[REMOVED], "the operator approved this head");

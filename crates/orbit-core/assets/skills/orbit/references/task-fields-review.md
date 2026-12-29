@@ -62,9 +62,9 @@ An accepted write on a task with a linked pull request also adds one
 No extra input is needed. A refused verdict adds no event, and a comment that
 looks like a verdict is not one. `pr.awaiting_approval_label` reads this event.
 
-The event has limits. It needs a task in `review` whose `external_refs` name
-the pull request, so add one opened by hand there first; a `delivery_pr` link
-alone is not enough. A task whose execution claim is open refuses a verdict. Reviewers report their own
+The event has limits. It needs a task in `review` with its pull request linked,
+so link one opened by hand first, with `delivery_pr` and `delivery_head`. The
+verdict must name that head in `expected_head` and cannot set `complete`. A task whose execution claim is open refuses a verdict. Reviewers report their own
 name and session, so the event is no proof of an independent review and
 approves nothing.
 

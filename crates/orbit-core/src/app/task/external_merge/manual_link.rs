@@ -274,6 +274,18 @@ pub(super) struct LinkedManualDelivery {
     pub(super) at: DateTime<Utc>,
 }
 
+/// What a manual link says about the delivery, for readers that settle
+/// nothing on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedDeliveryHead {
+    pub(crate) pull_request: u64,
+    pub(crate) url: String,
+    pub(crate) head: String,
+    /// The operator's own link, which approves the head. A session's link
+    /// approves nothing.
+    pub(crate) by_operator: bool,
+}
+
 impl LinkedManualDelivery {
     /// The clause a settlement's landing note adds for this link.
     pub(super) fn landing_clause(&self) -> String {
@@ -357,15 +369,16 @@ pub(in crate::app::task) fn linked_manual_pull_request(
     Ok(newest_link(history)?.map(|(_, linked)| linked.link.pull_request))
 }
 
-/// The head of `pull_request` the operator approved with the task's newest
-/// link. A session's link approves nothing, and an unreadable link is none.
-pub(crate) fn operator_linked_head(
-    history: &[TaskHistoryEntry],
-    pull_request: u64,
-) -> Option<String> {
+/// The pull request and head the task's newest manual link names. An
+/// unreadable link names none.
+pub(crate) fn linked_delivery_head(history: &[TaskHistoryEntry]) -> Option<LinkedDeliveryHead> {
     let (_, linked) = newest_link(history).ok()??;
-    (linked.link.session.is_none() && linked.link.pull_request == pull_request)
-        .then_some(linked.link.head_sha)
+    Some(LinkedDeliveryHead {
+        pull_request: linked.link.pull_request,
+        url: linked.link.url,
+        head: linked.link.head_sha,
+        by_operator: linked.link.session.is_none(),
+    })
 }
 
 /// The newest link entry in `history` an admitted operator can have written,
