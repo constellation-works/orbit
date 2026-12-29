@@ -398,6 +398,88 @@ fn closed_stderr_command_deadline_reports_stall() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
+/// Observe readiness or EOF without leaving a blocked FIFO reader behind.
+#[cfg(target_os = "linux")]
+fn observe_fifo(file: &mut fs::File, readiness: bool, timeout: Duration) -> std::io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    let mut received = Vec::new();
+    loop {
+        let mut bytes = [0; 64];
+        match file.read(&mut bytes) {
+            Ok(0) if !readiness => return Ok(()),
+            Ok(0) => {}
+            Ok(count) if readiness => {
+                received.extend_from_slice(&bytes[..count]);
+                if received == b"ready\n" {
+                    return Ok(());
+                }
+                if !b"ready\n".starts_with(&received) {
+                    return Err(std::io::Error::other("unexpected FIFO readiness"));
+                }
+            }
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "unexpected FIFO data after readiness",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                if readiness {
+                    "FIFO readiness timed out"
+                } else {
+                    "FIFO EOF timed out"
+                },
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn open_fifo_observer(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn closed_stderr_fifo_observer_deadlines() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let fifo = root.path().join("held");
+    orbit_common::test_env::create_fixture_fifo(&fifo).expect("fixture FIFO");
+    let mut observer = open_fifo_observer(&fifo).expect("open FIFO");
+    let bound = Duration::from_millis(100);
+    let started = Instant::now();
+    assert_eq!(
+        observe_fifo(&mut observer, true, bound)
+            .expect_err("missing writer")
+            .kind(),
+        std::io::ErrorKind::TimedOut
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let writer = fs::OpenOptions::new()
+        .write(true)
+        .open(&fifo)
+        .expect("open writer");
+    let started = Instant::now();
+    assert_eq!(
+        observe_fifo(&mut observer, false, bound)
+            .expect_err("writer holds FIFO")
+            .kind(),
+        std::io::ErrorKind::TimedOut
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    drop(writer);
+    observe_fifo(&mut observer, false, bound).expect("EOF after writer closes");
+}
+
 /// A killed fixture runs no destructors, so its separately grouped command
 /// must still die with it.
 #[cfg(target_os = "linux")]
@@ -434,36 +516,12 @@ fn closed_stderr_command_dies_with_its_fixture() {
         .args(["--exact", NAME, "--nocapture"])
         .env(FIFO, &fifo);
 
-    let (sender, receiver) = channel();
-    std::thread::spawn(move || {
-        let mut held = BufReader::new(fs::File::open(fifo).expect("open FIFO"));
-        let mut ready = String::new();
-        held.read_line(&mut ready).expect("read readiness");
-        let _ = sender.send(ready);
-        let mut rest = String::new();
-        held.read_to_string(&mut rest).expect("read to EOF");
-        let _ = sender.send(rest);
-    });
-
-    // The fixture goes silent once its command runs, so the enclosing runner
-    // kills its group as it would for any overrun.
-    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        orbit_common::test_env::run_child_test_within(
-            &mut command,
-            NAME,
-            root.path(),
-            Duration::from_secs(5),
-            orbit_common::test_env::CHILD_TEST_CEILING,
-        );
-    }))
-    .expect_err("the blocked fixture must overrun");
-    let message = panic.downcast_ref::<String>().expect("overrun diagnostic");
-    assert!(message.contains("printed nothing for"), "{message}");
-
-    assert_eq!(receiver.recv_timeout(BOUND).expect("readiness"), "ready\n");
-    receiver
-        .recv_timeout(BOUND)
-        .expect("the command group outlived its killed fixture");
+    let mut held = open_fifo_observer(&fifo).expect("open FIFO observer");
+    let mut child = ChildGuard::new(command.spawn().expect("spawn fixture"));
+    observe_fifo(&mut held, true, BOUND).expect("fixture command readiness");
+    child.kill().expect("kill ready fixture");
+    child.wait().expect("reap fixture");
+    observe_fifo(&mut held, false, BOUND).expect("the command group outlived its killed fixture");
 }
 
 /// The argv words of a whitespace-separated command line.

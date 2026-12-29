@@ -1,5 +1,12 @@
 [
   {
+    "path": "crates/orbit-cli/tests/workspace/host_routing.rs",
+    "function": "closed_stderr_command_dies_with_its_fixture",
+    "call": ".spawn()",
+    "ordinal": 0,
+    "reason": "The parent must kill the guarded test fixture only after observing its command readiness, then bound FIFO EOF; the child runner cannot provide that handshake."
+  },
+  {
     "path": "crates/orbit-common/tests/common/unrelated_process_cancellation.rs",
     "function": "cancel_nested_harness",
     "call": ".spawn()",
