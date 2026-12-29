@@ -436,6 +436,7 @@ fn approve_task_deferring_effects(
                     append_history: history,
                     append_comments: append_comments.clone(),
                     expected_status: Some(vec![task.status]),
+                    answers_reopening: writer == task::TaskFieldWriter::Operator,
                     ..StoreTaskUpdateParams::from(TaskUpdateParams {
                         status: Some(TaskStatus::Done),
                         ..Default::default()

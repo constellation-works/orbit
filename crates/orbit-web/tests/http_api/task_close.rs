@@ -474,3 +474,49 @@ fn dashboard_close_of_an_unlanded_review_task_asks_first_and_records_the_answer(
         },
     );
 }
+
+#[test]
+fn dashboard_task_close_is_taken_back_once_and_only_by_the_operator() {
+    isolated(
+        "task_close::dashboard_task_close_is_taken_back_once_and_only_by_the_operator",
+        || {
+            let fixture = Fixture::new();
+            let id = seed_task(&fixture, "Closed too early", TaskStatus::Review);
+            let server = fixture.server(true);
+            // The fixture's repository has no landing branch to read.
+            json_ok(server.send(
+                "POST",
+                &format!("/api/tasks/{id}/close?workspace=ws_http_fixture"),
+                json!({
+                    "expected_status": "review", "status": "done", "review_approval": true,
+                    "confirmed_runs": [], "confirmed_landing": "unknown",
+                }),
+            ));
+
+            // Only the operator takes the close back, and only once.
+            let uri = format!("/api/tasks/{id}/reopen?workspace=ws_http_fixture");
+            let status = || {
+                task::get_task(fixture.runtime.stored(), &id)
+                    .unwrap()
+                    .status
+            };
+            let denied = fixture.server(false).send("POST", &uri, json!({}));
+            assert_eq!(denied.status().as_u16(), 403);
+            assert_eq!(status(), TaskStatus::Done);
+            assert_eq!(
+                json_ok(server.send("POST", &uri, json!({}))),
+                json!({ "status": "review" })
+            );
+            let again = server.send("POST", &uri, json!({}));
+            assert_eq!(again.status().as_u16(), 409);
+            let body: Value = again.json().unwrap();
+            assert!(
+                body["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("cannot be reopened")
+            );
+            assert_eq!(status(), TaskStatus::Review);
+        },
+    );
+}

@@ -36,6 +36,8 @@ crate::scenario_table!(
     a_changed_state_starts_its_own_request_without_a_wait,
     one_forge_answer_stands_for_five_minutes_unless_the_records_change,
     the_session_that_linked_the_head_is_an_author,
+    a_session_recorded_in_both_forms_is_not_independent_of_itself,
+    an_id_that_names_no_session_never_proves_independence,
     an_earlier_attempt_never_hides_the_author_of_the_current_one,
     without_a_configured_name_no_label_request_is_sent,
     github_gets_one_request_per_label_change
@@ -160,7 +162,8 @@ impl Delivery {
         let task = task::get_task(runtime.stored(), &self.task).unwrap();
         let evidence = vec!["execution_summary".to_string()];
         let request = DesktopTaskRequest {
-            request_id: format!("{session}-{decision:?}-{head}"),
+            request_id: format!("{session}-{decision:?}-{head}")
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "-"),
             operation: DesktopTaskOperation::Review {
                 id: self.task.clone(),
                 expected_revision: task::desktop_task_snapshot(runtime, &self.task, &access)
@@ -426,6 +429,40 @@ fn the_session_that_linked_the_head_is_an_author() {
     delivery.sends(&[], "the linking session accepts its own delivery");
     delivery.accept(LAND_HEAD, REVIEWER);
     delivery.sends(&[ADDED], "a session that wrote nothing accepts it");
+}
+
+/// One process records a session's ID in clear and another its digest, so
+/// neither form may pass as a second session.
+fn a_session_recorded_in_both_forms_is_not_independent_of_itself() {
+    const SESSION: &str = "0a7a2f0e-3c56-4a0e-9d43-6f1f6f0b7c11";
+    let digest = orbit_types::identity::session_id_digest(SESSION).unwrap();
+    for (linked, accepted) in [(SESSION, digest.as_str()), (&digest, SESSION)] {
+        let delivery = Delivery::opened_by_hand();
+        delivery.session_links(LAND_HEAD, linked);
+        delivery.accept(LAND_HEAD, accepted);
+        delivery.sends(&[], "the author accepts its own delivery");
+        delivery.accept(LAND_HEAD, REVIEWER);
+        delivery.sends(&[ADDED], "another session accepts it");
+    }
+}
+
+/// A blank or redacted ID tells nobody apart, so the names decide.
+fn an_id_that_names_no_session_never_proves_independence() {
+    for unnamed in ["", "   ", "[REDACTED_ENV]"] {
+        for (author, reviewer) in [(unnamed, unnamed), (unnamed, REVIEWER), (AUTHOR, unnamed)] {
+            let case = format!("author {author:?}, reviewer {reviewer:?}");
+            let delivery = Delivery::new(EVERY_LANDING);
+            for status in [TaskStatus::Backlog, InProgress, Review] {
+                delivery.move_to(status, author);
+            }
+            delivery.accept(LAND_HEAD, reviewer);
+            let name = delivery.verdicts()[0].reviewer.clone();
+            set_implementer(&delivery.fx, &delivery.task, &name);
+            delivery.sends(&[], &case);
+            set_implementer(&delivery.fx, &delivery.task, "another-model");
+            delivery.sends(&[ADDED], &case);
+        }
+    }
 }
 
 fn an_earlier_attempt_never_hides_the_author_of_the_current_one() {

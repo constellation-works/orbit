@@ -12,6 +12,7 @@ mod label;
 use orbit_common::OrbitError;
 use orbit_store::contract::ExecutionClaimPhase;
 use orbit_types::desktop::DesktopReviewDecision;
+use orbit_types::identity::{is_named_session, is_same_session};
 use orbit_types::task::{RecordedReviewVerdict, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::current_completion_hold;
 use orbit_types::workflow::handoff::{HandoffDelivery, LandingStartState};
@@ -211,14 +212,13 @@ fn independent_of_the_author(
     verdict: &TaskHistoryEntry,
     reviewer: &str,
 ) -> bool {
-    let session = |entry: &TaskHistoryEntry| {
+    fn session(entry: &TaskHistoryEntry) -> Option<&str> {
         entry
             .actor
             .as_ref()
-            .and_then(|actor| actor.session_id.clone())
-            // A redacted ID names no particular session.
-            .filter(|session| !session.contains("[REDACTED"))
-    };
+            .and_then(|actor| actor.session_id.as_deref())
+            .filter(|session| is_named_session(session))
+    }
     let working =
         |status: TaskStatus| matches!(status, TaskStatus::InProgress | TaskStatus::Review);
     let by_the_author = |entry: &&TaskHistoryEntry| {
@@ -226,11 +226,13 @@ fn independent_of_the_author(
             || entry.from_status != Some(TaskStatus::Review) && entry.to_status.is_some_and(working)
     };
     let reviewer_session = session(verdict);
-    if reviewer_session.is_some()
+    // One session can be recorded in clear here and as its digest there.
+    if let Some(reviewer) = reviewer_session
         && history
             .iter()
             .filter(by_the_author)
-            .any(|entry| session(entry) == reviewer_session)
+            .filter_map(session)
+            .any(|author| is_same_session(author, reviewer))
     {
         return false;
     }
