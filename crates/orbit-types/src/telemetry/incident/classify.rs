@@ -508,6 +508,18 @@ fn is_delivery_outcome(message: &str) -> bool {
             || is_required_check
             || is_owed_hosted_check_requeue(reason, CANDIDATE_OUTCOME, REQUEUE_OUTCOME);
     }
+    // [ORB-42892] A source repair whose retained local branch moved is an
+    // operator decision: `candidate_resume` holds the run
+    // (`DeliveryRefused` with `SourceRepairDecision`) and the audit row keeps
+    // only this refusal text. Match the whole reason, not a prefix, so other
+    // `source repair refused:` integrity or authority failures, and this text
+    // with extra detail, stay unexpected.
+    const RETAINED_BRANCH_MOVED_REASON: &str = "source repair refused: retained local branch moved";
+    if anchored_refusal(message, "candidate_resume")
+        .is_some_and(|reason| reason.trim_end() == RETAINED_BRANCH_MOVED_REASON)
+    {
+        return true;
+    }
     let Some(reason) = refusal(message, "pr_complete") else {
         return false;
     };
