@@ -785,5 +785,20 @@ pub use terminal_dates::task_terminal_dates;
 #[doc(hidden)]
 pub use transient_infra::{requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks};
 
+/// Exercise the scheduled search-repair entry point with a controlled deadline.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn repair_search_for_test(
+    runtime: &crate::runtime::Run,
+    deadline: std::time::Instant,
+) -> Result<(), orbit_common::OrbitError> {
+    use records::TaskRecords;
+    runtime
+        .stored()
+        .stores()
+        .task_records()
+        .repair_search(Some(deadline))
+}
+
 #[cfg(test)]
 mod tests;

@@ -57,8 +57,12 @@ task records a durable repair mark in a brief boundary entry and then probes
 the host clock manager outside task and partition sections before emitting its
 warning; when the host clock is installed and enabled
 (schedulable), the owner scheduler retries from its current state, continuing
-past an unreadable task and stopping the pass after one busy timeout or at the
-tick deadline. When no scheduled sweep is active on the host (clock not
+past an unreadable task or a contended search shard. Scheduled repair does not
+wait for a held shard, and its independent search connection bounds SQLite busy
+waits during both index open and writes by the remaining tick time (and the
+normal SQLite busy timeout). A database-wide busy failure ends the pass after
+that one bounded wait. Pending marks remain for later ticks; other filesystem
+and task-store operations are cooperative and can finish after the deadline. When no scheduled sweep is active on the host (clock not
 installed, disabled, or unschedulable), the warning names
 `orbit search reindex` and the mark stays until the task is written again or
 `orbit search reindex` runs. Other index failures retain their existing warnings
