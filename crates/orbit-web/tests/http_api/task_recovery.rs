@@ -441,6 +441,10 @@ fn the_awaited_approval_read_says_when_it_looked() {
                 super::support::json_ok(server.get(&format!("/api/tasks/{id}/awaited-approval")));
             assert_eq!(read["awaited"], json!(null), "{read}");
             assert!(read["checked_at"].is_string(), "{read}");
+            // A card opened again soon after shares the answer and its time.
+            let again =
+                super::support::json_ok(server.get(&format!("/api/tasks/{id}/awaited-approval")));
+            assert_eq!(again["checked_at"], read["checked_at"], "{again}");
             error_code(
                 server.get("/api/tasks/ORB-99999/awaited-approval"),
                 404,

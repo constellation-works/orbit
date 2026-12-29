@@ -6,7 +6,7 @@
 // that one is green. An answer that cannot be undone, or does not say so, asks
 // once more in its own place.
 
-import { captureWorkspaceVisit, el, formatClock, refusalText } from './common.js';
+import { captureWorkspaceVisit, el, formatClock, isHttpUrl, refusalText } from './common.js';
 import {
   buildAttentionDetailParts,
   buildNextPressButton,
@@ -16,7 +16,7 @@ import {
   rereadDecision,
   submitDecisionAnswer,
 } from './attention-actions.js';
-import { answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
+import { answerIsRefused, answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
 import { approvalCard, forgetDeliveries, mergeCard, mergedCard, startOverChoice } from './for-you-delivery.js';
 import { nobodyOnDuty, waitsMerged } from './for-you-words.js';
 
@@ -112,6 +112,18 @@ function actWords(answers, answer) {
   return { label: `Allow ${which || "it"}`, more: "…", does: [...answer.acts.flatMap(callWords), "Orbit does it, not the agent."] };
 }
 
+/// What a request says, with its writer named: only Orbit's own words stand bare.
+function askedWords(item, request) {
+  if (!request.summary) return "";
+  const plugin = item.detail?.plugin || request.plugin_apply?.plugin;
+  const writer = {
+    act_request: "The agent",
+    agent_request: "The agent",
+    plugin_request: plugin ? `The ${plugin} plugin` : "The plugin",
+  }[request.gate];
+  return writer ? `${writer} writes: “${request.summary}”` : request.summary;
+}
+
 function decisionCard(item, hooks) {
   const { load, outcome, answering: busy, refusal } = readDecision(item, hooks);
   if (load.state === "loading") return { pending: READING, choices: [] };
@@ -127,16 +139,17 @@ function decisionCard(item, hooks) {
   }
   const acts = requestHasActs(request);
   const answers = Array.isArray(request.answers) ? request.answers : [];
-  const asked = ["act_request", "agent_request"].includes(request.gate) && request.summary
-    ? `The agent writes: “${request.summary}”` : request.summary;
-  const why = [asked, request.human_action && `Do this: ${request.human_action}`].filter(Boolean).map((text) => [text]);
+  const why = [askedWords(item, request), request.human_action && `Do this: ${request.human_action}`].filter(Boolean).map((text) => [text]);
   if (request.derived_answers?.state === "unavailable") {
     why.push([`Some answers could not be checked: ${request.derived_answers.reason || "the evidence is not available"}`]);
   }
   // An answer Orbit has just refused stays on the card, switched off.
   const off = outcome?.state === "refused" && !outcome.lost ? String(outcome.answer) : null;
-  const choices = answers.map((answer) => (String(answer.id) === off ? {
-    id: off, label: answer.label || off, does: "Not possible now.", disabled: true,
+  const choices = answers.map((answer) => (String(answer.id) === off || answerIsRefused(answer) ? {
+    id: String(answer.id),
+    label: (acts && actWords(answers, answer).label) || answer.label || String(answer.id),
+    does: String(answer.id) === off ? "Not possible now." : "Not possible now. “See exactly what would run” says why.",
+    disabled: true,
   } : {
     id: String(answer.id),
     label: answer.label || String(answer.id),
@@ -173,7 +186,7 @@ function decisionCard(item, hooks) {
     why,
     choices,
     before: [buildDecisionResumeHint(request), acts ? accountNode(request) : null],
-    refused: outcome?.state === "refused" ? { ...outcome, label: refused?.label } : null,
+    refused: outcome?.state === "refused" ? { ...outcome, label: refused && ((acts && actWords(answers, refused).label) || refused.label) } : null,
     note: unmarkedNote(request),
   };
 }
@@ -292,7 +305,7 @@ function askNode(item, choice, hooks) {
   const state = asking.get(item.id);
   const close = () => {
     asking.delete(item.id);
-    hooks.redrawDetail();
+    hooks.redrawDetail({ focus: ".for-you-card" });
   };
   if (!choice.ask) {
     return el("div", { class: "for-you-ask final", role: "group", "aria-label": `${choice.label}?` }, [
@@ -321,7 +334,9 @@ function choiceNode(item, choice, hooks) {
   if (asking.get(item.id)?.id === choice.id) return el("li", { class: "for-you-choice" }, [askNode(item, choice, hooks)]);
   let control = choice.node;
   if (choice.href) {
-    control = el("a", { class: "delivery-button", href: choice.href, target: "_blank", rel: "noopener noreferrer", text: choice.label });
+    control = isHttpUrl(choice.href)
+      ? el("a", { class: "delivery-button", href: choice.href, target: "_blank", rel: "noopener noreferrer", text: choice.label })
+      : el("span", { text: choice.label });
   } else if (!control) {
     const asks = Boolean(choice.ask) || (choice.undo && choice.undo.state !== "yes");
     control = button(`${choice.label}${choice.more || ""}`, choice.recommended ? "go" : "", () => {

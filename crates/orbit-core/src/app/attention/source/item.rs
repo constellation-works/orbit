@@ -5,6 +5,7 @@ use orbit_types::tool::{
     AttentionKind, AttentionNext, AttentionSeverity, AttentionTask, AttentionWorkspace,
 };
 use serde_json::{Value, json};
+use url::Url;
 
 use super::subject::{self, Subject};
 use crate::app::attention::ATTENTION_AGE_BUMP_HOURS;
@@ -225,7 +226,9 @@ pub(super) fn decision_show_next(
 }
 
 /// Name the task's current pull request, and its page where that is recorded,
-/// so that a reader can open what the item asks a person to judge.
+/// so that a reader can open what the item asks a person to judge. A task
+/// record takes any URL, and a page turns this one into a link, so only a web
+/// address is named.
 pub(super) fn name_pull_request(item: &mut AttentionItem, task: &Task) {
     let Some(number) = task.github_pr_number() else {
         return;
@@ -235,8 +238,9 @@ pub(super) fn name_pull_request(item: &mut AttentionItem, task: &Task) {
         .external_refs
         .iter()
         .rev()
-        .find(|external_ref| external_ref.id == number && external_ref.url.is_some())
-        .and_then(|external_ref| external_ref.url.as_deref());
+        .filter(|external_ref| external_ref.id == number)
+        .filter_map(|external_ref| external_ref.url.as_deref())
+        .find(|page| Url::parse(page).is_ok_and(|page| matches!(page.scheme(), "http" | "https")));
     if let Some(page) = page {
         item.refs["pr_url"] = json!(page);
     }

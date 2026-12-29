@@ -7,7 +7,7 @@
 // from the record of the hand-over, or for a change merged by hand from one
 // read of GitHub, made when the card opens.
 
-import { captureWorkspaceVisit, el, fetchJson, formatClock, patchJson, postJson } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, formatClock, isHttpUrl, patchJson, postJson } from './common.js';
 import { itemEndpoint } from './attention-actions.js';
 import { handoffApprovalRequest, newRequestId, taskConsole } from './distributed.js';
 import { asSentence } from './for-you-words.js';
@@ -61,11 +61,17 @@ function checkedText(handoff) {
   return `Checked when it was handed over${at}: ${facts.join(", and ")}.`;
 }
 
+/// The pull request's page, where the record holds a web address.
+function pullRequestPage(item) {
+  return isHttpUrl(item.refs?.pr_url) ? item.refs.pr_url : "";
+}
+
 function pullRequestLink(item, number = item.refs?.pr_number) {
   if (!number) return "the change";
   const text = `#${number}`;
-  if (!item.refs.pr_url || String(item.refs.pr_number) !== String(number)) return text;
-  return el("a", { href: item.refs.pr_url, target: "_blank", rel: "noopener noreferrer", text });
+  const page = pullRequestPage(item);
+  if (!page || String(item.refs.pr_number) !== String(number)) return text;
+  return el("a", { href: page, target: "_blank", rel: "noopener noreferrer", text });
 }
 
 async function send(at, call) {
@@ -137,7 +143,8 @@ function awaitedText(read) {
 
 /// A change a rule leaves to the operator, who merges it on its own page.
 export function mergeCard(item, redraw) {
-  const { pr_number: number, pr_url: url } = item.refs;
+  const { pr_number: number } = item.refs;
+  const url = pullRequestPage(item);
   const checked = number
     ? awaitedText(readOnce(item, itemEndpoint(item, `/api/tasks/${encodeURIComponent(item.refs.task_id)}/awaited-approval`), redraw))
     : "";
@@ -156,7 +163,8 @@ export function mergeCard(item, redraw) {
 /// A merged change whose task is still open: what stands against closing it, and
 /// the close, which can be taken back from the line that reports it.
 export function mergedCard(item) {
-  const { pr_number: number, pr_url: url, task_id: taskId } = item.refs;
+  const { pr_number: number, task_id: taskId } = item.refs;
+  const url = pullRequestPage(item);
   const task = (step) => itemEndpoint(item, `/api/tasks/${encodeURIComponent(taskId)}/${step}`);
   return {
     why: [[`It is merged, and Orbit did not close it by itself. ${asSentence(item.reason_full || item.reason)}`]],

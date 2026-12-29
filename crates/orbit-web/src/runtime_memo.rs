@@ -9,7 +9,8 @@
 //! `/api/diagnostics/friction` (keyed by month and row limit), and
 //! `/api/cost` (keyed by the canonical window), the workspace friction rates
 //! the Frictions list and stats endpoints share within one poll (dropped by a
-//! dashboard friction write), the Analytics Metrics trend
+//! dashboard friction write), the awaited-approval read behind an open For you
+//! card (keyed by task, with at most 128 retained keys), the Analytics Metrics trend
 //! endpoints under `/api/diagnostics/` (`implement_one`, `completions`,
 //! `defects`, `task_tokens`, `turns_to_edit`, `diff_stats` and
 //! `delivery_friction`), and the codebase analytics scan behind
@@ -82,6 +83,11 @@ pub(crate) const AGENT_SCAN_STALE_LIMIT: Duration = Duration::from_secs(3600);
 /// computation and far shorter than the 30 s poll, so the next ordinary
 /// refresh recomputes. A dashboard friction write drops the entry at once.
 pub(crate) const FRICTION_STATS_TTL: Duration = Duration::from_secs(2);
+
+/// Freshness bound for what an open card says was checked about a held pull
+/// request. A miss asks the forge for its required checks; the body carries the
+/// time of that read, so a page opened again soon after states the same time.
+pub(crate) const AWAITED_APPROVAL_TTL: Duration = Duration::from_secs(30);
 
 /// A memoized body and how long ago it was computed.
 pub(crate) struct Served<V> {

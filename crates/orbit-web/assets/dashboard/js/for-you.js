@@ -923,7 +923,7 @@ export function renderForYou() {
   placeOpen(steps);
   const gaps = gapsOf(read);
   if (told) nodes.push(toldNode());
-  if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(":scope > .for-you-gaps")));
+  if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(':scope > [data-key="for-you-gaps"]')));
   if (steps.length) nodes.push(...steps.flatMap(stepNodes));
   else nodes.push(emptyNode(read, gaps));
   nodes.push(restNode(read));
