@@ -253,14 +253,22 @@ Removing a shipped definition also opts out of it: later
 `orbit workspace init --force` and `orbit workspace sync` runs leave it out.
 `orbit auto-task restore <name>` brings it back with its shipped settings.
 
-Only an operator can switch off a review Orbit ships: `code-review`,
-`delivery-code-review`, `full-code-review` and `security-review`. An agent's
-`disable`, or its `orbit.auto_task` update with `enabled: false`, is
-refused and nothing changes. The refusal names the command to run yourself.
-A call that names an agent or model, such as `orbit tool run --model <model>`,
-counts as an agent's.
-Agents can still turn these on, change their other fields, and switch off any
-other definition.
+Agents can only tighten a review Orbit ships: `code-review`,
+`delivery-code-review`, `full-code-review` and `security-review`. Without
+operator authority a call may:
+
+- switch it on;
+- run it more often: a shorter interval, a lower delivery threshold, or a cron
+  expression that keeps every old time and adds more;
+- append the parts of the shipped task body that the definition omits.
+
+Every other change is refused and nothing changes, including switching it off,
+removing it, editing its text, and adding a definition under its name. The refusal names the
+command to run yourself. A change Orbit cannot compare is refused too, such as
+moving to another kind of trigger, or turning one fixed daily cron time into
+several. A call that names an agent or model, such as
+`orbit tool run --model <model>`, counts as an agent's. Every other definition
+stays open to agents.
 
 ### Repair a delivery-triggered definition
 
