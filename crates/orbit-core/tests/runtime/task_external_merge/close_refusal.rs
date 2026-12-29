@@ -70,13 +70,7 @@ fn recorded(fx: &Fixture, task: &str) -> impl PartialEq + std::fmt::Debug {
         task::get_task(rt, task).unwrap(),
         task::get_task_comments(rt, task).unwrap(),
         task::get_task_history(rt, task).unwrap(),
-        serde_json::to_value(task::inspect_task_execution_claims(rt, task).unwrap())
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|claim| (claim["claim"].clone(), claim["updated_at"].clone()))
-            .collect::<Vec<_>>(),
+        crate::claim_read::without_age(task::inspect_task_execution_claims(rt, task).unwrap()),
         landing::landing_attempts(rt).unwrap(),
         landing_start_requests(rt).unwrap(),
     )
@@ -401,14 +395,14 @@ fn closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_record
         let comments_before = task::get_task_comments(rt, task).unwrap();
         let history_before = task::get_task_history(rt, task).unwrap();
         let claims_before =
-            serde_json::to_value(task::inspect_task_execution_claims(rt, task).unwrap()).unwrap();
+            crate::claim_read::without_age(task::inspect_task_execution_claims(rt, task).unwrap());
         record_measurement(&fx, task, "met")
             .expect("handed_off claim admits operator post-deploy record");
 
         let comments_after = task::get_task_comments(rt, task).unwrap();
         let history_after = task::get_task_history(rt, task).unwrap();
         let claims_after =
-            serde_json::to_value(task::inspect_task_execution_claims(rt, task).unwrap()).unwrap();
+            crate::claim_read::without_age(task::inspect_task_execution_claims(rt, task).unwrap());
         assert_eq!(comments_after.len(), comments_before.len() + 1, "{case}");
         assert_eq!(history_after.len(), history_before.len() + 1, "{case}");
         let recorded_entry = history_after.last().unwrap();

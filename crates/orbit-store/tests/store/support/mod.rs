@@ -33,6 +33,20 @@ pub fn drop_replayed_migration_tables(connection: &rusqlite::Connection) -> rusq
     rewind_drain_start_cutoff(connection)
 }
 
+/// Create an old store's file as owner-only (0600) before Orbit opens it. Orbit
+/// repairs an ordinary (0644) store file to 0600 only where it can do so safely,
+/// and refuses elsewhere on purpose (ORB-20977), so the fixture must not depend
+/// on the umask.
+pub fn create_owner_only_database(path: &std::path::Path) {
+    std::fs::File::create(path).expect("create owner-only database fixture");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .expect("restrict database fixture to its owner");
+    }
+}
+
 /// Remove the v111 drain start column while preparing older fixtures.
 pub fn rewind_drain_start_cutoff(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
     connection.execute_batch("ALTER TABLE drain_intents DROP COLUMN last_started_at;")

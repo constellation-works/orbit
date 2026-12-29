@@ -349,9 +349,13 @@ fn a_security_review_under_a_stopped_claim_closes_a_follower_delivery() {
         merge_outside_at(fx, handoff, Authority::Stopped, LAND_PR, false);
         assert!(fx.settle_all().is_empty(), "no review");
         unreviewed.assert_claim_unchanged("no review");
-        let refused = refusal_entries(fx, &handoff.task);
+        // The claim refuses the sweep's own refusal entry, so the reason is
+        // read from the targeted command.
+        let refused = task::settle_externally_merged_task(&fx.runtime, &handoff.task)
+            .expect_err("no review")
+            .to_string();
         let none = "no independent security review covers the merged head";
-        assert!(refused[0].reason.contains(none), "{refused:?}");
+        assert!(refused.contains(none), "{refused}");
     }
 
     let reviewed = Follower::new(Authority::Stopped);
@@ -370,7 +374,13 @@ fn an_execution_claim_refuses_every_other_review() {
     let claimed = "execution claim";
     for (authority, session, security_review, head, why) in [
         (Authority::Stopped, REVIEWER, false, None, claimed),
-        (Authority::Stopped, REVIEWER, true, Some(OTHER_HEAD), claimed),
+        (
+            Authority::Stopped,
+            REVIEWER,
+            true,
+            Some(OTHER_HEAD),
+            claimed,
+        ),
         (Authority::Unapproved, REVIEWER, true, None, claimed),
     ] {
         let case = format!("{authority:?}, security {security_review}, head {head:?}");

@@ -79,8 +79,11 @@ record per head and check with the task, the run that produced the head
   check again on a rerun;
 - `flaky`: the same head later passed the same check, with no new commit;
 - `infrastructure`: the runner, the network or a declared
-  `workflow.ci_infrastructure_signatures` entry failed it, or the base fails
-  the same check;
+  `workflow.ci_infrastructure_signatures` entry failed it, the provider
+  stopped the job (`cancelled` or `timed_out`), a configured
+  dependency-handoff step failed it under the log-free rule (every failed
+  job in one workflow run, each in a single matching step), or the base
+  fails the same check;
 - `unknown`: none of these was established.
 
 A candidate failure with no evidence of its cause, on a head that has had no rerun, is

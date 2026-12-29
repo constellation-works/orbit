@@ -123,7 +123,7 @@ Shard 1 also runs seven targeted capability and permission-denial gates from the
 | Shard-1 gate | Runs when scope includes | What it enforces |
 |---|---|---|
 | `Linux sandbox/policy enforcement gate` | Full or `orbit-exec` | Non-empty `orbit-exec`/`orbit-policy`/`orbit-tools` list and ignored `linux_sandbox::` Bubblewrap tests |
-| `Linux Landlock ruleset gate` | Full or `orbit-exec` | `linux_landlock::tests::ruleset::` with `ORBIT_REQUIRE_LANDLOCK_RULESET=1` |
+| `Linux Landlock ruleset gate` | Full or `orbit-exec` | `linux_landlock::tests::ruleset::`, `the_fetch_ruleset_refuses_tcp_to_any_port_but_443`, and `inherited_descriptor::descriptors_arrive_under_landlock` with `ORBIT_REQUIRE_LANDLOCK_RULESET=1` and no skip/deferral |
 | `Linux plugin build sandbox gate` | Full or `orbit-core` | Both consented plugin-build tests with `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` and no skip/deferral |
 | `Unreadable search index gate` | Full or `orbit-cli` | Non-root search-index permission regression with no skip/deferral |
 | `Git metadata denial gate` | Full or `orbit-engine` | Non-root worktree Git metadata denial contract with no skip/deferral |

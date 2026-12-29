@@ -7,6 +7,7 @@ pub(super) use landing::{
     names_delivery, recover_handed_off_claim_hint, revoked_handoff_unmerged, settlement_authors,
     settlement_hold, settlement_hold_detail, stopped_publication_mismatch,
 };
+pub(super) use refresh::stopped_landing_handoff;
 pub(super) use refresh::{
     Candidate, DeliveryLanding, Replacement, RevokedHandoff, SettlementStage,
     landing_checks_required, merged_evidence, proven_while_held, recorded_pre_merge,

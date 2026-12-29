@@ -95,7 +95,7 @@ impl ManualLinkAuthority {
     /// decide by this, so no link is recorded that settlement would not read.
     fn fits_writer(self, by: &str, actor: Option<&RecordActor>) -> bool {
         let by = by.trim();
-        let agent = all_agent_families().contains(&by) || agent_from_model(by).is_some();
+        let agent = names_an_agent(by);
         if self == Self::AgentSession {
             return agent
                 && actor.is_some_and(|actor| {
@@ -277,6 +277,9 @@ pub(super) struct LinkedManualDelivery {
     pub(super) link: ManualDeliveryLink,
     pub(super) by: String,
     pub(super) at: DateTime<Utc>,
+    /// Whether the operator made it in their own name, so that it approves
+    /// the head against a `completion.hold` rule.
+    pub(super) by_the_operator: bool,
 }
 
 impl LinkedManualDelivery {
@@ -314,6 +317,23 @@ pub(crate) struct ObservedManualDelivery {
     authority: ManualLinkAuthority,
     reading: Option<String>,
     caller_machine_id: Option<String>,
+}
+
+/// Whether `by` is the label of an agent family or of one of its models.
+fn names_an_agent(by: &str) -> bool {
+    let by = by.trim();
+    all_agent_families().contains(&by) || agent_from_model(by).is_some()
+}
+
+/// Whether the operator made this link in their own name: the writer is no
+/// agent and is recorded as a person. A session served with operator
+/// authority writes an operator's link too, but an agent wrote that one, and
+/// it answers no rule that keeps the task for the operator. An entry that
+/// records no actor is nobody's.
+fn made_by_the_operator(link: &ManualDeliveryLink, by: &str, actor: Option<&RecordActor>) -> bool {
+    link.is_operators()
+        && !names_an_agent(by)
+        && actor.is_some_and(|actor| actor.actor_kind == RecordActorKind::Human)
 }
 
 /// The refusal of a link whose writer cannot have held operator authority,
@@ -379,22 +399,17 @@ pub(crate) fn links_a_delivery(entry: &TaskHistoryEntry) -> bool {
     entry.event == MANUAL_DELIVERY_LINKED_EVENT
 }
 
-/// Whether `entry` is an operator's own link, which approves a delivery
-/// rather than handing one in. An unreadable link is not.
+/// Whether `entry` is a link the operator made themself, which approves a
+/// delivery rather than handing one in. An unreadable link is not.
 pub(crate) fn is_operator_link(entry: &TaskHistoryEntry) -> bool {
-    links_a_delivery(entry)
-        && entry
-            .note
-            .as_deref()
-            .and_then(|note| serde_json::from_str::<ManualDeliveryLink>(note).ok())
-            .is_some_and(|link| link.is_operators())
+    read_link(entry).is_some_and(|linked| linked.is_ok_and(|linked| linked.by_the_operator))
 }
 
 /// The pull request and head the task's newest manual link names. An
 /// unreadable link names none.
 pub(crate) fn linked_delivery_head(history: &[TaskHistoryEntry]) -> Option<LinkedDeliveryHead> {
     let (_, linked) = newest_link(history).ok()??;
-    let by_operator = linked.link.is_operators();
+    let by_operator = linked.by_the_operator;
     Some(LinkedDeliveryHead {
         pull_request: linked.link.pull_request,
         url: linked.link.url,
@@ -403,37 +418,45 @@ pub(crate) fn linked_delivery_head(history: &[TaskHistoryEntry]) -> Option<Linke
     })
 }
 
+/// The link `entry` records, or `None` when no admitted operator can have
+/// written it: an entry whose writer does not fit the authority it records
+/// counts for nothing. An unreadable note is an error.
+fn read_link(entry: &TaskHistoryEntry) -> Option<Result<LinkedManualDelivery, String>> {
+    if entry.event != MANUAL_DELIVERY_LINKED_EVENT || !written_by_a_caller(entry) {
+        return None;
+    }
+    let Some(link) = entry
+        .note
+        .as_deref()
+        .and_then(|note| serde_json::from_str::<ManualDeliveryLink>(note).ok())
+    else {
+        return Some(Err("its manual delivery link cannot be read".to_string()));
+    };
+    if !link
+        .authority
+        .fits_writer(&entry.by, entry.actor.as_deref())
+    {
+        return None;
+    }
+    let by_the_operator = made_by_the_operator(&link, &entry.by, entry.actor.as_deref());
+    Some(Ok(LinkedManualDelivery {
+        link,
+        by: entry.by.clone(),
+        at: entry.at,
+        by_the_operator,
+    }))
+}
+
 /// The newest link entry in `history` an admitted operator can have written,
-/// with its position, or `None` when the task has none. An entry whose
-/// writer does not fit the authority it records counts for nothing. An
-/// unreadable note is an error: the newest link decides, and it cannot be
-/// read.
+/// with its position, or `None` when the task has none. An unreadable note is
+/// an error: the newest link decides, and it cannot be read.
 fn newest_link(
     history: &[TaskHistoryEntry],
 ) -> Result<Option<(usize, LinkedManualDelivery)>, String> {
     for (index, entry) in history.iter().enumerate().rev() {
-        if entry.event != MANUAL_DELIVERY_LINKED_EVENT || !written_by_a_caller(entry) {
-            continue;
+        if let Some(linked) = read_link(entry) {
+            return Ok(Some((index, linked?)));
         }
-        let link = entry
-            .note
-            .as_deref()
-            .and_then(|note| serde_json::from_str::<ManualDeliveryLink>(note).ok())
-            .ok_or_else(|| "its manual delivery link cannot be read".to_string())?;
-        if !link
-            .authority
-            .fits_writer(&entry.by, entry.actor.as_deref())
-        {
-            continue;
-        }
-        return Ok(Some((
-            index,
-            LinkedManualDelivery {
-                link,
-                by: entry.by.clone(),
-                at: entry.at,
-            },
-        )));
     }
     Ok(None)
 }
@@ -721,7 +744,23 @@ pub(crate) fn manual_delivery_link_entry(
     };
     if let Some((index, standing)) = standing {
         let since = &history[index..];
-        if standing.link.same_delivery(&link) && !shelved_since(since) {
+        // The same delivery written again changes nothing, unless it is the
+        // operator's own link where an agent's stood, or the other way round.
+        let by_the_operator = made_by_the_operator(&link, by, actor.as_deref());
+        if standing.link.same_delivery(&link)
+            && standing.by_the_operator == by_the_operator
+            && !shelved_since(since)
+        {
+            return Ok(None);
+        }
+        // An agent's link of the head the operator linked themself would take
+        // their approval back.
+        if standing.by_the_operator
+            && !by_the_operator
+            && standing.link.pull_request == link.pull_request
+            && standing.link.head_sha == link.head_sha
+            && !shelved_since(since)
+        {
             return Ok(None);
         }
         if link.session.is_some() {

@@ -244,7 +244,14 @@ effect.
 Composition recognizes native Claude Code, Codex and Antigravity conversation
 IDs. At native CLI startup or MCP stdio session setup, composition records
 the provider, origin session ID and model as metadata for the lifetime of
-that invocation or connection. New records no longer carry automatic
+that invocation or connection. A conversation ID that holds a value Orbit
+treats as secret is not recorded in clear: a UUID becomes a short one-way
+digest (`session-digest-…`), so sessions stay distinguishable, and any other text is
+redacted. One session can thus appear in clear in one record and as its digest
+in another, so code compares IDs with `is_same_session`, and the audit filter for an
+origin session finds both. A native ID that already looks like a digest is
+dropped. Older records can hold
+`[REDACTED_ENV]`, which names no session. New records no longer carry automatic
 Formation room or seat attribution: Orbit reads no local Formation state, so
 `formation_room` and `seat` stay unset on new records unless a client
 supplies them. Stored records that already carry a room or seat keep

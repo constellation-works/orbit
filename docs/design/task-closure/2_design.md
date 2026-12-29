@@ -177,8 +177,10 @@ asks all three, so no route without a handoff passes them by. A follower's stopp
 handoff is held the same way on its accepted diff, whether or not its report owes anything. The
 operator's standing approval of the handoff releases the recorded hold and the rules, except that
 a rule still holds an approved handoff that owes something. An approval given or withdrawn while
-the merge is read refuses that pass. The owner landing job is outside this: a candidate it finds
-already merged is settled as that fact
+the merge is read refuses that pass. The owner landing job asks the same before it completes a
+delivery somebody else merged or landed, and asks the decision and the recorded hold again right
+before a merge or fast-forward of its own. The land tool and owner auto-landing ask all three
+before they send a merge, for every task the delivery run carried
 ([review settings](../../config/11-review.md#holds-on-other-routes)).
 
 **The one exception: a security review of the merged head.** A merge by hand releases a
@@ -208,10 +210,12 @@ certificate does not count, since it never says it looked at security, and a com
 The rule covers only the pull request the task already takes as its delivery. A task whose
 recorded delivery is another, closed pull request stays with the operator.
 
-**What the linked route asks.** An operator's link names a head, and is the operator's approval of
-it, written before or after the merge. So it answers a matching rule. It does not answer a
-recorded hold or an open decision. Every session the host serves with operator authority writes an
-operator's link. A session's link answers none of the three.
+**What the linked route asks.** A link the operator makes themself, in their own name, names a
+head and is their approval of it, written before or after the merge. So it answers a matching
+rule. It does not answer a recorded hold or an open decision. A link an agent writes answers none
+of the three, whether it comes from a session the host serves with operator authority or from one
+`machine.delivery.agent_link` admits. Such a task waits for the operator's approval, as does one
+whose link records no actor, which is nobody's.
 
 **An approval names what was read.** Between the first reading and the merge the head changed in
 about 14 of the first 23 hand-built tasks (the landing session's estimate): findings were
@@ -224,7 +228,8 @@ before the merge.
 **A link moves only by an act.** A second link replaces the first, and both stay on record. A
 session's link never replaces an operator's: an operator's link is the operator's approval of a
 head, and a session's link is no approval, so replacing it would take the operator's approval
-back on a session's word. A session replaces a session's link, and the operator replaces
+back on a session's word. For the same reason an agent's link from a served session changes
+nothing when it names the head the operator linked themself. A session replaces a session's link, and the operator replaces
 either. A link from inside a run is refused, so no run approves its own work.
 
 **What a link by a session is not.** Today a link gives no right to merge and is no review.

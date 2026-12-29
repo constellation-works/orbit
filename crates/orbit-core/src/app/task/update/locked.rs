@@ -54,8 +54,9 @@ pub(super) struct ForgeObservations {
     asks_landing: bool,
 }
 
-/// Post-lock side effects of a task update: cascading resolves bookkeeping and
-/// pull-request closure on terminal or requeue transitions.
+/// Post-lock side effects of a task update: lexical search indexing,
+/// cascading resolves bookkeeping, and pull-request closure on terminal or
+/// requeue transitions.
 #[must_use = "a task update's deferred effects must run after the caller's task lock"]
 pub(crate) struct DeferredTaskUpdateEffects {
     previous_status: TaskStatus,
@@ -63,10 +64,11 @@ pub(crate) struct DeferredTaskUpdateEffects {
     status_note: Option<String>,
     attributed_requeue: bool,
     discarded: bool,
+    needs_search_index: bool,
 }
 
 /// Run the side effects a task update deferred until its caller released the
-/// task's write lock.
+/// task's write lock and partition commit boundary.
 pub(crate) fn run_deferred_task_update_effects(rt: &Run, effects: DeferredTaskUpdateEffects) {
     let DeferredTaskUpdateEffects {
         previous_status,
@@ -74,7 +76,15 @@ pub(crate) fn run_deferred_task_update_effects(rt: &Run, effects: DeferredTaskUp
         status_note,
         attributed_requeue,
         discarded,
+        needs_search_index,
     } = effects;
+    // Search indexing (and any lock-busy clock probe) runs outside the task
+    // bundle lock, seat admission, and task-commit boundary so SQLite
+    // contention or native clock-manager probes never stall same-partition
+    // admissions.
+    if needs_search_index {
+        rt.stored().stores().task_records().index_task(&updated);
+    }
     // Cascading friction/task resolution touches *other* records, so it
     // stays outside this task's lock.
     task::record_resolves_side_effects(rt, previous_status, &updated);
@@ -242,6 +252,7 @@ pub(super) fn update_task_applied_deferring_effects(
         previous_status,
         status_note,
         approval_warnings,
+        needs_search_index,
     } = locked;
 
     // A status change can append history after this lock (resolves, pull
@@ -258,6 +269,7 @@ pub(super) fn update_task_applied_deferring_effects(
         status_note,
         attributed_requeue,
         discarded,
+        needs_search_index,
     };
     Ok((
         AppliedTaskUpdate {
@@ -931,27 +943,33 @@ pub(super) fn update_task_locked(
     } else {
         Vec::new()
     };
-    let row = rt.stored().stores().task_records().update_returning_row(
-        id,
-        TaskRecordUpdateParams {
-            artifact_owner_run_id: artifact_owner.clone(),
-            artifact_writer,
-            actor: effective_label.clone(),
-            planned_by: attribution.planned_by.clone(),
-            implemented_by: attribution.implemented_by.clone(),
-            crew_source: crew_source.clone(),
-            status_event: status_event.clone(),
-            status_note,
-            status_decision,
-            append_history: append_history.clone(),
-            append_comments: append_comments.clone(),
-            expected_status: expected_status.map(|status| vec![status]),
-            operator_comment: comment_only
-                && operator_write
-                && !agent_context_declared(&orbit_common::Env::capture()),
-            ..TaskRecordUpdateParams::from(params)
-        },
-    )?;
+    let (row, has_changes) = rt
+        .stored()
+        .stores()
+        .task_records()
+        .commit_update_returning_row(
+            id,
+            TaskRecordUpdateParams {
+                artifact_owner_run_id: artifact_owner.clone(),
+                artifact_writer,
+                actor: effective_label.clone(),
+                planned_by: attribution.planned_by.clone(),
+                implemented_by: attribution.implemented_by.clone(),
+                crew_source: crew_source.clone(),
+                status_event: status_event.clone(),
+                status_note,
+                status_decision,
+                append_history: append_history.clone(),
+                append_comments: append_comments.clone(),
+                expected_status: expected_status.map(|status| vec![status]),
+                operator_comment: comment_only
+                    && operator_write
+                    && !agent_context_declared(&orbit_common::Env::capture()),
+                answers_reopening: operator_write
+                    && !agent_context_declared(&orbit_common::Env::capture()),
+                ..TaskRecordUpdateParams::from(params)
+            },
+        )?;
     let mut updated = row.task.clone();
     let mut row = Some(row);
 
@@ -968,6 +986,7 @@ pub(super) fn update_task_locked(
         previous_status,
         status_note: written_note,
         approval_warnings,
+        needs_search_index: has_changes,
     })
 }
 

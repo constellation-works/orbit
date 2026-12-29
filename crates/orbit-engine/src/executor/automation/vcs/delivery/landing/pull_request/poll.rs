@@ -21,7 +21,7 @@ use crate::executor::automation::vcs::delivery::landing::observe::{
     adopt_base_update, ensure_no_earlier_merged_pr, pin_for,
 };
 use crate::executor::automation::vcs::delivery::landing::record::{
-    completion_hold_stop, describe, hold_pr, stop_pr, stop_waiting_checks,
+    completion_hold_stop, describe, hold_pr, rules_apply, stop_pr, stop_waiting_checks,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
     LandingBudget, LandingPass, completion_budget_expired, quota_failure, transport_failure,
@@ -61,7 +61,7 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     pub(super) host: &'a H,
     pub(super) context: &'a LandingPass,
     pub(super) view: &'a LandingView,
-    run_id: &'a str,
+    pub(super) run_id: &'a str,
     pub(super) number: u64,
     pub(super) pr_number: String,
     pub(super) workspace: PathBuf,
@@ -239,14 +239,20 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             );
         }
         if let Some(suspicion) = self.diagnostic["base_suspicion"].as_str() {
-            return self.hold(
-                false,
-                DeliveryRefusal::BaseChecksPending,
-                &format!(
+            let reason = if suspicion.starts_with("CI retry was reserved") {
+                format!(
+                    "pull request #{number} is waiting for a requested CI rerun after \
+                     {max_wait_seconds}s: {suspicion}; next step: inspect the rerun state on \
+                     GitHub and rerun the failed jobs manually or retry landing; the candidate \
+                     stays in review"
+                )
+            } else {
+                format!(
                     "pull request #{number} is waiting for the base's own check result after \
                      {max_wait_seconds}s: the base never recovered before the landing deadline; {suspicion}; the candidate stays in review"
-                ),
-            );
+                )
+            };
+            return self.hold(false, DeliveryRefusal::BaseChecksPending, &reason);
         }
         let reason = format!(
             "pull request #{number} did not reach a merged state within {max_wait_seconds}s{waiting}; the candidate stays in review"
@@ -416,9 +422,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
         self.completion_hold_checked = true;
         let context = self.context;
-        if !context.owner_distributed_completion_done
-            || self.host.run_settings().completion_hold_rules.is_empty()
-        {
+        if !rules_apply(self.host, context) {
             return Ok(());
         }
         let candidate = &context.candidate;
@@ -439,7 +443,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             false,
             Some(&candidate.candidate.commit),
         );
-        match completion_hold_stop(self.host, context, &changed, self.run_id)? {
+        match completion_hold_stop(self.host, context, &changed, self.run_id, "before merging")? {
             Some(held) => Err(held),
             None => Ok(()),
         }

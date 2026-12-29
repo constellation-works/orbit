@@ -910,7 +910,8 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
     });
     let owner = &pair.wire.owner;
     retain_legacy_missing_pr_ref(owner, &task);
-    let claims = task::inspect_execution_claims(owner.stored()).unwrap();
+    let claims =
+        crate::claim_read::without_age(task::inspect_execution_claims(owner.stored()).unwrap());
     let requests = review::landing_start_requests(owner.stored()).unwrap();
     assert_eq!(
         review::repair_missing_handoff_pr_refs(owner).unwrap(),
@@ -934,7 +935,7 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
             .is_empty()
     );
     assert_eq!(
-        task::inspect_execution_claims(owner.stored()).unwrap(),
+        crate::claim_read::without_age(task::inspect_execution_claims(owner.stored()).unwrap()),
         claims
     );
     assert_eq!(

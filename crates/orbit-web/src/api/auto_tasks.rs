@@ -161,12 +161,12 @@ pub(super) async fn create_auto_task(
                 }
                 OrbitError::CapabilityRefused(_) => (
                     StatusCode::FORBIDDEN,
-                    Json(json!({"error": message, "code": "capability_refused"})),
+                    Json(json!({"error": message, "code": error.wire_code()})),
                 )
                     .into_response(),
                 OrbitError::PolicyDenied(_) => (
                     StatusCode::FORBIDDEN,
-                    Json(json!({"error": message, "code": "policy_denied"})),
+                    Json(json!({"error": message, "code": error.wire_code()})),
                 )
                     .into_response(),
                 other => auto_task_control_error(other),
@@ -394,15 +394,16 @@ fn delete_refusal(name: &str, error: AutoTaskDeleteError) -> Response {
 }
 
 pub(super) fn auto_task_control_error(error: orbit_common::OrbitError) -> Response {
+    let code = error.wire_code().to_owned();
     match error {
         orbit_common::OrbitError::CapabilityRefused(message) => (
             StatusCode::FORBIDDEN,
-            Json(json!({"error": message, "code": "capability_refused"})),
+            Json(json!({"error": message, "code": code})),
         )
             .into_response(),
         orbit_common::OrbitError::PolicyDenied(message) => (
             StatusCode::FORBIDDEN,
-            Json(json!({"error": message, "code": "policy_denied"})),
+            Json(json!({"error": message, "code": code})),
         )
             .into_response(),
         other => map_runtime_error(other),

@@ -5,20 +5,20 @@
 //! post-deploy criterion hold as before.
 
 use orbit_common::OrbitError;
-use orbit_engine::HandoffHeadVerificationError;
+use orbit_engine::{HandoffHeadVerificationError, PullRequestStatus};
 use orbit_store::contract::AuditEventFilter;
 use orbit_types::desktop::DesktopReviewDecision;
 use orbit_types::task::{RecordedReviewVerdict, Task, TaskHistoryEntry};
 use orbit_types::workflow::handoff::HandoffDelivery;
-use orbit_types::workflow::{PullRequestStatus, pr_completion_has_merge_provenance};
+use orbit_types::workflow::pr_completion_has_merge_provenance;
 use serde_json::json;
 
-use crate::app::task;
 use super::candidate::stopped_landing_handoff;
+use crate::app::task;
 use crate::app::task::awaiting_approval::{independent_of_the_author, newest_independent_verdict};
 use crate::app::task::desktop::pull_number;
-use crate::runtime::{Run, Stored};
 use crate::runtime::task_pr_forge::MergedPullRequest;
+use crate::runtime::{Run, Stored};
 
 /// The most merge audit rows one pull request can have before the answer is
 /// taken to be that Orbit sent its merge.

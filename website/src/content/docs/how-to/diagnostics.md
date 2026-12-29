@@ -206,6 +206,83 @@ orbit audit export --since 30m --tool orbit.task.show --format json \
 set, save an `audit list --json` result. Use a fresh output path, and check
 the files for sensitive arguments and output before you share them.
 
+## Inspect required-check failure classes
+
+Use `orbit agent ci-failures` to review required-check failures recorded for
+candidate heads. Each entry is one task, candidate head and failed check. The
+class summarizes the cause the recorded evidence supports; inspect the
+check and its evidence before deciding what to repair.
+
+```bash
+orbit agent ci-failures
+orbit agent ci-failures --window 90d --until 7d --task ORB-12345
+orbit agent ci-failures --window all --class unknown --json
+```
+
+The default window is `30d`. `--window` accepts `all` or a duration using
+`m`, `h`, `d` or `w`; `--until` accepts an RFC 3339 instant or a duration ago.
+
+With a duration window, the report selects failures recorded from
+`until - window` up to, but not including, `until`. An explicit `--until`
+is that exclusive upper cutoff: a failure recorded at or after it is not
+selected. With `--window all` and an explicit `--until`, all records before
+the cutoff are included.
+
+When `--until` is omitted, there is no upper cutoff. The JSON report shows
+`"until": null`, and the report can include a failure recorded after the
+command started. The current time is used only to work out a duration
+window's start (`now - window`) when `--until` is omitted. To request a
+fixed cutoff, pass a nonfuture RFC 3339 instant, for example
+`--until 2026-12-01T00:00:00Z`.
+`--task` selects one task ID. `--class` selects the current class: `code`,
+`flaky`,
+`infrastructure` or `unknown`. These filters combine. The per-class counts
+still cover every class in the selected window and task, even when `--class`
+filters the listed records.
+
+The text report is newest first and shows when the failure was recorded, the
+task, current class, candidate head, check and error signature. If a class
+changed later, the text shows the current class followed by its earlier
+recorded class. Use `--json` to inspect the evidence behind a classification
+and its audit trail:
+
+- `head_sha`, `check`, `producing_run_id` and `signature` identify the
+  candidate, check, Orbit run that produced the candidate and failure
+  signature. `producing_run_id` can be null: a record may name no producing
+  run. `pr_number` is present only when a pull request was recorded. A check
+  is named as `workflow / job`, or by its check name when it is outside a
+  workflow.
+- `evidence` explains why the initial class was assigned. `class` is the
+  current class, `recorded_class` is the initial class, and `landing_class`
+  is the landing classification it came from.
+- `changes` lists later class changes with their time, previous and current
+  class, and the evidence for the change. Later evidence can upgrade an
+  `unknown` class; an established class is not replaced.
+
+Interpret the classes as follows:
+
+| Class | Meaning |
+|---|---|
+| `code` | The failure cites a file changed by the candidate head, or that same head failed the same check again on a rerun. |
+| `flaky` | The same head later passed the same check without a new commit. |
+| `infrastructure` | The base fails the same check, a declared infrastructure signature or the runner or network failed the check, the provider stopped the job (`cancelled` or `timed_out`, classified from the conclusion without reading a log), or a configured dependency-handoff step failed under the log-free rule in [`workflow.ci_infrastructure_retry.handoff_steps`](/reference/config/): every failed job belongs to one workflow run and each failed in a single matching step; any other shape is classified from each job's log. For a record first written `infrastructure`, its `landing_class` is `inherited` or `transient` and its `evidence` names the cause. For a record upgraded from `unknown`, `landing_class` and `evidence` still describe the first record; the cause is in the upgrading `changes` entry's `evidence`. |
+| `unknown` | The available evidence did not establish one of the other causes. |
+
+The report is not the check log. Use the task, full head, check and, when
+present, `pr_number` and `producing_run_id` to locate the corresponding
+delivery and check results, then compare them with the JSON `evidence` and
+`changes`. When `producing_run_id` is null, correlate the record by the
+task, full head and check together, with `pr_number` where present; no
+producing run is named to start from. An `unknown` class
+means the cause is unresolved; it does not by itself show that the candidate
+is at fault.
+
+If the table ends with `not read: task history of ...`, those task histories
+could not be read and their failures are not counted. JSON lists the same IDs
+in `unreadable_tasks`. Treat the report as incomplete until you investigate
+why those histories were unreadable and rerun the command; an empty result
+does not establish that there were no failures.
+
 ## Check dashboard server health
 
 If the dashboard does not respond, see its

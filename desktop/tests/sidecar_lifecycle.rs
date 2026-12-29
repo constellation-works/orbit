@@ -15,12 +15,11 @@
 
 #[cfg(unix)]
 mod handover {
+    use orbit_desktop::sidecar::{self, Shell, Sidecar};
     use std::error::Error;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
-
-    use orbit_desktop::sidecar::{self, Shell, Sidecar};
     use url::Url;
 
     use crate::fake;
@@ -162,14 +161,13 @@ mod handover {
 
 #[cfg(unix)]
 mod starting {
+    use orbit_desktop::sidecar::{self, Shell, Sidecar};
     use std::error::Error;
     use std::path::PathBuf;
     use std::sync::mpsc::{self, Receiver, SyncSender};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::thread::JoinHandle;
     use std::time::Duration;
-
-    use orbit_desktop::sidecar::{self, Shell, Sidecar};
     use url::Url;
 
     use crate::handover::{ensure, process_exists};
@@ -268,6 +266,7 @@ mod starting {
 
 #[cfg(unix)]
 mod draining {
+    use orbit_desktop::sidecar::{self, Shell, Sidecar};
     use std::error::Error;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpStream;
@@ -275,8 +274,6 @@ mod draining {
     use std::sync::Arc;
     use std::sync::mpsc::{self, SyncSender};
     use std::time::{Duration, Instant};
-
-    use orbit_desktop::sidecar::{self, Shell, Sidecar};
     use url::Url;
 
     use crate::handover::{ensure, process_exists};
@@ -416,7 +413,6 @@ mod fake {
     use std::os::unix::process::CommandExt;
     use std::process::Command;
     use std::time::Duration;
-
     use url::Url;
 
     /// Port of the image this one replaced, so the replacement binds another.

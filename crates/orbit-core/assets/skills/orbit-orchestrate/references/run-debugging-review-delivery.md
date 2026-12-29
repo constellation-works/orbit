@@ -52,11 +52,29 @@ rerun, not this failed-job classification.
 Local required
 validation failures use [red-base validation holds](../../orbit-setup/references/automation-built-in.md#built-in-re-checking-tasks-held-for-a-red-base),
 not hosted landing waits. No diagnosis here authorizes manual requeue, a second
-drain, weaker checks or a merge. A stopped authorized owner landing with typed
-`waiting_gate` evidence resumes automatically once a fresh observation confirms the
-gate cleared, subject to fresh candidate and authority checks.
+drain, weaker checks or a merge.
+
+A stopped authorized owner landing with typed `waiting_gate` evidence resumes
+automatically once a fresh observation confirms the gate cleared, subject to
+fresh candidate and authority checks and provided no expired bounding persisted
+base-update reservation (or unreadable reservation history) parks the pull
+request.
+
+When a bounding persisted base-update reservation (such as `absent_emission`;
+`base_inherited_refresh`, `inherited` and `auto_fix_landed` keep their own retry
+rules) has passed its original absolute deadline, or when reservation history is
+unreadable, the owner sweep skips waiting-gate retries regardless of which
+`waiting_gate` the stop recorded.
+
+The one exception is a pull request whose readable forge status shows it merged
+at a head past the reserved head, which may open a readback attempt to verify
+and settle that delivery. Otherwise (unmerged, or merged at the unchanged
+reserved head) the attempt and automatic retry budget stay intact; inspect the
+pull request and reservation before explicit recovery with
+`orbit task recover-claim`.
 
 The owner clock sweep allows at most three retries (landing
 attempts 2–4), with minimum backoffs of 60, 120 and 240 seconds; explicit retries
 count toward that ceiling. Use the operator [retry landing](orchestration-retry-landing.md#retry-a-stopped-owner-landing)
-procedure for other stops and once the automatic budget is exhausted.
+procedure for other stops and once the automatic budget is exhausted (not to
+bypass an expired bounding reservation).

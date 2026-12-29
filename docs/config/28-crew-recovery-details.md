@@ -447,12 +447,16 @@ commit proves the repair, or when its jobs cannot be read.
 
 - Each poll evaluates the hold again.
 - It is released only when the same job succeeds for every held check. That is judged on
-  the tip, or on the newest earlier first-parent commit that ran it. The read covers eight
-  commits that did not run the job, and at most 20 in all with those still running it.
+  the tip, or on the newest earlier first-parent commit that ran it. The read covers at
+  most eight commits where the job is not running, including the starting commit and any
+  decisive result (at most seven silent commits precede a decisive result; after eight
+  silent commits, the search stops before reading another commit), and at most 20 commits
+  in all with those still running it.
 - While a newer commit is still running the job, a green result behind it counts only when
-  its commit contains every base commit recorded red for this head, and the head does not
-  contain that commit already. A base that moves faster than its checks finish therefore
-  ends the hold too.
+  its commit contains every base commit recorded red for this head and the fork point's
+  red commit when known, at least one of those red commits is known, and the head does not
+  contain that commit already. A red result behind a still-running job is no evidence yet.
+  A base that moves faster than its checks finish therefore ends the hold too.
 - The refresh then runs when the head is behind. It merges the current tip, and the pull
   request's own required checks on the new head decide the merge.
 - A green commit behind the tip must contain every base commit recorded red for this head,

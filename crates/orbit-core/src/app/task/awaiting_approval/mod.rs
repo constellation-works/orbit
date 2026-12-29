@@ -13,9 +13,10 @@ mod label;
 use orbit_common::OrbitError;
 use orbit_store::contract::ExecutionClaimPhase;
 use orbit_types::desktop::DesktopReviewDecision;
+use orbit_types::identity::{is_named_session, is_same_session};
 use orbit_types::task::{RecordedReviewVerdict, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::current_completion_hold;
-use orbit_types::workflow::handoff::HandoffDelivery;
+use orbit_types::workflow::handoff::{HandoffDelivery, LandingStartState};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -148,8 +149,13 @@ fn pull_request_awaiting_a_person(
         };
         return Ok(number.filter(|_| asked));
     };
+    // Revocation before the first start request leaves the row absent and
+    // marks the claim invalidated; approval and landing both refuse it.
+    if claim.landing_invalidated {
+        return Ok(None);
+    }
     let tasks = rt.stored().stores().tasks();
-    let Some(accepted) = tasks.find_accepted_handoff(&claim.claim.claim_id)? else {
+    let Some(accepted) = tasks.observe_accepted_handoff(&claim.claim.claim_id)? else {
         return Ok(None);
     };
     let HandoffDelivery::PullRequest { number } = accepted.handoff.candidate.delivery else {
@@ -157,13 +163,15 @@ fn pull_request_awaiting_a_person(
     };
     // The start request exists once the landing is authorized, by the owner's
     // policy or by an operator's approval.
-    let asked = if tasks
+    let asked = match tasks
         .observe_landing_start_request(&accepted.handoff_id)?
-        .is_none()
+        .map(|start| start.state)
     {
-        held || asks_for_every_landing
-    } else {
-        held && !task::operator_approved(rt.stored(), &accepted)
+        None => held || asks_for_every_landing,
+        Some(LandingStartState::Pending) => {
+            held && !task::operator_approved(rt.stored(), &accepted)
+        }
+        Some(LandingStartState::Revoked | LandingStartState::Completed) => false,
     };
     Ok(asked.then_some(number))
 }
@@ -207,14 +215,13 @@ pub(in crate::app::task) fn independent_of_the_author(
     verdict: &TaskHistoryEntry,
     reviewer: &str,
 ) -> bool {
-    let session = |entry: &TaskHistoryEntry| {
+    fn session(entry: &TaskHistoryEntry) -> Option<&str> {
         entry
             .actor
             .as_ref()
-            .and_then(|actor| actor.session_id.clone())
-            // A redacted ID names no particular session.
-            .filter(|session| !session.contains("[REDACTED"))
-    };
+            .and_then(|actor| actor.session_id.as_deref())
+            .filter(|session| is_named_session(session))
+    }
     let working =
         |status: TaskStatus| matches!(status, TaskStatus::InProgress | TaskStatus::Review);
     let by_the_author = |entry: &&TaskHistoryEntry| {
@@ -222,11 +229,13 @@ pub(in crate::app::task) fn independent_of_the_author(
             || entry.from_status != Some(TaskStatus::Review) && entry.to_status.is_some_and(working)
     };
     let reviewer_session = session(verdict);
-    if reviewer_session.is_some()
+    // One session can be recorded in clear here and as its digest there.
+    if let Some(reviewer) = reviewer_session
         && history
             .iter()
             .filter(by_the_author)
-            .any(|entry| session(entry) == reviewer_session)
+            .filter_map(session)
+            .any(|author| is_same_session(author, reviewer))
     {
         return false;
     }

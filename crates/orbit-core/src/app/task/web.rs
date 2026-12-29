@@ -8,9 +8,10 @@ use orbit_common::governance::authorization::{
 };
 use orbit_types::identity::{RecordActor, RecordActorKind};
 use orbit_types::task::{
-    DecisionGate, TaskWriteProvenance, TaskWriteSurface, is_human_attributed_task_actor,
+    DecisionGate, DecisionRequest, TaskWriteProvenance, TaskWriteSurface,
+    is_human_attributed_task_actor,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::projection::{TaskListProjection, task_detail_json};
@@ -45,6 +46,14 @@ struct PageRender<'a> {
     detail_candidate: bool,
 }
 
+/// One press that answers a decision request.
+struct DecisionPress<'a> {
+    request: &'a str,
+    answer: &'a str,
+    note: Option<String>,
+    author: String,
+}
+
 /// The operator action a dashboard answer to a `gate` request is. Every gate
 /// needs the operator session; a gate whose answer performs an action the
 /// dashboard also offers elsewhere is judged and audited as that action.
@@ -63,6 +72,39 @@ pub fn dashboard_answer_operation(gate: DecisionGate) -> &'static GovernedOperat
         | DecisionGate::AgentRequest
         | DecisionGate::ModelAnswerReview => &DASHBOARD_DECISION_ANSWER,
     }
+}
+
+/// Answer a decision request from the dashboard. Every press comes through
+/// here: whoever may not answer the request is refused, and `admit` may refuse
+/// more. Both judge the request before the task lock and again under it.
+fn press_decision(
+    runtime: &Run,
+    operator_session: bool,
+    press: DecisionPress<'_>,
+    admit: &dyn Fn(&DecisionRequest) -> Result<(), OrbitError>,
+) -> Result<DecisionRequest, OrbitError> {
+    super::decision::as_dashboard_press(operator_session, || {
+        super::decision::answer_decision_request_as_human_admitted(
+            runtime,
+            press.request,
+            press.answer,
+            press.note,
+            press.author,
+            Some("dashboard".to_string()),
+            (
+                |request| {
+                    super::audit::note_target_id(&request.task_id);
+                    crate::app::dashboard_access(
+                        dashboard_answer_operation(request.gate),
+                        operator_session,
+                    )
+                    .map_err(|denial| OrbitError::AuthorizationDenied(Box::new(denial)))?;
+                    admit(request)
+                },
+                || {},
+            ),
+        )
+    })
 }
 
 /// Apply one dashboard write as the dashboard's own, attributed to the
@@ -153,6 +195,27 @@ fn apply(
             super::transition::close_from_dashboard(runtime, &id, request, actor)
                 .map(|answer| outcome(Outcome::Answer(answer)))
         }
+        DashboardAction::Reopen { id } => {
+            super::transition::reopen_from_dashboard(runtime, &id, actor)
+                .map(|answer| outcome(Outcome::Answer(answer)))
+        }
+        DashboardAction::AnswerListed {
+            entry,
+            answer,
+            author,
+        } => {
+            let press = DecisionPress {
+                request: &entry.request,
+                answer: answer.answer_id(),
+                note: None,
+                author,
+            };
+            press_decision(runtime, operator_session, press, &|request| {
+                super::transition::admit_listed(runtime, &entry, answer, request)
+            })?;
+            let task = task::get_task(runtime.stored(), &entry.id)?;
+            Ok(outcome(Outcome::Answer(json!({ "status": task.status }))))
+        }
         DashboardAction::Add {
             input,
             ignored_legacy_comment,
@@ -240,29 +303,16 @@ fn apply(
             answer,
             note,
             author,
-        } => super::decision::as_dashboard_press(operator_session, || {
-            super::decision::answer_decision_request_as_human_admitted(
-                runtime,
-                &id,
-                &answer,
+        } => {
+            let press = DecisionPress {
+                request: &id,
+                answer: &answer,
                 note,
                 author,
-                Some("dashboard".to_string()),
-                (
-                    |request| {
-                        super::audit::note_target_id(&request.task_id);
-                        crate::app::dashboard_access(
-                            dashboard_answer_operation(request.gate),
-                            operator_session,
-                        )
-                        .map_err(|denial| OrbitError::AuthorizationDenied(Box::new(denial)))?;
-                        Ok(())
-                    },
-                    || {},
-                ),
-            )
-        })
-        .map(|request| outcome(Outcome::DecisionRequest(Box::new(request)))),
+            };
+            press_decision(runtime, operator_session, press, &|_| Ok(()))
+                .map(|request| outcome(Outcome::DecisionRequest(Box::new(request))))
+        }
         DashboardAction::Archive { id, force } => {
             task::transition::archive_task_with_identity(runtime, &id, force, unnamed())
                 .map(|()| outcome(Outcome::Done))

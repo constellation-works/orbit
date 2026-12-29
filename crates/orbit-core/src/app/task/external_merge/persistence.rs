@@ -486,10 +486,11 @@ fn write_external_merge_settlement_checked(
     let note = note + &review_close_note(rt.stored(), id, landing)?;
     let owner_revision = delivery.and_then(|d| d.owner_revision.as_ref());
     // Holds are asked in this writer, so that every route without a handoff
-    // meets them. An operator's own link names a head they approve, which
-    // answers a rule; a recorded hold or an open decision stands against it.
+    // meets them. A link the operator made themself names a head they approve,
+    // which answers a rule; a recorded hold or an open decision stands against
+    // it. A link an agent's session wrote answers none of them.
     let rule_hold = match delivery.and_then(|d| d.manual_link.as_ref()) {
-        Some(linked) if linked.link.is_operators() => None,
+        Some(linked) if linked.by_the_operator => None,
         _ => merged_rule_hold(rt, &task::get_task(rt.stored(), id)?, landing)
             .map_err(SweepMergeError::other)?,
     };

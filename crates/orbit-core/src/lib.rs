@@ -195,11 +195,16 @@ pub mod test_support {
 
     #[cfg(unix)]
     use crate::adapter::command::RunDispatch;
+    use crate::app::routine::{
+        RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
+    };
     use crate::app::routine::{SweepContext, run_sweep_pass};
     use crate::app::run;
     use crate::app::task;
     use crate::app::task::ci_sweep_resolution::{CiSweepResolution, refuse_resolved_repair};
     use crate::app::task::pilot::feasibility_rules_digest;
+    /// Fail this thread's next managed auto-task manifest digest write.
+    use crate::migrate::tool_name::plugin_manifest_publish_hook as publish_hook;
     use crate::runtime::host_signal::FixedHostSignals;
     #[cfg(unix)]
     use crate::runtime::plugin::broker::PluginBroker;
@@ -246,8 +251,6 @@ pub mod test_support {
         with_decision_dkim_resolver, with_decision_raise_checkpoint,
         with_handoff_landing_lock_probe, with_handoff_landing_merge_checkpoint,
     };
-    /// Fail this thread's next managed auto-task manifest digest write.
-    use crate::migrate::tool_name::plugin_manifest_publish_hook as publish_hook;
     /// Fail this thread's next plugin-manifest digest record as a store error.
     pub use crate::migrate::tool_name::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;
     pub use crate::migrate::tool_name::plugin_manifest_publish_hook::{
@@ -317,10 +320,6 @@ pub mod test_support {
     pub use publish_hook::fail_next_plugin_manifest_restore;
     /// Run a competing plugin migration before this thread publishes a manifest.
     pub use publish_hook::with_plugin_manifest_publish_hook;
-
-    use crate::app::routine::{
-        RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
-    };
 
     /// The workspace handle a fixture seeds and inspects directly, beneath
     /// the `Core` its server is given.

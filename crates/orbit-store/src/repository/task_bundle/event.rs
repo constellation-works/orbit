@@ -1,10 +1,27 @@
 use chrono::Utc;
+use orbit_common::OrbitError;
 use orbit_types::task::{
     TAGS_CHANGED_EVENT, TASK_ARTIFACT_SCHEMA_VERSION, TagsChanged, TaskDecision, TaskEventRowV2,
     TaskHistoryEntry, TaskStatus, pending_resolves_entries,
 };
 
 use super::{TaskBundleV2, next_event_id};
+
+/// What a write does to a task's status. No write begins without saying it, so
+/// none can pass over the operator's reopening of a task.
+pub(crate) enum StatusWrite<'a> {
+    /// The status stays as it is.
+    Kept,
+    /// The status becomes `to`, over what `stored` holds now.
+    To {
+        /// The bundle as it is stored.
+        stored: &'a TaskBundleV2,
+        /// The status after the write; the stored one is no change.
+        to: TaskStatus,
+        /// Whether the operator answers a reopening with this write.
+        answers_reopening: bool,
+    },
+}
 
 /// A history row with no status transition, receipt, decision or write
 /// surface; callers set the few fields their event carries.
@@ -104,4 +121,20 @@ pub(crate) fn pending_done_resolves(
         return Vec::new();
     }
     pending_resolves_entries(&bundle.envelope.relations, actor, now)
+}
+
+/// Refuse a status change that is not the operator's while the operator's
+/// reopening of the task stands.
+pub(crate) fn guard_reopened(
+    id: &str,
+    events: &[TaskEventRowV2],
+    changes_status: bool,
+    answers_reopening: bool,
+) -> Result<(), OrbitError> {
+    if changes_status && !answers_reopening && orbit_types::task::reopening_holds(events) {
+        return Err(OrbitError::PolicyDenied(
+            orbit_types::task::reopening_hold_reason(id),
+        ));
+    }
+    Ok(())
 }

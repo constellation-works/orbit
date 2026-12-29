@@ -6,7 +6,7 @@
 //! byte is read, so an oversized request is refused without being buffered.
 //! The JSON in a body, its version and its codes are defined here.
 
-use orbit_common::{NotFoundKind, OrbitError};
+use orbit_common::{NotFoundKind, OrbitError, RemoteToolCode};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -415,12 +415,7 @@ pub(crate) fn call_error_response(error: &OrbitError, action_key: Option<&str>) 
             kind: NotFoundKind::Tool,
             ..
         } => REFUSED,
-        OrbitError::InvalidInput(_)
-        | OrbitError::InvalidInputDiagnostic { .. }
-        | OrbitError::ResidentCheckpointRefused(_)
-        | OrbitError::UnknownWorkspaceSelector(_)
-        | OrbitError::RequeueReasonRequired
-        | OrbitError::ClaimRefused { .. } => INVALID_INPUT,
+        _ if error.wire_code() == RemoteToolCode::InvalidInput.as_str() => INVALID_INPUT,
         // The host's own delivery lost its answer, as a claimed worker's call
         // to its owner can: the call may have run, so its caller checks its
         // effect rather than reading a failure.

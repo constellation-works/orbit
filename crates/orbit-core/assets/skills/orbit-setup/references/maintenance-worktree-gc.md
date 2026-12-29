@@ -45,6 +45,10 @@ index stages, the original branch tip and any edits `rebase --autostash` put
 aside. A worktree whose put-aside edits are not proven saved stays
 (`skipped:autostash_unsaved`); `detail` says why.
 
+A worktree stopped in `merge --autostash` also stays, its commit saved under
+`refs/orbit/autostash/`. For a checkout deleted by hand, a sweep saves the
+put-aside edits there (`saved_autostash`) or locks the entry against pruning.
+
 The patch's base commit is pinned at
 `refs/orbit/rescue/worktree-gc/<run>-<tree>` until a deleting sweep sees the
 patch file is gone. `recovery` in the report names the source. Kept terminal

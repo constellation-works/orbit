@@ -102,6 +102,7 @@ pub(super) struct LockedTaskUpdate {
     pub(super) previous_status: TaskStatus,
     pub(super) status_note: Option<String>,
     pub(super) approval_warnings: Vec<String>,
+    pub(super) needs_search_index: bool,
 }
 
 pub(crate) struct ValidatedTaskFieldEdits {

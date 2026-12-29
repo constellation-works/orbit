@@ -60,7 +60,7 @@ orbit task settle-merged <task-id>   # read each pull request Orbit recorded for
 orbit task settle-merged             # match every candidate against the recent merges
 ```
 
-A task can be built a second time while its first pull request is still open, for example after a requeue for busy files. If the first one has merged into the landing branch by the time the second is handed off, Orbit does not land the second. The stop names the merged pull request and how to close the claim. If GitHub's answer about the first one is unclear, the landing waits and reads it again.
+A task can be built a second time while its first pull request is still open, for example after a requeue for busy files. If the first one has merged into the landing branch by the time the second is handed off, Orbit does not land the second. The stop names the merged pull request and how to close the claim. If GitHub's answer about the first one is unclear, nothing lands: for a hosted pull-request handoff, the owner waiting-gate sweep keeps the stopped attempt in place and spends no automatic retry while any earlier recorded pull request stays inconclusive or unreadable, then admits a guarded retry once it can be read again (or you can retry sooner with **Try landing again** or `orbit task retry-handoff`). That retry still checks whether an earlier pull request merged before attempting to land. A local fast-forward handoff records no waiting gate, so it is not re-observed automatically; retry it explicitly with **Try landing again** or `orbit task retry-handoff` once GitHub answers conclusively.
 
 ### What a task needs before it settles
 
@@ -131,7 +131,7 @@ A security review releases a recorded hold or a rule without a command. The newe
 Without such a review:
 
 - For a recorded hold, review the merged change, then run `orbit task update <task-id> --approve`.
-- For a rule, approve the task the same way, or [link the merged head](#a-pull-request-you-opened-by-hand), which approves that head.
+- For a rule, approve the task the same way, or [link the merged head](#a-pull-request-you-opened-by-hand) in your own name, which approves that head. A link an agent writes approves nothing, also from a session you served with operator authority.
 - For a decision, answer it. A later pass settles.
 
 ### Which pull requests count
@@ -220,6 +220,8 @@ The settlement starts no work, so another task's execution claim on the same fil
 
 `orbit task settle-merged <task-id>` names the reason a task does not settle, such as its own live claim or no merge into its target branch. `Orbit recorded no delivery pull request for it` means no run published one. If you opened the pull request yourself, [link it](#a-pull-request-you-opened-by-hand).
 
+`the operator reopened task '<task-id>' after closing it` means you took back your own close on the dashboard. Neither this command nor the sweep closes such a task again. Close it on the dashboard when it is done.
+
 When the scheduled external-merge sweep sees a merged delivery pull request it cannot settle (for example an unmet-criteria hold or a merged head that cannot be verified against the published head, the reviewed head, or a clean base refresh), it appends a `merge_settlement_refused` entry to the task's history naming the pull request, the merged head and the refusal reason. Within the current review episode, consecutive refusals with the same reason and merged head are deduplicated. If a different refusal intervenes, a previously seen reason and head can be recorded again; that newest entry becomes the current refusal and attention item. The A → B → A sequence therefore records three entries, while an immediate repeated A adds none. While the task remains in `review`, `orbit attention` raises one `merge_settlement_refused` item naming the task, the pull request, the reason and the next step (approving or accepting a shortfall, settling after the hold clears, reconciling the merged head on the owner for a protected stopped follower handoff with `orbit task reconcile-review inspect <id>`, or reviewing the merged pull request head); the item clears when the task leaves `review`. A clean settlement records neither.
 
 When reviewer validation cannot authenticate the published head, the refusal names the missing evidence or the reviewed and expected published heads. Inspect the delivery's review and validation records before resolving the discrepancy. A different reviewed head settles only as an authenticated replacement (see [Recover a changed publication](#recover-a-changed-publication)): an accepted, complete review bound to this run, repository, base and final candidate, with passing checks on the merged head. A review that is misbound, incomplete or superseded by a later attempt does not settle it. Once the evidence is resolved, run `orbit task settle-merged <task-id>` again in the owning workspace.
@@ -253,6 +255,7 @@ No second command closes the task. The owner sweep and `orbit task settle-merged
 Linking is the governed operation `orbit.task.link_delivery`. Orbit checks it where it checks every tool call and records each decision in the audit log.
 
 - An operator's own command is admitted, as is a session the operator served with operator authority. The link records which it was, and the history entry names its writer: the person, or the session's agent with its seat and model. No agent writes as a person.
+- Only a link in a person's own name approves the head it names against a `completion.hold` rule. A link an agent writes hands the pull request in, and a task a rule keeps for you stays in review until you approve it or link the head yourself. It never replaces your own link of the same head.
 - A managed run, a runner, automation and any caller nothing identifies are refused with `capability_denied`, and so is an agent's own session unless [this host lets it link](#a-session-the-host-lets-link). A name, a label, a comment or `ORBIT_OPERATOR` in an agent's shell grants nothing.
 - A session served with operator authority that names no agent is refused with `policy_denied`, because its link could not be attributed to a writer. Link from a session whose client identifies its agent, or from your terminal. Settlement applies the same rule when it reads a link, so no link is recorded that could never settle.
 - An agent that is refused raises the update as an `orbit` act with `orbit.decision` (`action: "raise"`). The `[acts]` table never lets an agent link.

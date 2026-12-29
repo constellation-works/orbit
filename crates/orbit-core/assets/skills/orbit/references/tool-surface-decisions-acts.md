@@ -19,7 +19,7 @@ requeuing/repiloting a task), attach concrete `acts` on the **first**
 `orbit.decision` action `raise` request rather than opening a plain question
 first and a second act request later.
 
-Orbit binds each target's revision, previews the exact call, and preserves the
+Orbit binds each act's targets, previews the exact call, and preserves the
 human approval gate.
 
 ## Raising
@@ -116,9 +116,12 @@ an identified filer.
 
 A raise returns the open request only when the filer, the ordered act digests
 and the target bindings all match. Acts are compared answer by answer, in answer
-order; the question wording and `topic` are ignored. The bindings record, at the
-raise, each named task's revision and status and each written setting's value.
-With `task_id`, the match is limited to that holder.
+order; the question wording and `topic` are ignored.
+
+The bindings record, at the raise, each task a call targets by `id` (revision and
+status), and for `orbit.config.set` the setting's `key` and the value it replaces.
+Other task IDs in the input, such as `dependencies` on `orbit.task.add`, are not
+bound. With `task_id`, the match is limited to that holder.
 
 Without `task_id`, Orbit returns a current exact match before scanning for
 stale requests. Any stale request with the same filer and ordered act digests
@@ -226,10 +229,9 @@ without the operator session, is refused. The only other approver is a
 `[acts]` table gives to a council, in a workspace that enables the `act-council`
 routine.
 
-Each act stores a digest of its call and, for a task it names, the task's
-description, acceptance criteria and status at the raise. If any of those has
-changed when the operator answers, the answer is refused `request_superseded`,
-naming what changed, and nothing is called. Raise the acts again.
+Each act stores its call's digest and these bindings. A moved binding refuses
+the answer as `request_superseded`, naming what changed; nothing is called.
+Raise the acts again.
 
 The operator's answer is refused the same way, and the request stays open, when
 a call can no longer be made as approved: a tool that no longer admits it, script bytes or a
