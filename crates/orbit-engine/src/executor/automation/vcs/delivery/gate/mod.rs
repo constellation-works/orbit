@@ -18,6 +18,7 @@
 //! the pins narrow the authorized set and never widen it.
 
 mod base_guard;
+mod check_category;
 mod configured_gate;
 mod state;
 

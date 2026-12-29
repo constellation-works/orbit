@@ -607,6 +607,57 @@ fn inspection_crew_unavailable_keeps_invalid_input_wire_and_serde_contract() {
     ));
 }
 
+/// The unknown-crew diagnostic redacts all three caller-shaped fields: the
+/// crew name, the message and each suggestion. Each field carries a distinct
+/// secret so dropping the redaction of any one field fails this test.
+#[test]
+fn unknown_crew_diagnostic_redacts_crew_message_and_suggestions() {
+    let crew_secret = "sk-crewSECRETvalue0123456789abcd";
+    let message_secret = "sk-messageSECRETvalue0987654321abcd";
+    let suggestion_secret = "sk-suggestSECRETvalue1122334455abcd";
+    let error = OrbitError::InvalidInputDiagnostic {
+        message: format!("crew '{crew_secret}' is not defined in [crews.*]: {message_secret}"),
+        did_you_mean: vec![format!("did you mean {suggestion_secret}?")],
+        unknown_config_key: false,
+        unknown_crew: Some(crew_secret.to_string()),
+    };
+
+    let redacted = orbit_common::security::redaction::redact_all_error(error);
+    let OrbitError::InvalidInputDiagnostic {
+        message,
+        did_you_mean,
+        unknown_config_key,
+        unknown_crew,
+    } = &redacted
+    else {
+        panic!("redaction must keep the InvalidInputDiagnostic variant: {redacted:?}");
+    };
+    assert!(!unknown_config_key);
+
+    let crew = unknown_crew
+        .as_deref()
+        .expect("redaction must keep the unknown crew name, masked");
+    assert!(!crew.contains(crew_secret), "crew name leaked: {crew}");
+    assert!(!message.contains(message_secret), "message leaked: {message}");
+    assert!(message.contains("is not defined"), "{message}");
+    assert_eq!(did_you_mean.len(), 1);
+    assert!(
+        !did_you_mean[0].contains(suggestion_secret),
+        "suggestion leaked: {}",
+        did_you_mean[0]
+    );
+    assert!(did_you_mean[0].contains("did you mean"), "{}", did_you_mean[0]);
+
+    let shown = redacted.to_string();
+    for secret in [crew_secret, message_secret, suggestion_secret] {
+        assert!(!shown.contains(secret), "display leaked {secret}: {shown}");
+    }
+    let wire = serde_json::to_string(&redacted).expect("serialize redacted error");
+    for secret in [crew_secret, message_secret, suggestion_secret] {
+        assert!(!wire.contains(secret), "wire shape leaked {secret}: {wire}");
+    }
+}
+
 #[test]
 fn resident_checkpoint_refused_keeps_invalid_input_wire_and_serde_contract() {
     use orbit_types::workflow::{ResidentCheckpointRefusalCode, ResidentCommentError};

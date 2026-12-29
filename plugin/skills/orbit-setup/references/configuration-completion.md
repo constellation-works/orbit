@@ -70,6 +70,14 @@ dashboard shows it under **Held for review**, and the run's `complete_pr` step
 succeeds with the task in `held_task_ids`. Approve it like any review task:
 merge the PR, then `orbit task update <id> --approve`.
 
+An owner-landing hold on a claimed leaf is the exception: the Overview
+**Held for review** row is hidden only while the current stopped landing is
+the run named by the hold and Delivery shows that same hold as held for a
+person. If approval is withdrawn, Delivery shows the withdrawal and Overview
+keeps the current completion hold under **Held for review**, even when the
+stopped landing and hold name the same run. The independent task-history entry
+remains visible in either case.
+
 A held claimed leaf (an owner landing under
 `workflow.distributed_completion = "done"`) ends its run `held`
 (`delivery_completion_held`), not `failed`. It is an exception only to that

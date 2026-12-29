@@ -15,6 +15,7 @@ use orbit_common::text::floor_char_boundary;
 use serde_json::{Value, json};
 
 use super::MAX_CHECKOUT_LOG_SCAN_BYTES;
+use super::terminal::strip_ansi_sequences;
 
 const MAX_UNIT_BYTES: usize = 262_144;
 
@@ -490,48 +491,4 @@ fn timestamp_payload(text: &str) -> Option<(&str, &str)> {
     text.split_once(' ').filter(|(prefix, _)| {
         prefix.ends_with('Z') && prefix.contains('T') && !prefix.contains('\t')
     })
-}
-
-/// CSI/OSC sequences only. The raw log line remains in the task description.
-///
-/// Walks characters rather than bytes: a truncated or malformed escape in a
-/// runner log must not split a multi-byte character.
-pub fn strip_ansi_sequences(input: &str) -> String {
-    // Unstyled runner lines need no character-by-character reconstruction.
-    if !input.contains('\u{1b}') {
-        return input.to_owned();
-    }
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch != '\u{1b}' {
-            out.push(ch);
-            continue;
-        }
-        match chars.next() {
-            // CSI: parameters and intermediates, then one final character.
-            Some('[') => {
-                for ch in chars.by_ref() {
-                    if ('\u{40}'..='\u{7e}').contains(&ch) {
-                        break;
-                    }
-                }
-            }
-            // OSC: runs to BEL or the ST terminator.
-            Some(']') => {
-                while let Some(ch) = chars.next() {
-                    if ch == '\u{07}' {
-                        break;
-                    }
-                    if ch == '\u{1b}' && chars.peek() == Some(&'\\') {
-                        chars.next();
-                        break;
-                    }
-                }
-            }
-            // A lone escape, or a two-character sequence: drop both.
-            _ => {}
-        }
-    }
-    out
 }

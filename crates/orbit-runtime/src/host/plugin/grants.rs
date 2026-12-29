@@ -105,8 +105,8 @@ use std::path::{Path, PathBuf};
 use super::content::{PluginContentConsent, PluginFilesConsent};
 use super::paths::{plugin_install_root, plugin_namespace_dir};
 use super::witness_file::{
-    GRANT_WITNESS_DIR, check_witness_directories, read_witness_text, remove_witness,
-    write_witness_text,
+    GRANT_WITNESS_DIR, WritableWitnessDirectories, check_witness_directories, read_witness_text,
+    remove_witness, write_witness_text,
 };
 
 /// Reserved leaf for invalid row names. A leading dot cannot be a valid
@@ -615,6 +615,14 @@ pub fn verify_recorded_grants(
                      the record was removed)",
                     path.display()
                 ),
+            ));
+        }
+        // Enabling again meets the same check, so only the repair is named.
+        Err(error) if WritableWitnessDirectories::caused(&error) => {
+            return Err(format!(
+                "plugin '{}' is refused: this Orbit will not trust its authorization record while \
+                 other users can write beside it. {error}",
+                installed.name
             ));
         }
         Err(error) => {

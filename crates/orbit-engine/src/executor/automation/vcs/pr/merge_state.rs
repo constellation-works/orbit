@@ -30,7 +30,10 @@ pub(in crate::executor::automation::vcs) struct PrMergeBlock {
 }
 
 impl PrMergeBlock {
-    fn held(reason: impl Into<String>, refusal: DeliveryRefusal) -> Self {
+    pub(in crate::executor::automation::vcs) fn held(
+        reason: impl Into<String>,
+        refusal: DeliveryRefusal,
+    ) -> Self {
         Self {
             reason: reason.into(),
             refusal: Some(refusal),
