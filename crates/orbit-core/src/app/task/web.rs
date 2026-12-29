@@ -157,6 +157,10 @@ fn apply(
             super::transition::reopen_from_dashboard(runtime, &id, actor)
                 .map(|answer| outcome(Outcome::Answer(answer)))
         }
+        DashboardAction::AnswerListed { entry, answer } => {
+            super::transition::answer_listed(runtime, &entry, answer, actor, unnamed())
+                .map(|answer| outcome(Outcome::Answer(answer)))
+        }
         DashboardAction::Add {
             input,
             ignored_legacy_comment,

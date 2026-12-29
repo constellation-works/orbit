@@ -24,6 +24,7 @@ use super::drain_promotion::{ExplicitAssessmentReuse, PromotionPolicy, classify_
 use super::feasibility::SANDBOXED_GIT_METADATA;
 use super::{CONTRACT_CONFLICTS, VALIDATION_TOOL_WARNINGS};
 use crate::app::task::get_task_history;
+use crate::app::task::has_open_plugin_decision;
 use crate::app::task::pilot::observe_pilot_dependency_closure;
 use crate::app::task::pilot::observe_task_pilot_comments;
 use crate::app::task::pilot::pilot_dependency_closure;
@@ -168,6 +169,51 @@ pub(crate) fn resident_promotion_assessment(
             Err(refused("the proposal needs a current, clean task pilot"))
         }
     }
+}
+
+/// Why `task` cannot start by one answer given to several proposals, or `None`
+/// when its checks passed. Such an answer shows only names, so everything the
+/// operator's own approval of one proposal overrides or warns about refuses it
+/// here: a tag or a rule that keeps the task for a person, an open question, a
+/// missing footprint, and any pilot warning. The caller holds the task's lock.
+pub(crate) fn listed_start_refusal(
+    rt: &crate::runtime::Run,
+    task: &Task,
+) -> Result<Option<String>, OrbitError> {
+    if let Some(hold) = auto_approval_hold(rt.base().approval_hold_tags(), &task.tags) {
+        return Ok(Some(format!(
+            "its tag `{}` keeps it for a person",
+            hold.tag
+        )));
+    }
+    if let Some(hold) = super::stable_tier_breaking_hold(rt.host(), task, &|| {
+        get_task_history(rt.stored(), &task.id)
+    })? {
+        return Ok(Some(hold.detail()));
+    }
+    if has_open_plugin_decision(rt.stored(), task)? {
+        return Ok(Some("a question about it is still open".into()));
+    }
+    if super::verified_no_diff(rt.stored(), &task.id, task.status, &task.tags)?.is_some() {
+        return Ok(Some("the task pilot found that it needs no change".into()));
+    }
+    if let Some(gap) =
+        super::approval_readiness_gap(&task.tags, &task.context_files, task.complexity)
+    {
+        return Ok(Some(format!("it is not ready to start ({gap})")));
+    }
+    match classify_reuse(rt, task, true, PromotionPolicy::ResidentHeld)? {
+        ExplicitAssessmentReuse::Promote { .. } => {}
+        ExplicitAssessmentReuse::Hold { reason, .. } => {
+            return Ok(Some(format!("the task pilot holds it ({reason})")));
+        }
+        ExplicitAssessmentReuse::NotReusable => {
+            return Ok(Some("it has no current task pilot result".into()));
+        }
+    }
+    let comments = super::get_task_pilot_comments(rt.stored(), &task.id)?;
+    Ok(latest_warning_audit(task.status, &comments)
+        .map(|_| "the task pilot has a warning about it".into()))
 }
 
 /// Holding pilot findings for a task, resolving assessment artifacts as

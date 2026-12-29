@@ -137,9 +137,9 @@ pub use promotion::task_pilot_warning_findings;
 pub(crate) use promotion::{
     APPROVAL_HOLD_TAG, DECISION_PENDING, FOOTPRINT_UNRESOLVED, HeldPilotWarnings,
     PILOT_HOLD_CLEARANCE_SUMMARY, PromotionFindings, auto_approval_hold, configured_hold_tag,
-    drops_auto_approval_hold, held_pilot_warnings, observe_held_pilot_warnings,
-    observe_task_pilot_warning_findings, promotion_findings, recommendation_has_evidence,
-    resident_promotion_assessment, warning_hold_findings,
+    drops_auto_approval_hold, held_pilot_warnings, listed_start_refusal,
+    observe_held_pilot_warnings, observe_task_pilot_warning_findings, promotion_findings,
+    recommendation_has_evidence, resident_promotion_assessment, warning_hold_findings,
 };
 pub(crate) use request::PilotRequestMode;
 pub use request::{

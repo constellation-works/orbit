@@ -3,6 +3,7 @@
 //! closes, so these run the owner's real passes over it.
 
 use orbit_core::app::task;
+use orbit_core::runtime::Run;
 use orbit_types::task::{
     CLAIM_REVOKED_EVENT, OPERATOR_TASK_CLOSED_EVENT, OPERATOR_TASK_REOPENED_EVENT, TaskRelation,
     TaskRelationType, reopening_holds,
@@ -21,8 +22,8 @@ crate::scenario_table!(
 );
 
 /// One dashboard write of `task` in a session that is the operator's or not.
-fn press(
-    fx: &Fixture,
+pub(crate) fn press(
+    runtime: &Run,
     operator: bool,
     verb: &'static str,
     task: &str,
@@ -30,7 +31,7 @@ fn press(
 ) -> Result<(), String> {
     task::exec(
         &orbit_core::composition::core_for_session(
-            fx.runtime.clone(),
+            runtime.clone(),
             orbit_core::app::Session::new(operator),
         ),
         task::Command::dashboard(task::DashboardWrite {
@@ -61,7 +62,7 @@ fn close(fx: &Fixture, id: &str) {
         .unwrap();
         let id = id.to_string();
         press(
-            fx,
+            &fx.runtime,
             true,
             "close",
             &id.clone(),
@@ -75,10 +76,10 @@ fn close(fx: &Fixture, id: &str) {
     assert_eq!(fx.status(id), Done);
 }
 
-fn reopen(fx: &Fixture, id: &str) -> Result<(), String> {
+pub(super) fn reopen(fx: &Fixture, id: &str) -> Result<(), String> {
     let id = id.to_string();
     press(
-        fx,
+        &fx.runtime,
         true,
         "reopen",
         &id.clone(),
@@ -109,7 +110,7 @@ fn agent_moves(fx: &Fixture, id: &str, status: &str, documents: bool) -> Result<
     .map_err(|error| error.to_string())
 }
 
-fn merged_in_review(fx: &Fixture, number: u64) -> String {
+pub(super) fn merged_in_review(fx: &Fixture, number: u64) -> String {
     let id = fx.add_task("Merged and in review", Review, &[number]);
     fx.merge(number, &id, BOT, &fx.base);
     id
@@ -278,7 +279,7 @@ fn only_the_operator_reopens() {
     let id = merged_in_review(&fx, 76);
     close(&fx, &id);
     let action = task::DashboardAction::Reopen { id: id.clone() };
-    press(&fx, false, "reopen", &id, action).unwrap_err();
+    press(&fx.runtime, false, "reopen", &id, action).unwrap_err();
     for status in ["review", "backlog"] {
         agent_moves(&fx, &id, status, true).expect_err(status);
     }

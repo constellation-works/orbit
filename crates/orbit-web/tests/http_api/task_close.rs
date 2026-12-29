@@ -520,3 +520,96 @@ fn dashboard_task_close_is_taken_back_once_and_only_by_the_operator() {
         },
     );
 }
+
+#[test]
+fn dashboard_task_close_for_eight_tasks_leaves_out_the_two_that_changed() {
+    isolated(
+        "task_close::dashboard_task_close_for_eight_tasks_leaves_out_the_two_that_changed",
+        || {
+            let fixture = Fixture::new();
+            let repo = fixture.work.parent().unwrap();
+            let git = |args: &[&str]| {
+                let identity = [
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=f@example.invalid",
+                ];
+                let output = crate::git_test_support::command()
+                    .args(identity)
+                    .args(args)
+                    .current_dir(repo)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "git {args:?}: {output:?}");
+            };
+            git(&["init", "-q", "-b", "agent-main"]);
+            let ids: Vec<String> = (0..8)
+                .map(|n| {
+                    let id = seed_task(&fixture, &format!("Merged {n}"), TaskStatus::Review);
+                    let message = format!("feat: Merged {n} [{id}]");
+                    git(&["commit", "-q", "--allow-empty", "-m", &message]);
+                    id
+                })
+                .collect();
+            let stored = |id: &str| task::get_task(fixture.runtime.stored(), id).unwrap();
+            let shown: Vec<Value> = ids
+                .iter()
+                .map(|id| json!({ "id": id, "version": stored(id).updated_at }))
+                .collect();
+            let changer = fixture.server(true);
+            for id in &ids[..2] {
+                json_ok(changer.send(
+                    "PATCH",
+                    &format!("/api/tasks/{id}?workspace=ws_http_fixture"),
+                    json!({ "title": "Changed meanwhile" }),
+                ));
+            }
+            let all = || ids.iter().map(|id| stored(id)).collect::<Vec<_>>();
+            let before = all();
+            let uri = "/api/tasks/answer?workspace=ws_http_fixture";
+            let list = json!({ "answer": "close_merged", "tasks": shown });
+
+            // Without the operator, and with any other answer, nothing is read
+            // as a list.
+            let denied = fixture.server(false).send("POST", uri, list.clone());
+            assert_eq!(denied.status().as_u16(), 403);
+            let server = fixture.server(true);
+            for answer in ["reject", "archive", "merge", "close", "settle_merged"] {
+                let body = json!({ "answer": answer, "tasks": shown });
+                let refused = server.send("POST", uri, body);
+                assert_eq!(refused.status().as_u16(), 400, "{answer}");
+            }
+            for tasks in [json!([]), json!([shown[2], { "id": ids[3] }])] {
+                let body = json!({ "answer": "close_merged", "tasks": tasks });
+                assert_eq!(server.send("POST", uri, body).status().as_u16(), 400);
+            }
+            assert_eq!(all(), before);
+
+            let answered = json_ok(server.send("POST", uri, list.clone()));
+            let results = answered["results"].as_array().unwrap();
+            assert_eq!(results.len(), 8);
+            for (n, result) in results.iter().enumerate() {
+                assert_eq!(result["id"], ids[n]);
+                assert_eq!(result["done"], n >= 2, "{result}");
+                if n < 2 {
+                    let reason = result["reason"].as_str().unwrap();
+                    assert!(reason.contains("changed since it was shown"), "{reason}");
+                    assert_eq!(stored(&ids[n]), before[n]);
+                } else {
+                    assert_eq!(result["status"], "done");
+                    assert_eq!(stored(&ids[n]).status, TaskStatus::Done);
+                }
+            }
+
+            let after = all();
+            let again = json_ok(server.send("POST", uri, list));
+            let results = again["results"].as_array().unwrap();
+            assert!(
+                results.iter().all(|result| result["done"] == false),
+                "{again}"
+            );
+            assert_eq!(all(), after);
+        },
+    );
+}

@@ -218,6 +218,15 @@ pub const DASHBOARD_TASK_REOPEN: GovernedOperation = GovernedOperation {
     rationale: "done is final for everyone else; only the operator takes back a close they made",
 };
 
+/// Give several tasks the same answer with one press.
+pub const DASHBOARD_TASK_ANSWER_LIST: GovernedOperation = GovernedOperation {
+    id: "task.answer_list",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "one press closes or starts several tasks; only the operator answers for all of them",
+};
+
 /// Requeue a blocked task from the dashboard, keeping or discarding its candidate.
 pub const DASHBOARD_TASK_REQUEUE: GovernedOperation = GovernedOperation {
     id: "task.requeue",

@@ -20,10 +20,11 @@ use super::bundle_publication::PublicationRestoreOutcome;
 use super::dispatch::unexpected_outcome;
 use super::{
     AttachmentPolicy, DashboardClose, DecisionApplyTool, DecisionChannelInfo,
-    ExternalMergeSettlement, InfraBlockedTask, LockContentionReport, PostDeployOperatorRecord,
-    ProposedTaskInput, PublicationInspection, PublicationPublishOutcome, ScreenedTaskWrite,
-    TaskCreateInput, TaskListFilter, TaskListQuery, TaskPage, TaskResidentTicket,
-    TaskRiskinessEstimator, TaskRow, TaskUpdateInput, TaskWriteMetadata, TransientInfraBlockedTask,
+    ExternalMergeSettlement, InfraBlockedTask, ListedAnswer, ListedTask, LockContentionReport,
+    PostDeployOperatorRecord, ProposedTaskInput, PublicationInspection, PublicationPublishOutcome,
+    ScreenedTaskWrite, TaskCreateInput, TaskListFilter, TaskListQuery, TaskPage,
+    TaskResidentTicket, TaskRiskinessEstimator, TaskRow, TaskUpdateInput, TaskWriteMetadata,
+    TransientInfraBlockedTask,
 };
 use crate::app::exec::DashboardOrigin;
 use crate::migrate::task_bundle::{
@@ -138,6 +139,7 @@ impl Command<'static> {
             }
             DashboardAction::Close { .. }
             | DashboardAction::Reopen { .. }
+            | DashboardAction::AnswerListed { .. }
             | DashboardAction::Archive { .. }
             | DashboardAction::SettleMerged { .. }
             | DashboardAction::PilotAdmission { .. }
@@ -319,6 +321,8 @@ pub enum DashboardOperation {
     Close,
     /// Take back a close made on the dashboard.
     Reopen,
+    /// Give several tasks the same answer.
+    AnswerList,
     /// Requeue a blocked task or discard its published candidate.
     Requeue,
     /// Settle a task whose delivery pull request merged outside Orbit.
@@ -346,6 +350,13 @@ pub enum DashboardAction {
     Reopen {
         /// The task.
         id: String,
+    },
+    /// Give one task of a list the answer all of them get.
+    AnswerListed {
+        /// The task, as the operator saw it.
+        entry: ListedTask,
+        /// The answer.
+        answer: ListedAnswer,
     },
     /// Create a task.
     Add {

@@ -71,6 +71,7 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
             "/tasks/completion-by-complexity",
             get(tasks::completion_by_complexity),
         )
+        .route("/tasks/answer", post(tasks::answer_task_list))
         .route("/tasks/create", post(tasks::create::create_proposal))
         .route("/tasks/all", get(workspaces::list_all_tasks))
         .route("/tasks/search", get(task_search::search_dashboard_tasks))
