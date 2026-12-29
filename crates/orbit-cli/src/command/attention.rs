@@ -34,7 +34,7 @@ impl Args for AttentionCommand {
                 "Block until the attention delta since --since is non-empty or its degraded set \
                  changes, or the timeout passes.\n\nThe caller needs a grant from a session: call \
                  orbit_attention with wait_grant true over MCP from a session bound to the intended \
-                 host's workspace (a federated fan-out read refuses wait_grant and mints no grant) \
+                 host's workspace (a federated fan-out read refuses wait_grant) \
                  and export the returned token as ORBIT_ATTENTION_WAIT_TOKEN. Without one the wait \
                  is refused.\n\nExit codes: 0 \
                  changed items (printed with the next cursor), 3 timeout with no change, 4 degraded \
