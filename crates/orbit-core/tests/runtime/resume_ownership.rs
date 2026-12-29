@@ -1363,3 +1363,247 @@ fn resume_coupling_decodes_typed_and_legacy_history_and_governs_cleanup_ownershi
         "review tasks remain untouched on resumed run failure"
     );
 }
+
+#[test]
+fn resume_refuses_blocked_task_overlapping_execution_claim_until_holder_finishes() {
+    if run_isolated_test(
+        "resume_ownership::resume_refuses_blocked_task_overlapping_execution_claim_until_holder_finishes",
+    ) {
+        return;
+    }
+    use orbit_store::contract::{
+        AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase,
+        ExecutionLocation as ClaimLocation,
+    };
+
+    let fx = Fixture::new();
+    let repo = fx._root.path().join("repo");
+    std::fs::write(repo.join("shared.rs"), "fn shared() {}\n").unwrap();
+    let holder = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Claim holder".into(),
+            description: "Holds a live execution claim on shared.rs.".into(),
+            acceptance_criteria: vec!["Holder completes.".into()],
+            plan: "1. Hold shared.rs.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::InProgress),
+            context_files: vec!["file:shared.rs".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let blocked_task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Blocked resume candidate".into(),
+            description: "Blocked by its own failed lineage run.".into(),
+            acceptance_criteria: vec!["Resumes after overlap clears.".into()],
+            plan: "1. Resume once holder finishes.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::Backlog),
+            context_files: vec!["file:shared.rs".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+
+    let local_jobs = fx.located(fx.local.clone());
+    let source = fx.failed_run(&local_jobs, &blocked_task, "placeholder", None);
+    let source_input = json!({
+        "task_ids": [blocked_task],
+        "job_run_id": source,
+        "completion": "done",
+    });
+    fx.stamp_input(&source, &source_input);
+    let mut source_state = PipelineState::new(source.clone(), JOB.into(), source_input);
+    let worktree = fx._root.path().join("worktree");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let worktree_output = json!({
+        "job_run_id": source,
+        "batch_id": source,
+        "workspace_path": worktree,
+        "task_ids": [blocked_task],
+    });
+    source_state.record_step(0, JobRunState::Success, Some(worktree_output.clone()), None);
+    source_state.record_pipeline_output("worktree", worktree_output);
+    fx.jobs.write_run_state(&source, &source_state).unwrap();
+    fx.bind(&blocked_task, &source);
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &blocked_task,
+            orbit_engine::TaskAutomationUpdate {
+                status: Some(TaskStatus::Blocked),
+                status_event: Some("pr_failure_handoff".into()),
+                status_note: Some(resume_handoff_note("pr_failure_handoff", &source)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    // Insert a live execution claim owned by another task on the same file.
+    let holder_run_id = "jrun-holder-overlap";
+    let claim = ExecutionClaim {
+        claim_id: "claim-resume-overlap".into(),
+        task_id: holder.id.clone(),
+        request_id: "req-resume-overlap".into(),
+        executed_on: ClaimLocation {
+            machine_id: LOCAL_MACHINE.into(),
+            machine_name: None,
+        },
+        run_context: AdmissionRunContext {
+            run_id: holder_run_id.into(),
+            job_name: JOB.into(),
+            machine_name: None,
+        },
+        footprint: vec!["file:shared.rs".into()],
+        reservation_id: "res-resume-overlap".into(),
+        reservation_expires_at: (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+        phase: ExecutionClaimPhase::Running,
+        repair: None,
+    };
+    let workspace_id = fx.runtime.base().workspace_id().unwrap();
+    let db_path = fx.runtime.base().global_root().join("orbit.db");
+    let connection = rusqlite::Connection::open(&db_path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
+             VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
+            rusqlite::params![
+                workspace_id,
+                claim.claim_id,
+                serde_json::to_string(&claim).unwrap(),
+                Utc::now().to_rfc3339()
+            ],
+        )
+        .unwrap();
+    drop(connection);
+
+    let runs_before = fx.jobs.list_job_runs(JOB).unwrap();
+    let source_state_before = fx.jobs.read_run_state(&source).unwrap().unwrap();
+    let task_before = task::get_task(fx.runtime.stored(), &blocked_task).unwrap();
+    let history_before = task::get_task_history(fx.runtime.stored(), &blocked_task).unwrap();
+    let artifacts_before = task::get_task_artifacts(fx.runtime.stored(), &blocked_task).unwrap();
+
+    // 1. Blocked task overlapping the live claim is refused before any run starts.
+    let error =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+            .expect_err("resume must refuse when a blocked task cannot be readmitted");
+    let OrbitError::JobValidation(message) = error else {
+        panic!("expected JobValidation refusal before run insert: {error}");
+    };
+    assert!(message.contains(&blocked_task), "{message}");
+    assert!(message.contains(&holder.id), "{message}");
+    assert!(message.contains(holder_run_id), "{message}");
+    assert!(
+        message.contains("Wait for the holding run to finish"),
+        "refusal must say what clears the overlap: {message}"
+    );
+    assert_eq!(
+        fx.jobs.list_job_runs(JOB).unwrap().len(),
+        runs_before.len(),
+        "no resumed or recovery run is inserted"
+    );
+    assert_eq!(
+        fx.jobs.read_run_state(&source).unwrap().unwrap(),
+        source_state_before,
+        "source run state is unchanged"
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &blocked_task).unwrap(),
+        task_before,
+        "task status and binding are unchanged"
+    );
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), &blocked_task).unwrap(),
+        history_before,
+        "task history is unchanged"
+    );
+    assert_eq!(
+        task::get_task_artifacts(fx.runtime.stored(), &blocked_task).unwrap(),
+        artifacts_before,
+        "task artifacts are unchanged"
+    );
+
+    // 2. A task already in `in_progress` (accepted by delivery steps) still
+    //    resumes even when the overlapping claim blocks recoupling/restamp.
+    let in_progress_task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Already in-progress resume candidate".into(),
+            description: "Already in a delivery-accepted status.".into(),
+            acceptance_criteria: vec!["Still resumes with overlap warning.".into()],
+            plan: "1. Resume while overlap exists.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::Backlog),
+            context_files: vec!["file:shared.rs".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let ip_source = fx.failed_run(&local_jobs, &in_progress_task, "placeholder", None);
+    let ip_input = json!({
+        "task_ids": [in_progress_task],
+        "job_run_id": ip_source,
+        "completion": "done",
+    });
+    fx.stamp_input(&ip_source, &ip_input);
+    let mut ip_state = PipelineState::new(ip_source.clone(), JOB.into(), ip_input);
+    let ip_worktree = json!({
+        "job_run_id": ip_source,
+        "batch_id": ip_source,
+        "workspace_path": worktree,
+        "task_ids": [in_progress_task],
+    });
+    ip_state.record_step(0, JobRunState::Success, Some(ip_worktree.clone()), None);
+    ip_state.record_pipeline_output("worktree", ip_worktree);
+    fx.jobs.write_run_state(&ip_source, &ip_state).unwrap();
+    fx.bind(&in_progress_task, &ip_source);
+    let ip_resumed =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &ip_source, Some("operator"), None)
+            .expect("an already in-progress task still resumes when overlap blocks reconciliation");
+    assert_eq!(
+        fx.jobs
+            .get_job_run(&ip_resumed.run_id)
+            .unwrap()
+            .unwrap()
+            .retry_source_run_id,
+        Some(ip_source),
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &in_progress_task)
+            .unwrap()
+            .status,
+        TaskStatus::InProgress
+    );
+
+    // 3. Once the holder claim clears, the exact same resume succeeds and
+    //    readmits the blocked task.
+    let connection = rusqlite::Connection::open(&db_path).unwrap();
+    connection
+        .execute(
+            "DELETE FROM task_coordination_rows WHERE workspace_id = ?1 AND row_id = ?2",
+            rusqlite::params![workspace_id, claim.claim_id],
+        )
+        .unwrap();
+    drop(connection);
+    let resumed =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+            .expect("resume succeeds once the holding execution claim finishes");
+    assert_eq!(
+        fx.jobs
+            .get_job_run(&resumed.run_id)
+            .unwrap()
+            .unwrap()
+            .retry_source_run_id,
+        Some(source.clone()),
+    );
+    let readmitted = task::get_task(fx.runtime.stored(), &blocked_task).unwrap();
+    assert_eq!(readmitted.status, TaskStatus::InProgress);
+    assert_eq!(readmitted.job_run_id.as_deref(), Some(source.as_str()));
+}
