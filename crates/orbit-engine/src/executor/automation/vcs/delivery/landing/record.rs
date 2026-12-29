@@ -1,7 +1,7 @@
 //! Recording landing progress, completion and stops.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{DecisionRequestState, decision_requests_from_history};
+use orbit_types::task::{DecisionRequestState, Task, decision_requests_from_history};
 use orbit_types::workflow::handoff::{
     HandoffCandidate, HandoffDelivery, LandingWaitGate, OwnerLandingRefusal,
     OwnerLandingRefusalKind,
@@ -19,7 +19,7 @@ use crate::executor::automation::vcs::delivery::completion_hold::{
 };
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{PrMergeState, diagnostics};
-use crate::executor::automation::vcs::worktree::Checkout;
+use crate::executor::automation::vcs::worktree::{Checkout, has_origin, refresh_from_origin};
 
 /// What a waiting stop adds once the sweep has no automatic attempt left.
 const AUTOMATIC_RETRIES_SPENT: &str = "the automatic landing attempts for this handoff are used \
@@ -315,15 +315,33 @@ pub(super) fn completion_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironmen
     run_id: &str,
     when: &str,
 ) -> Result<Option<OrbitError>, OrbitError> {
-    if !context.owner_distributed_completion_done {
-        return Ok(None);
-    }
-    let rules = &host.run_settings().completion_hold_rules;
-    if rules.is_empty() {
+    if !rules_apply(host, context) {
         return Ok(None);
     }
     let task = host.get_task(&context.task_id)?;
-    let Some(hold) = evaluate_completion_hold(rules, std::slice::from_ref(&task), changed, run_id)?
+    rule_hold_stop(host, context, &task, changed, run_id, when)
+}
+
+/// Whether the `completion.hold` rules can hold this landing at all: there are
+/// some, the owner completes on its own, and no operator approved the handoff,
+/// which answers them on every path.
+pub(super) fn rules_apply<H: HostEnvironment + ?Sized>(host: &H, context: &LandingPass) -> bool {
+    context.owner_distributed_completion_done
+        && !context.operator_approved
+        && !host.run_settings().completion_hold_rules.is_empty()
+}
+
+/// [`completion_hold_stop`] on a `task` already read, once [`rules_apply`].
+fn rule_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    context: &LandingPass,
+    task: &Task,
+    changed: &ChangedPaths,
+    run_id: &str,
+    when: &str,
+) -> Result<Option<OrbitError>, OrbitError> {
+    let rules = &host.run_settings().completion_hold_rules;
+    let Some(hold) = evaluate_completion_hold(rules, std::slice::from_ref(task), changed, run_id)?
     else {
         return Ok(None);
     };
@@ -351,18 +369,29 @@ fn stop_held<H: ReviewGate + ?Sized>(
     })
 }
 
-/// The holds a landing asks before it completes a delivery it did not merge
-/// or move itself: an open operator decision and, unless an operator approved
-/// the handoff, a recorded completion hold. A merge or branch move by someone
-/// else answers neither, so the attempt stops and leaves the task to
-/// settlement or the operator.
+/// The holds that stand whatever the rules say: an open operator decision and,
+/// unless an operator approved the handoff, a recorded completion hold.
+/// Someone else's merge or branch move answers neither, and neither does the
+/// owner's own, so the attempt stops `when` it would have gone on and leaves
+/// the task to settlement or the operator.
 pub(super) fn standing_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
     host: &H,
     context: &LandingPass,
+    when: &str,
 ) -> Result<Option<OrbitError>, OrbitError> {
     let task = host.get_task(&context.task_id)?;
+    task_hold_stop(host, context, &task, when)
+}
+
+/// [`standing_hold_stop`] on a `task` already read.
+fn task_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
+    host: &H,
+    context: &LandingPass,
+    task: &Task,
+    when: &str,
+) -> Result<Option<OrbitError>, OrbitError> {
     let history = host.get_task_history(&context.task_id)?;
-    let open = decision_requests_from_history(&task, &history, None, chrono::Utc::now())
+    let open = decision_requests_from_history(task, &history, None, chrono::Utc::now())
         .iter()
         .any(|request| request.state == DecisionRequestState::Open);
     let held = if open {
@@ -375,13 +404,11 @@ pub(super) fn standing_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
     let Some(held) = held else {
         return Ok(None);
     };
-    let reason = format!(
-        "the owner's landing stopped before completing a delivery it did not merge: {held}"
-    );
+    let reason = format!("the owner's landing stopped {when}: {held}");
     stop_held(host, context, &reason).map(Some)
 }
 
-/// [`standing_hold_stop`] and then the `completion.hold` rules on the accepted
+/// The standing holds and then the `completion.hold` rules on the accepted
 /// diff, for a candidate found already delivered. A request this owner sent
 /// was judged before it left, so an unresolved one asks nothing.
 pub(super) fn delivered_elsewhere_hold<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
@@ -389,28 +416,31 @@ pub(super) fn delivered_elsewhere_hold<H: RunLifecycle + ReviewGate + HostEnviro
     context: &LandingPass,
     run_id: &str,
 ) -> Result<Option<OrbitError>, OrbitError> {
+    const WHEN: &str = "before completing a delivery it did not merge";
     if context.unresolved_merge_intent.is_some() {
         return Ok(None);
     }
-    if let Some(held) = standing_hold_stop(host, context)? {
+    let task = host.get_task(&context.task_id)?;
+    if let Some(held) = task_hold_stop(host, context, &task, WHEN)? {
         return Ok(Some(held));
     }
-    if context.operator_approved {
+    if !rules_apply(host, context) {
         return Ok(None);
     }
     let settings = host.run_settings();
+    let env = &settings.execution.delivery;
+    let workspace = &context.workspace_path;
+    // A follower's commits may never have reached this checkout. Best effort:
+    // a diff that still cannot be read holds under a `paths` rule.
+    if has_origin(env, workspace) {
+        let _ = refresh_from_origin(env, workspace, &context.candidate.source_branch);
+    }
     let changed = candidate_commit_changed_paths(
-        &Checkout::local(&settings.execution.delivery, &context.workspace_path),
+        &Checkout::local(env, workspace),
         &context.candidate.base.commit,
         &context.candidate.candidate.commit,
     );
-    completion_hold_stop(
-        host,
-        context,
-        &changed,
-        run_id,
-        "before completing a delivery it did not merge",
-    )
+    rule_hold_stop(host, context, &task, &changed, run_id, WHEN)
 }
 
 /// Whether the provider reports the pull request's branch as behind its base,

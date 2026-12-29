@@ -409,7 +409,8 @@ fn auto_land_one(
             step: AUTO_LAND_MERGE_STEP,
             task_id: Some(&id),
         },
-        |_| Ok(()),
+        // The checks above asked for this task; a run may have carried more.
+        |head| super::land::refuse_held_delivery(rt, &id, &expected_base, head, None),
     )? {
         DeliveryMergeOutcome::Merged {
             head_sha,

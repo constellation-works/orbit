@@ -294,40 +294,8 @@ pub fn land_task_pull_request(
         .as_ref()
         .filter(|linked| linked.by_the_operator && linked.link.pull_request == number)
         .map(|linked| linked.link.head_sha.clone());
-    // A hold keeps its task open after any merge, so none is sent for a pull
-    // request whose delivery run carried a held task.
-    let hold_before_merge = |head: &str| {
-        let current = task::get_task(rt.stored(), id)?;
-        let mut delivered = TaskJob(rt).delivery_run_task_ids(id)?;
-        delivered.insert(current.id.clone());
-        for task_id in &delivered {
-            let carried = task::get_task(rt.stored(), task_id)?;
-            let history = task::get_task_history(rt.stored(), task_id)?;
-            let refuse = |hold: String| match task_id == &current.id {
-                true => landing_refused(id, hold),
-                false => landing_refused(id, format_args!("it also delivers {task_id}: {hold}")),
-            };
-            if let Some(hold) = super::interrupted::standing_hold(&carried, &history) {
-                return Err(refuse(hold));
-            }
-            let rules = rt.base().completion_hold_rules();
-            if !rules.is_empty()
-                && approved_head.as_deref() != Some(head)
-                && let Some(hold) = orbit_engine::candidate_completion_hold(
-                    rt.base().env(),
-                    rules,
-                    &carried,
-                    &rt.base().paths().repo_root,
-                    &expected_base,
-                    head,
-                    carried.job_run_id.as_deref().unwrap_or_default(),
-                )?
-            {
-                return Err(refuse(hold.summary()));
-            }
-        }
-        Ok(())
-    };
+    let hold_before_merge =
+        |head: &str| refuse_held_delivery(rt, id, &expected_base, head, approved_head.as_deref());
     let landed = merge_delivery_pull_request(
         rt,
         id,
@@ -503,6 +471,49 @@ pub(super) fn open_delivery_pull_request(
         ),
         (None, _) => OpenDelivery::None,
     })
+}
+
+/// Refuse a merge of `head` into `base` that would land a task a hold keeps:
+/// `id`, or another its newest delivery run carried, since a hold keeps its
+/// task open after any merge. `approved_head` is the head the operator's own
+/// link of `id` approves. It answers the rules for `id` alone.
+pub(super) fn refuse_held_delivery(
+    rt: &Run,
+    id: &str,
+    base: &str,
+    head: &str,
+    approved_head: Option<&str>,
+) -> Result<(), OrbitError> {
+    let mut delivered = TaskJob(rt).delivery_run_task_ids(id)?;
+    delivered.insert(id.to_string());
+    for task_id in &delivered {
+        let task = task::get_task(rt.stored(), task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
+        let own = task_id == id;
+        let refuse = |hold: String| match own {
+            true => landing_refused(id, hold),
+            false => landing_refused(id, format_args!("it also delivers {task_id}: {hold}")),
+        };
+        if let Some(hold) = super::interrupted::standing_hold(&task, &history) {
+            return Err(refuse(hold));
+        }
+        let rules = rt.base().completion_hold_rules();
+        if !rules.is_empty()
+            && !(own && approved_head == Some(head))
+            && let Some(hold) = orbit_engine::candidate_completion_hold(
+                rt.base().env(),
+                rules,
+                &task,
+                &rt.base().paths().repo_root,
+                base,
+                head,
+                task.job_run_id.as_deref().unwrap_or_default(),
+            )?
+        {
+            return Err(refuse(hold.summary()));
+        }
+    }
+    Ok(())
 }
 
 /// Merge at the checked head on the expected target. An owner may also

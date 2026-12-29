@@ -86,6 +86,9 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
         LocalBase::WrongBranch(reason) => return Err(stop(host, context, &reason)?),
         LocalBase::Ready(target) => target,
     };
+    if let Some(held) = standing_hold_stop(host, context, "before merging")? {
+        return Err(held);
+    }
 
     // A fast-forward is a direct landing with no provider identity, so the
     // owner's delivery consumers learn which task it delivered only from an
@@ -217,16 +220,12 @@ pub(super) fn land_already_landed<H: RunLifecycle + ReviewGate + HostEnvironment
     }
     // [ORB-23365] No diff of its own reaches the base here, so only the
     // task's complexity, type and tags can hold this completion.
-    if let Some(held) = standing_hold_stop(host, context)? {
+    const ALREADY: &str = "before completing an already-landed delivery";
+    if let Some(held) = standing_hold_stop(host, context, ALREADY)? {
         return Err(held);
     }
-    if let Some(held) = completion_hold_stop(
-        host,
-        context,
-        &ChangedPaths::NoDiff,
-        run_id,
-        "before merging",
-    )? {
+    if let Some(held) = completion_hold_stop(host, context, &ChangedPaths::NoDiff, run_id, ALREADY)?
+    {
         return Err(held);
     }
     let evidence = json!({
@@ -267,16 +266,11 @@ pub(super) fn land_no_diff<H: RunLifecycle + ReviewGate + HostEnvironment + ?Siz
     }
     // [ORB-23365] As in `pr_complete`, a no-diff completion is held by the
     // task's complexity, type and tags alone.
-    if let Some(held) = standing_hold_stop(host, context)? {
+    const EMPTY: &str = "before completing a delivery with no diff";
+    if let Some(held) = standing_hold_stop(host, context, EMPTY)? {
         return Err(held);
     }
-    if let Some(held) = completion_hold_stop(
-        host,
-        context,
-        &ChangedPaths::NoDiff,
-        run_id,
-        "before merging",
-    )? {
+    if let Some(held) = completion_hold_stop(host, context, &ChangedPaths::NoDiff, run_id, EMPTY)? {
         return Err(held);
     }
     complete_or_hold_stale_evidence(

@@ -21,7 +21,7 @@ use crate::executor::automation::vcs::delivery::landing::observe::{
     adopt_base_update, ensure_no_earlier_merged_pr, pin_for,
 };
 use crate::executor::automation::vcs::delivery::landing::record::{
-    completion_hold_stop, describe, hold_pr, stop_pr, stop_waiting_checks,
+    completion_hold_stop, describe, hold_pr, rules_apply, stop_pr, stop_waiting_checks,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
     LandingBudget, LandingPass, completion_budget_expired, quota_failure, transport_failure,
@@ -422,9 +422,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
         self.completion_hold_checked = true;
         let context = self.context;
-        if !context.owner_distributed_completion_done
-            || self.host.run_settings().completion_hold_rules.is_empty()
-        {
+        if !rules_apply(self.host, context) {
             return Ok(());
         }
         let candidate = &context.candidate;
