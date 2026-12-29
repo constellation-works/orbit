@@ -357,6 +357,8 @@ pub enum DashboardAction {
         entry: ListedTask,
         /// The answer.
         answer: ListedAnswer,
+        /// The label a single answer records.
+        author: String,
     },
     /// Create a task.
     Add {

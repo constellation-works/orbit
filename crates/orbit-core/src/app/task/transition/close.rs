@@ -42,10 +42,6 @@ pub struct DashboardClose {
     pub confirmed_landing: Option<String>,
 }
 
-/// A further condition of a close, given the task and what landed for it.
-pub(super) type CloseAdmission<'a> =
-    dyn Fn(&Task, Option<&TaskLanding>) -> Result<(), OrbitError> + 'a;
-
 fn close_lock_path(rt: &Stored, id: &str) -> Result<std::path::PathBuf, OrbitError> {
     Ok(rt
         .base()
@@ -220,19 +216,6 @@ pub(in crate::app::task) fn close_from_dashboard(
     request: DashboardClose,
     actor: &str,
 ) -> Result<Value, OrbitError> {
-    close_admitted(rt, id, request, actor, &|_, _| Ok(()))
-}
-
-/// [`close_from_dashboard`] with one more condition. `admit` reads the task and
-/// what landed for it under the task lock, before the preview's checks and
-/// again before the write.
-pub(super) fn close_admitted(
-    rt: &Run,
-    id: &str,
-    request: DashboardClose,
-    actor: &str,
-    admit: &CloseAdmission<'_>,
-) -> Result<Value, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     if !request.status.is_terminal() {
         return Err(OrbitError::InvalidInput(
@@ -260,7 +243,6 @@ pub(super) fn close_admitted(
             None
         };
         let task = read_close_task(rt.stored(), id, request.expected_status)?;
-        admit(&task, landing.as_ref())?;
         if landing.is_none()
             && task.status == TaskStatus::Review
             && request.status == TaskStatus::Done
@@ -328,7 +310,6 @@ pub(super) fn close_admitted(
         .map(redact_all);
     let validate_stopped = |params: &TaskUpdateParams| {
         let task = read_close_task(rt.stored(), id, request.expected_status)?;
-        admit(&task, landing.as_ref())?;
         if !close_runs(rt.stored(), &task)?.is_empty() {
             return Err(OrbitError::InvalidInput(
                 "A run is still active. Refresh and retry task closure.".into(),

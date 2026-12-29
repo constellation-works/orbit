@@ -76,6 +76,8 @@ mod incident_lists;
 mod job_failure_streaks;
 #[path = "http_api/job_run_lists.rs"]
 mod job_run_lists;
+#[path = "http_api/listed_answer.rs"]
+mod listed_answer;
 #[path = "http_api/log.rs"]
 mod log;
 #[path = "http_api/log_render.rs"]

@@ -52,13 +52,13 @@ The per-task **Settle merged PR** action (`POST /api/tasks/{id}/settle-merged`) 
 
 A reopened task is held for the operator, because its merged pull request would otherwise settle it again on the next pass. While the newest status change is `operator_task_reopened`, the store refuses every other writer's status change (`reopening_holds` in `crates/orbit-types/src/task/reopening.rs`; no task write begins without stating its status, `StatusWrite`), the settlement pass skips the task, and the owner's landing merges nothing for it. The operator's next close or other status change ends the hold.
 
-**One answer for several tasks** (`POST /api/tasks/answer`, operator only) gives each listed task the same answer: `{"answer": …, "tasks": [{"id": …, "version": …}]}`, for 1 to 100 tasks. `version` is the `updated_at` the page showed. The two answers are `close_merged` and `start_proposal`; any other answer, or a malformed entry, refuses the whole list, so an answer that cannot be taken back is never given to several tasks at once.
+**One answer for several tasks** (`POST /api/tasks/answer`, operator only) gives each listed task the same answer: `{"answer": …, "tasks": [{"id": …, "version": …, "request": …}]}`, for 1 to 100 tasks. `version` is the `updated_at` the page showed, and `request` the open decision request it showed for the task. The one answer is `start_proposal`; any other answer, or a malformed entry, refuses the whole list, so an answer that cannot be taken back is never given to several tasks at once. Merged tasks are closed one at a time: what waits for the operator there has something against it, which a list would hide.
 
-Each task goes through the single answer's own path and leaves the same record. A list shows only names, so it admits less than a single answer does. The conditions are read under the task's lock, before the write (`crates/orbit-core/src/app/task/transition/listed.rs`):
+A list is not a second way to answer. Each entry is the press that answers its request alone (`press_decision` in `crates/orbit-core/src/app/task/web.rs`), so the same caller is allowed, the request closes and the record is the same. A list shows only names, so it admits less than a single press does. The conditions are read before the task's lock and again under it (`crates/orbit-core/src/app/task/transition/listed.rs`):
 
-- Both: the task is unchanged since it was shown. A list sent twice therefore does nothing the second time.
-- `close_merged`: a merge is known; no criterion is open on the newest report; settlement has not refused the merge; the operator has not reopened the task; the task has no hold, and Attention shows no review hold for it (`current_review_hold`), such as a completion rule; no worker has a claim on it; no run is active.
-- `start_proposal`: the task pilot's result is current and has no warning, not even advice. Nothing keeps the task for a person: `no-auto-approve`, `no-drain` (which every held task has), a tag in `workflow.approval_hold_tags`, a breaking change that waits for sign-off, or an open question.
+- The task and its request are as they were shown. A list sent twice therefore does nothing the second time.
+- The request is the only open one about the task. It asks to approve this proposal, offers a plain `approve` and recommends nothing else.
+- The task pilot's result is current and has no warning, not even advice. Nothing keeps the task for a person: `no-auto-approve`, `no-drain` (which every held task has), a tag in `workflow.approval_hold_tags`, or a breaking change that waits for sign-off.
 
 The reply is `{"results": [{"id": …, "done": true, "status": …} | {"id": …, "done": false, "reason": …}]}` in the order sent. One refusal changes nothing for the others.
 

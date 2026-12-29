@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use super::TaskPort;
 #[cfg(unix)]
 use crate::app::run::active_cancellation_request;
-use crate::app::run::current_review_hold;
 use crate::app::run::delivery_attention;
 use crate::app::run::delivery_attention_map;
 use crate::app::run::escalation_triage_eligibility_json;
@@ -147,15 +146,6 @@ impl TaskRunReadPort for TaskPort<'_> {
             .as_ref()
             .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done));
         Ok(live || authorized)
-    }
-
-    fn review_hold_reason(
-        &self,
-        task: &Task,
-        history: &[TaskHistoryEntry],
-    ) -> Result<Option<String>, OrbitError> {
-        let hold = current_review_hold(self.0.stored(), task, history)?;
-        Ok(hold.map(|hold| hold.reason))
     }
 
     fn pr_repairs_spent(

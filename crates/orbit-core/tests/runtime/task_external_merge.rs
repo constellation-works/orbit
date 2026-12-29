@@ -11,7 +11,6 @@ mod base_ci_run;
 mod close_refusal;
 mod close_without_landing;
 mod landing_stop;
-mod listed_close;
 mod manual_link;
 mod owed_evidence;
 #[cfg(unix)]

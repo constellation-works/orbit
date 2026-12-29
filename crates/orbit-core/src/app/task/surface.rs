@@ -179,7 +179,7 @@ fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, S
             }),
         )),
         DashboardAction::Reopen { id } => Some((DashboardOperation::Reopen, id.clone(), json!({}))),
-        DashboardAction::AnswerListed { entry, answer } => Some((
+        DashboardAction::AnswerListed { entry, answer, .. } => Some((
             DashboardOperation::AnswerList,
             entry.id.clone(),
             json!({ "answer": answer }),

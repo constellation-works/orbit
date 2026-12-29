@@ -1,21 +1,17 @@
 //! One answer the operator gives to several tasks with one press.
 //!
-//! Each task is answered through the path a single answer takes, so it is
-//! checked and recorded the same way. A list shows only names, so it admits
-//! less: the task must be exactly as the operator saw it, and whatever needs a
-//! look of its own is refused and left for a single answer.
+//! Each entry is a decision request, answered by the press that answers one
+//! alone, so it is checked and recorded the same way. A list shows only names,
+//! so it admits less: the task must be exactly as the operator saw it, and
+//! whatever needs a look of its own is refused and left for a single answer.
 
 use chrono::{DateTime, Utc};
-use orbit_types::task::reopening_holds;
-use orbit_types::workflow::UnmetCriteriaReport;
+use orbit_types::task::{DecisionGate, DecisionRequest, DecisionRequestState};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use super::*;
-use crate::app::port::TaskJob;
+use crate::app::task;
 use crate::app::task::pilot::listed_start_refusal;
-use crate::app::task::what_landed::TaskLanding;
-use crate::app::task::{self, TaskRunReadPort, TaskUpdateIdentity};
 use crate::runtime::Run;
 
 /// The answers several tasks may share. An answer that cannot be taken back is
@@ -23,11 +19,17 @@ use crate::runtime::Run;
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ListedAnswer {
-    /// Close a task in review whose change is merged and that has no open
-    /// criterion.
-    CloseMerged,
     /// Start a proposal whose checks passed.
     StartProposal,
+}
+
+impl ListedAnswer {
+    /// The answer of each entry's request that this one gives.
+    pub fn answer_id(self) -> &'static str {
+        match self {
+            Self::StartProposal => "approve",
+        }
+    }
 }
 
 /// One task of a list, as the operator saw it.
@@ -38,111 +40,66 @@ pub struct ListedTask {
     pub id: String,
     /// The `updated_at` of the task that was shown. Every write moves it.
     pub version: DateTime<Utc>,
+    /// The open request that asked the operator about the task.
+    pub request: String,
 }
 
-/// Give `entry` the answer, or refuse it and leave the task as it is.
-pub(in crate::app::task) fn answer_listed(
+/// Refuse `entry` when it needs an answer of its own. `request` is the one the
+/// entry names, as it is read now.
+pub(in crate::app::task) fn admit_listed(
     rt: &Run,
     entry: &ListedTask,
     answer: ListedAnswer,
-    actor: &str,
-    identity: TaskUpdateIdentity,
-) -> Result<Value, OrbitError> {
-    // Read before the forge is asked, so a list sent twice asks it nothing.
-    ensure_as_shown(&task::get_task(rt.stored(), &entry.id)?, entry)?;
-    match answer {
-        ListedAnswer::CloseMerged => {
-            let request = DashboardClose {
-                expected_status: TaskStatus::Review,
-                status: TaskStatus::Done,
-                force: false,
-                review_approval: true,
-                note: None,
-                execution_summary: None,
-                confirmed_runs: Some(Vec::new()),
-                confirmed_landing: None,
-            };
-            close::close_admitted(rt, &entry.id, request, actor, &|task, landing| {
-                ensure_as_shown(task, entry)?;
-                match merged_close_refusal(rt, task, landing)? {
-                    None => Ok(()),
-                    Some(reason) => Err(refused(&task.id, &reason)),
-                }
-            })
-        }
-        ListedAnswer::StartProposal => {
-            let started = task::with_task_write_locked(rt.stored(), &entry.id, || {
-                let task = task::get_task(rt.stored(), &entry.id)?;
-                ensure_as_shown(&task, entry)?;
-                if task.status != TaskStatus::Proposed {
-                    return Err(refused(&task.id, "it is not a proposal"));
-                }
-                if let Some(reason) = listed_start_refusal(rt, &task)? {
-                    return Err(refused(&task.id, &reason));
-                }
-                approve_task_for_dashboard(rt, &task.id, None, None, None, identity)
-            })?;
-            Ok(json!({ "status": started.status }))
-        }
+    request: &DecisionRequest,
+) -> Result<(), OrbitError> {
+    let refused = |reason: &str| {
+        Err(OrbitError::InvalidInput(format!(
+            "Task {} needs an answer of its own: {reason}. Nothing was changed.",
+            entry.id
+        )))
+    };
+    if request.task_id != entry.id {
+        return refused("the request belongs to another task");
     }
-}
-
-fn refused(id: &str, reason: &str) -> OrbitError {
-    OrbitError::InvalidInput(format!(
-        "Task {id} needs an answer of its own: {reason}. Nothing was changed."
-    ))
-}
-
-fn ensure_as_shown(task: &Task, entry: &ListedTask) -> Result<(), OrbitError> {
-    if task.updated_at == entry.version {
+    let task = task::get_task(rt.stored(), &entry.id)?;
+    if task.updated_at != entry.version {
+        return Err(OrbitError::InvalidInput(format!(
+            "Task {} changed since it was shown. Nothing was changed. Refresh to see it.",
+            entry.id
+        )));
+    }
+    if request.state != DecisionRequestState::Open {
+        // The answer itself refuses a closed request, and says what closed it.
         return Ok(());
     }
-    Err(OrbitError::InvalidInput(format!(
-        "Task {} changed since it was shown. Nothing was changed. Refresh to see it.",
-        task.id
-    )))
-}
-
-/// Why closing `task` needs a look of its own, or `None` when its change is
-/// merged and nothing about it is open.
-fn merged_close_refusal(
-    rt: &Run,
-    task: &Task,
-    landing: Option<&TaskLanding>,
-) -> Result<Option<String>, OrbitError> {
-    match landing {
-        Some(TaskLanding::Landed(_)) => {}
-        Some(TaskLanding::Nothing(detail) | TaskLanding::Unknown(detail)) => {
-            return Ok(Some(format!("no merge is known for it ({detail})")));
-        }
-        Some(TaskLanding::NotExpected) | None => {
-            return Ok(Some("no merge is known for it".into()));
+    match answer {
+        ListedAnswer::StartProposal => {
+            if task.status != TaskStatus::Proposed || request.gate != DecisionGate::ProposedApproval
+            {
+                return refused("it does not ask whether a proposal may start");
+            }
         }
     }
-    let history = task::get_task_history(rt.stored(), &task.id)?;
-    if reopening_holds(&history) {
-        return Ok(Some("you reopened it after closing it".into()));
+    let answer_id = answer.answer_id();
+    let plain = request
+        .answer(answer_id)
+        .is_some_and(|answer| answer.option.is_none() && answer.acts.is_empty());
+    let advised_otherwise = request
+        .recommended
+        .as_deref()
+        .is_some_and(|recommended| recommended != answer_id);
+    if !plain || advised_otherwise {
+        return refused("its request offers more than a plain approval");
     }
-    if let Some((_, refusal)) = task::current_merge_settlement_refusal(task, &history) {
-        return Ok(Some(refusal.reason));
-    }
-    if let Some(hold) = &task.hold {
-        return Ok(Some(format!("it is on hold: {}", hold.reason)));
-    }
-    // What Attention shows as held for the operator is not closed by its name.
-    if let Some(reason) = TaskJob(rt).review_hold_reason(task, &history)? {
-        return Ok(Some(format!("it is held in review ({reason})")));
-    }
-    match UnmetCriteriaReport::current_unmet(&history) {
-        Ok(None) => {}
-        Ok(Some(report)) => {
-            return Ok(Some(format!("it was handed off with {}", report.summary())));
-        }
-        Err(reason) => return Ok(Some(reason)),
-    }
-    // Ending a worker's claim cannot be taken back.
-    let claimed = task::inspect_task_execution_claims(rt.stored(), &task.id)?
+    let another_open = task::local_task_decision_requests(rt, &entry.id)?
+        .requests
         .iter()
-        .any(|entry| entry.claim.phase.protects_footprint());
-    Ok(claimed.then(|| "a worker still has a claim on it".into()))
+        .any(|other| other.state == DecisionRequestState::Open && other.id != request.id);
+    if another_open {
+        return refused("more than one question about it is open");
+    }
+    match listed_start_refusal(rt, &task)? {
+        Some(reason) => refused(&reason),
+        None => Ok(()),
+    }
 }
