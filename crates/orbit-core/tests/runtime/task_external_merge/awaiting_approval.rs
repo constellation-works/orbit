@@ -38,6 +38,7 @@ crate::scenario_table!(
     an_id_that_names_no_session_never_proves_independence,
     an_earlier_attempt_never_hides_the_author_of_the_current_one,
     without_a_configured_name_no_label_request_is_sent,
+    pill_cache_agrees_without_label_or_forge_reads_on_list,
     github_gets_one_request_per_label_change
 );
 
@@ -978,10 +979,34 @@ fn one_forge_answer_stands_for_five_minutes_unless_the_records_change() {
 fn without_a_configured_name_no_label_request_is_sent() {
     let delivery = Delivery::new("[workflow]\ndistributed_completion = \"review\"\n");
     delivery.accept(LAND_HEAD, REVIEWER);
+    // Calling the label-only entry point without a configured name reads nothing.
+    task::refresh_awaiting_approval_labels(&delivery.fx.runtime, Utc::now()).unwrap();
+    assert_eq!(
+        delivery.fx.forge.take_label_requests(),
+        Vec::<String>::new()
+    );
+    assert_eq!(delivery.fx.forge.reads(), 0);
+    // The sweep pass still refreshes the cached state for the dashboard pill,
+    // without sending any label request.
     delivery.sends(&[], "no label is configured");
-    assert_eq!(delivery.fx.forge.reads(), 0, "nor is the forge read for it");
-    let task = task::get_task(delivery.fx.runtime.stored(), &delivery.task).unwrap();
-    let awaited = task::awaited_approval(&delivery.fx.runtime, &task)
+    let reads_after_sweep = delivery.fx.forge.reads();
+    assert_eq!(reads_after_sweep, 1);
+    let row = task::get_task_row(delivery.fx.runtime.stored(), &delivery.task).unwrap();
+    assert_eq!(
+        task::cached_awaited_approval(&delivery.fx.runtime, &row.task, &row.history),
+        Some(json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "review",
+        })),
+        "the dashboard pill cache works even when no label is configured"
+    );
+    assert_eq!(
+        delivery.fx.forge.reads(),
+        reads_after_sweep,
+        "reading the cached state sends no request to GitHub"
+    );
+    let awaited = task::awaited_approval(&delivery.fx.runtime, &row.task)
         .unwrap()
         .expect("the state itself does not depend on the label");
     assert_eq!(
@@ -992,6 +1017,126 @@ fn without_a_configured_name_no_label_request_is_sent() {
 
 /// The label keeps the others on the pull request, its name is one path
 /// segment, and a label that is already gone counts as removed.
+fn pill_cache_agrees_without_label_or_forge_reads_on_list() {
+    // 1. No label configured: refresh_awaiting_approval populates cache without label requests.
+    let no_label = Delivery::new("[workflow]\ndistributed_completion = \"review\"\n");
+    no_label.accept(LAND_HEAD, REVIEWER);
+    task::refresh_awaiting_approval(&no_label.fx.runtime, Utc::now()).unwrap();
+    assert_eq!(
+        no_label.fx.forge.take_label_requests(),
+        Vec::<String>::new()
+    );
+    let reads_after_sweep = no_label.fx.forge.reads();
+    assert_eq!(reads_after_sweep, 1);
+
+    let row = task::get_task_row(no_label.fx.runtime.stored(), &no_label.task).unwrap();
+    let map = task::awaiting_approval_state_map(&no_label.fx.runtime, std::slice::from_ref(&row));
+    assert_eq!(
+        map.get(&no_label.task),
+        Some(&json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "review",
+        })),
+        "pill cache agrees even with no label configured"
+    );
+    assert_eq!(
+        task::cached_awaited_approval(&no_label.fx.runtime, &row.task, &row.history),
+        map.get(&no_label.task).cloned()
+    );
+    assert_eq!(
+        no_label.fx.forge.reads(),
+        reads_after_sweep,
+        "reading the task list state sends no request to GitHub"
+    );
+
+    // 2. Reading Read::Rows (list projection) includes awaiting_approval with zero forge reads.
+    let core = orbit_core::composition::core_for_command(no_label.fx.runtime.clone());
+    let rows = task::exec(
+        &core,
+        task::Command::Read(task::Read::Rows(Box::new(task::RowsRead {
+            rows: vec![row],
+            riskiness: None,
+        }))),
+    )
+    .unwrap()
+    .into_rows()
+    .unwrap();
+    assert_eq!(
+        rows[0]["awaiting_approval"],
+        json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "review",
+        })
+    );
+    assert_eq!(no_label.fx.forge.reads(), reads_after_sweep);
+
+    // 3. Adding a completion hold switches way to "hold" immediately without a forge read.
+    no_label.hold();
+    let held_row = task::get_task_row(no_label.fx.runtime.stored(), &no_label.task).unwrap();
+    assert_eq!(
+        task::cached_awaited_approval(&no_label.fx.runtime, &held_row.task, &held_row.history),
+        Some(json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "hold",
+        }))
+    );
+    assert_eq!(no_label.fx.forge.reads(), reads_after_sweep);
+    drop(no_label);
+
+    // 4. With label configured, label, awaited_approval and pill cache agree across states.
+    let labelled = Delivery::new(EVERY_LANDING);
+    labelled.accept(LAND_HEAD, REVIEWER);
+    labelled.hold();
+    task::refresh_awaiting_approval(&labelled.fx.runtime, Utc::now()).unwrap();
+    assert_eq!(labelled.fx.forge.take_label_requests(), [ADDED]);
+    let reads = labelled.fx.forge.reads();
+    let row = task::get_task_row(labelled.fx.runtime.stored(), &labelled.task).unwrap();
+    assert_eq!(
+        task::cached_awaited_approval(&labelled.fx.runtime, &row.task, &row.history),
+        Some(json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "hold",
+        }))
+    );
+    // Pending/failed checks remove both label and pill on next sweep.
+    labelled.fx.forge.report_failed_checks(&["Test"]);
+    labelled.sends(&[REMOVED], "failed checks remove the label");
+    assert_eq!(
+        task::cached_awaited_approval(&labelled.fx.runtime, &row.task, &row.history),
+        None,
+        "failed checks clear pill state"
+    );
+    // Green again restores both.
+    labelled.fx.forge.report_failed_checks(&[]);
+    labelled.sends(&[ADDED], "green checks restore the label");
+    assert!(task::cached_awaited_approval(&labelled.fx.runtime, &row.task, &row.history).is_some());
+    // A new head pushed clears both on next sweep.
+    labelled.head(NEXT_HEAD);
+    labelled.sends(&[REMOVED], "new head removes the label");
+    assert_eq!(
+        task::cached_awaited_approval(&labelled.fx.runtime, &row.task, &row.history),
+        None,
+        "new head clears pill state"
+    );
+    // Closing the task clears pill immediately without waiting for sweep.
+    labelled.head(LAND_HEAD);
+    labelled.sends(&[ADDED], "restored head restores the label");
+    let reads_before_close = labelled.fx.forge.reads();
+    labelled.move_to(TaskStatus::Done, AUTHOR);
+    let closed_row = task::get_task_row(labelled.fx.runtime.stored(), &labelled.task).unwrap();
+    assert_eq!(
+        task::cached_awaited_approval(&labelled.fx.runtime, &closed_row.task, &closed_row.history),
+        None,
+        "closing clears pill state immediately"
+    );
+    assert_eq!(labelled.fx.forge.reads(), reads_before_close);
+    assert!(reads > 0);
+}
+
 fn github_gets_one_request_per_label_change() {
     use std::os::unix::fs::PermissionsExt;
     let scratch = tempfile::TempDir::new().unwrap();
