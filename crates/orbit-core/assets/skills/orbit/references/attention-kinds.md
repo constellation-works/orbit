@@ -41,12 +41,24 @@ Severity starts medium, rising on age thresholds. The item names PR, head, and b
 `merge_settlement_refused` lists a `review` task whose delivery PR has merged but the external-merge sweep refused to settle. Within an episode, consecutive same-reason/same-head refusals dedupe; an intervening different refusal re-arms a seen one (A → B → A: three entries; an immediate repeated A: none).
 
 `refs` carries `task_id` and `pr_number`; `detail` carries `code`
-(`unmet_criteria_held`, `unverified_merged_head` or `settlement_refused`),
+(`not_approved`, `approval_insufficient`, `unmet_criteria_held`, `unverified_merged_head` or `settlement_refused`),
 `pr_number`, `head_sha` and optional `merge_commit`.
 
-Severity starts at medium and follows the regular age thresholds. For `unmet_criteria_held`, `next` suggests approving or accepting an eligible partial shortfall (`orbit task update <id> --approve`, with `orbit task settle-merged <id>` in `also`).
+Severity starts at medium and follows the regular age thresholds. For `not_approved` (a session link recorded after merge), `next` suggests reading the merged head and linking it (`orbit task update <id> --delivery-pr <pr_number> --delivery-head <head_sha>`, with `orbit.task.show` in `also`).
 
-For `unverified_merged_head`, `next` suggests reconciliation on the owner (`orbit task reconcile-review inspect <id>`) for a protected stopped follower handoff, or reviewing the merged PR head (`gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`, approval and settlement in `also`) for an unclaimed task. For other refusals, `next` suggests `orbit task settle-merged <id>`. It clears when the task leaves `review`.
+For `approval_insufficient`, `next` matches what actually clears the refusal:
+
+- Recorded completion hold: `orbit.task.update` (`orbit task update <id> --approve`), with `orbit.task.show` in `also` (or `orbit task settle-merged <id>` once the hold is no longer active).
+- Open decision: `orbit.decision` `show` (`orbit decision show <decision_id>`), with allowed `orbit decision answer` commands, `orbit task settle-merged <id>` and `orbit.task.show` in `also` (or `orbit task settle-merged <id>` once the decision is no longer open).
+- Matched `completion.hold` rule (with no active recorded hold or open decision): `orbit task update <id> --delivery-pr <pr_number> --delivery-head <head_sha>`, with `orbit.task.show` in `also`.
+- Missing review certificate: `gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup` (linking again does not clear it), with direct `orbit.task.update` (`--approve`, certifying no head), `orbit task settle-merged <id>` and `orbit.task.show` in `also`.
+- Any other `approval_insufficient` refusal: `orbit.task.show`, with `orbit task settle-merged <id>` in `also`.
+
+For `unmet_criteria_held`, `next` suggests approving or accepting an eligible partial shortfall (`orbit task update <id> --approve`, with `orbit task settle-merged <id>` in `also`).
+
+For `unverified_merged_head`, `next` suggests reconciliation on the owner (`orbit task reconcile-review inspect <id>`) for a protected stopped follower handoff, or reviewing the merged PR head (`gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`, approval and settlement in `also`) for an unclaimed task.
+
+For `settlement_refused`, missing required or hosted check proof suggests `gh pr view`, an active recorded completion hold, open decision or missing review certificate uses the same actions as `approval_insufficient` above, and other refusals suggest `orbit task settle-merged <id>`. It clears when the task leaves `review`.
 
 ## Untriaged friction
 

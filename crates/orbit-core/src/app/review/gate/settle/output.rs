@@ -124,7 +124,7 @@ pub(super) fn settled_outcome(
     }
     apply_mutation_proposals(runtime, context, &certificate)?;
     let published = published_head(runtime.stored(), context)?;
-    let withhold_text = context.withholds_task_text(runtime.stored());
+    let withhold_text = context.withholds_task_text();
     let mut output = passed_output(&certificate, published.as_deref(), withhold_text);
     if context.claimed {
         output["handoff_evidence"] =

@@ -3,8 +3,8 @@
 // above the state.
 
 import { captureWorkspaceVisit, el } from './common.js';
-import { approveHandoff, consoleGeneration, invalidateDistributedConsole, loadDistributedConsole, newRequestId, peekDistributedConsole, recoverClaim, retryHandoff, revokeHandoff, taskConsole } from './distributed.js';
-import { buildDeliverySection } from './delivery-section.js';
+import { approveHandoff, consoleGeneration, invalidateDistributedConsole, lastKnownConsole, loadDistributedConsole, newRequestId, peekDistributedConsole, recoverClaim, retryHandoff, revokeHandoff, taskConsole } from './distributed.js';
+import { buildDeliverySection, buildDeliveryWarning, inPlaceOf } from './delivery-section.js';
 import { sentence } from './delivery-state.js';
 
 const FEEDBACK_TTL_MS = 20000;
@@ -46,11 +46,13 @@ function feedbackNode({ text, kind, remedy }) {
 /// holds no claim for the task, which is the normal case; a replica checkout
 /// keeps it hidden too, since the owner machine holds claim state. `onContent`
 /// says whether there is anything to show, `onConsole` hands on every read that
-/// lands, `onConsoleError` reports a failed read, and `hold` and `pullRequest`
-/// come from the task's record.
-export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole, onConsoleError, hold, pullRequest } = {}) {
+/// lands, `onConsoleError` reports a failed read, `onConsoleRetry` reports that
+/// a failed read is being tried again, and `hold` and `pullRequest` come from
+/// the task's record.
+export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole, onConsoleError, onConsoleRetry, hold, pullRequest } = {}) {
   const container = el("div", { class: "delivery-panel" });
   const visit = captureWorkspaceVisit();
+  let lastConsole = lastKnownConsole(taskId);
   const announce = (shown) => {
     container.hidden = !shown;
     onContent?.(shown);
@@ -82,7 +84,7 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
   // a keyboard or screen-reader user lands where the result is.
   const focusOutcome = () => {
     if (!isShown()) return;
-    const target = [".delivery-feedback", ".delivery-button", ".delivery-now"]
+    const target = [".delivery-feedback", "button.delivery-button", ".delivery-button", ".delivery-now"]
       .map((selector) => container.querySelector(selector)).find(Boolean);
     if (target && !target.matches("a, button")) target.tabIndex = -1;
     target?.focus();
@@ -114,6 +116,7 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
   const render = (payload) => {
     if (!isShown()) return;
     const console = taskConsole(payload, taskId);
+    lastConsole = console;
     container.replaceChildren();
     onConsole?.(console);
     if (!console.claims.length) {
@@ -135,18 +138,46 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
 
   // A failed read is one line with a way to try again. After an action it also
   // carries the outcome, so an error never hides that the action went through.
+  // When the last read left a warning, keep those facts visible and offer read
+  // recovery instead of unavailable claim actions. While the retry is in
+  // flight (`reading`), the same lines say so in place of the error.
+  const paintUnread = (error, outcome, reading) => {
+    const readError = error || "unknown error";
+    const retryRead = () => {
+      paintUnread(error, outcome, true);
+      onConsoleRetry?.(error);
+      refresh(outcome).then(focusOutcome);
+    };
+    const warning = lastConsole?.claims?.length
+      ? buildDeliveryWarning(lastConsole.claims, {
+        ...lastConsole, hold, pullRequest, readError, reading, onAction: retryRead,
+      })
+      : null;
+    if (warning) {
+      const outcomeNote = outcome ? feedbackNode(outcome) : null;
+      container.replaceChildren(...(outcomeNote ? [outcomeNote] : []), warning);
+      if (outcomeNote) carryFocus(outcomeNote);
+    } else {
+      const told = (line) => [outcome?.text, line].filter(Boolean).join(" ");
+      const failure = told(sentence(`Delivery state could not be read: ${readError?.message || readError}`));
+      const retry = el("button", { class: "delivery-button", type: "button", text: reading ? "Reading…" : "Retry" });
+      retry.dataset.action = "read-retry";
+      retry.addEventListener("click", retryRead);
+      if (reading) {
+        retry.disabled = true;
+        retry.setAttribute("aria-busy", "true");
+      }
+      const note = reading
+        ? feedbackNode({ text: inPlaceOf(failure, told("Reading delivery state…")), kind: "reading" })
+        : feedbackNode({ text: failure, kind: "error" });
+      container.replaceChildren(note, retry);
+      if (outcome) carryFocus(note);
+    }
+  };
+
   const failed = (error) => {
     if (!isShown()) return;
-    const outcome = recentOutcome();
-    const detail = sentence(`Delivery state could not be read: ${error?.message || error}`);
-    const retry = el("button", { class: "delivery-button", type: "button", text: "Retry" });
-    retry.addEventListener("click", () => {
-      retry.disabled = true;
-      refresh(outcome).then(focusOutcome);
-    });
-    const note = feedbackNode({ text: [outcome?.text, detail].filter(Boolean).join(" "), kind: "error" });
-    container.replaceChildren(note, retry);
-    if (outcome) carryFocus(note);
+    paintUnread(error, recentOutcome(), false);
     onConsoleError?.(error);
     announce(true);
   };

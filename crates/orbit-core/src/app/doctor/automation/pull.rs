@@ -89,12 +89,11 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(runtime: &Host) -> Work
 }
 
 /// [ORB-15622] Whether this replica's `workflow.required_validation_commands`,
-/// `review.baseline_commands` and `pr.required_fields` differ from the
-/// owner's, as the latest pull drain recorded the owner's from its probe at
-/// submission. Claimed leaves validate against the owner's validation gates
-/// each claim captures (a leaf of an older owner falls back to this copy), but
-/// they read `pr.required_fields` from this copy, and untracked config drifts
-/// silently.
+/// `review.baseline_commands` and the `pr.*` values its owner overrides differ
+/// from the owner's, as the latest pull drain recorded the owner's from its
+/// probe at submission. Claimed leaves use the owner's values each claim
+/// captures; a leaf of an older owner falls back to this copy, and untracked
+/// config drifts silently.
 pub(in crate::app::doctor) fn doctor_check_pull_gates(runtime: &Host) -> WorkspaceDoctorResult {
     const CHECK: &str = "pull-gates";
     let inspect = || -> Result<Option<Option<String>>, OrbitError> {
@@ -121,18 +120,19 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(runtime: &Host) -> Workspa
         Ok(Some(None)) => check(
             CHECK,
             WorkspaceDoctorStatus::Ok,
-            "validation gates match the owner's as the latest pull drain recorded them".to_string(),
+            "validation gates and pull request settings match the owner's as the latest pull \
+             drain recorded them"
+                .to_string(),
         ),
         Ok(Some(Some(drift))) => actionable_check(
             CHECK,
             WorkspaceDoctorStatus::Warning,
             drift,
-            "Copy the owner's `workflow.required_validation_commands`, \
-             `review.baseline_commands` and `pr.required_fields` into this replica's \
+            "Copy the owner's value of each key named here into this replica's \
              `.orbit/config.toml`, then start a new pull drain. In the owner's checkout of \
-             the workspace, `orbit config get workflow.required_validation_commands`, \
-             `orbit config get review.baseline_commands` and \
-             `orbit config get pr.required_fields` print them."
+             the workspace, `orbit config get <key>` prints it, for example \
+             `orbit config get workflow.required_validation_commands` or \
+             `orbit config get pr.required_fields`."
                 .to_string(),
         ),
         Err(error) => pull_job_not_installed(CHECK, &error).unwrap_or_else(|| {
