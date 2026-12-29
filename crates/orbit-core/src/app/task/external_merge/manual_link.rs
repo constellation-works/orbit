@@ -357,6 +357,17 @@ pub(in crate::app::task) fn linked_manual_pull_request(
     Ok(newest_link(history)?.map(|(_, linked)| linked.link.pull_request))
 }
 
+/// The head of `pull_request` the operator approved with the task's newest
+/// link. A session's link approves nothing, and an unreadable link is none.
+pub(crate) fn operator_linked_head(
+    history: &[TaskHistoryEntry],
+    pull_request: u64,
+) -> Option<String> {
+    let (_, linked) = newest_link(history).ok()??;
+    (linked.link.session.is_none() && linked.link.pull_request == pull_request)
+        .then_some(linked.link.head_sha)
+}
+
 /// The newest link entry in `history` an admitted operator can have written,
 /// with its position, or `None` when the task has none. An entry whose
 /// writer does not fit the authority it records counts for nothing. An

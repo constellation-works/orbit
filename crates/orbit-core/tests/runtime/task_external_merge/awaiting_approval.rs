@@ -3,6 +3,7 @@
 //! accepted this head, and the required checks passed on it.
 
 use orbit_core::app::task::with_task_write_provenance;
+use orbit_core::runtime::task_pr_forge::GhTaskPrForge;
 use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
     DesktopTaskRequest,
@@ -13,6 +14,7 @@ use orbit_types::task::{
 };
 
 use super::auto_landing::delivery_run;
+use super::manual_link::{link, link_fields, open_pr, session, session_update};
 use super::*;
 
 crate::scenario_table!(
@@ -22,9 +24,11 @@ crate::scenario_table!(
     each_missing_condition_keeps_the_label_off,
     only_an_accepted_verdict_of_someone_else_counts,
     an_approved_handoff_loses_the_label,
+    an_operators_link_approves_its_head_and_a_sessions_link_does_not,
     landing_and_closing_take_the_label_off,
     a_refused_label_call_is_repeated_and_leaves_the_delivery_alone,
-    without_a_configured_name_no_label_request_is_sent
+    without_a_configured_name_no_label_request_is_sent,
+    github_gets_one_request_per_label_change
 );
 
 const ADDED: &str = "+8801 awaiting approval";
@@ -427,6 +431,30 @@ fn an_approved_handoff_loses_the_label() {
     fx.assert_status(&handoff.task, Review, "the landing has not run yet");
 }
 
+fn an_operators_link_approves_its_head_and_a_sessions_link_does_not() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    let fx = &delivery.fx;
+    std::fs::write(
+        fx.runtime.base().global_root().join("config.toml"),
+        "[machine.delivery]\nagent_link = true\n",
+    )
+    .unwrap();
+    delivery.accept(LAND_HEAD, REVIEWER);
+    open_pr(fx, LAND_PR, LAND_HEAD, &fx.base);
+    session_update(
+        fx,
+        session(&[McpCapability::Agent]),
+        &delivery.task,
+        link_fields(LAND_PR, LAND_HEAD),
+    )
+    .expect("a session links the pull request");
+    delivery.sends(&[ADDED], "a session's link approves nothing");
+    link(fx, &delivery.task, LAND_PR, LAND_HEAD).expect("the operator links it");
+    delivery.sends(&[REMOVED], "the operator approved this head");
+    delivery.hold();
+    delivery.sends(&[ADDED], "a link does not end a hold");
+}
+
 fn landing_and_closing_take_the_label_off() {
     let landed = Delivery::new(EVERY_LANDING);
     landed.accept(LAND_HEAD, REVIEWER);
@@ -484,5 +512,45 @@ fn without_a_configured_name_no_label_request_is_sent() {
     assert_eq!(
         (awaited.pull_request, awaited.head.as_str()),
         (LAND_PR, LAND_HEAD)
+    );
+}
+
+/// The label keeps the others on the pull request, its name is one path
+/// segment, and a label that is already gone counts as removed.
+fn github_gets_one_request_per_label_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::TempDir::new().unwrap();
+    let gh = scratch.path().join("gh");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n\
+             case \"$*\" in *'--method DELETE'*) echo 'gh: Label does not exist (HTTP 404)' >&2; exit 1 ;; esac\n",
+            scratch.path().join("calls").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = scratch.path().display().to_string();
+    let env = orbit_common::Env::from_vars([
+        ("PATH".to_string(), format!("{home}:/usr/bin:/bin")),
+        ("HOME".to_string(), home),
+    ]);
+    let forge = GhTaskPrForge::new(&env);
+    let label = "needs: yes/no?";
+    forge
+        .add_pull_request_label(scratch.path(), LAND_PR, label)
+        .unwrap();
+    forge
+        .remove_pull_request_label(scratch.path(), LAND_PR, label)
+        .expect("a label that is not there is removed");
+    let calls = std::fs::read_to_string(scratch.path().join("calls")).unwrap();
+    let labels = "api repos/{owner}/{repo}/issues/8801/labels";
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        [
+            format!("{labels} --method POST --silent --raw-field labels[]={label}"),
+            format!("{labels}/needs%3A%20yes%2Fno%3F --method DELETE --silent"),
+        ]
     );
 }

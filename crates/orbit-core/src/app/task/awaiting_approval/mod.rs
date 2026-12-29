@@ -53,18 +53,27 @@ pub fn awaited_approval(rt: &Run, task: &Task) -> Result<Option<AwaitedApproval>
     let Some(pull_request) = pull_request_awaiting_a_person(rt, task, &history)? else {
         return Ok(None);
     };
+    // An operator's link approves the head it names, but ends no hold.
+    let approved = current_completion_hold(task.status, &history)
+        .is_none()
+        .then(|| task::operator_linked_head(&history, pull_request))
+        .flatten();
     let certified = TaskReview(rt).certified_review_head(task)?;
-    let reviewed = |head: &str| match newest_independent_verdict(task, &history, pull_request, head)
-    {
-        Some(verdict) => verdict.decision == DesktopReviewDecision::Accept,
-        None => certified.as_deref() == Some(head),
+    let ready = |head: &str| {
+        if approved.as_deref() == Some(head) {
+            return false;
+        }
+        match newest_independent_verdict(task, &history, pull_request, head) {
+            Some(verdict) => verdict.decision == DesktopReviewDecision::Accept,
+            None => certified.as_deref() == Some(head),
+        }
     };
-    let any_reviewed = certified.as_deref().is_some_and(reviewed)
+    let any_ready = certified.as_deref().is_some_and(ready)
         || history
             .iter()
             .filter_map(RecordedReviewVerdict::from_entry)
-            .any(|verdict| reviewed(&verdict.head));
-    if !any_reviewed {
+            .any(|verdict| ready(&verdict.head));
+    if !any_ready {
         return Ok(None);
     }
     let forge = rt.host().task_pr_forge();
@@ -77,7 +86,7 @@ pub fn awaited_approval(rt: &Run, task: &Task) -> Result<Option<AwaitedApproval>
         && checks.pending_required_checks.is_empty()
         && task::incomplete_required_checks_reason(&checks).is_none();
     Ok(
-        (green && reviewed(&checks.head_sha)).then_some(AwaitedApproval {
+        (green && ready(&checks.head_sha)).then_some(AwaitedApproval {
             pull_request,
             head: checks.head_sha,
         }),

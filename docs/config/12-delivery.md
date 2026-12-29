@@ -191,7 +191,7 @@ awaiting_approval_label = "awaiting approval"
 
 Unset, the default, Orbit sends no such label request. The owner's setting applies, also to pull requests a follower opens. The scheduler pass on the owner host adds the label while all of these hold for the pull request's current head:
 
-1. A person must approve the landing: a [`completion.hold`](11-review.md#completionhold--keep-risky-completions-in-review) rule holds the delivery, or `workflow.distributed_completion` is `review`, and nobody has approved yet.
+1. A person must approve the landing: a [`completion.hold`](11-review.md#completionhold--keep-risky-completions-in-review) rule holds the delivery, or `workflow.distributed_completion` is `review`, and nobody has approved yet. An operator's `--delivery-pr` link approves the head it names; it does not end a hold.
 2. Someone other than the author accepted exactly this head. That is Orbit's own review certificate, or an accepted review verdict recorded through `orbit.task.update`. A comment never counts. A later verdict on the same head that requests changes cancels it.
 3. The required checks passed and the branch has no conflict.
 
@@ -199,7 +199,7 @@ The next pass takes the label off after an approval, a new head, a merge or a cl
 
 The label is a sign. Orbit never reads it as an approval or a hold, so adding or removing it by hand changes nothing about the delivery. It has these limits:
 
-- A verdict needs a task in review with its pull request linked. Link a pull request you opened by hand before the review. One without a task never gets the label.
+- A verdict needs a task in review whose `external_refs` name the pull request. Add a pull request you opened by hand there before the review; a `--delivery-pr` link alone is not enough. A pull request without a task never gets the label.
 - Orbit refuses a verdict while a follower's claim on the task is open. Such a delivery gets the label only through Orbit's own review certificate.
 - "Someone other than the author" compares what the records say about who wrote and who reviewed. Agents report their own names and sessions, so it is not proof of an independent review.
 
