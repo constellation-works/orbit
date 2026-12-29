@@ -11,15 +11,19 @@ export async function fetchJson(path, opts) {
   return (await fetchJsonPage(path, opts)).body;
 }
 
+function staleWorkspaceVisitError() {
+  const error = new Error("The host or workspace changed before the request began");
+  error.code = "stale_workspace_visit";
+  return error;
+}
+
 // Like fetchJson, for an endpoint that also answers in response headers (a
 // paging cursor). `header(name)` reads one; most callers never need it.
 // An optional `{ visit }` pins the host and workspace to that captured visit
 // and refuses to start a request once the visit is no longer current.
 export async function fetchJsonPage(path, { visit } = {}) {
   if (visit && !visit.isCurrent()) {
-    const error = new Error("The host or workspace changed before the request began");
-    error.code = "stale_workspace_visit";
-    throw error;
+    throw staleWorkspaceVisitError();
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30000);
@@ -50,13 +54,12 @@ export function listItems(payload) {
 
 // A supplied visit pins both host and workspace, including the serving host
 // whose unprefixed path must not be rewritten for a later host selection.
-// Expired visits cannot begin another request. An independent card may also
-// provide writeRefusal for its captured host instead of the rail's host.
+// Expired visits cannot begin another request, including after waiting for
+// browser press headers. An independent card may also provide writeRefusal for
+// its captured host instead of the rail's host.
 export function requestJson(path, method, body, visit, { ignoreSuccessBody = false } = {}) {
   if (visit && !visit.isCurrent()) {
-    const error = new Error("The host or workspace changed before the request began");
-    error.code = "stale_workspace_visit";
-    return Promise.reject(error);
+    return Promise.reject(staleWorkspaceVisitError());
   }
   const headers = { accept: "application/json" };
   const opts = {
@@ -79,6 +82,7 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
   const sent = method === "GET"
     ? fetch(target, opts)
     : pressHeaders().then((sentPress) => {
+      if (visit && !visit.isCurrent()) throw staleWorkspaceVisitError();
       press = sentPress;
       return fetch(target, { ...opts, headers: { ...headers, ...press } });
     });
@@ -128,10 +132,10 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
     }
     return body;
   }, (error) => {
-    if (method !== "GET") noteLostWrite(error);
+    if (method !== "GET" && error?.code !== "stale_workspace_visit") noteLostWrite(error);
     throw error;
   }).catch((error) => {
-    if (method !== "GET") revealFailure(error);
+    if (method !== "GET" && error?.code !== "stale_workspace_visit") revealFailure(error);
     throw error;
   });
 }
