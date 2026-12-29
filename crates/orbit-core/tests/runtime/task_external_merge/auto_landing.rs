@@ -22,6 +22,9 @@ crate::scenario_table!(
     a_held_absent_runs_delivery_is_not_merged_until_a_required_check_passes,
     a_held_inconclusive_evidence_delivery_is_not_merged_without_a_passed_check_and_its_merge_is_audited,
     a_succeeded_authorised_run_with_a_passed_observation_is_merged,
+    a_held_task_is_merged_once_after_its_hold_is_released,
+    a_released_hold_leaves_the_completion_rule_in_force,
+    a_bare_no_drain_tag_does_not_hold_the_merge,
     a_delivery_without_completion_authority_records_who_merges_it,
     a_stopped_authorised_run_is_not_reported_as_unauthorised,
     an_authorised_conflicting_pull_request_records_its_follow_up_once,
@@ -592,6 +595,96 @@ fn a_succeeded_authorised_run_with_a_passed_observation_is_merged() {
     );
     assert_eq!(forge.merges().len(), 1);
     fx.assert_done(&task, "landed and settled");
+}
+
+fn a_held_task_is_merged_once_after_its_hold_is_released() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(
+        &fx,
+        &task,
+        "done",
+        JobRunState::Held,
+        Some("delivery_task_held"),
+    );
+    // Set, and set again right after a release.
+    for _ in 0..2 {
+        crate::task_hold_fixture::set(&fx.runtime, &task);
+        assert_not_landed(&fx, &forge, &task, "held");
+        let refused = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect_err("a person's landing waits too")
+            .to_string();
+        for part in [
+            "Wait for the vendor",
+            "Release is confirmed",
+            "human:fixture",
+            "--release-hold",
+        ] {
+            assert!(refused.contains(part), "{part}: {refused}");
+        }
+        assert!(forge.merges().is_empty());
+        crate::task_hold_fixture::release(&fx.runtime, &task);
+    }
+    assert!(
+        follow_ups(&fx, &task).is_empty(),
+        "a wait that ends by itself asks nobody for anything"
+    );
+    tick(&fx, false, false);
+    tick(&fx, false, false);
+    assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+    fx.assert_done(&task, "landed after the release");
+}
+
+fn a_released_hold_leaves_the_completion_rule_in_force() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(
+        &fx,
+        &task,
+        "done",
+        JobRunState::Held,
+        Some("delivery_task_held"),
+    );
+    let rule = CompletionHold {
+        rule: "sensitive paths".into(),
+        field: CompletionHoldField::Tags,
+        pattern: "sensitive".into(),
+        matched: "sensitive".into(),
+        matched_task_id: None,
+        run_id: "jrun-fixture".into(),
+    };
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                        .with_decision(Some(TaskDecision::CompletionHeld(rule))),
+                ],
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
+    crate::task_hold_fixture::set(&fx.runtime, &task);
+    assert_not_landed(&fx, &forge, &task, "both");
+    crate::task_hold_fixture::release(&fx.runtime, &task);
+    assert_not_landed(&fx, &forge, &task, "the rule alone");
+}
+
+fn a_bare_no_drain_tag_does_not_hold_the_merge() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    observe_passed(&fx, &task);
+    task::update_task_as_human(
+        &fx.runtime,
+        &task,
+        task::TaskUpdateParams {
+            tags: Some(vec!["no-drain".into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
+    task::land_task_pull_request(&fx.runtime, &task, Some("operator")).expect("the tag is no hold");
+    assert_eq!(forge.merges().len(), 1);
 }
 
 fn a_delivery_without_completion_authority_records_who_merges_it() {

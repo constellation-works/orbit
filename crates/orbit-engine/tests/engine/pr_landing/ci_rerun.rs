@@ -173,6 +173,10 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for ClaimedRetry<'_> {
+        fn get_task(&self, id: &str) -> Res<orbit_types::task::Task> {
+            RunLifecycle::get_task(self.inner, id)
+        }
+
         fn get_task_history(&self, task: &str) -> Res<Vec<TaskHistoryEntry>> {
             Ok(self.inner.history(task))
         }

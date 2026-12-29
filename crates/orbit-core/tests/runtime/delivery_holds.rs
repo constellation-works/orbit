@@ -86,6 +86,12 @@ fn completion_refusals_hold_the_run_and_pass_its_parents() {
             Some(DeliveryRefusal::ForgeObservationUnavailable),
             "required-check evidence is unavailable",
         ),
+        (
+            "task_held",
+            json!({}),
+            Some(DeliveryRefusal::TaskHeld),
+            "Wait for the vendor",
+        ),
         ("forge_read_denied", json!({}), None, "Bad credentials"),
         (
             "forge_read_after_mutation",
@@ -313,6 +319,9 @@ fn completion_outcome(
             )
             .unwrap();
     }
+    if case == "task_held" {
+        crate::task_hold_fixture::set(&fx.runtime, &task);
+    }
     let input = json!({"workspace_path": fx.repo, "task_ids": [task]});
     let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run(
@@ -533,7 +542,23 @@ fn completion_outcome(
         u64::from(refusal.is_none()),
         "{case}"
     );
-    if case == "forge_read" {
+    if case == "task_held" {
+        assert!(
+            !std::fs::read_to_string(&calls).unwrap().contains("merge"),
+            "a held delivery sends no merge"
+        );
+        let refused = orbit_core::app::run::submit_resume_run(
+            &fx.runtime,
+            &run.run_id,
+            Some("operator"),
+            None,
+        )
+        .expect_err("a resume is no way around the hold")
+        .to_string();
+        assert!(refused.contains("Wait for the vendor"), "{refused}");
+        crate::task_hold_fixture::release(&fx.runtime, &task);
+    }
+    if matches!(case, "forge_read" | "task_held") {
         // The forge answers again, and the PR merged meanwhile: resuming the
         // held run reads it and completes the delivery.
         std::fs::write(&gh, &working_gh).unwrap();
@@ -558,7 +583,7 @@ fn completion_outcome(
             Some("operator"),
             None,
         )
-        .expect("a run held on unreadable completion observations is resumable");
+        .expect("a run whose hold cleared is resumable");
         // This one-step job binds its task to the executing run; a pipeline's
         // batch id comes from its worktree checkpoint instead.
         orbit_core::test_support::EngineHost::new(&fx.runtime)

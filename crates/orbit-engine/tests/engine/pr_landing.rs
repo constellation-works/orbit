@@ -22,6 +22,7 @@ mod configured_gate;
 mod conventions;
 mod draft_handoff;
 mod flaky;
+mod held_task;
 #[path = "pr_landing_fixture/host.rs"]
 mod host;
 mod infrastructure;

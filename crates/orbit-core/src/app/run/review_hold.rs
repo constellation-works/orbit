@@ -76,6 +76,8 @@ pub struct ReviewHold {
     pub reason: String,
     /// The documented next step. Reading it changes nothing.
     pub next_summary: String,
+    /// The hold the task still carries, when the delivery waits for it.
+    pub task_held: bool,
     /// Open `handed_off` claim blocking ordinary approval of a completion hold.
     pub handed_off_claim: Option<HandedOffReviewClaim>,
 }
@@ -100,6 +102,13 @@ impl ReviewHold {
                     quote_posix_arg_if_needed(task_id),
                 ),
             },
+            ReviewHoldKind::DeliveryHold if self.task_held => {
+                format!(
+                    "orbit --workspace {} task update {} --release-hold",
+                    quote_posix_arg(workspace_id),
+                    quote_posix_arg_if_needed(task_id),
+                )
+            }
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 format!(
                     "orbit --workspace {} job resume {}",
@@ -121,7 +130,7 @@ impl ReviewHold {
     /// hold completes an unclaimed task in review through `orbit.task.update`,
     /// uses no MCP tool for `settle-merged`, and uses `orbit.task.recover_claim`
     /// for a local candidate's open handed-off claim. A resumable delivery hold
-    /// uses the resume tool. Other delivery holds show their runs.
+    /// uses the resume tool, and one that waits for the task's hold releases it. Other delivery holds show their runs.
     #[must_use]
     pub fn next_tool(&self) -> Option<&'static str> {
         match self.kind {
@@ -130,6 +139,7 @@ impl ReviewHold {
                 Some(_) => None,
                 None => Some("orbit.task.update"),
             },
+            ReviewHoldKind::DeliveryHold if self.task_held => Some("orbit.task.update"),
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 Some("orbit.workflow.run.resume")
             }
@@ -156,6 +166,11 @@ impl ReviewHold {
                     "status": "done",
                 })),
             },
+            ReviewHoldKind::DeliveryHold if self.task_held => Some(serde_json::json!({
+                "id": task_id,
+                "workspace": workspace_id,
+                "hold": {},
+            })),
             ReviewHoldKind::DeliveryHold => Some(serde_json::json!({
                 "id": self.run_id,
                 "workspace": workspace_id,
@@ -269,6 +284,10 @@ pub fn current_review_hold(
         && let Some(refusal) = delivery_refusal_code(run)
     {
         let code = refusal.error_code();
+        let hold = task
+            .hold
+            .as_ref()
+            .filter(|_| refusal == DeliveryRefusal::TaskHeld);
         return Ok(Some(ReviewHold {
             kind: ReviewHoldKind::DeliveryHold,
             code: Some(code.to_string()),
@@ -279,7 +298,16 @@ pub fn current_review_hold(
             run_id: run.run_id.clone(),
             pr_number: task.github_pr_number().map(str::to_string),
             since: run.finished_at.unwrap_or(run.recency_at()),
-            reason: code.to_string(),
+            reason: hold.map_or_else(
+                || code.to_string(),
+                |hold| {
+                    format!(
+                        "{code}: {} (until: {}; set by {})",
+                        hold.reason, hold.until, hold.set_by
+                    )
+                },
+            ),
+            task_held: hold.is_some(),
             next_summary: refusal.operator_next_step(&run.run_id),
             handed_off_claim: None,
         }));
@@ -306,6 +334,7 @@ pub fn current_review_hold(
         pr_number: task.github_pr_number().map(str::to_string),
         since: completion_recorded_at(history, hold).unwrap_or(task.updated_at),
         reason: hold.summary(),
+        task_held: false,
         next_summary: next_summary.to_string(),
         handed_off_claim,
     }))

@@ -560,6 +560,39 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
     }
 }
 
+/// More holds than the retry budget has attempts, each longer than its
+/// longest backoff, still leave the landing its whole budget.
+fn a_long_hold_spends_no_landing_retry_and_opens_no_attempt() {
+    let fixture = WaitingOwner::new();
+    let runtime = fixture.owner.pair.wire.owner.clone();
+    fixture.phase("green");
+    for number in 1..=5 {
+        crate::task_hold_fixture::set(&runtime, &fixture.task);
+        let stopped = fixture.stop(LandingWaitGate::TaskHeld);
+        assert_eq!(stopped.attempt, number);
+        assert!(!stopped.automatic_retries_spent());
+        let days_later = stopped.updated_at + TimeDelta::days(9);
+        assert!(fixture.dispatch(days_later).is_empty(), "held for days");
+        assert_eq!(
+            fixture.attempt(),
+            stopped,
+            "the wait does not end by itself"
+        );
+        assert!(!fixture.forge.join("merged").exists());
+        crate::task_hold_fixture::release(&runtime, &fixture.task);
+        assert_eq!(fixture.dispatch(stopped.updated_at).len(), 1, "no backoff");
+        assert!(
+            fixture.dispatch(stopped.updated_at).is_empty(),
+            "one attempt per release"
+        );
+    }
+    assert_eq!(
+        fixture.owner.land(&fixture.task).unwrap()["phase"],
+        "landed"
+    );
+    assert_eq!(fixture.owner.pair.owner_status(&fixture.task), "done");
+}
+
 struct WaitingOwnerProvider(Run);
 
 impl RoutineWorkspaceProvider for WaitingOwnerProvider {
@@ -1380,6 +1413,7 @@ crate::scenario_table!(
     waiting_gates_resume_and_land_the_same_handoff,
     waiting_retries_are_bounded_and_candidate_stops_stay_parked,
     the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not,
+    a_long_hold_spends_no_landing_retry_and_opens_no_attempt,
     a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox,
     a_final_base_read_lost_to_the_network_waits_and_retries,
     an_invalidated_pending_landing_does_not_starve_later_landings,

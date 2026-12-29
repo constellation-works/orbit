@@ -10,6 +10,7 @@
 //! unreadable evidence spends nothing, branch updates verify against the merged
 //! base [ORB-15970], and cached heads require a fresh base fetch [ORB-15976].
 
+mod held_task;
 mod log_read;
 
 use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
@@ -23,7 +24,7 @@ use orbit_engine::{
     HandoffLandingUpdate, HostEnvironment, PrConfig, ReviewGate, RunLifecycle,
     TaskAutomationUpdate, dispatch_error_to_orbit, execute_job_with_resume, observe_candidate,
 };
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::automation::DirectLandingRequest;
 use orbit_types::workflow::handoff::{
     HandoffArtifactRef, HandoffDelivery, LANDING_WAITING_FOR_BASE_EVENT, LandingWaitGate,
@@ -42,11 +43,12 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_fixture::LocalIntegration;
+use crate::held_fixture;
 
 macro_rules! scenario_family {
     ($(#[$attr:meta])* $name:ident: $($row:ident),+ $(,)?) => {
@@ -103,6 +105,7 @@ struct LandingHost {
     record_errors: Mutex<VecDeque<RecordError>>,
     /// Errors the owner returns, in order, for the next context reads.
     context_errors: Mutex<VecDeque<OrbitError>>,
+    held: AtomicBool,
 }
 
 impl LandingHost {
@@ -138,6 +141,10 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for LandingHost {
+        fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
+            Ok(held_fixture::task(id, self.held.load(Ordering::SeqCst)))
+        }
+
         fn record_direct_landing_intent(
             &self,
             req: &DirectLandingRequest,
@@ -400,6 +407,8 @@ enum UpdateShape {
 #[derive(Default)]
 struct ForgeState {
     head: String,
+    held: bool,
+    task_unreadable: bool,
     merged: bool,
     merge_in_progress: Option<bool>,
     /// When set, the Nth `pr.status` after the in-progress merge response
@@ -1087,6 +1096,14 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for FakeForge {
+        fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
+            let state = self.state.lock().unwrap();
+            if state.task_unreadable {
+                return Err(OrbitError::Store("task record is damaged".into()));
+            }
+            Ok(held_fixture::task(id, state.held))
+        }
+
         fn apply_task_automation_update(
             &self,
             _: &str,
@@ -1399,6 +1416,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
         intents: Mutex::default(),
         record_errors: Mutex::default(),
         context_errors: Mutex::default(),
+        held: AtomicBool::default(),
     }
 }
 
@@ -1900,6 +1918,7 @@ fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutati
         intents: Mutex::default(),
         record_errors: Mutex::default(),
         context_errors: Mutex::default(),
+        held: AtomicBool::default(),
     };
     land(&next).expect("the next attempt reconciles the landed candidate");
 
