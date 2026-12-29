@@ -1825,13 +1825,14 @@ fn spawned_remote_scenario(
             } else {
                 "orbit web serve --no-open --port 7878"
             };
+            let port_held = !foreign_probes.is_empty();
             let (successful_attach_index, spawn_index, retried_spawns) =
                 assert_spawned_remote_calls(
                     &calls,
                     &events,
                     &first["pid"],
                     reserved,
-                    take_reserved,
+                    port_held,
                     expected,
                 );
             if fail_first_spawn_bind {
@@ -2005,14 +2006,14 @@ fn assert_spawned_remote_calls(
 #[test]
 fn released_port_can_recur_in_spawn_collision_trace() {
     let command = "orbit web serve --no-open --operator --port 7878";
-    let calls: Vec<Value> = [(1, "attach"), (2, "spawn"), (3, "attach"), (4, "spawn")]
+    let spawn_calls: Vec<Value> = [(1, "attach"), (2, "spawn"), (3, "attach"), (4, "spawn")]
         .into_iter()
         .map(|(pid, mode)| {
             json!({"pid": pid, "mode": mode, "argv": ["-L", "127.0.0.1:12345:localhost:7878"],
                    "command": command})
         })
         .collect();
-    let events: Vec<Value> = calls
+    let spawn_events: Vec<Value> = spawn_calls
         .iter()
         .map(|call| {
             json!({
@@ -2022,27 +2023,97 @@ fn released_port_can_recur_in_spawn_collision_trace() {
         })
         .collect();
     assert_eq!(
-        assert_spawned_remote_calls(&calls, &events, &calls[0]["pid"], 12345, false, command),
+        assert_spawned_remote_calls(
+            &spawn_calls,
+            &spawn_events,
+            &spawn_calls[0]["pid"],
+            12345,
+            false,
+            command
+        ),
         (2, 3, 1)
     );
     assert!(
         std::panic::catch_unwind(|| assert_spawned_remote_calls(
-            &calls,
-            &events,
-            &calls[0]["pid"],
+            &spawn_calls,
+            &spawn_events,
+            &spawn_calls[0]["pid"],
             12345,
             true,
             command
         ))
         .is_err()
     );
-    let mut bad_events = events.clone();
-    bad_events[1]["errno"] = json!(libc::EACCES);
+    let mut bad_spawn_events = spawn_events.clone();
+    bad_spawn_events[1]["errno"] = json!(libc::EACCES);
     assert!(
         std::panic::catch_unwind(|| assert_spawned_remote_calls(
-            &calls,
-            &bad_events,
-            &calls[0]["pid"],
+            &spawn_calls,
+            &bad_spawn_events,
+            &spawn_calls[0]["pid"],
+            12345,
+            false,
+            command
+        ))
+        .is_err()
+    );
+    assert!(
+        std::panic::catch_unwind(|| assert_spawned_remote_calls(
+            &spawn_calls,
+            &spawn_events,
+            &spawn_calls[0]["pid"],
+            12345,
+            false,
+            "orbit web serve --no-open --port 7878"
+        ))
+        .is_err()
+    );
+
+    let attach_calls: Vec<Value> = [(1, "attach"), (2, "attach"), (3, "spawn")]
+        .into_iter()
+        .map(|(pid, mode)| {
+            json!({"pid": pid, "mode": mode, "argv": ["-L", "127.0.0.1:12345:localhost:7878"],
+                   "command": command})
+        })
+        .collect();
+    let attach_events: Vec<Value> = attach_calls
+        .iter()
+        .map(|call| {
+            json!({
+                "pid": call["pid"], "mode": call["mode"], "port": 12345,
+                "errno": if call["pid"] == 1 { Some(libc::EADDRINUSE) } else { None },
+            })
+        })
+        .collect();
+    assert_eq!(
+        assert_spawned_remote_calls(
+            &attach_calls,
+            &attach_events,
+            &attach_calls[0]["pid"],
+            12345,
+            false,
+            command
+        ),
+        (1, 2, 0)
+    );
+    assert!(
+        std::panic::catch_unwind(|| assert_spawned_remote_calls(
+            &attach_calls,
+            &attach_events,
+            &attach_calls[0]["pid"],
+            12345,
+            true,
+            command
+        ))
+        .is_err()
+    );
+    let mut bad_attach_events = attach_events.clone();
+    bad_attach_events[0]["errno"] = json!(libc::EACCES);
+    assert!(
+        std::panic::catch_unwind(|| assert_spawned_remote_calls(
+            &attach_calls,
+            &bad_attach_events,
+            &attach_calls[0]["pid"],
             12345,
             false,
             command
@@ -2053,8 +2124,8 @@ fn released_port_can_recur_in_spawn_collision_trace() {
 
 /// ORB-25377: the spawn child reuses the attach child's port, so it can lose
 /// the same local bind race. A proven spawn bind collision (ssh exits 255
-/// before binding, with its exact diagnostic) reallocates on a fresh port
-/// instead of reporting the host unreachable.
+/// before binding, with its exact diagnostic) reallocates and spawns with
+/// this session's authority instead of reporting the host unreachable.
 #[test]
 fn a_spawn_bind_collision_reallocates_on_a_fresh_port() {
     isolated(
@@ -2084,65 +2155,23 @@ fn a_spawn_bind_collision_reallocates_on_a_fresh_port() {
             assert_eq!(state["machine_id"], b.machine_id());
             let calls = stub.calls();
             let events = stub.bind_events();
-            assert_eq!(events.len(), calls.len(), "one bind event per ssh call");
-            let event_for_call = |call: &Value| {
-                events
-                    .iter()
-                    .find(|event| event["pid"] == call["pid"])
-                    .unwrap_or_else(|| panic!("missing bind event for call: {call:?}"))
-            };
-            for call in &calls {
-                let event = event_for_call(call);
-                assert_eq!(event["mode"], call["mode"]);
-                assert_eq!(event["port"], forwarded_port(call));
-                assert!(
-                    event["errno"].is_null() || event["errno"] == json!(libc::EADDRINUSE),
-                    "a failed local bind must record EADDRINUSE: {call:?}, {event:?}"
+            let expected = "orbit web serve --no-open --port 7878";
+            // No listener stays held in this scenario, so the OS may return
+            // the same ephemeral port after the injected spawn EADDRINUSE.
+            let (_successful_attach_index, final_spawn_index, retried_spawns) =
+                assert_spawned_remote_calls(
+                    &calls,
+                    &events,
+                    &calls[0]["pid"],
+                    forwarded_port(&calls[0]),
+                    false,
+                    expected,
                 );
-            }
-
-            let (final_spawn_index, final_spawn) = calls
-                .iter()
-                .enumerate()
-                .rfind(|(_, call)| {
-                    call["mode"] == "spawn" && event_for_call(call)["errno"].is_null()
-                })
-                .expect("a spawned tunnel must have a successful spawn bind");
-            let final_spawn_port = forwarded_port(final_spawn);
-            let final_spawn_event = event_for_call(final_spawn);
-            assert_eq!(final_spawn_event["mode"], "spawn");
-            assert_eq!(final_spawn_event["port"], final_spawn_port);
-            assert!(final_spawn_event["errno"].is_null());
-
-            let failed_spawn_calls: Vec<&Value> = calls
-                .iter()
-                .filter(|call| {
-                    call["mode"] == "spawn"
-                        && event_for_call(call)["errno"] == json!(libc::EADDRINUSE)
-                })
-                .collect();
             assert!(
-                !failed_spawn_calls.is_empty(),
+                retried_spawns >= 1,
                 "the injected spawn bind collision must be recorded: {calls:?}, {events:?}"
             );
-            for failed_spawn in &failed_spawn_calls {
-                assert_ne!(
-                    forwarded_port(failed_spawn),
-                    final_spawn_port,
-                    "reallocation chooses a fresh local port: {failed_spawn:?}, {final_spawn:?}"
-                );
-            }
-
-            let successful_attach = calls[..final_spawn_index]
-                .iter()
-                .rev()
-                .find(|call| {
-                    call["mode"] == "attach"
-                        && forwarded_port(call) == final_spawn_port
-                        && event_for_call(call)["errno"].is_null()
-                })
-                .expect("the final spawn shares its fresh port with a successful attach");
-            assert_eq!(forwarded_port(successful_attach), final_spawn_port);
+            let final_spawn = &calls[final_spawn_index];
             for call in &calls {
                 if call["pid"] != final_spawn["pid"] {
                     assert!(
