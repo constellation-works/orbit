@@ -1406,9 +1406,27 @@ fn malformed_resume_refresh_receipt_is_refused_on_preparation_refresh() {
             "attempt": 0,
             "max_attempts": 1,
         }),
+        json!({
+            "kind": "stale_delivery_checkpoint",
+            "source_run_id": FAILED_RUN,
+            "previous_base_sha": "abc",
+            "attempt": 2,
+            "max_attempts": 1,
+        }),
+        json!({
+            "kind": "stale_delivery_checkpoint",
+            "source_run_id": FAILED_RUN,
+            "previous_base_sha": "abc",
+            "attempt": u64::MAX,
+            "max_attempts": 1,
+        }),
     ];
     for receipt in malformed {
         let mut setup = setup_sync_base_refresh_fixture("blocked_pr_refused", None);
+        let workspace_path = setup.resume.step_outputs[&0]["workspace_path"]
+            .as_str()
+            .unwrap()
+            .to_string();
         setup.resume.step_outputs.get_mut(&2).unwrap()["resume_refresh"] = receipt;
         let err = run_resumed_task_pr_pipeline(&setup.host, NEXT_RUN, &setup.job, &setup.resume)
             .expect_err("malformed resume_refresh must fail");
@@ -1422,7 +1440,47 @@ fn malformed_resume_refresh_receipt_is_refused_on_preparation_refresh() {
             ),
             "{err:?}"
         );
+        assert!(
+            setup.host.stub_calls_of("sync_base").is_empty(),
+            "preparation refresh must be refused before any downstream step runs"
+        );
+        assert_eq!(
+            head(Path::new(&workspace_path)),
+            setup.candidate_sha,
+            "preparation must not run or rebase the candidate"
+        );
     }
+}
+
+/// A legitimate once-refreshed receipt (attempt 1 of 1) still stops at the
+/// existing exhausted-budget error instead of refreshing preparation again.
+fn once_refreshed_receipt_stops_at_exhausted_budget_on_preparation_refresh() {
+    let mut setup = setup_sync_base_refresh_fixture("blocked_pr_refused", None);
+    let workspace_path = setup.resume.step_outputs[&0]["workspace_path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    setup.resume.step_outputs.get_mut(&2).unwrap()["resume_refresh"] = json!({
+        "kind": "stale_delivery_checkpoint",
+        "source_run_id": FAILED_RUN,
+        "previous_base_sha": setup.original_base_sha,
+        "attempt": 1,
+        "max_attempts": 1,
+    });
+    let err = run_resumed_task_pr_pipeline(&setup.host, NEXT_RUN, &setup.job, &setup.resume)
+        .expect_err("once-refreshed resume_refresh must exhaust the budget");
+    assert!(
+        matches!(
+            &err,
+            DispatchError::WorktreeIntegrity {
+                code: "resume_checkpoint_refresh_exhausted",
+                diagnostic,
+            } if diagnostic.contains("already refreshed 1 time(s)")
+        ),
+        "{err:?}"
+    );
+    assert!(setup.host.stub_calls_of("sync_base").is_empty());
+    assert_eq!(head(Path::new(&workspace_path)), setup.candidate_sha);
 }
 
 fn setup_sync_base_refresh_fixture(
@@ -3897,5 +3955,6 @@ worktree_families! {
         blocked_pr_refused_sync_base_failure_refreshes_prepare_branch,
         blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh,
         malformed_resume_refresh_receipt_is_refused_on_preparation_refresh,
+        once_refreshed_receipt_stops_at_exhausted_budget_on_preparation_refresh,
     ],
 }

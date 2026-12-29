@@ -189,7 +189,7 @@ task. A measure that cannot be derived reports `not_derivable`, never zero.
 ### Experiment tools
 
 Mutating experiment verbs (`create`, `update`, `clone`, `start`, `pause`,
-`resume`, `reweight`, `assign`, `conclude`, `abandon`, and CLI-only `delete`)
+`resume`, `reweight`, `assign`, `conclude`, `abandon`, and CLI-only `remove`)
 require operator capability; agent sessions are refused. `show`, `list` and
 `readout` are read-only.
 

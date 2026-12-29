@@ -65,6 +65,11 @@ impl ResumePreparationRefreshReceipt {
                 "prepare_branch resume_refresh recorded limit {max_attempts}, but this runtime requires the durable limit {RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS}"
             )));
         }
+        if *attempt > RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS {
+            return Err(OrbitError::Execution(format!(
+                "prepare_branch resume_refresh recorded attempt {attempt}, which exceeds the durable limit {RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS}"
+            )));
+        }
         if source_run_id.trim().is_empty() {
             return Err(OrbitError::InvalidInput(
                 "missing required input.source_run_id".to_string(),
@@ -348,6 +353,11 @@ fn resumed_preparation_refresh(
     let expected_head_sha =
         required_input_string(prepared, "head_sha").map_err(resume_preservation_error)?;
     let previous_attempt = previous_refresh_attempt(prepared).map_err(resume_preservation_error)?;
+    let attempt = previous_attempt.checked_add(1).ok_or_else(|| {
+        resume_preservation_error(OrbitError::Execution(format!(
+            "prepare_branch resume_refresh recorded attempt {previous_attempt}, which cannot be incremented"
+        )))
+    })?;
     let source_run_id = required_input_string(&checkpoint.output, "handoff_run_id")
         .map_err(resume_preservation_error)?;
 
@@ -357,7 +367,7 @@ fn resumed_preparation_refresh(
         expected_head_sha: expected_head_sha.to_string(),
         source_run_id: source_run_id.to_string(),
         previous_base_sha: previous_base_sha.to_string(),
-        attempt: previous_attempt + 1,
+        attempt,
         max_attempts: RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS,
     }))
 }
