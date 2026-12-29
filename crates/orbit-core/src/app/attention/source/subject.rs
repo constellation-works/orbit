@@ -864,6 +864,7 @@ fn derive_settled_review_certificate(
         }),
         next,
     );
+    item::name_pull_request(&mut item, task);
     let mut state = json!({
         "waiting_on": waiting_on,
         "review_id": certificate.attempt_id,

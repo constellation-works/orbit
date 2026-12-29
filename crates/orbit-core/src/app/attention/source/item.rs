@@ -215,6 +215,24 @@ pub(super) fn decision_show_next(
     next
 }
 
+/// Name the task's current pull request, and its page where that is recorded,
+/// so that a reader can open what the item asks a person to judge.
+pub(super) fn name_pull_request(item: &mut AttentionItem, task: &Task) {
+    let Some(number) = task.github_pr_number() else {
+        return;
+    };
+    item.refs["pr_number"] = json!(number);
+    let page = task
+        .external_refs
+        .iter()
+        .rev()
+        .find(|external_ref| external_ref.id == number && external_ref.url.is_some())
+        .and_then(|external_ref| external_ref.url.as_deref());
+    if let Some(page) = page {
+        item.refs["pr_url"] = json!(page);
+    }
+}
+
 pub(super) fn review_hold_attention_item(
     subject: &Subject<'_>,
     kind: AttentionKind,
@@ -258,9 +276,7 @@ pub(super) fn review_hold_attention_item(
         hold_next,
     );
     item.refs["run_id"] = json!(hold.run_id);
-    if let Some(number) = &hold.pr_number {
-        item.refs["pr_number"] = json!(number);
-    }
+    name_pull_request(&mut item, subject.task);
     if let Some(claim) = &hold.handed_off_claim {
         item.refs["claim_id"] = json!(claim.claim_id);
     }

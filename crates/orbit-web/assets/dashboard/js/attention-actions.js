@@ -247,7 +247,8 @@ function resolveItemTarget(item) {
   };
 }
 
-function itemEndpoint(item, route, extraParams = {}) {
+/// Where a call about `item` goes: its own host and workspace, or a refusal.
+export function itemEndpoint(item, route, extraParams = {}) {
   const target = resolveItemTarget(item);
   if (target.prefix === null) return { url: null, refusal: target.refusal };
   const params = new URLSearchParams();
@@ -406,7 +407,29 @@ function ensureDecisionLoad(item, decisionId, hooks) {
   return entry;
 }
 
-async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
+/// The open request of `item`, for a view that draws it itself: how its read
+/// stands (`load`), what the last answer came to (`outcome`), whether an answer
+/// is under way, and why this page may not answer, if it may not.
+export function readDecision(item, hooks) {
+  const key = decisionKey(item, item.refs.decision_id);
+  const load = ensureDecisionLoad(item, item.refs.decision_id, hooks);
+  return {
+    load,
+    outcome: decisionOutcomes.get(key) || null,
+    answering: decisionAnswering.has(key),
+    refusal: resolveItemTarget(item).refusal || (load.request ? answerRefusal(load.request) : "") || "",
+  };
+}
+
+/// Read a request again whose last read failed.
+export function rereadDecision(item, hooks) {
+  decisionLoads.delete(decisionKey(item, item.refs.decision_id));
+  ensureDecisionLoad(item, item.refs.decision_id, hooks);
+  hooks.redrawDetail();
+}
+
+/// Send one answer to a request, with the note recorded beside it.
+export async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
   const key = decisionKey(item, request.id);
   if (decisionAnswering.has(key)) return;
   const endpoint = itemEndpoint(
@@ -464,7 +487,7 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
       if (reloaded && reloaded.state === "open") {
         // Still open (for example, an act request whose bindings moved).
         decisionLoads.set(key, { state: "loaded", request: reloaded });
-        decisionOutcomes.set(key, { state: "refused", text: refusalText(error) });
+        decisionOutcomes.set(key, { state: "refused", text: refusalText(error), lost: error?.unconfirmed === true });
         hooks.redrawDetail();
         return;
       }
@@ -486,7 +509,7 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
       return;
     }
     decisionLoads.delete(key);
-    decisionOutcomes.set(key, { state: "refused", text: refusalText(error) });
+    decisionOutcomes.set(key, { state: "refused", text: refusalText(error), lost: error?.unconfirmed === true });
     hooks.redrawDetail();
   }
 }
