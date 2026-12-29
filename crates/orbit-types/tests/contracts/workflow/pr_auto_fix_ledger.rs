@@ -5,8 +5,8 @@ use orbit_types::workflow::{
     PR_AUTO_FIX_PUSHED_EVENT, PR_CHECKS_RETRIGGER_EVENT, PrAutoFixAttempt, PrAutoFixBlocker,
     PrAutoFixClaim, PrAutoFixDecision, PrAutoFixOutOfRunStart, PrAutoFixOutOfRunStartError,
     PrChecksRetrigger, PrLedgerError, decide_pr_auto_fix, decide_pr_auto_fix_settled,
-    pr_auto_fix_attempts, pr_auto_fix_no_edit_reruns, pr_auto_fix_out_of_run_starts,
-    pr_auto_fix_pushes,
+    pr_auto_fix_attempts, pr_auto_fix_head_chain, pr_auto_fix_no_edit_reruns,
+    pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
 };
 use serde_json::{Value, json};
 
@@ -540,4 +540,41 @@ fn pr_checks_retrigger_ledger_reads_decision_or_legacy_note_and_survives_unknown
         let entry = retrigger_entry(bad_note, None);
         PrChecksRetrigger::from_ledger_entry(&entry).unwrap_err();
     }
+}
+
+#[test]
+fn the_published_head_chain_follows_only_host_records_in_order() {
+    let push = |by: &str, pr: &str, from: &str, to: &str, run: &str| {
+        TaskHistoryEntry::new(chrono::Utc::now(), by, PR_AUTO_FIX_PUSHED_EVENT).with_note(Some(
+            json!({"pr_number": pr, "from_head_sha": from, "to_head_sha": to,
+                "blocker": "failed_checks", "run_id": run})
+            .to_string(),
+        ))
+    };
+    let chain = |history: &[TaskHistoryEntry]| {
+        pr_auto_fix_head_chain(history, "7", "h1", |run| run == "run-a").unwrap()
+    };
+    let first = push("system", "7", "h1", "h2", "run-a");
+    let second = push("system", "7", "h2", "h3", "run-a");
+    assert_eq!(chain(&[first.clone(), second.clone()]), ["h1", "h2", "h3"]);
+    assert_eq!(
+        chain(&[second, first]),
+        ["h1", "h2"],
+        "records out of order"
+    );
+    for (case, entry) in [
+        ("writer", push("human:someone", "7", "h1", "h2", "run-a")),
+        ("pull request", push("system", "8", "h1", "h2", "run-a")),
+        ("run", push("system", "7", "h1", "h2", "run-b")),
+        ("disconnected", push("system", "7", "h0", "h2", "run-a")),
+    ] {
+        assert_eq!(chain(&[entry]), ["h1"], "{case}");
+    }
+    let unreadable = |by: &str| {
+        let mut entry = push(by, "7", "h1", "h2", "run-a");
+        entry.note = Some("{".into());
+        pr_auto_fix_head_chain(&[entry], "7", "h1", |_| true)
+    };
+    unreadable("system").unwrap_err();
+    assert_eq!(unreadable("human:someone").unwrap(), ["h1"]);
 }

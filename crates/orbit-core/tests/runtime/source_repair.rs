@@ -190,9 +190,10 @@ use published_owner::{
     resumed_adopted_pr_passes_pr_open_and_reuses_pr,
     resumed_adopted_pr_retains_every_authority_refusal,
     resumed_run_accepts_only_a_head_its_delivery_recorded,
+    settled_wait_does_not_refuse_a_later_recorded_repair,
     source_repair_hold_blocks_only_an_in_progress_task,
     stopped_successor_is_explicitly_bound_when_repairing_older_publication,
-    unrecorded_publication_move_is_refused,
+    unrecorded_publication_move_is_refused, unsettled_wait_refuses_a_later_head,
 };
 use published_pull_hold::a_preserved_publication_is_held_from_claims_for_the_owner_run;
 use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
@@ -1256,6 +1257,8 @@ crate::scenario_table!(
     adopting_run_refuses_a_head_it_did_not_record,
     resumed_run_accepts_only_a_head_its_delivery_recorded,
     failure_handoff_push_counts_only_once_the_push_step_records_it,
+    settled_wait_does_not_refuse_a_later_recorded_repair,
+    unsettled_wait_refuses_a_later_head,
 );
 
 crate::scenario_table!(

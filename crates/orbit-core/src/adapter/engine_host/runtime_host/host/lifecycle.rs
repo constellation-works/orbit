@@ -149,6 +149,10 @@ impl RunLifecycle for EngineHost<'_> {
         claims::read_run_state(self.runtime.stored(), run_id)
     }
 
+    fn recorded_push(&self, run_id: &str) -> Result<Option<(u32, serde_json::Value)>, OrbitError> {
+        crate::app::run::recorded_push(self.runtime.host(), run_id)
+    }
+
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
         task::get_task(self.runtime.stored(), task_id)
     }

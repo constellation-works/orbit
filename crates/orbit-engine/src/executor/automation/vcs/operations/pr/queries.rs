@@ -27,7 +27,7 @@ pub(in crate::executor::automation::vcs) const PR_LIST_OPEN_LIMIT: usize = 500;
 /// check runs GitHub fails that document with "Something went wrong while
 /// executing your query". [`super::status_rollup`] reads the checks afterwards.
 const PR_STATUS_VIEW_FIELDS: &str = concat!(
-    "number,state,isDraft,mergedAt,mergeable,mergeStateStatus,",
+    "number,body,state,isDraft,mergedAt,mergeable,mergeStateStatus,",
     "reviewDecision,headRefName,headRefOid,baseRefName,",
     "mergeCommit,url,autoMergeRequest",
 );

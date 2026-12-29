@@ -147,6 +147,32 @@ pub(crate) fn read_owner_publication_binding_with(
     Ok(Some(binding))
 }
 
+/// The successful checkpoint of the `push` step of `run_id`'s own PR pipeline.
+pub(crate) fn recorded_push(rt: &Host, run_id: &str) -> Result<Option<(u32, Value)>, OrbitError> {
+    let Some(run) = get_job_run_backend(rt.stored(), run_id)? else {
+        return Ok(None);
+    };
+    let Some(state) = read_run_state(rt.stored(), run_id)? else {
+        return Ok(None);
+    };
+    if run.job_id != workflow::TASK_PR_PIPELINE_JOB
+        || state.run_id != run_id
+        || state.job_id != run.job_id
+        || state.pipeline.get("push").is_none()
+    {
+        return Ok(None);
+    }
+    let job = source_repair_definition(rt, &run)?;
+    let Ok(push) = authenticated_checkpoint(&job, &state, "push", "git_push") else {
+        return Ok(None);
+    };
+    Ok(job
+        .steps
+        .iter()
+        .position(|step| step.id == "push")
+        .map(|index| (index as u32, push.clone())))
+}
+
 fn authenticated_adoption_checkpoint(
     job: &JobV2,
     state: &PipelineState,

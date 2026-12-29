@@ -89,8 +89,9 @@ pub(crate) use source_repair::{
     pipeline_conflict_source_repair_route, preservation_to_append_with,
     published_completion_policy, published_owner_requeue_record, published_owner_requeue_refusal,
     published_resume, read_owner_publication_binding, record_completion_core_quota_hold,
-    source_repair_request, source_repair_retained_patch, stopped_native_settlement_proof,
-    submit_delivery_recovery, unbound_publication_on_record_with, validate_source_repair_admission,
+    recorded_push, source_repair_request, source_repair_retained_patch,
+    stopped_native_settlement_proof, submit_delivery_recovery, unbound_publication_on_record_with,
+    validate_source_repair_admission,
 };
 pub(crate) use stale_base::{
     STALE_BASE_REFUSAL, has_admitted_local_setup_after_hold, retain_local_host_runs,

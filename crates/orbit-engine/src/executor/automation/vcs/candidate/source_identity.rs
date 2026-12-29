@@ -8,7 +8,7 @@ use orbit_types::task::{
     PublicationPushProof, PublicationSettlingDecision, PublicationSettlingObservation,
     TaskDecision, TaskHistoryEntry,
 };
-use orbit_types::workflow::{JobRunState, SourceRepairBinding};
+use orbit_types::workflow::SourceRepairBinding;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -20,7 +20,7 @@ use crate::executor::automation::vcs::candidate::{publication_admission, publish
 use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::git::{exact_remote_ref_sha, git_output, remote_ref_output};
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr::answer::read_pr_status;
+use crate::executor::automation::vcs::pr::answer::{PullRequestStatus, read_pr_status};
 use crate::executor::automation::vcs::pr::identity;
 use crate::executor::automation::vcs::pr::identity::mismatches;
 
@@ -98,8 +98,12 @@ struct PushCheckpoint {
 /// it. A head other than the adopted one therefore needs this delivery's own
 /// record on every look: its recorded push, or an auto-fix push reached from
 /// it ([`published_head_in_run`]). A failure handoff's push is no such record.
-/// The pipeline pushes before it opens the pull request, so a resume after a
-/// handoff records that head itself.
+/// The pipeline runs `pr_open` only after a successful `push` checkpoint, which
+/// a resume may inherit, so a head the handoff left is recorded there or not at
+/// all.
+///
+/// Returns the answer every check passed on. The caller decides from that
+/// answer and reads the pull request no second time.
 pub(in crate::executor::automation::vcs) fn verify_publication<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
@@ -110,7 +114,7 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
     head: &str,
     base: &str,
     reads: &mut ReadHold,
-) -> Result<(), OrbitError> {
+) -> Result<PullRequestStatus, OrbitError> {
     let authority_run_id = input
         .get("run_id")
         .and_then(Value::as_str)
@@ -214,8 +218,9 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
         });
         let head_only = differences.len() == 1 && differences[0]["field"] == "headRefOid";
         let mut remote = Value::Null;
-        // Once waiting started, convergence must still prove the branch ref.
-        if (stale && head_only) || budget.rereads > 0 && differences.is_empty() {
+        // An unsettled wait must still prove the branch ref when it converges.
+        // A settled one did, and says nothing about a head published since.
+        if (stale && head_only) || budget.pending_push.is_some() && differences.is_empty() {
             let reference = format!("refs/heads/{}", binding.branch);
             let probe = remote_ref_output(
                 &host.run_settings().execution.delivery,
@@ -370,7 +375,7 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
         });
         record_observation(host, binding, finished_at, &evidence, observation)?;
         if settled {
-            return Ok(());
+            return read;
         }
         if can_wait {
             fixed_wait(Duration::from_secs(delay));
@@ -490,13 +495,7 @@ fn successful_push<H: RunLifecycle + ?Sized>(
     binding: &SourceRepairBinding,
     head: &str,
 ) -> Result<Option<PublicationPushProof>, OrbitError> {
-    let Ok(Some(state)) = host.read_run_state(run_id) else {
-        return Ok(None);
-    };
-    if state.run_id != run_id || state.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB {
-        return Ok(None);
-    }
-    let Some(push) = state.pipeline.get("push") else {
+    let Ok(Some((index, push))) = host.recorded_push(run_id) else {
         return Ok(None);
     };
     let Ok(checkpoint) = serde_json::from_value::<PushCheckpoint>(push.clone()) else {
@@ -505,13 +504,8 @@ fn successful_push<H: RunLifecycle + ?Sized>(
     if checkpoint.branch != binding.branch || checkpoint.local_sha != head {
         return Ok(None);
     }
-    let Some((index, _)) = state.step_outputs.iter().find(|(index, output)| {
-        *output == push && state.step_states.get(index) == Some(&JobRunState::Success)
-    }) else {
-        return Ok(None);
-    };
     Ok(Some(PublicationPushProof {
-        step_index: *index,
+        step_index: index,
         checkpoint: checkpoint.phase,
         checkpoint_sha256: sha256_hex(push.to_string().as_bytes()),
         branch: proof_value(&json!(checkpoint.branch))?,

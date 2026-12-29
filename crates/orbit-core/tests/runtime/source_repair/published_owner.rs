@@ -2333,12 +2333,24 @@ pub(super) fn adopting_run_refuses_a_head_it_did_not_record() {
     });
     assert_reuses_pr(&f, id, id, &setup);
 
+    // The same output under another successful step is no push checkpoint.
+    let recorded = read_state(&f, id);
+    let mut misplaced = recorded.clone();
+    let push = misplaced.step_outputs.remove(&4).unwrap();
+    misplaced.step_states.remove(&4);
+    misplaced.step_outputs.insert(3, push);
+    misplaced.step_states.insert(3, JobRunState::Success);
+    write_state(&f, id, &misplaced);
+    assert_unrecorded_head_refused(&f, id, id, &setup);
+    write_state(&f, id, &recorded);
+
     publish_unrecorded_head(&f, &setup, "unrecorded change\n");
     assert_unrecorded_head_refused(&f, id, id, &setup);
 }
 
 /// A resumed run needs the same record, and a recorded auto-fix push of its
-/// lineage is one: for this pull request, contiguous from the recorded push.
+/// lineage is one: written by the host for this pull request, and contiguous
+/// from the recorded push.
 pub(super) fn resumed_run_accepts_only_a_head_its_delivery_recorded() {
     let (f, owner, setup, resumed, pushed) = resumed_adopted_pr_setup();
     edit_answer(&f, |answer| answer["headRefOid"] = json!(pushed));
@@ -2348,8 +2360,15 @@ pub(super) fn resumed_run_accepts_only_a_head_its_delivery_recorded() {
     assert_unrecorded_head_refused(&f, &resumed, &owner.run_id, &setup);
     record_auto_fix_push(&f, "system", &pushed, &repaired, "jrun-elsewhere");
     record_auto_fix_push_on(&f, "18", "system", &pushed, &repaired, &owner.run_id);
+    record_auto_fix_push(&f, "human:someone", &pushed, &repaired, &owner.run_id);
     assert_unrecorded_head_refused(&f, &resumed, &owner.run_id, &setup);
+
+    // Two recorded pushes count only in the order that advanced the branch.
+    let second = publish_unrecorded_head(&f, &setup, "second repair\n");
+    record_auto_fix_push(&f, "system", &repaired, &second, &owner.run_id);
     record_auto_fix_push(&f, "system", &pushed, &repaired, &owner.run_id);
+    assert_unrecorded_head_refused(&f, &resumed, &owner.run_id, &setup);
+    record_auto_fix_push(&f, "system", &repaired, &second, &owner.run_id);
     assert_reuses_pr(&f, &resumed, &owner.run_id, &setup);
 
     let detached = publish_unrecorded_head(&f, &setup, "repaired again\n");
@@ -2357,9 +2376,45 @@ pub(super) fn resumed_run_accepts_only_a_head_its_delivery_recorded() {
     assert_unrecorded_head_refused(&f, &resumed, &owner.run_id, &setup);
 }
 
+/// Wait once for the pull request to name the recorded push, let `converge`
+/// decide whether it does, then publish a recorded repair and open again.
+fn reopen_at_a_repair_after_a_wait(converge: bool) -> Result<Value, orbit_common::OrbitError> {
+    let (f, owner, setup, resumed, pushed) = resumed_adopted_pr_setup();
+    let (answer, converged) = (f.answer.clone(), pushed.clone());
+    let first = orbit_engine::test_support::with_vcs_retry_wait(
+        move |_| {
+            if converge {
+                let mut live: Value =
+                    serde_json::from_slice(&std::fs::read(&answer).unwrap()).unwrap();
+                live["headRefOid"] = json!(converged);
+                std::fs::write(&answer, live.to_string()).unwrap();
+            }
+        },
+        || pr_open_resumed(&f, &resumed, &owner.run_id, &setup, &f.branch),
+    );
+    assert_eq!(first.is_ok(), converge, "{first:?}");
+    let repaired = publish_unrecorded_head(&f, &setup, "repaired check\n");
+    record_auto_fix_push(&f, "system", &pushed, &repaired, &owner.run_id);
+    pr_open_resumed(&f, &resumed, &owner.run_id, &setup, &f.branch)
+}
+
+/// A wait that settled binds nothing published after it.
+pub(super) fn settled_wait_does_not_refuse_a_later_recorded_repair() {
+    let opened = reopen_at_a_repair_after_a_wait(true).unwrap();
+    assert_eq!(opened["pr_reused"], true);
+}
+
+/// A wait that never settled still holds the head it waited for.
+pub(super) fn unsettled_wait_refuses_a_later_head() {
+    let error = reopen_at_a_repair_after_a_wait(false)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("successful_push"), "{error}");
+}
+
 /// A head only the failure handoff pushed is not this delivery's record. The
-/// resume does not need it to be: the pipeline pushes before it opens the pull
-/// request, and that push records the head the handoff left.
+/// pipeline opens the pull request only after a successful push checkpoint, so
+/// a resume from an earlier step records the head the handoff left itself.
 pub(super) fn failure_handoff_push_counts_only_once_the_push_step_records_it() {
     let (f, _) = published_requeue(false);
     let (mut owner, setup) = next(&f);

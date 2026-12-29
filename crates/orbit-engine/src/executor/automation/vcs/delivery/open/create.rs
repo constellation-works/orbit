@@ -316,17 +316,10 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     if let Some(binding) = &publication {
         // Reusing a published PR never publishes this gap body.
         record_gap(None)?;
-        let pr = loop {
-            match read_view(host).numbered(&context.workspace_path, &binding.pull_request) {
-                Ok((_, _, pr)) => break pr,
-                Err(error) => reads
-                    .wait_for(host, context, binding, error)
-                    .map_err(|e| Box::new((FailedHandoffPhase::PrView, e)))?,
-            }
-            // The pull request may have changed during the wait.
-            verify_publication(host, input, context, binding, head, base, &mut reads)
-                .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
-        };
+        // Building the body can take an evidence turn, so check again and
+        // decide from the very answer that passed.
+        let pr = verify_publication(host, input, context, binding, head, base, &mut reads)
+            .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
         draft_recovery::recover_section_gap_draft(
             host,
             context,

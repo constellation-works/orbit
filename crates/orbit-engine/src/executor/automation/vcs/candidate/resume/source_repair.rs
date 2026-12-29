@@ -5,7 +5,8 @@ use orbit_types::task::Task;
 use orbit_types::workflow::{
     FailureHandoffDecision, JobRun, JobRunState, RunCompletion,
     SOURCE_REPAIR_RETAINED_PATCH_APPLIED, SourceRepairAdmission, SourceRepairBinding,
-    TASK_PR_PIPELINE_JOB, is_claimed_run, run_completion, source_repair_authorizations,
+    TASK_PR_PIPELINE_JOB, is_claimed_run, pr_auto_fix_head_chain, run_completion,
+    source_repair_authorizations,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -470,11 +471,8 @@ pub(in crate::executor::automation::vcs) fn publication_lease<H: RunLifecycle + 
 }
 
 /// Whether `head` is a head this run published on `branch`: its recorded
-/// successful `push` ([`published_in_run`]), or a head reached from that push
-/// through the contiguous repair publications the host recorded for the same
-/// pull request under this run or its authenticated retry ancestors. A
-/// missing, foreign, discontinued or other-pull-request record ends the walk
-/// without authority.
+/// `push` step, or a head [`pr_auto_fix_head_chain`] reaches from that push for
+/// the same pull request under this run or its authenticated retry ancestors.
 pub(in crate::executor::automation::vcs) fn published_head_in_run<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
@@ -482,66 +480,35 @@ pub(in crate::executor::automation::vcs) fn published_head_in_run<H: RunLifecycl
     pr_number: &str,
     head: &str,
 ) -> Result<bool, OrbitError> {
-    if published_in_run(host, input, branch, head)? {
-        return Ok(true);
-    }
-    let (Some(run_id), Some(task_id)) = (
-        input_string_field(input, "run_id").or_else(|| input_string_field(input, "job_run_id")),
-        completed_task_ids_from_input(input).and_then(|ids| ids.into_iter().min()),
-    ) else {
-        return Ok(false);
-    };
-    let ledger_runs = repair_ledger_runs(host, &run_id)?;
-    let pushes =
-        orbit_types::workflow::pr_auto_fix_pushes(&host.get_task_history(&task_id)?, pr_number)?;
-    let mut current = head.to_string();
-    // Each recorded push is crossed at most once, so a looped record ends.
-    for _ in 0..pushes.len() {
-        let Some(push) = pushes
-            .iter()
-            .find(|push| ledger_runs.contains(&push.run_id) && push.to_head_sha == current)
-        else {
-            return Ok(false);
-        };
-        current = push.from_head_sha.clone();
-        if published_in_run(host, input, branch, &current)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Whether the run `input` names recorded a successful `push` phase of
-/// `branch` at exactly `head` in its own pipeline job. A missing run, state
-/// or checkpoint, another run's push, or a different branch or local sha is
-/// not this run's publication.
-pub(in crate::executor::automation::vcs) fn published_in_run<H: RunLifecycle + ?Sized>(
-    host: &H,
-    input: &Value,
-    branch: &str,
-    head: &str,
-) -> Result<bool, OrbitError> {
-    let Some(id) =
+    let Some(run_id) =
         input_string_field(input, "run_id").or_else(|| input_string_field(input, "job_run_id"))
     else {
         return Ok(false);
     };
-    let Some(state) = host.read_run_state(&id)? else {
+    let Some((_, push)) = host.recorded_push(&run_id)? else {
         return Ok(false);
     };
-    let Some(published) = state.pipeline.get("push") else {
+    let Some(published) = push["local_sha"].as_str() else {
         return Ok(false);
     };
-    Ok(state.run_id == id
-        && state.job_id == orbit_types::workflow::TASK_PR_PIPELINE_JOB
-        && published["phase"] == "push"
-        && published["branch"] == branch
-        && published["local_sha"] == head
-        && state.step_outputs.iter().any(|(index, output)| {
-            output == published
-                && state.step_states.get(index)
-                    == Some(&orbit_types::workflow::JobRunState::Success)
-        }))
+    if push["phase"] != "push" || push["branch"] != branch {
+        return Ok(false);
+    }
+    if published == head {
+        return Ok(true);
+    }
+    let Some(task_id) = completed_task_ids_from_input(input).and_then(|ids| ids.into_iter().min())
+    else {
+        return Ok(false);
+    };
+    let ledger_runs = repair_ledger_runs(host, &run_id)?;
+    let chain = pr_auto_fix_head_chain(
+        &host.get_task_history(&task_id)?,
+        pr_number,
+        published,
+        |run_id| ledger_runs.contains(run_id),
+    )?;
+    Ok(chain.iter().any(|recorded| recorded == head))
 }
 
 pub(in crate::executor::automation::vcs) fn exact_open_pr(
