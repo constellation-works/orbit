@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the source-style diff gate on seeded Rust fixtures in scratch repositories."""
 
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -19,6 +20,12 @@ from guard_scratch import SCRATCH_ROOT
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[1]
 WRAPPER = "scripts/rust-style/check-source-style-diff.py"
+# The vendored parser differs from its npm release in this one line. A refresh follows the
+# "Local patch" section of the README beside it.
+PARSER = "scripts/rust-style/source_style/vendor/web-tree-sitter.cjs"
+RELEASED_PARSER_SHA256 = "58137b1846fd25ab3b6ddd352e85301998887a6025439408ec784ea47e1399c4"
+RELEASED_LINE = b'jsArgs.push(jsArg.replace("*", ""));'
+PATCHED_LINE = b'jsArgs.push(jsArg.replaceAll("*", ""));'
 IDENTITY = {
     "GIT_AUTHOR_NAME": "fixture",
     "GIT_AUTHOR_EMAIL": "fixture@invalid",
@@ -1237,6 +1244,19 @@ impl Somewhere {
         fix(root, "src/limited.rs")
         self.assertNotEqual(path.read_text(encoding="utf-8"), source)
         self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
+
+class VendoredParser(unittest.TestCase):
+    def test_the_parser_is_the_release_with_one_patched_line(self):
+        parser = (ROOT / PARSER).read_bytes()
+        guide = "see Local patch in scripts/rust-style/source_style/vendor/README.md"
+        self.assertEqual(parser.count(PATCHED_LINE), 1, f"the local patch is missing: {guide}")
+        released = parser.replace(PATCHED_LINE, RELEASED_LINE)
+        self.assertEqual(
+            hashlib.sha256(released).hexdigest(),
+            RELEASED_PARSER_SHA256,
+            f"the parser differs from its release in more than the patch: {guide}",
+        )
 
 
 class SourceStyleDiffGate(unittest.TestCase):
