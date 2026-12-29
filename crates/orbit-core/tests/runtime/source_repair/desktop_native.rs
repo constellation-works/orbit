@@ -426,7 +426,10 @@ fn same_pr_task_link_uses_authenticated_target() {
         refs
     );
     let calls = std::fs::read_to_string(f._root.path().join("gh-calls")).unwrap();
-    assert!(calls.contains("pr edit 17 --body"), "{calls}");
+    assert!(
+        calls.contains("api repos/{owner}/{repo}/pulls/17 --method PATCH"),
+        "{calls}"
+    );
     assert!(calls.contains("pr ready 17"), "{calls}");
 }
 

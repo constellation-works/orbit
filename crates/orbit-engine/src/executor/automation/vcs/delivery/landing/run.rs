@@ -49,7 +49,7 @@ const TRANSPORT_BACKOFF: [Duration; 2] = [Duration::from_secs(20), Duration::fro
 const UNRECORDED_STOP_RECOVERY: &str = "no stop or waiting gate was recorded, so the owner \
      waiting-gate sweep will not re-observe the forge; the owner's landing outbox reopens the \
      handoff as soon as this job ends, without the waiting-gate probe or retry backoff, or you \
-     can use Retry landing or `orbit task retry-handoff`";
+     can use Try landing again or `orbit task retry-handoff`";
 
 /// The check-wait budget of one landing run, shared by every pass it makes.
 pub(super) struct LandingBudget {
@@ -443,9 +443,9 @@ fn recorded_stop_recovery(pass: &LandingPass) -> Option<&'static str> {
     match &pass.candidate.delivery {
         HandoffDelivery::PullRequest { .. } => (!pass.automatic_retries_spent).then_some(
             "the owner waiting-gate sweep will re-observe the forge and retry the handoff \
-             once it recovers, or you can use Retry landing or `orbit task retry-handoff`",
+             once it recovers, or you can use Try landing again or `orbit task retry-handoff`",
         ),
-        _ => Some("retry the handoff with Retry landing or `orbit task retry-handoff`"),
+        _ => Some("retry the handoff with Try landing again or `orbit task retry-handoff`"),
     }
 }
 

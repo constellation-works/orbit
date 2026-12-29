@@ -786,6 +786,60 @@ fn shadow_note_names_the_overridden_global_value_even_when_empty() {
     );
 }
 
+fn shadow_note_counts_overridden_rule_lists_and_prints_tables_in_full() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let shadowed_by_for = |key: &str, global_toml: &str, workspace_toml: &str| {
+        std::fs::write(global.join("config.toml"), global_toml).unwrap();
+        std::fs::write(workspace.join("config.toml"), workspace_toml).unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
+        let effective = config::effective_view(&runtime).expect("effective view");
+        row(&effective, key)["shadowed_by"][0].clone()
+    };
+    let two_rules = shadowed_by_for(
+        "completion.hold",
+        "[[completion.hold]]\nname = \"security\"\n\
+         paths = [\"crates/orbit-policy/**\", \"crates/orbit-exec/**\"]\n\n\
+         [[completion.hold]]\nname = \"hard-tasks\"\ncomplexity_at_least = \"hard\"\n",
+        "[[completion.hold]]\nname = \"docs\"\npaths = [\"docs/**\"]\n",
+    );
+    // The row printed every global rule inline before the note counted them (ORB-43308).
+    assert_eq!(
+        two_rules["note"],
+        json!("overrides global: 2 entries"),
+        "an overridden rule list's note counts its entries",
+    );
+    assert_eq!(
+        two_rules["value"],
+        json!([
+            {"name": "security", "paths": ["crates/orbit-policy/**", "crates/orbit-exec/**"]},
+            {"name": "hard-tasks", "complexity_at_least": "hard"},
+        ]),
+        "the value keeps every rule for the Edit drawer",
+    );
+    let one_rule = shadowed_by_for(
+        "completion.hold",
+        "[[completion.hold]]\nname = \"security\"\npaths = [\"crates/orbit-policy/**\"]\n",
+        "[[completion.hold]]\nname = \"docs\"\npaths = [\"docs/**\"]\n",
+    );
+    assert_eq!(one_rule["note"], json!("overrides global: 1 entry"));
+    let table = shadowed_by_for(
+        "pr.task_type_labels",
+        "[pr.task_type_labels]\nfeature = \"enhancement\"\n",
+        "[pr.task_type_labels]\nbug = \"bug\"\n",
+    );
+    assert_eq!(
+        table["note"],
+        json!("overrides global: {\"feature\":\"enhancement\"}"),
+        "a key/value table is not a rule list and prints in full",
+    );
+    assert_eq!(table["value"], json!({"feature": "enhancement"}));
+}
+
 fn settings_fallback_and_guarded_removal_preserve_global_act_council_crews() {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
@@ -963,6 +1017,7 @@ crate::scenario_table!(
     a_plugin_only_workspace_file_leaves_global_security_keys_in_effect,
     literal_and_json_key_writes_preserve_their_input_contracts,
     shadow_note_names_the_overridden_global_value_even_when_empty,
+    shadow_note_counts_overridden_rule_lists_and_prints_tables_in_full,
     settings_fallback_and_guarded_removal_preserve_global_act_council_crews,
     dispatch_refuses_invalid_antigravity_model_while_allowing_valid_crew
 );

@@ -227,7 +227,7 @@ Deliberate recovery is operator-driven. Do not admit a second attempt by shippin
 1. Inspect the claim, run, branch, and any PR or local candidate.
 2. Reconcile an uncertain merge intent **before** reassignment. Database revocation cannot cancel a request already sent to GitHub.
 3. Revoke the old claim, invalidate pending landing authority, release only that reservation, and choose the task transition in one authorized recovery. Use either route:
-   - On the owner's dashboard, use **Recover claim** and pick the target status. The picker lists only valid targets, and `done` only when the task meets the ordinary completion gates.
+   - On the owner's dashboard, use **End this attempt** and pick the target status. The picker lists only valid targets, and `done` only when the task meets the ordinary completion gates.
    - Or run the operator command `orbit task recover-claim <claim-id> --phase <phase> --status blocked --reason <reason> --request <key>`. The operator tool is `orbit.task.recover` action `recover_claim`.
 4. A sleeping worker that returns receives `stale_claim`. Its local compute and an in-flight GitHub write cannot be undone. Its old candidate cannot become authoritative.
 

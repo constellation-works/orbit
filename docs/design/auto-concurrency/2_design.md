@@ -993,7 +993,17 @@ F_mem(t) with P_c added under §4.1's calibrated tail estimate ≤ 75%    × hos
 ```
 
 The candidate joins §4.1's calibrated tail estimate as one more delivery with
-`s_c = alive_c(t)`; alone, it is `P_c.mem(t) · alive_c(t)`.
+`s_c = alive_c(t)`. Alone, with profile mean `μ_c(t)`, standard deviation
+`σ_c(t)` and p90 `q90_c(t)`, its memory forecast is
+
+```
+max(s_c · μ_c(t) + 2.6 · sqrt(s_c · σ_c(t)² + s_c · (1 − s_c) · μ_c(t)²),
+    s_c · q90_c(t))
+```
+
+before flat memory is added. This includes survival variance and uses the
+survival-weighted p90 as a floor, as it does when fitting the candidate over
+an existing forecast.
 
 When a candidate is admitted, its profile is added to `F` before the next
 candidate is checked. One pass can therefore admit several tasks, each

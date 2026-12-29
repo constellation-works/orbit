@@ -115,7 +115,9 @@ The operator chose the middle way. Orbit records a digest of every file in the p
 folder in the grant witness at install, upgrade and enable, and compares the folder with it
 at load and before each call. A mismatch makes the plugin inactive and names both digests.
 `orbit plugin add` and `upgrade` grant the new files when the plugin asks for no more
-permissions, and say that the code changed. A plugin granted before this keeps running until
+permissions and its previous files were granted (or its legacy record had no file digest and
+the plugin was enabled), and say that the code changed. Dashboard re-enable does not grant
+files. A plugin granted before this keeps running until
 its next grant, and `orbit doctor` asks for one.
 
 Two parts of STD-05@4 §R21 are not met, recorded as a waiver in `canon.toml`:

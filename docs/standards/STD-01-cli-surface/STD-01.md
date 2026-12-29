@@ -3,11 +3,11 @@ id: STD-01-cli-surface
 title: CLI surface — command grammar, inputs and effects, output modes, errors, help, and golden-tested public surfaces
 summary: Normative rules for any constellation CLI's user-facing surface — noun-verb grammar, honoring every input or rejecting it, read-only commands that never write, human vs `--json` output, stdout/stderr split, tables, color/TTY, errors and exit codes, help, goldens, deprecation, no internal IDs; adopt at a pinned version in every new CLI.
 tags: [standard, cli, errors, ux]
-version: 8
+version: 9
 status: active
 concern: "Does the command surface keep its contract with scripts and people: grammar, inputs, output modes, exit codes, help, and the stability of what callers depend on?"
 created_date: 2026-09-26
-updated_date: 2026-12-22
+updated_date: 2026-12-28
 last_validated: 2026-09-26
 related: [STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification, STD-05-security-boundaries]
 binds:
@@ -19,7 +19,7 @@ binds:
 
 A CLI has three readers: a human scanning a terminal, a script parsing a pipe, and an agent reading through a shell tool. The human reader notices a broken column and a script fails loudly on bad JSON, but an agent carries on with a value it misread. These rules detect which reader is present and give it the right bytes. They make the machine-facing surface a contract that tests pin down, and they make every input either take effect or fail loudly.
 
-Every rule is portable. A two-command CLI built on `clap` derive (or any argument parser) can meet all of them without Orbit's operation registry, sink, or payload types. Orbit appears only as the worked example. Where Orbit uses a heavy mechanism, the rule says what the minimum compliant version looks like.
+Every rule is portable. A two-command CLI built on `clap` derive (or any argument parser) can meet all of them without Orbit's operation registry, sink, or payload types. The R42 table gives the main pages of five tools. Elsewhere Orbit serves as a worked example. Where Orbit uses a heavy mechanism, the rule says what the minimum compliant version looks like.
 
 Rule numbers are stable. Rules added in v2 take the next free numbers (R26 onward) and sit in the cluster they belong to, so numbers inside a cluster are not always in order.
 
@@ -102,13 +102,56 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R25.** Each command, flag, help string, environment variable and configuration key MUST be declared in exactly one place. The parser, `--help`, and every other surface (JSON schema, MCP or tool definition, generated docs) are derived from that declaration. No flag name, help string, environment variable name or configuration key is copied by hand into a second place. Each environment variable a program reads is one documented constant that states its meaning, its default and the flag it overrides, if any. The environment is read only through those constants, and the table of environment variables in the usage doc is generated from that list.
 - **R35.** Command names, flag names, accepted values, and config keys are public surface. Renaming or removing one, or changing what it means, is a breaking change. A removed or renamed flag or config key MUST stay accepted for at least one release, either as an alias of its replacement or as an ignored no-op. Each use prints a stderr warning that names it and its replacement, if there is one. After that release, it is rejected as a usage error (exit `2`) or a config load error naming the key. It is never silently ignored. The removal is recorded in the changelog.
 - **R36.** Help, schemas, tool definitions, and docs MUST advertise only commands, parameters, and values that a runtime path actually implements. A parameter that is advertised but not wired through to the code that should act on it is a defect, not a placeholder. Where a surface is derived from a declaration (R25), a test proves that each advertised operation, and each parameter, reaches its implementation. Minimum compliant form for a small CLI: clap derive, with every field read by the command body (an unused field shows up in review, or as dead code), and no hand-written help that names flags the parser lacks.
-- **R41.** A help page that lists more than seven commands MUST show every one of them under a short group heading, not in one flat list. This holds at every level, for a noun's page as for the root's. The groups follow what the reader is trying to do, in the order the work is done, and each holds at most seven commands; the shared `Setup` group (R42) is exempt from that limit. A heading SHOULD be a single word (`Find`, `Records`, `Upkeep`) and MUST NOT be a sentence. The parser's generated `help` entry is not counted. A page with seven commands or fewer stays flat. Machine output does not change.
-- **R42.** The setup commands that constellation CLIs share MUST look the same on every tool's main help page. They stand under the heading `Setup`, the first on the page, in this order: `init`, `update`, `config`, the tool's own setup commands, `completions`, `help`. Their descriptions, with `<Tool>` as the tool's name, are: for `init`, "Set up <Tool>: <what it creates>"; for `update`, "Install a <Tool> release and bring its files up to date"; for `config`, "Show or update <Tool> configuration"; for `completions`, "Print shell completions"; for `help`, the parser's own text. A tool leaves out what it does not have; this rule adds, renames and removes no command. `mcp`, and a command that only another program runs, are not setup commands. On a main page short enough to stay flat (R41), these commands come first, in the same order and with the same descriptions, without the heading.
+- **R41.** At every level a help page MUST list each visible command once. Count plugin commands. Exclude generated `help` from page and group counts. Up to ten commands MUST stay flat (a single `Commands` label is fine). Above ten, use groups of two to ten, including `Setup`. Only `Integration` and Orbit’s generated `Plugins` may hold one. Put a lone command under the closest heading in meaning. Every subcommand page MUST follow the stage table below, flat or grouped. A lone stage joins a neighbouring group without changing verb order. Put generated `help` last on every flat page and in the last position of the final group on grouped subcommand pages. Machine output stays unchanged.
+- **R42.** Main pages MUST start with the setup commands they have, in the order `init`, `update`, `config`, tool-specific setup, `completions`. Keep these descriptions, substituting the tool’s name and what it creates. Use “Set up <Tool>: <what it creates>” for `init`, “Install a <Tool> release and bring its files up to date” for `update` (use “an” before a vowel sound), “Show or update <Tool> configuration” for `config` and “Print shell completions” for `completions`. Keep the parser’s text for generated `help`. On grouped main pages it ends `Setup` if present, otherwise the last group. On flat pages it ends the whole list (R41). Use only the main headings in the table below, in the order shown for the tool. Only `Setup`, `Upkeep` (diagnosis and maintenance) and `Integration` (entry points for other programs, including `mcp` and `hook`) are shared. Omit empty groups. A new command joins the closest heading for its tool. A renamed command keeps its place. Only a new heading requires an amendment. Refresh the table at the next amendment. No tool names or catch-alls such as `Advanced`. This rule adds, renames and removes no commands.
 
 ## Applies to
 
 - `cli` — R1–R42 (every rule; R26 is phrased for clap and holds trivially for a parser without global arguments)
 - `service` — R29, R30, R32, R36, R39, R40 (any write surface, read tool, id-emitting surface, error surface, or advertised schema, such as an HTTP API or an MCP tool, not only a CLI)
+
+**Subcommand pages (R41).** Follow the rows in order. These are the only group headings on a subcommand page. Omit empty stages. Classify a verb by its purpose, even when it reads a result produced late in the work.
+
+| Stage | Order within the stage |
+|---|---|
+| Read | `list`, `show`, then other reads, including a final report such as `experiment readout` |
+| Create | `add`, `open`, then other ways to create |
+| Change | `update`, then the noun’s own verbs in working order |
+| Finish | Closing verbs in working order, keeping `close`, `settle`, `retire`, `remove` in that relative order |
+
+**Main pages (R42).** Read each tool’s rows from top to bottom and each row from left to right. Leave out absent commands. “Flat” describes the list and never appears as a heading. Where a tool has no row, use the shared headings in the order Setup, Upkeep, Integration and seek an amendment for any tool-specific heading.
+
+| Tool | Heading | Commands in order |
+|---|---|---|
+| Orbit | Setup | `init`, `update`, `config`, `workspace`, `host`, `plugin`, `migrate`, `completions` |
+| Orbit | Work | `task`, `friction`, `decision`, `notice`, `attention`, `search` |
+| Orbit | Operate | `run`, `job`, `script`, `tool`, `experiment`, `resident`, `act` |
+| Orbit | Scheduler | `clock`, `routine`, `auto-task`, `automation` |
+| Orbit | Observe | `audit`, `log`, `agents`, `codebase` |
+| Orbit | Upkeep | `doctor`, `ps`, `gc` |
+| Orbit | Integration | `mcp`, `web` |
+| Orbit | Plugins | Commands contributed by installed plugins, generated after Integration |
+| Scribe | Setup | `init`, `update`, `completions`, `help` |
+| Scribe | Find | `brief`, `search`, `message`, `transcript` |
+| Scribe | Records | `entry`, `session`, `group`, `memory`, `proposal`, `mark` |
+| Scribe | Upkeep | `status`, `summaries`, `work`, `export`, `store` |
+| Scribe | Integration | `hook`, `plugin` |
+| Canon | Setup | `init`, `setup`, `completions`, `help` |
+| Canon | Author | `lint`, `status`, `amend` |
+| Canon | Vendor | `adopt`, `fetch`, `sync`, `check` |
+| Canon | Review | `baseline`, `resolve`, `gap`, `inbox` |
+| Canon | Integration | `mcp` |
+| Formation | Setup | `init`, `update`, `completions`, `help` |
+| Formation | Shift | `group`, `status`, `unit`, `roster`, `duty` |
+| Formation | Reference | `rank`, `rule` |
+| Formation | Communication | `mail`, `watch` |
+| Formation | Authority | `grant`, `house`, `request` |
+| Formation | Integration | `hook` |
+| Constellation | Flat | `init`, `status`, `completions`, `hub`, `node`, `template`, `tool`, `catalog`, `plugin`, `mcp`, `help` |
+
+Scribe uses `summary` in place of `summaries` when renamed. List `work` and `mark` here only while they are main commands. Once moved, show them under `summary` as `run` and under `entry` as `mark` respectively. Keep `store` while visible.
+
+Constellation’s `status` is its own setup command, so it precedes `completions`. Canon puts `status` in Author with `lint` and `amend`. Formation keeps `status` in Shift and Scribe puts it in Upkeep. Orbit’s built-in `plugin` manages installations in Setup. Only commands supplied by plugins appear under Plugins.
 
 ## Deviations
 

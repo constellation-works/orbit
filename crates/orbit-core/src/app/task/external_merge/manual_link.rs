@@ -1,4 +1,4 @@
-//! An operator's link from a task to a pull request opened by hand.
+//! A link from a task to a pull request opened by hand.
 //!
 //! Orbit settles a task from a merged pull request only when it can prove the
 //! pull request is the task's delivery. A pull request opened by hand carries
@@ -11,13 +11,16 @@
 //! tool chokepoint and the update handler admit only a caller holding
 //! operator capability: the operator's own command, or a session the
 //! operator served with operator authority, which is how a captain links the
-//! delivery it hands off. An agent's own session, a managed run and
-//! automation hold no such capability, and no label or text confers it.
+//! delivery it hands off. A managed run and automation hold no such
+//! capability, and no label or text confers it. One setting widens who may
+//! write: with `machine.delivery.agent_link` on, an identified agent session
+//! links too, and its link is held to more at settlement
+//! ([`session_link`](super::session_link)).
 //!
 //! The link is one [`MANUAL_DELIVERY_LINKED_EVENT`] history entry whose note
 //! is a [`ManualDeliveryLink`]. It binds the workspace, repository, pull
 //! request, head and base, the run the task was bound to (or that it had
-//! none) and how its writer held operator authority; the entry itself names
+//! none) and how its writer was admitted; the entry itself names
 //! the writer. A task mention, a URL, a branch name or any other free text
 //! links nothing. The link gives no authority to merge and is no review:
 //! settlement only follows a merge the forge reports, after it matches every
@@ -39,6 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use super::candidate::{DeliveryLanding, delivery_target_branch};
 use super::refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError};
+use super::session_link::{self, SessionLink};
 use crate::app::port::{TaskJob, TaskWorkspaceAuto};
 use crate::app::task::{self, TaskPublicationPort, TaskUpdateParams, TaskWorkspaceAutoPort};
 use crate::runtime::Run;
@@ -67,6 +71,9 @@ pub(super) enum ManualLinkAuthority {
     OperatorOverride,
     /// A session the operator served with operator authority.
     OperatorSession,
+    /// An identified agent session this host's
+    /// `machine.delivery.agent_link` setting admits.
+    AgentSession,
 }
 
 impl ManualLinkAuthority {
@@ -75,20 +82,30 @@ impl ManualLinkAuthority {
             Self::InteractiveTerminal => "at an interactive terminal",
             Self::OperatorOverride => "under the operator override",
             Self::OperatorSession => "in an operator session",
+            Self::AgentSession => "in an agent session the host setting admits",
         }
     }
 
     /// Whether a writer labelled `by` and recorded as `actor` can have held
     /// this authority. A person's own command writes as that person. An
     /// operator session writes as whoever it serves: a person, or the agent
-    /// it names. Orbit's own writers, automation and a caller the write
+    /// it names. An agent session writes only as the agent and model it
+    /// reported. Orbit's own writers, automation and a caller the write
     /// boundary could not identify never link. Linking and settlement both
     /// decide by this, so no link is recorded that settlement would not read.
     fn fits_writer(self, by: &str, actor: Option<&RecordActor>) -> bool {
         let by = by.trim();
+        let agent = all_agent_families().contains(&by) || agent_from_model(by).is_some();
+        if self == Self::AgentSession {
+            return agent
+                && actor.is_some_and(|actor| {
+                    actor.actor_kind == RecordActorKind::AgentSession
+                        && actor.provider.is_some()
+                        && actor.model.is_some()
+                });
+        }
         let session = self == Self::OperatorSession;
-        let labelled = is_human_attributed_task_actor(by)
-            || (session && (all_agent_families().contains(&by) || agent_from_model(by).is_some()));
+        let labelled = is_human_attributed_task_actor(by) || (session && agent);
         labelled
             && actor.is_none_or(|actor| match actor.actor_kind {
                 RecordActorKind::Human => true,
@@ -100,15 +117,18 @@ impl ManualLinkAuthority {
     }
 }
 
-/// What an admitted operator states when linking: the pull request and the
-/// exact head delivered. The base is never stated: it is the task's own
-/// delivery branch. Only the update handler builds one, after it admits the
-/// caller to the governed link operation.
+/// What an admitted caller states when linking: the pull request, the exact
+/// head delivered and, when there is one, where the reading of it stands. The
+/// base is never stated: it is the task's own delivery branch. Only the
+/// update handler builds one, after it admits the caller to the governed link
+/// operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManualDeliveryBind {
     pull_request: u64,
     head_sha: String,
     authority: ManualLinkAuthority,
+    reading: Option<String>,
+    caller_machine_id: Option<String>,
 }
 
 impl ManualDeliveryBind {
@@ -137,7 +157,32 @@ impl ManualDeliveryBind {
             pull_request,
             head_sha,
             authority,
+            reading: None,
+            caller_machine_id: None,
         })
+    }
+
+    /// The link an agent session states, once the host setting admitted it.
+    /// `caller_machine_id` names the machine a remote session called from.
+    pub(crate) fn agent_session(
+        pull_request: u64,
+        head_sha: String,
+        caller_machine_id: Option<String>,
+    ) -> Self {
+        Self {
+            pull_request,
+            head_sha,
+            authority: ManualLinkAuthority::AgentSession,
+            reading: None,
+            caller_machine_id,
+        }
+    }
+
+    /// Name where the reading of the delivery stands: a comment or a report
+    /// on the task. Orbit records it and verifies nothing about it.
+    pub(crate) fn with_reading(mut self, reading: Option<String>) -> Self {
+        self.reading = reading;
+        self
     }
 }
 
@@ -188,8 +233,14 @@ pub(super) struct ManualDeliveryLink {
     pub(super) lineage: ManualDeliveryLineage,
     /// The task's specification digest when it was linked.
     pub(super) task_spec_digest: String,
-    /// How the writer held operator authority when the link was admitted.
+    /// How the writer was admitted to write the link.
     pub(super) authority: ManualLinkAuthority,
+    /// Where the writer said the reading of the delivery stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reading: Option<String>,
+    /// What only an agent session's link records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) session: Option<SessionLink>,
     /// The link this one replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) supersedes: Option<SupersededManualDelivery>,
@@ -244,6 +295,8 @@ pub(crate) struct ObservedManualDelivery {
     repository: String,
     base_branch: String,
     authority: ManualLinkAuthority,
+    reading: Option<String>,
+    caller_machine_id: Option<String>,
 }
 
 /// The refusal of a link whose writer cannot have held operator authority,
@@ -521,6 +574,8 @@ pub(crate) fn observe_manual_delivery(
         repository,
         base_branch,
         authority: bind.authority,
+        reading: bind.reading.clone(),
+        caller_machine_id: bind.caller_machine_id.clone(),
     })
 }
 
@@ -605,11 +660,42 @@ pub(crate) fn manual_delivery_link_entry(
         lineage,
         task_spec_digest: task.spec_digest(),
         authority: observed.authority,
+        reading: observed.reading.clone(),
+        session: (observed.authority == ManualLinkAuthority::AgentSession)
+            .then(|| {
+                SessionLink::reported(
+                    by,
+                    actor.as_deref(),
+                    observed.caller_machine_id.clone(),
+                    !observed.identity.merged,
+                )
+            })
+            .flatten(),
         supersedes: None,
     };
     if let Some((index, standing)) = standing {
-        if standing.link.same_delivery(&link) && !shelved_since(&history[index..]) {
+        let since = &history[index..];
+        if standing.link.same_delivery(&link) && !shelved_since(since) {
             return Ok(None);
+        }
+        if link.session.is_some() {
+            if standing.link.session.is_none() {
+                return Err(link_refused(
+                    id,
+                    format_args!(
+                        "an operator linked pull request #{}, and a session's link never \
+                         replaces an operator's",
+                        standing.link.pull_request
+                    ),
+                ));
+            }
+            // A link written again after the merge would only replace the
+            // one that can close the task with one that cannot.
+            if session_link::repeats_after_merge(&standing.link, &link)
+                && stale_reason(rt, task, since, &standing.link).is_none()
+            {
+                return Ok(None);
+            }
         }
         link.supersedes = Some(SupersededManualDelivery {
             pull_request: standing.link.pull_request,

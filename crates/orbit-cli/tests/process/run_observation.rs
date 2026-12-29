@@ -1591,12 +1591,14 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
         "final_state": "cancelled", "signal_attempted": true,
     });
     assert_fields(&res, want);
-    let term_ok = res["signal_outcome"]
-        .as_str()
-        .is_some_and(|out| out.starts_with("terminated_"));
+    // A worker that ends on the first signal is `terminated_*`. One still alive
+    // after the grace period is killed with its group, which production also
+    // counts as a stopped owner. Any other outcome leaves the worker unproven.
+    let outcome = res["signal_outcome"].as_str().unwrap_or("");
+    let killed = outcome == "killed_process_group";
     assert!(
-        term_ok,
-        "cancellation must acknowledge terminating worker: {res}"
+        killed || outcome.starts_with("terminated_"),
+        "cancellation must acknowledge stopping worker: {res}"
     );
     let deadline = Instant::now() + Duration::from_secs(30);
     while launcher.try_wait().unwrap().is_none() {
@@ -1652,7 +1654,10 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
         .find(|row| row["tool_name"] == "pipeline.run.cancel.worker_exit")
         .expect("recorded worker exit");
     let exit: Value = serde_json::from_str(exit_row["arguments_json"].as_str().unwrap()).unwrap();
-    assert_fields(&exit, json!({"owner_pid": wpid, "signal": libc::SIGTERM}));
+    // The recorded exit names the signal that ended the worker: SIGTERM when the
+    // first signal stopped it, SIGKILL when the grace period expired first.
+    let ended_by = if killed { libc::SIGKILL } else { libc::SIGTERM };
+    assert_fields(&exit, json!({"owner_pid": wpid, "signal": ended_by}));
     assert!(
         exit["exit_status"]
             .as_str()

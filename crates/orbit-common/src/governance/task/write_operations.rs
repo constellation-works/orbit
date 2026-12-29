@@ -503,6 +503,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             "discard_candidate",
             "delivery_pr",
             "delivery_head",
+            "delivery_reading",
             "lands_nothing",
             "force",
             "allow_drop_system_tags",
@@ -852,7 +853,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "delivery_pr",
                 ParamType::Integer,
-                "Operator only: link a manual PR; needs delivery_head and no description, criteria, run or artifact edit.",
+                "Gated: link a PR; needs delivery_head.",
                 flag_named("delivery-pr", "NUMBER"),
                 "Link the task's hand-opened pull request; needs `--delivery-head`",
                 Redaction::None,
@@ -863,6 +864,14 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Full PR head SHA.",
                 flag_named("delivery-head", "COMMIT"),
                 "Full commit ID of the delivered head; only its merge settles",
+                Redaction::None,
+            ),
+            both(
+                "delivery_reading",
+                ParamType::String,
+                "Reading reference.",
+                flag_named("delivery-reading", "REFERENCE"),
+                "Where the reading of that head stands; recorded, not verified",
                 Redaction::None,
             ),
             both(

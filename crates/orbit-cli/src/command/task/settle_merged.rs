@@ -29,7 +29,7 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
                        --recovered-claim, --pull-request and --published-head together for that \
                        rescued form.\n\n\
                        A pull request you opened by hand settles its task only after an \
-                       operator links it with `orbit task update <task-id> --delivery-pr \
+                       operator, or a session this host lets link, links it with `orbit task update <task-id> --delivery-pr \
                        <number> --delivery-head <commit>`. It then settles from a merge of \
                        exactly that head with passing required checks.\n\n\
                        The rules and the history the command records: installed \

@@ -3,6 +3,7 @@
 use orbit_common::OrbitError;
 
 use super::doctor::PluginDoctorResult;
+use super::summary::inspect_plugin_programs;
 use crate::runtime::Host;
 use crate::runtime::plugin::content::plugin_content_findings;
 use crate::runtime::plugin::grants::recorded_program_grants;
@@ -31,8 +32,9 @@ pub fn plugin_file_doctor(runtime: &Host) -> Result<Vec<PluginDoctorResult>, Orb
             continue;
         };
         let programs = recorded_program_grants(&global_root, &installed.name);
+        let inspected = inspect_plugin_programs(runtime.base(), installed, plugin);
         rows.extend(
-            plugin_content_findings(&global_root, installed, plugin, &programs)
+            plugin_content_findings(&global_root, installed, plugin, &programs, &inspected)
                 .into_iter()
                 .map(|message| PluginDoctorResult {
                     plugin: installed.name.clone(),

@@ -20,7 +20,7 @@ use super::input::{
     BlockedRecoveryInput, BlockedRecoveryPreparation, BlockedRecoveryTick, BlockedRecoveryView,
     PreparedBlockedRecovery,
 };
-use super::recheck::recheck_blocked_tasks;
+use super::recheck::recheck_blocked_tasks_with_rows;
 use super::{
     BLOCKED_TASK_RECOVERY_JOB, EPISODE_KEY_FIELD, MAX_ACTIVE_BLOCKED_RECOVERIES,
     MAX_EPISODE_AGE_HOURS, RUN_SCAN_LIMIT, TRIGGER_CONSUMER, TRIGGER_NAME, recovery_checkout_path,
@@ -138,6 +138,7 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
     submit: &mut dyn FnMut(Value) -> Result<String, OrbitError>,
 ) -> Result<BlockedRecoveryTick, OrbitError> {
     let mut tick = BlockedRecoveryTick::default();
+    let mut blocked_rows = None;
     // The recheck needs no agent and no crew, so it runs even where the
     // backstop itself stands down for an empty pool. It stands down
     // itself off the coordination owner and in a claimed worker.
@@ -145,8 +146,11 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
         if let Err(error) = rt.expire_recovery_waits(now) {
             tracing::warn!(%error, "could not expire final-recovery waits");
         }
-        match recheck_blocked_tasks(rt) {
-            Ok(settled) => tick.rechecked = settled,
+        match recheck_blocked_tasks_with_rows(rt) {
+            Ok((settled, rows)) => {
+                tick.rechecked = settled;
+                blocked_rows = rows;
+            }
             Err(error) => tracing::warn!(
                 target: "orbit.core.blocked_recovery",
                 "the blocked-task recheck failed: {error}"
@@ -158,7 +162,10 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
         return Ok(tick);
     }
     remove_ended_recovery_checkouts(rt, now);
-    let mut views = blocked_recovery_view(rt.stored(), now)?;
+    let mut views = match blocked_rows {
+        Some(rows) => blocked_recovery_views(&rows, now),
+        None => blocked_recovery_view(rt.stored(), now)?,
+    };
     // Every read below serves an episode without a decision. With none, the
     // recovery runs of the last days have nothing to say.
     if views

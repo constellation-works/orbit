@@ -123,6 +123,8 @@ pub(super) struct CapacityHost {
     completion_quota_holds: Mutex<Vec<orbit_common::GithubCoreQuotaHold>>,
     /// When set, the host declines the quota record and reports this history.
     declined_quota_history: Option<Vec<TaskHistoryEntry>>,
+    /// Task-history reads the host served.
+    task_history_reads: Mutex<usize>,
 }
 
 impl CapacityHost {
@@ -137,6 +139,7 @@ impl CapacityHost {
             provider_dispatches: Mutex::new(0),
             completion_quota_holds: Mutex::new(Vec::new()),
             declined_quota_history: None,
+            task_history_reads: Mutex::new(0),
         }
     }
 
@@ -241,6 +244,17 @@ impl_test_host! {
                     message: "the local GitHub core quota is exhausted".to_string(),
                 });
             }
+            if action == "test_stub_declined_fallback_completion_core_quota" {
+                return Err(DispatchError::CompletionCoreQuota {
+                    hold: orbit_common::GithubCoreQuotaHold {
+                        account: "test-account".to_string(),
+                        reset_epoch_seconds: 1_800_000_000,
+                        fallback: Some(orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent),
+                    },
+                    message: "the local GitHub core quota is exhausted; no merge request was sent"
+                        .to_string(),
+                });
+            }
             if action == "test_stub_post_recovery_completion_core_quota" {
                 let count = self
                     .actions
@@ -343,6 +357,7 @@ impl_test_host! { impl RuntimeHostRunSettings for CapacityHost {} }
 impl_test_host! {
     impl RunLifecycle for CapacityHost {
         fn get_task_history(&self, _task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            *self.task_history_reads.lock().unwrap() += 1;
             Ok(self.declined_quota_history.clone().unwrap_or_default())
         }
     }
@@ -1087,6 +1102,59 @@ fn unrecorded_completion_core_quota_holds_only_unsent_publications() {
             );
         }
     }
+}
+
+/// A declined quota hold that already carries a fallback refusal keeps that
+/// refusal and its own message: the message names the reset, and the task
+/// history is not read to decide anything.
+fn declined_fallback_completion_core_quota_keeps_its_refusal_and_message() {
+    let worktree = tempfile::tempdir().unwrap();
+    let fake = FakeProvider::new("claude", "", "", 0, "");
+    let mut host = CapacityHost::new(&fake.path, worktree.path());
+    // Empty history: an unrepaired run with no merge provenance, which
+    // `declined_quota_can_hold` would accept if it were consulted.
+    host.declined_quota_history = Some(Vec::new());
+    let job = post_recovery_completion_job("test_stub_declined_fallback_completion_core_quota");
+    let run = run_job_with_input(
+        &job,
+        &host,
+        "declined-fallback-completion-quota",
+        json!({ "completion": "done", "task_ids": ["T-1"] }),
+    );
+
+    let Err(DispatchError::DeliveryRefused {
+        action,
+        refusal,
+        message,
+        ..
+    }) = &run.outcome
+    else {
+        panic!(
+            "declined fallback quota must hold the run: {:?}",
+            run.outcome
+        );
+    };
+    assert_eq!(action, "pr_complete");
+    assert_eq!(
+        *refusal,
+        orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent
+    );
+    assert_eq!(
+        message,
+        "the local GitHub core quota is exhausted; no merge request was sent"
+    );
+    assert_eq!(
+        *host.task_history_reads.lock().unwrap(),
+        0,
+        "a declined fallback hold does not read task history"
+    );
+    assert!(host.calls("handoff").is_empty());
+    let holds = host.completion_quota_holds.lock().unwrap();
+    assert_eq!(holds.len(), 1, "the declined hold is offered to the host");
+    assert_eq!(
+        holds[0].fallback,
+        Some(orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent)
+    );
 }
 
 /// A genuine post-recovery error remains a failed job step.
@@ -1855,6 +1923,10 @@ fn provider_failure_contracts_2() {
             (
                 "unrecorded_completion_core_quota_holds_only_unsent_publications",
                 unrecorded_completion_core_quota_holds_only_unsent_publications,
+            ),
+            (
+                "declined_fallback_completion_core_quota_keeps_its_refusal_and_message",
+                declined_fallback_completion_core_quota_keeps_its_refusal_and_message,
             ),
             (
                 "post_recovery_non_quota_errors_still_fail",

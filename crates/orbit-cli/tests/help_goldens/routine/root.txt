@@ -2,15 +2,11 @@ Inspect and control scheduled routines on this host
 
 Usage: orbit routine [OPTIONS] <COMMAND>
 
-Inspect:
+Commands:
   list     List routines with toggles, next-due, and last fire, optionally for one workspace
   show     Show one routine's definition, effective state, and recent fires
-
-Definitions:
   enable   Enable a routine's versioned definition (operator only)
   disable  Disable a routine's versioned definition (operator only)
-
-Host:
   pause    Suppress a routine on this host (host-local, survives reboots)
   resume   Clear a host-local pause
   breaker  Reset or bypass a routine's circuit breaker on this host

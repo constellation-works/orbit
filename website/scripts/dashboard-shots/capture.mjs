@@ -34,7 +34,7 @@ if (selection === "--fixture-run-detail") {
   const dashboardRoot = path.resolve(fileURLToPath(new URL("../../../crates/orbit-web/assets/dashboard/", import.meta.url)));
   const cssFiles = [
     "base.css", "shell.css", "components.css", "tasks.css", "task-detail.css", "markdown.css", "runs.css",
-    "run-detail.css", "dock.css", "log-tail.css", "audit.css", "health.css", "for-you.css", "forecast.css",
+    "run-detail.css", "delivery.css", "dock.css", "log-tail.css", "audit.css", "health.css", "for-you.css", "forecast.css",
     "experiments.css", "scoreboard.css", "agents.css", "knowledge.css", "automation.css", "drain.css",
     "settings.css", "fleet.css", "plugins.css", "notices.css", "touch.css",
   ];

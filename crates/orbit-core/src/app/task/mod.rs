@@ -223,8 +223,9 @@ pub(crate) use external_merge::{
     LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
     audited_forge_merge, audited_private_vcs_merge, confirm_forge_merge_base,
     current_merge_settlement_refusal, delivery_target_branch, incomplete_required_checks_reason,
-    open_recorded_pull_requests, preflight_handoff_landing, refresh_held_delivery_pull_request,
-    refresh_run_delivery_pull_request, settle_externally_merged_task_as,
+    inspect_pull_request_command, open_recorded_pull_requests, preflight_handoff_landing,
+    refresh_held_delivery_pull_request, refresh_run_delivery_pull_request,
+    settle_externally_merged_task_as,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use external_merge::{
@@ -429,7 +430,7 @@ pub(crate) use records::{
     record_deferred_branch_observation, verify_worker_claim, worker_claim_steering,
 };
 pub(crate) use requeue::{
-    CandidateRequeue, authenticate_published_backlog_return,
+    CandidateRequeue, HandoffReceipt, authenticate_published_backlog_return,
     authenticate_published_backlog_return_with, current_run_requeue_stands, handoff_receipt,
     is_requeue_record, preserved_candidate_bound_with, requeue_blocked_task_as_resident,
     rewrite_strands_candidate, rewrite_strands_candidate_with, run_published_through_pipeline,
