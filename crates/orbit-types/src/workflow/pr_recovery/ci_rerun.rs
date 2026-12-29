@@ -24,6 +24,10 @@ pub const CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT: &str = "ci_infrastructure_retry
 /// A failed-jobs retry that was sent: the durable `ci_check_rerun` receipt.
 pub const CI_CHECK_RERUN_EVENT: &str = "ci_check_rerun";
 
+/// A failed-jobs retry request that returned an error: the durable
+/// `ci_check_rerun_send_failed` entry carrying the bounded, redacted error.
+pub const CI_CHECK_RERUN_SEND_FAILED_EVENT: &str = "ci_check_rerun_send_failed";
+
 /// Evidence that a failure may be inherited from the base: the durable
 /// `ci_base_suspect` history note.
 pub const CI_BASE_SUSPECT_EVENT: &str = "ci_base_suspect";
@@ -389,6 +393,47 @@ impl CiCheckRerunRecord {
         self.event
             .as_ref()
             .is_none_or(|event| *event == CiCheckRerunEvent::PullRequest)
+    }
+}
+
+/// The `ci_check_rerun_send_failed` history note: records a failed request
+/// to send a reserved CI rerun, with its bounded, redacted error and send
+/// attempt count so a later poll can tell a failed send from an accepted one.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CiCheckRerunSendFailedRecord {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr_number: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_attempt: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_at_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl CiCheckRerunSendFailedRecord {
+    /// Decode a history note. `None` when missing or not valid JSON.
+    pub fn from_history_note(note: Option<&str>) -> Option<Self> {
+        serde_json::from_str::<Self>(note?).ok()
+    }
+
+    /// Encode this record as a history note JSON string.
+    pub fn to_history_note(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+
+    /// Whether this failed-send record matches the reserved `plan`.
+    pub fn matches_plan(&self, plan: &CiRerunPlan) -> bool {
+        self.head.as_deref() == Some(plan.head_sha.as_str())
+            && self.pr_number == plan.pr_number.parse::<u64>().ok()
+            && self.run_id == Some(plan.run_id)
+            && self.run_attempt == Some(plan.run_attempt)
     }
 }
 
