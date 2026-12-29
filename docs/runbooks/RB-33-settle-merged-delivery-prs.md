@@ -65,11 +65,40 @@ orbit task settle-merged             # match every candidate against the recent 
 A task settles only when all of these hold:
 
 - It is `blocked`, `in-progress` or `review`, or `backlog` after a requeue preserved the current failure-handoff candidate or owner publication.
-  - For a backlog task, the specification must still match and only the preserved pull request can settle it.
-    Two changes after the requeue do not count: Orbit releasing file locks that a recovery step had added and the pull request does not need, and setting or removing the `no-drain` hold. Any other change to the tags, the text or the files does.
-  - A preserved owner publication must merge at its exact published head into the original landing branch, with no later discard or successor delivery.
-  - A preserved failure-handoff pull request must merge at the head the handoff recorded, or at a clean refresh of it from the base.
-  - For either, Orbit reads the required checks and the required review for the merged head. A failed, missing or unreadable required check, a missing required review or an open decision keeps the task in the backlog. A merge by hand does not stand in for them. The refusal names what is missing and how to take the task over.
+  - First identify which preservation record the requeue kept; their task bindings and accepted heads differ.
+    - A **preserved owner publication** uses the broader publication digest:
+      task meaning (title, description, acceptance criteria, plan, selectors,
+      tags, relations and type), required tools, crew and crew source, and
+      complexity. Releasing unused selectors recovery added and setting or
+      removing `no-drain` do not stale this digest; other tag or selector
+      changes do. The pull request must merge at the exact head authenticated
+      by the current owner publication, into the original landing branch. A
+      host-authenticated push replacement counts only when it is the exact
+      current publication head. A clean base refresh is not accepted on this
+      route.
+    - A **preserved failure-handoff receipt** must still be the current requeue
+      receipt, and its task-spec digest must match. The modern digest covers
+      the description and acceptance criteria; legacy receipts can also
+      include selectors. The receipt's pull request must merge at its recorded
+      head, or at a verified clean base refresh where every added commit is
+      only a clean merge of target-branch commits. No other successor is
+      accepted.
+  - For both routes, Orbit requires fresh required-check and review evidence
+    for the exact merged head. The check policy must be known; every required
+    check must be reported and conclusive, with none missing, failed, pending,
+    skipped or neutral. When the policy requires checks, at least one required
+    check must explicitly succeed. A host-authenticated replacement of an
+    owner publication also needs an explicit required success even when the
+    policy requires none. Required review must cover the merged head, and no
+    open decision may remain. A merge by hand does not stand in for these
+    gates.
+  - If settlement refuses for missing checks or review, inspect
+    `merge_settlement_refused` in task history, complete the missing evidence
+    for the exact merged head, then retry `orbit task settle-merged <task-id>`.
+    If the preservation record, accepted head or landing branch cannot be
+    established, leave the task open for delivery-pipeline recovery or
+    independent operator review; a comment cannot supply publication or check
+    evidence.
 - The owning worker settles a merge it observes while running. Settlement by the clock or an operator requires that the writer has stopped and that no other live run or unsettled execution claim carries the task. For handoffs with revoked completion authority, see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff).
 - One of its delivery pull requests is merged into the task's target branch. [Which pull requests count](#which-pull-requests-count) lists the rules.
 - It owes no post-deploy acceptance criterion still awaiting an operator's met record. Merging the pull request does not discharge that measurement.
