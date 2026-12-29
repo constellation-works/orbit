@@ -4,7 +4,9 @@ use super::*;
 use crate::app::port::TaskNotice;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
-use crate::app::task::update::force_update_task_with_identity_and_note_applied;
+use crate::app::task::update::{
+    force_update_task_with_identity_and_note_applied, update_task_internal_with_identity,
+};
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -18,6 +20,7 @@ struct RejectionRecord {
     agent: Option<String>,
     model: Option<String>,
     allow_blocked: bool,
+    answers_reopening: bool,
     append_history: Vec<TaskHistoryEntry>,
 }
 
@@ -27,7 +30,7 @@ pub fn reject_task(
     note: String,
     comment: Option<String>,
 ) -> Result<Task, OrbitError> {
-    reject_task_with_identity(rt, id, note, comment, None, None)
+    reject_task_with_identity(rt, id, note, comment, task::TaskUpdateIdentity::default())
 }
 
 /// Reject a task on the operator's answer to a decision request (`blocked` when
@@ -45,6 +48,7 @@ pub(crate) fn reject_task_for_decision(
     note: String,
     comment: Option<String>,
     allow_blocked: bool,
+    answers_reopening: bool,
     answered: Vec<TaskHistoryEntry>,
 ) -> Result<DeferredApprovalEffects, OrbitError> {
     let (task, previous_status, reason) = reject_task_recording(
@@ -56,6 +60,7 @@ pub(crate) fn reject_task_for_decision(
             agent: None,
             model: None,
             allow_blocked,
+            answers_reopening,
             append_history: answered,
         },
     )?;
@@ -71,10 +76,9 @@ pub(crate) fn reject_task_with_identity(
     id: &str,
     note: String,
     comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: task::TaskUpdateIdentity,
 ) -> Result<Task, OrbitError> {
-    reject_task_in_status(rt, id, note, comment, agent, model, false)
+    reject_task_in_status(rt, id, note, comment, identity, false)
 }
 
 fn reject_task_in_status(
@@ -82,19 +86,20 @@ fn reject_task_in_status(
     id: &str,
     note: String,
     comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: task::TaskUpdateIdentity,
     allow_blocked: bool,
 ) -> Result<Task, OrbitError> {
+    let answers_reopening = identity.is_operator();
     let (result, previous_status, reason) = reject_task_recording(
         rt.stored(),
         id,
         RejectionRecord {
             note,
             comment,
-            agent,
-            model,
+            agent: identity.agent,
+            model: identity.model,
             allow_blocked,
+            answers_reopening,
             append_history: Vec::new(),
         },
     )?;
@@ -118,6 +123,7 @@ fn reject_task_recording(
         agent,
         model,
         allow_blocked,
+        answers_reopening,
         append_history,
     } = record;
     rt.ensure_coordination_task_write_permitted()?;
@@ -149,6 +155,12 @@ fn reject_task_recording(
     }
     let comment = comment.map(|value| redact_all(&value));
     let append_comments = build_task_comments(comment, effective_label.as_str())?;
+
+    let answers_reopening = answers_reopening
+        && !rt.base().decision_process_confined()
+        && canonical_agent.is_none()
+        && canonical_model.is_none()
+        && !task::is_automation_actor(&effective_label);
 
     let (result, previous_status) = task::with_task_write_locked(rt, id, || {
         let task = task::get_task(rt, id)?;
@@ -186,24 +198,13 @@ fn reject_task_recording(
                 append_history: append_history.clone(),
                 append_comments: append_comments.clone(),
                 expected_status: Some(vec![task.status]),
+                answers_reopening,
                 ..Default::default()
             },
         )?;
         Ok((updated, previous_status))
     })?;
     Ok((result, previous_status, reason))
-}
-
-pub(crate) fn archive_task(rt: &Run, id: &str) -> Result<(), OrbitError> {
-    task::update_task(
-        rt,
-        id,
-        TaskUpdateParams {
-            status: Some(TaskStatus::Archived),
-            ..Default::default()
-        },
-    )
-    .map(|_| ())
 }
 
 /// A fixture's archive, as the operator.
@@ -253,7 +254,16 @@ pub(in crate::app::task) fn archive_task_with_identity(
         #[cfg(any(test, feature = "test-support"))]
         apply_transition_run_hook(rt.stored(), id)?;
         ensure_status_change_not_run_owned(rt.stored(), id, recovery)?;
-        archive_task(rt, id)
+        update_task_internal_with_identity(
+            rt,
+            id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Archived),
+                ..Default::default()
+            },
+            identity,
+        )
+        .map(|_| ())
     })
 }
 

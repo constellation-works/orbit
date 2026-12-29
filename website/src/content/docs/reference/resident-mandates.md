@@ -22,7 +22,6 @@ The crew must be a name from your `[crews]` table in
     "Every task tagged release is done or rejected.",
     "The release summary task has an execution summary."
   ],
-  "deadline": "2026-12-15T00:00:00Z",
   "workspaces": ["orbit"],
   "watch": {
     "tasks": [],

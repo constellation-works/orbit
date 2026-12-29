@@ -105,14 +105,21 @@ A blocked task whose run published a pull request is requeued instead (`orbit ta
 
 ### A blocked task cannot be readmitted
 
-A resume has to move a task that a run in its lineage left `blocked` back to a status delivery accepts. When it cannot, the resume is refused. The usual cause is that the task's footprint, the files it declares, overlaps an execution claim held by another run.
+A resume tries to readmit only:
 
-The check normally runs before the resumed run is created, and the refusal ends `Nothing was changed.` If the obstacle appears only after the run is created, the refusal ends `No step was started.`
+- a `blocked` task still owned by the run whose latest status transition records a block by a run in the retry lineage; or
+- on a completion repair only, a `backlog` task still owned by the run whose latest status transition records a requeue by a run in the retry lineage.
 
-The refusal names the blocked task and what prevented readmission.
+Manual blocks, manual requeues, tasks owned by another run, and other statuses (including `backlog` outside completion repair) are left alone.
 
-- For a footprint overlap, it also names the holding task and run. Wait for that run to finish, or [recover its execution claim](./RB-38-claim-recovery.md), then run `orbit job resume <run_id>` again.
-- For any other cause, resolve what the refusal reports, then run the same command again.
+When an eligible task cannot be readmitted, the resume is refused. The usual cause is that the task's footprint, the files it declares, overlaps an execution claim held by another run.
+
+The check normally runs before the resumed run is created (a pre-creation refusal), and when it fails there the outcome sentence is `Nothing was changed.` If the obstacle appears only after the run is created (a post-creation refusal), the outcome sentence is `No step was started.`
+
+The refusal names the task, its status, and what prevented readmission, followed by the outcome sentence and then the clearance text and retry command:
+
+- For a footprint overlap, it also names the holding task and run in the failure detail, then after the outcome says to wait for the holding run to finish (or recover its execution claim) and retry `orbit job resume <run_id>`. See [claim recovery](./RB-38-claim-recovery.md).
+- For any other cause, after the outcome it says to resolve what prevented readmission and retry `orbit job resume <run_id>`.
 
 A task already in `in-progress`, `review` or `done` does not cause this refusal.
 

@@ -82,7 +82,8 @@ Resolved items disappear; there is no resolved-items feed. A cursor is stateless
 
 ## Waiting without a model turn
 
-To wait without spending a model turn, mint a grant on a read and block in the shell. Call `orbit_attention` with `wait_grant: true` over MCP, then run `ORBIT_ATTENTION_WAIT_TOKEN=<wait_grant.token> orbit attention wait --since '<cursor.next>' --workspace <ws> --timeout 30m`.
+- Call `orbit_attention` with `wait_grant: true` over MCP on a session bound to the intended host's workspace: a direct host session (such as `orbit mcp serve --role agent`), or a federated session bound to that host-qualified workspace with no `all`, `host` or `workspace` argument (while that host is not offline). Then run `ORBIT_ATTENTION_WAIT_TOKEN=<wait_grant.token> orbit attention wait --since '<cursor.next>' --workspace <ws> --timeout 30m`.
+- A federated fan-out read (unbound, or passing `all`, `host` or `workspace`) refuses `wait_grant: true` with `wait_grant_not_permitted` before sending any hop.
 
 The grant lasts two hours, covers only the workspaces that read named, and gives agent-level reads (operator kinds stay `degraded`); a shell without one is refused with `capability_denied`, and so is a plain `orbit attention` that names `--workspace`, `--host` or `--all`: a selector is not a capability.
 

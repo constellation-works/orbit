@@ -183,9 +183,10 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 
 #### Wait for attention changes
 
-`orbit attention wait` requires a wait grant. Call `orbit.attention` with
-`wait_grant` over MCP and export the returned token as
-`ORBIT_ATTENTION_WAIT_TOKEN`.
+`orbit attention wait` requires a wait grant. Call `orbit_attention` with
+`wait_grant: true` over MCP from a session bound to the intended host's
+workspace (a federated fan-out read does not mint one) and export the returned
+token as `ORBIT_ATTENTION_WAIT_TOKEN`.
 
 | Exit code | Meaning |
 |---|---|

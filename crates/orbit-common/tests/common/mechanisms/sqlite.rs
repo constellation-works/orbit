@@ -1105,11 +1105,20 @@ fn apply_default_pragmas_sets_busy_timeout_inside_sqlite_deadline() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
 
     sqlite::with_sqlite_deadline(deadline, || {
+        let expected_timeout = i64::from(sqlite::sqlite_busy_timeout_ms());
+        let sentinel_timeout = if expected_timeout == 17 { 23 } else { 17 };
         let external = rusqlite::Connection::open(&path).expect("open external");
+        sqlite::pragma::set(&external, "busy_timeout", &sentinel_timeout)
+            .expect("set contrasting external busy_timeout");
+        let before: i64 =
+            sqlite::pragma::get(&external, "busy_timeout").expect("read initial busy_timeout");
+        assert_eq!(before, sentinel_timeout);
+        assert_ne!(before, expected_timeout);
+
         sqlite::apply_default_pragmas(&external).expect("apply default pragmas");
         let busy_timeout: i64 =
             sqlite::pragma::get(&external, "busy_timeout").expect("read external busy_timeout");
-        assert_eq!(busy_timeout, i64::from(sqlite::sqlite_busy_timeout_ms()));
+        assert_eq!(busy_timeout, expected_timeout);
 
         let opened = sqlite::open_private(&private_path).expect("open private");
         let private_busy_timeout: i64 = sqlite::pragma::get(&opened.connection, "busy_timeout")

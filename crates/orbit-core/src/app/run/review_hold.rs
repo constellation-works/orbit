@@ -121,13 +121,16 @@ impl ReviewHold {
         }
     }
 
-    /// The MCP tool that performs the next step, when one does. A completion
-    /// hold completes an unclaimed task in review through `orbit.task.update`,
-    /// uses no MCP tool for `settle-merged`, and uses `orbit.task.recover_claim`
-    /// for a local candidate's open handed-off claim. A resumable delivery hold
-    /// uses the resume tool. Other delivery holds show their runs.
+    /// The MCP tool that performs the next step, when one does and the reader
+    /// holds its capability. A completion hold completes an unclaimed task in
+    /// review through `orbit.task.update`, uses no MCP tool for `settle-merged`,
+    /// and uses `orbit.task.recover_claim` for a local candidate's open
+    /// handed-off claim. A resumable delivery hold uses the resume tool only
+    /// for an operator reader (`orbit.workflow.run.resume` is operator-only);
+    /// non-operator readers omit `tool` and `input`. Other delivery holds show
+    /// their runs only to operator readers as well.
     #[must_use]
-    pub fn next_tool(&self) -> Option<&'static str> {
+    pub fn next_tool(&self, operator: bool) -> Option<&'static str> {
         match self.kind {
             ReviewHoldKind::CompletionHold => match &self.handed_off_claim {
                 Some(claim) if claim.local_candidate => Some("orbit.task.recover_claim"),
@@ -135,16 +138,21 @@ impl ReviewHold {
                 None => Some("orbit.task.update"),
             },
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
-                Some("orbit.workflow.run.resume")
+                operator.then_some("orbit.workflow.run.resume")
             }
-            ReviewHoldKind::DeliveryHold => Some("orbit.workflow.run.show"),
+            ReviewHoldKind::DeliveryHold => operator.then_some("orbit.workflow.run.show"),
         }
     }
 
     /// Input for [`Self::next_tool`], using the operation's canonical field
     /// names before family wrapping.
     #[must_use]
-    pub fn next_input(&self, workspace_id: &str, task_id: &str) -> Option<serde_json::Value> {
+    pub fn next_input(
+        &self,
+        workspace_id: &str,
+        task_id: &str,
+        operator: bool,
+    ) -> Option<serde_json::Value> {
         match self.kind {
             ReviewHoldKind::CompletionHold => match &self.handed_off_claim {
                 Some(claim) if claim.local_candidate => Some(serde_json::json!({
@@ -160,6 +168,7 @@ impl ReviewHold {
                     "status": "done",
                 })),
             },
+            ReviewHoldKind::DeliveryHold if !operator => None,
             ReviewHoldKind::DeliveryHold => Some(serde_json::json!({
                 "id": self.run_id,
                 "workspace": workspace_id,
@@ -217,6 +226,17 @@ pub(crate) fn source_repair_hold_next_step(run_id: &str) -> String {
          published a new head), review and merge the pull request and run `orbit task \
          settle-merged <task-id>`, or discard it with `orbit task update <task-id> --status \
          backlog --discard-candidate`."
+    )
+}
+
+/// [`source_repair_hold_next_step`] for a run whose task is still
+/// `in-progress`: only the routes Orbit accepts for that status.
+pub(crate) fn in_progress_source_repair_hold_next_step(run_id: &str) -> String {
+    format!(
+        "Inspect run {run_id}; operator source-repair authority covers one attempt only, so do \
+         not resume this held run. Review the pull request and its required checks, merge it and \
+         run `orbit task settle-merged <task-id>`, or discard it with `orbit task requeue \
+         <task-id> --discard-candidate --reason '<why>'`."
     )
 }
 

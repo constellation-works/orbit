@@ -156,6 +156,25 @@ No declaration comes from these alone:
 A plan that edits a facade without declaring it widens onto the `mod.rs`
 mid-run, as `app/resident/mod.rs` has repeatedly. Declare it up front.
 
+## Shipped skill reference companions
+
+When a plan adds, removes, renames or splits a file under
+`crates/orbit-core/assets/skills/<skill>/references/`, or moves content into
+a new reference file there, declare these three `file:` selectors:
+
+- `file:crates/orbit-core/assets/skills/<skill>/SKILL.md` (the canonical skill router)
+- `file:plugin/skills/<skill>/SKILL.md` (the generated plugin mirror)
+- `file:crates/orbit-core/src/app/skill/catalog.rs` (the embedded skill file catalog)
+
+Also declare the same three selectors when a plan adds text to a shipped skill
+Markdown file whose blob at the pinned source revision is over 15,000 bytes.
+Read the byte size with `git cat-file -s <pinned-revision>:<path>`; count bytes,
+not characters.
+
+An edit that keeps the set of skill files unchanged and touches no shipped skill
+Markdown file over 15,000 bytes at the pinned source revision declares none of
+these companions from this rule. Never predict a new reference filename.
+
 ## RuntimeHost capability triples
 
 When a plan adds a required method to, or changes a required method signature on, a `RuntimeHost` capability trait, declare three `file:` selectors with the same `<trait>` name (`dispatch`, `environment`, `lifecycle`, `recovery`, `review`):

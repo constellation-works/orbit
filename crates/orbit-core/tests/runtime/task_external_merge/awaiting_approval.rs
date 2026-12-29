@@ -29,6 +29,7 @@ crate::scenario_table!(
     an_approved_handoff_loses_the_label,
     a_revoked_handoff_before_first_authorization_loses_the_label,
     a_revoked_handoff_with_a_hold_loses_the_label,
+    a_held_stopped_landing_omits_awaiting_approval_when_cache_is_unavailable,
     a_shared_pull_request_keeps_its_label_while_a_sibling_task_is_unread,
     a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head,
     an_operators_link_approves_its_head_and_a_sessions_link_does_not,
@@ -42,6 +43,7 @@ crate::scenario_table!(
     an_id_that_names_no_session_never_proves_independence,
     an_earlier_attempt_never_hides_the_author_of_the_current_one,
     without_a_configured_name_no_label_request_is_sent,
+    pill_cache_agrees_without_label_or_forge_reads_on_list,
     github_gets_one_request_per_label_change
 );
 
@@ -782,6 +784,171 @@ fn a_revoked_handoff_with_a_hold_loses_the_label() {
     fx.assert_status(&handoff.task, Review, "the task stays in review");
 }
 
+fn a_held_stopped_landing_omits_awaiting_approval_when_cache_is_unavailable() {
+    let fx = Fixture::with_config("[workflow]\ndistributed_completion = \"done\"\n");
+    let head = "a".repeat(40);
+    let by_session = |session: &str, event: &str| {
+        let mut entry = TaskHistoryEntry::new(Utc::now(), "claude", event);
+        entry.actor = Some(Box::new(agent_session(session)));
+        entry
+    };
+    let mut started = by_session(AUTHOR, "status_changed");
+    started.to_status = Some(InProgress);
+    let mut returned = by_session(AUTHOR, "status_changed");
+    returned.from_status = Some(InProgress);
+    returned.to_status = Some(TaskStatus::Backlog);
+    let accepted = by_session(REVIEWER, REVIEW_VERDICT_RECORDED_EVENT).with_decision(Some(
+        TaskDecision::ReviewVerdict(RecordedReviewVerdict {
+            decision: DesktopReviewDecision::Accept,
+            head: head.clone(),
+            pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+            reviewer: "codex".into(),
+        }),
+    ));
+    let hold = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT).with_decision(
+        Some(TaskDecision::CompletionHeld(CompletionHold {
+            rule: "guarded".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "shared.txt".into(),
+            matched: "shared.txt".into(),
+            matched_task_id: None,
+            run_id: "jrun-held".into(),
+        })),
+    );
+    *fx.update_before_claim.borrow_mut() = Some(TaskAutomationUpdate {
+        append_history: vec![started, returned, accepted],
+        implemented_by: Some("claude".into()),
+        ..TaskAutomationUpdate::default()
+    });
+    let handoff = fx.handed_off(LAND_PR, Authority::Authorized);
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    );
+    mutate(
+        &fx,
+        &operator,
+        "dispatch",
+        ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: Some("jrun-held".into()),
+        },
+    )
+    .expect("the owner dispatches the landing");
+    mutate(
+        &fx,
+        &operator,
+        "record-hold",
+        ClaimMutation::RecordLandingCompletionHold {
+            handoff_id: handoff.handoff_id.clone(),
+            history: hold,
+            comment: "held for review".into(),
+        },
+    )
+    .expect("the owner records the completion hold");
+    mutate(
+        &fx,
+        &operator,
+        "stop-hold",
+        ClaimMutation::StopLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            reason: "held by completion.hold".into(),
+            disposition: orbit_store::contract::LandingStopDisposition::Hold,
+        },
+    )
+    .expect("the owner stops the held landing");
+
+    let console_claim = || {
+        orbit_core::app::review::distributed_claim_console(&fx.runtime).unwrap()["claims"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|claim| claim["claim_id"].as_str() == Some(handoff.claim_id.as_str()))
+            .cloned()
+            .expect("handed-off claim in console")
+    };
+    let pill = || {
+        let row = task::get_task_row(fx.runtime.stored(), &handoff.task).unwrap();
+        task::cached_awaited_approval(&fx.runtime, &row.task, &row.history)
+    };
+    let labels_path = fx
+        .runtime
+        .base()
+        .paths()
+        .state_dir
+        .join("awaiting-approval-labels.json");
+
+    // 1. Missing cache (before first refresh): omit awaiting_approval and show no pill.
+    assert!(!labels_path.exists());
+    let claim = console_claim();
+    assert_eq!(claim["handoff"]["landing"]["state"], "stopped");
+    assert_eq!(claim["handoff"]["landing"]["job_run_id"], "jrun-held");
+    assert!(
+        claim.get("awaiting_approval").is_none(),
+        "missing cache must omit awaiting_approval instead of emitting null: {claim}"
+    );
+    assert_eq!(pill(), None, "missing cache must not show pill");
+
+    // 2. Unreadable cache: omit awaiting_approval and show no pill.
+    std::fs::create_dir_all(labels_path.parent().unwrap()).unwrap();
+    std::fs::write(&labels_path, "{not-json").unwrap();
+    let claim = console_claim();
+    assert!(
+        claim.get("awaiting_approval").is_none(),
+        "unreadable cache must omit awaiting_approval instead of emitting null: {claim}"
+    );
+    assert_eq!(pill(), None, "unreadable cache must not show pill");
+    std::fs::remove_file(&labels_path).unwrap();
+
+    // 3. Failed forge read (Answer::Unread): omit awaiting_approval and show no pill.
+    fx.forge.move_head(&head);
+    fx.forge
+        .script_land(&handoff.task, LANDING, &[Unknown], Mergeable);
+    task::refresh_awaiting_approval(&fx.runtime, Utc::now()).unwrap();
+    let claim = console_claim();
+    assert!(
+        claim.get("awaiting_approval").is_none(),
+        "unread forge observation must omit awaiting_approval instead of emitting null: {claim}"
+    );
+    assert_eq!(pill(), None, "unread forge observation must not show pill");
+
+    // 4. Green checks and accepted verdict: emit matching hold payload in both places.
+    fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
+    task::refresh_awaiting_approval(&fx.runtime, Utc::now() + chrono::Duration::minutes(6))
+        .unwrap();
+    let expected = json!({
+        "pull_request": LAND_PR,
+        "head": head,
+        "way": "hold",
+    });
+    assert_eq!(console_claim()["awaiting_approval"], expected);
+    assert_eq!(pill(), Some(expected));
+
+    // 5. Revoked/invalidated attempt: omit awaiting_approval and retain revoked classification.
+    orbit_core::app::review::revoke_handoff_as_operator(
+        fx.runtime.host(),
+        &handoff.handoff_id,
+        &orbit_core::app::review::ExpectedCandidate {
+            candidate_commit: head,
+            base_commit: "c".repeat(40),
+        },
+        "operator",
+        "no longer landing",
+        "operator-revoke",
+        "revoke",
+    )
+    .expect("the operator revokes the held handoff");
+    let claim = console_claim();
+    assert_eq!(claim["handoff"]["authority"]["state"], "revoked");
+    assert!(
+        claim.get("awaiting_approval").is_none(),
+        "revoked handoff must omit awaiting_approval: {claim}"
+    );
+    assert_eq!(pill(), None, "revoked handoff must not show pill");
+    fx.assert_status(&handoff.task, Review, "the task stays in review");
+}
+
 fn a_shared_pull_request_keeps_its_label_while_a_sibling_task_is_unread() {
     let delivery = Delivery::new(EVERY_LANDING);
     let sibling_id = delivery
@@ -1015,10 +1182,34 @@ fn one_forge_answer_stands_for_five_minutes_unless_the_records_change() {
 fn without_a_configured_name_no_label_request_is_sent() {
     let delivery = Delivery::new("[workflow]\ndistributed_completion = \"review\"\n");
     delivery.accept(LAND_HEAD, REVIEWER);
+    // Calling the label-only entry point without a configured name reads nothing.
+    task::refresh_awaiting_approval_labels(&delivery.fx.runtime, Utc::now()).unwrap();
+    assert_eq!(
+        delivery.fx.forge.take_label_requests(),
+        Vec::<String>::new()
+    );
+    assert_eq!(delivery.fx.forge.reads(), 0);
+    // The sweep pass still refreshes the cached state for the dashboard pill,
+    // without sending any label request.
     delivery.sends(&[], "no label is configured");
-    assert_eq!(delivery.fx.forge.reads(), 0, "nor is the forge read for it");
-    let task = task::get_task(delivery.fx.runtime.stored(), &delivery.task).unwrap();
-    let awaited = task::awaited_approval(&delivery.fx.runtime, &task)
+    let reads_after_sweep = delivery.fx.forge.reads();
+    assert_eq!(reads_after_sweep, 1);
+    let row = task::get_task_row(delivery.fx.runtime.stored(), &delivery.task).unwrap();
+    assert_eq!(
+        task::cached_awaited_approval(&delivery.fx.runtime, &row.task, &row.history),
+        Some(json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "review",
+        })),
+        "the dashboard pill cache works even when no label is configured"
+    );
+    assert_eq!(
+        delivery.fx.forge.reads(),
+        reads_after_sweep,
+        "reading the cached state sends no request to GitHub"
+    );
+    let awaited = task::awaited_approval(&delivery.fx.runtime, &row.task)
         .unwrap()
         .expect("the state itself does not depend on the label");
     assert_eq!(
@@ -1029,6 +1220,126 @@ fn without_a_configured_name_no_label_request_is_sent() {
 
 /// The label keeps the others on the pull request, its name is one path
 /// segment, and a label that is already gone counts as removed.
+fn pill_cache_agrees_without_label_or_forge_reads_on_list() {
+    // 1. No label configured: refresh_awaiting_approval populates cache without label requests.
+    let no_label = Delivery::new("[workflow]\ndistributed_completion = \"review\"\n");
+    no_label.accept(LAND_HEAD, REVIEWER);
+    task::refresh_awaiting_approval(&no_label.fx.runtime, Utc::now()).unwrap();
+    assert_eq!(
+        no_label.fx.forge.take_label_requests(),
+        Vec::<String>::new()
+    );
+    let reads_after_sweep = no_label.fx.forge.reads();
+    assert_eq!(reads_after_sweep, 1);
+
+    let row = task::get_task_row(no_label.fx.runtime.stored(), &no_label.task).unwrap();
+    let map = task::awaiting_approval_state_map(&no_label.fx.runtime, std::slice::from_ref(&row));
+    assert_eq!(
+        map.get(&no_label.task),
+        Some(&json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "review",
+        })),
+        "pill cache agrees even with no label configured"
+    );
+    assert_eq!(
+        task::cached_awaited_approval(&no_label.fx.runtime, &row.task, &row.history),
+        map.get(&no_label.task).cloned()
+    );
+    assert_eq!(
+        no_label.fx.forge.reads(),
+        reads_after_sweep,
+        "reading the task list state sends no request to GitHub"
+    );
+
+    // 2. Reading Read::Rows (list projection) includes awaiting_approval with zero forge reads.
+    let core = orbit_core::composition::core_for_command(no_label.fx.runtime.clone());
+    let rows = task::exec(
+        &core,
+        task::Command::Read(task::Read::Rows(Box::new(task::RowsRead {
+            rows: vec![row],
+            riskiness: None,
+        }))),
+    )
+    .unwrap()
+    .into_rows()
+    .unwrap();
+    assert_eq!(
+        rows[0]["awaiting_approval"],
+        json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "review",
+        })
+    );
+    assert_eq!(no_label.fx.forge.reads(), reads_after_sweep);
+
+    // 3. Adding a completion hold switches way to "hold" immediately without a forge read.
+    no_label.hold();
+    let held_row = task::get_task_row(no_label.fx.runtime.stored(), &no_label.task).unwrap();
+    assert_eq!(
+        task::cached_awaited_approval(&no_label.fx.runtime, &held_row.task, &held_row.history),
+        Some(json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "hold",
+        }))
+    );
+    assert_eq!(no_label.fx.forge.reads(), reads_after_sweep);
+    drop(no_label);
+
+    // 4. With label configured, label, awaited_approval and pill cache agree across states.
+    let labelled = Delivery::new(EVERY_LANDING);
+    labelled.accept(LAND_HEAD, REVIEWER);
+    labelled.hold();
+    task::refresh_awaiting_approval(&labelled.fx.runtime, Utc::now()).unwrap();
+    assert_eq!(labelled.fx.forge.take_label_requests(), [ADDED]);
+    let reads = labelled.fx.forge.reads();
+    let row = task::get_task_row(labelled.fx.runtime.stored(), &labelled.task).unwrap();
+    assert_eq!(
+        task::cached_awaited_approval(&labelled.fx.runtime, &row.task, &row.history),
+        Some(json!({
+            "pull_request": LAND_PR,
+            "head": LAND_HEAD,
+            "way": "hold",
+        }))
+    );
+    // Pending/failed checks remove both label and pill on next sweep.
+    labelled.fx.forge.report_failed_checks(&["Test"]);
+    labelled.sends(&[REMOVED], "failed checks remove the label");
+    assert_eq!(
+        task::cached_awaited_approval(&labelled.fx.runtime, &row.task, &row.history),
+        None,
+        "failed checks clear pill state"
+    );
+    // Green again restores both.
+    labelled.fx.forge.report_failed_checks(&[]);
+    labelled.sends(&[ADDED], "green checks restore the label");
+    assert!(task::cached_awaited_approval(&labelled.fx.runtime, &row.task, &row.history).is_some());
+    // A new head pushed clears both on next sweep.
+    labelled.head(NEXT_HEAD);
+    labelled.sends(&[REMOVED], "new head removes the label");
+    assert_eq!(
+        task::cached_awaited_approval(&labelled.fx.runtime, &row.task, &row.history),
+        None,
+        "new head clears pill state"
+    );
+    // Closing the task clears pill immediately without waiting for sweep.
+    labelled.head(LAND_HEAD);
+    labelled.sends(&[ADDED], "restored head restores the label");
+    let reads_before_close = labelled.fx.forge.reads();
+    labelled.move_to(TaskStatus::Done, AUTHOR);
+    let closed_row = task::get_task_row(labelled.fx.runtime.stored(), &labelled.task).unwrap();
+    assert_eq!(
+        task::cached_awaited_approval(&labelled.fx.runtime, &closed_row.task, &closed_row.history),
+        None,
+        "closing clears pill state immediately"
+    );
+    assert_eq!(labelled.fx.forge.reads(), reads_before_close);
+    assert!(reads > 0);
+}
+
 fn github_gets_one_request_per_label_change() {
     use std::os::unix::fs::PermissionsExt;
     let scratch = tempfile::TempDir::new().unwrap();

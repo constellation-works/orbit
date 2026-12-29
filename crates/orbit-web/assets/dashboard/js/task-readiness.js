@@ -173,6 +173,59 @@ export function buildDeliveryAttentionBadge(task) {
   })];
 }
 
+// The server's shared awaiting-approval state for this task, or null.
+export function awaitingApprovalOf(task) {
+  const awaiting = task && task.awaiting_approval;
+  return awaiting && typeof awaiting === "object" && awaiting.pull_request != null ? awaiting : null;
+}
+
+export function isWaitingForYou(task) {
+  return Boolean(awaitingApprovalOf(task));
+}
+
+// The "Waiting for you" pill for a task whose pull request needs only the
+// operator's yes, reading the server's shared state with no rules of its own.
+// Both ways (completion hold and workspace review) use the exact same words.
+export function buildWaitingForYouBadge(task) {
+  const awaiting = awaitingApprovalOf(task);
+  if (!awaiting) return [];
+  const pr = awaiting.pull_request ? `PR #${awaiting.pull_request}` : "Pull request";
+  const title = awaiting.way === "hold"
+    ? `${pr} is reviewed with green checks; merge it on GitHub`
+    : `${pr} is reviewed with green checks; approve it to land`;
+  return [el("span", {
+    class: "pill waiting-for-you",
+    "data-tone": "warning",
+    title,
+    text: "Waiting for you",
+  })];
+}
+
+// The task head's "Waiting for you" pill and a second line saying where the
+// operator gives their yes.
+export function buildWaitingForYouHead(task) {
+  const awaiting = awaitingApprovalOf(task);
+  if (!awaiting) return null;
+  const pullRequest = taskShared.pullRequestLink(task);
+  const prLabel = awaiting.pull_request ? `#${awaiting.pull_request}` : "the pull request";
+  const where = el("span", { class: "task-pane-waiting-where" });
+  if (awaiting.way === "hold") {
+    if (pullRequest && (!awaiting.pull_request || String(pullRequest.number || "") === String(awaiting.pull_request))) {
+      const link = el("a", { text: prLabel, target: "_blank", rel: "noopener noreferrer" });
+      link.href = pullRequest.url;
+      where.append("Merge ", link, " on GitHub");
+    } else {
+      where.append(`Merge ${prLabel} on GitHub`);
+    }
+  } else {
+    where.append("Approve below to land");
+  }
+  return el("div", { class: "task-pane-waiting" }, [
+    ...buildWaitingForYouBadge(task),
+    where,
+  ]);
+}
+
 function buildDeliveryAttentionUnavailableBanner(reason) {
   return el("section", { class: "task-attention warning delivery-attention delivery-attention-unavailable", "aria-label": "Delivery attention unavailable" }, [
     el("span", { class: "task-attention-icon", "aria-hidden": "true" }),

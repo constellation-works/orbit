@@ -1360,6 +1360,22 @@ main.task-pane-resizing { cursor: col-resize; user-select: none; }
 }
 .task-pane-title:focus { outline: none; }
 .task-pane-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task-pane-waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin-top: var(--space-8);
+}
+.task-pane-waiting-where {
+  font-size: var(--text-sm);
+  color: var(--fg-mute);
+}
+.task-pane-waiting-where a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.task-pane-waiting-where a:hover { text-decoration: underline; }
 .task-pane-head .panel-placeholder { margin: var(--space-10) 0 0; }
 /* Open full page is an icon button: the glyph is a mask over the current
    colour, the accessible name is the aria-label. Close is `.esc-close`. */

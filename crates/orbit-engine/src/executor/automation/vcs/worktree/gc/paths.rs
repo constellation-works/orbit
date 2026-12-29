@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::autostash;
 use super::state_file::{self, NAME_LIMIT};
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use crate::context::VcsEnvironment;
@@ -145,10 +146,10 @@ pub(super) fn branch_name(
     if !branch.is_empty() && branch != "HEAD" {
         return Ok((branch.to_string(), false));
     }
-    let admin = git_output(process_env, worktree, &["rev-parse", "--absolute-git-dir"])?;
+    let admin = autostash::admin_dir(process_env, worktree)?;
     let mut found = None;
     for directory in ["rebase-merge", "rebase-apply"] {
-        let name = Path::new(&admin).join(directory).join("head-name");
+        let name = admin.join(directory).join("head-name");
         match state_file::read(&name, NAME_LIMIT) {
             Ok(Some(value)) => {
                 let full = value.trim();
@@ -196,8 +197,8 @@ pub(super) fn worktree_lock(
     process_env: &dyn VcsEnvironment,
     worktree: &Path,
 ) -> Result<Option<String>, OrbitError> {
-    let admin_dir = git_output(process_env, worktree, &["rev-parse", "--absolute-git-dir"])?;
-    match state_file::read(&Path::new(&admin_dir).join("locked"), NAME_LIMIT) {
+    let admin_dir = autostash::admin_dir(process_env, worktree)?;
+    match state_file::read(&admin_dir.join("locked"), NAME_LIMIT) {
         Ok(Some(reason)) if reason.trim().is_empty() => {
             Ok(Some("Git holds this worktree locked".into()))
         }

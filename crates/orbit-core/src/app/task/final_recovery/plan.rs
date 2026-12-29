@@ -8,7 +8,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{FinalRecoveryAct, FinalRecoveryDecision, TransientInfraBlock};
 
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
-use crate::app::task::decision::option_returns_blocked_task_to_backlog;
+use crate::app::task::decision::{RESUME_PR_LABEL, option_returns_blocked_task_to_backlog};
 use crate::app::task::requeue::job_resume_command;
 use crate::app::task::{
     OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct, RunResumableCheck,
@@ -30,9 +30,6 @@ pub(super) const START_OVER: &str =
 
 /// How a reader resumes the stopped run: the task's next step, by its label.
 pub(super) const RESUME_STEP: &str = "press \"Run\" next to \"Resume\" on this task";
-
-/// The answer that sends a published pull request back for its next run.
-const RESUME_PR_LABEL: &str = "Requeue — resume the pull request";
 
 /// One planned write: the status, its history event and note, and the
 /// comment that records the decision.

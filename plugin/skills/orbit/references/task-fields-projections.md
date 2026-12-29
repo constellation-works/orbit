@@ -87,7 +87,9 @@ lifecycle:
 - `in-progress` — actively being worked on.
 - `review` — implementation complete; awaiting review/merge.
 - `done` — accepted and closed. Terminal: reopening requires a human
-  operator to use `task update --force`.
+  operator to use `task update --force`, or `POST /api/tasks/{id}/reopen` to
+  take back their own dashboard close (which returns it to `review` and holds
+  it until their next status change).
 - `blocked` — temporarily paused (waiting on a dependency or decision).
 - `archived` — soft-deleted. Terminal: restoration requires a human
   operator to use `task update --force`.

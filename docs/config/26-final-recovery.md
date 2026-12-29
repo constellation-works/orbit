@@ -171,6 +171,8 @@ resident grant alone cannot settle either option.
 | **Keep blocked** (recommended) | Leaves the task blocked and keeps its pull request |
 | **Requeue — resume the pull request** | Returns the task to backlog, so its next run resumes that pull request. Refused until every required check on the pull request's recorded head has passed |
 
+Across read surfaces (the dashboard, CLI `orbit decision show`, MCP `orbit.decision`, and attention), Orbit displays these open final-recovery answers as **Leave it stopped** and **Try again**; stored records retain the underlying labels (**Keep blocked** and **Requeue — resume the pull request**).
+
 The recommendation to keep the task blocked holds only while the requeue cannot go
 through. Orbit checks again when **Keep blocked** is pressed. Once the requeue can go
 through, it refuses that answer, records nothing and leaves the request open. To keep

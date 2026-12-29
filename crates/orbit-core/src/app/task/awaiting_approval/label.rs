@@ -1,22 +1,25 @@
 //! Keeps `pr.awaiting_approval_label` on the pull requests that wait only for
-//! a person, and takes it off when that ends.
+//! a person, takes it off when that ends, and caches the shared state so the
+//! dashboard can read it without calling the forge.
 //!
 //! A small file in the workspace's state directory remembers which labels
 //! Orbit asked for and what the forge last answered, so a pass without a
 //! change sends no request, a task that left review still loses its label, and
-//! a request that keeps failing waits longer each time. The file is read here
-//! only.
+//! a request that keeps failing waits longer each time. The file is read only
+//! here.
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::process::backoff::exponential_backoff_chrono;
-use orbit_types::task::{Task, TaskStatus};
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::{AcceptedHeads, accepted_heads, read_awaited_approval};
+use super::{AcceptedHeads, accepted_heads_with_history, read_awaited_approval};
+use crate::app::task::{self, TaskRow};
 use crate::runtime::Run;
 
 const LABELS_FILE: &str = "awaiting-approval-labels.json";
@@ -102,6 +105,9 @@ struct ForgeRead {
     asked: AcceptedHeads,
     at: DateTime<Utc>,
     answer: Answer,
+    /// The head that passed required checks when `answer` is `Waiting`.
+    #[serde(default)]
+    head: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +116,114 @@ enum Answer {
     NotWaiting,
     /// The read failed, so the label stays as it is.
     Unread,
+}
+
+/// Cached forge answers from `awaiting-approval-labels.json`, loaded once per
+/// dashboard read so list, detail and claim-console projections never call the
+/// forge.
+#[derive(Debug, Default)]
+pub struct AwaitingApprovalCache {
+    reads: BTreeMap<String, ForgeRead>,
+}
+
+impl AwaitingApprovalCache {
+    /// Load the cached answers for `rt`'s workspace. Missing or unreadable
+    /// state yields an empty cache (and logs a warning when unreadable).
+    pub fn load(rt: &Run) -> Self {
+        if rt.base().role().is_replica() {
+            return Self::default();
+        }
+        let path = rt.base().paths().state_dir.join(LABELS_FILE);
+        match read_state(&path) {
+            Ok(state) => Self { reads: state.reads },
+            Err(error) => {
+                tracing::warn!(%error, "awaiting-approval cache unreadable; omitting pill state");
+                Self::default()
+            }
+        }
+    }
+
+    /// Return the JSON payload `{pull_request, head, way}` when the cached
+    /// forge answer agrees with `task`'s current local records (`history`).
+    /// Never calls the forge.
+    pub fn get_json(&self, rt: &Run, task: &Task, history: &[TaskHistoryEntry]) -> Option<Value> {
+        if task.status != TaskStatus::Review {
+            return None;
+        }
+        let read = self.reads.get(&task.id)?;
+        if read.answer != Answer::Waiting {
+            return None;
+        }
+        let (asked, way) = match accepted_heads_with_history(rt, task, history) {
+            Ok(Some(value)) => value,
+            Ok(None) => return None,
+            Err(error) => {
+                tracing::warn!(
+                    task_id = %task.id,
+                    %error,
+                    "could not evaluate awaiting-approval records"
+                );
+                return None;
+            }
+        };
+        if read.asked != asked {
+            return None;
+        }
+        let head = read
+            .head
+            .clone()
+            .or_else(|| (asked.heads.len() == 1).then(|| asked.heads.iter().next().cloned())?)?;
+        Some(json!({
+            "pull_request": asked.pull_request,
+            "head": head,
+            "way": way,
+        }))
+    }
+}
+
+/// Read the cached awaiting-approval state for one page of task rows without
+/// calling the forge.
+pub fn awaiting_approval_state_map(rt: &Run, rows: &[TaskRow]) -> BTreeMap<String, Value> {
+    if !rows.iter().any(|row| row.task.status == TaskStatus::Review) {
+        return BTreeMap::new();
+    }
+    let cache = AwaitingApprovalCache::load(rt);
+    if cache.reads.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut map = BTreeMap::new();
+    for row in rows {
+        if let Some(value) = cache.get_json(rt, &row.task, &row.history) {
+            map.insert(row.task.id.clone(), value);
+        }
+    }
+    map
+}
+
+/// Read the cached awaiting-approval state for a single task without calling
+/// the forge.
+pub fn cached_awaited_approval(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+) -> Option<Value> {
+    if task.status != TaskStatus::Review {
+        return None;
+    }
+    AwaitingApprovalCache::load(rt).get_json(rt, task, history)
+}
+
+/// Refresh the cached awaiting-approval state for every task in review, and
+/// also sync `pr.awaiting_approval_label` when configured. Sends no label
+/// request when no label is configured.
+pub fn refresh_awaiting_approval(rt: &Run, now: DateTime<Utc>) -> Result<(), OrbitError> {
+    let label = rt
+        .base()
+        .settings()
+        .pr_settings()
+        .awaiting_approval_label
+        .clone();
+    refresh_awaiting_approval_inner(rt, now, label.as_deref())
 }
 
 /// Bring the labels in line with [`awaited_approval`](super::awaited_approval)
@@ -121,6 +235,14 @@ pub fn refresh_awaiting_approval_labels(rt: &Run, now: DateTime<Utc>) -> Result<
     let Some(label) = settings.awaiting_approval_label.clone() else {
         return Ok(());
     };
+    refresh_awaiting_approval_inner(rt, now, Some(&label))
+}
+
+fn refresh_awaiting_approval_inner(
+    rt: &Run,
+    now: DateTime<Utc>,
+    label: Option<&str>,
+) -> Result<(), OrbitError> {
     if rt.base().role().is_replica() {
         return Ok(());
     }
@@ -156,8 +278,11 @@ pub fn refresh_awaiting_approval_labels(rt: &Run, now: DateTime<Utc>) -> Result<
     if state != before {
         write_state(&path, &state)?;
     }
-    remove_ended(rt, &path, &mut state, (&wanted, &unread), &label, now)?;
-    add_wanted(rt, &path, &mut state, &wanted, &label, now)
+    let Some(label) = label else {
+        return Ok(());
+    };
+    remove_ended(rt, &path, &mut state, (&wanted, &unread), label, now)?;
+    add_wanted(rt, &path, &mut state, &wanted, label, now)
 }
 
 /// Whether `task` waits only for a person, from `last` while that still
@@ -177,25 +302,33 @@ fn answer_for(
         );
         Answer::Unread
     };
-    let asked = match accepted_heads(rt, task) {
-        Ok(Some(asked)) => asked,
+    let history = match task::get_task_history(rt.stored(), &task.id) {
+        Ok(history) => history,
+        Err(error) => return (unread(&error), last.cloned()),
+    };
+    let asked = match accepted_heads_with_history(rt, task, &history) {
+        Ok(Some((asked, _))) => asked,
         Ok(None) => return (Answer::NotWaiting, None),
         Err(error) => return (unread(&error), last.cloned()),
     };
     if let Some(last) = last.filter(|last| {
-        last.asked == asked && last.at <= now && now.signed_duration_since(last.at) < READ_EVERY
+        last.asked == asked
+            && last.at <= now
+            && now.signed_duration_since(last.at) < READ_EVERY
+            && (last.answer != Answer::Waiting || last.head.is_some())
     }) {
         return (last.answer, Some(last.clone()));
     }
-    let answer = match read_awaited_approval(rt, &asked) {
-        Ok(Some(_)) => Answer::Waiting,
-        Ok(None) => Answer::NotWaiting,
-        Err(error) => unread(&error),
+    let (answer, head) = match read_awaited_approval(rt, &asked) {
+        Ok(Some(awaited)) => (Answer::Waiting, Some(awaited.head)),
+        Ok(None) => (Answer::NotWaiting, None),
+        Err(error) => (unread(&error), None),
     };
     let read = ForgeRead {
         asked,
         at: now,
         answer,
+        head,
     };
     (answer, Some(read))
 }

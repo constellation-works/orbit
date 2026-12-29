@@ -109,7 +109,8 @@ crate::scenario_table!(
     a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command,
     a_claimed_shortfall_is_accepted_by_its_claim_recovery_not_refused_by_the_merge_path,
     a_revoked_handoff_owing_a_partial_to_the_merge_names_claim_recovery_first,
-    approving_a_task_held_for_unmet_criteria_reaches_done
+    approving_a_task_held_for_unmet_criteria_reaches_done,
+    merged_card_attention_items_name_their_pull_request_page
 );
 
 #[cfg(unix)]
@@ -2316,6 +2317,179 @@ fn approving_a_task_held_for_unmet_criteria_reaches_done() {
     );
     task::approve_task(&fx.runtime, &task, None, None).expect("approval releases the hold");
     fx.assert_done(&task, "operator approval");
+}
+
+fn merged_card_attention_items_name_their_pull_request_page() {
+    let query = |fx: &Fixture, kind: &str, task: &str| {
+        dispatch_tool(
+            &fx.runtime,
+            "orbit.attention",
+            json!({"kind": kind, "task": task}),
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            ToolSessionContext {
+                effective_capabilities: [McpCapability::Operator].into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .value
+    };
+    let attach_refs = |fx: &Fixture, task: &str, refs: Vec<ExternalRef>| {
+        EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                task,
+                TaskAutomationUpdate {
+                    external_refs: refs,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    let record_refusal = |fx: &Fixture, task: &str, pull_request: u64| {
+        let refusal = task::MergeSettlementRefusal {
+            code: task::MergeSettlementRefusalCode::UnmetCriteriaHeld,
+            pull_request,
+            head_sha: LAND_HEAD.into(),
+            merge_commit: Some(MERGE_COMMIT.into()),
+            reason: format!("PR #{pull_request} held for review: criterion 2 partial"),
+        };
+        append_history(
+            fx,
+            task,
+            task::MERGE_SETTLEMENT_REFUSED_EVENT,
+            serde_json::to_string(&refusal).unwrap(),
+        );
+    };
+
+    // Case 1: merge_settlement_refused populates pr_url for its own PR number
+    // and ignores a later non-PR external ref sharing the same numeric ID.
+    let fx = Fixture::new();
+    let matched = fx.add_task("Refused with PR URL", Review, &[]);
+    attach_refs(
+        &fx,
+        &matched,
+        vec![
+            ExternalRef::try_new(
+                "github-pr".into(),
+                "811".into(),
+                Some("https://forge.example/pull/811".into()),
+            )
+            .unwrap(),
+            ExternalRef::try_new(
+                "github-issue".into(),
+                "811".into(),
+                Some("https://forge.example/issues/811".into()),
+            )
+            .unwrap(),
+        ],
+    );
+    record_refusal(&fx, &matched, 811);
+    let resp = query(&fx, "merge_settlement_refused", &matched);
+    let item = &resp["items"][0];
+    assert_eq!(item["refs"]["pr_number"], "811", "{resp}");
+    assert_eq!(
+        item["refs"]["pr_url"], "https://forge.example/pull/811",
+        "{resp}"
+    );
+
+    // Case 2: merge_settlement_refused preserves the refusal's PR number and
+    // omits pr_url when only a different PR or a non-PR ref has a URL.
+    let mismatched = fx.add_task("Refused with other PR URL", Review, &[]);
+    attach_refs(
+        &fx,
+        &mismatched,
+        vec![
+            ExternalRef::try_new(
+                "github-issue".into(),
+                "811".into(),
+                Some("https://forge.example/issues/811".into()),
+            )
+            .unwrap(),
+            ExternalRef::try_new(
+                "github-pr".into(),
+                "999".into(),
+                Some("https://forge.example/pull/999".into()),
+            )
+            .unwrap(),
+        ],
+    );
+    record_refusal(&fx, &mismatched, 811);
+    let resp = query(&fx, "merge_settlement_refused", &mismatched);
+    let item = &resp["items"][0];
+    assert_eq!(item["refs"]["pr_number"], "811", "{resp}");
+    assert_eq!(item["refs"]["pr_url"], Value::Null, "{resp}");
+
+    // Case 3: unmet_criteria_held populates both pr_number and pr_url, ignoring
+    // a non-PR ref sharing the same numeric ID.
+    let held = fx.add_task("Held with PR URL", Review, &[]);
+    fx.report_partial_criterion(&held);
+    attach_refs(
+        &fx,
+        &held,
+        vec![
+            ExternalRef::try_new(
+                "github-pr".into(),
+                "812".into(),
+                Some("https://forge.example/pull/812".into()),
+            )
+            .unwrap(),
+            ExternalRef::try_new(
+                "github-issue".into(),
+                "812".into(),
+                Some("https://forge.example/issues/812".into()),
+            )
+            .unwrap(),
+        ],
+    );
+    append_history(
+        &fx,
+        &held,
+        UNMET_CRITERIA_HELD_EVENT,
+        "held for review: criterion 2 partial".into(),
+    );
+    let resp = query(&fx, "review_waiting", &held);
+    let item = &resp["items"][0];
+    assert_eq!(
+        item["detail"]["waiting_on"], "unmet_criteria_held",
+        "{resp}"
+    );
+    assert_eq!(item["refs"]["pr_number"], "812", "{resp}");
+    assert_eq!(
+        item["refs"]["pr_url"], "https://forge.example/pull/812",
+        "{resp}"
+    );
+
+    // Case 4: unmet_criteria_held omits non-http/https URLs while keeping pr_number.
+    let unsafe_url = fx.add_task("Held with unsafe URL", Review, &[]);
+    fx.report_partial_criterion(&unsafe_url);
+    attach_refs(
+        &fx,
+        &unsafe_url,
+        vec![
+            ExternalRef::try_new(
+                "github-pr".into(),
+                "813".into(),
+                Some("javascript:alert(1)".into()),
+            )
+            .unwrap(),
+        ],
+    );
+    append_history(
+        &fx,
+        &unsafe_url,
+        UNMET_CRITERIA_HELD_EVENT,
+        "held for review: criterion 2 partial".into(),
+    );
+    let resp = query(&fx, "review_waiting", &unsafe_url);
+    let item = &resp["items"][0];
+    assert_eq!(
+        item["detail"]["waiting_on"], "unmet_criteria_held",
+        "{resp}"
+    );
+    assert_eq!(item["refs"]["pr_number"], "813", "{resp}");
+    assert_eq!(item["refs"]["pr_url"], Value::Null, "{resp}");
 }
 
 fn clock_tick_forge_failure_does_not_fail_the_tick() {

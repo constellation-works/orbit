@@ -39,10 +39,10 @@ fn snapshot(env: &dyn VcsEnvironment, path: &Path, branch: &str) -> Result<Snaps
         "--verify",
         &format!("refs/heads/{branch}^{{commit}}"),
     ])?;
-    let admin = read(&["rev-parse", "--absolute-git-dir"])?;
+    let admin = autostash::admin_dir(env, path).map_err(|e| e.to_string())?;
     let rebase_dir = ["rebase-merge", "rebase-apply"]
         .into_iter()
-        .map(|name| Path::new(&admin).join(name))
+        .map(|name| admin.join(name))
         .find(|dir| {
             std::fs::symlink_metadata(dir.join("head-name"))
                 .is_ok_and(|metadata| metadata.is_file())

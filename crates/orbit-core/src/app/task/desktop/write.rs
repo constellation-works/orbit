@@ -330,6 +330,11 @@ pub fn desktop_task_write(
                 }
                 DesktopTaskOperation::Create { .. } => unreachable!(),
             }
+            let answers_reopening = status.is_some()
+                && rt.base().is_operator_write(session)
+                && agent.is_none()
+                && model.is_none()
+                && !task::is_automation_actor(&actor);
             outcome = Some(rt.stored().stores().tasks().apply_desktop_task_mutation(
                 &id,
                 &DesktopTaskMutationParams {
@@ -341,6 +346,7 @@ pub fn desktop_task_write(
                     crew_source,
                     comment,
                     status,
+                    answers_reopening,
                     append_history,
                     write_provenance: current_task_write_provenance(),
                 },

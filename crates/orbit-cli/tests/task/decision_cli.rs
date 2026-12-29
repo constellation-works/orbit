@@ -973,8 +973,27 @@ fn decision_digest_cli_raises_and_refuses_agents() {
     assert_eq!(raised["raised_by"], "digest");
     assert_eq!(raised["state"], "open");
     assert_eq!(raised["answers"][0]["id"], "approve");
+    assert_eq!(raised["answers"][0]["label"], "Approve");
+    assert_eq!(
+        raised["answers"][0]["consequence"],
+        "Orbit checks the task, then it can start."
+    );
+    assert_eq!(raised["answers"][0]["risk_tier"], "authority");
     assert_eq!(raised["answers"][1]["id"], "reject");
+    assert_eq!(raised["answers"][1]["label"], "Reject");
     let request_id = raised["id"].as_str().unwrap().to_string();
+    let shown = fixture
+        .command(&["decision", "show", &request_id])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let shown = String::from_utf8(shown).unwrap();
+    assert!(
+        shown.contains("Orbit checks the task, then it can start."),
+        "{shown}"
+    );
     assert!(
         digest["requests"]
             .as_array()
