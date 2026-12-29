@@ -308,9 +308,7 @@ pub(super) fn authorization_denied(denial: AuthorizationDenial) -> Response {
 
 pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
     match e {
-        orbit_common::OrbitError::AuthorizationDenied(denial) => {
-            authorization_denied(*denial)
-        }
+        orbit_common::OrbitError::AuthorizationDenied(denial) => authorization_denied(*denial),
         // The caller is not allowed to ask for this; the server did not fail.
         error @ (orbit_common::OrbitError::CapabilityDenied(_)
         | orbit_common::OrbitError::PolicyDenied(_)) => (
@@ -328,7 +326,11 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
             } else {
                 StatusCode::BAD_REQUEST
             };
-            (status, Json(json!({"error": message, "code": code.as_str()}))).into_response()
+            (
+                status,
+                Json(json!({"error": message, "code": code.as_str()})),
+            )
+                .into_response()
         }
         orbit_common::OrbitError::NoticeRefused { code, message } => {
             let status = if code == orbit_common::NoticeRefusalCode::NotFound {
@@ -338,7 +340,11 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
             } else {
                 StatusCode::BAD_REQUEST
             };
-            (status, Json(json!({"error": message, "code": code.as_str()}))).into_response()
+            (
+                status,
+                Json(json!({"error": message, "code": code.as_str()})),
+            )
+                .into_response()
         }
         // A read only a replica answers, asked of another checkout: the body
         // names the checkout's role.
@@ -360,7 +366,7 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
         )
             .into_response(),
         error @ orbit_common::OrbitError::ForceOverridable(_) => {
-            force_overridable_response(error)
+            wire_error_response(error, StatusCode::BAD_REQUEST)
         }
         orbit_common::OrbitError::RequeueReasonRequired => (
             StatusCode::BAD_REQUEST,
@@ -381,16 +387,9 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
         orbit_common::OrbitError::InvalidInputDiagnostic { message, .. } => {
             bad_request_shown(message)
         }
-        orbit_common::OrbitError::TaskCompletionLiveRun { task_id, run_id } => (
-            StatusCode::CONFLICT,
-            Json(json!({
-                "error": format!("task '{task_id}' cannot move to done while linked run '{run_id}' has a verified-live owner"),
-                "code": "task_completion_live_run",
-                "task_id": task_id,
-                "run_id": run_id,
-            })),
-        )
-            .into_response(),
+        error @ orbit_common::OrbitError::TaskCompletionLiveRun { .. } => {
+            wire_error_response(error, StatusCode::CONFLICT)
+        }
         orbit_common::OrbitError::NotFound {
             kind: orbit_common::NotFoundKind::Task,
             id,
@@ -414,38 +413,15 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
             id,
             ..
         } => not_found(format!("run not found: {id}")),
-        error @ orbit_common::OrbitError::RemoteArtifactUnavailable { .. } => {
-            artifact_conflict(error, "remote_artifact_unavailable")
+        error @ (orbit_common::OrbitError::RemoteArtifactUnavailable { .. }
+        | orbit_common::OrbitError::ArtifactNotLocal { .. }
+        | orbit_common::OrbitError::FrictionNotLocal(_)
+        | orbit_common::OrbitError::ShipRunInFlight { .. }
+        | orbit_common::OrbitError::ResumeRunInFlight { .. }
+        | orbit_common::OrbitError::PrForgeRemoteMissing { .. }
+        | orbit_common::OrbitError::TaskScheduled { .. }) => {
+            wire_error_response(error, StatusCode::CONFLICT)
         }
-        error @ orbit_common::OrbitError::ArtifactNotLocal { .. } => {
-            artifact_conflict(error, "artifact_not_local")
-        }
-        error @ orbit_common::OrbitError::FrictionNotLocal(_) => friction_not_local_conflict(error),
-        error @ orbit_common::OrbitError::ShipRunInFlight { .. } => {
-            ship_run_in_flight_conflict(error)
-        }
-        error @ orbit_common::OrbitError::ResumeRunInFlight { .. } => {
-            resume_run_in_flight_conflict(error)
-        }
-        // A well-formed ship the workspace's remotes cannot deliver as a PR:
-        // the caller rebinds the ship mode or tags the task, then retries.
-        error @ orbit_common::OrbitError::PrForgeRemoteMissing { .. } => (
-            StatusCode::CONFLICT,
-            Json(json!({
-                "error": error.to_string(),
-                "code": "pr_forge_remote_missing",
-            })),
-        )
-            .into_response(),
-        // A scheduled task waits for its time; the dashboard has no override.
-        error @ orbit_common::OrbitError::TaskScheduled { .. } => (
-            StatusCode::CONFLICT,
-            Json(json!({
-                "error": error.to_string(),
-                "code": "task_scheduled",
-            })),
-        )
-            .into_response(),
         // [ORB-10709] Another operator holds this workspace's claim. A 409 for
         // the same reason a duplicate dispatch is one: the request is
         // well-formed, and the caller can retry once the claim lapses or is
@@ -456,55 +432,11 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
         // [ORB-10965] A duplicate run start that lost to the incumbent owner is
         // a conflict, not a server fault: the request was well-formed and
         // another worker simply got there first.
-        orbit_common::OrbitError::JobRunStartConflict(message) => (
-            StatusCode::CONFLICT,
-            Json(json!({
-                "error": message,
-                "code": "job_run_start_conflict",
-            })),
-        )
-            .into_response(),
+        error @ orbit_common::OrbitError::JobRunStartConflict(_) => {
+            wire_error_response(error, StatusCode::CONFLICT)
+        }
         other => server_error(other),
     }
-}
-
-/// [ORB-10544] The stable 409 the ship endpoint has always returned for a
-/// duplicate dispatch, now projected from the shared submission path's typed
-/// conflict rather than from an endpoint-local policy.
-fn ship_run_in_flight_conflict(error: orbit_common::OrbitError) -> Response {
-    let (task_id, run_id) = error
-        .ship_run_in_flight()
-        .map_or_else(Default::default, |(task_id, run_id)| {
-            (task_id.to_string(), run_id.to_string())
-        });
-    (
-        StatusCode::CONFLICT,
-        Json(json!({
-            "error": error.to_string(),
-            "code": "ship_run_in_flight",
-            "run_id": run_id,
-            "task_id": task_id,
-        })),
-    )
-        .into_response()
-}
-
-fn resume_run_in_flight_conflict(error: orbit_common::OrbitError) -> Response {
-    let (source_run_id, run_id) = error
-        .resume_run_in_flight()
-        .map_or_else(Default::default, |(source_run_id, run_id)| {
-            (source_run_id.to_string(), run_id.to_string())
-        });
-    (
-        StatusCode::CONFLICT,
-        Json(json!({
-            "error": error.to_string(),
-            "code": "resume_run_in_flight",
-            "run_id": run_id,
-            "source_run_id": source_run_id,
-        })),
-    )
-        .into_response()
 }
 
 /// [ORB-10709] Another operator holds this workspace's claim. A 409 for the
@@ -515,7 +447,7 @@ fn workspace_claim_held_conflict(error: orbit_common::OrbitError) -> Response {
     let claim = error.workspace_claim_held();
     let body = json!({
         "error": error.to_string(),
-        "code": "workspace_claim_held",
+        "code": error.wire_code(),
         "operation": claim.map(|claim| claim.operation.as_str()),
         "holder": claim.map(|claim| claim.holder.as_str()),
         "claim_id": claim.map(|claim| claim.claim_id.as_str()),
@@ -524,58 +456,16 @@ fn workspace_claim_held_conflict(error: orbit_common::OrbitError) -> Response {
     (StatusCode::CONFLICT, Json(body)).into_response()
 }
 
-fn friction_not_local_conflict(error: orbit_common::OrbitError) -> Response {
-    let details = error.friction_not_local_details();
-    (
-        StatusCode::CONFLICT,
-        Json(json!({
-            "error": error.to_string(),
-            "code": "friction_not_local",
-            "friction_id": details.map(|details| details.friction_id.as_str()),
-            "task_id": details.map(|details| details.task_id.as_str()),
-            "workspace_id": details.map(|details| details.workspace_id.as_str()),
-            "found_in": details.map(|details| details.found_in.as_slice()),
-        })),
-    )
-        .into_response()
-}
-
-fn artifact_conflict(error: orbit_common::OrbitError, code: &'static str) -> Response {
-    let artifact_origin = error.artifact_origin().cloned();
-    (
-        StatusCode::CONFLICT,
-        Json(json!({
-            "error": error.to_string(),
-            "code": code,
-            "artifact_origin": artifact_origin,
-        })),
-    )
-        .into_response()
-}
-
-/// A refusal `--force` overrides: the dashboard matches on `code` (never
-/// the message) and names the guard from `guard` plus its facts.
-fn force_overridable_response(error: orbit_common::OrbitError) -> Response {
-    let refusal = error.force_overridable();
-    let mut body = json!({
-        "error": refusal.map_or_else(|| error.to_string(), |refusal| refusal.message.clone()),
-        "code": "force_overridable",
-        "guard": refusal.map(|refusal| refusal.kind.as_str()),
-    });
-    if let Some(refusal) = refusal
-        && let Some(object) = body.as_object_mut()
-    {
-        if let Some(run_id) = &refusal.run_id {
-            object.insert("run_id".to_string(), json!(run_id));
-        }
-        if let Some(run_state) = &refusal.run_state {
-            object.insert("run_state".to_string(), json!(run_state));
-        }
-        if let Some(task_status) = &refusal.task_status {
-            object.insert("task_status".to_string(), json!(task_status));
-        }
-    }
-    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+fn wire_error_response(error: orbit_common::OrbitError, status: StatusCode) -> Response {
+    let message = match &error {
+        orbit_common::OrbitError::ForceOverridable(refusal) => refusal.message.clone(),
+        orbit_common::OrbitError::JobRunStartConflict(message) => message.clone(),
+        _ => error.to_string(),
+    };
+    let mut body = error.wire_details();
+    body.insert("error".to_string(), json!(message));
+    body.insert("code".to_string(), json!(error.wire_code()));
+    (status, Json(body)).into_response()
 }
 
 pub(super) fn bad_request(message: String) -> Response {
