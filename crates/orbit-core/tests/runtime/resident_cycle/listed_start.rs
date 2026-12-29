@@ -80,6 +80,16 @@ fn ask(fx: &Fixture) {
 /// The entry of `id` as the page shows it: the task's version and the one
 /// request the page has for it.
 fn shown(fx: &Fixture, id: &str) -> task::ListedTask {
+    let item = page_item(fx, id);
+    task::ListedTask {
+        id: id.into(),
+        version: stored(fx, id).updated_at,
+        request: item["refs"]["decision_id"].as_str().unwrap().into(),
+    }
+}
+
+/// The one item of the page that asks the operator about `id`.
+fn page_item(fx: &Fixture, id: &str) -> Value {
     let read = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
         &fx.runtime,
         "orbit.attention",
@@ -91,19 +101,14 @@ fn shown(fx: &Fixture, id: &str) -> task::ListedTask {
     )
     .unwrap()
     .value;
-    let requests: Vec<&str> = read["items"]
+    let asking: Vec<&Value> = read["items"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|item| item["awaits"] == "operator")
-        .filter_map(|item| item["refs"]["decision_id"].as_str())
+        .filter(|item| item["awaits"] == "operator" && item["refs"]["decision_id"].is_string())
         .collect();
-    assert_eq!(requests.len(), 1, "{id} is not on the page once: {read}");
-    task::ListedTask {
-        id: id.into(),
-        version: stored(fx, id).updated_at,
-        request: requests[0].into(),
-    }
+    assert_eq!(asking.len(), 1, "{id} is not on the page once: {read}");
+    asking[0].clone()
 }
 
 fn start(fx: &Fixture, operator: bool, entry: &task::ListedTask) -> Result<(), String> {
@@ -218,6 +223,11 @@ fn one_answer_starts_a_proposal_the_digest_asked_about_as_its_own_press_does() {
     let listed = assessed(&fx, "Answered in a list", &[], json!([]));
     ask(&fx);
     let (single, entry) = (shown(&fx, &alone), shown(&fx, &listed));
+    // The page groups what the read says a list may start, at the version shown.
+    assert_eq!(
+        page_item(&fx, &listed)["detail"]["listed_start"],
+        json!({ "version": entry.version })
+    );
 
     // Who may not press the button of one entry may not use the list.
     let press_alone = |operator| {
@@ -311,6 +321,7 @@ fn one_answer_leaves_out_every_proposal_that_needs_a_look_of_its_own() {
     let other = clean("Named with another task's request");
     ask(&fx);
     for (id, reason) in &refused {
+        assert_eq!(page_item(&fx, id)["detail"]["listed_start"], Value::Null);
         assert_refused(&fx, &shown(&fx, id), reason);
     }
 

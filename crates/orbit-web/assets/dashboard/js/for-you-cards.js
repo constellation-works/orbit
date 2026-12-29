@@ -17,12 +17,15 @@ import {
   submitDecisionAnswer,
 } from './attention-actions.js';
 import { answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
-import { approvalCard, forgetDeliveries, mergeCard } from './for-you-delivery.js';
+import { approvalCard, forgetDeliveries, mergeCard, mergedCard, startOverChoice } from './for-you-delivery.js';
+import { nobodyOnDuty, waitsMerged } from './for-you-words.js';
 
 // The answer that asks once more, by item: its choice and the words typed so far.
 const asking = new Map();
 // Items whose answer is on its way.
 const sending = new Set();
+// Requests whose calls the operator unfolded.
+const unfolded = new Set();
 // Why the last answer to an item was refused.
 const refusals = new Map();
 
@@ -35,6 +38,7 @@ export function answering() {
 export function forgetCards() {
   asking.clear();
   refusals.clear();
+  unfolded.clear();
   forgetDeliveries();
 }
 
@@ -75,6 +79,39 @@ function unmarkedNote(request) {
 /// An older Orbit does not say whether an answer can be undone.
 const UNSTATED = { state: "not_stated", sentence: "This Orbit does not say whether this can be undone." };
 
+/// Everything a press would run, as Orbit reads it.
+function accountNode(request) {
+  const details = el("details", { class: "for-you-account" }, [
+    el("summary", { text: "See exactly what would run" }),
+    buildActAccount(request),
+  ]);
+  details.open = unfolded.has(request.id);
+  details.addEventListener("toggle", () => {
+    if (details.open) unfolded.add(request.id);
+    else unfolded.delete(request.id);
+  });
+  return details;
+}
+
+/// One call in a sentence, as Orbit reads it.
+function callWords(act) {
+  const card = act.card || {};
+  const mono = (text) => el("span", { class: "mono", text });
+  if (act.kind === "free_form") return ["Runs ", mono(act.command || ""), ` on ${card.host || "this host"}${card.user ? ` as ${card.user}` : ""}. `];
+  if (act.kind === "script") return ["Runs the script ", mono(act.script || ""), ". "];
+  return card.preview ? [`${card.preview}. `] : ["Calls ", mono(act.tool || ""), ". "];
+}
+
+/// The words of an answer that may run something: Orbit's, never the agent's
+/// own label.
+function actWords(answers, answer) {
+  const runs = (candidate) => (candidate.acts || []).length > 0;
+  const alike = answers.filter((candidate) => runs(candidate) === runs(answer));
+  const which = alike.length > 1 ? `option ${answers.indexOf(answer) + 1}` : "";
+  if (!runs(answer)) return { label: which ? `Choose ${which}` : "Refuse", does: "Nothing runs, and the agent is told." };
+  return { label: `Allow ${which || "it"}`, more: "…", does: [...answer.acts.flatMap(callWords), "Orbit does it, not the agent."] };
+}
+
 function decisionCard(item, hooks) {
   const { load, outcome, answering: busy, refusal } = readDecision(item, hooks);
   if (load.state === "loading") return { pending: READING, choices: [] };
@@ -90,31 +127,53 @@ function decisionCard(item, hooks) {
   }
   const acts = requestHasActs(request);
   const answers = Array.isArray(request.answers) ? request.answers : [];
-  const why = [request.summary, request.human_action && `Do this: ${request.human_action}`].filter(Boolean).map((text) => [text]);
+  const asked = ["act_request", "agent_request"].includes(request.gate) && request.summary
+    ? `The agent writes: “${request.summary}”` : request.summary;
+  const why = [asked, request.human_action && `Do this: ${request.human_action}`].filter(Boolean).map((text) => [text]);
   if (request.derived_answers?.state === "unavailable") {
     why.push([`Some answers could not be checked: ${request.derived_answers.reason || "the evidence is not available"}`]);
   }
-  const choices = answers.map((answer) => ({
+  // An answer Orbit has just refused stays on the card, switched off.
+  const off = outcome?.state === "refused" && !outcome.lost ? String(outcome.answer) : null;
+  const choices = answers.map((answer) => (String(answer.id) === off ? {
+    id: off, label: answer.label || off, does: "Not possible now.", disabled: true,
+  } : {
     id: String(answer.id),
     label: answer.label || String(answer.id),
     does: answer.consequence || "",
+    ...(acts ? actWords(answers, answer) : {}),
     undo: answer.undo || UNSTATED,
     recommended: recommendationOf(request, answer),
     refusal,
     busy,
-    run: () => submitDecisionAnswer(item, request, String(answer.id), "", hooks),
+    // A request that closed meanwhile takes the entry off the page with a line
+    // of its own: this answer did nothing and must not be reported as given.
+    run: async () => {
+      let closed = false;
+      await submitDecisionAnswer(item, request, String(answer.id), "", {
+        ...hooks,
+        onStaleDecision: (...args) => { closed = true; hooks.onStaleDecision(...args); },
+      });
+      return { closed };
+    },
     refused: () => {
       const last = readDecision(item, hooks).outcome;
       return last?.state === "refused" ? last.text : "";
     },
-    done: `${item.refs.task_id || request.id}: “${answer.label || answer.id}”.`,
+    done: `${item.refs.task_id || request.id}: “${(acts && actWords(answers, answer).label) || answer.label || answer.id}”.`,
   }));
+  // A stopped task Orbit asks about can also begin anew. Leaving it comes last.
+  if (request.gate === "block_triage" && request.raised_by === "final_recovery") {
+    const last = choices.findIndex((choice) => choice.id === "dismiss");
+    choices.splice(last < 0 ? choices.length : last, 0, { ...startOverChoice(item), refusal, busy });
+  }
+  const refused = off && answers.find((answer) => String(answer.id) === off);
   choices.sort((left, right) => Number(Boolean(right.recommended)) - Number(Boolean(left.recommended)));
   return {
     why,
     choices,
-    before: [buildDecisionResumeHint(request), acts ? buildActAccount(request) : null],
-    refused: outcome?.state === "refused" ? outcome : null,
+    before: [buildDecisionResumeHint(request), acts ? accountNode(request) : null],
+    refused: outcome?.state === "refused" ? { ...outcome, label: refused?.label } : null,
     note: unmarkedNote(request),
   };
 }
@@ -137,11 +196,48 @@ function plainCard(item, action, hooks) {
   return { why: [[reason]], choices: [{ id: "lead", node: action.node, does: item.next?.summary || "" }] };
 }
 
+/// A host that needs a person to sign in. Orbit reads the sign-in with the page.
+function signInCard(item, hooks) {
+  const failing = (item.detail.checks || []).filter((check) => check?.status !== "ok");
+  const host = item.host?.name || "that host";
+  const github = failing.length > 0 && failing.every((check) => check.check === "github-auth");
+  const why = github
+    ? ["Orbit cannot sign in for you. On ", el("span", { class: "mono", text: host }), ", run ", el("span", { class: "mono", text: "gh auth login" }), "."]
+    : [`Orbit cannot sign in for you. ${item.next?.summary || item.reason || ""}`];
+  return {
+    why: [why],
+    choices: [{
+      id: "check",
+      label: "Check again",
+      does: "Reads the sign-in once more. This entry goes when it works.",
+      undo: { state: "yes", sentence: "Changes nothing." },
+      local: true,
+      run: () => hooks.reread(),
+    }],
+  };
+}
+
+/// Residents that cannot wake: the page where a person sees to them.
+function residentCard(item, action) {
+  return {
+    why: [["The routine that wakes the residents is off. What agents would settle stays open until it is on again."]],
+    choices: [{
+      id: "lead",
+      node: action.node,
+      does: "Leads to the page of the residents.",
+      undo: { state: "yes", sentence: "Changes nothing." },
+    }],
+  };
+}
+
 function contentOf(item, action, hooks) {
   if (item.refs?.decision_id) return decisionCard(item, hooks);
   const waiting = item.kind === "review_waiting" ? item.detail?.waiting_on : "";
-  if (waiting === "completion_hold") return mergeCard(item);
+  if (waiting === "completion_hold") return mergeCard(item, hooks.redrawDetail);
   if (waiting === "approval" && item.refs.claim_id) return approvalCard(item, hooks.redrawDetail);
+  if (waitsMerged(item)) return mergedCard(item);
+  if (item.kind === "host_unhealthy" && item.detail?.sign_in_needed === true) return signInCard(item, hooks);
+  if (nobodyOnDuty(item)) return residentCard(item, action);
   return plainCard(item, action, hooks);
 }
 
@@ -178,8 +274,9 @@ async function answer(item, choice, words, hooks) {
   refusals.delete(item.id);
   hooks.redrawDetail();
   let refused = "";
+  let result = null;
   try {
-    await choice.run(words);
+    result = await choice.run(words);
     refused = choice.refused?.() || "";
   } catch (error) {
     refused = refusalText(error);
@@ -187,8 +284,8 @@ async function answer(item, choice, words, hooks) {
   }
   sending.delete(item.id);
   if (!visit.isCurrent()) return;
-  if (refused || choice.local) hooks.redrawDetail();
-  else hooks.answered(item, choice.done);
+  if (refused || choice.local || result?.closed === true) hooks.redrawDetail();
+  else hooks.answered(item, typeof choice.done === "function" ? choice.done(result) : choice.done, choice.takeBack);
 }
 
 function askNode(item, choice, hooks) {
@@ -199,10 +296,10 @@ function askNode(item, choice, hooks) {
   };
   if (!choice.ask) {
     return el("div", { class: "for-you-ask final", role: "group", "aria-label": `${choice.label}?` }, [
-      el("p", {}, [el("b", { text: `${choice.label}?` }), " ", ...(Array.isArray(choice.does) ? choice.does : [choice.does]), " ", finalWords(choice.undo)]),
+      el("p", {}, [el("b", { text: `${choice.label}?` }), " ", ...[choice.loses || choice.does].flat(), " ", finalWords(choice.undo)]),
       el("div", { class: "for-you-ask-acts" }, [
         button(choice.label, "recover", () => { void answer(item, choice, "", hooks); }),
-        button("Go back", "", close),
+        button(choice.keep || "Go back", "", close),
       ]),
     ]);
   }
@@ -227,7 +324,7 @@ function choiceNode(item, choice, hooks) {
     control = el("a", { class: "delivery-button", href: choice.href, target: "_blank", rel: "noopener noreferrer", text: choice.label });
   } else if (!control) {
     const asks = Boolean(choice.ask) || (choice.undo && choice.undo.state !== "yes");
-    control = button(choice.label, choice.recommended ? "go" : "", () => {
+    control = button(`${choice.label}${choice.more || ""}`, choice.recommended ? "go" : "", () => {
       if (!asks) {
         void answer(item, choice, "", hooks);
         return;
@@ -235,15 +332,15 @@ function choiceNode(item, choice, hooks) {
       asking.set(item.id, { id: choice.id, words: "" });
       // Never on the button that makes a final answer: a second Enter would press it.
       hooks.redrawDetail({ focus: choice.ask ? ".for-you-ask textarea" : ".for-you-ask button:last-child" });
-    }, { description: choice.refusal || null, disabled: Boolean(choice.refusal || choice.busy) || sending.has(item.id) });
+    }, { description: choice.refusal || null, disabled: Boolean(choice.disabled || choice.refusal || choice.busy) || sending.has(item.id) });
   }
   return el("li", { class: "for-you-choice" }, [control, doesNode(choice)]);
 }
 
 /// `lost` is an answer that was sent and got no reply: what it did is not known.
-function refusalNode({ text, lost }) {
+function refusalNode({ text, lost, label }) {
   return el("div", { class: "for-you-told bad", role: "alert" }, [
-    el("p", {}, [lost ? null : el("b", { text: "Nothing changed." }), lost ? text : ` ${text}`].filter(Boolean)),
+    el("p", {}, [lost ? null : el("b", { text: label ? `“${label}” was refused. Nothing changed.` : "Nothing changed." }), lost ? text : ` ${text.replace(/^Refused( \([^)]*\))?: /, "")}`].filter(Boolean)),
   ]);
 }
 

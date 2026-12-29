@@ -3,6 +3,7 @@
 
 import { el } from './common.js';
 import { acknowledgedOf, degradedEntries, unansweredHosts } from './attention.js';
+import { nobodyOnDuty } from './for-you-words.js';
 
 // Whether one read covers every host, workspace and source `hides` names. A cut
 // list leaves the others uncounted only on a host that ignores `awaits`.
@@ -60,13 +61,21 @@ function mayHideOtherItem(entry) {
   return entry.awaits === "agent" || entry.awaits === "held";
 }
 
+// Whether the residents of every workspace that was read are off.
+function nobodyHasThem(read) {
+  const off = new Set(read.items.filter(nobodyOnDuty).map((item) => item.workspace?.id));
+  const places = read.bodies.flatMap((body) => body.filters?.workspace || []).map((place) => place?.id || place);
+  return off.size > 0 && places.length > 0 && places.every((place) => off.has(place));
+}
+
 function restText(read) {
   if (read.failure) return "";
   const { count, body } = read.others;
   const whole = covers(read, body ? [body] : read.bodies);
   if (!count) return whole ? "Nothing else is open." : "";
   const things = count === 1 ? "1 more thing is open" : `${count} more things are open`;
-  return `${whole ? things : `At least ${things}`}, with agents or on hold.`;
+  const open = whole ? things : `At least ${things}`;
+  return nobodyHasThem(read) ? `${open}. Nobody has them yet.` : `${open}, with agents or on hold.`;
 }
 
 /// The closing line. It stands under every read, so the way to Attention is

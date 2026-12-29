@@ -129,6 +129,7 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         .route("/tasks/{id}/archive", post(tasks::archive_task_action))
         .route("/tasks/{id}/close", post(tasks::close_task_action))
         .route("/tasks/{id}/reopen", post(tasks::reopen_task_action))
+        .route("/tasks/{id}/awaited-approval", get(tasks::awaited_approval))
         .route("/decisions", get(decisions::list_decisions))
         .route("/decisions/{id}", get(decisions::show_decision))
         .route("/decisions/{id}/answer", post(decisions::answer_decision))

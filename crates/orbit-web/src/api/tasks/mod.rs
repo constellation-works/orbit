@@ -2,6 +2,7 @@
 
 mod artifacts;
 pub(super) mod auto_fix;
+mod awaited_approval;
 pub(super) mod create;
 mod lifecycle;
 mod listed;
@@ -14,6 +15,7 @@ pub(super) mod triage;
 mod writes;
 
 pub(super) use artifacts::get_task_artifact;
+pub(super) use awaited_approval::awaited_approval;
 pub(super) use lifecycle::{
     approve_task_action, archive_task_action, close_task_action, reject_task_action,
     reopen_task_action, requeue_task_action, settle_merged_task_action,

@@ -51,6 +51,7 @@ pub(crate) use lifecycle::{
     task_status_transition_allowed, task_status_transition_required_field,
 };
 pub(super) use listed::admit_listed;
+pub(crate) use listed::may_start_in_a_list;
 pub use listed::{ListedAnswer, ListedTask};
 pub(in crate::app::task) use reject::archive_task_with_identity;
 pub use reject::{delete_task_guarded, reject_task};

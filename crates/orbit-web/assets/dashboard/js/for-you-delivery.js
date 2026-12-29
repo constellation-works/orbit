@@ -3,38 +3,45 @@
 //
 // Orbit merges a change that was handed over to it once a person approves; that
 // approval, and taking it back, are the task's own Delivery actions. Every
-// other change is merged on its own page. What the card says was checked comes
-// from the record of the hand-over: nothing here asks GitHub again.
+// other change is merged on its own page. What a card says was checked comes
+// from the record of the hand-over, or for a change merged by hand from one
+// read of GitHub, made when the card opens.
 
 import { captureWorkspaceVisit, el, fetchJson, formatClock, patchJson, postJson } from './common.js';
 import { itemEndpoint } from './attention-actions.js';
 import { handoffApprovalRequest, newRequestId, taskConsole } from './distributed.js';
+import { asSentence } from './for-you-words.js';
 import { claimActions, currentClaim, deliveryState } from './delivery-state.js';
 
-// The delivery read of an open card, by item.
+// What an open card has read, by item.
 const deliveries = new Map();
 
 export function forgetDeliveries() {
   deliveries.clear();
 }
 
-function readDelivery(item, redraw) {
+/// The answer of `at` for an open card, read once: `value` once it is there.
+function readOnce(item, at, redraw, keep = (body) => body) {
   const kept = deliveries.get(item.id);
   if (kept) return kept;
-  const taskId = item.refs.task_id;
-  const at = itemEndpoint(item, "/api/distributed/claims", { task: taskId, state: "all", detail: "true" });
-  const entry = { busy: Boolean(at.url), failure: at.url ? "" : at.refusal, console: null };
+  const entry = { busy: Boolean(at.url), failure: at.url ? "" : at.refusal, value: null };
   deliveries.set(item.id, entry);
   if (!at.url) return entry;
   const visit = captureWorkspaceVisit();
   fetchJson(at.url)
-    .then((body) => { entry.console = taskConsole(body, taskId); })
+    .then((body) => { entry.value = keep(body); })
     .catch((error) => { entry.failure = error?.message || String(error); })
     .then(() => {
       entry.busy = false;
       if (visit.isCurrent() && deliveries.get(item.id) === entry) redraw();
     });
   return entry;
+}
+
+function readDelivery(item, redraw) {
+  const taskId = item.refs.task_id;
+  const at = itemEndpoint(item, "/api/distributed/claims", { task: taskId, state: "all", detail: "true" });
+  return readOnce(item, at, redraw, (body) => taskConsole(body, taskId));
 }
 
 const PASSED = new Set(["accept", "accept_with_fixes"]);
@@ -85,6 +92,24 @@ function sendBackChoice(item) {
   };
 }
 
+/// The answer that gives up what a stopped task has made and begins it anew.
+export function startOverChoice(item) {
+  const { pr_number: number, task_id: taskId } = item.refs;
+  const change = () => ["pull request ", pullRequestLink(item)];
+  return {
+    id: "start-over",
+    label: "Start over",
+    does: ["A new run begins from nothing.", ...(number ? [" Its ", ...change(), " is closed."] : [])],
+    undo: { state: "no", sentence: "This cannot be undone." },
+    loses: ["You lose the work saved so far", ...(number ? [" and ", ...change()] : []), "."],
+    keep: "Keep the work",
+    done: (result) => `${taskId} starts over.${result?.discard_closure === "incomplete" ? " Its pull request could not be closed." : ""}`,
+    run: () => send(itemEndpoint(item, `/api/tasks/${encodeURIComponent(taskId)}/requeue`), (url) => postJson(url, {
+      reason: "Started over from the For you page", discard_candidate: true,
+    })),
+  };
+}
+
 /// Why a completion rule leaves this change to a person.
 function ruleParts(item) {
   const { rule, field, pattern, matched } = item.detail;
@@ -99,9 +124,23 @@ function ruleParts(item) {
   return [...named, " leaves this change to a person."];
 }
 
+/// What Orbit finds now for a change a rule holds: whether only a person keeps
+/// its present version from landing.
+function awaitedText(read) {
+  if (read.busy) return "Reading the review and the checks…";
+  if (read.failure) return asSentence(`The review and the checks could not be read: ${read.failure}`);
+  const at = formatClock(new Date(read.value.checked_at), { seconds: false, zone: false });
+  return read.value.awaited
+    ? `Checked at ${at}: the review passed, every required check is green, and the reviewed version is unchanged.`
+    : `Checked at ${at}: Orbit cannot confirm that the review and every required check passed for the present version.`;
+}
+
 /// A change a rule leaves to the operator, who merges it on its own page.
-export function mergeCard(item) {
+export function mergeCard(item, redraw) {
   const { pr_number: number, pr_url: url } = item.refs;
+  const checked = number
+    ? awaitedText(readOnce(item, itemEndpoint(item, `/api/tasks/${encodeURIComponent(item.refs.task_id)}/awaited-approval`), redraw))
+    : "";
   const open = number && url
     ? {
       id: "open",
@@ -111,14 +150,39 @@ export function mergeCard(item) {
       undo: { state: "no", sentence: "A merge cannot be undone." },
     }
     : null;
-  return { why: [ruleParts(item)], choices: [open, sendBackChoice(item)].filter(Boolean) };
+  return { why: [[...ruleParts(item), checked && ` ${checked}`].filter(Boolean)], choices: [open, sendBackChoice(item)].filter(Boolean) };
+}
+
+/// A merged change whose task is still open: what stands against closing it, and
+/// the close, which can be taken back from the line that reports it.
+export function mergedCard(item) {
+  const { pr_number: number, pr_url: url, task_id: taskId } = item.refs;
+  const task = (step) => itemEndpoint(item, `/api/tasks/${encodeURIComponent(taskId)}/${step}`);
+  return {
+    why: [[`It is merged, and Orbit did not close it by itself. ${asSentence(item.reason_full || item.reason)}`]],
+    choices: [
+      {
+        id: "close",
+        label: "Close it as it is",
+        does: "Marks the task as done. What is open stays in its record.",
+        undo: { state: "yes", sentence: "You can reopen it." },
+        done: `${taskId} is closed.`,
+        takeBack: { label: "Reopen it", done: `${taskId} is open again. Only you can close it now.`, run: () => send(task("reopen"), (path) => postJson(path, {})) },
+        run: () => send(task("close"), (path) => postJson(path, {
+          expected_status: "review", status: "done", review_approval: true, confirmed_runs: [],
+        })),
+      },
+      number && url ? { id: "open", label: `Open #${number}`, href: url, does: "Leads to the merged change." } : null,
+      sendBackChoice(item),
+    ].filter(Boolean),
+  };
 }
 
 /// A change Orbit merges as soon as the operator approves it.
 export function approvalCard(item, redraw) {
   const read = readDelivery(item, redraw);
   if (read.busy) return { pending: "Reading what was handed over…", choices: [] };
-  const claim = read.console && currentClaim(read.console.claims);
+  const claim = read.value && currentClaim(read.value.claims);
   if (!claim) {
     return {
       why: [[read.failure ? `What was handed over could not be read: ${read.failure}` : "Nothing is handed over for this task any more."]],
@@ -126,12 +190,12 @@ export function approvalCard(item, redraw) {
       choices: [],
     };
   }
-  const state = deliveryState(claim, { completion: read.console.completion });
+  const state = deliveryState(claim, { completion: read.value.completion });
   const delivered = claim.handoff?.candidate?.delivery || {};
   if (!claimActions(claim).approve) {
     return { why: [[state.kind === "landing" ? "It is approved, and Orbit is landing it." : "It no longer waits for an approval."]], choices: [] };
   }
-  const may = read.console.capabilities.handoff_approve;
+  const may = read.value.capabilities.handoff_approve;
   const checked = checkedText(claim.handoff);
   const approve = {
     id: "approve",

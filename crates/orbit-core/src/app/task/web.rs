@@ -1,6 +1,7 @@
 //! The dashboard's task writes and read models. Each calls the runtime
 //! method the dashboard's handler called before.
 
+use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     DASHBOARD_ACT_APPROVE, DASHBOARD_DECISION_ANSWER, DASHBOARD_PLUGIN_PAGE_ACTION,
@@ -458,6 +459,17 @@ pub(super) fn read(runtime: &Run, read: Read) -> Result<Outcome, OrbitError> {
             let next = task::blocked_next_step(runtime, &row.task, &row.history);
             task::next_step_card(runtime.host(), runtime, &row.task, next, &step)
                 .map(Outcome::Answer)
+        }
+        Read::AwaitedApproval { id } => {
+            let task = task::get_task(runtime.stored(), &id)?;
+            let awaited = task::awaited_approval(runtime, &task)?;
+            Ok(Outcome::Answer(json!({
+                "awaited": awaited.map(|awaited| json!({
+                    "pull_request": awaited.pull_request,
+                    "head": awaited.head,
+                })),
+                "checked_at": Utc::now().to_rfc3339(),
+            })))
         }
     }
 }

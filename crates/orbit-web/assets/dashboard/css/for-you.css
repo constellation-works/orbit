@@ -77,8 +77,8 @@
 }
 .for-you-card.stops { border-color: var(--danger-line); background: var(--danger-wash); }
 /* It takes the focus when it opens; the reader sees it open. */
-.for-you-card:focus { outline: none; }
-.for-you-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(.for-you-card, .for-you-told):focus { outline: none; }
+:is(.for-you-card, .for-you-told):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .for-you-card.inside:last-of-type { margin-bottom: var(--space-8); }
 .for-you-item.inside { padding-left: var(--space-16); }
 .for-you-why { margin-top: var(--space-10); max-width: 66ch; color: var(--fg-soft); overflow-wrap: anywhere; }
@@ -113,6 +113,15 @@
 .for-you-recommended { display: block; margin-bottom: var(--space-2); color: var(--fg); }
 .for-you-recommended b { color: var(--state-success); font-weight: 600; }
 
+/* The entries one press answers. */
+.for-you-picks { margin: var(--space-12) 0 0; padding: 0; border-top: 1px solid var(--hair); list-style: none; }
+.for-you-pick { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); min-height: 40px; border-bottom: 1px solid var(--hair); }
+.for-you-pick label { display: flex; flex: 1; align-items: center; gap: var(--space-10); min-width: 0; min-height: inherit; color: var(--fg-strong); overflow-wrap: anywhere; cursor: pointer; }
+.for-you-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.for-you-pick > a { flex: none; color: var(--accent); text-decoration: none; }
+.for-you-pick > a:hover { text-decoration: underline; }
+.for-you-picks + .for-you-choices { border-top: 0; }
+
 /* An answer that asks once more, or for the operator's words. */
 .for-you-ask { grid-column: 1 / -1; }
 .for-you-ask.final { padding: var(--space-12); border: 1px solid var(--danger-line); border-radius: var(--radius-sm); background: var(--danger-wash); }
@@ -139,6 +148,12 @@
   background: var(--success-wash);
   overflow-wrap: anywhere;
 }
+/* The way on stands beside the line, or under it where there is no room. */
+.for-you-told:has(> .for-you-link) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-16); }
+.for-you-told > .for-you-causes { flex: 1 0 100%; }
+.for-you-told b { color: var(--fg-strong); font-weight: 600; }
+.for-you-link { padding: var(--space-4) 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: none; cursor: pointer; }
+.for-you-link:hover { text-decoration: underline; }
 .for-you-told.warn { border-color: var(--warn-line); background: var(--warn-wash); }
 .for-you-told.bad { border-color: var(--danger-line); background: var(--danger-wash); }
 .for-you-card .for-you-told { margin: var(--space-12) 0 0; background: var(--bg-elev); }
@@ -161,15 +176,13 @@
 .for-you-message { color: var(--fg-strong); font-size: var(--text-lg); font-weight: 600; }
 .for-you-message.for-you-pending { color: var(--fg-dim); font-weight: 400; }
 .for-you-body .for-you-note { margin-top: var(--space-4); color: var(--fg-soft); }
-.for-you-failure { margin: 0 0 var(--space-12); padding: var(--space-10) var(--space-14); border: 1px solid var(--danger-line); border-radius: var(--radius-sm); background: var(--danger-wash); }
-.for-you-failure > .for-you-message { font-size: var(--text-md); }
-.for-you-failure > .delivery-button { margin-top: var(--space-10); }
 
-/* What a read left out stands above the list as one line, not as an alarm:
-   with a second host it is there most of the time. */
-.for-you-gaps { margin: 0 0 var(--space-12); padding: 0 var(--space-14); border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-wash); }
-.for-you-gaps > :is(.attention-degraded-title, .for-you-gaps-line) { display: flex; justify-content: flex-start; align-items: center; min-height: 40px; color: var(--fg); font: var(--text-md)/1.5 var(--font-sans); }
-.for-you-gaps > .attention-degraded-list { margin: 0 0 var(--space-12); }
+/* A read that failed leaves what stood here before, with nothing to press. */
+.for-you-old { padding: var(--space-10) 0; opacity: 0.7; }
+.for-you-account { margin-top: var(--space-12); color: var(--fg-soft); }
+.for-you-account > summary { cursor: pointer; }
+.for-you-causes { margin-top: var(--space-6); color: var(--fg-soft); font-size: var(--text-sm); }
+.for-you-causes ul { margin: var(--space-4) 0 0; padding-left: var(--space-18); }
 
 .for-you-body > .for-you-rest { margin-top: var(--space-12); padding-top: var(--space-12); border-top: 1px solid var(--border); color: var(--fg-dim); font-size: var(--text-sm); }
 
@@ -182,4 +195,6 @@
   .for-you-choices { grid-template-columns: minmax(0, 1fr); }
   .for-you-choice > .delivery-button { justify-self: start; width: auto; }
   .for-you-body .delivery-button { min-height: 44px; }
+  .for-you-pick { min-height: 44px; }
+  .for-you-link { display: inline-flex; align-items: center; min-height: 44px; }
 }

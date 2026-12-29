@@ -524,6 +524,11 @@ pub enum Read {
         /// The step: `resume` or `requeue`.
         step: String,
     },
+    /// Whether the task's pull request now waits only for a person.
+    AwaitedApproval {
+        /// The task.
+        id: String,
+    },
 }
 
 /// Names the task pages to read once the workspace's id is known.

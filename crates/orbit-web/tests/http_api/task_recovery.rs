@@ -426,3 +426,26 @@ fn settle_merged_settles_only_when_pr_merged() {
         },
     );
 }
+
+/// Which pull requests wait only for a person is judged in core; the route says
+/// so with the time of the read, and a task it does not know is no answer.
+#[test]
+fn the_awaited_approval_read_says_when_it_looked() {
+    isolated(
+        "task_recovery::the_awaited_approval_read_says_when_it_looked",
+        || {
+            let fixture = Fixture::new();
+            let id = blocked(&fixture, "Waits for nobody");
+            let server = fixture.server(false);
+            let read =
+                super::support::json_ok(server.get(&format!("/api/tasks/{id}/awaited-approval")));
+            assert_eq!(read["awaited"], json!(null), "{read}");
+            assert!(read["checked_at"].is_string(), "{read}");
+            error_code(
+                server.get("/api/tasks/ORB-99999/awaited-approval"),
+                404,
+                "task_not_found",
+            );
+        },
+    );
+}

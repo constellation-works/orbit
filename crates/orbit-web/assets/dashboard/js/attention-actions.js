@@ -487,7 +487,7 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
       if (reloaded && reloaded.state === "open") {
         // Still open (for example, an act request whose bindings moved).
         decisionLoads.set(key, { state: "loaded", request: reloaded });
-        decisionOutcomes.set(key, { state: "refused", text: refusalText(error), lost: error?.unconfirmed === true });
+        decisionOutcomes.set(key, { state: "refused", answer: answerId, text: refusalText(error), lost: error?.unconfirmed === true });
         hooks.redrawDetail();
         return;
       }
@@ -503,13 +503,13 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
         reloaded ? { state: "loaded", request: reloaded } : { state: "closed", message: line },
       );
       decisionOutcomes.delete(key);
-      hooks.onStaleDecision?.(item, line);
+      hooks.onStaleDecision?.(item, line, reloaded);
       hooks.redrawDetail();
       hooks.refresh();
       return;
     }
     decisionLoads.delete(key);
-    decisionOutcomes.set(key, { state: "refused", text: refusalText(error), lost: error?.unconfirmed === true });
+    decisionOutcomes.set(key, { state: "refused", answer: answerId, text: refusalText(error), lost: error?.unconfirmed === true });
     hooks.redrawDetail();
   }
 }

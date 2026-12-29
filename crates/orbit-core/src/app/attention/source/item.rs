@@ -10,6 +10,7 @@ use super::subject::{self, Subject};
 use crate::app::attention::ATTENTION_AGE_BUMP_HOURS;
 use crate::app::attention::awaited_party::DECISION_AWAITS_OPERATOR;
 use crate::app::run::{ReviewHold, ReviewHoldKind};
+use crate::app::task;
 
 /// The task projection every attention item carries.
 pub(in crate::app::attention) fn attention_task(task: &Task) -> AttentionTask {
@@ -137,6 +138,14 @@ pub(in crate::app::attention) fn finalize_attention_item(
             state["act"] = json!(act);
         }
         state["decision_id"] = json!(request.id);
+        if item.kind == AttentionKind::DecisionOpen
+            && task::may_start_in_a_list(subject.runtime, subject.task, request)
+        {
+            item.detail["listed_start"] = json!({ "version": subject.task.updated_at });
+        }
+        if request.gate == DecisionGate::BlockTriage {
+            name_pull_request(&mut item, subject.task);
+        }
         if matches!(item.kind, AttentionKind::Blocked | AttentionKind::PilotHold) {
             item.cause.get_or_insert_default().decision_id = Some(request.id.clone());
         }
