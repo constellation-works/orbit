@@ -227,6 +227,24 @@ fn a_session_id_that_a_secret_variable_repeats_stays_distinguishable() {
         recorded("not-a-uuid-token-17", Some("not-a-uuid-token-17")),
         "[REDACTED_ENV]"
     );
+
+    // A digest copied from a record does not pass for the session it names.
+    let copied = recorded(&first_digest, None);
+    assert_ne!(copied, first_digest);
+
+    // One audit filter finds the session in both forms.
+    let rows = super::audit_rows(
+        &workspace,
+        &["--tool", "orbit.task.add", "--origin-session", first],
+    );
+    let mut forms: Vec<&str> = rows
+        .as_array()
+        .expect("audit rows")
+        .iter()
+        .map(|row| row["origin_session_id"].as_str().expect("a session"))
+        .collect();
+    forms.sort_unstable();
+    assert_eq!(forms, [first, &first_digest, &first_digest]);
 }
 
 #[test]

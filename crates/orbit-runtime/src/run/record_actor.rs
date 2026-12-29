@@ -1,8 +1,8 @@
 //! Resolve write attribution independently of caller authorization.
 
 use orbit_types::identity::{
-    RecordActor, RecordActorKind, is_automation_actor, provider_for_agent_family,
-    require_canonical_agent_family, session_id_digest,
+    RecordActor, RecordActorKind, is_automation_actor, is_session_id_digest,
+    provider_for_agent_family, require_canonical_agent_family, session_id_digest,
 };
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 
@@ -251,8 +251,12 @@ fn family(name: Option<&str>, model: Option<&str>) -> Option<String> {
 
 /// The form in which a session's ID is recorded. A UUID that holds a value the
 /// process treats as secret becomes its digest, so sessions stay apart; any
-/// other text is redacted.
+/// other text is redacted. A value that already looks like a digest is dropped:
+/// it was copied from a record and would pass for the session it stands for.
 pub fn recorded_session_id(value: &str) -> Option<String> {
+    if is_session_id_digest(value) {
+        return None;
+    }
     let recorded = metadata(value)?;
     if recorded == value.trim() {
         return Some(recorded);

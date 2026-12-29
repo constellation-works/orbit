@@ -1,7 +1,7 @@
 //! Attribution and correlation of the source records behind the intervention count.
 
 use chrono::{DateTime, Utc};
-use orbit_types::identity::{RecordActor, RecordActorKind, is_same_session};
+use orbit_types::identity::{RecordActor, RecordActorKind, is_same_caller, is_same_session};
 use orbit_types::task::{TaskComment, TaskDecision, TaskHistoryEntry, TaskWriteSurface};
 use orbit_types::workflow::ResidentComment;
 use serde::Serialize;
@@ -351,16 +351,17 @@ fn compatible_writers(comment: &Event, action: &Event) -> bool {
         && (comment.surface.is_none()
             || action.surface.is_none()
             || comment.surface == action.surface)
-        && (comment.caller.is_none() || action.caller.is_none() || comment.caller == action.caller)
+        && match (&comment.caller, &action.caller) {
+            (Some(comment), Some(action)) => is_same_caller(comment, action),
+            _ => true,
+        }
         && match (&comment.actor, &action.actor) {
             (Some(comment), Some(action)) => {
                 comment.actor_kind == action.actor_kind
                     && comment.label == action.label
                     && comment.job_run_id == action.job_run_id
                     && match (&comment.session_id, &action.session_id) {
-                        (Some(comment), Some(action)) => {
-                            comment == action || is_same_session(comment, action)
-                        }
+                        (Some(comment), Some(action)) => is_same_session(comment, action),
                         (comment, action) => comment == action,
                     }
             }

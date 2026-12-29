@@ -16,15 +16,37 @@ pub fn session_id_digest(id: &str) -> Option<String> {
         });
     is_uuid.then(|| {
         let digest = sha256_hex(format!("orbit-session:{}", id.to_ascii_lowercase()));
-        format!("{DIGEST_PREFIX}{}", &digest[..16])
+        format!("{DIGEST_PREFIX}{}", &digest[..32])
     })
+}
+
+/// Whether `id` has the form only [`session_id_digest`] may give an ID.
+pub fn is_session_id_digest(id: &str) -> bool {
+    id.trim().starts_with(DIGEST_PREFIX)
+}
+
+/// Whether redaction left nothing of `id` that names a session.
+pub fn is_redacted_session(id: &str) -> bool {
+    id.contains("[REDACTED")
 }
 
 /// Whether two recorded IDs name one session. One process can record an ID in
 /// clear and another its digest, so compare with this and never the texts. A
-/// redacted ID names no session.
+/// blank or redacted ID names no session.
 pub fn is_same_session(left: &str, right: &str) -> bool {
-    let named = |id: &str| !id.is_empty() && !id.contains("[REDACTED");
+    let (left, right) = (left.trim(), right.trim());
+    let named = |id: &str| !id.is_empty() && !is_redacted_session(id);
     let form = |id: &str| session_id_digest(id).unwrap_or_else(|| id.to_owned());
     named(left) && named(right) && form(left) == form(right)
+}
+
+/// Whether two recorded write callers are one. A caller is a session ID, with
+/// the client's name and a colon before it when the client gave one.
+pub fn is_same_caller(left: &str, right: &str) -> bool {
+    let split = |caller: &'_ str| {
+        let (client, session) = caller.rsplit_once(':').unwrap_or(("", caller));
+        (client.trim().to_owned(), session.to_owned())
+    };
+    let ((left_client, left), (right_client, right)) = (split(left), split(right));
+    left_client == right_client && is_same_session(&left, &right)
 }

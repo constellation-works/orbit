@@ -1,7 +1,7 @@
 //! Agent-raised decision requests on human-crew tasks and the holders their acts create.
 
 use orbit_common::OrbitError;
-use orbit_types::identity::is_same_session;
+use orbit_types::identity::{is_redacted_session, is_same_session};
 use orbit_types::task::{
     AgentDecisionOptionInput, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
     ORBIT_REQUEST_MECHANISM, Task, TaskComplexity, TaskOrigin, TaskPriority, TaskRelation,
@@ -300,8 +300,11 @@ impl DecisionRaiseInput<'_> {
                         let by_session = active
                             .iter()
                             .filter(|request| {
+                                // Sessions nobody can tell apart share one cap.
                                 request.filer_session.as_deref().is_some_and(|filer| {
-                                    filer == session_id || is_same_session(filer, session_id)
+                                    is_same_session(filer, session_id)
+                                        || is_redacted_session(filer)
+                                            && is_redacted_session(session_id)
                                 })
                             })
                             .count();
