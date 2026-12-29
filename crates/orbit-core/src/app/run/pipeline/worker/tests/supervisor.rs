@@ -170,7 +170,7 @@ fn a_closed_observer_channel_stops_and_reaps_the_spawned_child() {
     let (sender, receiver) = mpsc::sync_channel(1);
     drop(receiver);
     // Exec sleep directly: this fixture has no descendants to leak.
-    let child = Command::new("sleep").arg("30").spawn().unwrap();
+    let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
     let pid = child.id();
     let error = handoff_worker(sender, child).unwrap_err();
     assert!(
@@ -236,7 +236,7 @@ fn store_read_faults_retain_supervision_and_reap_in_a_live_parent() {
         let log_reader = std::fs::File::open(&log_path).unwrap();
         // The socket timeout is only a failure bound; release determines exit.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let child = Command::new("python3")
+        let child = Command::new("/usr/bin/python3")
             .args([
                 "-c",
                 r#"
@@ -408,7 +408,7 @@ fn a_sigterm_stopped_worker_keeps_its_rescue_candidate_before_terminalizing() {
     let log_path = root.path().join("worker.log");
     std::fs::File::create(&log_path).unwrap();
     let log_reader = std::fs::File::open(&log_path).unwrap();
-    let child = Command::new("sleep").arg("30").spawn().unwrap();
+    let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
     let pid = child.id();
     runs.mark_job_run_running(&run.run_id, Utc::now(), pid)
         .unwrap();
@@ -476,7 +476,7 @@ fn a_sigkilled_worker_keeps_its_rescue_candidate_before_terminalizing() {
     let log_path = root.path().join("worker.log");
     std::fs::File::create(&log_path).unwrap();
     let log_reader = std::fs::File::open(&log_path).unwrap();
-    let child = Command::new("sleep").arg("30").spawn().unwrap();
+    let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
     let pid = child.id();
     runs.mark_job_run_running(&run.run_id, Utc::now(), pid)
         .unwrap();
@@ -621,7 +621,7 @@ fn a_reserved_calls_worker_start_is_its_step_named_by_the_run() {
         (run.run_id, started.map_err(|error| format!("{error:?}")))
     };
 
-    let (started_run, started) = start("true");
+    let (started_run, started) = start("/usr/bin/true");
     let pid = started.expect("the worker starts");
     let (refused_run, refused) = start("/nonexistent/orbit-worker-for-steps");
     refused.expect_err("a missing worker program does not start");
