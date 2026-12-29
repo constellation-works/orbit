@@ -169,7 +169,7 @@ function readSlot(slot) {
     kept.again = true;
     return kept.promise;
   }
-  const entry = { key, busy: true, again: false, settledAt: 0, body: kept?.body || null, receivedAt: kept?.receivedAt || 0, failure: kept?.failure || null };
+  const entry = { key, busy: true, again: false, expired: false, settledAt: 0, body: kept?.body || null, receivedAt: kept?.receivedAt || 0, failure: kept?.failure || null };
   reads[slot] = entry;
   const query = `?workspace=${encodeURIComponent(scopeOf(slot))}&awaits=operator`;
   entry.promise = (async () => {
@@ -195,6 +195,7 @@ function readSlot(slot) {
 function expireReads() {
   for (const entry of Object.values(reads)) {
     if (!entry) continue;
+    entry.expired = true;
     entry.settledAt = 0;
     if (entry.busy) entry.again = true;
   }
@@ -219,11 +220,29 @@ function forYouRead() {
   const far = heldRead("far");
   const selected = getWorkspace();
   const nearIds = new Set((near?.body?.items || []).map((item) => item?.id).filter(Boolean));
-  const outside = (body) => (near?.body ? {
-    ...body,
-    items: body.items.filter((item) => item.workspace?.id !== selected && !nearIds.has(item?.id)),
-    degraded: (Array.isArray(body.degraded) ? body.degraded : []).filter((entry) => entry?.scope !== `workspace:${selected}`),
-  } : body);
+  const keepOutside = (item) => item.workspace?.id !== selected && !nearIds.has(item?.id);
+  const outside = (body) => {
+    if (!near?.body) return body;
+    const selectedPlaces = new Set([selected, workspaceDisplayName(selected)].filter(Boolean));
+    if (Array.isArray(body.filters?.workspace)) {
+      for (const workspace of body.filters.workspace) {
+        if (workspace?.id === selected && workspace.name) selectedPlaces.add(workspace.name);
+      }
+    }
+    const counts = Array.isArray(body.counts?.cut_places)
+      ? { ...body.counts, cut_places: body.counts.cut_places.filter((place) => !selectedPlaces.has(place)) }
+      : body.counts;
+    const others = body.others && Array.isArray(body.others.incidents)
+      ? { ...body.others, incidents: body.others.incidents.filter(keepOutside) }
+      : body.others;
+    return {
+      ...body,
+      items: body.items.filter(keepOutside),
+      others,
+      counts,
+      degraded: (Array.isArray(body.degraded) ? body.degraded : []).filter((entry) => entry?.scope !== `workspace:${selected}`),
+    };
+  };
   const bodies = [near?.body, far?.body ? outside(far.body) : null].filter(Boolean);
   const times = [near?.body ? near.receivedAt : null, far?.body ? far.receivedAt : null].filter(Boolean);
   // The read of all counts every workspace; `near` stands in until it lands.
@@ -236,7 +255,8 @@ function forYouRead() {
     items: bodies.flatMap((body) => body.items).sort(compareItems),
     others: {
       count: widest ? othersOf(widest).count : 0,
-      incidents: [near?.body, far?.body].filter(Boolean).flatMap((body) => othersOf(body).incidents),
+      body: widest || null,
+      incidents: bodies.flatMap((body) => othersOf(body).incidents),
     },
     receivedAt: times.length ? Math.min(...times) : null,
     failure: near?.failure || null,
@@ -867,7 +887,7 @@ export function renderForYou() {
 /// selected workspace first, then the others, never both at once.
 export async function openForYou() {
   renderForYou();
-  const due = (entry, after) => !entry || (!entry.busy && !openItemId && Date.now() - entry.settledAt >= after);
+  const due = (entry, after) => !entry || (!entry.busy && (entry.expired || (!openItemId && Date.now() - entry.settledAt >= after)));
   const onScreen = () => Boolean($("for-you-body")?.offsetParent);
   const near = heldRead("near");
   if (due(near, REREAD_AFTER_MS)) await readSlot("near");

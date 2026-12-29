@@ -723,9 +723,10 @@ impl WorkspaceRead {
 /// Cut one workspace's ordered items to the cap, returning one degraded entry
 /// per kind that lost an item, each naming whose items it lost.
 ///
-/// A candidate read also keeps the operator's first [`ATTENTION_PER_WORKSPACE_ITEM_CAP`]
-/// items past the cap: the aggregator applies `awaits` to what arrives, so
-/// other parties' items must not push the operator's out.
+/// A candidate read also keeps operator items past the cap until the workspace
+/// has [`ATTENTION_PER_WORKSPACE_ITEM_CAP`] operator items in total (counting
+/// from position 1): the aggregator applies `awaits` to what arrives, so other
+/// parties' items must not push the operator's out.
 fn cap_workspace_items(
     items: &mut Vec<AttentionItem>,
     workspace: &AttentionWorkspace,

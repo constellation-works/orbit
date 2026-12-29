@@ -44,28 +44,34 @@ Severity starts medium, rising on age thresholds. The item names PR, head, and b
 (`not_approved`, `approval_insufficient`, `unmet_criteria_held`, `unverified_merged_head` or `settlement_refused`),
 `pr_number`, `head_sha` and optional `merge_commit`.
 
-A `settlement_refused` item also carries optional `detail.operator_act` when an operator step stands against it:
-`check_proof` (required or hosted checks lack passing proof), `completion_hold` (a recorded completion hold is active),
-`open_decision` (an open decision awaits the operator) or `review_certificate` (no review certificate covers the merged head).
+A `settlement_refused` item carries optional `detail.operator_act` when a specific operator step stands against the refusal. An unrelated active hold or open decision does not set it by itself:
+
+| `detail.operator_act` | Condition | `next` remedy |
+|---|---|---|
+| `check_proof` | The reason says `required checks lack passing proof` or `lacks passing hosted checks`. | Inspect the merged PR checks (`gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`), with direct `orbit.task.update` (`--approve`), `orbit task settle-merged <id>` and `orbit.task.show` in `also`. |
+| `completion_hold` | A current completion hold is active and the reason names it by its summary or says `The operator answers the hold:`. | `orbit.task.update` (`orbit task update <id> --approve`), with `orbit.task.show` in `also`. |
+| `open_decision` | The reason says `an operator decision is still open` or `The operator answers the decision`, and a current open request awaits the operator. | `orbit.decision` `show` (`orbit decision show <decision_id>`), with allowed `orbit decision answer` commands, `orbit task settle-merged <id>` and `orbit.task.show` in `also`. |
+| `review_certificate` | The reason says `the required review does not cover` the merged head. | Inspect the merged PR (`gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`); linking again does not clear it. Direct `orbit.task.update` (`--approve`, certifying no head), `orbit task settle-merged <id>` and `orbit.task.show` are in `also`. |
+| _(absent)_ | No row above applies. | `orbit task settle-merged <id>` in `next`, with `orbit.task.show` in `also`; the item awaits `agent`. |
 
 While `detail.operator_act` is present, `awaits` is `operator`. When it clears, for example after the decision is answered,
-`awaits` is `agent` and `next` settles the merged task; that change re-surfaces the item under `--since`.
+`awaits` is `agent`; that change re-surfaces the item under `--since`.
 
 Severity starts at medium and follows the regular age thresholds. For `not_approved` (a session link recorded after merge), `next` suggests reading the merged head and linking it (`orbit task update <id> --delivery-pr <pr_number> --delivery-head <head_sha>`, with `orbit.task.show` in `also`).
 
 For `approval_insufficient`, `next` matches what actually clears the refusal:
 
-- Recorded completion hold: `orbit.task.update` (`orbit task update <id> --approve`), with `orbit.task.show` in `also` (or `orbit task settle-merged <id>` once the hold is no longer active).
-- Open decision: `orbit.decision` `show` (`orbit decision show <decision_id>`), with allowed `orbit decision answer` commands, `orbit task settle-merged <id>` and `orbit.task.show` in `also` (or `orbit task settle-merged <id>` once the decision is no longer open).
-- Matched `completion.hold` rule (with no active recorded hold or open decision): `orbit task update <id> --delivery-pr <pr_number> --delivery-head <head_sha>`, with `orbit.task.show` in `also`.
-- Missing review certificate: `gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup` (linking again does not clear it), with direct `orbit.task.update` (`--approve`, certifying no head), `orbit task settle-merged <id>` and `orbit.task.show` in `also`.
+- Recorded completion hold named by `The operator answers the hold:`: the same remedy as the `completion_hold` row above (or `orbit task settle-merged <id>` once the hold is no longer active).
+- Open decision: the same remedy as the `open_decision` row above (or `orbit task settle-merged <id>` once the decision is no longer open).
+- Matched `completion.hold` rule: `orbit task update <id> --delivery-pr <pr_number> --delivery-head <head_sha>`, with `orbit.task.show` in `also`.
+- Missing review certificate: the same remedy as the `review_certificate` row above.
 - Any other `approval_insufficient` refusal: `orbit.task.show`, with `orbit task settle-merged <id>` in `also`.
 
 For `unmet_criteria_held`, `next` suggests approving or accepting an eligible partial shortfall (`orbit task update <id> --approve`, with `orbit task settle-merged <id>` in `also`).
 
 For `unverified_merged_head`, `next` suggests reconciliation on the owner (`orbit task reconcile-review inspect <id>`) for a protected stopped follower handoff, or reviewing the merged PR head (`gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`, approval and settlement in `also`) for an unclaimed task.
 
-For `settlement_refused`, missing required or hosted check proof suggests `gh pr view`, an active recorded completion hold, open decision or missing review certificate uses the same actions as `approval_insufficient` above, and other refusals suggest `orbit task settle-merged <id>`. It clears when the task leaves `review`.
+The `settlement_refused` item takes its `next` remedy from the `detail.operator_act` table above, by the cause its reason names. It clears when the task leaves `review`.
 
 ## Untriaged friction
 

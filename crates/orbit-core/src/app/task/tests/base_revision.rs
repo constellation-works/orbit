@@ -109,7 +109,7 @@ status: active
 ```yaml
 id: "sign-off"
 question: "Which price?"
-answer: "1"
+answer: "Keep"
 why: "Approved."
 citations: []
 depends_on: []

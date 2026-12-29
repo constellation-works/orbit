@@ -3,11 +3,11 @@
 use orbit_common::OrbitError;
 use orbit_types::identity::{is_redacted_session, is_same_session};
 use orbit_types::task::{
-    AgentDecisionOptionInput, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
-    ORBIT_REQUEST_MECHANISM, Task, TaskComplexity, TaskOrigin, TaskPriority, TaskRelation,
-    TaskRelationType, TaskStatus, TaskType, agent_decision_answers,
-    agent_decision_options_in_answer_order, decision_requests_from_history,
-    normalize_agent_decision_topic,
+    AgentDecisionOptionInput, DECISION_SUPERSEDED_EVENT, DecisionBinding, DecisionGate,
+    DecisionRequest, DecisionRequestState, ORBIT_REQUEST_MECHANISM, Task, TaskComplexity,
+    TaskHistoryEntry, TaskOrigin, TaskPriority, TaskRelation, TaskRelationType, TaskStatus,
+    TaskType, agent_decision_answers, agent_decision_options_in_answer_order,
+    decision_requests_from_history, normalize_agent_decision_topic,
 };
 
 use super::plugin::question_key;
@@ -17,7 +17,7 @@ use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::decision::ActAllows;
 use crate::app::task::decision::ActRaiser;
 use crate::app::task::decision::act;
-use crate::app::task::decision::listing::list_decision_requests;
+use crate::app::task::decision::listing::list_open_agent_decision_requests;
 use crate::app::task::decision::precedent::auto_answer_from_precedent;
 use crate::app::task::decision::query::get_task_decision_requests;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
@@ -236,20 +236,26 @@ impl DecisionRaiseInput<'_> {
                 if let Some(ref tid) = task_id {
                     check_target(tid, &task::get_task(rt.stored(), tid)?)?;
                 }
-                let open: Vec<DecisionRequest> = list_decision_requests(rt, None, None, false)?
+                let scanned = list_open_agent_decision_requests(rt)?;
+                for warning in &scanned.warnings {
+                    tracing::warn!(%warning, "decision raise skipped unreadable unrelated task");
+                }
+                let mut open: Vec<DecisionRequest> = scanned
+                    .requests
                     .into_iter()
                     .filter(|request| {
                         is_agent_raised(request) && request.state == DecisionRequestState::Open
                     })
                     .collect();
 
-                // Same acts from the same filer return the open request, even when
-                // raised with no task_id (each non-deduplicated raise files its own
-                // holder). Re-read that holder under its write lock before returning.
+                // Same acts and unchanged live bindings from the same filer return
+                // the open request, even when raised with no task_id (each
+                // non-deduplicated raise files its own holder). Re-read that
+                // holder under its write lock before returning.
                 if gate == DecisionGate::ActRequest
                     && let Some(candidate) = open.iter().find(|request| {
                         request.gate == DecisionGate::ActRequest
-                            && act::act_digests(&request.answers) == asked_acts
+                            && act::acts_match_with_bindings(&request.answers, &answers)
                             && request.filer.as_deref() == Some(filer.as_str())
                             && task_id.as_deref().is_none_or(|tid| request.task_id == tid)
                     })
@@ -265,6 +271,10 @@ impl DecisionRaiseInput<'_> {
                                     .find(|request| {
                                         request.id == existing_id
                                             && request.state == DecisionRequestState::Open
+                                            && act::acts_match_with_bindings(
+                                                &request.answers,
+                                                &answers,
+                                            )
                                     })
                             {
                                 outcome = Some(AgentDecisionRaised {
@@ -277,6 +287,82 @@ impl DecisionRaiseInput<'_> {
                     )?;
                     if outcome.is_some() {
                         return Ok(());
+                    }
+                }
+
+                // When raising a task-less act request again after its target
+                // bindings moved, retire any stale matching request on an
+                // auto-filed holder so the fresh raise replaces it cleanly
+                // without leaving an unapprovable holder open.
+                if gate == DecisionGate::ActRequest && task_id.is_none() {
+                    let stale_ids: Vec<(String, String)> = open
+                        .iter()
+                        .filter(|request| {
+                            request.gate == DecisionGate::ActRequest
+                                && act::act_digests(&request.answers) == asked_acts
+                                && !act::acts_match_with_bindings(&request.answers, &answers)
+                                && request.filer.as_deref() == Some(filer.as_str())
+                        })
+                        .map(|request| (request.task_id.clone(), request.id.clone()))
+                        .collect();
+                    let mut retired = Vec::new();
+                    for (stale_task_id, stale_request_id) in stale_ids {
+                        let Ok(holder) = task::get_task(rt.stored(), &stale_task_id) else {
+                            continue;
+                        };
+                        if !is_auto_act_request_holder(&holder) {
+                            continue;
+                        }
+                        let mut superseded = false;
+                        rt.stored().stores().tasks().with_task_write_lock(
+                            &stale_task_id,
+                            &mut || {
+                                if get_task_decision_requests(rt, &stale_task_id)?
+                                    .into_iter()
+                                    .any(|request| {
+                                        request.id == stale_request_id
+                                            && request.state == DecisionRequestState::Open
+                                            && !act::acts_match_with_bindings(
+                                                &request.answers,
+                                                &answers,
+                                            )
+                                    })
+                                {
+                                    let entry = TaskHistoryEntry::new(
+                                        chrono::Utc::now(),
+                                        SYSTEM_ACTOR_LABEL,
+                                        DECISION_SUPERSEDED_EVENT,
+                                    )
+                                    .with_note(Some(stale_request_id.clone()))
+                                    .with_operation_id(Some(stale_request_id.clone()));
+                                    rt.stored().stores().task_records().update(
+                                        &stale_task_id,
+                                        TaskRecordUpdateParams {
+                                            actor: SYSTEM_ACTOR_LABEL.to_string(),
+                                            append_history: vec![entry],
+                                            ..Default::default()
+                                        },
+                                    )?;
+                                    superseded = true;
+                                }
+                                Ok(())
+                            },
+                        )?;
+                        if superseded {
+                            if let Err(error) =
+                                archive_ended_act_request_holder(rt.stored(), &stale_task_id)
+                            {
+                                tracing::warn!(
+                                    task_id = %stale_task_id,
+                                    %error,
+                                    "could not archive superseded act-request holder"
+                                );
+                            }
+                            retired.push(stale_request_id);
+                        }
+                    }
+                    if !retired.is_empty() {
+                        open.retain(|request| !retired.iter().any(|id| id == &request.id));
                     }
                 }
 
@@ -364,7 +450,7 @@ impl DecisionRaiseInput<'_> {
                     if let Some(existing) = fresh.iter().find(|request| match gate {
                         DecisionGate::ActRequest => {
                             request.gate == DecisionGate::ActRequest
-                                && act::act_digests(&request.answers) == asked_acts
+                                && act::acts_match_with_bindings(&request.answers, &answers)
                                 && request.filer.as_deref() == Some(filer.as_str())
                         }
                         _ => {
@@ -381,7 +467,20 @@ impl DecisionRaiseInput<'_> {
                         });
                         return Ok(());
                     }
-                    if let Some(held) = fresh.first() {
+                    // Raising the same acts again on this holder after their
+                    // bindings moved supersedes that stale request instead of
+                    // refusing the raise until expiry.
+                    let replacing_stale_acts = gate == DecisionGate::ActRequest
+                        && !fresh.is_empty()
+                        && fresh.iter().all(|request| {
+                            request.gate == DecisionGate::ActRequest
+                                && act::act_digests(&request.answers) == asked_acts
+                                && !act::acts_match_with_bindings(&request.answers, &answers)
+                                && request.filer.as_deref() == Some(filer.as_str())
+                        });
+                    if !replacing_stale_acts
+                        && let Some(held) = fresh.first()
+                    {
                         return Err(OrbitError::InvalidInput(format!(
                             "task {target_task_id} already holds open decision request {}; wait for its answer before raising another",
                             held.id
@@ -391,7 +490,9 @@ impl DecisionRaiseInput<'_> {
                         .iter()
                         .filter(|request| request.task_id != target_task_id)
                         .collect();
-                    active.extend(fresh.iter());
+                    if !replacing_stale_acts {
+                        active.extend(fresh.iter());
+                    }
                     enforce_caps(&active)?;
                     let request = DecisionRequest::new(
                         target_task_id.clone(),
@@ -410,11 +511,27 @@ impl DecisionRaiseInput<'_> {
                     .with_topic_and_filer(topic.clone(), filer.clone())
                     .with_filer_session(mcp_session.clone())
                     .with_category(&rt.base().workspace_id()?);
+                    let mut append_history = Vec::new();
+                    if replacing_stale_acts {
+                        let superseded_at = chrono::Utc::now();
+                        for stale in &fresh {
+                            append_history.push(
+                                TaskHistoryEntry::new(
+                                    superseded_at,
+                                    SYSTEM_ACTOR_LABEL,
+                                    DECISION_SUPERSEDED_EVENT,
+                                )
+                                .with_note(Some(stale.id.clone()))
+                                .with_operation_id(Some(stale.id.clone())),
+                            );
+                        }
+                    }
+                    append_history.push(request.history_entry(&filer));
                     rt.stored().stores().task_records().update(
                         &target_task_id,
                         TaskRecordUpdateParams {
                             actor: filer.clone(),
-                            append_history: vec![request.history_entry(&filer)],
+                            append_history,
                             ..Default::default()
                         },
                     )?;
