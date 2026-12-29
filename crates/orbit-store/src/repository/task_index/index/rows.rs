@@ -8,7 +8,9 @@ use orbit_types::task::{
     TaskEnvelopeV2, TaskStatus, TaskType, complexity_bucket, complexity_bucket_ord,
     normalize_task_tags,
 };
+use rusqlite::{Transaction, params_from_iter};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use crate::contract::{
     TaskCompletionByComplexity, TaskDefectFiling, TaskIndexFilter, TaskTerminalTransition,
@@ -22,88 +24,18 @@ use crate::repository::task_index::relations::{
 };
 use crate::repository::task_index::store::TaskRegistryStore;
 
-const WORKSPACE_INDEX_SNAPSHOT_SQL: &str = "
-SELECT 0 AS kind,
-       task_id,
-       status,
-       priority,
-       job_run_id,
-       created_at,
-       updated_at,
-       terminal_month,
-       complexity,
-       task_type
-FROM task_bundle_index
-WHERE workspace_id = ?1
-UNION ALL
-SELECT 1 AS kind,
-       task_id,
-       tag,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL
-FROM task_bundle_tags
-WHERE workspace_id = ?1
-UNION ALL
-SELECT 2 AS kind,
-       source_task_id,
-       relation_type,
-       target_task_id,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL
-FROM task_bundle_relations
-WHERE workspace_id = ?1";
+/// Most tasks one write transaction of an automatic index rebuild touches. The
+/// transaction holds the registry's only write lock, which task writes in every
+/// process wait up to five seconds for before their own index row is dropped.
+const REBUILD_BATCH_TASKS: usize = 64;
 
-const WORKSPACE_INDEX_SNAPSHOT_LEGACY_SQL: &str = "
-SELECT 0 AS kind,
-       task_id,
-       status,
-       priority,
-       job_run_id,
-       created_at,
-       updated_at,
-       terminal_month,
-       complexity,
-       NULL
-FROM task_bundle_index
-WHERE workspace_id = ?1
-UNION ALL
-SELECT 1 AS kind,
-       task_id,
-       tag,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL
-FROM task_bundle_tags
-WHERE workspace_id = ?1
-UNION ALL
-SELECT 2 AS kind,
-       source_task_id,
-       relation_type,
-       target_task_id,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL,
-       NULL
-FROM task_bundle_relations
-WHERE workspace_id = ?1";
+/// Longest a rebuild leaves the write lock free between two batches. SQLite's
+/// busy handler sleeps at most this long between its attempts, so a longer
+/// pause would let no further waiter in.
+const MAX_REBUILD_PAUSE: Duration = Duration::from_millis(100);
 
 /// Snapshot of a workspace's stored SQLite index, tag and relation rows taken
-/// before a read-triggered bundle scan, used inside the rebuild write
+/// before a read-triggered bundle scan, used inside each rebuild write
 /// transaction to leave concurrently updated tasks untouched without probing
 /// the filesystem under the write lock.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -211,7 +143,12 @@ impl TaskRegistryStore {
                 }
             }
 
-            validate_replacement_relations(tx, &partition_id, envelopes)?;
+            validate_replacement_relations(
+                tx,
+                &partition_id,
+                &envelopes.iter().collect::<Vec<_>>(),
+                &BTreeSet::new(),
+            )?;
 
             for envelope in envelopes {
                 tx.execute(
@@ -259,7 +196,12 @@ impl TaskRegistryStore {
                 )));
             }
 
-            validate_replacement_relations(tx, &partition_id, envelopes)?;
+            validate_replacement_relations(
+                tx,
+                &partition_id,
+                &envelopes.iter().collect::<Vec<_>>(),
+                &BTreeSet::new(),
+            )?;
 
             tx.execute(
                 "DELETE FROM task_bundle_tags WHERE workspace_id = ?1",
@@ -667,16 +609,20 @@ impl TaskRegistryStore {
         let partition_id = validate_partition_id(partition_id)?;
         let conn = self.read()?;
         let has_task_type = self.index_has_task_type(&conn)?;
-        read_workspace_index_snapshot(&conn, &partition_id, has_task_type)
+        read_workspace_index_snapshot(&conn, &partition_id, has_task_type, &[])
     }
 
     /// Rebuild workspace index rows from `envelopes`, leaving alone any task
     /// whose `task_bundle_index`, `task_bundle_tags` or `task_bundle_relations`
     /// rows changed in SQLite since `before` was captured.
     ///
-    /// Relation validation runs against every untouched task together with any
-    /// retained rows of concurrently updated tasks. Orphan rows for task ids no
-    /// longer registered to `partition_id` are still removed.
+    /// The work that grows with the workspace runs on a reader: relation
+    /// validation of every untouched task together with any retained rows of
+    /// concurrently updated tasks, and the choice of rows that differ. Only
+    /// those rows, and orphans of task ids no longer registered to
+    /// `partition_id`, are written, in transactions of at most
+    /// [`REBUILD_BATCH_TASKS`] tasks. A rebuild that stops partway leaves the
+    /// rows it did not reach stale, for the next freshness scan to find.
     pub(crate) fn replace_workspace_task_indexes_if_unchanged(
         &self,
         partition_id: &str,
@@ -688,109 +634,229 @@ impl TaskRegistryStore {
             envelope.validate()?;
         }
 
-        self.db.write(|tx| {
-            let registered = task_ids_for_workspace(tx, &partition_id)?;
-            let requested = envelopes
-                .iter()
-                .map(|envelope| envelope.id.clone())
-                .collect::<BTreeSet<_>>();
-            if registered != requested {
-                return Err(OrbitError::Store(format!(
-                    "task index rebuild for workspace '{}' expected registered ids {:?}, got {:?}",
-                    partition_id, registered, requested
-                )));
-            }
+        let RebuildPlan { orphans, stale } =
+            self.plan_index_rebuild(&partition_id, envelopes, before)?;
+        self.write_in_batches(&orphans, |tx, batch, _| {
+            delete_orphan_rows(tx, &partition_id, batch)
+        })?;
+        self.write_in_batches(&stale, |tx, batch, later| {
+            self.replace_unchanged_rows(tx, &partition_id, batch, later, before)
+        })
+    }
 
-            tx.execute(
-                "DELETE FROM task_bundle_tags
-                 WHERE workspace_id = ?1
-                   AND NOT EXISTS (
-                       SELECT 1 FROM task_bundle_bindings b
-                       WHERE b.task_id = task_bundle_tags.task_id
-                         AND b.workspace_id = ?1
-                   )",
-                [&partition_id],
-            )
-            .map_err(sqlite_store_error)?;
-            tx.execute(
-                "DELETE FROM task_bundle_relations
-                 WHERE workspace_id = ?1
-                   AND NOT EXISTS (
-                       SELECT 1 FROM task_bundle_bindings b
-                       WHERE b.task_id = task_bundle_relations.source_task_id
-                         AND b.workspace_id = ?1
-                   )",
-                [&partition_id],
-            )
-            .map_err(sqlite_store_error)?;
-            tx.execute(
-                "DELETE FROM task_bundle_index
-                 WHERE workspace_id = ?1
-                   AND NOT EXISTS (
-                       SELECT 1 FROM task_bundle_bindings b
-                       WHERE b.task_id = task_bundle_index.task_id
-                         AND b.workspace_id = ?1
-                   )",
-                [&partition_id],
-            )
-            .map_err(sqlite_store_error)?;
+    /// Compare `envelopes` with one read view of the registry and validate them
+    /// as a unit, without the write lock.
+    fn plan_index_rebuild<'a>(
+        &self,
+        partition_id: &str,
+        envelopes: &'a [TaskEnvelopeV2],
+        before: &WorkspaceIndexSnapshot,
+    ) -> Result<RebuildPlan<'a>, OrbitError> {
+        let conn = self.read()?;
+        let view = conn.unchecked_transaction().map_err(sqlite_store_error)?;
+        let registered = task_ids_for_workspace(&view, partition_id)?;
+        let requested = envelopes
+            .iter()
+            .map(|envelope| envelope.id.clone())
+            .collect::<BTreeSet<_>>();
+        if registered != requested {
+            return Err(OrbitError::Store(format!(
+                "task index rebuild for workspace '{}' expected registered ids {:?}, got {:?}",
+                partition_id, registered, requested
+            )));
+        }
 
-            let has_task_type = self.index_has_task_type(tx)?;
-            let current = read_workspace_index_snapshot(tx, &partition_id, has_task_type)?;
-            let to_replace = envelopes
-                .iter()
-                .filter(|envelope| current.task(&envelope.id) == before.task(&envelope.id))
-                .cloned()
-                .collect::<Vec<_>>();
+        let has_task_type = self.index_has_task_type(&view)?;
+        let current = read_workspace_index_snapshot(&view, partition_id, has_task_type, &[])?;
+        let unchanged = envelopes
+            .iter()
+            .filter(|envelope| current.task(&envelope.id) == before.task(&envelope.id))
+            .collect::<Vec<_>>();
+        validate_replacement_relations(&view, partition_id, &unchanged, &BTreeSet::new())?;
 
-            validate_replacement_relations(tx, &partition_id, &to_replace)?;
-
-            let to_write = to_replace
-                .iter()
+        Ok(RebuildPlan {
+            orphans: current
+                .tasks
+                .into_keys()
+                .filter(|task_id| !registered.contains(task_id))
+                .collect(),
+            stale: unchanged
+                .into_iter()
                 .filter(|envelope| {
-                    current.task(&envelope.id)
+                    before.task(&envelope.id)
                         != Some(&WorkspaceTaskIndexState::from_envelope(envelope))
                 })
-                .collect::<Vec<_>>();
-
-            if !to_write.is_empty() {
-                let mut delete_tags = tx
-                    .prepare_cached("DELETE FROM task_bundle_tags WHERE task_id = ?1")
-                    .map_err(sqlite_store_error)?;
-                let mut delete_relations = tx
-                    .prepare_cached("DELETE FROM task_bundle_relations WHERE source_task_id = ?1")
-                    .map_err(sqlite_store_error)?;
-                for envelope in &to_write {
-                    delete_tags
-                        .execute([&envelope.id])
-                        .map_err(sqlite_store_error)?;
-                    delete_relations
-                        .execute([&envelope.id])
-                        .map_err(sqlite_store_error)?;
-                }
-
-                let mut writer = TaskIndexWriter::prepare(tx)?;
-                for envelope in &to_write {
-                    writer.write(&partition_id, envelope)?;
-                }
-            }
-            Ok(())
+                .collect(),
         })
+    }
+
+    /// Run `write` over `items` in transactions of at most
+    /// [`REBUILD_BATCH_TASKS`], passing each batch and the items after it.
+    ///
+    /// Between two transactions the write lock stays free for as long as the
+    /// last one took, up to [`MAX_REBUILD_PAUSE`]. SQLite does not queue
+    /// waiters, so batches run back to back would starve them as one long
+    /// transaction does.
+    fn write_in_batches<T>(
+        &self,
+        items: &[T],
+        write: impl Fn(&Transaction<'_>, &[T], &[T]) -> Result<(), OrbitError>,
+    ) -> Result<(), OrbitError> {
+        let mut pending = items;
+        while !pending.is_empty() {
+            let (batch, later) = pending.split_at(pending.len().min(REBUILD_BATCH_TASKS));
+            let started = Instant::now();
+            self.db.write(|tx| write(tx, batch, later))?;
+            if !later.is_empty() {
+                std::thread::sleep(started.elapsed().min(MAX_REBUILD_PAUSE));
+            }
+            pending = later;
+        }
+        Ok(())
+    }
+
+    /// Replace the rows of each task in `batch` that is still registered here
+    /// and whose rows still equal `before`. `later` holds the tasks this
+    /// rebuild has yet to write.
+    fn replace_unchanged_rows(
+        &self,
+        tx: &Transaction<'_>,
+        partition_id: &str,
+        batch: &[&TaskEnvelopeV2],
+        later: &[&TaskEnvelopeV2],
+        before: &WorkspaceIndexSnapshot,
+    ) -> Result<(), OrbitError> {
+        let ids = batch
+            .iter()
+            .map(|envelope| envelope.id.as_str())
+            .collect::<Vec<_>>();
+        let has_task_type = self.index_has_task_type(tx)?;
+        let current = read_workspace_index_snapshot(tx, partition_id, has_task_type, &ids)?;
+        let mut unchanged = Vec::with_capacity(batch.len());
+        for envelope in batch {
+            let registered = task_bundle_by_id(tx, &envelope.id)?
+                .is_some_and(|binding| binding.partition_id == partition_id);
+            if registered && current.task(&envelope.id) == before.task(&envelope.id) {
+                unchanged.push(*envelope);
+            }
+        }
+        let superseded = later.iter().map(|envelope| envelope.id.as_str()).collect();
+        validate_replacement_relations(tx, partition_id, &unchanged, &superseded)?;
+
+        let mut delete_tags = tx
+            .prepare_cached("DELETE FROM task_bundle_tags WHERE task_id = ?1")
+            .map_err(sqlite_store_error)?;
+        let mut delete_relations = tx
+            .prepare_cached("DELETE FROM task_bundle_relations WHERE source_task_id = ?1")
+            .map_err(sqlite_store_error)?;
+        let mut writer = TaskIndexWriter::prepare(tx)?;
+        for envelope in unchanged {
+            delete_tags
+                .execute([&envelope.id])
+                .map_err(sqlite_store_error)?;
+            delete_relations
+                .execute([&envelope.id])
+                .map_err(sqlite_store_error)?;
+            writer.write(partition_id, envelope)?;
+        }
+        Ok(())
     }
 }
 
+/// What an automatic rebuild has to write.
+struct RebuildPlan<'a> {
+    /// Tasks with rows in the workspace that are not registered to it.
+    orphans: Vec<String>,
+    /// Envelopes whose rows differ and did not change since the bundle scan.
+    stale: Vec<&'a TaskEnvelopeV2>,
+}
+
+/// Delete the workspace's index rows of each task still not registered to it.
+fn delete_orphan_rows(
+    tx: &Transaction<'_>,
+    partition_id: &str,
+    task_ids: &[String],
+) -> Result<(), OrbitError> {
+    for sql in [
+        "DELETE FROM task_bundle_tags
+         WHERE task_id = ?2 AND +workspace_id = ?1
+           AND NOT EXISTS (
+               SELECT 1 FROM task_bundle_bindings b
+               WHERE b.task_id = ?2 AND b.workspace_id = ?1
+           )",
+        "DELETE FROM task_bundle_relations
+         WHERE source_task_id = ?2 AND +workspace_id = ?1
+           AND NOT EXISTS (
+               SELECT 1 FROM task_bundle_bindings b
+               WHERE b.task_id = ?2 AND b.workspace_id = ?1
+           )",
+        "DELETE FROM task_bundle_index
+         WHERE task_id = ?2 AND +workspace_id = ?1
+           AND NOT EXISTS (
+               SELECT 1 FROM task_bundle_bindings b
+               WHERE b.task_id = ?2 AND b.workspace_id = ?1
+           )",
+    ] {
+        let mut delete = tx.prepare_cached(sql).map_err(sqlite_store_error)?;
+        for task_id in task_ids {
+            delete
+                .execute([partition_id, task_id])
+                .map_err(sqlite_store_error)?;
+        }
+    }
+    Ok(())
+}
+
+/// The snapshot query: a workspace's index, tag and relation rows, of the
+/// `listed` tasks bound from `?2` on, or of every task when none is listed.
+fn workspace_index_snapshot_sql(has_task_type: bool, listed: usize) -> String {
+    let task_type = if has_task_type { "task_type" } else { "NULL" };
+    let of_tasks = |id_column: &str| {
+        if listed == 0 {
+            return "workspace_id = ?1".to_string();
+        }
+        let ids = (2..listed + 2)
+            .map(|index| format!("?{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        // The unary plus keeps SQLite on the primary key: an index led by the
+        // workspace would read all of its rows.
+        format!("{id_column} IN ({ids}) AND +workspace_id = ?1")
+    };
+    format!(
+        "SELECT 0 AS kind, task_id, status, priority, job_run_id, created_at, updated_at,
+                terminal_month, complexity, {task_type}
+         FROM task_bundle_index
+         WHERE {index}
+         UNION ALL
+         SELECT 1 AS kind, task_id, tag, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+         FROM task_bundle_tags
+         WHERE {tags}
+         UNION ALL
+         SELECT 2 AS kind, source_task_id, relation_type, target_task_id,
+                NULL, NULL, NULL, NULL, NULL, NULL
+         FROM task_bundle_relations
+         WHERE {relations}",
+        index = of_tasks("task_id"),
+        tags = of_tasks("task_id"),
+        relations = of_tasks("source_task_id"),
+    )
+}
+
+/// The rows of `task_ids`, or of the whole workspace when it is empty.
 fn read_workspace_index_snapshot(
     conn: &rusqlite::Connection,
     partition_id: &str,
     has_task_type: bool,
+    task_ids: &[&str],
 ) -> Result<WorkspaceIndexSnapshot, OrbitError> {
-    let sql = if has_task_type {
-        WORKSPACE_INDEX_SNAPSHOT_SQL
-    } else {
-        WORKSPACE_INDEX_SNAPSHOT_LEGACY_SQL
-    };
-    let mut stmt = conn.prepare_cached(sql).map_err(sqlite_store_error)?;
-    let mut rows = stmt.query([partition_id]).map_err(sqlite_store_error)?;
+    let sql = workspace_index_snapshot_sql(has_task_type, task_ids.len());
+    let mut stmt = conn.prepare_cached(&sql).map_err(sqlite_store_error)?;
+    let mut rows = stmt
+        .query(params_from_iter(
+            std::iter::once(partition_id).chain(task_ids.iter().copied()),
+        ))
+        .map_err(sqlite_store_error)?;
     let mut tasks: BTreeMap<String, WorkspaceTaskIndexState> = BTreeMap::new();
     while let Some(row) = rows.next().map_err(sqlite_store_error)? {
         let kind: i64 = row.get(0).map_err(sqlite_store_error)?;
