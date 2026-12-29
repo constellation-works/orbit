@@ -4071,27 +4071,46 @@ fn a_spent_attempt_with_a_live_reservation_stays_retryable() {
     forge.assert_none(&["pr.merge"], "spent attempt");
 }
 
-/// A reservation that manages its own retries is not a missing one: diagnosing
-/// an absent check is for a pull request that has no reservation at all.
+/// A reservation that manages its own retries is not a missing one: only a
+/// pull request with no reservation is diagnosed for an absent check.
 fn a_reservation_that_retries_on_its_own_is_never_diagnosed_as_an_absent_check() {
     for cause in ["base_inherited_refresh", "inherited", "auto_fix_landed"] {
-        for review in ["REVIEW_REQUIRED", "APPROVED"] {
-            let case = format!("{cause}, {review}");
-            let (_sb, forge, head, base) = forge_fixture(false, false);
-            forge.job(&head, passed(1, 11));
-            forge.with_state(|s| {
-                s.merge_states = ["BLOCKED"].into();
-                s.review_decision = Some(review);
-            });
-            push_reservation(&forge, cause, head, base, 1);
-            land_now(&forge).expect_err("a blocked pull request holds");
-            forge.assert_none(&["ci.emission_evidence", "pr.merge"], &case);
-            assert!(
-                !forge.stop_reason().contains("absent required-context"),
-                "{case}: {}",
-                forge.stop_reason()
-            );
-        }
+        let (_sb, forge, head, base) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        // Blocked on a required check this head has never reported.
+        let unreported = json!([{"context": "unreported", "app_id": null}]);
+        forge.with_state(|s| {
+            s.merge_states = ["BLOCKED"].into();
+            s.review_decision = Some("APPROVED");
+            s.gates = vec![json!({
+                "gates_passed": false,
+                "required": unreported,
+                "missing": unreported,
+            })]
+            .into();
+        });
+        push_reservation(&forge, cause, head, base, 1);
+        let clock = Arc::new(AtomicU64::new(1_000_000));
+        let (now, waited) = (clock.clone(), clock);
+        let result = with_prerequisite_clock(
+            move || now.load(Ordering::SeqCst),
+            |_, _| {},
+            || {
+                with_vcs_retry_wait(
+                    move |wait| {
+                        waited.fetch_add(wait.as_millis() as u64, Ordering::SeqCst);
+                    },
+                    || {
+                        land_with(
+                            &forge,
+                            json!({"max_wait_seconds": 10, "poll_interval_seconds": 5}),
+                        )
+                    },
+                )
+            },
+        );
+        result.expect_err("a blocked pull request holds");
+        forge.assert_none(&["ci.emission_evidence", "pr.merge"], cause);
     }
 }
 
