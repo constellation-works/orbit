@@ -186,7 +186,8 @@ pub(crate) use decision::{
     list_decision_requests_with_warnings, list_open_task_decision_requests,
     listed_open_decisions_json, local_task_decision_requests,
     observe_local_task_decision_requests_in, open_decision_summaries_json,
-    open_decisions_compact_json, raise_orbit_decision_request, search_decision_history,
+    open_decisions_compact_json, raise_orbit_decision_request,
+    resident_recovery_decision_requests_in, search_decision_history,
     show_task_decision_requests_in, task_decision_requests_in,
 };
 pub(crate) use decision::{
@@ -498,10 +499,9 @@ pub(crate) use transition::{
     ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
     guard_open_approval_decision, has_execution_plan, in_progress_transition_requires_plan,
     is_operator_rescue_close, live_local_run_owning, live_local_run_owning_except,
-    reject_blocked_task_for_triage_decision, reject_task_with_identity,
-    run_deferred_approval_effects, task_status_transition_allowed,
-    task_status_transition_required_field, transition_task_to_backlog_with_identity,
-    workflow_admissible_statuses,
+    reject_task_for_decision, reject_task_with_identity, run_deferred_approval_effects,
+    task_status_transition_allowed, task_status_transition_required_field,
+    transition_task_to_backlog_with_identity, workflow_admissible_statuses,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transition::{
@@ -514,10 +514,11 @@ pub(crate) use transition::{
     requeue_cleared_infra_blocks_among,
 };
 pub(crate) use update::{
-    AppliedTaskUpdate, TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted,
-    may_publish_live_mandate, task_field_writer, update_task, update_task_as_decision_automation,
-    update_task_as_precedent, update_task_as_system, update_task_for_process,
-    update_task_with_owner, validate_and_normalize_task_field_edits,
+    AppliedTaskUpdate, DeferredTaskUpdateEffects, TaskFieldWriter, admit_agent_artifact,
+    ensure_seat_admitted, may_publish_live_mandate, run_deferred_task_update_effects,
+    task_field_writer, update_task, update_task_as_decision_automation,
+    update_task_as_human_deferring_effects, update_task_as_precedent, update_task_as_system,
+    update_task_for_process, update_task_with_owner, validate_and_normalize_task_field_edits,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use update::{update_task_as_human, update_task_from_activity};

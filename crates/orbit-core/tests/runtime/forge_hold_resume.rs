@@ -71,6 +71,50 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RunEvents {
     }
 }
 
+struct WarningRecord {
+    task_id: Option<String>,
+    message: String,
+}
+
+#[derive(Clone, Default)]
+struct CapturedWarnings(Arc<std::sync::Mutex<Vec<WarningRecord>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CapturedWarnings {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Visitor {
+            task_id: Option<String>,
+            message: String,
+        }
+        impl tracing::field::Visit for Visitor {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                match field.name() {
+                    "task_id" => self.task_id = Some(value.to_string()),
+                    "message" => self.message = value.to_string(),
+                    _ => {}
+                }
+            }
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                match field.name() {
+                    "task_id" => self.task_id = Some(format!("{value:?}").trim_matches('"').into()),
+                    "message" => self.message = format!("{value:?}"),
+                    _ => {}
+                }
+            }
+        }
+        if *event.metadata().level() <= tracing::Level::WARN {
+            let mut visitor = Visitor {
+                task_id: None,
+                message: String::new(),
+            };
+            event.record(&mut visitor);
+            self.0.lock().unwrap().push(WarningRecord {
+                task_id: visitor.task_id,
+                message: visitor.message,
+            });
+        }
+    }
+}
+
 struct SingleWorkspace(Run);
 
 impl RoutineWorkspaceProvider for SingleWorkspace {
@@ -1155,5 +1199,314 @@ fn search_repairs_a_task_after_index_lock() {
             .substring_task_ids("stalequasarbeacon")
             .unwrap()
             .contains(&task.id)
+    );
+}
+
+#[test]
+fn search_repair_skips_unreadable_task_and_repairs_later_pending_tasks() {
+    if run_isolated_test(
+        "forge_hold_resume::search_repair_skips_unreadable_task_and_repairs_later_pending_tasks",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let add = |title: &str| {
+        task::add_task(
+            &fx.runtime,
+            TaskAddParams {
+                title: title.into(),
+                description: "original text".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let first = add("First pending task");
+    let second = add("Second pending task");
+    let stores = fx.runtime.stored().stores();
+    let index = stores.lexical_index().unwrap().store().unwrap();
+    let lock = rusqlite::Connection::open(&fx.runtime.base().persistence().semantic_db).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    for (id, text) in [
+        (&first.id, "unreadablefirstbeacon"),
+        (&second.id, "repairedsecondbeacon"),
+    ] {
+        task::update_task_as_human(
+            &fx.runtime,
+            id,
+            task::TaskUpdateParams {
+                description: Some(text.into()),
+                ..Default::default()
+            },
+            "test".into(),
+        )
+        .unwrap();
+    }
+    lock.execute_batch("ROLLBACK").unwrap();
+    let pending_before = stores.task_coordination().pending_search_repairs().unwrap();
+    assert!(pending_before.contains(&first.id));
+    assert!(pending_before.contains(&second.id));
+
+    let first_bundle = find_task_events_log(fx._root.path(), &first.id)
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    std::fs::write(first_bundle.join("task.yaml"), ": invalid: [yaml").unwrap();
+
+    let warnings = CapturedWarnings::default();
+    let subscriber = tracing_subscriber::registry().with(warnings.clone());
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    fx.tick();
+
+    let pending_after = stores.task_coordination().pending_search_repairs().unwrap();
+    assert!(
+        pending_after.contains(&first.id),
+        "unreadable task stays pending: {pending_after:?}"
+    );
+    assert!(
+        !pending_after.contains(&second.id),
+        "later pending task is settled: {pending_after:?}"
+    );
+    assert!(
+        index
+            .substring_task_ids("repairedsecondbeacon")
+            .unwrap()
+            .contains(&second.id),
+        "later pending task's new text is indexed"
+    );
+    let logged = warnings.0.lock().unwrap();
+    assert!(
+        logged.iter().any(|record| {
+            record.task_id.as_deref() == Some(first.id.as_str())
+                && record.message.contains("search repair")
+        }),
+        "unreadable task is reported: {:?}",
+        logged
+            .iter()
+            .map(|r| (&r.task_id, &r.message))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair() {
+    if run_isolated_test(
+        "forge_hold_resume::search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let other = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Unrelated task".into(),
+            description: "unrelated readable text".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let pending_ids: Vec<String> = (0..3)
+        .map(|i| {
+            task::add_task(
+                &fx.runtime,
+                TaskAddParams {
+                    title: format!("Pending {i}"),
+                    description: format!("pendingbeacon{i}"),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+        })
+        .collect();
+    let stores = fx.runtime.stored().stores();
+    let index = stores.lexical_index().unwrap().store().unwrap();
+    let lock = rusqlite::Connection::open(&fx.runtime.base().persistence().semantic_db).unwrap();
+
+    // Part 1: repair pass stops after one busy timeout instead of waiting once per task.
+    // Remove stored chunks so each pending task actually needs a write to semantic.db.
+    for id in &pending_ids {
+        lock.execute(
+            "DELETE FROM chunks WHERE source_kind = 'task' AND source_id = ?1",
+            [id],
+        )
+        .unwrap();
+        stores
+            .task_coordination()
+            .set_search_repair_pending(id, true)
+            .unwrap();
+    }
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let repair_started = std::time::Instant::now();
+    fx.tick();
+    let repair_elapsed = repair_started.elapsed();
+    lock.execute_batch("ROLLBACK").unwrap();
+    let busy_timeout = std::time::Duration::from_millis(u64::from(
+        orbit_common::storage::sqlite::sqlite_busy_timeout_ms(),
+    ));
+    assert!(
+        repair_elapsed < busy_timeout + std::time::Duration::from_secs(3),
+        "repair pass waited {repair_elapsed:?} across {} pending tasks (busy timeout {busy_timeout:?})",
+        pending_ids.len()
+    );
+    let still_pending = stores.task_coordination().pending_search_repairs().unwrap();
+    for id in &pending_ids {
+        assert!(
+            still_pending.contains(id),
+            "{id} stays pending while locked"
+        );
+    }
+
+    // Part 2: creating a task while the index is held does not stall admission or unrelated reads.
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let creator_runtime = fx.runtime.clone();
+    let creator = std::thread::spawn(move || {
+        task::add_task(
+            &creator_runtime,
+            TaskAddParams {
+                title: "Blocked create".into(),
+                description: "blockedcreatebeacon".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let admission_started = std::time::Instant::now();
+    stores
+        .task_coordination()
+        .commit_boundary()
+        .with_admission(|| Ok(()))
+        .unwrap();
+    let admission_waited = admission_started.elapsed();
+
+    let read_started = std::time::Instant::now();
+    let read = task::get_task(fx.runtime.stored(), &other.id).unwrap();
+    let read_waited = read_started.elapsed();
+    assert_eq!(read.id, other.id);
+
+    let created = creator.join().unwrap();
+    lock.execute_batch("ROLLBACK").unwrap();
+
+    assert!(
+        admission_waited < std::time::Duration::from_secs(2),
+        "admission waited {admission_waited:?} for index contention"
+    );
+    assert!(
+        read_waited < std::time::Duration::from_secs(2),
+        "unrelated task read waited {read_waited:?} for index contention"
+    );
+
+    // Part 3: after the lock clears, a later write leaves the newest text indexed.
+    task::update_task_as_human(
+        &fx.runtime,
+        &created.id,
+        task::TaskUpdateParams {
+            description: Some("finalnewestcreatebeacon".into()),
+            ..Default::default()
+        },
+        "test".into(),
+    )
+    .unwrap();
+    fx.tick();
+    assert!(
+        index
+            .substring_task_ids("finalnewestcreatebeacon")
+            .unwrap()
+            .contains(&created.id)
+    );
+    assert!(
+        !index
+            .substring_task_ids("blockedcreatebeacon")
+            .unwrap()
+            .contains(&created.id)
+    );
+    for id in &pending_ids {
+        assert!(
+            index
+                .substring_task_ids(&format!(
+                    "pendingbeacon{}",
+                    pending_ids.iter().position(|p| p == id).unwrap()
+                ))
+                .unwrap()
+                .contains(id)
+        );
+    }
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn search_lock_warning_names_reindex_without_active_clock() {
+    if run_isolated_test(
+        "forge_hold_resume::search_lock_warning_names_reindex_without_active_clock",
+    ) {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = Fixture::new();
+    let bin = fx._root.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let systemctl = bin.join("systemctl");
+    std::fs::write(
+        &systemctl,
+        "#!/bin/sh\necho 'Unit orbit-sweep.timer could not be found.' >&2\nexit 4\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    unsafe { std::env::set_var("PATH", path) };
+
+    let task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "No-clock warning fixture".into(),
+            description: "original text".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let lock = rusqlite::Connection::open(&fx.runtime.base().persistence().semantic_db).unwrap();
+    let warnings = CapturedWarnings::default();
+    let subscriber = tracing_subscriber::registry().with(warnings.clone());
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &task.id,
+        task::TaskUpdateParams {
+            description: Some("noclockbeacon".into()),
+            ..Default::default()
+        },
+        "test".into(),
+    )
+    .unwrap();
+    lock.execute_batch("ROLLBACK").unwrap();
+
+    let logged = warnings.0.lock().unwrap();
+    assert!(
+        logged.iter().any(|record| {
+            record.task_id.as_deref() == Some(task.id.as_str())
+                && record.message.contains("orbit search reindex")
+                && !record.message.contains("catch up automatically")
+        }),
+        "expected reindex warning without active clock, got: {:?}",
+        logged
+            .iter()
+            .map(|r| (&r.task_id, &r.message))
+            .collect::<Vec<_>>()
     );
 }

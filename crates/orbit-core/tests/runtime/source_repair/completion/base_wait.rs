@@ -306,6 +306,24 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
 
     // Its checks pass on the recorded head after a rerun.
     forge.set(&f.head, &[], &[], &["native"]);
+    // Pressing the advice shown while they were red says why it no longer
+    // holds, and writes neither an answer nor a comment.
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let comments = task::get_task_comments(f.runtime.stored(), &f.task).unwrap();
+    let stale = answer("dismiss").unwrap_err().to_string();
+    assert!(stale.contains("no longer recommended"), "{stale}");
+    assert!(stale.contains("answer `done`"), "{stale}");
+    assert_eq!(
+        task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
+        history
+    );
+    assert_eq!(
+        task::get_task_comments(f.runtime.stored(), &f.task).unwrap(),
+        comments
+    );
+    let fresh = task::decision_request_shown(&f.runtime, &request.id, None).unwrap();
+    assert_eq!(fresh["state"], "open", "{fresh}");
+    assert_eq!(fresh["answers"][0]["id"], "done", "{fresh}");
     assert_eq!(
         recommendation(&f.runtime),
         Value::Null,
@@ -338,6 +356,74 @@ fn preservations(f: &Fixture) -> usize {
 pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_answer() {
     let mut f = Fixture::new();
     published_owner::publication(&mut f);
+    let raised = raise_past_the_requeue_bound(&f);
+    let ids: Vec<_> = raised.answers.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["done", "dismiss"], "{raised:?}");
+    assert_eq!(raised.recommended.as_deref(), Some("dismiss"));
+    assert!(raised.wait_history.join("\n").contains("base_green"));
+    assert_card_is_plain(&raised);
+    let action = raised.operator_detail.as_deref().unwrap_or_default();
+    assert!(
+        action.contains("published this task's pull request")
+            && action.contains("recorded head")
+            && action.contains("required check"),
+        "{action}"
+    );
+    assert_displayed_requeue_commands(action, &f.task);
+
+    let human =
+        orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
+    let answered = task::answer_decision_request_as_human(
+        &human,
+        &raised.id,
+        "dismiss",
+        None,
+        "human:operator".into(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(answered.state, DecisionRequestState::Answered);
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Blocked
+    );
+}
+
+/// A task that leaves `blocked` between show's two reads refuses every
+/// answer of its request, which says nothing for keeping it blocked: the
+/// advice is not marked checked.
+pub(crate) fn shown_wait_advice_is_dropped_when_the_task_leaves_blocked_mid_read() {
+    let mut f = Fixture::new();
+    published_owner::publication(&mut f);
+    let raised = raise_past_the_requeue_bound(&f);
+    let runtime = f.runtime.clone();
+    let task_id = f.task.clone();
+    let shown = orbit_core::test_support::with_decision_answer_checkpoint(
+        move || {
+            EngineHost::new(&runtime)
+                .apply_task_automation_update(
+                    &task_id,
+                    TaskAutomationUpdate {
+                        status: Some(TaskStatus::InProgress),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        },
+        || task::decision_request_shown(&f.runtime, &raised.id, None),
+    )
+    .unwrap();
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::InProgress,
+        "the status changed during the read"
+    );
+    assert_eq!(shown["recommended"], "dismiss", "{shown}");
+    assert_eq!(shown["recommendation"], Value::Null, "{shown}");
+}
+
+/// Raise the published wait review by spending the shared requeue bound.
+fn raise_past_the_requeue_bound(f: &Fixture) -> DecisionRequest {
     let observed = task::final_recovery_revision(
         f.runtime.stored(),
         &task::get_task(f.runtime.stored(), &f.task).unwrap(),
@@ -369,40 +455,13 @@ pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_ans
         matches!(outcome, FinalRecoveryOutcome::Escalated { .. }),
         "{outcome:?}"
     );
-    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
-    let [raised] = requests.as_slice() else {
-        panic!("expected one request past the bound, got {requests:?}");
-    };
-    let ids: Vec<_> = raised.answers.iter().map(|a| a.id.as_str()).collect();
-    assert_eq!(ids, ["done", "dismiss"], "{raised:?}");
-    assert_eq!(raised.recommended.as_deref(), Some("dismiss"));
-    assert!(raised.wait_history.join("\n").contains("base_green"));
-    assert_card_is_plain(raised);
-    let action = raised.operator_detail.as_deref().unwrap_or_default();
-    assert!(
-        action.contains("published this task's pull request")
-            && action.contains("recorded head")
-            && action.contains("required check"),
-        "{action}"
-    );
-    assert_displayed_requeue_commands(action, &f.task);
-
-    let human =
-        orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
-    let answered = task::answer_decision_request_as_human(
-        &human,
-        &raised.id,
-        "dismiss",
-        None,
-        "human:operator".into(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(answered.state, DecisionRequestState::Answered);
+    let mut requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
     assert_eq!(
-        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Blocked
+        requests.len(),
+        1,
+        "one request past the bound: {requests:?}"
     );
+    requests.remove(0)
 }
 
 /// A conditional requeue past the shared bound after a successful `push` and

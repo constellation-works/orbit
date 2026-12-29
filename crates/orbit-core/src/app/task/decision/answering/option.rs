@@ -7,12 +7,15 @@ use orbit_types::task::{
     TaskRelationType, TaskStatus, readiness_gaps,
 };
 
+use super::fresh::{DerivedAnswer, inputs_changed};
+use super::record::AnswerAdmission;
 use super::{CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, decision_comment};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::decision::candidate_disposition::open_review_finding_lines;
+use crate::app::task::decision::query::{DecisionInputs, local_task_decision_requests};
 use crate::app::task::pilot;
 use crate::app::task::pilot::STABLE_TIER_BREAKING_HOLD;
 use crate::app::task::pilot::verified_no_diff;
@@ -24,24 +27,138 @@ use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::Host;
 use crate::runtime::Run;
 
+/// What a block-triage option answer read from the forge and remote Git before
+/// taking the task's write lock, together with the local inputs those reads
+/// observed. Under the lock the answer admits these results only while the
+/// local inputs are unchanged, so no forge or remote Git call runs under the
+/// lock.
+pub(super) struct OptionBacklogPreflight {
+    inputs: DecisionInputs,
+    discards: Result<bool, OrbitError>,
+    preservation: Result<Option<TaskHistoryEntry>, OrbitError>,
+}
+
+/// Evaluate rewrite candidate-stranding and published backlog-return
+/// authentication for a `BlockTriage` option answer before taking the task's
+/// write lock. Returns `Ok(None)` when the answer is not a `BlockTriage`
+/// option that touches a blocked task's candidate or backlog return. Errors
+/// from the remote/authentication checks are stored inside the preflight so
+/// under-lock request-state and caller refusals still take precedence.
+pub(super) fn preflight_option_backlog_return(
+    rt: &Run,
+    task_id: &str,
+    request_id: &str,
+    answer_id: &str,
+    derived: Option<&DerivedAnswer>,
+) -> Result<Option<OptionBacklogPreflight>, OrbitError> {
+    let local = local_task_decision_requests(rt, task_id)?;
+    let inputs = local.inputs;
+    let Some(request) = local
+        .requests
+        .into_iter()
+        .find(|request| request.id == request_id)
+    else {
+        return Ok(None);
+    };
+    if request.state != orbit_types::task::DecisionRequestState::Open
+        || request.gate != DecisionGate::BlockTriage
+    {
+        return Ok(None);
+    }
+    let answer = request
+        .answers
+        .iter()
+        .find(|answer| answer.id == answer_id)
+        .or_else(|| {
+            derived
+                .filter(|derived| derived.answer.id == answer_id)
+                .map(|derived| &derived.answer)
+        });
+    let Some(option) = answer.and_then(|answer| answer.option.as_ref()) else {
+        return Ok(None);
+    };
+    let task = task::get_task(rt.stored(), task_id)?;
+    if task.status != TaskStatus::Blocked {
+        return Ok(None);
+    }
+    let rewritten_desc = option
+        .rewrite
+        .as_ref()
+        .and_then(|rewrite| rewrite.description.as_deref())
+        .filter(|desc| desc.trim() != task.description.trim());
+    let rewritten_criteria = option
+        .rewrite
+        .as_ref()
+        .and_then(|rewrite| rewrite.acceptance_criteria.as_deref())
+        .filter(|criteria| *criteria != task.acceptance_criteria.as_slice());
+    let rewrites = rewritten_desc.is_some() || rewritten_criteria.is_some();
+    let returns_to_backlog = option_returns_blocked_task_to_backlog(&option.action);
+    if !rewrites && !returns_to_backlog {
+        return Ok(None);
+    }
+    let discards = if rewrites {
+        task::rewrite_strands_candidate(rt, &task, rewritten_desc, rewritten_criteria)
+    } else {
+        Ok(false)
+    };
+    let discards_now = matches!(discards, Ok(true));
+    let evidence_pending = if !rewrites && returns_to_backlog {
+        TaskReview(rt).owner_question_evidence(task_id)? == OwnerQuestionEvidence::Pending
+    } else {
+        false
+    };
+    let preservation = if discards.is_ok()
+        && !discards_now
+        && !evidence_pending
+        && returns_to_backlog
+        && TaskJob(rt).held_forge_observation_resume(&task)?.is_none()
+    {
+        let mut preview = task.clone();
+        if task::unsettled_run(rt, &task)?.is_none() {
+            if let Some(description) = rewritten_desc {
+                preview.description = description.to_string();
+            }
+            if let Some(criteria) = rewritten_criteria {
+                preview.acceptance_criteria = criteria.to_vec();
+            }
+        }
+        task::authenticate_published_backlog_return(rt, &preview)
+    } else {
+        Ok(None)
+    };
+    Ok(Some(OptionBacklogPreflight {
+        inputs,
+        discards,
+        preservation,
+    }))
+}
+
 /// Apply a one-click option as the human: its rewrite, then its action,
 /// then the move out of `blocked` (or the approval or re-pilot of a held
 /// proposed task), with one comment naming the option and the note. The
 /// caller holds the task's write lock and records the resolution (a
-/// blocked task's reject writes `resolution_history` with the status, and
-/// its pull-request closure is returned as deferred effects), so the
-/// whole answer closes the request in one operation. Everything refusable
-/// is refused before the first write, including a source-repair refusal
-/// of the backlog return. A `split` files its follow-up only after that
-/// authentication, so a refusal applies nothing.
+/// reject writes `resolution_history` with the status, and pull-request
+/// closure is returned as deferred effects), so the whole answer closes
+/// the request in one operation. Everything refusable is refused before
+/// the first write, including a source-repair refusal of the backlog
+/// return (evaluated ahead of the lock in `backlog_preflight`). A `split`
+/// files its follow-up only after that authentication, so a refusal
+/// applies nothing.
 pub(super) fn apply_option_answer(
     rt: &Run,
     request: &DecisionRequest,
     answer: &DecisionAnswer,
     option: &DecisionOption,
     (note, actor_label, via): (Option<&str>, &str, &str),
-    resolution_history: Vec<TaskHistoryEntry>,
+    admission: AnswerAdmission,
 ) -> Result<DecisionAnswerEffects, OrbitError> {
+    let AnswerAdmission {
+        resolution_history,
+        inputs,
+        backlog_preflight,
+        ..
+    } = admission;
+    let inputs = &inputs;
     let task_id = request.task_id.as_str();
     let task = task::get_task(rt.stored(), task_id)?;
     let refuse = |reason: &str| {
@@ -110,14 +227,24 @@ pub(super) fn apply_option_answer(
     // A rewrite that changes the specification a published or kept
     // candidate implements would be refused for that candidate; the
     // answer discards it with the rewrite instead, and says so.
-    let discards = blocked
-        && rewrites
-        && task::rewrite_strands_candidate(
-            rt,
-            &task,
-            params.description.as_deref(),
-            params.acceptance_criteria.as_deref(),
-        )?;
+    // Both candidate-stranding and backlog-return authentication were
+    // evaluated ahead of this lock in `backlog_preflight` so no forge or
+    // remote Git call runs under the lock.
+    let needs_backlog_preflight =
+        blocked && (rewrites || option_returns_blocked_task_to_backlog(&option.action));
+    let preflight = if needs_backlog_preflight {
+        let Some(preflight) = backlog_preflight.filter(|preflight| preflight.inputs == *inputs)
+        else {
+            return Err(inputs_changed(&request.id, task_id, &answer.id));
+        };
+        Some(preflight)
+    } else {
+        None
+    };
+    let (discards, preflight_preservation) = match preflight {
+        Some(preflight) => (preflight.discards?, Some(preflight.preservation)),
+        None => (false, None),
+    };
     params.discard_candidate = discards;
     // [ORB-29978] A requeue that does not change the task still owes the
     // Linux host tests recorded beside the open owner question. The
@@ -154,11 +281,8 @@ pub(super) fn apply_option_answer(
     // files its follow-up. `add_task` commits on its own, so a later
     // refusal of the parent update would leave the follow-up behind.
     // A rewrite that strands the candidate discards it and skips this
-    // authentication, the same way the update does. A live run is
-    // authenticated on the unchanged task: a failure handoff checks the
-    // specification before liveness, so a rewritten preview would refuse
-    // the answer for a change it made itself.
-    if blocked
+    // authentication, the same way the update does.
+    let authenticated_backlog_preservation = if blocked
         && !discards
         && !evidence_pending
         && option_returns_blocked_task_to_backlog(&option.action)
@@ -176,17 +300,14 @@ pub(super) fn apply_option_answer(
                  '<why the candidate should be discarded>'`"
             )));
         }
-        let mut preview = task.clone();
-        if task::unsettled_run(rt, &task)?.is_none() {
-            if let Some(description) = &params.description {
-                preview.description.clone_from(description);
-            }
-            if let Some(criteria) = &params.acceptance_criteria {
-                preview.acceptance_criteria.clone_from(criteria);
-            }
-        }
-        task::authenticate_published_backlog_return(rt, &preview)?;
-    }
+        let preservation = match preflight_preservation {
+            Some(result) => result?,
+            None => return Err(inputs_changed(&request.id, task_id, &answer.id)),
+        };
+        Some(preservation)
+    } else {
+        None
+    };
 
     let mut consequence = format!("Consequence: {}", answer.consequence);
     if !applied.is_empty() {
@@ -273,21 +394,18 @@ pub(super) fn apply_option_answer(
                     answer.id, request.id
                 )
             });
-            if blocked {
-                let effects = task::reject_blocked_task_for_triage_decision(
-                    rt.stored(),
-                    task_id,
-                    reason,
-                    Some(comment),
-                    resolution_history,
-                )?;
-                return Ok(DecisionAnswerEffects {
-                    deferred_approval: Some(effects),
-                    ..Default::default()
-                });
-            }
-            task::reject_task(rt.host(), task_id, reason, Some(comment))?;
-            return Ok(DecisionAnswerEffects::default());
+            let effects = task::reject_task_for_decision(
+                rt.stored(),
+                task_id,
+                reason,
+                Some(comment),
+                blocked,
+                resolution_history,
+            )?;
+            return Ok(DecisionAnswerEffects {
+                deferred_approval: Some(effects),
+                ..Default::default()
+            });
         }
         Some(DecisionAction::Land) => {
             return Err(refuse("landing requires the operator handoff route"));
@@ -296,7 +414,13 @@ pub(super) fn apply_option_answer(
             params.status = Some(TaskStatus::Archived);
         }
     }
-    task::update_task_as_human(rt, task_id, params, actor)?;
+    let (_, update_effects) = task::update_task_as_human_deferring_effects(
+        rt,
+        task_id,
+        params,
+        actor,
+        authenticated_backlog_preservation,
+    )?;
     let explicit_pilot = matches!(option.action, Some(DecisionAction::RePilot));
     if explicit_pilot {
         TaskJob(rt).request_explicit_task_pilot(
@@ -324,6 +448,7 @@ pub(super) fn apply_option_answer(
     };
     Ok(DecisionAnswerEffects {
         deferred_approval,
+        deferred_update: Some(update_effects),
         requirements_rewritten: rewrites && !explicit_pilot,
         resume_owner_evidence: evidence_resumes,
         ..Default::default()

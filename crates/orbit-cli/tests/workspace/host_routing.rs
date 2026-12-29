@@ -398,6 +398,132 @@ fn closed_stderr_command_deadline_reports_stall() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
+/// Observe readiness or EOF without leaving a blocked FIFO reader behind.
+#[cfg(target_os = "linux")]
+fn observe_fifo(file: &mut fs::File, readiness: bool, timeout: Duration) -> std::io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    let mut received = Vec::new();
+    loop {
+        let mut bytes = [0; 64];
+        match file.read(&mut bytes) {
+            Ok(0) if !readiness => return Ok(()),
+            Ok(0) => {}
+            Ok(count) if readiness => {
+                received.extend_from_slice(&bytes[..count]);
+                if received == b"ready\n" {
+                    return Ok(());
+                }
+                if !b"ready\n".starts_with(&received) {
+                    return Err(std::io::Error::other("unexpected FIFO readiness"));
+                }
+            }
+            Ok(_) => {
+                return Err(std::io::Error::other(
+                    "unexpected FIFO data after readiness",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                if readiness {
+                    "FIFO readiness timed out"
+                } else {
+                    "FIFO EOF timed out"
+                },
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn open_fifo_observer(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn closed_stderr_fifo_observer_deadlines() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let fifo = root.path().join("held");
+    orbit_common::test_env::create_fixture_fifo(&fifo).expect("fixture FIFO");
+    let mut observer = open_fifo_observer(&fifo).expect("open FIFO");
+    let bound = Duration::from_millis(100);
+    let started = Instant::now();
+    assert_eq!(
+        observe_fifo(&mut observer, true, bound)
+            .expect_err("missing writer")
+            .kind(),
+        std::io::ErrorKind::TimedOut
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let writer = fs::OpenOptions::new()
+        .write(true)
+        .open(&fifo)
+        .expect("open writer");
+    let started = Instant::now();
+    assert_eq!(
+        observe_fifo(&mut observer, false, bound)
+            .expect_err("writer holds FIFO")
+            .kind(),
+        std::io::ErrorKind::TimedOut
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    drop(writer);
+    observe_fifo(&mut observer, false, bound).expect("EOF after writer closes");
+}
+
+/// A killed fixture runs no destructors, so its separately grouped command
+/// must still die with it.
+#[cfg(target_os = "linux")]
+#[test]
+fn closed_stderr_command_dies_with_its_fixture() {
+    const NAME: &str = "host_routing::closed_stderr_command_dies_with_its_fixture";
+    const FIFO: &str = "ORBIT_TEST_CLOSED_STDERR_FIFO";
+    const BOUND: Duration = Duration::from_secs(10);
+
+    if let Some(fifo) = std::env::var_os(FIFO) {
+        // The fixture: the command and its descendant both hold the FIFO open.
+        let mut command = Command::new("sh");
+        let script = r#"exec 3>"$1"; sleep 30 & echo ready >&3; wait"#;
+        command
+            .args(["-c", script, "sh"])
+            .arg(fifo)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let args = vec!["orphaned fixture command".to_string()];
+        closed_stderr_output(&mut command, &args, Duration::from_secs(60));
+        return;
+    }
+
+    orbit_common::test_env::assert_child_test_exists(NAME);
+    let root = tempfile::tempdir().expect("fixture root");
+    let fifo = root.path().join("held");
+    orbit_common::test_env::create_fixture_fifo(&fifo).expect("fixture FIFO");
+    let mut command = Command::new(std::env::current_exe().expect("test binary"));
+    orbit_common::test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command
+        .args(["--exact", NAME, "--nocapture"])
+        .env(FIFO, &fifo);
+
+    let mut held = open_fifo_observer(&fifo).expect("open FIFO observer");
+    let mut child = ChildGuard::new(command.spawn().expect("spawn fixture"));
+    observe_fifo(&mut held, true, BOUND).expect("fixture command readiness");
+    child.kill().expect("kill ready fixture");
+    child.wait().expect("reap fixture");
+    observe_fifo(&mut held, false, BOUND).expect("the command group outlived its killed fixture");
+}
+
 /// The argv words of a whitespace-separated command line.
 fn argv(line: &str) -> Vec<String> {
     line.split_whitespace().map(ToOwned::to_owned).collect()

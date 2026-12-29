@@ -12,8 +12,8 @@
 //! has just checked reads as checked. `recommended` itself is cleared on a
 //! refusal alone: who may answer a request reads it.
 
-use orbit_common::OrbitError;
 use orbit_common::governance::task::task_id_alias_str;
+use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     DecisionAct, DecisionAction, DecisionAnswer, DecisionGate, DecisionRecommendation,
     DecisionRecommendationSource, DecisionRequest, DecisionRequestState, OrbitAct,
@@ -39,6 +39,9 @@ use crate::runtime::Run;
 const MISSING_RECEIPT_PHRASE: &str =
     "the run's failure handoff recorded no receipt keeping its pull request";
 
+/// The answer that keeps a task waiting and changes nothing.
+const WAIT_ANSWER_ID: &str = "dismiss";
+
 /// Plain-language card text when a blocked run lacks a requeue receipt but can
 /// still be resumed from its checkpoints.
 const RESUME_INSTEAD_OF_DISCARD: &str = "The run can still be resumed with its change. To \
@@ -56,6 +59,10 @@ pub(super) enum AnswerCheck {
     Accepted,
     /// Orbit would refuse the answer now. The answer itself says why.
     Refused,
+    /// Orbit would refuse a published block-triage requeue only because the
+    /// candidate's required checks failed/have not finished or its pull request
+    /// conflicts with its base — the exact stop resident source repair fixes.
+    RefusedByChecksOrConflict,
     /// A read the check needs failed, so it says nothing about the answer.
     NotChecked,
 }
@@ -78,18 +85,30 @@ impl AnswerCheck {
     }
 }
 
+/// What checking every answer but the advised wait found.
+enum OtherAnswers<'a> {
+    /// Orbit would take this one now.
+    Accepted(&'a DecisionAnswer),
+    Refused,
+    NotChecked,
+}
+
 /// Recheck every open request on `task` without side effects:
 /// - enrich a missing-receipt block-triage decision with the exact resume
 ///   command when the run can still be resumed (or note when the check was
 ///   unavailable without side effects),
 /// - clear `recommended` whenever Orbit's own check refuses the recommended
 ///   answer right now, or when it would discard a candidate whose run can
-///   still be resumed.
-pub(super) fn recheck_open_decision_requests(
+///   still be resumed. When `keep_checks_or_conflict_recommendation` is true
+///   (resident delivery-recovery admission), a published block-triage requeue
+///   refused solely for red/pending checks or a conflicting pull request keeps
+///   its recommendation so source repair can proceed.
+pub(super) fn recheck_open_decision_requests_with(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     requests: &mut [DecisionRequest],
+    keep_checks_or_conflict_recommendation: bool,
 ) {
     let missing_receipt = missing_receipt_resume_check(rt, task, history);
     for request in requests
@@ -103,10 +122,18 @@ pub(super) fn recheck_open_decision_requests(
         }
         if let Some(rec_id) = request.recommended.clone() {
             let check = check_answer(rt, task, history, request, &rec_id);
-            if matches!(check, AnswerCheck::Refused) {
-                request.recommended = None;
-            } else {
-                request.marks.recommendation = recommendation(request, &rec_id, &check);
+            match check {
+                AnswerCheck::Refused => {
+                    request.recommended = None;
+                }
+                AnswerCheck::RefusedByChecksOrConflict => {
+                    if !keep_checks_or_conflict_recommendation {
+                        request.recommended = None;
+                    }
+                }
+                AnswerCheck::Accepted | AnswerCheck::NotChecked => {
+                    request.marks.recommendation = recommendation(request, &rec_id, &check);
+                }
             }
         }
     }
@@ -250,45 +277,115 @@ fn mark_checked(found: &mut DecisionRecommendation, reason: &str) {
 /// can go through. Each other answer that returns the task to the backlog can
 /// read the forge, so only the read of one request makes this check: a list
 /// never waits for it. The first read that fails ends the check.
+///
+/// The request and the advised answer are confirmed on the same `task` and
+/// `history` the other answers are judged against: they can be newer than the
+/// read `request` came from, and every answer of a task that has left that
+/// block is refused.
 pub(super) fn check_waiting_recommendation(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     request: &mut DecisionRequest,
 ) {
-    let waits = request.category.is_some()
-        && recommended_by_orbit(request, "dismiss")
-        && request.marks.recommendation.as_ref().is_some_and(|found| {
-            found.answer == "dismiss" && found.source == DecisionRecommendationSource::NotChecked
-        });
-    if !waits {
+    if !waiting_is_advised(request) {
         return;
     }
-    let mut checked = AnswerCheck::Accepted;
-    for other in request.answers.iter().filter(|other| other.id != "dismiss") {
-        match check_answer(rt, task, history, request, &other.id) {
-            AnswerCheck::Refused => {}
-            AnswerCheck::Accepted => {
-                checked = AnswerCheck::Refused;
-                break;
+    let still_applies =
+        orbit_types::task::decision_requests_from_history(task, history, None, chrono::Utc::now())
+            .iter()
+            .any(|now| now.id == request.id && now.state == DecisionRequestState::Open)
+            && matches!(
+                check_answer(rt, task, history, request, WAIT_ANSWER_ID),
+                AnswerCheck::Accepted
+            );
+    if !still_applies {
+        request.marks.recommendation = None;
+        return;
+    }
+    match check_other_answers(rt, task, history, request) {
+        OtherAnswers::Accepted(_) => request.marks.recommendation = None,
+        OtherAnswers::Refused => {
+            if let Some(found) = request.marks.recommendation.as_mut() {
+                mark_checked(
+                    found,
+                    "No other answer can go through now, and this one changes nothing.",
+                );
             }
-            AnswerCheck::NotChecked => {
-                checked = AnswerCheck::NotChecked;
-                break;
+        }
+        OtherAnswers::NotChecked => {
+            if let Some(found) = request.marks.recommendation.as_mut() {
+                found.reason = "Orbit could not check this now.".to_string();
             }
         }
     }
-    match (checked, request.marks.recommendation.as_mut()) {
-        (AnswerCheck::Refused, _) => request.marks.recommendation = None,
-        (AnswerCheck::Accepted, Some(found)) => mark_checked(
-            found,
-            "No other answer can go through now, and this one changes nothing.",
+}
+
+/// Refuse a press of Orbit's advice to wait once another answer can go
+/// through: recording it would close the request on advice that no longer
+/// holds. `request` is the local read that located the request, and
+/// `answer_id` the answer pressed. Call it with no task lock held, because the
+/// check can read the forge. A check that cannot be made refuses nothing, and
+/// a request that no longer applies is left to the locked admission.
+pub(super) fn ensure_waiting_advice_holds(
+    rt: &Run,
+    request: &DecisionRequest,
+    answer_id: &str,
+) -> Result<(), OrbitError> {
+    if answer_id != WAIT_ANSWER_ID
+        || request.gate != DecisionGate::BlockTriage
+        || request.state != DecisionRequestState::Open
+        || !waiting_is_advised(request)
+    {
+        return Ok(());
+    }
+    let task = task::observe_task(rt.stored(), &request.task_id)?;
+    if task.status != TaskStatus::Blocked {
+        return Ok(());
+    }
+    let history = task::get_task_history(rt.stored(), &request.task_id)?;
+    let OtherAnswers::Accepted(other) = check_other_answers(rt, &task, &history, request) else {
+        return Ok(());
+    };
+    Err(OrbitError::decision_refused(
+        DecisionRefusalCode::AnswerNotApplicable,
+        format!(
+            "keeping task {} blocked is no longer recommended, because `{}` (answer `{}`) can \
+             go through now; nothing was applied and the request stays open. Refresh the \
+             decision and choose that answer, or leave the request open to keep the task blocked",
+            task.id, other.label, other.id
         ),
-        (AnswerCheck::NotChecked, Some(found)) => {
-            found.reason = "Orbit could not check this now.".to_string();
+    ))
+}
+
+/// Whether `request` carries Orbit's own advice to wait, not yet checked.
+fn waiting_is_advised(request: &DecisionRequest) -> bool {
+    request.category.is_some()
+        && recommended_by_orbit(request, WAIT_ANSWER_ID)
+        && request.marks.recommendation.as_ref().is_some_and(|found| {
+            found.answer == WAIT_ANSWER_ID
+                && found.source == DecisionRecommendationSource::NotChecked
+        })
+}
+
+fn check_other_answers<'a>(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    request: &'a DecisionRequest,
+) -> OtherAnswers<'a> {
+    for other in request
+        .answers
+        .iter()
+        .filter(|other| other.id != WAIT_ANSWER_ID)
+    {
+        match check_answer(rt, task, history, request, &other.id) {
+            AnswerCheck::Refused | AnswerCheck::RefusedByChecksOrConflict => {}
+            AnswerCheck::Accepted => return OtherAnswers::Accepted(other),
+            AnswerCheck::NotChecked => return OtherAnswers::NotChecked,
         }
-        (_, None) => {}
     }
+    OtherAnswers::Refused
 }
 
 /// Optional `resume_check` projection for `GET /api/decisions/{id}` /
@@ -468,7 +565,7 @@ fn check_answer(
         || AnswerCheck::refused_if(!rt.host().is_human_crew(task.crew.as_deref()));
     match request.gate {
         DecisionGate::BlockTriage => check_block_triage_answer(rt, task, history, answer),
-        DecisionGate::ProposedApproval => check_proposed_approval_answer(rt, task, answer),
+        DecisionGate::ProposedApproval => check_proposed_approval_answer(rt, task, request, answer),
         DecisionGate::PilotAdmission => check_pilot_admission_answer(rt, task, answer_id),
         DecisionGate::AgentRequest => not_held_by_a_person(),
         DecisionGate::ActRequest => match not_held_by_a_person() {
@@ -583,6 +680,13 @@ fn check_block_triage_answer(
     }
     match task::authenticate_published_backlog_return_with(rt, &preview, Some(history), true) {
         Ok(_) => AnswerCheck::Accepted.unless_unread(unread),
+        Err(ref error)
+            if !rewrites
+                && matches!(option.action, Some(DecisionAction::Requeue))
+                && is_checks_or_conflict_requeue_refusal(error) =>
+        {
+            AnswerCheck::RefusedByChecksOrConflict
+        }
         Err(
             OrbitError::InvalidInput(_)
             | OrbitError::SourceRepairRunStateRefused { .. }
@@ -594,6 +698,21 @@ fn check_block_triage_answer(
     }
 }
 
+/// Whether `error` is a refusal from `require_green_required_checks` solely
+/// because required checks failed, have not finished/reported, or the pull
+/// request conflicts with its base — stops that source repair resolves.
+fn is_checks_or_conflict_requeue_refusal(error: &OrbitError) -> bool {
+    let message = match error {
+        OrbitError::InvalidInput(msg) | OrbitError::JobValidation(msg) => msg.as_str(),
+        _ => return false,
+    };
+    message.contains("conflicts with its base")
+        || message.contains("required checks failed on the recorded head:")
+        || message.contains("required checks have not finished on the recorded head:")
+        || message.contains("the recorded head reports no required check, so none has passed")
+        || message.contains("required checks have not reported on the recorded head:")
+}
+
 fn check_proposal_admissible(rt: &Run, task: &Task) -> AnswerCheck {
     match ensure_proposal_admissible(rt.host(), &task.id) {
         Ok(()) => AnswerCheck::Accepted,
@@ -602,7 +721,12 @@ fn check_proposal_admissible(rt: &Run, task: &Task) -> AnswerCheck {
     }
 }
 
-fn check_proposed_approval_answer(rt: &Run, task: &Task, answer: &DecisionAnswer) -> AnswerCheck {
+fn check_proposed_approval_answer(
+    rt: &Run,
+    task: &Task,
+    request: &DecisionRequest,
+    answer: &DecisionAnswer,
+) -> AnswerCheck {
     if task.status != TaskStatus::Proposed {
         return AnswerCheck::Refused;
     }
@@ -640,7 +764,21 @@ fn check_proposed_approval_answer(rt: &Run, task: &Task, answer: &DecisionAnswer
             )
         );
         return if approves {
-            check_proposal_admissible(rt, task)
+            match task::warning_approval::binding(rt.stored(), request, &answer.id) {
+                Ok(Some(binding)) => match binding.resolve(
+                    rt.host(),
+                    request,
+                    "human",
+                    "Checking whether this approval can be offered.",
+                ) {
+                    Ok(_) => AnswerCheck::Accepted,
+                    Err(OrbitError::DecisionRefused { .. }) => AnswerCheck::Refused,
+                    Err(_) => AnswerCheck::NotChecked,
+                },
+                Ok(None) => check_proposal_admissible(rt, task),
+                Err(OrbitError::DecisionRefused { .. }) => AnswerCheck::Refused,
+                Err(_) => AnswerCheck::NotChecked,
+            }
         } else {
             AnswerCheck::Accepted
         }

@@ -17,7 +17,7 @@ fn numbered_and_plain_decision_paths_accept_the_same_rule_references() {
     ] {
         let fx = Fixture::new();
         let digest = corpus_content_digest(b"pub fn price() {}\n");
-        let markdown = rule_doc("1", "current", FUTURE, false, &digest);
+        let markdown = rule_doc("Raise the price 10%", "current", FUTURE, false, &digest);
         let markdown = if stem == "0014-pricing" {
             numbered_doc(&markdown)
         } else {
