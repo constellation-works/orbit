@@ -401,11 +401,26 @@ A failed required check whose job log shows a code failure is compared with the 
 base before a repair is admitted.
 
 1. Orbit reads the latest push run of the same workflow on the exact base tip.
-2. When that run skipped the job, as a docs-only or change-scoped commit does, or lists no
-   such job, Orbit reads back along the base branch's first-parent history.
-3. It reads up to eight commits, including the tip, to the newest commit whose same job ran
-   to success or failure.
-4. It judges the failure there.
+2. When that run lists no such job, ended it cancelled, skipped or neutral, as a
+   docs-only or change-scoped commit does, or still has the job running,
+   Orbit reads back along the base branch's first-parent history. It reads past at most
+   eight silent commits — omitted, cancelled, skipped or neutral — passes a commit whose
+   same job is still running without counting it toward those eight, and reads at most
+   20 commits in all.
+3. It stops at the newest commit whose same job ran to success or failure. A same job
+   that ended without that verdict (`timed_out`, `startup_failure`, or any other
+   non-verdict conclusion), a commit listing the job more than once, or an unreadable
+   listing or history ends the search: no older commit supplies evidence instead.
+4. It judges the failure there. A passing result on the tip counts directly. A passing
+   result on an older commit counts only when that commit contains every base commit
+   recorded red for this head. Behind a newer still-running job, a passing result counts
+   only as proof the base was repaired: it must contain every recorded red commit and
+   the fork point's red commit when known, at least one of those must be known, and the
+   head must not contain the green commit already. A red result behind a still-running
+   job is no evidence yet.
+5. The head's fork point is read back the same way below, except that a fork-point result
+   behind a still-running job is rejected: it proves neither that the failure is the
+   candidate's nor that it was inherited.
 
 **The base passes.** When every failed required job succeeds on the base and the PR is
 behind, completion can refresh it with a clean merge of the diagnosed base commit. See
@@ -517,9 +532,16 @@ of the pull request. The refresh applies when all of these hold:
 - the base tip is not already in the head.
 
 The fork point's result is the newest success or failure of that job on its first-parent
-history. The search covers at most eight commits, including the fork point, and reads past
-commits whose job was skipped. With no decisive result within those eight commits, or a
-pending, ambiguous or unreadable result, the refresh is held.
+history, read back the same way as the base tip: past at most eight silent commits — no
+such job listed, or the job ended cancelled, skipped or neutral — and past commits whose
+job is still running, at most 20 commits in all. A job that ended without a verdict
+(`timed_out`, `startup_failure`, or any other non-verdict conclusion), a job listed more
+than once, and an unreadable listing or history stop the search with no result. A result
+behind a still-running job at the fork point is rejected. The newer base pass counts
+under the same containment rule: at the tip directly, behind the tip only when its commit
+contains every recorded red commit, and behind a still-running job only as proof the base
+was repaired. With no conclusive fork-point failure within those bounds, the refresh is
+held.
 
 **The write.**
 
