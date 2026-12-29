@@ -184,29 +184,30 @@ is untracked, so this host's copy can drift.
 
 A claim admitted by an older
 owner build that captured no gates falls back to this host's lists, and the
-leaf logs a warning. At submission the drain records the lists and
-`pr.required_fields` the owner's probe reports. Unlike the two validation
-lists, `pr.required_fields` is not captured in each claim: claimed leaves read
-it from this host's `.orbit/config.toml`.
+leaf logs a warning. Each claim also captures the owner's
+[pull request settings](../config/12-delivery.md#which-hosts-settings-apply),
+and the leaf opens its pull request by those. At submission the drain records
+the lists and settings the owner's probe reports.
 
 `orbit run auto --pull` prints a `Warning:` line naming each
 setting that differs, and the `pull-gates` row of `orbit doctor` reports the
 same comparison for the latest drain. Read the owner's values in the owner's
-checkout of the workspace:
+checkout of the workspace, one key at a time:
 
 ```bash
 orbit config get workflow.required_validation_commands
 orbit config get review.baseline_commands
-orbit config get pr.required_fields
+orbit config get pr.title_template
 ```
 
 Copy them into this host's `.orbit/config.toml` and start a new drain.
 
 Older records report less. An owner that reports no validation gates draws a
 warning to upgrade it or make the same copy, and no setting is compared. A
-drain that recorded no owner `pr.required_fields` (from an older owner or
-follower build) compares only the two lists, so no warning does not show that
-`pr.required_fields` matches.
+drain that recorded no owner `pr.*` settings (from an older owner or follower
+build) compares at most `pr.required_fields` beside the two lists, so no warning
+does not show that the other `pr.*` settings match. Leaves of such an owner use
+this host's own `pr.*` settings.
 
 An empty required list is
 not a refusal: the drain starts with a `Note:` line saying no required

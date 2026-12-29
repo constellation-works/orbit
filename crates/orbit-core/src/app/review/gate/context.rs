@@ -16,9 +16,9 @@ use crate::app::automation::source::Source;
 use crate::app::review::{MAX_RESUME_CHAIN, automation_error, lineage_key, resumes_owner};
 use crate::app::review::{apply_security_state_review, run_review_admission};
 use crate::app::run::ClaimedLeaf;
-use crate::app::run::current_claimed_leaf;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::read_owner_publication_binding;
+use crate::app::run::{current_claimed_leaf, delivery_pr_config};
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -45,17 +45,19 @@ pub(super) struct GateContext {
     /// task lives in the owner's store, so task writes route to the owner
     /// as claim evidence and selector widening is the owner's at handoff.
     pub(super) claimed: bool,
+    /// The conventions the delivery publishes under: for a claimed leaf, with
+    /// the settings its owner decides.
+    conventions: orbit_types::workflow::DeliveryConventions,
 }
 
 impl GateContext {
     /// Whether a reviewed task keeps its text off the pull request, by the
     /// check that decides for its description: what the reviewer wrote then
     /// stays on the task too.
-    pub(super) fn withholds_task_text(&self, runtime: &Stored) -> bool {
-        let conventions = &runtime.base().pr_config().conventions;
+    pub(super) fn withholds_task_text(&self) -> bool {
         self.tasks
             .iter()
-            .any(|task| conventions.withholds_task_text(&task.tags))
+            .any(|task| self.conventions.withholds_task_text(&task.tags))
     }
 
     /// Summaries for the reviewer. Until handoff acceptance, the owner's
@@ -199,6 +201,7 @@ impl GateContext {
             repository,
             task_digests,
             claimed: claim_id.is_some(),
+            conventions: delivery_pr_config(runtime).conventions,
         })
     }
 

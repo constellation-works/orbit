@@ -92,6 +92,7 @@ impl PullPeer for Peer {
             .or_insert_with(|| AdmissionReceipt {
                 schema_version: 1,
                 gates: None,
+                pull_request_settings: None,
                 tag_instructions: None,
                 experiments: Some(orbit_types::workflow::CapturedExperiments {
                     task_id: "task".into(),

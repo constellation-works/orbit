@@ -9,32 +9,36 @@ Contents:
 
 On the follower, from the replica checkout, with the owner registered by
 `orbit host add <owner-ssh-target>` (check `orbit host list` shows it reachable
-with this machine's `binary_version` and `protocol_fingerprint`) and the same
-`workflow.required_validation_commands`, `review.baseline_commands` and
-`pr.required_fields` the owner declares (an empty required list on both sides
-runs no required check; the drain starts and notes it). Read the owner's values
-in its checkout of the workspace:
+with this machine's `binary_version` and `protocol_fingerprint`).
+
+Give it the same `workflow.required_validation_commands`, `review.baseline_commands` and
+`pr.*` pull request settings the owner declares (an empty required list on both
+sides runs no required check; the drain starts and notes it). Read the owner's
+values in its checkout of the workspace, one key at a time:
 
 ```bash
 orbit config get workflow.required_validation_commands
 orbit config get review.baseline_commands
-orbit config get pr.required_fields
+orbit config get pr.title_template
 ```
 
 Per-host `.orbit/` config is untracked, so these settings can drift.
 `orbit run auto --pull` prints a `Warning:` naming each one that differs from
-the owner's, and `orbit doctor` reports the same as `pull-gates`. Each claim
-captures the owner's two command lists. It does not capture
-`pr.required_fields`, which claimed leaves read from this replica's
-`<workspace>/.orbit/config.toml`.
+the owner's, and `orbit doctor` reports the same as `pull-gates`.
+
+Each claim captures the owner's two command lists and its pull request settings: title and
+body templates, sections, required fields, labels, reviewers, task link and
+`pr.publish_held_task_text`. Claimed leaves use those, and this replica's own
+apply only to a claim from an older owner. `pr.delivery_authors` is always this
+replica's own.
 
 Older records report less:
 
 - An owner that reports no validation gates draws a warning to upgrade it or
   copy its values; no setting is compared.
-- A drain that recorded no owner `pr.required_fields` (from an older owner or
-  follower build) compares only the two lists, so no warning does not show that
-  `pr.required_fields` matches.
+- A drain that recorded no owner `pr.*` settings (from an older owner or
+  follower build) compares at most `pr.required_fields` beside the two lists, so
+  no warning does not show that the others match.
 
 Start the drain:
 
