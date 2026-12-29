@@ -41,7 +41,7 @@ pub use artifacts::{
     TaskRelationEdge, TaskRelationType, canonical_artifact_path, format_task_id,
     is_valid_orb_task_id, is_valid_task_id_prefix, parse_task_number, serialize_task_artifacts,
     task_id_prefix, validate_orb_task_id, validate_relative_artifact_path,
-    validate_task_relations_for_source,
+    validate_task_relations_for_source, validate_task_relations_for_sources,
 };
 pub use context::{
     CONTEXT_CREATION_AUTHORIZED_EVENT, CONTEXT_CREATION_GRANT_VERSION, CONTEXT_FILES_PRUNED_EVENT,

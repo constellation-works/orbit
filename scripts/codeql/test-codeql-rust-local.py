@@ -769,6 +769,132 @@ class LocalCodeqlTests(unittest.TestCase):
         self.assertFalse((run_dir / "rustup").exists())
         self.assert_isolated()
 
+    def test_run_scoped_toolchain_uses_scratch_and_retains_slot_coordination(self):
+        def snapshot(root):
+            state = {}
+            for path in sorted(root.rglob("*")):
+                rel = path.relative_to(root).as_posix()
+                if path.is_dir():
+                    state[rel] = ("dir",)
+                elif path.is_file():
+                    state[rel] = ("file", path.stat().st_mtime_ns, path.stat().st_size,
+                                  hashlib.sha256(path.read_bytes()).hexdigest())
+                else:
+                    state[rel] = ("other",)
+            return state
+
+        for label, seed_toolchain_cache in (("cold writable cache", False),
+                                            ("existing toolchain cache entry", True)):
+            with self.subTest(label):
+                self.calls_file.write_text("")
+                self.use_cache(self.root / f"run-scoped-cache-{int(seed_toolchain_cache)}")
+                slot_dir = self.cache / "slots"
+                slot_dir.mkdir(parents=True)
+                toolchain_dir = self.cache / "rust-1.99.0"
+                if seed_toolchain_cache:
+                    (toolchain_dir / "rustup").mkdir(parents=True)
+                    (toolchain_dir / "sentinel").write_text("do-not-touch\n")
+                before_toolchain = snapshot(toolchain_dir) if seed_toolchain_cache else None
+                lock = slot_dir / "slot-001.lock"
+                with lock.open("a+") as held:
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    inode = lock.stat().st_ino
+                    result = self.run_script("--run-scoped-toolchain", "--fresh", "fixture.ql",
+                                             ORBIT_CODEQL_SLOTS="2")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("acquired CodeQL slot 2 of 2", result.stderr)
+                    self.assertNotIn("running without a host slot", result.stderr)
+                    self.assertEqual(lock.stat().st_ino, inode)
+                run_dir = self.run_dir(result)
+                self.assertEqual([call["name"] for call in self.calls()], ["rustup", "codeql", "codeql"])
+                for call in self.calls():
+                    self.assertEqual(call["env"]["RUSTUP_HOME"], str(run_dir / "rustup"))
+                self.assertIn("--run-scoped-toolchain", (run_dir / "toolchain.log").read_text())
+                self.assertIn("host toolchain cache is unchanged", result.stderr)
+                self.assertTrue((run_dir / "results.sarif").is_file())
+                self.assertFalse((run_dir / "rustup").exists())
+                if seed_toolchain_cache:
+                    self.assertEqual(snapshot(toolchain_dir), before_toolchain)
+                else:
+                    self.assertFalse(toolchain_dir.exists())
+                self.assert_isolated()
+
+    def test_default_mode_reuses_valid_cache_without_rustup(self):
+        first = self.run_script("fixture.ql")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        warm_cache = self.cache / "rust-1.99.0"
+        self.assertTrue((warm_cache / "rustup/manifest.sha256").is_file())
+
+        self.calls_file.write_text("")
+        reused = self.run_script("--fresh", "fixture.ql")
+        self.assertEqual(reused.returncode, 0, reused.stderr)
+        self.assertEqual([call["name"] for call in self.calls()], ["codeql", "codeql"])
+        for call in self.calls():
+            self.assertEqual(call["env"]["RUSTUP_HOME"], str(warm_cache / "rustup"))
+        self.assert_isolated()
+
+    def test_run_scoped_toolchain_failure_refuses_without_evidence(self):
+        # Cold writable cache + failing run-scoped install: fail clearly with no
+        # CodeQL run, no SARIF, and an untouched shared toolchain cache.
+        for label, preseed_warm_cache in (("cold writable cache", False),
+                                          ("warm cache present", True)):
+            with self.subTest(label):
+                self.calls_file.write_text("")
+                case_cache = self.root / f"run-scoped-fail-cache-{int(preseed_warm_cache)}"
+                case_cache.mkdir(exist_ok=True)
+                self.use_cache(case_cache)
+                if preseed_warm_cache:
+                    # Seed a minimal sentinel dir so any attempt to fall back to or
+                    # mutate the cache would be visible.
+                    (case_cache / "rust-1.99.0/rustup").mkdir(parents=True)
+                    (case_cache / "rust-1.99.0/sentinel").write_text("preserve\n")
+                result = self.run_script("--run-scoped-toolchain", "--fresh", "fixture.ql",
+                                         STUB_INSTALL_FAIL="1")
+                self.assert_no_result(result, ["rustup"])
+                self.assertIn("1.99.0", result.stderr)
+                self.assertIn("Read-only file system (os error 30)", result.stderr)
+                self.assertIn("no query was run", result.stderr)
+                run_dir = self.run_dir(result)
+                self.assertFalse((run_dir / "results.sarif").exists())
+                self.assertFalse((run_dir / "inputs.sha256").exists())
+                if preseed_warm_cache:
+                    self.assertEqual((case_cache / "rust-1.99.0/sentinel").read_text(), "preserve\n")
+                else:
+                    self.assertFalse((case_cache / "rust-1.99.0").exists())
+
+        # Missing rustup in run-scoped mode also fails clearly before running CodeQL.
+        # Filter rustup out of PATH without losing any other system utility.
+        filtered_dirs = []
+        shadow_index = 0
+        for entry in self.tool_path.split(os.pathsep):
+            if not entry:
+                continue
+            directory = Path(entry)
+            if (directory / "rustup").exists():
+                shadow = self.root / f"no-rustup-dir-{shadow_index}"
+                shadow_index += 1
+                shadow.mkdir()
+                for item in directory.iterdir():
+                    if item.name != "rustup":
+                        (shadow / item.name).symlink_to(item)
+                filtered_dirs.append(str(shadow))
+            else:
+                filtered_dirs.append(entry)
+        no_rustup_bin = self.root / "bin-no-rustup"
+        no_rustup_bin.mkdir()
+        for name in ("codeql", "uname"):
+            (no_rustup_bin / name).symlink_to(self.bin / name)
+        self.calls_file.write_text("")
+        cold_missing = self.root / "run-scoped-missing-rustup-cache"
+        cold_missing.mkdir()
+        self.use_cache(cold_missing)
+        no_rustup_path = os.pathsep.join([str(no_rustup_bin), *filtered_dirs])
+        result = self.run_script("--run-scoped-toolchain", "--fresh", "fixture.ql",
+                                 PATH=no_rustup_path)
+        self.assert_no_result(result, [])
+        self.assertIn("rustup is required on PATH", result.stderr)
+        self.assertFalse((cold_missing / "rust-1.99.0").exists())
+
     def test_warm_read_only_cache_is_used_without_writing(self):
         self.assertEqual(self.run_script("fixture.ql").returncode, 0)
         for directory in (self.cache, self.cache / "rust-1.99.0", self.cache / "slots"):

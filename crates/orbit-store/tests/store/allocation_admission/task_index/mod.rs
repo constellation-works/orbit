@@ -2127,6 +2127,80 @@ fn read_triggered_index_rebuild_preserves_concurrent_writer_row() {
     }
 }
 
+/// A rebuild of many stale rows used to hold the registry's write lock for one
+/// transaction over the whole workspace, so task writes in other processes gave
+/// up waiting for it. Splitting it must not refuse a relation whose direction
+/// was reversed just because the old edge is replaced in a later transaction.
+#[test]
+fn read_triggered_index_rebuild_splits_its_write_transaction() {
+    if !allocation_admission_isolated(
+        "task_index::read_triggered_index_rebuild_splits_its_write_transaction",
+    ) {
+        return;
+    }
+    use orbit_types::task::{TaskRelation, TaskRelationType};
+
+    const TASKS: usize = 130;
+    const CALL: &str = "exec-index-rebuild";
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    let ids = (0..TASKS)
+        .map(|index| owner.create_task(&format!("Stale {index}")).id)
+        .collect::<Vec<_>>();
+    let (first, last) = (&ids[0], &ids[TASKS - 1]);
+    owner
+        .backends
+        .task
+        .document
+        .update_task_document(
+            first,
+            TaskDocumentUpdateParams {
+                actor: "operator".to_string(),
+                relations: Some(vec![TaskRelation {
+                    relation_type: TaskRelationType::BlockedBy,
+                    target: last.clone(),
+                    regression: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let sql = rusqlite::Connection::open(task_registry_path(root.path())).unwrap();
+    sql.execute_batch(&format!(
+        "UPDATE task_bundle_index SET status = 'rejected';
+         UPDATE task_bundle_relations
+            SET source_task_id = '{last}', target_task_id = '{first}';"
+    ))
+    .unwrap();
+
+    {
+        let _call = orbit_store::AuditStepScope::record_for(CALL);
+        assert_eq!(owner.task_store().list_tasks().unwrap().len(), TASKS);
+    }
+
+    let stale: i64 = sql
+        .query_row(
+            "SELECT COUNT(*) FROM task_bundle_index WHERE status = 'rejected'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stale, 0, "one read repairs every stale row");
+    let relations = sql
+        .prepare("SELECT source_task_id, target_task_id FROM task_bundle_relations")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<Vec<(String, String)>, _>>()
+        .unwrap();
+    assert_eq!(relations, vec![(first.clone(), last.clone())]);
+    let transactions = owner.registry.audit_steps(CALL).unwrap().len();
+    assert!(
+        transactions > 1,
+        "the rebuild must release the write lock between batches: {transactions} transaction"
+    );
+}
+
 #[test]
 fn read_triggered_index_rebuild_repairs_without_envelope_probes_in_write_tx() {
     if !allocation_admission_isolated(

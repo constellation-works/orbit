@@ -24,8 +24,9 @@ use crate::app::task::pilot::admission::holds::{
 };
 use crate::app::task::pilot::criteria_label;
 use crate::app::task::pilot::explicit_owner_host_criteria;
-use crate::app::task::pilot::feasibility::feasibility_rules_current;
-use crate::app::task::pilot::feasibility::sandboxed_git_metadata_warning;
+use crate::app::task::pilot::feasibility::{
+    claimed_decision_route_warning, feasibility_rules_current, sandboxed_git_metadata_warning,
+};
 use crate::app::task::pilot::is_no_diff_task;
 use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::pilot::post_deploy::requirements_from_audit;
@@ -349,6 +350,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
             // that instruction in place.
             if let Some(hold) = hold
                 && (sandboxed_git_metadata_warning(assessment).is_some()
+                    || claimed_decision_route_warning(assessment).is_some()
                     || hold.material == host_operational_material(task))
                 && !operator_resolved(
                     &task_history,

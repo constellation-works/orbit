@@ -30,6 +30,54 @@ pub use hardening::create_private_dir_all;
 /// contending connection spins before surfacing `database is locked`.
 pub const DEFAULT_BUSY_TIMEOUT_MS: u32 = 5_000;
 
+thread_local! {
+    static SQLITE_DEADLINE: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Bound busy waits on connections opened by this operation to an absolute deadline.
+/// The connection must not outlive the operation.
+pub fn with_sqlite_deadline<T>(deadline: std::time::Instant, operation: impl FnOnce() -> T) -> T {
+    struct Restore(Option<std::time::Instant>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SQLITE_DEADLINE.with(|slot| slot.set(self.0));
+        }
+    }
+    let limit = std::time::Instant::now()
+        + std::time::Duration::from_millis(u64::from(sqlite_busy_timeout_ms()));
+    let _restore = Restore(SQLITE_DEADLINE.with(|slot| slot.replace(Some(deadline.min(limit)))));
+    operation()
+}
+
+fn deadline_busy_handler(_: i32) -> bool {
+    SQLITE_DEADLINE.with(|slot| {
+        let Some(deadline) = slot.get() else {
+            return false;
+        };
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        std::thread::sleep(remaining.min(std::time::Duration::from_millis(5)));
+        std::time::Instant::now() < deadline
+    })
+}
+
+fn has_sqlite_deadline() -> bool {
+    SQLITE_DEADLINE.with(|slot| slot.get().is_some())
+}
+
+fn configure_busy_handler(conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
+    if SQLITE_DEADLINE.with(|slot| slot.get().is_some()) {
+        conn.busy_handler(Some(deadline_busy_handler))
+    } else {
+        conn.busy_timeout(std::time::Duration::from_millis(u64::from(
+            sqlite_busy_timeout_ms(),
+        )))
+    }
+}
+
 /// The busy timeout for a connection or audit write on this thread.
 /// Production builds always use the default.
 pub fn sqlite_busy_timeout_ms() -> u32 {
