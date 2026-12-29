@@ -87,6 +87,10 @@ reason:
   - `provider_limit_hold` (a `release` with `failure_class: provider`,
     `evidence: provider_unavailable` and recorded
     `run_evidence.root_cause.code: provider_limit`),
+  - `provider_unavailable_hold` (a `release` with `failure_class: provider` and
+    `evidence: provider_unavailable` without a `provider_limit` root code;
+    incompatible kinds or classes, absent typed evidence, and legacy records
+    without a settlement record stay counted as failures),
   - `git_object_link_hold` (a `transient` release whose leaf recorded
     `run_evidence.root_cause.code: git_object_link_escape`: the executor's Git
     object store has an external hard link; the claim is released without a
@@ -109,6 +113,7 @@ reason:
 - a `reason` token
   naming the deciding evidence, such as
   `provider_limit` for `provider_limit_hold`,
+  `provider_unavailable` for `provider_unavailable_hold`,
   `unresolved_policy_decision` for `policy_decision_hold`,
   `baseline_red` for `baseline_red`,
   `final_recovery_completed` for `complete_no_diff`, or
