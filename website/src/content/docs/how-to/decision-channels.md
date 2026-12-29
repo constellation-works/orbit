@@ -108,10 +108,21 @@ occupied holder is refused until the open request is answered.
 
 An act request is reused only when the filer, the ordered act digests (compared
 per answer, in order) and the target bindings all match. The bindings record, at
-the raise, each named task's revision and status and each written setting's
-value. Question wording is ignored, and `--task` limits the match to that
-holder. The same filer can therefore retry unchanged acts with a revised
-question and get the existing request.
+the raise:
+
+- for a call to a tool that routes by task ID, the task it targets: its
+  revision (a digest of its description and acceptance criteria) and its status.
+  The task is the call's `id` input, or `task_id` when `id` is absent;
+- for an `orbit.config.set` call, the setting's `key` and the value it holds
+  before the write (`unset` when none).
+
+Other task IDs in an act's input, such as a `dependencies` entry on
+`orbit.task.add`, are not bound. Changing one makes a different act, but a
+change to the state of the task that ID names does not supersede the request.
+
+Question wording is ignored, and `--task` limits the match to that holder. The
+same filer can therefore retry unchanged acts with a revised question and get
+the existing request.
 
 If the filer and act digests match but the bindings have moved, the open request
 is stale:
