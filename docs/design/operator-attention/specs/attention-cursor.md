@@ -42,7 +42,7 @@ sorted keys and no insignificant whitespace.
 | `act_failed` | request id, as `request_id` and `decision_id`, plus `act` when the request carries one |
 | `review_waiting` | `waiting_on` and the settling review's id, or for a hold the run id, the delivery code or completion rule, and the matched value |
 | `review_delivery_stalled` | PR number, current head, blocker and reason, and whether the base is green |
-| `merge_settlement_refused` | refusal code, PR number, merged head SHA and refusal reason |
+| `merge_settlement_refused` | refusal code, PR number, merged head SHA and refusal reason, and optional `operator_act` (present on a `settlement_refused` item with an operator step standing against it) |
 | `run_failed` | run id and state |
 | `run_stuck` | run id, whether the cause is a dead owner, memory pressure or the wall-clock bound, owner liveness, and the current step id, status and source |
 | `claim_stale` | claim id, phase, the set of diagnostics that hold and whether the bound run is known to be alive |
