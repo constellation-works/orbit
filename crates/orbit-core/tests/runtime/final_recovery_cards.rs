@@ -5,12 +5,16 @@
 //! action, records the choice, and closes the request in one operation.
 
 use orbit_common::{DecisionRefusalCode, OrbitError};
+use orbit_core::adapter::command::{
+    ToolEntryPoint, execute_tool_command_dispatch_with_session_context,
+};
 use orbit_core::app::task;
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{
     DecisionGate, DecisionRecommendationSource, DecisionRequestState, DecisionUndoState,
     TaskDecision, TaskHistoryEntry, TaskRelationType, TaskStatus,
 };
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, FinalRecoveryDecision, HeldCandidate};
 use serde_json::{Value, json};
 
@@ -764,9 +768,6 @@ fn a_reject_option_records_its_resolution_before_pull_request_closure() {
 /// The dashboard turns the page of a stopped task's pull request into a link. A
 /// task record takes any URL, so one that a browser would run is not named.
 fn an_attention_item_names_only_a_web_page_of_its_pull_request() {
-    let fx = fixture();
-    let (task, _) = blocked_on_decision(&fx, data_semantics_decision());
-    let host = orbit_core::test_support::EngineHost::new(&fx.runtime);
     for (url, named) in [
         ("javascript:alert(1)", Value::Null),
         ("data:text/html,x", Value::Null),
@@ -775,6 +776,10 @@ fn an_attention_item_names_only_a_web_page_of_its_pull_request() {
             json!("https://forge.example/pull/42"),
         ),
     ] {
+        // A recorded address is not replaced, so each one needs its own task.
+        let fx = fixture();
+        let (task, _) = blocked_on_decision(&fx, data_semantics_decision());
+        let host = orbit_core::test_support::EngineHost::new(&fx.runtime);
         let page = orbit_types::task::ExternalRef::try_new(
             "github-pr".into(),
             "42".into(),
@@ -789,12 +794,20 @@ fn an_attention_item_names_only_a_web_page_of_its_pull_request() {
             },
         )
         .unwrap();
-        let read = orbit_core::adapter::tool_execution::run_tool(
+        let read = execute_tool_command_dispatch_with_session_context(
             &fx.runtime,
             "orbit.attention",
             json!({"task": task}),
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            ToolSessionContext {
+                effective_capabilities: [McpCapability::Operator].into(),
+                ..Default::default()
+            },
         )
-        .unwrap();
+        .unwrap()
+        .value;
         let item = read["items"]
             .as_array()
             .unwrap()
