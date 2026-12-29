@@ -1533,6 +1533,16 @@ fn a_linked_merge_settles_only_with_passing_required_checks() {
         fx.assert_status(&task, Review, case);
         fx.assert_no_settled(&task, case);
         assert_eq!(refusals(&fx, &task).len(), 1, "{case}: recorded once");
+        let item = settlement_refusal::query_attention(
+            &fx,
+            json!({"kind": "merge_settlement_refused", "task": task}),
+        )["items"][0]
+            .clone();
+        assert_eq!(
+            item["detail"]["operator_act"], "check_proof",
+            "{case}: {item}"
+        );
+        assert_eq!(item["awaits"], "operator", "{case}: {item}");
 
         // The same link settles once the forge proves the checks.
         checks(&fx, REVIEW_PR, REVIEW_HEAD, |_| {});
