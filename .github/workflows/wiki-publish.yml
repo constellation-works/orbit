@@ -1,16 +1,17 @@
 name: wiki-publish
 
-# Copies docs/wiki/ to the repository wiki. Started by hand only, and a dry run
-# unless `publish` is ticked, so merging this file publishes nothing.
+# Copies docs/wiki/ to the repository wiki with the shared wiki-publish action.
+# Started by hand only, and a dry run unless `publish` is ticked, so merging this
+# file publishes nothing.
 #
 # The wiki describes a released version. The run is refused unless the release
 # named on Home.md's "This guide follows" line is published. That line cannot
 # show that the rest of the page is released: text about the next version stays
 # out of docs/wiki/ until that release is out.
 #
-# The wiki may hold the history up to WIKI_ADOPTED plus this workflow's own
+# The wiki may hold the history up to `adopted` plus this workflow's own
 # commits. After someone edits the wiki by hand, the run stops: copy the edit
-# into docs/wiki/ and move WIKI_ADOPTED to that wiki commit in a reviewed pull
+# into docs/wiki/ and move `adopted` to that wiki commit in a reviewed pull
 # request.
 
 on:
@@ -37,45 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require a published release for the page's version
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          version=$(python3 scripts/wiki/publish-wiki.py version)
-          released=$(gh release view "v$version" --repo "$REPOSITORY" \
-            --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease) | not')
-          if [[ "$released" != true ]]; then
-            echo "v$version is a draft or prerelease; the page waits for the release" >&2
-            exit 1
-          fi
-      - name: Show the difference, and publish it when asked
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PUBLISH: ${{ inputs.publish }}
-          REF: ${{ github.ref }}
-          REPOSITORY: ${{ github.repository }}
-          SOURCE_COMMIT: ${{ github.sha }}
-          WIKI_ADOPTED: 08b74b460dc2cdf7fb41f22868ceb795ed545a44
-        run: |
-          set -euo pipefail
-          args=(--remote "https://github.com/$REPOSITORY.wiki.git"
-            --adopted "$WIKI_ADOPTED" --source-commit "$SOURCE_COMMIT")
-          if [[ "$PUBLISH" == true ]]; then
-            if [[ "$REF" != refs/heads/agent-main ]]; then
-              echo "publishing runs from agent-main only" >&2
-              exit 1
-            fi
-            args+=(--publish)
-          fi
-          export GIT_TERMINAL_PROMPT=0
-          # The token travels in git's environment, never in a URL or a file.
-          basic=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$basic"
-          GIT_CONFIG_COUNT=1 \
-            GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic" \
-            python3 scripts/wiki/publish-wiki.py copy "${args[@]}"
+      - uses: constellation-works/.github/wiki-publish@1af1f5aa055834d955f70fc26722d1d8c769981e # agent-main
+        with:
+          adopted: 08b74b460dc2cdf7fb41f22868ceb795ed545a44
+          publish: ${{ inputs.publish }}

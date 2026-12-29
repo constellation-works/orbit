@@ -162,7 +162,7 @@ pub(super) fn doctor_check_plugin_builds(runtime: &Host) -> WorkspaceDoctorResul
 
 /// Plugins whose grant records no digest of their files, and programs outside
 /// a plugin's folder that changed after they were granted. These plugins keep
-/// running, so this row is the only place the difference shows.
+/// running; followed programs with refused or unreadable targets are also reported.
 pub(super) fn doctor_check_plugin_files(runtime: &Host) -> WorkspaceDoctorResult {
     const CHECK: &str = "plugin-files";
     if runtime.plugin_load().installed.is_empty() {
@@ -193,7 +193,7 @@ pub(super) fn doctor_check_plugin_files(runtime: &Host) -> WorkspaceDoctorResult
         return check(
             CHECK,
             WorkspaceDoctorStatus::Ok,
-            "every running plugin's files and programs match its grant".to_string(),
+            "no plugin file or program problems found".to_string(),
         );
     }
     actionable_check(

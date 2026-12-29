@@ -32,6 +32,8 @@ as its own audited reset.
   It refuses a name Orbit does not ship and an existing definition.
   `auto-task add` under a deleted default's name creates your own definition;
   the opt-out stays, so reseeds never overwrite it.
+- Under a deleted shipped review's name, `auto-task add` needs operator authority
+  instead; restore the shipped definition with `orbit auto-task restore <name>`.
 - To keep a workspace to a chosen set of shipped defaults, set
   `seeding.auto_tasks` (and `seeding.routines`) to `"none"` or a list of names
   rather than deleting one by one. Every seeding path, upgrades included,
