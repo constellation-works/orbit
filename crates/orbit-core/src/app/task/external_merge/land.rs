@@ -26,15 +26,14 @@ use super::model::{HeadObservedEvidence, LandedPullRequest};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
 use crate::app::port::TaskWorkspaceAuto;
-use crate::app::run::newest_delivery_run;
 use crate::app::task;
 use crate::app::task::{
-    TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskWorkspaceAutoPort,
+    TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskRunReadPort,
+    TaskWorkspaceAutoPort,
 };
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::runtime::run_input::carried_task_ids;
 use crate::runtime::task_pr_forge::HandoffLandingPullRequest;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
@@ -299,12 +298,8 @@ pub fn land_task_pull_request(
     // request whose delivery run carried a held task.
     let hold_before_merge = |head: &str| {
         let current = task::get_task(rt.stored(), id)?;
-        let mut delivered = std::collections::BTreeSet::from([current.id.clone()]);
-        if let Some(run) = newest_delivery_run(rt.stored(), id)?
-            && let Some(input) = &run.input
-        {
-            delivered.extend(carried_task_ids(input));
-        }
+        let mut delivered = TaskJob(rt).delivery_run_task_ids(id)?;
+        delivered.insert(current.id.clone());
         for task_id in &delivered {
             let carried = task::get_task(rt.stored(), task_id)?;
             let history = task::get_task_history(rt.stored(), task_id)?;

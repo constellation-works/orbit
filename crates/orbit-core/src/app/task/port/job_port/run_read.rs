@@ -103,6 +103,10 @@ pub(crate) trait TaskRunReadPort {
     /// carried completion authority (`completion: done`) or is still live.
     fn delivery_run_authorized_completion(&self, task_id: &str) -> Result<bool, OrbitError>;
 
+    /// The tasks `task_id`'s newest delivery run carried; none when it has
+    /// no such run.
+    fn delivery_run_task_ids(&self, task_id: &str) -> Result<BTreeSet<String>, OrbitError>;
+
     /// The repairs pull request `pr_number` has spent of its automatic
     /// repair budget, read from the task's repair ledger in `history`.
     fn pr_repairs_spent(

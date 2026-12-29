@@ -49,7 +49,8 @@ crate::scenario_table!(
 /// them itself: a recorded hold, an open decision, a rule, and the same of
 /// every task the delivery run carried.
 fn the_land_tool_sends_no_merge_for_a_held_task() {
-    const RULE: &str = "[[completion.hold]]\nname = \"owner sign-off\"\ntypes = [\"feature\", \"bug\", \"chore\", \"refactor\"]\n";
+    const RULE: &str = "[[completion.hold]]\nname = \"owner sign-off\"\n\
+        types = [\"feature\", \"bug\", \"chore\", \"refactor\"]\n";
     for case in ["recorded hold", "open decision", "rule", "carried task"] {
         let fx = Fixture::with_config(if case == "rule" { RULE } else { "" });
         let task = fx.add_task("Held land", TaskStatus::Review, &[LAND_PR]);

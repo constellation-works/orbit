@@ -46,6 +46,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
 
+use crate::pr_landing::host;
+
 use crate::git_fixture::LocalIntegration;
 
 macro_rules! scenario_family {
@@ -92,11 +94,6 @@ const RETRY_UNREADABLE: &str =
     "workflow prerequisite evidence is unavailable (retry requires a completed failed attempt)";
 
 type RecordError = (fn(&HandoffLandingStep) -> bool, OrbitError);
-
-/// The task a landing reads its holds from: under review, with none.
-fn unheld_task() -> Task {
-    crate::pr_landing::host::task(TaskStatus::Review)
-}
 
 struct LandingHost {
     repo: PathBuf,
@@ -1176,6 +1173,11 @@ impl_test_host! {
             Ok(())
         }
     }
+}
+
+/// The task a landing reads its holds from: under review, with none.
+fn unheld_task() -> Task {
+    host::task(TaskStatus::Review)
 }
 
 /// The branch policy answer for a base that neither rulesets nor classic
