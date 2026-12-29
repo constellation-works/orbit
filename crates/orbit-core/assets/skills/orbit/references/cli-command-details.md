@@ -70,9 +70,16 @@ use --json for the machine-readable export.
 Classes: code (the failure cites a file the head changed, or the same head failed the
 same check again on a rerun), flaky (the same head later passed the same check),
 infrastructure (a declared infrastructure signature, the runner or network, a
-provider-stopped job (cancelled or timed_out), a dependency-handoff step failure, or
-a base that fails the same check) and unknown. --json carries each record's evidence
-and its audited class changes.
+provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the
+whole failed set, or a base that fails the same check) and unknown. --json carries each
+record's evidence and its audited class changes.
+
+A dependency-handoff step failure is `infrastructure` only when every failed check is
+answered by an unsuccessful workflow job, those jobs all belong to one run, and each
+unsuccessful job in that run has a failure conclusion and one failed step that matches
+`workflow.ci_infrastructure_retry.handoff_steps`. An ordinary workflow job failure is
+classified from that job's log. A job the provider stopped (`cancelled` or `timed_out`)
+is classified from its conclusion without reading its log.
 
 ## Codebase analytics
 
