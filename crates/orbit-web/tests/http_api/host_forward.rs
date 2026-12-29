@@ -1826,7 +1826,14 @@ fn spawned_remote_scenario(
                 "orbit web serve --no-open --port 7878"
             };
             let (successful_attach_index, spawn_index, retried_spawns) =
-                assert_spawned_remote_calls(&calls, &events, &first["pid"], reserved, expected);
+                assert_spawned_remote_calls(
+                    &calls,
+                    &events,
+                    &first["pid"],
+                    reserved,
+                    take_reserved,
+                    expected,
+                );
             if fail_first_spawn_bind {
                 assert!(
                     retried_spawns >= 1,
@@ -1862,6 +1869,7 @@ fn assert_spawned_remote_calls(
     events: &[Value],
     first_pid: &Value,
     reserved: u16,
+    port_held: bool,
     expected_command: &str,
 ) -> (usize, usize, usize) {
     assert!(
@@ -1899,12 +1907,12 @@ fn assert_spawned_remote_calls(
     // Before the final (successful attach, spawn) pair, allow failed attach
     // probes and (successful attach, spawn EADDRINUSE) retry pairs (ORB-25377).
     // The first allocation may use the reserved port, whether its attach
-    // lost it or its spawn retry pair shares it; later ones never may.
+    // lost it or its spawn retry pair shares it. Only a held port cannot be reused.
     let mut retried_spawns = 0;
     let mut index = 0;
     while index < successful_attach_index {
         let call = &calls[index];
-        if index > 0 {
+        if port_held && index > 0 {
             assert_ne!(
                 forwarded_port(call),
                 reserved,
@@ -1925,7 +1933,7 @@ fn assert_spawned_remote_calls(
                 spawn_attempt["mode"], "spawn",
                 "a successful attach before the final attach must be followed by a failed spawn: {call:?}, {spawn_attempt:?}"
             );
-            if index > 0 {
+            if port_held && index > 0 {
                 assert_ne!(
                     forwarded_port(spawn_attempt),
                     reserved,
@@ -1969,25 +1977,78 @@ fn assert_spawned_remote_calls(
         successful_attach_event["errno"].is_null(),
         "the attach before spawn must have bound successfully: {successful_attach_event:?}"
     );
-    assert_ne!(
-        forwarded_port(successful_attach),
-        reserved,
-        "only the first attach may use the deliberately reserved port"
-    );
+    if port_held {
+        assert_ne!(
+            forwarded_port(successful_attach),
+            reserved,
+            "only the first attach may use the deliberately reserved port"
+        );
+    }
     let spawn = &calls[spawn_index];
     let spawn_event = event_for_call(spawn);
     assert!(
         spawn_event["errno"].is_null(),
         "the spawn must bind successfully: {spawn_event:?}"
     );
-    assert_ne!(
-        forwarded_port(spawn),
-        reserved,
-        "only the first attach may use the deliberately reserved port"
-    );
+    if port_held {
+        assert_ne!(
+            forwarded_port(spawn),
+            reserved,
+            "only the first attach may use the deliberately reserved port"
+        );
+    }
     assert_eq!(forwarded_port(successful_attach), forwarded_port(spawn));
     assert_eq!(spawn["command"], expected_command);
     (successful_attach_index, spawn_index, retried_spawns)
+}
+
+#[test]
+fn released_port_can_recur_in_spawn_collision_trace() {
+    let command = "orbit web serve --no-open --operator --port 7878";
+    let calls: Vec<Value> = [(1, "attach"), (2, "spawn"), (3, "attach"), (4, "spawn")]
+        .into_iter()
+        .map(|(pid, mode)| {
+            json!({"pid": pid, "mode": mode, "argv": ["-L", "127.0.0.1:12345:localhost:7878"],
+                   "command": command})
+        })
+        .collect();
+    let events: Vec<Value> = calls
+        .iter()
+        .map(|call| {
+            json!({
+                "pid": call["pid"], "mode": call["mode"], "port": 12345,
+                "errno": if call["pid"] == 2 { Some(libc::EADDRINUSE) } else { None },
+            })
+        })
+        .collect();
+    assert_eq!(
+        assert_spawned_remote_calls(&calls, &events, &calls[0]["pid"], 12345, false, command),
+        (2, 3, 1)
+    );
+    assert!(
+        std::panic::catch_unwind(|| assert_spawned_remote_calls(
+            &calls,
+            &events,
+            &calls[0]["pid"],
+            12345,
+            true,
+            command
+        ))
+        .is_err()
+    );
+    let mut bad_events = events.clone();
+    bad_events[1]["errno"] = json!(libc::EACCES);
+    assert!(
+        std::panic::catch_unwind(|| assert_spawned_remote_calls(
+            &calls,
+            &bad_events,
+            &calls[0]["pid"],
+            12345,
+            false,
+            command
+        ))
+        .is_err()
+    );
 }
 
 /// ORB-25377: the spawn child reuses the attach child's port, so it can lose

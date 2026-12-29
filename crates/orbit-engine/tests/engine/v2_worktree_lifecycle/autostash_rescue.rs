@@ -334,6 +334,48 @@ fn a_hand_deleted_worktree_does_not_lose_its_put_aside_edits() {
     }
 }
 
+fn a_newline_in_a_checkout_path_is_preserved() {
+    let stopped = Stopped::new("merge");
+    let repo = &stopped.fixture.repo;
+    let checkout = repo.parent().unwrap().join("checkout\nwith-newline");
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            checkout.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let admin = PathBuf::from(git(&checkout, &["rev-parse", "--absolute-git-dir"]));
+    fs::copy(&stopped.autostash, admin.join("MERGE_AUTOSTASH")).unwrap();
+
+    for delete in [false, true] {
+        let result = stopped.collect(delete);
+        assert!(
+            result.reports.iter().all(|report| report.path != checkout),
+            "{result:?}"
+        );
+        assert!(checkout.join(".git").is_file());
+    }
+    fs::remove_dir_all(&checkout).unwrap();
+    let result = stopped.collect(true);
+    let report = result
+        .reports
+        .iter()
+        .find(|report| report.path == checkout)
+        .unwrap();
+    assert_eq!(report.action, "saved_autostash", "{report:?}");
+    let recovery = report.recovery.as_ref().unwrap();
+    assert_restores(
+        repo,
+        &format!("{}^1", recovery.location),
+        &recovery.location,
+        "newline",
+    );
+}
+
 fn a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune() {
     for backend in ["--merge", "--apply", "merge"] {
         let stopped = Stopped::new(backend);
@@ -503,6 +545,10 @@ fn autostash_gc_contracts() {
             (
                 "a_hand_deleted_worktree_does_not_lose_its_put_aside_edits",
                 a_hand_deleted_worktree_does_not_lose_its_put_aside_edits,
+            ),
+            (
+                "a_newline_in_a_checkout_path_is_preserved",
+                a_newline_in_a_checkout_path_is_preserved,
             ),
             (
                 "a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune",
