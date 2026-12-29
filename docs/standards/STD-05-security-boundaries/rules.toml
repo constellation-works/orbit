@@ -135,6 +135,7 @@ check = "local"
 state = "live"
 cluster = "Secrets and redaction"
 added = { version = 1, date = "2026-09-26" }
+changed = { version = 5, date = "2026-12-28" }
 origin = "incident"
 refs = ["F2026-08-081", "ORB-12084"]
 check = "local"
