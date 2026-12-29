@@ -274,18 +274,6 @@ pub(super) struct LinkedManualDelivery {
     pub(super) at: DateTime<Utc>,
 }
 
-/// What a manual link says about the delivery, for readers that settle
-/// nothing on it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LinkedDeliveryHead {
-    pub(crate) pull_request: u64,
-    pub(crate) url: String,
-    pub(crate) head: String,
-    /// The operator's own link, which approves the head. A session's link
-    /// approves nothing.
-    pub(crate) by_operator: bool,
-}
-
 impl LinkedManualDelivery {
     /// The clause a settlement's landing note adds for this link.
     pub(super) fn landing_clause(&self) -> String {
@@ -297,6 +285,18 @@ impl LinkedManualDelivery {
             self.link.lineage_summary()
         )
     }
+}
+
+/// What a manual link says about the delivery, for readers that settle
+/// nothing on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedDeliveryHead {
+    pub(crate) pull_request: u64,
+    pub(crate) url: String,
+    pub(crate) head: String,
+    /// The operator's own link, which approves the head. A session's link
+    /// approves nothing.
+    pub(crate) by_operator: bool,
 }
 
 /// The forge's answer for the pull request an operator is linking, read
