@@ -339,8 +339,10 @@ pub(super) fn check_waiting_recommendation(
 /// through: recording it would close the request on advice that no longer
 /// holds. `request` is the local read that located the request, and
 /// `answer_id` the answer pressed. Call it with no task lock held, because the
-/// check can read the forge. A check that cannot be made refuses nothing, and
-/// a request that no longer applies is left to the locked admission.
+/// check can read the forge, and raise its refusal only once the locked
+/// admission has accepted the request and the caller. A check that cannot be
+/// made refuses nothing, and a request that no longer applies is left to the
+/// locked admission.
 pub(super) fn ensure_waiting_advice_holds(
     rt: &Run,
     request: &DecisionRequest,

@@ -96,7 +96,7 @@ routing across hosts in full.
 
 | Command | Purpose |
 |---|---|
-| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. `--delivery-pr` with `--delivery-head` links a pull request you opened by hand, so its merge settles the task. |
+| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. `--delivery-pr` with `--delivery-head` links a pull request you opened by hand, so its merge settles the task (operator only by default; optional owning-host opt-in via `machine.delivery.agent_link` — see [Recover a failed delivery](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened)). |
 | `orbit task repilot <id>` | Request one new [task-pilot](/how-to/continuous-delivery/#1-prepare-proposed-work) assessment. `--full` runs a full assessment instead of a re-check. |
 | `orbit task locks list\|contention\|reserve` \| `release <reservation_id>` | Inspect, reserve, and release the file locks that gate parallel dispatch. |
 | `orbit task review-reset <id> --lineage <lineage> --reason <text>` | Reset one review lineage's budget. |
@@ -112,7 +112,7 @@ routing across hosts in full.
 | Command | Purpose |
 |---|---|
 | `orbit task revoke-handoff <handoff_id>` | Operator only, on the owner: revoke an accepted handoff's completion authority. |
-| `orbit task settle-merged [id]` | Settle tasks to `done` whose delivery pull request merged outside Orbit, or whose hand-opened pull request an operator linked with `orbit task update --delivery-pr`. `--recovered-claim` settles a follower delivery rescued by hand. |
+| `orbit task settle-merged [id]` | Settle tasks to `done` whose delivery pull request merged outside Orbit, or whose hand-opened pull request was linked with `orbit task update --delivery-pr` — by an operator by default, or by an identified agent session when the owning host enables `machine.delivery.agent_link` (see [settlement conditions](/how-to/recover-delivery/#when-the-linked-task-settles)). `--recovered-claim` settles a follower delivery rescued by hand. |
 | `orbit task archive <id> [--force]` | Archive a task in any status. A live local run requires `--force`. Restore with `orbit task update <id> --status <status> --force`. |
 
 For when to use the recovery commands, see
