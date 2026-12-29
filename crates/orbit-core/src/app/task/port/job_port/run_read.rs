@@ -11,7 +11,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::{JobRun, PipelineState, RunDeliveryObservation};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::app::task::TaskRow;
 
