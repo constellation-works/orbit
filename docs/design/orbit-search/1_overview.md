@@ -5,7 +5,7 @@ title: "Task Search — Overview"
 id: DS-05
 owner: codex
 created_date: 2026-05-09
-updated_date: 2026-12-28
+updated_date: 2026-12-29
 last_validated: 2026-12-12
 status: Accepted
 stage: shipped
@@ -38,17 +38,24 @@ accepted handoff, and any deferred branch observation it lands in the same
 commit) re-indexes its task from the settled row before returning, so the
 recorded sidecar coverage — comment bodies and artifact paths — vouches only
 for chunks the index currently holds. A replayed claim mutation commits
-nothing and leaves the index untouched. Indexing reads the current task and
-sidecars under a per-task search-index lock rather than holding the task-commit
-boundary or bundle lock during the index write, so an older attempt cannot
-replace newer text and index contention does not stall unrelated reads or
-admissions. If the sidecar row cannot be read, a readable current task is
-indexed without sidecar coverage and any pending repair remains due.
+nothing and leaves the index untouched. Indexing runs outside the task commit boundary, task bundle write lock, and
+seat admission: ordinary task updates defer indexing into their post-lock
+effects, and any record write inside an active commit-boundary section defers
+indexing until the outermost boundary section exits and releases all host,
+partition, and bundle locks. Once outside those sections, indexing reads the
+current task and sidecars under a per-task sharded search-index lock
+(`.search-index-locks/shard-XX`) and writes to `semantic.db`, so an older
+attempt cannot replace newer text and SQLite contention cannot stall unrelated
+reads, task locks, or same-partition admissions. If the sidecar row cannot be
+read, a readable current task is indexed without sidecar coverage and any
+pending repair remains due.
 Paragraph-first word chunks are bounded to 256 words;
 long paragraphs overlap by 32 words. SQLite triggers maintain the external-content
 `corpus_fts` table over `chunks`. Each task replacement and a complete task rebuild
 are transactional. If index contention outlasts the busy timeout, the saved
-task gets a durable repair mark; when the host clock is installed and enabled
+task records a durable repair mark in a brief boundary entry and then probes
+the host clock manager outside task and partition sections before emitting its
+warning; when the host clock is installed and enabled
 (schedulable), the owner scheduler retries from its current state, continuing
 past an unreadable task and stopping the pass after one busy timeout or at the
 tick deadline. When no scheduled sweep is active on the host (clock not
