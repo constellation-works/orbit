@@ -1,13 +1,11 @@
-#![expect(
-    clippy::arbitrary_source_item_ordering,
-    reason = "the `gh_tool` re-export must follow the `macro_rules!` that defines it, because textual macro scope reaches only later items"
-)]
+mod declaration;
 
 use super::*;
 use crate::github_quota::GithubCaller;
 
 pub use crate::gh_request::gh_exec_request;
 pub(super) use crate::tool::tool_param;
+pub(super) use declaration::gh_tool;
 
 /// The checkout a repository-scoped `gh` call made through a registered tool
 /// runs in: the caller's selected workspace, else its cwd.
@@ -61,94 +59,6 @@ pub(super) fn gh_schema(name: &str, description: &str, parameters: Vec<ToolParam
         additional_properties: None,
     }
 }
-
-/// Declares one `gh` tool. `execution_kind` is required: every tool states
-/// whether it only reads (`ReadOnly`) or may change something (`Mutating`), so
-/// a new tool cannot inherit the fail-closed default by omission.
-macro_rules! gh_tool {
-    (
-        $vis:vis struct $name:ident;
-        name: $tool_name:expr;
-        description: $description:expr;
-        parameters: [$($param:expr),* $(,)?];
-        execution_kind: $kind:ident;
-        request: |$request_ctx:ident, $request_input:ident| $request:block
-        response: |$response_ctx:ident, $response_input:ident, $result:ident| $response:block
-    ) => {
-        $vis struct $name;
-
-        impl $name {
-            /// The `gh` request this tool executes for `input` under `ctx`.
-            pub(crate) fn exec_request(
-                &self,
-                ctx: &crate::ToolContext,
-                input: &serde_json::Value,
-            ) -> Result<orbit_exec::ExecRequest, orbit_common::OrbitError> {
-                let $request_ctx = ctx;
-                let $request_input = input;
-                $request
-            }
-        }
-
-        impl crate::Tool for $name {
-            fn schema(&self) -> orbit_types::tool::ToolSchema {
-                crate::builtin::github::gh_schema($tool_name, $description, vec![$($param),*])
-            }
-
-            fn execution_kind(&self) -> crate::ToolExecutionKind {
-                crate::ToolExecutionKind::$kind
-            }
-
-            fn execute(
-                &self,
-                ctx: &crate::ToolContext,
-                input: serde_json::Value,
-            ) -> Result<serde_json::Value, orbit_common::OrbitError> {
-                let req = self.exec_request(ctx, &input)?;
-                let exec_result = crate::github_quota::run_gh_request(
-                    &ctx.env, crate::builtin::github::quota_caller(ctx),
-                    &req,
-                )?;
-                let $response_ctx = ctx;
-                let $response_input = &input;
-                let $result = &exec_result;
-                $response
-            }
-        }
-    };
-    (
-        $vis:vis struct $name:ident;
-        name: $tool_name:expr;
-        description: $description:expr;
-        parameters: [$($param:expr),* $(,)?];
-        execution_kind: $kind:ident;
-        execute: |$execute_ctx:ident, $execute_input:ident| $execute:block
-    ) => {
-        $vis struct $name;
-
-        impl crate::Tool for $name {
-            fn schema(&self) -> orbit_types::tool::ToolSchema {
-                crate::builtin::github::gh_schema($tool_name, $description, vec![$($param),*])
-            }
-
-            fn execution_kind(&self) -> crate::ToolExecutionKind {
-                crate::ToolExecutionKind::$kind
-            }
-
-            fn execute(
-                &self,
-                ctx: &crate::ToolContext,
-                input: serde_json::Value,
-            ) -> Result<serde_json::Value, orbit_common::OrbitError> {
-                let $execute_ctx = ctx;
-                let $execute_input = input;
-                $execute
-            }
-        }
-    };
-}
-
-pub(super) use gh_tool;
 
 /// The read-only GitHub discovery surface.
 ///
