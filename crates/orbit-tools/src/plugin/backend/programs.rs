@@ -1,3 +1,5 @@
+use orbit_types::plugin::{escape_terminal_control, posix_shell_word};
+
 use super::*;
 
 /// Host persistence for followed grants. The runtime serializes refreshes
@@ -151,6 +153,26 @@ pub(crate) struct ResolvedProgramEntry {
 /// (`uv`), rather than an absolute path it runs as written.
 pub(super) fn is_bare_program_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\0']) && name != "." && name != ".."
+}
+
+/// The step that records `plugin`'s followed `programs` again. It names every
+/// one, because `enable` pins each program it is not told to follow, and it is
+/// a command only when every name can be quoted for a shell.
+pub fn follow_step<'a>(plugin: &str, programs: impl Iterator<Item = &'a str> + Clone) -> String {
+    let quoted: Option<String> = programs
+        .clone()
+        .map(|name| posix_shell_word(name).map(|word| format!(" --follow={word}")))
+        .collect();
+    match quoted {
+        Some(flags) => format!("run `orbit plugin enable {plugin}{flags}`"),
+        None => {
+            let names: Vec<_> = programs.map(escape_terminal_control).collect();
+            format!(
+                "enable the plugin again and follow each of these programs: {}",
+                names.join(", ")
+            )
+        }
+    }
 }
 
 /// Flag each granted bare name whose lookup on `search_path` now reaches a

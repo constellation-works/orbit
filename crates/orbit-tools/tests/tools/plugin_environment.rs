@@ -230,6 +230,19 @@ impl FollowFixture {
 }
 
 #[test]
+fn the_step_to_follow_programs_is_a_command_only_when_a_shell_reads_it_right() {
+    let step = |names: &[&str]| orbit_tools::plugin::follow_step("env", names.iter().copied());
+    assert_eq!(
+        step(&["uv", "-tool", "two words"]),
+        "run `orbit plugin enable env --follow=uv --follow=-tool --follow='two words'`"
+    );
+    assert_eq!(
+        step(&["uv", "odd\nname"]),
+        "enable the plugin again and follow each of these programs: uv, odd\\nname"
+    );
+}
+
+#[test]
 fn caller_credentials_require_a_plugin_env_pass_request_and_grant_for_both_transports() {
     // A value available to the host but omitted by the caller's policy must
     // not be recovered from ambient state when an explicit snapshot exists.
@@ -846,7 +859,7 @@ fn followed_program_refuses_a_plugin_writable_link_or_symlink_hop() {
     assert!(
         error
             .to_string()
-            .contains("orbit plugin enable env-fixture --follow aliasprog"),
+            .contains("orbit plugin enable env-fixture --follow=aliasprog"),
         "{error}"
     );
 
