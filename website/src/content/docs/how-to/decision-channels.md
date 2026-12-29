@@ -110,9 +110,15 @@ An act request is reused only when the filer, the ordered act digests (compared
 per answer, in order) and the target bindings all match. The bindings record, at
 the raise:
 
-- for a call to a tool that routes by task ID, the task it targets: its
-  revision (a digest of its description and acceptance criteria) and its status.
-  The task is the call's `id` input, or `task_id` when `id` is absent;
+- for a call to `orbit.task.update`, `orbit.task.repilot`, `orbit.task.reject`,
+  `orbit.task.delete`, `orbit.task.artifact.put`, `orbit.task.review_reset`,
+  `orbit.task.reconcile_review`, `orbit.task.requeue` or
+  `orbit.task.resume_delivery`, the task it targets: its revision (a digest of
+  its description and acceptance criteria) and its status, which Orbit compares
+  as well. The task is the call's `id` input, or `task_id` when `id` is absent;
+  a call with both `id` and `task_id` is refused.
+  `orbit.task.block_triage`, `orbit.workflow.land` and `orbit.workflow.refresh`
+  take a task ID but record no task binding;
 - for an `orbit.config.set` call, the setting's `key` and the value it holds
   before the write (`unset` when none).
 
