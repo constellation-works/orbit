@@ -141,12 +141,23 @@ An act request is reused only when the filer, the ordered act digests (per
 answer, in answer order) and the target bindings match, ignoring wording and
 `topic`; a supplied `task_id` limits the match to that task.
 
-If only the bindings moved, a raise naming that holder replaces the stale
-request, and a raise with no `task_id` retires a stale holder Orbit filed itself
-and files a new one ([Acts](tool-surface-decisions-acts.md#raising) has the
-conditions). Otherwise a task holds one open agent-raised request: a raise on a
-task holding another is refused until answered. A digest approval does not
-count.
+On a raise without `task_id`, a current exact match is returned before Orbit
+considers stale requests. A stale request with the same filer and ordered act
+digests can therefore remain open when a current exact match is reused.
+
+If no current exact match exists and only the bindings moved, a raise naming a
+holder replaces its stale request only when every open agent-raised request on
+that holder is a stale act request from the same filer with the same ordered act
+digests.
+
+A raise with no `task_id` retires matching stale requests only on holders Orbit
+filed itself; stale requests on other tasks stay open. This holder-less stale
+pass runs before admission. Caps and the configured-human-crew requirement can
+refuse a new holder after stale requests have been superseded, leaving no new
+holder.
+
+Otherwise, a task holds one open agent-raised request: a raise on a task holding
+another is refused until answered. A digest approval does not count.
 
 Open agent-raised requests are capped at 20 per workspace, 5 per resolved writer
 label across sessions, and 5 per MCP session (raises with no session skip it). Past
