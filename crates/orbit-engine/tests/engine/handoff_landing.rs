@@ -3951,9 +3951,10 @@ scenario_family! {
         a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping,
 }
 
-/// A completion deadline expiring in `refresh_base` or `wait_for_current_gates`
-/// propagates to `settle_failure` and holds behind `ForgeObservationUnavailable`
-/// instead of being converted by `stop_on` into an unheld `OrbitError::Execution`.
+/// An expired persisted base-update reservation in `refresh_base` holds as
+/// `CompletionBudgetExpired` with no waiting gate, while a fresh attempt
+/// deadline expiring in `wait_for_current_gates` propagates to `settle_failure`
+/// and holds behind `ForgeObservationUnavailable`.
 fn a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping() {
     // 1. refresh_base: expired non-skipped base-update reservation.
     let (_sb, forge, head, base) = forge_fixture(false, false);
@@ -3974,23 +3975,31 @@ fn a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping()
         PR_BASE_UPDATE_RESERVED_EVENT,
         Some(serde_json::to_string(&expired).unwrap()),
     ));
-    let error = land_now(&forge).expect_err("refresh_base expiry holds");
+    let error = land_now(&forge).expect_err("refresh_base expired reservation holds");
     assert!(
         matches!(
             error,
             OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                refusal: DeliveryRefusal::CompletionBudgetExpired,
                 ..
             }
         ),
-        "refresh_base: expected ForgeObservationUnavailable hold, got {error:?}"
+        "refresh_base: expected CompletionBudgetExpired hold, got {error:?}"
     );
     let refusal: OwnerLandingRefusal = serde_json::from_str(&forge.last_evidence()).unwrap();
-    assert_eq!(
-        refusal.waiting_gate,
-        Some(LandingWaitGate::ForgeObservationUnavailable)
+    assert_eq!(refusal.waiting_gate, None);
+    assert_eq!(refusal.observation["base_update_reservation_expired"], true);
+    assert_eq!(refusal.observation["reservation_deadline_ms"], 1);
+    assert_eq!(refusal.observation["reservation_cause"], "absent_emission");
+    assert_contains(
+        &refusal.reason.value,
+        &[
+            "persisted base-update reservation",
+            "absent_emission",
+            "will not retry automatically",
+        ],
+        "refresh_base expired reservation reason",
     );
-    assert_eq!(refusal.observation["completion_budget_expired"], true);
     forge.assert_none(&["pr.merge"], "refresh_base expiry");
 
     // 2. wait_for_current_gates: adopted branch update hits expired ci.current_gates.

@@ -18,7 +18,7 @@ use crate::executor::automation::vcs::delivery::landing::observe::{
     ensure_no_earlier_merged_pr, observe_candidate,
 };
 use crate::executor::automation::vcs::delivery::landing::record::{
-    behind_base, complete, record, refuse_pr,
+    behind_base, complete, hold_pr, record, refuse_pr,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
     completion_budget_expired, hold_forge_unavailable, quota_failure, transport_failure,
@@ -66,10 +66,22 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             diagnose,
         )
         .map_err(|error| {
-            if transport_failure(&error)
-                || quota_failure(&error).is_some()
-                || completion_budget_expired(&error)
-            {
+            if transport_failure(&error) || quota_failure(&error).is_some() {
+                error
+            } else if completion_budget_expired(&error) {
+                if !context.intent_open.get()
+                    && !context.write_outcome_unknown()
+                    && let Ok(Some(reservation)) = base_refresh::expired_reservation(
+                        self.host,
+                        &context.task_id,
+                        &context.candidate.repository,
+                        self.number,
+                    )
+                {
+                    return self
+                        .hold_expired_base_update_reservation(&reservation)
+                        .unwrap_or(error);
+                }
                 error
             } else {
                 self.stop_on(error)
@@ -201,6 +213,51 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             // read, so it never reaches this phase.
             PrMergeState::Merged | PrMergeState::Mergeable | PrMergeState::Pending => Ok(()),
         }
+    }
+
+    fn hold_expired_base_update_reservation(
+        &self,
+        reservation: &orbit_types::workflow::PrBaseUpdateReservation,
+    ) -> Result<OrbitError, OrbitError> {
+        let cause = reservation
+            .evidence
+            .get("cause")
+            .and_then(Value::as_str)
+            .unwrap_or("unspecified");
+        let no_write = if self.context.wrote() {
+            "no merge was sent"
+        } else {
+            "no merge or other external write was sent"
+        };
+        let mut observation = json!({
+            "base_update_reservation_expired": true,
+            "reservation_execution": reservation.execution,
+            "reservation_deadline_ms": reservation.deadline_ms,
+            "reservation_head_sha": reservation.head_sha,
+            "reservation_base_sha": reservation.base_sha,
+            "reservation_pr_number": reservation.pr_number,
+        });
+        if let Some(cause) = reservation.evidence.get("cause").and_then(Value::as_str) {
+            observation["reservation_cause"] = json!(cause);
+        }
+        let reason = format!(
+            "pull request #{} could not be landed: persisted base-update reservation \
+             (cause `{cause}`, execution `{}`, deadline_ms {}) is already expired; {no_write}, so \
+             the candidate stays in review; the reservation keeps its original deadline, so the \
+             owner waiting-gate sweep will not retry automatically while it remains expired \
+             (an already-merged exact head can still settle through readback; otherwise inspect \
+             the pull request and reservation before explicit recovery with `orbit task \
+             recover-claim`)",
+            self.pr_number, reservation.execution, reservation.deadline_ms
+        );
+        hold_pr(
+            self.host,
+            self.context,
+            &observation,
+            false,
+            DeliveryRefusal::CompletionBudgetExpired,
+            &reason,
+        )
     }
 
     /// The stop for a merge the final base read refused.

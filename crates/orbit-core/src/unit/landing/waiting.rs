@@ -2,14 +2,44 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_types::workflow::handoff::{LandingAttempt, LandingRetryRequest, LandingStopEvidence};
+use orbit_types::workflow::handoff::{
+    HandoffDelivery, LandingAttempt, LandingRetryRequest, LandingStopEvidence, LandingWaitGate,
+};
+use orbit_types::workflow::latest_bounded_pr_base_update_reservation;
 
 use super::LandingDispatch;
 use super::context;
 use super::dispatch;
 use super::retry;
-use crate::app::task::EngineHostPort;
+use crate::app::task::{EngineHostPort, get_task_history};
 use crate::runtime::Run;
+
+fn has_expired_base_update_reservation(
+    rt: &Run,
+    context: &orbit_engine::HandoffLandingContext,
+    now: DateTime<Utc>,
+) -> Result<bool, OrbitError> {
+    let HandoffDelivery::PullRequest { number } = context.candidate.delivery else {
+        return Ok(false);
+    };
+    let history = get_task_history(rt.stored(), &context.task_id)?;
+    let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
+    match latest_bounded_pr_base_update_reservation(&history, &context.candidate.repository, number)
+    {
+        Ok(Some(prior)) => Ok(prior.deadline_ms <= now_ms),
+        Ok(None) => Ok(false),
+        Err(why) => {
+            tracing::warn!(
+                task_id = %context.task_id,
+                handoff_id = %context.handoff_id,
+                reason = %why,
+                "owner landing sweep: skipping waiting-gate retry with unreadable base-update \
+                 reservation history"
+            );
+            Ok(true)
+        }
+    }
+}
 
 pub(super) fn retry_waiting_landing(
     rt: &Run,
@@ -37,6 +67,11 @@ pub(super) fn retry_waiting_landing(
         return Ok(None);
     };
     let context = context::handoff_landing_context(rt.stored(), &attempt.handoff_id)?;
+    if gate == LandingWaitGate::ForgeObservationUnavailable
+        && has_expired_base_update_reservation(rt, &context, now)?
+    {
+        return Ok(None);
+    }
     if !orbit_engine::landing_wait_gate_cleared(&rt.engine_host(), &context, gate)? {
         return Ok(None);
     }

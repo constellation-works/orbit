@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::PR_BASE_INHERITED_REFRESH_CAUSE;
 use crate::plugin::is_full_commit_id;
 use crate::task::TaskHistoryEntry;
 
@@ -107,6 +108,32 @@ pub fn pr_base_update_reservations(
             Ok(reservation)
         })
         .collect()
+}
+
+/// Returns the latest persisted base-update reservation matching `repository`
+/// and `pr_number` that still bounds retries by its original deadline.
+///
+/// Base-inherited and auto-fix refreshes (`base_inherited_refresh`,
+/// `inherited`, `auto_fix_landed`) manage their own later retries, so when the
+/// latest matching reservation carries one of those causes this returns
+/// `Ok(None)`.
+pub fn latest_bounded_pr_base_update_reservation(
+    history: &[TaskHistoryEntry],
+    repository: &str,
+    pr_number: u64,
+) -> Result<Option<PrBaseUpdateReservation>, String> {
+    Ok(pr_base_update_reservations(history)?
+        .into_iter()
+        .rev()
+        .find(|row| {
+            row.repository == repository && row.pr_number.parse::<u64>().ok() == Some(pr_number)
+        })
+        .filter(|row| {
+            !matches!(
+                row.evidence.get("cause").and_then(Value::as_str),
+                Some(PR_BASE_INHERITED_REFRESH_CAUSE | "inherited" | "auto_fix_landed")
+            )
+        }))
 }
 
 /// One update per repository/PR, or at most three for one handoff's

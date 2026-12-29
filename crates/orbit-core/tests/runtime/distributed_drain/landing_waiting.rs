@@ -1150,6 +1150,180 @@ print(json.dumps(out))
     std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+fn an_expired_absent_emission_reservation_stays_in_review_without_automatic_retries() {
+    use orbit_engine::ReviewGate;
+    use orbit_types::workflow::handoff::{OwnerLandingRefusal, OwnerLandingRefusalKind};
+    use orbit_types::workflow::{DeliveryRefusal, PrBaseUpdateAdmission, PrBaseUpdateReservation};
+
+    let admit_expired = |fixture: &WaitingOwner| {
+        let runtime = &fixture.owner.pair.wire.owner;
+        let host = orbit_core::test_support::EngineHost::new(runtime);
+        let context = ReviewGate::handoff_landing_context(&host, &fixture.handoff).unwrap();
+        let request = PrBaseUpdateReservation {
+            execution: context.handoff_id.clone(),
+            repository: context.candidate.repository.clone(),
+            pr_number: "42".into(),
+            head_sha: context.candidate.candidate.commit.clone(),
+            head_branch: context.candidate.source_branch.clone(),
+            base_branch: context.candidate.base_branch.clone(),
+            base_sha: context.candidate.base.commit.clone(),
+            deadline_ms: 1,
+            evidence: json!({"cause": "absent_emission"}),
+        };
+        assert!(matches!(
+            ReviewGate::admit_handoff_base_update(&host, &fixture.handoff, &request).unwrap(),
+            PrBaseUpdateAdmission::Reserved
+        ));
+    };
+
+    // 1. Fresh landing against an eligible, readable, unmerged PR with an
+    // expired persisted absent-emission reservation records a held stop with
+    // no waiting gate, and subsequent sweeps keep the attempt and retry budget
+    // intact.
+    let fixture = WaitingOwner::new();
+    admit_expired(&fixture);
+    fixture.phase("green");
+    let err = fixture
+        .land_once()
+        .expect_err("expired absent-emission reservation must hold landing");
+    assert!(
+        matches!(
+            err,
+            orbit_common::OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::CompletionBudgetExpired,
+                ..
+            }
+        ),
+        "expected CompletionBudgetExpired hold, got {err:?}"
+    );
+    let stopped = fixture.attempt();
+    assert_eq!(stopped.state, LandingAttemptState::Stopped);
+    assert_eq!(stopped.attempt, 1);
+    let evidence: Value = serde_json::from_str(stopped.evidence.as_deref().unwrap()).unwrap();
+    assert!(evidence["waiting_gate"].is_null(), "{evidence}");
+    assert_eq!(
+        evidence["observation"]["base_update_reservation_expired"],
+        json!(true),
+        "{evidence}"
+    );
+    assert_eq!(
+        evidence["observation"]["reservation_deadline_ms"],
+        json!(1),
+        "{evidence}"
+    );
+    assert_eq!(
+        evidence["observation"]["reservation_cause"],
+        json!("absent_emission"),
+        "{evidence}"
+    );
+    let reason = evidence["reason"]["value"].as_str().unwrap();
+    assert!(
+        reason.contains("persisted base-update reservation")
+            && reason.contains("absent_emission")
+            && reason.contains("will not retry automatically"),
+        "{reason}"
+    );
+    assert!(!fixture.forge.join("merged").exists());
+    fixture.owner.finish_landing_worker(
+        stopped.job_run_id.as_deref().unwrap(),
+        JobRunState::Cancelled,
+    );
+    let due = stopped.updated_at + TimeDelta::seconds(60);
+    assert!(fixture.dispatch(due).is_empty());
+    assert!(fixture.dispatch(due + TimeDelta::hours(1)).is_empty());
+    assert_eq!(fixture.attempt(), stopped);
+    assert_eq!(
+        task::get_task(fixture.owner.pair.wire.owner.stored(), &fixture.task)
+            .unwrap()
+            .status,
+        TaskStatus::Review
+    );
+    let history =
+        task::get_task_history(fixture.owner.pair.wire.owner.stored(), &fixture.task).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "landing_retry_reserved")
+            .count(),
+        0
+    );
+
+    // 2. A stop persisted before this fix with `waiting_gate:
+    // forge_observation_unavailable` and `completion_budget_expired: true`
+    // alongside the same expired reservation also stays parked on the sweep.
+    let legacy = WaitingOwner::new();
+    admit_expired(&legacy);
+    legacy.phase("green");
+    let mut legacy_stopped = legacy.attempt();
+    let legacy_run = legacy_stopped.job_run_id.clone().unwrap();
+    legacy_stopped.state = LandingAttemptState::Stopped;
+    legacy_stopped.evidence = Some(
+        serde_json::to_string(&OwnerLandingRefusal {
+            schema_version: 1,
+            kind: OwnerLandingRefusalKind::OwnerLandingRefusal,
+            reason: orbit_types::workflow::handoff::LandingRefusalReason {
+                value: "pull request #42 could not be landed: completion deadline expired".into(),
+                original_chars: 0,
+                truncated: false,
+            },
+            repairable: false,
+            waiting_gate: Some(LandingWaitGate::ForgeObservationUnavailable),
+            accepted: json!({}),
+            owner_owed: json!([]),
+            observation: json!({"completion_budget_expired": true, "passes": 1}),
+            workflow_prerequisites: json!({"state": "not_collected"}),
+            emission_proof: json!({"state": "not_collected"}),
+            requeue: None,
+        })
+        .unwrap(),
+    );
+    let runtime = &legacy.owner.pair.wire.owner;
+    runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .with_transaction(|tx| {
+            let changed = tx
+                .connection()
+                .execute(
+                    "UPDATE task_coordination_rows SET payload_json=?1 \
+                     WHERE workspace_id=?2 AND kind='distributed-landing-attempt-v1' \
+                     AND row_id=?3",
+                    rusqlite::params![
+                        serde_json::to_string(&legacy_stopped).unwrap(),
+                        runtime.base().workspace_id().unwrap(),
+                        legacy.handoff
+                    ],
+                )
+                .unwrap();
+            assert_eq!(changed, 1);
+            Ok(())
+        })
+        .unwrap();
+    legacy
+        .owner
+        .finish_landing_worker(&legacy_run, JobRunState::Cancelled);
+    let due = legacy_stopped.updated_at + TimeDelta::seconds(60);
+    assert!(legacy.dispatch(due).is_empty());
+    assert!(legacy.dispatch(due + TimeDelta::hours(1)).is_empty());
+    assert_eq!(legacy.attempt(), legacy_stopped);
+    assert_eq!(
+        task::get_task(runtime.stored(), &legacy.task)
+            .unwrap()
+            .status,
+        TaskStatus::Review
+    );
+    assert!(!legacy.forge.join("merged").exists());
+    let history = task::get_task_history(runtime.stored(), &legacy.task).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "landing_retry_reserved")
+            .count(),
+        0
+    );
+}
+
 crate::scenario_table!(
     automatic_waiting_landing_scenarios,
     waiting_gates_resume_and_land_the_same_handoff,
@@ -1158,5 +1332,6 @@ crate::scenario_table!(
     a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox,
     a_final_base_read_lost_to_the_network_waits_and_retries,
     an_invalidated_pending_landing_does_not_starve_later_landings,
-    handoff_stops_when_an_earlier_recorded_pr_already_merged_into_landing_branch
+    handoff_stops_when_an_earlier_recorded_pr_already_merged_into_landing_branch,
+    an_expired_absent_emission_reservation_stays_in_review_without_automatic_retries
 );
