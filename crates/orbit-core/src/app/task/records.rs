@@ -112,25 +112,52 @@ pub(crate) struct TaskRecordService<'a> {
 
 impl TaskRecordService<'_> {
     pub(crate) fn repair_search(&self, deadline: Option<Instant>) -> Result<(), OrbitError> {
-        if self.stores.lexical_index()?.is_read_only() {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Ok(());
         }
-        for id in self.stores.task_coordination().pending_search_repairs()? {
+        let pending = self.stores.task_coordination().pending_search_repairs()?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        match deadline {
+            Some(deadline) if Instant::now() >= deadline => Ok(()),
+            Some(deadline) => orbit_common::storage::sqlite::with_sqlite_deadline(deadline, || {
+                // Do not wait for a shared lazy open or its connection mutex. The
+                // dedicated handle and its busy handler live only inside this scope.
+                let Some(index) = self.stores.open_repair_index()? else {
+                    return Ok(());
+                };
+                self.repair_search_with_index(&index, Some(deadline), pending)
+            }),
+            None => self.repair_search_with_index(self.stores.lexical_index()?, None, pending),
+        }
+    }
+
+    fn repair_search_with_index(
+        &self,
+        index: &orbit_search::LexicalIndex,
+        deadline: Option<Instant>,
+        pending: Vec<String>,
+    ) -> Result<(), OrbitError> {
+        if index.is_read_only() {
+            return Ok(());
+        }
+        for id in pending {
             if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                orbit_common::tracing::debug!(
-                    target: "orbit.search.indexer",
-                    "search repair pass stopped at the tick deadline"
-                );
                 break;
             }
-            if let Err(error) = self.index_current_task(&id) {
-                let busy = error.is_lock_busy();
+            let mut database_busy = false;
+            let result = self.index_current_task_with_index(
+                &id,
+                index,
+                deadline.is_some(),
+                &mut database_busy,
+            );
+            if let Err(error) = result {
                 orbit_common::tracing::warn!(
                     task_id = %id, %error, "search repair failed; retrying on the next pass"
                 );
-                // While the search database is contended, avoid spending one
-                // busy timeout per remaining pending task on this tick.
-                if busy {
+                if database_busy {
                     break;
                 }
             }
@@ -147,9 +174,17 @@ impl TaskRecordService<'_> {
         if index.is_read_only() {
             return Ok(false);
         }
+        self.index_current_task_with_index(id, index, false, &mut false)
+    }
+
+    fn index_current_task_with_index(
+        &self,
+        id: &str,
+        index: &orbit_search::LexicalIndex,
+        skip_contended_shard: bool,
+        database_busy: &mut bool,
+    ) -> Result<bool, OrbitError> {
         if TaskCommitBoundary::in_boundary_section() {
-            // Never wait on SQLite or acquire the search-index lock while a
-            // task-commit boundary section is held on this thread.
             return Err(OrbitError::StorageLockBusy {
                 layer: StorageLayer::Store,
                 message: format!(
@@ -158,18 +193,24 @@ impl TaskRecordService<'_> {
             });
         }
         let lock_target = search_lock_target(self.stores.search_index_path(), id);
-        with_exclusive_file_lock_options(
-            &lock_target,
-            "task search index",
-            FileLockOptions::default(),
-            || self.index_current_task_locked(id, index),
-        )
+        let options = FileLockOptions {
+            timeout: if skip_contended_shard {
+                std::time::Duration::ZERO
+            } else {
+                FileLockOptions::default().timeout
+            },
+            ..FileLockOptions::default()
+        };
+        with_exclusive_file_lock_options(&lock_target, "task search index", options, || {
+            self.index_current_task_locked(id, index, database_busy)
+        })
     }
 
     fn index_current_task_locked(
         &self,
         id: &str,
         index: &orbit_search::LexicalIndex,
+        database_busy: &mut bool,
     ) -> Result<bool, OrbitError> {
         const MAX_RETRIES: usize = 3;
         for _ in 0..MAX_RETRIES {
@@ -189,7 +230,9 @@ impl TaskRecordService<'_> {
                     // keeping any pending repair due.
                     return match self.store.get_task(id) {
                         Ok(Some(task)) => {
-                            index.store()?.index_task(&task)?;
+                            index.store()?.index_task(&task).inspect_err(|error| {
+                                *database_busy = error.is_lock_busy();
+                            })?;
                             orbit_common::tracing::warn!(
                                 task_id = %id, error = %row_error,
                                 "search repair indexed task fields only; sidecars unreadable, retrying on the next pass"
@@ -214,7 +257,10 @@ impl TaskRecordService<'_> {
             search_index_checkpoint::notify_before_index_write();
             index
                 .store()?
-                .index_task_with_sidecar_text(&row.task, &sidecars)?;
+                .index_task_with_sidecar_text(&row.task, &sidecars)
+                .inspect_err(|error| {
+                    *database_busy = error.is_lock_busy();
+                })?;
             if self
                 .stores
                 .task_coordination()

@@ -110,7 +110,7 @@ pub fn open_private(path: &Path) -> Result<OpenedConnection, OrbitError> {
     // SQLite opens them by path.
     harden_sqlite_files(&path)?;
 
-    let connection = Connection::open_with_flags(
+    let mut connection = Connection::open_with_flags(
         &path,
         OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
@@ -118,6 +118,8 @@ pub fn open_private(path: &Path) -> Result<OpenedConnection, OrbitError> {
             | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )
     .map_err(|error| sqlite_operation_error(Some(&path), "cannot open SQLite database", &error))?;
+    super::configure_busy_handler(&mut connection)
+        .map_err(|error| sqlite_operation_error(Some(&path), "set busy handler", &error))?;
     let pragmas = apply_default_pragmas_for_path(&connection, &path)?;
     if pragmas.write_denied || filesystem_is_read_only(&path)? {
         drop(connection);
@@ -202,8 +204,10 @@ fn apply_default_pragmas_inner(
     }
     let (journal_mode, wal_write_denied) = request_wal_journal_mode(conn, path);
     write_denied |= wal_write_denied;
-    pragma::set(conn, "busy_timeout", &sqlite_busy_timeout_ms())
-        .map_err(|error| sqlite_operation_error(path, "set busy_timeout", &error))?;
+    if !super::has_sqlite_deadline() {
+        pragma::set(conn, "busy_timeout", &sqlite_busy_timeout_ms())
+            .map_err(|error| sqlite_operation_error(path, "set busy_timeout", &error))?;
+    }
     pragma::set(conn, "foreign_keys", &"ON")
         .map_err(|error| sqlite_operation_error(path, "enable foreign keys", &error))?;
     if let Err(error) = pragma::set(conn, "synchronous", &fs_io::sqlite_synchronous("NORMAL")) {

@@ -1381,6 +1381,125 @@ fn search_repair_skips_unreadable_task_and_repairs_later_pending_tasks() {
 }
 
 #[test]
+fn scheduled_search_repair_skips_a_held_shard_and_honors_deadline() {
+    if run_isolated_test(
+        "forge_hold_resume::scheduled_search_repair_skips_a_held_shard_and_honors_deadline",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let mut ids = Vec::new();
+    while ids.len() < 2 {
+        let candidate = task::add_task(
+            &fx.runtime,
+            TaskAddParams {
+                title: format!("repair candidate {}", ids.len()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        if ids.first().is_none_or(|first: &String| {
+            blake3::hash(first.as_bytes()).as_bytes()[0]
+                != blake3::hash(candidate.as_bytes()).as_bytes()[0]
+        }) {
+            ids.push(candidate);
+        }
+    }
+    ids.sort();
+    let stores = fx.runtime.stored().stores();
+    for id in &ids {
+        stores
+            .task_coordination()
+            .set_search_repair_pending(id, true)
+            .unwrap();
+    }
+    let shard = blake3::hash(ids[0].as_bytes()).as_bytes()[0];
+    let target = fx
+        .runtime
+        .base()
+        .persistence()
+        .semantic_db
+        .parent()
+        .unwrap()
+        .join(".search-index-locks")
+        .join(format!("shard-{shard:02x}"));
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _lock = orbit_common::fs::io::hold_exclusive_file_lock_options(
+            &target,
+            "test shard",
+            Default::default(),
+        )
+        .unwrap();
+        ready_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    });
+    ready_rx.recv().unwrap();
+    let started = std::time::Instant::now();
+    task::repair_search_for_test(&fx.runtime, started + std::time::Duration::from_secs(2)).unwrap();
+    let pending = stores.task_coordination().pending_search_repairs().unwrap();
+    assert!(pending.contains(&ids[0]));
+    assert!(!pending.contains(&ids[1]), "a free shard must still repair");
+    let started = std::time::Instant::now();
+    task::repair_search_for_test(&fx.runtime, started + std::time::Duration::from_millis(100))
+        .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&ids[0])
+    );
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+}
+
+#[test]
+fn scheduled_search_repair_bounds_database_busy_by_deadline() {
+    if run_isolated_test(
+        "forge_hold_resume::scheduled_search_repair_bounds_database_busy_by_deadline",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "pending deadline".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stores = fx.runtime.stored().stores();
+    stores
+        .task_coordination()
+        .set_search_repair_pending(&task.id, true)
+        .unwrap();
+    let lock = rusqlite::Connection::open(&fx.runtime.base().persistence().semantic_db).unwrap();
+    lock.execute(
+        "DELETE FROM chunks WHERE source_kind = 'task' AND source_id = ?1",
+        [&task.id],
+    )
+    .unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = std::time::Instant::now();
+    let _ =
+        task::repair_search_for_test(&fx.runtime, started + std::time::Duration::from_millis(150));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&task.id)
+    );
+}
+
+#[test]
 fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair() {
     if run_isolated_test(
         "forge_hold_resume::search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair",
