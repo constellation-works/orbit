@@ -156,6 +156,11 @@ fn completion_refusals_hold_the_run_and_pass_its_parents() {
 /// ordinary way while the run reads its pull request: the forge answers that
 /// read only once the hold is set.
 fn hold_mid_run(fx: &Fixture, task: &str, run: &str) {
+    let pipe = std::process::Command::new("mkfifo")
+        .arg(fx.repo.join("held"))
+        .status()
+        .unwrap();
+    assert!(pipe.success());
     std::thread::scope(|scope| {
         scope.spawn(|| {
             let read = fx.repo.join("deadline-hit");
@@ -164,16 +169,17 @@ fn hold_mid_run(fx: &Fixture, task: &str, run: &str) {
                 assert!(std::time::Instant::now() < gives_up, "the run read nothing");
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            let started = orbit_core::app::run::show_job_run(&fx.runtime, run).unwrap();
-            assert_eq!(started.state, JobRunState::Running);
-            orbit_core::adapter::tool_execution::run_tool(
+            let started = orbit_core::app::run::show_job_run(&fx.runtime, run);
+            let written = orbit_core::adapter::tool_execution::run_tool(
                 &fx.runtime,
                 "orbit.task.update",
                 json!({"id": task, "model": "claude-opus-5-6",
                     "hold": {"reason": "Wait for the vendor", "until": "Release is confirmed"}}),
-            )
-            .expect("an agent holds an unclaimed task");
-            std::fs::write(fx.repo.join("held"), "").unwrap();
+            );
+            // Let the forge answer before judging, so a failure ends the run.
+            std::fs::write(fx.repo.join("held"), "set\n").unwrap();
+            assert_eq!(started.unwrap().state, JobRunState::Running);
+            written.expect("an agent holds an unclaimed task");
         });
         let _ = orbit_core::app::run::execute_pipeline_run_worker(
             &orbit_core::test_support::with_runtime_env(
@@ -253,7 +259,7 @@ fn completion_outcome(
             .replace(
                 "; cat '",
                 &format!(
-                    "; tries=0; while [ ! -e '{}' ] && [ $tries -lt 600 ]; do sleep 0.1; tries=$((tries + 1)); done; cat '",
+                    "; if [ -p '{0}' ]; then read -r _ < '{0}'; rm '{0}'; fi; cat '",
                     fx.repo.join("held").display()
                 ),
             );

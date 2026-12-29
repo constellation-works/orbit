@@ -357,8 +357,8 @@ pub fn current_review_hold(
                     )
                 },
             ),
-            task_held: hold.is_some(),
             next_summary,
+            task_held: hold.is_some(),
             handed_off_claim: None,
             source_repair,
         }));
@@ -385,8 +385,8 @@ pub fn current_review_hold(
         pr_number: task.github_pr_number().map(str::to_string),
         since: completion_recorded_at(history, hold).unwrap_or(task.updated_at),
         reason: hold.summary(),
-        task_held: false,
         next_summary: next_summary.to_string(),
+        task_held: false,
         handed_off_claim,
         source_repair: false,
     }))

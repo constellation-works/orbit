@@ -18,8 +18,8 @@ use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::{
-    HandoffLandingReview, PullRequestMergeAttribution, audited_forge_merge, clear_delivery_merge,
-    confirm_forge_merge_base,
+    HandoffLandingReview, PullRequestMerge, PullRequestMergeAttribution, audited_forge_merge,
+    clear_delivery_merge, confirm_forge_merge_base,
 };
 use crate::app::task::{TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
 use crate::runtime::Run;
@@ -178,15 +178,17 @@ impl AdmittedHandoffLanding<'_> {
             rt.stored(),
             forge,
             repo,
-            number,
-            &head_sha,
-            &message,
+            &PullRequestMerge {
+                number,
+                head_sha: &head_sha,
+                message: &message,
+            },
+            clearance,
             &PullRequestMergeAttribution {
                 run_id: Some(&run_id),
                 step: HANDOFF_DECISION_MERGE_STEP,
                 task_id: Some(&task.id),
             },
-            clearance,
         )? {
             PullRequestMergeOutcome::Merged { merge_commit } => merge_commit,
             PullRequestMergeOutcome::Refused { reason }

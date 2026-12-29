@@ -154,7 +154,7 @@ pub(crate) use manual_link::{
 };
 pub(super) use manual_link::{linked_manual_pull_request, pull_request_repository};
 pub(crate) use merge_audit::{
-    PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
+    PullRequestMerge, PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
     clear_delivery_merge,
 };
 pub(crate) use merge_base::confirm_forge_merge_base;

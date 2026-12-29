@@ -601,11 +601,13 @@ pub(super) fn merge_delivery_pull_request(
         rt.stored(),
         forge,
         &repo_root,
-        number,
-        &fresh.head_sha,
-        &message,
-        attribution,
+        &super::PullRequestMerge {
+            number,
+            head_sha: &fresh.head_sha,
+            message: &message,
+        },
         clearance,
+        attribution,
     )? {
         PullRequestMergeOutcome::Merged { merge_commit } => {
             let mut pre_merge: Vec<_> = required_checks_evidence(number, &fresh, &merge_commit)

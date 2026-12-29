@@ -134,14 +134,6 @@ impl LandingAttempt {
     }
 }
 
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes the field by reference"
-)]
-fn is_zero(count: &u32) -> bool {
-    *count == 0
-}
-
 /// Discriminator of an [`OwnerLandingRefusal`]: its `kind` is always
 /// `owner_landing_refusal`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -605,4 +597,12 @@ pub fn landing_repairs_spent<'a>(events: impl IntoIterator<Item = &'a str>) -> u
         LANDING_REPAIR_EXHAUSTED_EVENT => 0,
         _ => spent,
     })
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes the field by reference"
+)]
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }

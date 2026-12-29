@@ -44,6 +44,14 @@ pub(crate) struct PullRequestMergeAttribution<'a> {
     pub(crate) task_id: Option<&'a str>,
 }
 
+/// The merge to ask the forge for.
+pub(crate) struct PullRequestMerge<'a> {
+    pub(crate) number: u64,
+    /// The head the merge is pinned to.
+    pub(crate) head_sha: &'a str,
+    pub(crate) message: &'a MergeMessage,
+}
+
 /// Clear the merge of the delivery that `id` belongs to: neither `id` nor
 /// another task bound to the same run may carry a hold.
 pub(crate) fn clear_delivery_merge(
@@ -68,18 +76,21 @@ pub(crate) fn clear_delivery_merge(
     orbit_engine::clear_merge(&rt.engine_host(), &delivered)
 }
 
-/// Merge `number` at `head_sha` through `forge`, auditing the request and its
-/// outcome. The caller shows the clearance the merge needs.
+/// Send `merge` through `forge`, auditing the request and its outcome. The
+/// caller shows the clearance the merge needs.
 pub(crate) fn audited_forge_merge(
     runtime: &Stored,
     forge: &dyn TaskPrForge,
     repo_root: &Path,
-    number: u64,
-    head_sha: &str,
-    message: &MergeMessage,
-    attribution: &PullRequestMergeAttribution<'_>,
+    merge: &PullRequestMerge<'_>,
     _clearance: orbit_engine::MergeClearance,
+    attribution: &PullRequestMergeAttribution<'_>,
 ) -> Result<PullRequestMergeOutcome, OrbitError> {
+    let PullRequestMerge {
+        number,
+        head_sha,
+        message,
+    } = *merge;
     let pull_request = number.to_string();
     let request = json!({"pull_request": number, "head_sha": head_sha});
     if let Err(error) = record_merge_audit(
