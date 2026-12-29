@@ -548,8 +548,8 @@ failure leaves the previous definition bytes intact. In a primary checkout the
 local and shared roots are identical, preserving the operator-facing path.
 
 On a review Orbit ships, a caller without operator authority may only tighten
-it: switch it on, run it more often, or append whole paragraphs and criteria of
-the bundled body that the definition omits. Every other edit, adding a
+it: switch it on, run it more often, or append every paragraph or criterion of
+the bundled body that the definition omits, in bundled order. Every other edit, adding a
 definition under its name, deleting it, and waiving a failed delivery batch need
 operator authority (`orbit.auto_task.stop_review`). A definition is a shipped review when
 its bundled body carries a template tag ending in `code-review` or
@@ -566,11 +566,11 @@ often", and answers no whenever it cannot prove it:
 |---|---|
 | Interval | the interval is shorter |
 | Delivery | the threshold is lower and every other trigger field is unchanged |
-| Cron | every time and date of the old expression is one of the new, and the new adds one |
+| Cron | every time and date of the old expression is one of the new, and the new adds a run |
 
 The `when:` guard must not change, and no other kind of trigger is compared. A
-cron with one fixed daily time cannot become one with several, because the two
-treat a daylight-saving gap differently.
+cron with one fixed daily time and any other cron cannot be compared, because
+the two treat daylight-saving transitions differently.
 
 `delete.rs` owns removal (`orbit auto-task remove`; there is no MCP delete).
 Delete refuses while a minted task is open unless forced. Under the cursor

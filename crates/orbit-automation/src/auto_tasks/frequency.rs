@@ -19,9 +19,9 @@ const CALENDAR_CYCLE_DAYS: u64 = 146_097;
 /// - a delivery trigger whose threshold is zero or not lower, or with any
 ///   other field changed;
 /// - a cron expression that does not parse or has other than five fields, or
-///   that drops a time or date of the current one, or adds none;
-/// - a cron that turns one fixed daily time into several, because the two
-///   treat a daylight-saving gap differently.
+///   that drops a time or date of the current one, or adds no run;
+/// - a change between a cron with one fixed daily time and any other, because
+///   the two treat daylight-saving transitions differently.
 #[must_use]
 pub fn runs_more_often(current: &AutoTaskSchedule, proposed: &AutoTaskSchedule) -> bool {
     use AutoTaskSchedule::{Cron, Deliveries, Interval};
@@ -67,9 +67,8 @@ fn cron_runs_more_often(current: &str, proposed: &str) -> Option<bool> {
             .flatten()
     };
     let (old, new) = (five_fields(current)?, five_fields(proposed)?);
-    if old.determine_job_type() == JobType::FixedTime
-        && new.determine_job_type() != JobType::FixedTime
-    {
+    let fixed = |cron: &Cron| cron.determine_job_type() == JobType::FixedTime;
+    if fixed(&old) != fixed(&new) {
         return Some(false);
     }
     // A five-field expression is a set of times of day on a set of dates, so
@@ -77,7 +76,7 @@ fn cron_runs_more_often(current: &str, proposed: &str) -> Option<bool> {
     let at = |cron: &Cron, hour: u32, minute: u32| {
         Some(cron.pattern.hour_match(hour).ok()? && cron.pattern.minute_match(minute).ok()?)
     };
-    let mut more = false;
+    let mut more_times = false;
     let mut shared = None;
     for hour in 0..24 {
         for minute in 0..60 {
@@ -85,7 +84,7 @@ fn cron_runs_more_often(current: &str, proposed: &str) -> Option<bool> {
             if before && !after {
                 return Some(false);
             }
-            more |= after && !before;
+            more_times |= after && !before;
             if before {
                 shared = Some((hour, minute));
             }
@@ -93,6 +92,7 @@ fn cron_runs_more_often(current: &str, proposed: &str) -> Option<bool> {
     }
     let (hour, minute) = shared?;
     let first = NaiveDate::from_ymd_opt(2000, 1, 1)?;
+    let (mut more_dates, mut fires) = (false, false);
     for day in 0..CALENDAR_CYCLE_DAYS {
         let date = first.checked_add_days(Days::new(day))?;
         let instant = CronInstant(date.and_hms_opt(hour, minute, 0)?.and_utc());
@@ -101,7 +101,9 @@ fn cron_runs_more_often(current: &str, proposed: &str) -> Option<bool> {
         if before && !after {
             return Some(false);
         }
-        more |= after && !before;
+        more_dates |= after && !before;
+        fires |= after;
     }
-    Some(more)
+    // An added time runs only if some date matches at all.
+    Some(more_dates || (more_times && fires))
 }

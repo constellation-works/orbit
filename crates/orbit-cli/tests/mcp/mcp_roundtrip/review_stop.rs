@@ -330,6 +330,19 @@ fn an_agent_only_tightens_a_shipped_review() {
     {
         return;
     }
+    // An append that restores nothing leaves the shipped body managed.
+    let mut padded = shown(&workspace, "security-review")["template"].clone();
+    padded["description"] = json!(format!("{bundled}\n\n"));
+    let answer = agent.assert_tool_error(
+        "orbit_auto_task",
+        json!({"action": "update", "name": "security-review", "template": padded}),
+        "capability_denied",
+    );
+    assert!(answer.to_string().contains(LOOSENED), "{answer}");
+    assert_eq!(
+        shown(&workspace, "security-review")["layering"]["body"],
+        "managed"
+    );
     ok_as(
         &workspace,
         OPERATOR,
@@ -337,6 +350,11 @@ fn an_agent_only_tightens_a_shipped_review() {
     );
     let invented = format!("{kept}\n\nOnly read the files that changed.");
     refused(&update("security-review", "--body", &invented));
+    let (first_omitted, _) = omitted.split_once("\n\n").expect("two omitted");
+    let partial = format!("{kept}\n\n{first_omitted}");
+    refused(&update("security-review", "--body", &partial));
+    let spaced = format!("{kept}\n\n\n\n{omitted}");
+    refused(&update("security-review", "--body", &spaced));
     let rejoined = format!("{kept} {omitted}");
     refused(&update("security-review", "--body", &rejoined));
     ok_as(

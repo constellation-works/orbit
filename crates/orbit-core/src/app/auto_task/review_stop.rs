@@ -149,7 +149,7 @@ fn only_tightens(
     }
     if let Some(bundled) = bundled {
         let (held, proposed) = (&before.template, &after.template);
-        if appends_paragraphs(
+        if appends_omitted_paragraphs(
             &held.description,
             &proposed.description,
             &bundled.description,
@@ -159,7 +159,7 @@ fn only_tightens(
                 .description
                 .clone_from(&proposed.description);
         }
-        if appends_criteria(
+        if appends_omitted_criteria(
             &held.acceptance_criteria,
             &proposed.acceptance_criteria,
             &bundled.acceptance_criteria,
@@ -175,38 +175,33 @@ fn only_tightens(
     allowed == *after
 }
 
-/// Whether `after` is `before` followed by whole paragraphs of `bundled` that
-/// `before` omits, each once.
-fn appends_paragraphs(before: &str, after: &str, bundled: &str) -> bool {
+/// Whether `after` is `before` followed by every paragraph of `bundled` that
+/// `before` omits, in bundled order, one blank line apart. Exact text, so an
+/// append that restores nothing changes nothing.
+fn appends_omitted_paragraphs(before: &str, after: &str, bundled: &str) -> bool {
     fn paragraphs(text: &str) -> impl Iterator<Item = &str> {
         text.split("\n\n")
             .map(|paragraph| paragraph.trim_matches('\n'))
             .filter(|paragraph| !paragraph.is_empty())
     }
-    let Some(added) = after.strip_prefix(before) else {
-        return false;
-    };
-    if !before.is_empty() && !added.is_empty() && !added.starts_with("\n\n") {
-        return false;
-    }
     let held: BTreeSet<&str> = paragraphs(before).collect();
-    let shipped: BTreeSet<&str> = paragraphs(bundled).collect();
-    let mut seen = BTreeSet::new();
-    paragraphs(added).all(|paragraph| {
-        shipped.contains(paragraph) && !held.contains(paragraph) && seen.insert(paragraph)
-    })
+    let mut expected = before.to_string();
+    for paragraph in paragraphs(bundled).filter(|paragraph| !held.contains(paragraph)) {
+        if !expected.is_empty() {
+            expected.push_str("\n\n");
+        }
+        expected.push_str(paragraph);
+    }
+    expected == after
 }
 
-/// Whether `after` is `before` followed by criteria of `bundled` that `before`
-/// omits, each once.
-fn appends_criteria(before: &[String], after: &[String], bundled: &[String]) -> bool {
-    let Some(added) = after.strip_prefix(before) else {
-        return false;
-    };
-    let mut seen = BTreeSet::new();
-    added.iter().all(|criterion| {
-        bundled.contains(criterion) && !before.contains(criterion) && seen.insert(criterion)
-    })
+/// Whether `after` is `before` followed by every criterion of `bundled` that
+/// `before` omits, in bundled order.
+fn appends_omitted_criteria(before: &[String], after: &[String], bundled: &[String]) -> bool {
+    let omitted = bundled
+        .iter()
+        .filter(|criterion| !before.contains(criterion));
+    before.iter().chain(omitted).eq(after)
 }
 
 /// Admit waiving failed batch `batch_id` of `name` for `caller`.
