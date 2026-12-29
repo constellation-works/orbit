@@ -12,6 +12,7 @@ mod human_crew;
 mod id;
 mod machine;
 mod provenance;
+mod session;
 mod workspace;
 
 pub use actor::{
@@ -45,6 +46,10 @@ pub use machine::{
     validate_new_task_prefix, validate_registry_identifier, validate_stored_task_prefix,
 };
 pub use provenance::{RecordActor, RecordActorKind};
+pub use session::{
+    is_named_session, is_redacted_session, is_same_caller, is_same_session, is_session_id_digest,
+    session_id_digest,
+};
 pub use workspace::{
     WORKSPACE_ID_PREFIX, canonicalize_workspace_id, validate_workspace_id,
     validate_workspace_partition_id,

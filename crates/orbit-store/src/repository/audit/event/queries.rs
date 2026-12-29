@@ -89,8 +89,17 @@ fn filter_conditions(filter: &AuditEventFilter) -> (Vec<String>, SqlParams) {
         param_values.push(Box::new(capability.to_string()));
     }
     if let Some(ref origin_session_id) = filter.origin_session_id {
-        conditions.push(format!("origin_session_id = ?{}", param_values.len() + 1));
-        param_values.push(Box::new(origin_session_id.clone()));
+        // One session can be recorded in clear and as its digest.
+        let session = origin_session_id.trim();
+        let digest =
+            orbit_types::identity::session_id_digest(session).unwrap_or_else(|| session.to_owned());
+        conditions.push(format!(
+            "origin_session_id IN (?{}, ?{})",
+            param_values.len() + 1,
+            param_values.len() + 2
+        ));
+        param_values.push(Box::new(session.to_owned()));
+        param_values.push(Box::new(digest));
     }
     if let Some(ref mcp_call_id) = filter.mcp_call_id {
         conditions.push(format!("mcp_call_id = ?{}", param_values.len() + 1));
