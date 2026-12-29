@@ -607,7 +607,7 @@ needs no resident right. What bounds a raiser:
 |---|---|
 | An identity | A raise without an identified filer is refused, as today |
 | A count | Five open requests for a filer and twenty for a workspace, the existing caps (`raise.rs`). An interactive session's label is its own claim (STD-05 §R2), so the cap also counts by MCP session |
-| The same ask twice | The same acts from the same filer return the open request |
+| The same ask twice | The open request is returned only when the filer, the ordered act digests and the target bindings all match. If only the bindings moved, a raise naming that holder replaces the stale request there, provided every open agent-raised request on it is such a stale one. A raise with no `task_id` supersedes stale requests on auto-filed holders, archives each one whose requests have all been superseded or have expired, and files a new holder |
 | The raise checks | §3.2 for a call; for a line, `cwd` and each `env` name |
 | No effect of its own | A raiser cannot approve, run, edit or withdraw into effect. It can only withdraw |
 | Shown as itself | The card names the raiser, and marks a session's label as a claim |
@@ -705,7 +705,7 @@ other points stand short of the text above:
 
 A row whose writing process is gone reads `unknown`; a row has no deadline of its own.
 
-Stage 2 raise ([ORB-34927]): `orbit.decision` action `raise` no longer requires `task_id` when an option carries `acts`, and accepts `host`. Core files one human-crew holder task (`decision_holder_params`, tagged `act-request`, `related_to` the target tasks the acts name), completes it on operator approval, and archives it once an unanswered request expires or is superseded. A single-option act raise gains a core-written `"Leave it"` second option. Same-acts raises by the same filer deduplicate across the workspace before filing a holder, unidentified filers (`unknown`) are refused, and open requests are also bounded per MCP session (`filer_session`, cap 5). `[acts]` is read from global `~/.orbit/config.toml` only, refused in a workspace `config.toml`, and placed on the operator-only code and resident config floor; `acts.host_workspace` names an owned local workspace for host-targeted or replica raises without a target task, and raises needing it when unset are refused naming `acts.host_workspace`.
+Stage 2 raise ([ORB-34927]): `orbit.decision` action `raise` no longer requires `task_id` when an option carries `acts`, and accepts `host`. Core files one human-crew holder task (`decision_holder_params`, tagged `act-request`, `related_to` the target tasks the acts name), completes it on operator approval, and archives it once an unanswered request expires or is superseded. A single-option act raise gains a core-written `"Leave it"` second option. Raises with the same filer, ordered act digests and target bindings deduplicate across the workspace before filing a holder. When only the bindings moved, a raise naming the holder replaces its stale request if that holder has no other kind of open agent-raised request, and a raise with no `task_id` supersedes stale requests on auto-filed holders, archives each holder whose requests have all been superseded or have expired, and files a new one. Unidentified filers (`unknown`) are refused, and open requests are also bounded per MCP session (`filer_session`, cap 5). `[acts]` is read from global `~/.orbit/config.toml` only, refused in a workspace `config.toml`, and placed on the operator-only code and resident config floor; `acts.host_workspace` names an owned local workspace for host-targeted or replica raises without a target task, and raises needing it when unset are refused naming `acts.host_workspace`.
 
 Stage 2 surfaces ([ORB-34928]): `orbit attention` / `orbit.attention` adds the task-level kind `act_open`, emitting one high-severity item per open `act_request` on every registered workspace owner (never duplicated as `decision_open`), carrying `refs.decision_id` (and preferring it in CLI output), `detail.gate`, `detail.act_count`, optional `detail.filer`, and `next` pointing to `orbit.decision` action `show` (`orbit --workspace '<ws>' decision show <id>`); items drop once answered, superseded or expired. `AuthorizationDenial::remedy` tells refused agent callers (`AgentEnvelope` and `SessionOnly`) in one line to raise the refused call as an `orbit` act (or a `script` act for `script grant`) via `orbit.decision` (`action: "raise"`), naming the exact callable tool or family action and omitting reads, decision callbacks and inactive operations. Embedded skill docs under `crates/orbit-core/assets/skills/` (synced to `plugin/skills/`) document `act_open`, direct agents to raise acts instead of relaying operator commands, and cover attaching concrete previewed acts on the first escalation when the denied tool and targets are already known.
 
@@ -731,9 +731,13 @@ Stage 4 in core and on the command line ([ORB-34930]), and on the dashboard ([OR
 raise binds `cwd` to its physical path and refuses one outside every checkout and linked
 worktree registered on the host: the workspace the request lives in, and each checkout in the
 host's workspace registry. It refuses an `env` name that is not in the global `acts.env_pass`,
-and any `ORBIT_*` name. The approval starts one run of `decision_act_pipeline`, bound as a
-`script` act's is. The step loads the line from the approved request and checks the binding,
-the directory, `acts.env_pass` and `at_head` again; a failed check is the row's `failed` code
+and any `ORBIT_*` name. An operator's press is checked before anything is recorded: a task
+or setting binding that moved, or a call this host can no longer make as approved — a checkout
+off `at_head`, a directory that is gone, an `env` name no longer in `acts.env_pass` — refuses
+the approval with nothing applied and the request still open. The approval then starts one run
+of `decision_act_pipeline`, bound as a `script` act's is. The step loads the line from the
+approved request and checks the binding, the directory, `acts.env_pass` and `at_head` again;
+a change that lands only after the press-time check fails as the row's `failed` code
 (`script_act_unavailable`, `script_root_unavailable`, `script_act_head_moved`) and nothing runs.
 The line then runs as `/bin/sh -c <line>` under no profile, in its own session with no stdin,
 with the allowlisted baseline and the act's `env` names and every `ORBIT_*` name removed. The
@@ -946,8 +950,10 @@ word, and doctor runs again.
 - an agent caller approving an act request is refused on the command line and on the dashboard;
 - a raise naming an unknown tool, a read, an input with an unknown field or a directory outside
   a registered checkout is refused;
-- a `script` act on a granted script runs once with its input and records the output, and one
-  whose bytes changed after the raise fails as `grant_stale` with nothing run;
+- a `script` act on a granted script runs once with its input and records the output; one
+  whose bytes changed after the raise is refused at the operator's press, with nothing
+  recorded and the request still open, and one whose bytes change only after that check fails
+  as `grant_stale` with nothing run;
 - "Grant and run" writes a grant with the operator as grantor, and a council cannot approve it;
 - an approved line runs once in its directory with only the named environment, and a killed
   worker leaves the request `unknown` with no second run;

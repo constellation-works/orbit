@@ -60,12 +60,28 @@ fn complete_recording_waits(
     input: &Value,
     on_wait: impl Fn(usize) + 'static,
 ) -> (Result<Value, String>, Vec<u64>) {
+    complete_recording_waits_reading(host, input, 0, on_wait)
+}
+
+/// [`complete_recording_waits`] on a clock that moves `read_ms` on every read,
+/// as a live completion's clock does between its polls. A reread cap then
+/// falls a little later than the poll that set it.
+fn complete_recording_waits_reading(
+    host: &DeliveryHost,
+    input: &Value,
+    read_ms: u64,
+    on_wait: impl Fn(usize) + 'static,
+) -> (Result<Value, String>, Vec<u64>) {
     let waits = Rc::new(std::cell::RefCell::new(Vec::new()));
     let recorded = Rc::clone(&waits);
     let clock = Rc::new(Cell::new(1_000_000_u64));
     let sampled = Rc::clone(&clock);
     let result = orbit_engine::test_support::with_prerequisite_clock(
-        move || sampled.get(),
+        move || {
+            let now = sampled.get();
+            sampled.set(now + read_ms);
+            now
+        },
         |_, _| {},
         || {
             orbit_engine::test_support::with_vcs_retry_wait(
@@ -142,6 +158,56 @@ fn red_base_reread_caps_an_off_boundary_backoff() {
                     assert_eq!(reads[&poll], ["check-runs"], "poll {poll}: {reads:?}");
                 }
                 assert!(full_read(&reads, 8), "{reads:?}");
+            });
+        },
+    );
+}
+
+/// The reread falls past a 600-second deadline, and the clock moves while the
+/// poll reads. The one sleep reaches the deadline, so the wait expires as a red
+/// base rather than failing the next read as an expired budget.
+#[test]
+fn a_reread_past_the_deadline_expires_as_a_red_base() {
+    isolated(
+        "auto_fix::red_base_wait::a_reread_past_the_deadline_expires_as_a_red_base",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, tip) = held_on_red_base(row);
+                let input = waited_auto_fix_input(&fx, 600, Some(600));
+                let (result, waits) = complete_recording_waits_reading(&host, &input, 1, |_| {});
+                let error = result.expect_err("a red base admits nothing");
+                assert!(error.contains("base_red"), "{error}");
+                assert_eq!(waits, [600], "the sleep ends on the deadline");
+                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unchanged");
+                assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
+                assert_eq!(fx.remote_tip(BASE), tip);
+            });
+        },
+    );
+}
+
+/// On the default poll interval the backoff reaches the reread after the
+/// deadline. The clock moves while the poll reads, and the sleeps still sum to
+/// the whole budget, so the last wait expires as a red base.
+#[test]
+fn a_reread_past_the_deadline_expires_as_a_red_base_on_backoff() {
+    isolated(
+        "auto_fix::red_base_wait::a_reread_past_the_deadline_expires_as_a_red_base_on_backoff",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, tip) = held_on_red_base(row);
+                let input = waited_auto_fix_input(&fx, 630, Some(30));
+                let (result, waits) = complete_recording_waits_reading(&host, &input, 1, |_| {});
+                let error = result.expect_err("a red base admits nothing");
+                assert!(error.contains("base_red"), "{error}");
+                assert_eq!(
+                    waits.iter().sum::<u64>(),
+                    630,
+                    "the waits spend the whole budget: {waits:?}"
+                );
+                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unchanged");
+                assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
+                assert_eq!(fx.remote_tip(BASE), tip);
             });
         },
     );

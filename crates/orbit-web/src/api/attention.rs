@@ -1,11 +1,13 @@
 //! Dashboard Attention API (operator acts §9, stage 6):
 //!
-//! - `GET /api/attention?workspace=<id|all>` runs the same `orbit.attention`
-//!   read as the CLI — including federated fan-out to every other registered
+//! - `GET /api/attention?workspace=<id|all>[&awaits=<party>]` runs the same
+//!   `orbit.attention` read as the CLI — including federated fan-out to every other registered
 //!   host via [`orbit_cmd::hosts::attention_read`] — and returns the exact
 //!   envelope (`items`, `counts`, `hosts`, `degraded`, `acknowledged`,
 //!   `message`) with each item's `next` (and `also`) annotated with
-//!   `writes: true | false` from this host's tool registry.
+//!   `writes: true | false` from this host's tool registry. With `awaits` it
+//!   returns that party's items, up to the largest page, and summarizes the
+//!   `others`.
 //! - `GET /api/attention/items/{id}/next?kind=<kind>[&also=<index>]` derives
 //!   the single workspace + single kind fresh and returns the §3.1 card of
 //!   the item's write call.
@@ -39,6 +41,8 @@ const REFUSED: &str = "attention_next_refused";
 pub(super) struct AttentionListQuery {
     #[serde(default)]
     workspace: Option<String>,
+    #[serde(default)]
+    awaits: Option<String>,
 }
 
 /// Query string of `GET /api/attention/items/{id}/next`.
@@ -105,9 +109,15 @@ pub(super) async fn list_attention(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
+    let awaits = query.awaits;
     let result = blocking_join("attention read", move || {
-        let mut envelope =
-            orbit_cmd::hosts::attention_read(&global_root, &env, workspace.as_deref(), operator)?;
+        let mut envelope = orbit_cmd::hosts::attention_read(
+            &global_root,
+            &env,
+            workspace.as_deref(),
+            awaits.as_deref(),
+            operator,
+        )?;
         if let Some(core) = registry_core(&state, workspace.as_deref()) {
             attention::annotate_next_writes(&core, &mut envelope)?;
         }

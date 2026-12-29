@@ -20,6 +20,11 @@ use orbit_types::workflow::{
 use super::*;
 use crate::dispatch_admission::PressureProbe;
 
+/// Provider text the auth-failure rows require the owner to quote back.
+const OAUTH_REVOKED: &str = "\
+[provider_unavailable] claude provider authentication failure (HTTP 401): \
+Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.";
+
 /// Each call owns fresh state; the starter keeps queued versus live drains explicit.
 fn drain_pair(pair: Pair, start: fn(&Pair) -> String) -> (Pair, String) {
     let drain = start(&pair);
@@ -114,6 +119,14 @@ fn assert_idle_pass(pass: &Value) {
     assert_eq!(pass["admitted"], 0, "{pass}");
 }
 
+/// One idle pass: nothing claimed, nothing launched. The panics keep `claim` and `leaf`.
+fn assert_idle_refusal(pair: &Pair, drain: &str, claim: &str, leaf: &str) {
+    let idle = pair.pass(drain);
+    assert_idle_pass(&idle);
+    assert!(pair.owner_claims().is_empty(), "{claim}");
+    assert!(pair.leaf_runs().is_empty(), "{leaf}");
+}
+
 #[track_caller]
 fn assert_owner_untouched(pair: &Pair) {
     assert!(pair.owner_claims().is_empty());
@@ -138,6 +151,115 @@ fn assert_prefix(actual: Option<&str>, prefix: &str) {
     assert!(
         actual.is_some_and(|text| text.starts_with(prefix)),
         "{actual:?} must start with {prefix}"
+    );
+}
+
+/// A follower bound to `pair`'s owner: follower machine, owner writes, fixture wire.
+fn bound_follower(pair: &Pair, runtime: Run) -> Run {
+    orbit_core::runtime::with_drain_owner_transport(
+        orbit_core::runtime::with_coordination_write_owner(
+            orbit_core::runtime::with_automation_machine_identity(runtime, Some(FOLLOWER.into())),
+            Some(OWNER.into()),
+        ),
+        pair.wire.clone(),
+    )
+}
+
+/// Seed the shipped job catalog into `global`.
+fn seed_shipped(global: &Path, case: &str) {
+    init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        global,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            ..Default::default()
+        },
+    )
+    .expect(case);
+}
+
+/// The SSH or local agent session a pull uses when it calls the owner.
+fn agent_session(caller: &str, local: bool) -> ToolSessionContext {
+    ToolSessionContext {
+        caller_machine_id: Some(caller.to_string()),
+        process_machine_id: Some(OWNER.to_string()),
+        transport: Some(if local {
+            McpTransport::Local
+        } else {
+            McpTransport::SshMcp
+        }),
+        effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+        ..ToolSessionContext::default()
+    }
+}
+
+/// Submit one pull. Empty `allowed_crews` and no actor match the fixture default.
+fn submit_pull(
+    follower: &Run,
+    selector: &str,
+    for_seconds: Option<u64>,
+    max_active_leaf_runs: Option<u32>,
+) -> Result<orbit_core::app::run::PipelineInvokeResult, OrbitError> {
+    orbit_core::unit::distributed::submit_workspace_pull_run(
+        follower,
+        WorkspacePullRequest {
+            selector,
+            for_seconds,
+            max_active_leaf_runs,
+            ..Default::default()
+        },
+        JobRunTrigger::cli(),
+    )
+}
+
+/// Call an owner tool directly. The panic names `case`.
+fn owner_tool(owner: &Run, name: &str, input: Value, case: &str) -> Value {
+    orbit_core::adapter::tool_execution::run_tool(owner, name, input).expect(case)
+}
+
+/// Move `id` to `status` through the human update path.
+fn human_status(owner: &Run, id: &str, status: TaskStatus, by: &str) {
+    task::update_task_as_human(
+        owner,
+        id,
+        TaskUpdateParams {
+            status: Some(status),
+            ..Default::default()
+        },
+        by.into(),
+    )
+    .expect(by);
+}
+
+/// Crew config the two provider-alias rows share. Each crew is provider then model.
+fn crew_file(default_crew: &str, crews: &[(&str, &str, &str)]) -> String {
+    let mut text = format!("[workflow]\ndefault_crew = \"{default_crew}\"\n");
+    for (name, provider, model) in crews {
+        text.push_str(&format!(
+            "\n[crews.{name}]\nprovider = \"{provider}\"\nmodel = \"{model}\"\n"
+        ));
+    }
+    text
+}
+
+/// A perf deferral names the lane, the holder, and that holder in `blocked_by`.
+#[track_caller]
+fn expect_lane_busy(entry: &Value, holder: &str, case: &str) {
+    let reason = entry["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.starts_with("perf_lane_busy"),
+        "{case}: the pull names the lane: {entry}"
+    );
+    assert!(
+        reason.contains(holder),
+        "{case}: the lane names its holder: {entry}"
+    );
+    assert!(
+        entry["blocked_by"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(holder))),
+        "{case}: {entry}"
     );
 }
 
@@ -351,8 +473,7 @@ fn obsolete_persisted_request_skew_does_not_fail_a_matching_drain() {
         let destination = serde_json::from_value(pair.destination.clone()).unwrap();
         let request = serde_json::from_value(json!({
             "request_id": "unanswered-before-upgrade", "caller_version": probe["binary_version"],
-            "caller_schema": schema,
-            "caller_fingerprint": old_fingerprint,
+            "caller_schema": schema, "caller_fingerprint": old_fingerprint,
             "caller_before_pr": false, "review_gate": true, "ship": probe["ship"],
             "run_context": {"run_id": previous, "job_name": "workspace_pull_pipeline"},
         }))
@@ -466,15 +587,9 @@ fn owner_pull_admits_empty_context_without_locks_and_claims_no_diff_work() {
 /// owner probe included — reaches the job catalog and stops there.
 fn a_follower_without_required_validation_commands_starts_a_pull_drain() {
     let pair = Pair::new(1);
-    let follower = orbit_core::runtime::with_drain_owner_transport(
-        orbit_core::runtime::with_coordination_write_owner(
-            orbit_core::runtime::with_automation_machine_identity(
-                orbit_core::composition::in_memory().expect("replica runtime"),
-                Some(FOLLOWER.into()),
-            ),
-            Some(OWNER.into()),
-        ),
-        pair.wire.clone(),
+    let follower = bound_follower(
+        &pair,
+        orbit_core::composition::in_memory().expect("replica runtime"),
     );
     assert!(
         follower
@@ -493,14 +608,11 @@ fn a_follower_without_required_validation_commands_starts_a_pull_drain() {
     let probes_before = pair.wire.calls("orbit.drain.probe").len();
     for seconds in [86_401, 172_800, u64::MAX] {
         let before = orbit_core::app::run::list_job_runs(&follower, Default::default()).unwrap();
-        let error = orbit_core::unit::distributed::submit_workspace_pull_run(
+        let error = submit_pull(
             &follower,
-            WorkspacePullRequest {
-                selector: &format!("{OWNER}/{logical}"),
-                for_seconds: Some(seconds),
-                ..Default::default()
-            },
-            JobRunTrigger::cli(),
+            &format!("{OWNER}/{logical}"),
+            Some(seconds),
+            None,
         )
         .unwrap_err();
         assert!(
@@ -520,16 +632,11 @@ fn a_follower_without_required_validation_commands_starts_a_pull_drain() {
     }
 
     for for_seconds in [Some(60), None, Some(0), Some(86_400)] {
-        let submitted = orbit_core::unit::distributed::submit_workspace_pull_run(
+        let submitted = submit_pull(
             &follower,
-            WorkspacePullRequest {
-                selector: &format!("{OWNER}/{logical}"),
-                for_seconds,
-                max_active_leaf_runs: Some(1),
-                allowed_crews: &[],
-                actor: None,
-            },
-            JobRunTrigger::cli(),
+            &format!("{OWNER}/{logical}"),
+            for_seconds,
+            Some(1),
         )
         .expect_err("a fixture without job assets never submits a run");
 
@@ -771,29 +878,14 @@ fn owner_checks_fingerprint_before_deserializing_an_incompatible_pull() {
 /// window; neither stop nor cancellation can turn the failed pass into success.
 fn same_version_skew_ends_the_pull_job_failed_before_any_pull() {
     let mut pair = Pair::new(1);
-    init_workspace_at_root(
-        &orbit_common::Env::capture(),
-        &pair.follower.base().global_root(),
-        InitOptions {
-            global_only: true,
-            refresh_defaults: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    pair.follower = calm_host(orbit_core::runtime::with_drain_owner_transport(
-        orbit_core::runtime::with_coordination_write_owner(
-            orbit_core::runtime::with_automation_machine_identity(
-                orbit_core::composition::from_roots(
-                    &pair.follower.base().global_root(),
-                    &pair.follower_repo.join(".orbit"),
-                )
-                .unwrap(),
-                Some(FOLLOWER.into()),
-            ),
-            Some(OWNER.into()),
-        ),
-        pair.wire.clone(),
+    seed_shipped(&pair.follower.base().global_root(), "seed shipped pull job");
+    pair.follower = calm_host(bound_follower(
+        &pair,
+        orbit_core::composition::from_roots(
+            &pair.follower.base().global_root(),
+            &pair.follower_repo.join(".orbit"),
+        )
+        .expect("shipped follower runtime"),
     ));
     let job = orbit_core::app::run::show_job_catalog_entry(
         pair.follower.host(),
@@ -1194,15 +1286,11 @@ fn owner_only_required_tools_stay_in_backlog_for_the_owner() {
         json!({"required_tools": ["orbit.codebase:analytics", "orbit.codebase:show"]}),
     );
     let drain = pair.start_drain();
-    let idle = pair.pass(&drain);
-    assert_idle_pass(&idle);
-    assert!(
-        pair.owner_claims().is_empty(),
-        "no claim for an owner-only tool"
-    );
-    assert!(
-        pair.leaf_runs().is_empty(),
-        "no leaf for an owner-only tool"
+    assert_idle_refusal(
+        &pair,
+        &drain,
+        "no claim for an owner-only tool",
+        "no leaf for an owner-only tool",
     );
     assert_eq!(pair.owner_status(&held), "backlog");
 
@@ -1234,7 +1322,7 @@ fn owner_only_required_tools_stay_in_backlog_for_the_owner() {
     );
     let grant = orbit_core::test_support::EngineHost::new(owner)
         .resolve_activity_tool_denials(None, std::slice::from_ref(&held), "agent_implement", &[])
-        .unwrap();
+        .expect("implementer grant");
     assert!(
         orbit_types::workflow::tool_allowed("orbit.codebase:analytics", &grant.effective_tools),
         "{grant:?}"
@@ -1289,26 +1377,17 @@ fn unsatisfiable_claimed_requirements_stay_in_backlog_before_any_leaf() {
                 .unwrap();
                 let task =
                     orbit_core::app::auto_task::auto_task_mint(owner, &definition.name).unwrap();
-                orbit_core::adapter::tool_execution::run_tool(
+                owner_tool(
                     owner,
                     "orbit.task.update",
                     json!({
                         "id": task.id, "plan": "1. Implement the requirement.", "model": "codex",
                     }),
-                )
-                .unwrap();
+                    "minted plan",
+                );
                 // Minted implementation tasks await approval. Approve this one
                 // so owner-local backlog dispatch sees the requirement.
-                task::update_task_as_human(
-                    owner,
-                    &task.id,
-                    TaskUpdateParams {
-                        status: Some(orbit_types::task::TaskStatus::Backlog),
-                        ..Default::default()
-                    },
-                    "fixture-operator".into(),
-                )
-                .unwrap();
+                human_status(owner, &task.id, TaskStatus::Backlog, "fixture-operator");
                 task.id
             } else {
                 backlog_task_with_input(
@@ -1330,15 +1409,11 @@ fn unsatisfiable_claimed_requirements_stay_in_backlog_before_any_leaf() {
         );
     }
     let drain = pair.start_drain();
-    let idle = pair.pass(&drain);
-    assert_idle_pass(&idle);
-    assert!(
-        pair.owner_claims().is_empty(),
-        "no claim for unsatisfiable tools"
-    );
-    assert!(
-        pair.leaf_runs().is_empty(),
-        "no worktree setup or failed leaf"
+    assert_idle_refusal(
+        &pair,
+        &drain,
+        "no claim for unsatisfiable tools",
+        "no worktree setup or failed leaf",
     );
     let request = pair.wire.calls("orbit.task.pull").pop().unwrap();
     let receipt = owner_call(&pair, "orbit.task.pull", request.clone()).unwrap();
@@ -1379,7 +1454,7 @@ fn unsatisfiable_claimed_requirements_stay_in_backlog_before_any_leaf() {
         // The owner-local implementer keeps its existing activity admission.
         let grant = orbit_core::test_support::EngineHost::new(owner)
             .resolve_activity_tool_denials(None, std::slice::from_ref(task), "agent_implement", &[])
-            .unwrap();
+            .expect("implementer grant");
         assert_eq!(grant.requested_tools, vec![tool.to_string()]);
         assert!(orbit_types::workflow::tool_allowed(
             tool,
@@ -1505,12 +1580,12 @@ fn a_follower_is_handed_only_tasks_its_os_satisfies() {
         (&mac, json!(["os:macos"])),
         (&either, json!(["os:linux", "os:macos"])),
     ] {
-        orbit_core::adapter::tool_execution::run_tool(
+        owner_tool(
             &pair.wire.owner,
             "orbit.task.update",
             json!({"id": task, "tags": tags, "model": "codex"}),
-        )
-        .expect("tag owner task");
+            "tag owner task",
+        );
     }
     pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux));
     let drain = pair.start_drain();
@@ -1568,11 +1643,7 @@ fn a_follower_is_handed_only_tasks_its_os_satisfies() {
 /// that crew no more for the rest of its window, so the same task is not
 /// pulled straight back to fail the same way.
 fn a_provider_auth_failure_releases_the_claim_and_excludes_the_crew_for_the_window() {
-    a_provider_failure_releases_the_claim(
-        "[provider_unavailable] claude provider authentication failure (HTTP 401): \
-         Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.",
-        "OAuth token revoked",
-    );
+    a_provider_failure_releases_the_claim(OAUTH_REVOKED, "OAuth token revoked");
 }
 
 /// [ORB-14149] Likewise a claimed leaf whose provider said its selected model
@@ -1652,25 +1723,21 @@ fn a_provider_failure_releases_the_claim(diagnostic: &str, reason: &str) {
 /// `claude`, so a 401 on `opus` must keep `sonnet` out of the window while
 /// `sol`, on codex, is still admitted.
 fn a_provider_auth_failure_excludes_every_crew_of_that_provider() {
-    let config = "\
-[workflow]
-default_crew = \"sol\"
-
-[crews.opus]
-provider = \"claude\"
-model = \"claude-opus\"
-
-[crews.sonnet]
-provider = \"anthropic\"
-model = \"claude-sonnet\"
-
-[crews.sol]
-provider = \"codex\"
-model = \"gpt-sol\"
-";
+    let config = crew_file(
+        "sol",
+        &[
+            ("opus", "claude", "claude-opus"),
+            ("sonnet", "anthropic", "claude-sonnet"),
+            ("sol", "codex", "gpt-sol"),
+        ],
+    );
     // Oldest first, which is admission order: opus fails, then sonnet would
     // be next if the alias were still runnable, and sol is the other provider.
-    let pair = Pair::with_configs(config, config, &[Some("opus"), Some("sonnet"), Some("sol")]);
+    let pair = Pair::with_configs(
+        &config,
+        &config,
+        &[Some("opus"), Some("sonnet"), Some("sol")],
+    );
     let (opus, sonnet, sol) = (
         pair.tasks[0].clone(),
         pair.tasks[1].clone(),
@@ -1679,11 +1746,7 @@ model = \"gpt-sol\"
     let (drain, leaf) = drain_with_leaf(&pair, Pair::run_drain);
     assert_eq!(pair.claimed_task(&leaf), opus);
 
-    pair.leaf_fails_with(
-        &leaf,
-        "[provider_unavailable] claude provider authentication failure (HTTP 401): \
-         Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.",
-    );
+    pair.leaf_fails_with(&leaf, OAUTH_REVOKED);
     let pass = pair.pass(&drain);
 
     for crew in ["opus", "sonnet"] {
@@ -1761,19 +1824,14 @@ model = \"gpt-sol\"
 /// authentication failure on `opus` keeps it out of the window too, for
 /// delivery and for review.
 fn a_provider_auth_failure_excludes_the_crews_effort_references_too() {
-    let config = "\
-[workflow]
-default_crew = \"sol\"
-
-[crews.opus]
-provider = \"claude\"
-model = \"claude-opus\"
-
-[crews.sol]
-provider = \"codex\"
-model = \"gpt-sol\"
-";
-    let pair = Pair::with_configs(config, config, &[Some("opus"), Some("sol")]);
+    let config = crew_file(
+        "sol",
+        &[
+            ("opus", "claude", "claude-opus"),
+            ("sol", "codex", "gpt-sol"),
+        ],
+    );
+    let pair = Pair::with_configs(&config, &config, &[Some("opus"), Some("sol")]);
     let (drain, leaf) = drain_with_leaf(&pair, Pair::run_drain);
     assert_eq!(pair.claimed_task(&leaf), pair.tasks[0]);
     let healthy = crew_window(&pair, &drain).capability();
@@ -1783,11 +1841,7 @@ model = \"gpt-sol\"
         "an effort reference is runnable while its crew is: {healthy:#?}"
     );
 
-    pair.leaf_fails_with(
-        &leaf,
-        "[provider_unavailable] claude provider authentication failure (HTTP 401): \
-         Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.",
-    );
+    pair.leaf_fails_with(&leaf, OAUTH_REVOKED);
     pair.pass(&drain);
 
     let window = crew_window(&pair, &drain);
@@ -2283,33 +2337,27 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
 
     // A gate whose wait budget runs out while the claim holds the footprint,
     // run from the shipped job and activities.
-    init_workspace_at_root(
-        &orbit_common::Env::capture(),
+    seed_shipped(
         &owner.base().global_root(),
-        InitOptions {
-            global_only: true,
-            refresh_defaults: true,
-            ..Default::default()
-        },
-    )
-    .expect("seed shipped gate job and activities");
+        "seed shipped gate job and activities",
+    );
     let owner = calm_host(orbit_core::runtime::with_automation_machine_identity(
         orbit_core::composition::from_roots(
             &owner.base().global_root(),
             &pair.owner_repo.join(".orbit"),
         )
-        .unwrap(),
+        .expect("shipped gate runtime"),
         Some(OWNER.into()),
     ));
     let gate_job =
         orbit_core::app::run::show_job_catalog_entry(owner.host(), "task_gate_pipeline").unwrap();
     let dependent = backlog_task(&owner, &pair.owner_repo, "src/dependent.rs", None);
-    orbit_core::adapter::tool_execution::run_tool(
+    owner_tool(
         &owner,
         "orbit.task.update",
         json!({"id": dependent, "dependencies": [claimed], "model": "codex"}),
-    )
-    .unwrap();
+        "gate dependency",
+    );
     // Fake only the loop's monotonic clock and sleeper. Real shipped actions,
     // reservation conflicts, deferral audit and child admission still execute.
     for (budget, interval, iterations, sleeps) in [
@@ -2425,9 +2473,7 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
         .unwrap();
         assert_eq!(legacy, json!({"deferred": false, "reservation": {}}));
     }
-    let locks =
-        orbit_core::adapter::tool_execution::run_tool(&owner, "orbit.task.locks", json!({}))
-            .unwrap();
+    let locks = owner_tool(&owner, "orbit.task.locks", json!({}), "released locks");
     assert!(
         locks["by_reservation"]
             .as_array()
@@ -2524,16 +2570,7 @@ fn a_held_backlog_task_reports_the_hold_at_dispatch_not_a_status_change() {
 
     // A task a human moved out of the admissible set is still a withdrawal.
     let withdrawn = pair.tasks[2].clone();
-    task::update_task_as_human(
-        owner,
-        &withdrawn,
-        TaskUpdateParams {
-            status: Some(orbit_types::task::TaskStatus::Someday),
-            ..Default::default()
-        },
-        "human:fixture".into(),
-    )
-    .unwrap();
+    human_status(owner, &withdrawn, TaskStatus::Someday, "human:fixture");
     let output = gate(&withdrawn);
     assert_eq!(output["status"], "failed", "{output}");
     assert!(
@@ -2549,6 +2586,7 @@ fn a_held_backlog_task_reports_the_hold_at_dispatch_not_a_status_change() {
 /// Ask `owner`'s probe, as the routed follower does, whether a pull with
 /// `caller_before_pr` would be admitted.
 fn probe_owner(owner: &Run, caller_before_pr: bool) -> Value {
+    let session = agent_session(FOLLOWER, false);
     orbit_core::test_support::EngineHost::new(owner)
         .run_tool_with_context(
             "orbit.drain.probe",
@@ -2558,13 +2596,7 @@ fn probe_owner(owner: &Run, caller_before_pr: bool) -> Value {
                 "caller_before_pr": caller_before_pr,
             }),
             ToolContext {
-                session_context: ToolSessionContext {
-                    caller_machine_id: Some(FOLLOWER.to_string()),
-                    process_machine_id: Some(OWNER.to_string()),
-                    transport: Some(McpTransport::SshMcp),
-                    effective_capabilities: BTreeSet::from([McpCapability::Agent]),
-                    ..ToolSessionContext::default()
-                },
+                session_context: session,
                 ..ToolContext::default()
             },
         )
@@ -2678,18 +2710,8 @@ fn a_pull_drain_on_a_host_that_fails_the_git_scan_claims_nothing() {
     let before: Vec<String> = pair.tasks.iter().map(|id| pair.owner_status(id)).collect();
     let selector = pair.destination["selector"].as_str().unwrap().to_string();
 
-    let error = orbit_core::unit::distributed::submit_workspace_pull_run(
-        &pair.follower,
-        WorkspacePullRequest {
-            selector: &selector,
-            for_seconds: Some(60),
-            max_active_leaf_runs: Some(1),
-            allowed_crews: &[],
-            actor: None,
-        },
-        JobRunTrigger::cli(),
-    )
-    .expect_err("a failing scan refuses admission");
+    let error = submit_pull(&pair.follower, &selector, Some(60), Some(1))
+        .expect_err("a failing scan refuses admission");
 
     let message = error.to_string();
     assert!(
@@ -2794,18 +2816,18 @@ fn cross_workspace_dependency_resolves_through_claim_lookup() {
     }
 
     let dependent = backlog_task(&owner_a, &repo_a, "src/main.rs", None);
-    orbit_core::adapter::tool_execution::run_tool(
+    owner_tool(
         &owner_a,
         "orbit.task.update",
         json!({"id": dependent, "dependencies": [prerequisite], "model": "codex"}),
-    )
-    .expect("cross-workspace dependency is accepted at update time");
-    let shown = orbit_core::adapter::tool_execution::run_tool(
+        "cross-workspace dependency is accepted at update time",
+    );
+    let shown = owner_tool(
         &owner_a,
         "orbit.task.show",
         json!({"id": dependent}),
-    )
-    .expect("show dependent");
+        "show dependent",
+    );
     assert_eq!(
         shown["resolved_dependencies"],
         json!([format!("{prerequisite} [done]")]),
@@ -2925,21 +2947,10 @@ fn a_pull_drain_admits_one_perf_task_per_host_and_still_admits_other_work() {
     assert_eq!(pair.owner_status(&plain), "in-progress");
     assert!(pair.owner_has_claim_for_task(&plain));
     assert!(!pair.owner_has_claim_for_task(&waiting));
-    let deferred = pull_deferred(&pair, &waiting);
-    let reason = deferred["reason"].as_str().unwrap_or_default();
-    assert!(
-        reason.starts_with("perf_lane_busy"),
-        "the pull names the lane: {deferred}"
-    );
-    assert!(
-        reason.contains(&holder),
-        "the lane names its holder: {deferred}"
-    );
-    assert!(
-        deferred["blocked_by"]
-            .as_array()
-            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(holder.as_str()))),
-        "{deferred}"
+    expect_lane_busy(
+        &pull_deferred(&pair, &waiting),
+        &holder,
+        "one perf task per host",
     );
 }
 
@@ -2965,15 +2976,10 @@ fn an_owner_wave_perf_task_holds_the_lane_for_a_pull_on_that_host() {
     assert!(pair.owner_has_claim_for_task(&plain));
     assert!(!pair.owner_has_claim_for_task(&waiting));
     assert!(!pair.owner_has_claim_for_task(&holder));
-    let deferred = pull_deferred(&local, &waiting);
-    let reason = deferred["reason"].as_str().unwrap_or_default();
-    assert!(reason.starts_with("perf_lane_busy"), "{deferred}");
-    assert!(reason.contains(&holder), "{deferred}");
-    assert!(
-        deferred["blocked_by"]
-            .as_array()
-            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(holder.as_str()))),
-        "{deferred}"
+    expect_lane_busy(
+        &pull_deferred(&local, &waiting),
+        &holder,
+        "owner-wave perf holds the lane",
     );
 }
 
@@ -3041,7 +3047,7 @@ fn second_owner_workspace(pair: &Pair) -> (Run, PathBuf) {
             &repo.join(".orbit"),
         )
         .expect("second owner runtime"),
-        Some(OWNER.to_string()),
+        Some(OWNER.into()),
     ));
     assert_ne!(
         owner_b.base().workspace_id().unwrap(),
@@ -3053,47 +3059,38 @@ fn second_owner_workspace(pair: &Pair) -> (Run, PathBuf) {
 /// Call `orbit.task.pull` directly on `owner` as `caller_machine`, matching the
 /// session shape `Wire` builds for follower or local owner pulls.
 fn pull_from_owner(owner: &Run, caller_machine: &str, request_id: &str, local: bool) -> Value {
-    let session = ToolSessionContext {
-        caller_machine_id: Some(caller_machine.to_string()),
-        process_machine_id: Some(OWNER.to_string()),
-        transport: Some(if local {
-            McpTransport::Local
-        } else {
-            McpTransport::SshMcp
-        }),
-        effective_capabilities: BTreeSet::from([McpCapability::Agent]),
-        ..ToolSessionContext::default()
+    let session = agent_session(caller_machine, local);
+    let call = |name: &str, input: Value, case: &str| {
+        orbit_core::test_support::EngineHost::new(owner)
+            .run_tool_with_context(
+                name,
+                input,
+                ToolContext {
+                    session_context: session.clone(),
+                    ..ToolContext::default()
+                },
+            )
+            .expect(case)
     };
-    let probe = orbit_core::test_support::EngineHost::new(owner)
-        .run_tool_with_context(
-            "orbit.drain.probe",
-            json!({}),
-            ToolContext {
-                session_context: session.clone(),
-                ..ToolContext::default()
-            },
-        )
-        .expect("probe owner");
+    let probe = call("orbit.drain.probe", json!({}), "probe owner");
     let fingerprint = orbit_store::contract::distributed_drain_protocol_fingerprint();
-    orbit_core::test_support::EngineHost::new(owner)
-        .run_tool_with_context(
-            "orbit.task.pull",
-            json!({
-                "request_id": request_id,
-                "caller_version": probe["binary_version"],
-                "caller_schema": DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
-                "caller_fingerprint": fingerprint,
-                "caller_before_pr": false,
-                "review_gate": true,
-                "ship": probe["ship"],
-                "run_context": {"run_id": format!("drain-{request_id}"), "job_name": "workspace_pull_pipeline"},
-            }),
-            ToolContext {
-                session_context: session,
-                ..ToolContext::default()
+    call(
+        "orbit.task.pull",
+        json!({
+            "request_id": request_id,
+            "caller_version": probe["binary_version"],
+            "caller_schema": DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
+            "caller_fingerprint": fingerprint,
+            "caller_before_pr": false,
+            "review_gate": true,
+            "ship": probe["ship"],
+            "run_context": {
+                "run_id": format!("drain-{request_id}"),
+                "job_name": "workspace_pull_pipeline",
             },
-        )
-        .expect("pull from owner")
+        }),
+        "pull from owner",
+    )
 }
 
 fn partition_holder(pair: &Pair) -> String {
@@ -3149,15 +3146,7 @@ fn a_perf_claim_in_one_workspace_blocks_another_workspaces_perf_pull_on_the_same
         .as_array()
         .and_then(|entries| entries.iter().find(|entry| entry["task_id"] == waiting_b))
         .unwrap_or_else(|| panic!("waiting_b deferred: {pull_plain}"));
-    let reason = deferred["reason"].as_str().unwrap_or_default();
-    assert!(reason.starts_with("perf_lane_busy"), "{deferred}");
-    assert!(reason.contains(&holder_a), "{deferred}");
-    assert!(
-        deferred["blocked_by"]
-            .as_array()
-            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(holder_a.as_str()))),
-        "{deferred}"
-    );
+    expect_lane_busy(deferred, &holder_a, "cross-workspace perf claim");
 
     // A follow-up pull on the same machine with only waiting_b left returns idle.
     let pull_idle = pull_from_owner(&owner_b, FOLLOWER, "ws-b-idle", false);

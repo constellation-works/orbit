@@ -171,6 +171,11 @@ resident grant alone cannot settle either option.
 | **Keep blocked** (recommended) | Leaves the task blocked and keeps its pull request |
 | **Requeue — resume the pull request** | Returns the task to backlog, so its next run resumes that pull request. Refused until every required check on the pull request's recorded head has passed |
 
+The recommendation to keep the task blocked holds only while the requeue cannot go
+through. Orbit checks again when **Keep blocked** is pressed. Once the requeue can go
+through, it refuses that answer, records nothing and leaves the request open. To keep
+the task blocked then, leave the request unanswered.
+
 To requeue once the base is green:
 
 1. Rerun the pull request's failed required checks.
@@ -184,12 +189,19 @@ To start over instead, discard the candidate with
 
 A run that pushed without an authenticated pull request, for example when `pr_open`
 failed, gets a different review. It also needs an operator. It offers only **Keep
-blocked**. Once the run stops, if the read-only resume check permits it, use
-`orbit job resume <run>` to continue the same run from its checkpoints. If the
-check is unavailable or refuses resume, inspect the run first. Requeue cannot
-adopt the publication, and explicit source repair cannot adopt an initial push
-without inherited source-repair input. To start over, discard the candidate with
-`orbit task requeue <id> --discard-candidate --reason '<why the candidate should be discarded>'`. A failed `pr_open` is eligible for explicit source repair only when its source already carries operator source-repair input and the failed attempt is authenticated.
+blocked**. Once the run stops, if the read-only resume check permits it,
+`orbit job resume <run>` creates a new run in the stopped run's retry lineage,
+using the named run's checkpoints. If the check is unavailable or refuses resume,
+inspect the run first.
+
+Ordinary publication requeue always needs a successful `pr_open` checkpoint, so it
+cannot adopt this publication. The failed-open exception applies only to explicit
+source repair: the failed source run must already carry operator source-repair input
+and an authenticated failed `pr_open` attempt.
+
+To start over instead, discard the candidate with
+`orbit task requeue <id> --discard-candidate --reason '<why the candidate should be discarded>'`.
+That route does not resume the stopped run; the next run implements fresh.
 
 ### An interrupted run
 

@@ -290,6 +290,27 @@ pub(crate) fn list_open_task_decision_requests(
     Ok(scan_decision_projections(rt, &[], None, scan)?.into_listing())
 }
 
+/// Open agent-raised requests (`agent_request` and `act_request`) across
+/// readable tasks in the workspace, tolerating unrelated corrupt bundles or
+/// unreadable pilot evidence and reading local records only.
+pub(super) fn list_open_agent_decision_requests(
+    rt: &Run,
+) -> Result<DecisionRequestListing, OrbitError> {
+    let scan = DecisionScan {
+        include_closed: false,
+        tolerate_unreadable: true,
+        population: ScanPopulation::Registered,
+        derive: false,
+    };
+    Ok(scan_decision_projections(
+        rt,
+        &[DecisionGate::AgentRequest, DecisionGate::ActRequest],
+        None,
+        scan,
+    )?
+    .into_listing())
+}
+
 /// The shared `decision.list` operation every surface serves.
 ///
 /// Owns parameter validation, the warning-tolerant listing, the
@@ -460,6 +481,8 @@ pub fn decision_request_shown(
             .into_iter()
             .find(|request| request.id == request_id)
             .map(|mut request| {
+                #[cfg(feature = "test-support")]
+                super::answering::answer_checkpoint::notify();
                 let mut resume_check = None;
                 if request.state == DecisionRequestState::Open
                     && request.gate == DecisionGate::BlockTriage

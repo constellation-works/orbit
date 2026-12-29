@@ -592,6 +592,61 @@ fn a_raise_refuses_a_line_that_cannot_run_as_written() {
             "`command` carries U+200B",
         ),
         (
+            "combining grapheme joiner (U+034F)",
+            with("command", json!("make\u{034F} index")),
+            "`command` carries U+034F",
+        ),
+        (
+            "hangul choseong filler (U+115F)",
+            with("command", json!("make\u{115F} index")),
+            "`command` carries U+115F",
+        ),
+        (
+            "hangul jungseong filler (U+1160)",
+            with("command", json!("make\u{1160} index")),
+            "`command` carries U+1160",
+        ),
+        (
+            "khmer vowel inherent aq (U+17B4)",
+            with("command", json!("make\u{17B4} index")),
+            "`command` carries U+17B4",
+        ),
+        (
+            "khmer vowel inherent aa (U+17B5)",
+            with("command", json!("make\u{17B5} index")),
+            "`command` carries U+17B5",
+        ),
+        (
+            "hangul filler (U+3164)",
+            with("command", json!("make\u{3164} index")),
+            "`command` carries U+3164",
+        ),
+        (
+            "halfwidth hangul filler (U+FFA0)",
+            with("command", json!("make\u{FFA0} index")),
+            "`command` carries U+FFA0",
+        ),
+        (
+            "variation selector (U+FE00)",
+            with("command", json!("make\u{FE00} index")),
+            "`command` carries U+FE00",
+        ),
+        (
+            "variation selector 16 (U+FE0F)",
+            with("command", json!("make\u{FE0F} index")),
+            "`command` carries U+FE0F",
+        ),
+        (
+            "variation selector supplement (U+E0100)",
+            with("command", json!("make\u{E0100} index")),
+            "`command` carries U+E0100",
+        ),
+        (
+            "mongolian free variation selector (U+180B)",
+            with("command", json!("make\u{180B} index")),
+            "`command` carries U+180B",
+        ),
+        (
             "a line too long to read",
             with("command", json!(long)),
             "a line is at most 2000",

@@ -482,6 +482,14 @@ function redrawDetail() {
   tellReadListeners({ redraw: true });
 }
 
+// Views with a read of their own that a press on this page leaves old.
+const actListeners = new Set();
+
+/// Run `listener` after a press or an answer changed what there is to read.
+export function onAttentionAct(listener) {
+  actListeners.add(listener);
+}
+
 /// What a press or an answer calls back. A load one view started may end while
 /// another shows, so a redraw reaches every view of the read.
 export const attentionActionHooks = {
@@ -493,7 +501,10 @@ export const attentionActionHooks = {
     renderAttention();
     void load("refresh");
   },
-  refresh: () => { void load("refresh"); },
+  refresh: () => {
+    for (const listener of actListeners) listener();
+    void load("refresh");
+  },
 };
 
 function actionCue(item) {

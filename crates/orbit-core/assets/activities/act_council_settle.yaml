@@ -10,8 +10,8 @@ spec:
     council reached its approval and answered the request), `shadow_approved`
     (it reached it under `acts.machine_approval = "shadow"`, where the
     operator decides), `to_operator` (a member passed it up, the approval is
-    out of reach or two hours passed, with the reason) or `open` (members may
-    still vote). The tally is included once the request is closed or handed
+    out of reach or two hours passed, with the reason), `open` (members may
+    still vote) or `no_council` (no council was seated for this run). The tally is included once the request is closed or handed
     to the operator outside shadow; until then only the number of ballots
     cast is. Nothing is written.
   input_schema_json:
@@ -38,7 +38,7 @@ spec:
         type: string
       outcome:
         type: string
-        enum: [open, approved, shadow_approved, to_operator]
+        enum: [open, approved, shadow_approved, to_operator, no_council]
       shadow:
         type: boolean
       approval:

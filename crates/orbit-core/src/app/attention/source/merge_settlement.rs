@@ -48,6 +48,16 @@ pub(super) fn merge_settlement_refused_item(
     };
     let standing = standing(subject, history, &refusal);
     let reason = format_reason(&refusal);
+    // Every other code's party follows from the code alone.
+    let operator_act = match refusal.code {
+        MergeSettlementRefusalCode::SettlementRefused => {
+            standing.as_ref().and_then(Standing::operator_act)
+        }
+        MergeSettlementRefusalCode::NotApproved
+        | MergeSettlementRefusalCode::ApprovalInsufficient
+        | MergeSettlementRefusalCode::UnmetCriteriaHeld
+        | MergeSettlementRefusalCode::UnverifiedMergedHead => None,
+    };
     let mut detail = json!({
         "code": refusal.code,
         "pr_number": refusal.pull_request.to_string(),
@@ -56,19 +66,20 @@ pub(super) fn merge_settlement_refused_item(
     if let Some(merge_commit) = &refusal.merge_commit {
         detail["merge_commit"] = json!(merge_commit);
     }
-    // Every other code's party follows from the code alone.
-    if refusal.code == MergeSettlementRefusalCode::SettlementRefused
-        && let Some(act) = standing.as_ref().and_then(Standing::operator_act)
-    {
+    if let Some(act) = operator_act {
         detail[OPERATOR_ACT] = json!(act);
     }
     let next = next_action(subject, history, &refusal, standing);
-    let state = json!({
+    let mut state = json!({
         "code": refusal.code,
         "pr_number": refusal.pull_request.to_string(),
         "head_sha": refusal.head_sha,
         "reason": refusal.reason,
     });
+    // The act moves `awaits` and `next`, so its change must re-surface the item.
+    if let Some(act) = operator_act {
+        state[OPERATOR_ACT] = json!(act);
+    }
     let mut attention = subject.item(KIND, since, &reason, detail, next);
     attention.refs["pr_number"] = json!(refusal.pull_request.to_string());
     Ok(Some(item::finalize_attention_item(

@@ -65,9 +65,9 @@ Each item's `awaits` says who settles it: `operator` (only an operator or a pers
 
 ## Response envelope
 
-The envelope includes `items`, resolved `filters`, `counts`, `cursor`, `degraded`, an explicit `message` and, across hosts, `hosts` with each host's reachability. A workspace filter is echoed after it is resolved. An empty `message` names the hosts and workspaces actually read.
+The envelope includes `items`, resolved `filters`, `counts`, `cursor`, `degraded`, an explicit `message` and, across hosts, `hosts` with each host's reachability. A read with `awaits` adds `others`: the other parties' items counted by kind, and their open incidents. A workspace filter is echoed after it is resolved. An empty `message` names the hosts and workspaces actually read.
 
-`degraded` means a source or host was unreadable or capped; empty is not all-clear. Each entry's `awaits` says whose items could be missing; `operator` unless every item of the unread kind waits for an agent or is held. An owner of a named workspace who was not among the hosts read is `degraded`, not an empty all-clear. `candidate_read` is reserved for Orbit's own fan-out; never send it. NDJSON writes items followed by a summary record.
+`degraded` means a source or host was unreadable or capped; empty is not all-clear. Each entry's `awaits` says whose items could be missing; `operator` unless every item of the unread kind waits for an agent or is held, or a capped entry dropped no operator item. An owner of a named workspace who was not among the hosts read is `degraded`, not an empty all-clear. `candidate_read` is reserved for Orbit's own fan-out; never send it. NDJSON writes items followed by a summary record.
 
 ## Delta cursor
 

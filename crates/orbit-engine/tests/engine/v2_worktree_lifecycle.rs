@@ -21,6 +21,8 @@
 mod absorbed_candidate;
 #[cfg(unix)]
 mod auto_fix_conflict;
+#[cfg(unix)]
+mod autostash_rescue;
 #[path = "worktree_lifecycle_support/checkout.rs"]
 mod checkout;
 #[cfg(target_os = "linux")]

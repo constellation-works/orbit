@@ -626,6 +626,147 @@ render_features() {
   } > "$output"
 }
 
+# Coverage and frontmatter audit (--check only; STD-09 §R15, §R16, §R33). Every
+# Git-visible Markdown file under docs/ must be reachable through the rendered
+# indexes' link structure (INDEX to the start page and folder lists to guides;
+# FEATURES to entry docs) and, unless exempt below, carry type and summary
+# frontmatter. Rendering alone only reads folders this script knows, so this audit
+# is what reports a file in a folder no index reads. Exceptions, one reason each:
+# - docs/standards/: vendored canon, read-only; its own schema has no `type`.
+# - docs/design/<feature>/ beyond the entry doc, and the same under _archived/:
+#   behind the feature's FEATURES.md entry doc (§R16 exception).
+# - docs/design/_templates/: scaffolds for new designs, not documents.
+# - docs/design/_archived/README.md: the archived folder's own list.
+# - docs/agents/corpus/: generated corpus; agent-corpus.py owns its schema and index.
+# - docs/INDEX.md: this generated index itself; its frontmatter is by construction.
+# - docs/config/AGENTS.md, docs/config/CLAUDE.md: agent instruction files (§R15
+#   exempts them; STD-11 governs them).
+# - docs/wiki/: the hand-written wiki page is moving outside docs/ and must not be
+#   touched here; exempt until the move lands, then delete this exception.
+# Also exempt from both audits: docs/runbooks/README.md (the runbooks folder
+# list) and docs/runbooks/_template* (templates), mirroring the render exemptions
+# above. Frontmatter-only: docs/design/FEATURES.md (generated here).
+check_docs_coverage() {
+  python3 - "$repo_root" "$tmp_dir/INDEX.md" "$tmp_dir/FEATURES.md" <<'PY'
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+rendered_index, rendered_features = sys.argv[2], sys.argv[3]
+
+try:
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+         "--", "docs"],
+        cwd=root, check=True, capture_output=True,
+    ).stdout
+except subprocess.CalledProcessError:
+    print("error: git ls-files failed under %s, so --check cannot audit docs/"
+          % root, file=sys.stderr)
+    sys.exit(1)
+
+candidates = sorted(
+    name for name in (part.decode("utf-8", "surrogateescape")
+                      for part in listed.split(b"\0") if part)
+    if name.endswith(".md") and (root / name).is_file()
+)
+candidate_set = set(candidates)
+
+LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+
+
+def link_targets(text, base):
+    targets = []
+    for match in LINK.finditer(text):
+        target = match.group(1).split("#")[0].strip().strip("<>")
+        if not target or target.startswith(("http://", "https://", "mailto:", "#", "/")):
+            continue
+        targets.append(os.path.normpath(os.path.join(base, target)))
+    return targets
+
+
+def feature_non_entry(path):
+    parts = path.split("/")
+    if len(parts) > 3 and parts[:2] == ["docs", "design"] and parts[2] not in ("_archived", "_templates"):
+        return True
+    return len(parts) > 4 and parts[:3] == ["docs", "design", "_archived"]
+
+
+COVERAGE_PREFIXES = ("docs/standards/", "docs/agents/corpus/", "docs/wiki/",
+                     "docs/design/_templates/")
+COVERAGE_EXACT = {"docs/INDEX.md", "docs/design/_archived/README.md",
+                  "docs/config/AGENTS.md", "docs/config/CLAUDE.md",
+                  "docs/runbooks/README.md"}
+
+
+def coverage_exempt(path):
+    return (path.startswith(COVERAGE_PREFIXES) or path in COVERAGE_EXACT
+            or path.startswith("docs/runbooks/_template")
+            or feature_non_entry(path))
+
+
+def frontmatter_exempt(path):
+    if coverage_exempt(path) or path == "docs/design/FEATURES.md":
+        return True
+    if path == "docs/runbooks/README.md" or path.startswith("docs/runbooks/_template"):
+        return True
+    return False
+
+
+def frontmatter_value(path, key):
+    lines = (root / path).read_text(encoding="utf-8", errors="replace").splitlines()
+    if not lines or lines[0] != "---":
+        return ""
+    for line in lines[1:]:
+        if line == "---":
+            break
+        if line.startswith(key + ":"):
+            value = line[len(key) + 1:].lstrip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            return value
+    return ""
+
+
+seen = set()
+stack = []
+for rendered, base in ((rendered_index, "docs"), (rendered_features, "docs/design")):
+    stack.extend(link_targets(Path(rendered).read_text(encoding="utf-8"), base))
+while stack:
+    current = stack.pop()
+    if current in seen:
+        continue
+    seen.add(current)
+    if current in candidate_set:
+        stack.extend(link_targets(
+            (root / current).read_text(encoding="utf-8", errors="replace"),
+            str(Path(current).parent),
+        ))
+
+failed = False
+for path in candidates:
+    if path not in seen and not coverage_exempt(path):
+        print("error: %s is not covered by docs/INDEX.md or docs/design/FEATURES.md; "
+              "link it from an index, the start page, or its folder list, or list it "
+              "as an exception in scripts/docs/generate-doc-indexes.sh" % path,
+              file=sys.stderr)
+        failed = True
+    if not frontmatter_exempt(path):
+        missing = [key for key in ("type", "summary")
+                   if not frontmatter_value(path, key)]
+        if missing:
+            print("error: %s needs %s frontmatter (missing: %s)"
+                  % (path, " and ".join(missing) if len(missing) == 2 else missing[0],
+                     ", ".join(missing)), file=sys.stderr)
+            failed = True
+
+sys.exit(1 if failed else 0)
+PY
+}
+
 write_or_check() {
   local generated="$1"
   local target="$2"
@@ -685,6 +826,9 @@ render_index "$tmp_dir/INDEX.md"
 render_features "$tmp_dir/FEATURES.md"
 
 result=0
+if [[ "$check_only" -eq 1 ]]; then
+  check_docs_coverage || result=1
+fi
 write_or_check "$tmp_dir/INDEX.md" "$docs_dir/INDEX.md" || result=1
 write_or_check "$tmp_dir/FEATURES.md" "$design_dir/FEATURES.md" || result=1
 corpus_args=()

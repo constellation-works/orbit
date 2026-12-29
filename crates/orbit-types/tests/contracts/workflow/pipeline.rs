@@ -591,3 +591,45 @@ fn each_rewind_drops_exactly_its_own_collections() {
     repaired.rewind_for_completion_repair(1, &["s0", "s1", "s2", "s3"]);
     assert_eq!(remaining_steps(&repaired), [(); 8].map(|()| before.clone()));
 }
+
+#[test]
+fn pr_open_graphql_quota_hold_round_trips_and_computes_reset_at() {
+    use orbit_types::workflow::PrOpenGraphqlQuotaHold;
+
+    let held_at = chrono::DateTime::parse_from_rfc3339("2026-12-28T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let hold = PrOpenGraphqlQuotaHold {
+        reset_epoch_seconds: 1_798_462_800,
+        held_at,
+        delivery_task_ids: vec!["ORB-1".to_string()],
+    };
+    assert_eq!(
+        hold.reset_at(),
+        chrono::DateTime::from_timestamp(1_798_462_800, 0)
+    );
+
+    let mut pipeline = state();
+    pipeline.pull_drain.pr_open_graphql_quota_hold = Some(hold.clone());
+    let serialized = serde_json::to_value(&pipeline).unwrap();
+    assert_eq!(
+        serialized["pr_open_graphql_quota_hold"]["reset_epoch_seconds"],
+        1_798_462_800u64
+    );
+    assert_eq!(
+        serialized["pr_open_graphql_quota_hold"]["delivery_task_ids"],
+        serde_json::json!(["ORB-1"])
+    );
+    let round_trip: PipelineState = serde_json::from_value(serialized).unwrap();
+    assert_eq!(
+        round_trip.pull_drain.pr_open_graphql_quota_hold.as_ref(),
+        Some(&hold)
+    );
+
+    let out_of_range = PrOpenGraphqlQuotaHold {
+        reset_epoch_seconds: u64::MAX,
+        held_at,
+        delivery_task_ids: Vec::new(),
+    };
+    assert_eq!(out_of_range.reset_at(), None);
+}

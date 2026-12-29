@@ -37,9 +37,13 @@ never a candidate.
 An ordinary dirty worktree (`skipped:dirty_rescue_candidate`) stays unless the
 scheduled `worktree_gc_pipeline` can recover it from a matching carry ref or
 published branch on `origin`, or a verified patch under
-`.orbit/state/rescue/worktree-gc/`. Interrupted rebases use a separate
+`.orbit/state/rescue/worktree-gc/`.
+
+Interrupted rebases use a separate
 `rebase_ref` under `refs/orbit/rebase-recovery/` to preserve working files,
-index stages and the original branch tip.
+index stages, the original branch tip and any edits `rebase --autostash` put
+aside. A worktree whose put-aside edits are not proven saved stays
+(`skipped:autostash_unsaved`); `detail` says why.
 
 The patch's base commit is pinned at
 `refs/orbit/rescue/worktree-gc/<run>-<tree>` until a deleting sweep sees the

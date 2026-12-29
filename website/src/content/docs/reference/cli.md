@@ -148,7 +148,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit decision council-report` | Show how often the act council agreed with the operator, by request, act kind and ballot. Operator only. |
 | `orbit decision raise --task <id> --question <text> --options <json>` | [Raise a multiple-choice decision](/how-to/decision-channels/#decisions-and-acts-an-agent-raises) on a human-crew task. |
 | `orbit decision digest --channel <channel>` | Raise any missing approval requests for a channel and show its decision digest. |
-| `orbit decision reverse <id>` | Re-open a request that a precedent, model, or peer answer settled. Operator only. |
+| `orbit decision reverse <id>` | Re-open a request that a precedent or model answer settled. Operator only. |
 | `orbit decision channel list` \| `register <channel> --human <human> --plugin <plugin>` \| `rotate-key\|revoke <channel>` | List, register, rotate, and revoke this host's decision channels. |
 | `orbit decision rule-auto <rule> <on\|off>` | Turn auto on or off for one corpus rule. |
 | `orbit decision apply-tool list` \| `allow\|revoke <ns>.<verb>` | Manage plugin tools a plugin decision answer may apply on this host. Each entry pins the plugin's manifest digest; upgrades suspend it until re-allowed. |

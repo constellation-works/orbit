@@ -355,8 +355,9 @@ pub(in crate::app::task::external_merge) fn settlement_candidate(
 /// criterion owed to the merge does not refuse the candidate, nor does one
 /// owed to `pre_merge` evidence, nor does a hold that leaves one of them
 /// unrecorded, when `stage` is [`SettlementStage::PostMerge`]. Nor does a
-/// targeted settlement refuse what the merged head's checks decide for an
-/// interrupted completion or a linked delivery: the write reads them. A
+/// hold refuse what the merged head's checks decide where the write reads
+/// them: an interrupted completion or a preserved backlog delivery after the
+/// merge, and a linked delivery in a targeted settlement. A
 /// [`SettlementStage::PreMerge`] selection refuses every hold, so a landing
 /// never merges an open pull request that leaves any criterion open. The
 /// write rechecks against the evidence it actually observed. A stopped
@@ -421,10 +422,11 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
     // what those checks decide waits for that read. The sweep anticipates
     // nothing for a linked task: it already keeps a held one, below, until
     // that hold is recorded.
+    let reads_after_merge = interrupted_completion || backlog_delivery.is_some();
     let reads_merged_checks = match stage {
         SettlementStage::PreMerge => false,
-        SettlementStage::PostMerge => interrupted_completion || matches!(linked, Ok(Some(_))),
-        SettlementStage::PostMergeSweep => interrupted_completion,
+        SettlementStage::PostMerge => reads_after_merge || matches!(linked, Ok(Some(_))),
+        SettlementStage::PostMergeSweep => reads_after_merge,
     };
     if reads_merged_checks {
         anticipated.extend(anticipated_landing_evidence(
