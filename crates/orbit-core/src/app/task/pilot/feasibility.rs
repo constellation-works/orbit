@@ -10,6 +10,14 @@ use crate::app::task::validation_tool::{blank_quoted_regions, sentences};
 
 pub(in crate::app::task::pilot) const FEASIBILITY_RULES: &str = "pilot_feasibility_rules";
 
+/// Version of the deterministic feasibility classifiers in this module.
+///
+/// Bump this whenever a Rust-only classifier change alters whether an
+/// unchanged task is held or cleared while `task_pilot.yaml` stays identical.
+/// Version `"1"` was the pre-versioned prompt-only digest; `"2"` covers the
+/// `claimed_decision_route` classifier fixes in `unrouted_decision_raise_action`.
+pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "2";
+
 pub(in crate::app::task::pilot) const SANDBOXED_GIT_METADATA: &str = "sandboxed_git_metadata";
 
 pub(in crate::app::task::pilot) const CLAIMED_DECISION_ROUTE: &str = "claimed_decision_route";
@@ -197,7 +205,8 @@ pub(crate) fn feasibility_rules_digest() -> &'static str {
     &DIGEST
 }
 
-/// Hash the same text in the embedded YAML and the loaded activity's scalar.
+/// Hash the marked prompt rules and deterministic classifier version from
+/// the embedded YAML or a loaded activity's scalar.
 pub(super) fn instruction_digest(instruction: &str) -> Option<String> {
     let (_, after_begin) = instruction.split_once("<!-- pilot-feasibility-rules:begin -->")?;
     let (rules, _) = after_begin.split_once("<!-- pilot-feasibility-rules:end -->")?;
@@ -207,7 +216,14 @@ pub(super) fn instruction_digest(instruction: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join("\n");
     let rules = normalized.trim();
-    (!rules.is_empty()).then(|| sha256_hex(rules.as_bytes()))
+    if rules.is_empty() {
+        return None;
+    }
+    let mut material = Vec::with_capacity(FEASIBILITY_CLASSIFIER_VERSION.len() + 1 + rules.len());
+    material.extend_from_slice(FEASIBILITY_CLASSIFIER_VERSION.as_bytes());
+    material.push(0);
+    material.extend_from_slice(rules.as_bytes());
+    Some(sha256_hex(&material))
 }
 
 pub(in crate::app::task::pilot) fn feasibility_rules_current(record: &Value) -> bool {
@@ -244,7 +260,8 @@ pub(in crate::app::task::pilot) fn claimed_decision_route_warning(
 ///
 /// An existing finding with the same marker is preserved; an advisory or
 /// unmarked warning that already names `orbit.decision` is stamped so it holds
-/// instead of being duplicated.
+/// instead of being duplicated. Bump [`FEASIBILITY_CLASSIFIER_VERSION`] when
+/// changing detection behavior so previously current receipts are reassessed.
 pub(in crate::app::task::pilot) fn attach_claimed_decision_route_warnings(
     assessment: &mut Value,
     task: &Task,
