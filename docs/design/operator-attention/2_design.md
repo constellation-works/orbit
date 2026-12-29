@@ -194,7 +194,7 @@ default; the keys were deprecated and ignored until 2026-12-08 and are now ordin
 | `ci_cache_seconds` | `60` | Provider-read cache per workspace |
 | `source_timeout_seconds` | `10` | Per-source read bound |
 | `fanout_budget_seconds` | `20` | Outer deadline for a cross-host call |
-| `per_workspace_item_cap` | `200` | Items kept per workspace; a candidate read also keeps the first 200 operator items past it |
+| `per_workspace_item_cap` | `200` | Items kept per workspace; a candidate read also retains operator items past position 200 up to the workspace's first 200 operator items overall |
 
 The eight former keys are now fixed constants in code (for example `ATTENTION_CURSOR_TTL_HOURS` in `crates/orbit-common/src/governance/attention/cursor.rs` and the `ATTENTION_*` constants in `crates/orbit-core/src/app/attention/query.rs`); [ORB-22808] left each key deprecated and ignored until 2026-12-08; they are now ordinary unknown settings. No setting is changed by querying attention, and there is no supported `attention.<key>` readback of an effective value.
 

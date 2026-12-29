@@ -71,8 +71,9 @@ one. No other condition is reported twice.
    at most 200 items are kept, highest severity
    first, with `degraded` code `item_cap` when it cuts. The public response limit is applied
    once, after this merge, not once per workspace. A read that selects `awaits` applies it before
-   this cap. A candidate read cannot, as the aggregator filters afterwards, so it also keeps the
-   first 200 operator items past the cap.
+   this cap. A candidate read cannot, as the aggregator filters afterwards, so it also keeps operator
+   items past position 200 until the workspace has its first 200 operator items overall (up to 400
+   items total when none of the first 200 wait for the operator).
 3. **All hosts.** The caller-side aggregator described next.
 
 An unbound destination may borrow any active local checkout to open the attention
@@ -152,8 +153,8 @@ in [Completeness](#completeness). A truncated public page becomes `response_trun
 It is not merged as the destination's full candidate set.
 
 The destination returns every post-filter item it derived, bounded only by
-the fixed cap of 200 per workspace, highest severity first, plus the first 200 operator items
-past that cap.
+the fixed cap of 200 per workspace, highest severity first, plus operator items past position 200
+up to the workspace's first 200 operator items overall (at most 400 items total).
 Items the cap drops are absent from `items`. Each such workspace contributes `degraded`
 code `item_cap`. On this read, `counts.matching` is the post-filter count before that cap,
 `counts.returned` is the length of `items`, and `counts.truncated` is true only when the
@@ -255,10 +256,13 @@ The outer `truncated: true` on poll 1 means the public page cut the merged set. 
 not mean a destination was partial. Rule 3 returns 501..600 on poll 2. Two destinations of
 300 items each merge to the same set of 600 before that outer limit.
 
-**Source cap.** One workspace, 250 post-filter items, cap 200. The candidate read returns
-the 200 highest-severity items, `counts.matching` 250, `counts.returned` 200,
-`counts.truncated` true, and one `item_cap` entry. The merged set is those 200. Later polls
-do not return the other 50. The degraded entry is the record of the cut.
+**Source cap.** One workspace, 250 post-filter items, cap 200. When no operator items appear
+past position 200 (or all 200 operator slots are already filled in the first 200), the candidate
+read returns the 200 highest-severity items, `counts.matching` 250, `counts.returned` 200,
+`counts.truncated` true, and one `item_cap` entry; any operator items past position 200 that
+still fall within the workspace's first 200 operator items overall are also retained (so
+`counts.returned` can exceed 200, up to 400). The merged set is those returned items. Later polls
+do not return the dropped items. The degraded entry is the record of the cut.
 
 ### Budgets
 
