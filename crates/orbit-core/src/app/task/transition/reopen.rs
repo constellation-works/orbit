@@ -71,19 +71,20 @@ fn ended_claim(history: &[TaskHistoryEntry]) -> bool {
         .is_some_and(|(event, _)| event == CLAIM_REVOKED_EVENT)
 }
 
-/// A task that depends on `id` and entered work after `closed`.
+/// A task in any workspace registered on this machine that depends on `id`
+/// and entered work after `closed`. Fails closed if a dependent's workspace
+/// bundle cannot be read.
 fn started_dependent(
     rt: &Stored,
     id: &str,
     closed: DateTime<Utc>,
 ) -> Result<Option<String>, OrbitError> {
-    for dependent in task::list_task_metadata(rt)? {
-        if dependent.dependencies().iter().any(|target| target == id)
-            && task::get_task_history(rt, &dependent.id)?
-                .iter()
-                .any(|entry| starts_work_after(entry, closed))
+    let tasks = rt.stores().tasks();
+    for dependent in tasks.registered_dependent_ids(id)? {
+        if let Some(history) = tasks.registered_task_history(&dependent)?
+            && history.iter().any(|entry| starts_work_after(entry, closed))
         {
-            return Ok(Some(dependent.id));
+            return Ok(Some(dependent));
         }
     }
     Ok(None)

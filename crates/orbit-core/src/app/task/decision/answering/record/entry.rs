@@ -57,6 +57,7 @@ pub(in crate::app::task::decision::answering) struct AnswerAdmission {
     pub(in crate::app::task::decision::answering) act_refusals: Vec<String>,
     pub(in crate::app::task::decision::answering) inputs: DecisionInputs,
     pub(in crate::app::task::decision::answering) backlog_preflight: Option<OptionBacklogPreflight>,
+    pub(in crate::app::task::decision::answering) answers_reopening: bool,
 }
 
 /// Apply `answer_id` to `request_id` on behalf of the human
@@ -467,6 +468,7 @@ pub(super) fn answer_decision_request_admitted(
                     act_refusals: act_refusals.clone(),
                     inputs,
                     backlog_preflight: backlog_preflight.take(),
+                    answers_reopening: human,
                 },
             )?;
             deferred = effects.deferred_approval;

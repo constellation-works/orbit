@@ -182,6 +182,7 @@ pub(super) fn dispatch(
             &input,
             call.caller.agent,
             call.caller.model,
+            call.operator,
         )),
         TaskVerb::Delete => read(delete(runtime.stored(), &input)),
     }
