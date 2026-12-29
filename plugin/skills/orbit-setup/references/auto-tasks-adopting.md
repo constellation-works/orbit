@@ -128,5 +128,5 @@ toggle, refused if the definition no longer matches; it needs operator authority
 and an explicit `workspace`, and accepts no other edits. `enable`, `disable`, `remove`,
 `show`, `restore`, `recover` and `reset` are CLI-only (`orbit auto-task`).
 
-`delete` and `reset` need operator authority on every surface; a non-interactive
+`remove` and `reset` need operator authority on every surface; a non-interactive
 caller sets `ORBIT_OPERATOR=1`, which is audited.

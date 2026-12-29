@@ -405,7 +405,8 @@ fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
     );
     assert!(
         drift.contains("`pr.labels` is [] here but [`owned`] on the owner")
-            && drift.contains("open their pull requests with the owner's values"),
+            && drift.contains("open their pull requests with the owner's values")
+            && drift.contains("copy the owner's values into this replica's `.orbit/config.toml`"),
         "{drift}"
     );
     assert!(
@@ -441,6 +442,13 @@ fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
     ] {
         assert!(drift.contains(expected), "missing {expected:?}: {drift}");
     }
+    assert_eq!(
+        drift
+            .matches("copy the owner's values into this replica's `.orbit/config.toml`")
+            .count(),
+        1,
+        "combined drift should carry the copy remedy once: {drift}"
+    );
 
     // An owner that reported only its required fields captures no settings,
     // so its leaves read this replica's list. A record with neither, while

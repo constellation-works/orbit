@@ -28,6 +28,11 @@ from release_schema_oracle import INSTANCES, bounded_schema_pairs, schema_accept
 SCRIPT = Path(__file__).resolve().parent / "release-breaking-changes.py"
 GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
                     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR")
+# Detached automatic maintenance can outlive the git command that spawned it
+# and leave objects/maintenance.lock behind; foreground maintenance finishes
+# (and removes its lock) before the command returns.
+GIT_FOREGROUND_MAINTENANCE_ARGS = ("-c", "maintenance.autoDetach=false",
+                                   "-c", "gc.autoDetach=false")
 
 
 def git_environment(source):
@@ -208,7 +213,8 @@ class FixtureRepo:
         self.git("tag", "v0.35.0")
 
     def git(self, *args):
-        result = subprocess.run(["git", "-C", str(self.root), *args], env=self.env,
+        result = subprocess.run(["git", "-C", str(self.root), *GIT_FOREGROUND_MAINTENANCE_ARGS, *args],
+                                env=self.env,
                                 capture_output=True, text=True,
                                 timeout=self_test_hang.HANG_CEILING_SECONDS)
         if result.returncode != 0:
@@ -449,7 +455,8 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
 
         def sentinel_git(*args):
             return subprocess.run(
-                ["git", "-C", str(sentinel), *args], env=sentinel_env,
+                ["git", "-C", str(sentinel), *GIT_FOREGROUND_MAINTENANCE_ARGS, *args],
+                env=sentinel_env,
                 capture_output=True, text=True, check=True,
                 timeout=self_test_hang.HANG_CEILING_SECONDS)
 

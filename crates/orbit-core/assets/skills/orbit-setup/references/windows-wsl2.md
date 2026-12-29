@@ -76,7 +76,7 @@ args:    --distribution <Distro> --user <linux-user> --exec <absolute-linux-orbi
 ## Scheduler limits
 
 `orbit clock install` installs the systemd user timer, managed
-with `orbit clock status|pause|enable|repair` ([automation-scheduler.md](automation-scheduler.md)).
+with `orbit clock status|disable|enable|repair` ([automation-scheduler.md](automation-scheduler.md)).
 It ticks only while the distribution runs: systemd services don't keep WSL
 alive, and `wsl --shutdown`, Windows sleep, restart, sign-out and WSL idle
 shutdown stop it; each routine's `missed_run` policy handles missed slots.
