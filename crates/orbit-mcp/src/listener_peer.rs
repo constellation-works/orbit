@@ -11,9 +11,10 @@
 /// the same text from the accepted addresses and uses this parser, so a
 /// reversed-row mistake fails the fixture on every platform.
 mod table {
-    use super::{ClientUid, SocketAddr, TcpUidRows};
     use std::fmt::Write as _;
     use std::net::{SocketAddrV4, SocketAddrV6};
+
+    use super::{ClientUid, SocketAddr, TcpUidRows};
 
     pub(super) fn from_rows(local: SocketAddr, peer: SocketAddr, rows: TcpUidRows) -> ClientUid {
         let Some((row_local, row_remote)) = endpoints(peer, local) else {
@@ -153,9 +154,10 @@ mod linux {
 /// leaves the socket's `soi_stat` zeroed.
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{ClientUid, SocketAddr};
     use std::io;
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr as StdSocketAddr};
+
+    use super::{ClientUid, SocketAddr};
 
     const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
 

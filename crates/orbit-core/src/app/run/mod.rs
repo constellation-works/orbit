@@ -380,6 +380,9 @@ pub(crate) use record::{add_delivery_repository_reads, delivery_repository_reads
 pub use reliability::pipeline_reliability;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use resume::observe_job_run_resumable_for_test;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use resume::record_upgrade_interruption_for_test;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

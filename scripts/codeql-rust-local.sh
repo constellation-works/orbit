@@ -17,8 +17,8 @@ QUERY_OR_SUITE is a CodeQL pack selector, .ql file, or .qls suite.
 Logs, database and SARIF stay in a new directory under $ORBIT_SCRATCH_DIR,
 or this checkout's .orbit/tmp when unset; a passing run then removes the
 database dataset and build scratch. Reuse is limited to non-path selectors and
-keys the checkout and CodeQL version, not resolved pack contents; use --fresh
-if those can change independently. Existing local .ql/.qls paths always run
+keys the checkout, CodeQL version, and toolchain selection mode, not resolved
+pack contents; use --fresh if those can change independently. Existing local .ql/.qls paths always run
 again because referenced queries and imported libraries are not fingerprinted.
 The pinned toolchain is installed once per host into ORBIT_CODEQL_CACHE_DIR
 (default ~/.orbit/cache/codeql-rust-local), or into the run directory when
@@ -311,21 +311,23 @@ source_before="$(source_identity)" && [[ -n "$source_before" ]] \
 
 # Whether a run can be reused is a separate question from whether its sources
 # held still. The reuse key adds the query selector, the effective
-# configuration, the toolchain and CodeQL versions, and the environment that
-# configures CodeQL, Cargo or rustc, less what this script overrides. A passing
-# run records the key; an equal key later means the same database and SARIF, so
-# that run answers the invocation.
+# configuration, the toolchain version and selection mode, the CodeQL version,
+# and the environment that configures CodeQL, Cargo or rustc, less what this
+# script overrides. A passing run records the key; an equal key later means the
+# same database and SARIF, so that run answers the invocation.
 inputs_environment() {
   env -0 | { grep -zE '^(CODEQL_|RUSTFLAGS=|RUSTDOCFLAGS=|CARGO_(ENCODED_RUSTFLAGS=|BUILD_|PROFILE_|TARGET_|UNSTABLE_))' || [[ $? -eq 1 ]]; } \
     | { grep -zv '^CARGO_TARGET_DIR=' || [[ $? -eq 1 ]]; } | LC_ALL=C sort -z | sha256sum
 }
 
+toolchain_mode=default
+if [[ -n "$run_scoped_toolchain" ]]; then toolchain_mode=run-scoped; fi
 inputs=
 if [[ -e "$query" || -L "$query" ]]; then
   note "local query or suite path selected; referenced queries and imported libraries are not fingerprinted, so result reuse is disabled"
 elif codeql_version="$(codeql version --format=terse)" && environment_digest="$(inputs_environment)"; then
-  inputs="$(printf 'codeql-rust-local inputs 2\nquery %s\ntoolchain %s\ncodeql %s\nenvironment %s\n%s\nsources %s\n' \
-    "$query" "$toolchain" "$codeql_version" "$environment_digest" "$effective_config" "$source_before" \
+  inputs="$(printf 'codeql-rust-local inputs 3\nquery %s\ntoolchain %s\ntoolchain-mode %s\ncodeql %s\nenvironment %s\n%s\nsources %s\n' \
+    "$query" "$toolchain" "$toolchain_mode" "$codeql_version" "$environment_digest" "$effective_config" "$source_before" \
     | sha256sum | cut -d' ' -f1)" || inputs=
 fi
 if [[ -z "$inputs" ]]; then
@@ -345,7 +347,7 @@ elif [[ -z "$fresh" ]]; then
   done
   if [[ -n "$reusable" ]]; then
     echo "codeql-rust-local: run directory: $reusable" >&2
-    note "reusing the passing run in $reusable: its sources, configuration, query, toolchain and CodeQL version match this invocation byte for byte, so nothing was extracted or queried; pass --fresh to run again"
+    note "reusing the passing run in $reusable: its sources, configuration, query, toolchain, toolchain mode and CodeQL version match this invocation byte for byte, so nothing was extracted or queried; pass --fresh to run again"
     echo "codeql-rust-local: analysis completed; inspect rule and affected locations in $reusable/results.sarif"
     exit 0
   fi

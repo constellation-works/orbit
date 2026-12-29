@@ -334,6 +334,210 @@ fn a_hand_deleted_worktree_does_not_lose_its_put_aside_edits() {
     }
 }
 
+fn a_newline_in_a_checkout_path_is_preserved() {
+    let stopped = Stopped::new("merge");
+    let repo = &stopped.fixture.repo;
+    let checkout = repo.parent().unwrap().join("checkout\nwith-newline");
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            checkout.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let admin = PathBuf::from(git(&checkout, &["rev-parse", "--absolute-git-dir"]));
+    fs::copy(&stopped.autostash, admin.join("MERGE_AUTOSTASH")).unwrap();
+
+    for delete in [false, true] {
+        let result = stopped.collect(delete);
+        assert!(
+            result.reports.iter().all(|report| report.path != checkout),
+            "{result:?}"
+        );
+        assert!(checkout.join(".git").is_file());
+    }
+    fs::remove_dir_all(&checkout).unwrap();
+    let result = stopped.collect(true);
+    let report = result
+        .reports
+        .iter()
+        .find(|report| report.path == checkout)
+        .unwrap();
+    assert_eq!(report.action, "saved_autostash", "{report:?}");
+    let recovery = report.recovery.as_ref().unwrap();
+    assert_restores(
+        repo,
+        &format!("{}^1", recovery.location),
+        &recovery.location,
+        "newline",
+    );
+}
+
+fn a_non_utf8_checkout_path_is_preserved() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    let stopped = Stopped::new("merge");
+    let repo = &stopped.fixture.repo;
+    let checkout = repo
+        .parent()
+        .unwrap()
+        .join(OsStr::from_bytes(b"checkout-\xff-bytes"));
+    let added = Command::new("git")
+        .args(["worktree", "add", "--detach"])
+        .arg(&checkout)
+        .arg("HEAD")
+        .current_dir(repo)
+        .status()
+        .unwrap();
+    assert!(added.success(), "{added}");
+    let admin_out = Command::new("git")
+        .args(["rev-parse", "--absolute-git-dir"])
+        .current_dir(&checkout)
+        .output()
+        .unwrap();
+    assert!(admin_out.status.success(), "{admin_out:?}");
+    let mut admin_bytes = admin_out.stdout;
+    while admin_bytes.last() == Some(&b'\n') {
+        admin_bytes.pop();
+    }
+    let admin = PathBuf::from(OsStr::from_bytes(&admin_bytes));
+    fs::copy(&stopped.autostash, admin.join("MERGE_AUTOSTASH")).unwrap();
+
+    let prune_present = Command::new("git")
+        .args([
+            "worktree",
+            "prune",
+            "--dry-run",
+            "--verbose",
+            "--expire=now",
+        ])
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(prune_present.status.success(), "{prune_present:?}");
+    assert!(prune_present.stdout.is_empty(), "{prune_present:?}");
+    assert!(
+        prune_present.stderr.is_empty(),
+        "Git must not select the present checkout: {prune_present:?}"
+    );
+    assert!(checkout.join(".git").is_file());
+
+    for delete in [false, true] {
+        let result = stopped.collect(delete);
+        serde_json::to_string(&result).unwrap();
+        assert!(
+            result.reports.iter().all(|report| report.path != checkout),
+            "{result:?}"
+        );
+        assert!(checkout.join(".git").is_file());
+        assert!(!admin.join("locked").exists());
+    }
+
+    fs::remove_dir_all(&checkout).unwrap();
+    let prune_missing = Command::new("git")
+        .args([
+            "worktree",
+            "prune",
+            "--dry-run",
+            "--verbose",
+            "--expire=now",
+        ])
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(prune_missing.status.success(), "{prune_missing:?}");
+    assert!(prune_missing.stdout.is_empty(), "{prune_missing:?}");
+    let selected = b"Removing worktrees/checkout-\xff-bytes:";
+    assert!(
+        prune_missing
+            .stderr
+            .windows(selected.len())
+            .any(|window| window == selected),
+        "Git must select the missing native-byte checkout on stderr: {prune_missing:?}"
+    );
+
+    let dry = stopped.collect(false);
+    serde_json::to_string(&dry).unwrap();
+    let dry_report = dry
+        .reports
+        .iter()
+        .find(|report| report.path == checkout)
+        .unwrap();
+    assert_eq!(dry_report.action, "would_save_autostash", "{dry:?}");
+
+    let result = stopped.collect(true);
+    let json = serde_json::to_string(&result).unwrap();
+    assert!(json.contains(&checkout.to_string_lossy().into_owned()));
+    let report = result
+        .reports
+        .iter()
+        .find(|report| report.path == checkout)
+        .unwrap();
+    assert_eq!(report.action, "saved_autostash", "{report:?}");
+    let recovery = report.recovery.as_ref().unwrap();
+    assert_restores(
+        repo,
+        &format!("{}^1", recovery.location),
+        &recovery.location,
+        "non-utf8",
+    );
+}
+
+fn an_untrusted_gitdir_record_conservatively_protects_autostash() {
+    for case in ["symlink", "directory", "oversized"] {
+        let stopped = Stopped::new("merge");
+        let repo = &stopped.fixture.repo;
+        let path = &stopped.checkout.path;
+        let admin = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"]));
+        let gitdir = admin.join("gitdir");
+        let target = stopped.fixture.repo.parent().unwrap().join("gitdir-target");
+        let original = fs::read(&gitdir).unwrap();
+        fs::remove_file(&gitdir).unwrap();
+        match case {
+            "symlink" => {
+                fs::write(&target, &original).unwrap();
+                std::os::unix::fs::symlink(&target, &gitdir).unwrap();
+            }
+            "directory" => fs::create_dir(&gitdir).unwrap(),
+            "oversized" => {
+                // Trailing newlines stay invisible to Git, so this proves the
+                // size limit itself protects recovery.
+                let mut padded = original.clone();
+                padded.resize(padded.len() + 4097, b'\n');
+                fs::write(&gitdir, padded).unwrap();
+            }
+            _ => unreachable!(),
+        }
+
+        let dry = stopped.collect(false);
+        assert!(
+            dry.reports
+                .iter()
+                .any(|report| report.action == "would_save_autostash"),
+            "{case}: {dry:?}"
+        );
+        let result = stopped.collect(true);
+        let report = result
+            .reports
+            .iter()
+            .find(|report| report.action == "saved_autostash")
+            .unwrap_or_else(|| panic!("{case}: {result:?}"));
+        let recovery = report.recovery.as_ref().unwrap();
+        expire_unreachable_objects(repo);
+        assert_restores(
+            repo,
+            &format!("{}^1", recovery.location),
+            &recovery.location,
+            case,
+        );
+    }
+}
+
 fn a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune() {
     for backend in ["--merge", "--apply", "merge"] {
         let stopped = Stopped::new(backend);
@@ -503,6 +707,18 @@ fn autostash_gc_contracts() {
             (
                 "a_hand_deleted_worktree_does_not_lose_its_put_aside_edits",
                 a_hand_deleted_worktree_does_not_lose_its_put_aside_edits,
+            ),
+            (
+                "a_newline_in_a_checkout_path_is_preserved",
+                a_newline_in_a_checkout_path_is_preserved,
+            ),
+            (
+                "a_non_utf8_checkout_path_is_preserved",
+                a_non_utf8_checkout_path_is_preserved,
+            ),
+            (
+                "an_untrusted_gitdir_record_conservatively_protects_autostash",
+                an_untrusted_gitdir_record_conservatively_protects_autostash,
             ),
             (
                 "a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune",

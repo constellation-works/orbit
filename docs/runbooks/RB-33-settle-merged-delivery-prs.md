@@ -60,7 +60,7 @@ orbit task settle-merged <task-id>   # read each pull request Orbit recorded for
 orbit task settle-merged             # match every candidate against the recent merges
 ```
 
-A task can be built a second time while its first pull request is still open, for example after a requeue for busy files. If the first one has merged into the landing branch by the time the second is handed off, Orbit does not land the second. The stop names the merged pull request and how to close the claim. If GitHub's answer about the first one is unclear, the landing waits and reads it again.
+A task can be built a second time while its first pull request is still open, for example after a requeue for busy files. If the first one has merged into the landing branch by the time the second is handed off, Orbit does not land the second. The stop names the merged pull request and how to close the claim. If GitHub's answer about the first one is unclear, nothing lands: for a hosted pull-request handoff, the owner waiting-gate sweep keeps the stopped attempt in place and spends no automatic retry while any earlier recorded pull request stays inconclusive or unreadable, then admits a guarded retry once it can be read again (or you can retry sooner with **Try landing again** or `orbit task retry-handoff`). That retry still checks whether an earlier pull request merged before attempting to land. A local fast-forward handoff records no waiting gate, so it is not re-observed automatically; retry it explicitly with **Try landing again** or `orbit task retry-handoff` once GitHub answers conclusively.
 
 ### What a task needs before it settles
 

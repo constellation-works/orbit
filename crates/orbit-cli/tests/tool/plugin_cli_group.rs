@@ -192,7 +192,7 @@ fn program_follow_refreshes_witness_links_and_audit() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "orbit plugin enable linkfollow --follow followprog",
+            "orbit plugin enable linkfollow --follow=followprog",
         ));
     assert!(followed.witness().get("followed_programs").is_none());
 
@@ -266,6 +266,8 @@ fn program_follow_refreshes_witness_links_and_audit() {
 #[cfg(target_os = "linux")]
 #[test]
 fn doctor_checks_what_a_followed_link_leads_to() {
+    use std::io::Write as _;
+
     let followed = FollowedProgram::install();
     followed.follow();
     let recorded = followed.witness();
@@ -278,7 +280,7 @@ fn doctor_checks_what_a_followed_link_leads_to() {
     let not_permitted = followed
         .fixture
         .home
-        .join(".orbit/state/plugins/other/tool");
+        .join(".orbit/state/plugins/ot\u{1b}her/tool");
     write_executable(&not_permitted, "#!/bin/sh\nprintf other\n");
     let original = std::fs::read(&followed.first).expect("original program");
     let host_link = followed
@@ -302,6 +304,10 @@ fn doctor_checks_what_a_followed_link_leads_to() {
         );
         let findings = followed.plugin_doctor_findings();
         assert_eq!(findings.len(), 1, "{}: {findings:?}", target.display());
+        assert!(!findings[0].contains('\u{1b}'), "{findings:?}");
+        if target == not_permitted {
+            assert!(findings[0].contains("ot\\u{1b}her"), "{findings:?}");
+        }
         assert_eq!(followed.witness(), recorded);
         assert_eq!(
             std::fs::read(&followed.first).expect("original program"),
@@ -321,15 +327,43 @@ fn doctor_checks_what_a_followed_link_leads_to() {
             .expect("program mode");
     };
     mode(0o111);
-    // The superuser reads it all the same.
-    if std::fs::read(&followed.first).is_err() {
+    // The superuser reads a file without read permission all the same, so the
+    // unreadable case runs only where this process cannot read it.
+    if std::fs::read(&followed.first).is_ok() {
+        // Written to the handle: the harness hides what `println!` prints.
+        writeln!(
+            std::io::stderr(),
+            "skipping the unreadable followed-program check: this process can read {}, which has \
+             mode 0111",
+            followed.first.display()
+        )
+        .expect("skip notice");
+    } else {
+        let advice = "Check that it is the program you expect and give read access only to the \
+                      user that runs Orbit, then run `orbit plugin enable linkfollow \
+                      --follow=followprog` to record it";
         let row = followed.plugin_files_row();
         let message = row["message"].as_str().expect("message");
         let shown = followed.first.display().to_string();
         assert_eq!(row["status"], "warning", "{row}");
         assert_eq!(message.matches(&shown).count(), 1, "{message}");
+        assert!(message.contains(advice), "{message}");
         let findings = followed.plugin_doctor_findings();
         assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].contains(advice), "{findings:?}");
+
+        let odd = versions.join("odd\nname");
+        std::fs::copy(&followed.second, &odd).expect("program with a line break in its name");
+        std::fs::set_permissions(&odd, std::os::unix::fs::PermissionsExt::from_mode(0o111))
+            .expect("odd program mode");
+        followed.relink(&odd);
+        let findings = followed.plugin_doctor_findings();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].contains("odd\\nname") && !findings[0].contains('\n'),
+            "{findings:?}"
+        );
+        followed.relink(&followed.first);
     }
     mode(0o755);
     assert_eq!(followed.plugin_files_row()["status"], "ok");

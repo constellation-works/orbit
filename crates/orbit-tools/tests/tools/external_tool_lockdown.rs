@@ -4,13 +4,12 @@
 
 #[cfg(unix)]
 mod unix_tests {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
     use orbit_common::OrbitError;
     use orbit_tools::external::ExternalTool;
     use orbit_tools::{Tool, ToolContext};
     use serde_json::json;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
 
     const CHILD_MARKER: &str = "ORBIT_TEST_EXTERNAL_TOOL_LOCKDOWN_CHILD";
