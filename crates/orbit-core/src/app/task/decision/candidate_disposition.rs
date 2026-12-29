@@ -57,7 +57,14 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
             rewrites.push((answer.id.clone(), discards));
         }
         for (answer, discards) in rewrites {
-            request.mark_undo(&answer, Some(discards));
+            // A rewrite can outgrow a change that this answer does not
+            // discard itself, so only a task without one is safe.
+            let loses_change = if discards {
+                Some(true)
+            } else {
+                task::finished_change_at_stake(rt, task, history).filter(|at_stake| !at_stake)
+            };
+            request.mark_undo(&answer, loses_change);
         }
         if request
             .answers

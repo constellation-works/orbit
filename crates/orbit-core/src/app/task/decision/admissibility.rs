@@ -147,19 +147,6 @@ pub(super) fn mark_undo(
     }
 }
 
-/// Whether `task` holds a finished change: a pull request, or a candidate a
-/// later run could go on with. `None` when that could not be read.
-pub(super) fn task_has_finished_change(
-    rt: &Run,
-    task: &Task,
-    history: &[TaskHistoryEntry],
-) -> Option<bool> {
-    if task.github_pr_number().is_some() {
-        return Some(true);
-    }
-    task::preserved_candidate_bound_with(rt, task, Some(history), true).ok()
-}
-
 /// The recommendations of requests read from local records alone: nothing was
 /// checked, so none reads as checked.
 pub(super) fn mark_unchecked_recommendations(requests: &mut [DecisionRequest]) {
@@ -197,17 +184,26 @@ fn may_be_recommended(request: &DecisionRequest, answer_id: &str) -> bool {
         })
 }
 
+/// The recommendation when nothing was checked. The reason follows from the
+/// request alone, so every read of it gives the same one.
 fn unchecked(request: &DecisionRequest, answer: String) -> DecisionRecommendation {
     // A request recorded before categories does not say who recommended it.
-    let (source, reason) = if request.category.is_none() || recommended_by_orbit(request, &answer) {
-        (
-            DecisionRecommendationSource::NotChecked,
-            "Orbit could not check this now.",
-        )
-    } else {
+    let known = request.category.is_some();
+    let (source, reason) = if known && !recommended_by_orbit(request, &answer) {
         (
             DecisionRecommendationSource::AgentOpinion,
             "This is the opinion of the agent that asked.",
+        )
+    } else {
+        (
+            DecisionRecommendationSource::NotChecked,
+            if known && answer == "dismiss" {
+                "Orbit checks this when you open the request."
+            } else if known && request.human_action.is_some() {
+                "Orbit cannot see whether the action was taken."
+            } else {
+                "Orbit could not check this now."
+            },
         )
     };
     DecisionRecommendation {
@@ -230,17 +226,12 @@ fn recommendation(
         return None;
     }
     let mut found = unchecked(request, answer_id.to_string());
-    if found.source != DecisionRecommendationSource::NotChecked
-        || request.category.is_none()
-        || !matches!(check, AnswerCheck::Accepted)
+    if found.source == DecisionRecommendationSource::NotChecked
+        && request.category.is_some()
+        && answer_id != "dismiss"
+        && request.human_action.is_none()
+        && matches!(check, AnswerCheck::Accepted)
     {
-        return Some(found);
-    }
-    if answer_id == "dismiss" {
-        found.reason = "Orbit checks this when you open the request.".to_string();
-    } else if request.human_action.is_some() {
-        found.reason = "Orbit cannot see whether the action was taken.".to_string();
-    } else {
         mark_checked(
             &mut found,
             "The task is still blocked, and it can go back to the backlog now.",

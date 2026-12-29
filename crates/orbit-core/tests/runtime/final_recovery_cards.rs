@@ -6,11 +6,12 @@
 
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_core::app::task;
-use orbit_engine::RunLifecycle;
+use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{
-    DecisionGate, DecisionRecommendationSource, DecisionRequestState, TaskRelationType, TaskStatus,
+    DecisionGate, DecisionRecommendationSource, DecisionRequestState, DecisionUndoState,
+    TaskDecision, TaskHistoryEntry, TaskRelationType, TaskStatus,
 };
-use orbit_types::workflow::FinalRecoveryDecision;
+use orbit_types::workflow::{CANDIDATE_HELD_EVENT, FinalRecoveryDecision, HeldCandidate};
 use serde_json::{Value, json};
 
 use super::recovery_fixture::{Fixture, fixture};
@@ -284,6 +285,73 @@ fn a_decide_decision_opens_one_request_with_summary_options_and_recommendation()
     assert!(lines[1].starts_with("diagnosis: "), "{lines:?}");
     assert_eq!(lines[2], format!("decision: {request_id}"), "{lines:?}");
     assert_eq!(lines.len(), 3, "{lines:?}");
+}
+
+/// A stopped run can hold a finished change with no pull request, kept by its
+/// `candidate_held` record alone.
+fn an_answer_that_gives_up_a_held_candidate_is_not_called_undoable() {
+    let fx = fixture();
+    let mut decision = data_semantics_decision();
+    decision["options"][0] = json!({
+        "summary": "Reject it",
+        "consequence": "The task is rejected.",
+        "action": {"kind": "reject"}
+    });
+    let (task, request) = blocked_on_decision(&fx, decision);
+    let marks = || {
+        task::get_decision_request(&fx.runtime, &request)
+            .unwrap()
+            .unwrap()
+            .marks
+            .undo
+    };
+    let states = || {
+        marks()
+            .into_values()
+            .map(|undo| undo.state)
+            .collect::<Vec<_>>()
+    };
+    let write = |update| {
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(&task, update)
+            .unwrap();
+    };
+    write(TaskAutomationUpdate {
+        job_run_id: Some("jrun-stopped".into()),
+        ..Default::default()
+    });
+    assert_eq!(states(), [DecisionUndoState::Yes; 3], "{:?}", marks());
+
+    let blocked = task::get_task(fx.runtime.stored(), &task).unwrap();
+    assert_eq!(blocked.github_pr_number(), None);
+    let held = HeldCandidate {
+        run_id: blocked
+            .job_run_id
+            .clone()
+            .expect("the stopped run is linked"),
+        machine_id: blocked
+            .job_run_machine
+            .as_ref()
+            .map(|at| at.machine_id.clone()),
+        branch: "orbit/candidate".into(),
+        head_sha: "a".repeat(40),
+        failed_step_id: "review".into(),
+        durable_ref: None,
+        carry_failure: None,
+        task_spec_digest: blocked.spec_digest(),
+    };
+    let mut entry = TaskHistoryEntry::new(chrono::Utc::now(), "system", CANDIDATE_HELD_EVENT)
+        .with_note(Some(held.text()));
+    entry.decision = Some(TaskDecision::CandidateHeld(held));
+    write(TaskAutomationUpdate {
+        append_history: vec![entry],
+        ..Default::default()
+    });
+    let undo = marks();
+    assert_eq!(undo["1"].state, DecisionUndoState::No, "{undo:?}");
+    // The rewrites outgrow the candidate without discarding it themselves.
+    assert_eq!(undo["2"].state, DecisionUndoState::NotStated, "{undo:?}");
+    assert_eq!(undo["3"].state, DecisionUndoState::NotStated, "{undo:?}");
 }
 
 fn a_terminal_recovery_option_makes_the_request_irreversible() {
@@ -759,6 +827,7 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
 crate::scenario_table!(
     final_recovery_cards,
     a_decide_decision_opens_one_request_with_summary_options_and_recommendation,
+    an_answer_that_gives_up_a_held_candidate_is_not_called_undoable,
     a_terminal_recovery_option_makes_the_request_irreversible,
     a_reject_option_settles_the_blocked_task_once,
     a_reject_option_records_its_resolution_before_pull_request_closure,

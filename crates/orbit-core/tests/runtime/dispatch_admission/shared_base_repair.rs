@@ -439,6 +439,13 @@ fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
     );
 
     let request = open_requests(&runtime).pop().expect("arbitration request");
+    assert!(
+        request
+            .marks
+            .undo
+            .values()
+            .all(|undo| undo.state == orbit_types::task::DecisionUndoState::Yes)
+    );
 
     append(
         &runtime,

@@ -13,12 +13,10 @@ use super::gates::{DecisionGate, RESIDENT_AUTHORITY_GRANT, SCRIPT_GRANT_GRANT};
 use super::model::DecisionRequest;
 use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
 
-/// Writer label of the owner landing pass, which raises the decision of a
-/// stopped landing.
-pub const OWNER_LANDING_FILER: &str = "owner-landing";
-
-/// Writer label of admission, which asks who repairs a shared base failure.
-pub const ADMISSION_FILER: &str = "orbit-admission";
+/// The `raised_by` mechanism of a multiple-choice request Orbit's own code
+/// wrote. No caller can supply it, unlike the filer, which is a label the
+/// caller names itself by.
+pub const ORBIT_REQUEST_MECHANISM: &str = "orbit_request";
 
 const STOP_THE_RUN: &str = "Until a run starts you can take it back; after that you can stop \
     the run, but what it used is spent.";
@@ -158,12 +156,7 @@ impl DecisionRequest {
             DecisionRiskTier::Irreversible => {
                 DecisionUndo::no("Whoever asked says this cannot be undone.")
             }
-            DecisionRiskTier::Unknown
-                if matches!(
-                    self.filer.as_deref(),
-                    Some(OWNER_LANDING_FILER | ADMISSION_FILER)
-                ) =>
-            {
+            DecisionRiskTier::Unknown if self.raised_by == ORBIT_REQUEST_MECHANISM => {
                 DecisionUndo::yes("Orbit only records your choice and changes nothing by itself.")
             }
             DecisionRiskTier::Authority | DecisionRiskTier::Spend | DecisionRiskTier::Unknown => {
@@ -244,33 +237,23 @@ fn triage_undo(answer: &DecisionAnswer, loses_change: Option<bool>) -> DecisionU
 }
 
 /// The mark of an answer whose calls Orbit makes: one that cannot be undone
-/// makes the answer final, and one Orbit does not know leaves it unstated.
+/// makes the answer final. No call is known to be undoable. Stopping a run a
+/// call started does not take back what the run already pushed.
 fn acts_undo(acts: &[DecisionAct]) -> DecisionUndo {
-    let states: Vec<_> = acts.iter().map(act_undo).collect();
-    if states.contains(&DecisionUndoState::No) {
+    if acts.iter().any(act_is_final) {
         DecisionUndo::no("It gives up finished work or deletes something.")
-    } else if states.contains(&DecisionUndoState::NotStated) {
-        DecisionUndo::not_stated("The agent does not say whether this can be undone.")
     } else {
-        DecisionUndo::yes("You can stop the run it starts; what the run used is spent.")
+        DecisionUndo::not_stated("Orbit cannot say whether this can be undone.")
     }
 }
 
-/// What Orbit knows of one call. A tool named here by another spelling, and
-/// every script and command line, stays unstated.
-fn act_undo(act: &DecisionAct) -> DecisionUndoState {
+fn act_is_final(act: &DecisionAct) -> bool {
     let DecisionAct::Orbit(act) = act else {
-        return DecisionUndoState::NotStated;
+        return false;
     };
-    let field = |name: &str| act.input.get(name);
-    if field("discard_candidate").is_some_and(|value| value.as_bool() != Some(false))
-        || act.tool == "orbit.task.delete"
-    {
-        return DecisionUndoState::No;
-    }
-    let action = field("action").and_then(serde_json::Value::as_str);
-    if act.tool == "orbit.task.recover" && action == Some("resume_delivery") {
-        return DecisionUndoState::Yes;
-    }
-    DecisionUndoState::NotStated
+    act.tool == "orbit.task.delete"
+        || act
+            .input
+            .get("discard_candidate")
+            .is_some_and(|value| value.as_bool() != Some(false))
 }

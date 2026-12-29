@@ -1116,10 +1116,14 @@ The digest no longer returns `model_answered` or `assist_demoted`.
   a request is open, each served answer also carries `undo`: `state` (`yes`, `no` or
   `not_stated`) and one `sentence`. It is worked out at the read
   (`crates/orbit-types/src/task/decision/request/mark.rs`) and never stored, so a stored
-  request cannot claim it. An answer that gives up a finished change is `no`. A call or
-  plugin whose effect Orbit does not know, a rewrite or rejection whose effect on the
-  finished change could not be read, and a request recorded before categories and tiers
-  are `not_stated`, which a surface treats as final.
+  request cannot claim it. An answer that gives up a finished change is `no`; a candidate
+  that a stopped run holds without a pull request is one. `not_stated`, which a surface
+  treats as final, marks a call or plugin whose effect Orbit does not know (a started
+  repair pushes commits), a rewrite that may outgrow a finished change, one whose effect
+  could not be read, a choice an agent offers without a tier, and a request recorded
+  before categories and tiers. A choice that only gets recorded is `yes` when Orbit's own
+  code raised it (`raised_by: orbit_request`). The filer is a name the caller gives
+  itself, so no mark reads it.
 - **Recommendation source.** `recommended` names an answer; `recommendation` says what
   that is worth. Its `source` is `orbit_checked` (Orbit's own answer, which it would take
   now, with `reason` and `checked_at`), `agent_opinion` (the pick of the agent that wrote

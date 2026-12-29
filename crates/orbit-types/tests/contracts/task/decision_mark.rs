@@ -4,10 +4,9 @@
 use chrono::Utc;
 use orbit_types::task::DecisionUndoState::{No, NotStated, Yes};
 use orbit_types::task::{
-    ADMISSION_FILER, AgentDecisionOptionInput, DecisionAct, DecisionAction, DecisionAnswer,
-    DecisionBinding, DecisionGate, DecisionOption, DecisionRequest, DecisionRewrite,
-    DecisionUndoState, OWNER_LANDING_FILER, OrbitAct, PilotAdmissionVerdict,
-    agent_decision_answers,
+    AgentDecisionOptionInput, DecisionAct, DecisionAction, DecisionAnswer, DecisionBinding,
+    DecisionGate, DecisionOption, DecisionRequest, DecisionRewrite, DecisionUndoState,
+    ORBIT_REQUEST_MECHANISM, OrbitAct, PilotAdmissionVerdict, agent_decision_answers,
 };
 use serde_json::{Value, json};
 
@@ -38,6 +37,11 @@ fn request(gate: DecisionGate, answers: Vec<DecisionAnswer>) -> DecisionRequest 
         Utc::now(),
     )
     .with_category("ws_fixture")
+}
+
+fn raised_by_orbit(mut request: DecisionRequest) -> DecisionRequest {
+    request.raised_by = ORBIT_REQUEST_MECHANISM.into();
+    request
 }
 
 fn option(id: &str, action: Option<DecisionAction>, rewrites: bool) -> DecisionAnswer {
@@ -152,10 +156,9 @@ fn written_by_orbit(gate: DecisionGate) -> Vec<(DecisionRequest, Vec<DecisionUnd
             request(gate, DecisionGate::script_grant_answers()),
             vec![Yes, Yes],
         )],
-        DecisionGate::AgentRequest => vec![(
-            request(gate, untiered()).with_topic_and_filer(None, ADMISSION_FILER.into()),
-            vec![Yes, Yes],
-        )],
+        DecisionGate::AgentRequest => {
+            vec![(raised_by_orbit(request(gate, untiered())), vec![Yes, Yes])]
+        }
         DecisionGate::ActRequest => {
             let mut answers = untiered();
             answers.push(DecisionAnswer::plain("3", "Leave it", "Nothing changes."));
@@ -168,8 +171,9 @@ fn written_by_orbit(gate: DecisionGate) -> Vec<(DecisionRequest, Vec<DecisionUnd
                 json!({"action": "requeue", "id": "ORB-2", "discard_candidate": true}),
             )];
             vec![(
-                request(gate, answers).with_topic_and_filer(None, OWNER_LANDING_FILER.into()),
-                vec![Yes, No, Yes],
+                raised_by_orbit(request(gate, answers)),
+                // What a started repair pushes, Orbit cannot take back.
+                vec![NotStated, No, Yes],
             )]
         }
         // A plugin's effect is its own, and nothing answers a retired gate.
@@ -208,6 +212,22 @@ fn ids(request: &DecisionRequest) -> Vec<String> {
         .collect()
 }
 
+/// The filer is a label the caller names itself by, so Orbit's own names
+/// prove nothing.
+#[test]
+fn a_borrowed_filer_name_does_not_make_an_answer_undoable() {
+    for filer in ["owner-landing", "orbit-admission", ORBIT_REQUEST_MECHANISM] {
+        for gate in [DecisionGate::AgentRequest, DecisionGate::ActRequest] {
+            let mut request =
+                request(gate, untiered()).with_topic_and_filer(None, filer.to_string());
+            request.raised_by = "agent_request".into();
+            for answer in &request.answers {
+                assert_eq!(request.undo_of(answer, None).state, NotStated, "{filer}");
+            }
+        }
+    }
+}
+
 #[test]
 fn an_answer_that_gives_up_a_finished_change_cannot_be_undone() {
     let request = request(
@@ -234,7 +254,7 @@ fn an_answer_that_gives_up_a_finished_change_cannot_be_undone() {
 
 #[test]
 fn a_call_orbit_does_not_know_is_not_stated_and_one_final_call_decides() {
-    let known = || {
+    let resume = || {
         act(
             "orbit.task.recover",
             json!({"action": "resume_delivery", "id": "ORB-2"}),
@@ -243,8 +263,8 @@ fn a_call_orbit_does_not_know_is_not_stated_and_one_final_call_decides() {
     let unknown = || act("orbit.task.update", json!({"id": "ORB-2"}));
     let last = || act("orbit.task.delete", json!({"id": "ORB-2"}));
     for (acts, expected) in [
-        (vec![known()], Yes),
-        (vec![known(), unknown()], NotStated),
+        (vec![resume()], NotStated),
+        (vec![resume(), unknown()], NotStated),
         (vec![unknown(), last()], No),
         // A value that is not a plain `false` is read as a discard.
         (

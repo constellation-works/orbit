@@ -81,7 +81,7 @@ pub(crate) const SHARED_BASE_REPAIR_WAIT_EVENT: &str = "shared_base_repair_wait"
 pub(crate) const SHARED_BASE_REPAIR_DECISION_TAG: &str = "shared-base-repair-decision";
 
 /// The filer the decision request is raised as.
-const SHARED_BASE_REPAIR_FILER: &str = orbit_types::task::ADMISSION_FILER;
+const SHARED_BASE_REPAIR_FILER: &str = "orbit-admission";
 
 const SUPERSEDED_WAIT_EVENT: &str = "shared_base_repair_decision_superseded";
 
@@ -776,7 +776,7 @@ fn raise_decision_once(
                 Some(filed) => filed.task_id,
                 None => task::add_task(runtime, wait.decision_task(&crew))?.id,
             };
-            let decision = match task::raise_agent_decision_request(
+            let decision = match task::raise_orbit_decision_request(
                 runtime,
                 AgentDecisionRaise {
                     task_id: task_id.clone(),

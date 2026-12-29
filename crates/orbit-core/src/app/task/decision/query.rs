@@ -432,7 +432,7 @@ fn task_decision_requests_with_audit(
         &mut requests,
     )?;
     super::admissibility::mark_undo(&mut requests, &|| {
-        super::admissibility::task_has_finished_change(rt, task, history)
+        task::finished_change_at_stake(rt, task, history)
     });
     super::admissibility::recheck_open_decision_requests(rt, task, history, &mut requests);
     Ok(ProjectedDecisionRequests {
