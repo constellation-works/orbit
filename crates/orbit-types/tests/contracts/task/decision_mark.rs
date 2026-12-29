@@ -5,12 +5,10 @@ use chrono::Utc;
 use orbit_types::task::{
     ADMISSION_FILER, AgentDecisionOptionInput, DecisionAct, DecisionAction, DecisionAnswer,
     DecisionBinding, DecisionGate, DecisionOption, DecisionRequest, DecisionRewrite,
-    DecisionUndoState, OWNER_LANDING_FILER, OrbitAct, PilotAdmissionVerdict,
-    agent_decision_answers,
+    DecisionUndoState::{self, No, NotStated, Yes},
+    OWNER_LANDING_FILER, OrbitAct, PilotAdmissionVerdict, agent_decision_answers,
 };
 use serde_json::{Value, json};
-
-use DecisionUndoState::{No, NotStated, Yes};
 
 const GATES: [DecisionGate; 12] = [
     DecisionGate::BlockTriage,

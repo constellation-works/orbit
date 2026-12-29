@@ -645,7 +645,7 @@ pub struct DecisionRequest {
     /// Undo marks and the recommendation's source. Worked out at each read;
     /// a stored request neither writes nor supplies them.
     #[serde(skip)]
-    pub marks: super::marks::DecisionMarks,
+    pub marks: super::mark::DecisionMarks,
 }
 
 impl DecisionRequest {

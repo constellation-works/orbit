@@ -197,11 +197,13 @@ pub mod test_support {
     use crate::adapter::command::RunDispatch;
     use crate::app::routine::{SweepContext, run_sweep_pass};
     use crate::app::run;
+    use crate::app::task;
     use crate::app::task::ci_sweep_resolution::{CiSweepResolution, refuse_resolved_repair};
     use crate::app::task::pilot::feasibility_rules_digest;
     use crate::runtime::host_signal::FixedHostSignals;
     #[cfg(unix)]
     use crate::runtime::plugin::broker::PluginBroker;
+    use orbit_types::task::DecisionRequest;
 
     /// Adapter implementing `orbit-engine`'s host traits over a borrowed
     /// [`FixtureRuntime`], for fixtures that drive engine entry points or host
@@ -239,12 +241,6 @@ pub mod test_support {
     pub use crate::app::run::{WorkerReapPhase, install_worker_reap_hook};
     pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
     pub use crate::app::task::install_candidate_selection_checkpoint;
-
-    /// Why a resident may not settle `request`, by the rule its answers and
-    /// its delivery recovery both read.
-    pub fn resident_triage_refusal(request: &orbit_types::task::DecisionRequest) -> Option<String> {
-        crate::app::task::resident_triage_refusal(request)
-    }
     pub use crate::app::task::with_artifact_put_after_write_hook;
     pub use crate::app::task::{
         with_decision_answer_checkpoint, with_decision_channel_store_write_hook,
@@ -355,6 +351,12 @@ pub mod test_support {
         id: &str,
     ) -> Result<(), orbit_common::OrbitError> {
         refuse_resolved_repair(runtime, id)
+    }
+
+    /// Why a resident may not settle `request`, by the rule its answers and
+    /// its delivery recovery both read.
+    pub fn resident_triage_refusal(request: &DecisionRequest) -> Option<String> {
+        task::resident_triage_refusal(request)
     }
 
     /// Delivery repository identity reads on this thread.

@@ -20,6 +20,9 @@ pub const OWNER_LANDING_FILER: &str = "owner-landing";
 /// Writer label of admission, which asks who repairs a shared base failure.
 pub const ADMISSION_FILER: &str = "orbit-admission";
 
+const STOP_THE_RUN: &str = "Until a run starts you can take it back; after that you can stop \
+    the run, but what it used is spent.";
+
 /// Whether an answer can be taken back.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -98,18 +101,7 @@ pub struct DecisionMarks {
     pub recommendation: Option<DecisionRecommendation>,
 }
 
-const STOP_THE_RUN: &str = "Until a run starts you can take it back; after that you can stop the run, but what it used is spent.";
-
 impl DecisionRequest {
-    /// Record the undo mark of `answer_id`. `loses_change` says whether the
-    /// answer gives up the task's finished change, when that was read.
-    pub fn mark_undo(&mut self, answer_id: &str, loses_change: Option<bool>) {
-        if let Some(answer) = self.answer(answer_id) {
-            let undo = self.undo_of(answer, loses_change);
-            self.marks.undo.insert(answer_id.to_string(), undo);
-        }
-    }
-
     /// Whether `answer` can be undone. `loses_change` matters only for an
     /// answer that can give up a finished change; when it was not read, such
     /// an answer is not stated.
@@ -177,6 +169,15 @@ impl DecisionRequest {
             DecisionRiskTier::Authority | DecisionRiskTier::Spend | DecisionRiskTier::Unknown => {
                 DecisionUndo::not_stated("The agent does not say whether this can be undone.")
             }
+        }
+    }
+
+    /// Record the undo mark of `answer_id`. `loses_change` says whether the
+    /// answer gives up the task's finished change, when that was read.
+    pub fn mark_undo(&mut self, answer_id: &str, loses_change: Option<bool>) {
+        if let Some(answer) = self.answer(answer_id) {
+            let undo = self.undo_of(answer, loses_change);
+            self.marks.undo.insert(answer_id.to_string(), undo);
         }
     }
 }

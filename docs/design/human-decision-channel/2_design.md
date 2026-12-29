@@ -1115,7 +1115,7 @@ The digest no longer returns `model_answered` or `assist_demoted`.
 - **Undo mark.** The tier names a risk, not whether an answer can be taken back. While
   a request is open, each served answer also carries `undo`: `state` (`yes`, `no` or
   `not_stated`) and one `sentence`. It is worked out at the read
-  (`crates/orbit-types/src/task/decision/request/marks.rs`) and never stored, so a stored
+  (`crates/orbit-types/src/task/decision/request/mark.rs`) and never stored, so a stored
   request cannot claim it. An answer that gives up a finished change is `no`. A call or
   plugin whose effect Orbit does not know, a rewrite or rejection whose effect on the
   finished change could not be read, and a request recorded before categories and tiers
