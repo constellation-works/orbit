@@ -346,9 +346,8 @@ mod git_spawns {
 /// Config read and parse failures name their path with the home directory
 /// redacted: the resolver shows `~/…`, never the absolute home path.
 mod invalid_config_path {
-    use std::path::PathBuf;
-
     use orbit_common::OrbitError;
+    use std::path::PathBuf;
 
     use crate::run::tests::lib;
 

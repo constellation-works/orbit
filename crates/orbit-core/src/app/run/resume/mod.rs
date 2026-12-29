@@ -50,6 +50,7 @@ mod forge_hold_resume;
 mod orphan_adoption;
 mod plan;
 mod pr_repair;
+mod quota_scope;
 mod source_repair;
 mod stale_base;
 mod submit;
@@ -105,6 +106,8 @@ pub(crate) use upgrade_resume::{
     yield_run_at_step_boundary,
 };
 
+#[cfg(feature = "test-support")]
+pub use plan::observe_job_run_resumable_for_test;
 #[cfg(feature = "test-support")]
 pub use submit::with_merge_quota_recovery_time;
 #[cfg(feature = "test-support")]

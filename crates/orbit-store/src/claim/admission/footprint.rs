@@ -1,6 +1,6 @@
 //! Footprint guards: the claim overlap checks that ordinary writes and admission both apply.
 
-use orbit_common::OrbitError;
+use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::task::{TaskStatus, is_no_diff_expected, validate_orb_task_id};
 
 use super::canonical_footprint;
@@ -74,10 +74,16 @@ impl TaskCoordination {
         if let Some(conflicting_claim) =
             claim_refusing_work_start(protecting, &canonical, self.boundary.footprint_lock_modes())
         {
-            return Err(OrbitError::InvalidInput(format!(
-                "task footprint overlaps an execution claim (task {}, run {})",
-                conflicting_claim.task_id, conflicting_claim.run_context.run_id
-            )));
+            let kind = ClaimRefusalKind::FootprintOverlap;
+            return Err(OrbitError::ClaimRefused {
+                kind,
+                message: format!(
+                    "{} (task {}, run {})",
+                    kind.message(),
+                    conflicting_claim.task_id,
+                    conflicting_claim.run_context.run_id
+                ),
+            });
         }
         Ok(())
     }

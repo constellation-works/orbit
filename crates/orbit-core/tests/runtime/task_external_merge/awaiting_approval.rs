@@ -24,6 +24,7 @@ crate::scenario_table!(
     each_missing_condition_keeps_the_label_off,
     only_an_accepted_verdict_of_someone_else_counts,
     an_approved_handoff_loses_the_label,
+    a_revoked_handoff_before_first_authorization_loses_the_label,
     a_revoked_handoff_with_a_hold_loses_the_label,
     a_shared_pull_request_keeps_its_label_while_a_sibling_task_is_unread,
     a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head,
@@ -558,6 +559,92 @@ fn an_approved_handoff_loses_the_label() {
     .expect("the operator approves the handoff");
     assert_eq!(labels(), [REMOVED], "the approval is no longer missing");
     fx.assert_status(&handoff.task, Review, "the landing has not run yet");
+}
+
+fn a_revoked_handoff_before_first_authorization_loses_the_label() {
+    let fx = Fixture::with_config(EVERY_LANDING);
+    let head = "a".repeat(40);
+    let by_session = |session: &str, event: &str| {
+        let mut entry = TaskHistoryEntry::new(Utc::now(), "claude", event);
+        entry.actor = Some(Box::new(agent_session(session)));
+        entry
+    };
+    let mut started = by_session(AUTHOR, "status_changed");
+    started.to_status = Some(InProgress);
+    let mut returned = by_session(AUTHOR, "status_changed");
+    returned.from_status = Some(InProgress);
+    returned.to_status = Some(TaskStatus::Backlog);
+    let accepted = by_session(REVIEWER, REVIEW_VERDICT_RECORDED_EVENT).with_decision(Some(
+        TaskDecision::ReviewVerdict(RecordedReviewVerdict {
+            decision: DesktopReviewDecision::Accept,
+            head: head.clone(),
+            pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+            reviewer: "codex".into(),
+        }),
+    ));
+    *fx.update_before_claim.borrow_mut() = Some(TaskAutomationUpdate {
+        append_history: vec![started, returned, accepted],
+        implemented_by: Some("claude".into()),
+        ..TaskAutomationUpdate::default()
+    });
+    let handoff = fx.handed_off(LAND_PR, Authority::Unapproved);
+    fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
+    fx.forge.move_head(&head);
+    assert!(
+        fx.runtime
+            .stored()
+            .stores()
+            .tasks()
+            .observe_landing_start_request(&handoff.handoff_id)
+            .unwrap()
+            .is_none(),
+        "no landing start request has been recorded yet"
+    );
+    let labels = || {
+        task::refresh_awaiting_approval_labels(&fx.runtime, Utc::now()).unwrap();
+        fx.forge.take_label_requests()
+    };
+    let task_before = task::get_task(fx.runtime.stored(), &handoff.task).unwrap();
+    assert_eq!(
+        task::awaited_approval(&fx.runtime, &task_before)
+            .unwrap()
+            .map(|awaited| (awaited.pull_request, awaited.head)),
+        Some((LAND_PR, head.clone())),
+        "the unapproved handoff awaits approval before revocation"
+    );
+    assert_eq!(labels(), [ADDED], "the handoff waits for its approval");
+
+    orbit_core::app::review::revoke_handoff_as_operator(
+        fx.runtime.host(),
+        &handoff.handoff_id,
+        &orbit_core::app::review::ExpectedCandidate {
+            candidate_commit: head,
+            base_commit: "c".repeat(40),
+        },
+        "operator",
+        "no longer landing",
+        "operator-revoke",
+        "revoke",
+    )
+    .expect("the operator revokes the unapproved handoff");
+    assert!(
+        fx.runtime
+            .stored()
+            .stores()
+            .tasks()
+            .observe_landing_start_request(&handoff.handoff_id)
+            .unwrap()
+            .is_none(),
+        "revocation leaves the missing landing start request absent"
+    );
+    let task_after = task::get_task(fx.runtime.stored(), &handoff.task).unwrap();
+    assert_eq!(
+        task::awaited_approval(&fx.runtime, &task_after).unwrap(),
+        None,
+        "a handoff revoked before its first authorization no longer awaits approval"
+    );
+    assert_eq!(labels(), [REMOVED], "revocation takes the label off");
+    fx.assert_status(&handoff.task, Review, "the task stays in review");
 }
 
 fn a_revoked_handoff_with_a_hold_loses_the_label() {

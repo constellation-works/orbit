@@ -104,13 +104,14 @@ pub enum HandoffConsoleRefusal {
 }
 
 impl HandoffConsoleRefusal {
-    /// The console refusal for an owner claim refusal of `kind`.
+    /// The console refusal for an owner claim refusal of `kind`, or `None`
+    /// for a kind no console read or action answers for.
     ///
     /// Every fencing failure reads as stale, and an unreconciled external send
     /// is named separately, because the two need different operator responses:
     /// refresh, versus reconcile the merge first.
-    pub fn for_claim_refusal(kind: ClaimRefusalKind) -> Self {
-        match kind {
+    pub fn for_claim_refusal(kind: ClaimRefusalKind) -> Option<Self> {
+        let refusal = match kind {
             ClaimRefusalKind::StaleClaim
             | ClaimRefusalKind::HandoffCandidateMismatch
             | ClaimRefusalKind::HandoffIdentityMismatch
@@ -120,7 +121,9 @@ impl HandoffConsoleRefusal {
             ClaimRefusalKind::NotCurrent => Self::NotCurrent,
             ClaimRefusalKind::UnresolvedMergeIntent
             | ClaimRefusalKind::MergeIntentReplayUnreconciled => Self::UncertainMerge,
-        }
+            ClaimRefusalKind::FootprintOverlap => return None,
+        };
+        Some(refusal)
     }
 
     pub fn code(self) -> &'static str {
@@ -146,7 +149,7 @@ pub fn handoff_console_refusal(rt: &Base, error: &OrbitError) -> Option<HandoffC
     }
     error
         .claim_refusal()
-        .map(HandoffConsoleRefusal::for_claim_refusal)
+        .and_then(HandoffConsoleRefusal::for_claim_refusal)
 }
 
 #[cfg(feature = "test-support")]

@@ -148,6 +148,11 @@ fn pull_request_awaiting_a_person(
         };
         return Ok(number.filter(|_| asked));
     };
+    // Revocation before the first start request leaves the row absent and
+    // marks the claim invalidated; approval and landing both refuse it.
+    if claim.landing_invalidated {
+        return Ok(None);
+    }
     let tasks = rt.stored().stores().tasks();
     let Some(accepted) = tasks.observe_accepted_handoff(&claim.claim.claim_id)? else {
         return Ok(None);

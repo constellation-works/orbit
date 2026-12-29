@@ -12,6 +12,11 @@ use std::process::Child;
 /// The numbers a plugin reads its credential and its host route from.
 const TARGETS: [i32; 2] = [3, 4];
 
+/// Set to `1` in CI so a kernel without the Landlock ABI needed for write
+/// confinement fails this regression instead of skipping it (STD-04 §R8).
+#[cfg(target_os = "linux")]
+const REQUIRE_LANDLOCK_RULESET_ENV: &str = "ORBIT_REQUIRE_LANDLOCK_RULESET";
+
 fn request(cwd: &Path) -> ExecRequest {
     ExecRequest {
         program: "/bin/sh".to_string(),
@@ -76,10 +81,116 @@ fn descriptors_arrive_without_a_sandbox() {
 }
 
 #[cfg(target_os = "linux")]
+fn landlock_descriptor_ready(
+    available: bool,
+    abi: i64,
+    detail: &str,
+    required: bool,
+    out: &mut impl Write,
+) -> Result<bool, String> {
+    if available && abi >= orbit_exec::WRITE_LANDLOCK_ABI {
+        return Ok(true);
+    }
+    let reason = if !available {
+        format!(
+            "Landlock is unavailable or disabled ({detail}); requires ABI {}",
+            orbit_exec::WRITE_LANDLOCK_ABI
+        )
+    } else {
+        format!(
+            "Landlock ABI {abi} is below the required ABI {} ({detail})",
+            orbit_exec::WRITE_LANDLOCK_ABI
+        )
+    };
+    if required {
+        return Err(format!("{REQUIRE_LANDLOCK_RULESET_ENV}=1: {reason}"));
+    }
+    // Write past the test harness capture, matching the other Landlock guards,
+    // so the skip is visible in any run's output.
+    let _ = writeln!(
+        out,
+        "SKIP: landlock descriptor regression: {reason}; set \
+         {REQUIRE_LANDLOCK_RULESET_ENV}=1 to fail instead of skipping"
+    );
+    Ok(false)
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn descriptors_arrive_under_landlock() {
+    // Verify visible skip notices and required-mode failure deterministically
+    // without leaking synthetic `SKIP:` lines onto stderr.
+    let mut unavailable_buf = Vec::new();
+    assert_eq!(
+        landlock_descriptor_ready(false, 0, "disabled", false, &mut unavailable_buf),
+        Ok(false)
+    );
+    let unavailable_notice = String::from_utf8(unavailable_buf).expect("utf8 skip notice");
+    assert!(
+        unavailable_notice.starts_with("SKIP: landlock descriptor regression:")
+            && unavailable_notice.contains("Landlock is unavailable"),
+        "{unavailable_notice}"
+    );
+    let mut old_abi_buf = Vec::new();
+    assert_eq!(
+        landlock_descriptor_ready(
+            true,
+            orbit_exec::WRITE_LANDLOCK_ABI - 1,
+            "older kernel",
+            false,
+            &mut old_abi_buf,
+        ),
+        Ok(false)
+    );
+    let old_abi_notice = String::from_utf8(old_abi_buf).expect("utf8 skip notice");
+    assert!(
+        old_abi_notice.starts_with("SKIP: landlock descriptor regression:")
+            && old_abi_notice.contains("Landlock ABI"),
+        "{old_abi_notice}"
+    );
+    let unavailable_err = landlock_descriptor_ready(false, 0, "disabled", true, &mut Vec::new())
+        .expect_err("required mode must fail when Landlock is unavailable");
+    assert!(
+        unavailable_err.contains(REQUIRE_LANDLOCK_RULESET_ENV)
+            && unavailable_err.contains("Landlock is unavailable"),
+        "{unavailable_err}"
+    );
+    let old_abi_err = landlock_descriptor_ready(
+        true,
+        orbit_exec::WRITE_LANDLOCK_ABI - 1,
+        "older kernel",
+        true,
+        &mut Vec::new(),
+    )
+    .expect_err("required mode must fail when Landlock ABI is below WRITE_LANDLOCK_ABI");
+    assert!(
+        old_abi_err.contains(REQUIRE_LANDLOCK_RULESET_ENV) && old_abi_err.contains("Landlock ABI"),
+        "{old_abi_err}"
+    );
+    assert_eq!(
+        landlock_descriptor_ready(
+            true,
+            orbit_exec::WRITE_LANDLOCK_ABI,
+            "supported",
+            true,
+            &mut Vec::new(),
+        ),
+        Ok(true)
+    );
+
     let probe = orbit_exec::probe_landlock();
-    assert!(probe.available, "Landlock is required: {}", probe.detail);
+    let required = std::env::var(REQUIRE_LANDLOCK_RULESET_ENV).as_deref() == Ok("1");
+    let ready = landlock_descriptor_ready(
+        probe.available,
+        probe.abi,
+        &probe.detail,
+        required,
+        &mut std::io::stderr(),
+    )
+    .unwrap_or_else(|detail| panic!("{detail}"));
+    if !ready {
+        return;
+    }
     assert_descriptors_arrive(|request, inherited| {
         let boundary = orbit_exec::LandlockBoundary {
             read: request.current_dir.iter().map(Into::into).collect(),

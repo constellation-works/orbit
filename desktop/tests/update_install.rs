@@ -8,13 +8,12 @@
 
 #[cfg(target_os = "linux")]
 mod linux {
+    use orbit_desktop::update_install::{BundleSource, Install, Outcome, UpdateBundle};
     use std::fs::File;
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, mpsc};
-
-    use orbit_desktop::update_install::{BundleSource, Install, Outcome, UpdateBundle};
 
     const VERIFIED: &[u8] = b"VERIFIED-ATTEMPT-A";
 

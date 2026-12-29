@@ -6,10 +6,10 @@ use orbit_automation::routines::loader::ROUTINES_DIR;
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{load_activity_catalog_asset, validate_catalog_activity_tools};
 use orbit_tools::plugin::{
-    LoadedPlugin, PluginProgramGrants, load_plugin_dir, plugin_tree_digest,
+    LoadedPlugin, PluginProgramGrants, follow_step, load_plugin_dir, plugin_tree_digest,
     resolve_program_with_link,
 };
-use orbit_types::plugin::{parse_stored_grants, resolve_grant_selection};
+use orbit_types::plugin::{escape_terminal_control, parse_stored_grants, resolve_grant_selection};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -269,6 +269,7 @@ pub(in crate::app::plugin) fn resolve_consented_programs(
             ));
         }
     }
+    let follow_names = follow;
     let previous = recorded_program_grants(global_root, name);
     let mut grants = PluginProgramGrants::default();
     let mut warnings = Vec::new();
@@ -301,10 +302,14 @@ pub(in crate::app::plugin) fn resolve_consented_programs(
                 link.ok_or_else(|| follow_error(program, "the PATH entry is not a symbolic link"))?;
             grants.followed_programs.insert(program.clone(), link);
         } else if link.is_some() {
+            let followed = declared
+                .iter()
+                .filter(|other| *other == program || follow_names.contains(other));
             warnings.push(format!(
-                "plugin '{name}' pins the current target of `{program}`; the grant stops working \
-                  when a link update removes that target. To follow the link, run \
-                  `orbit plugin enable {name} --follow {program}`"
+                "plugin '{name}' pins the current target of `{}`; the grant stops working \
+                  when a link update removes that target. To follow the link, {}",
+                escape_terminal_control(program),
+                follow_step(name, followed.map(String::as_str)),
             ));
         }
         if let Some(before) = previous

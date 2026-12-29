@@ -11,7 +11,7 @@ stays within its assigned task.
 
 ## Operating loop
 
-1. Inspect the owning workspace with `orbit attention --json` and `orbit run readiness --json`.
+1. Inspect the owning workspace with the `orbit_attention` MCP tool (agent sessions; the advertised name) or `orbit attention --json` (operator shell with the Operator capability) and `orbit run readiness --json`.
 2. Before filing a finding, search the owning task store with `orbit tool run orbit.search --input '{"query":"<distinctive terms>","kind":"task","all":true,"workspace":"<selector>"}'`.
 3. File authorized work as `proposed` with `orbit tool run orbit.task.add --input '{"workspace":"<selector>","title":"<title>","description":"<description>","complexity":"<level>"}'` and the fields in [Search, then author](references/loop-author.md#search-then-author).
 4. Prepare it with `orbit run task-pilot <task-id>`, then inspect the task and assessment with `orbit task show <task-id>` before choosing a crew or promoting.
@@ -41,7 +41,8 @@ stays within its assigned task.
   Under continuous delivery, post-merge review/QA findings become repairs; add
   no extra pre-merge approval gate. Repository protections still apply.
 - Start every supervision pass (each wake of a long-running session) with
-  `orbit.attention` (`orbit attention`) on the owning host for your workspaces.
+  `orbit_attention` (`orbit attention` in an operator shell) on the owning
+  host for your workspaces.
 - Clear each `pilot_warning` and `pilot_hold`: repair the task (criteria,
   context, dependencies; `required_tools` is set only at filing, so re-file to
   change it), then re-pilot only if the hold stays, or record on the task why

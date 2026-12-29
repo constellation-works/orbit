@@ -28,7 +28,7 @@ pub use backend::{
     PLUGIN_GRANT_WITNESS_DIR, PLUGIN_SECRET_STORE_DIR, PLUGIN_TIMEOUT_CEILING_MS,
     PluginBackendSpec, PluginConfigSection, PluginFileGuard, PluginFileGuardRef,
     PluginProgramGrantStore, PluginProgramStatus, PluginSandboxProfile, PluginSecretDelivery,
-    PluginSecretRotation, PluginSecretSource, ProgramGrantStore, RenderedFsRoots,
+    PluginSecretRotation, PluginSecretSource, ProgramGrantStore, RenderedFsRoots, follow_step,
     mark_resolution_drift, orbit_product_markers_above_roots, program_statuses, render_fs_roots,
     resolve_declared_programs, resolve_program_with_link,
 };

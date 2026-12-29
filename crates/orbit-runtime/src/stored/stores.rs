@@ -85,6 +85,15 @@ impl OrbitStores {
         self.lexical_index.open()
     }
 
+    /// Open an independent search handle for a deadline-bound repair pass.
+    pub fn open_repair_index(&self) -> Result<Option<LexicalIndex>, orbit_common::OrbitError> {
+        if self.lexical_index.read_only {
+            Ok(None)
+        } else {
+            LexicalIndex::open(&self.lexical_index.path).map(Some)
+        }
+    }
+
     /// Filesystem path of this workspace's lexical search database.
     pub fn search_index_path(&self) -> &std::path::Path {
         &self.lexical_index.path

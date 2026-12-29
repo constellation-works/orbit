@@ -253,6 +253,8 @@ six contain index stages 0 through 3 as trees. This preserves unmerged
 versions and edits as well as the branch's unpublished commits. A dry run
 reports `would_remove` without creating the ref.
 
+Inspect the reported ref with `git show <ref>:<path>` for working content, `git show <ref>^2` for the original branch, or `git show <ref>^<stage-parent>:<path>` for an index version (parent 3 is stage 0, through parent 6 for stage 3). This is a recovery snapshot, not a resumable rebase. Keep the ref until its content is no longer needed; delete it explicitly with `git update-ref -d <ref>` when finished. If the snapshot cannot preserve the candidate or changes during collection, GC retains the worktree. In particular, an ignored path in the index keeps it: a scratch index could miss that path’s separate working version.
+
 A rebase run with `--autostash` puts the staged and unstaged edits aside before
 it starts, and records them only in a file under the rebase state directory.
 Collection saves that stash commit as the recovery ref's parent 7 (and a second
@@ -305,8 +307,6 @@ A prune that runs before the first sweep still drops the entry.
 Collection reads these files, `head-name`, `orig-head` and the lock reason
 without following a link to the file or its directory, without blocking, and
 only when short.
-
-Inspect the reported ref with `git show <ref>:<path>` for working content, `git show <ref>^2` for the original branch, or `git show <ref>^<stage-parent>:<path>` for an index version (parent 3 is stage 0, through parent 6 for stage 3). This is a recovery snapshot, not a resumable rebase. Keep the ref until its content is no longer needed; delete it explicitly with `git update-ref -d <ref>` when finished. If the snapshot cannot preserve the candidate or changes during collection, GC retains the worktree. In particular, an ignored path in the index keeps it: a scratch index could miss that path’s separate working version.
 
 ### Restore from a rescue patch and manage patch storage
 

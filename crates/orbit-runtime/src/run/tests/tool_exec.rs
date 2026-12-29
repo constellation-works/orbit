@@ -2,12 +2,11 @@
 
 #[cfg(unix)]
 mod checkout_root {
+    use orbit_tools::ToolContext;
     use std::ffi::{OsStr, OsString};
     use std::os::unix::ffi::OsStringExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
-
-    use orbit_tools::ToolContext;
 
     use crate::run::tests::lib;
     use crate::tool_exec::active_git_checkout_root;

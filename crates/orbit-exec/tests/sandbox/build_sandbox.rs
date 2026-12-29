@@ -10,15 +10,13 @@ mod macos {
     //! skips the kernel check. The macOS CI leg sets
     //! `ORBIT_REQUIRE_SANDBOX_EXEC=1`, which turns that skip into a failure.
 
-    use std::path::Path;
-    use std::time::Duration;
-
     use orbit_common::OrbitError;
-
     use orbit_exec::{
         BuildLog, BuildPhaseEnd, BuildPhaseNetwork, BuildPhaseRequest, BuildSandboxSpec,
         probe_build_sandbox, run_build_phase,
     };
+    use std::path::Path;
+    use std::time::Duration;
 
     fn request<'a>(
         build_dir: &'a Path,
@@ -186,15 +184,15 @@ mod macos {
 /// lives in the common directory, and that directory is never writable.
 #[cfg(target_os = "linux")]
 mod script_linked_worktree {
-    use super::build_sandbox_available;
-    use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::time::Duration;
-
     use orbit_exec::{
         SCRIPT_SCRATCH_DIRS, ScriptRunEnd, ScriptSandboxRequest, ScriptSandboxSpec,
         compile_linux_script_argv, run_script_sandboxed,
     };
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use super::build_sandbox_available;
 
     struct LinkedWorktree {
         _temp: tempfile::TempDir,

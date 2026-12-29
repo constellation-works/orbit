@@ -140,6 +140,7 @@ use completion::quota::{
     drain_recovery_stops_when_the_head_or_base_changes,
     drain_resumes_an_unsent_merge_after_its_reset_and_lands,
     resident_quota_recovery_respects_operator_decisions, resident_resumes_expired_core_hold_once,
+    source_repair_observation_holds_adapt_guidance,
 };
 use completion::{
     changed_base_gets_fresh_native_validation, completion_observation_requires_a_stopped_owner,
@@ -1234,6 +1235,7 @@ crate::scenario_table!(
     resident_resumes_expired_core_hold_once,
     resident_quota_recovery_respects_operator_decisions,
     declined_quota_record_holds_the_run_without_a_record,
+    source_repair_observation_holds_adapt_guidance,
 );
 
 crate::scenario_table!(

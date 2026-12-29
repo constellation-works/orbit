@@ -459,6 +459,48 @@ impl Fixture {
     }
 }
 
+/// Keep `orbit_clock::clock_status` probes off the real host service
+/// manager (STD-03 §R20): drop the session-bus environment and, on Unix,
+/// shadow `systemctl`/`launchctl` with stubs that report the Orbit clock
+/// unit missing, so a busy search-index failure resolves deterministically
+/// as "no scheduled sweep active" on any host. The isolated child runs one
+/// test, so the process-environment changes cannot leak into siblings.
+fn isolate_native_clock_manager(_fx: &Fixture) {
+    // SAFETY: the isolated child executes a single test; no sibling test
+    // reads these variables concurrently.
+    unsafe {
+        std::env::remove_var("XDG_RUNTIME_DIR");
+        std::env::remove_var("DBUS_SESSION_BUS_ADDRESS");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let bin = _fx._root.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (program, script) in [
+            (
+                "systemctl",
+                "#!/bin/sh\necho 'Unit orbit-sweep.timer could not be found.' >&2\nexit 4\n",
+            ),
+            (
+                "launchctl",
+                "#!/bin/sh\necho 'Could not find service \"com.orbit.sweep\" in domain for user gui: 501' >&2\nexit 1\n",
+            ),
+        ] {
+            let stub = bin.join(program);
+            std::fs::write(&stub, script).unwrap();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .unwrap();
+        // SAFETY: same single-test child process as above.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
 #[test]
 fn the_clock_resumes_a_forge_held_run_once_per_hold_inside_the_window() {
     if run_isolated_test(
@@ -1234,6 +1276,7 @@ fn search_repairs_a_task_after_index_lock() {
         return;
     }
     let fx = Fixture::new();
+    isolate_native_clock_manager(&fx);
     let task = task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -1301,6 +1344,7 @@ fn search_repair_skips_unreadable_task_and_repairs_later_pending_tasks() {
         return;
     }
     let fx = Fixture::new();
+    isolate_native_clock_manager(&fx);
     let add = |title: &str| {
         task::add_task(
             &fx.runtime,
@@ -1381,6 +1425,125 @@ fn search_repair_skips_unreadable_task_and_repairs_later_pending_tasks() {
 }
 
 #[test]
+fn scheduled_search_repair_skips_a_held_shard_and_honors_deadline() {
+    if run_isolated_test(
+        "forge_hold_resume::scheduled_search_repair_skips_a_held_shard_and_honors_deadline",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let mut ids = Vec::new();
+    while ids.len() < 2 {
+        let candidate = task::add_task(
+            &fx.runtime,
+            TaskAddParams {
+                title: format!("repair candidate {}", ids.len()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        if ids.first().is_none_or(|first: &String| {
+            blake3::hash(first.as_bytes()).as_bytes()[0]
+                != blake3::hash(candidate.as_bytes()).as_bytes()[0]
+        }) {
+            ids.push(candidate);
+        }
+    }
+    ids.sort();
+    let stores = fx.runtime.stored().stores();
+    for id in &ids {
+        stores
+            .task_coordination()
+            .set_search_repair_pending(id, true)
+            .unwrap();
+    }
+    let shard = blake3::hash(ids[0].as_bytes()).as_bytes()[0];
+    let target = fx
+        .runtime
+        .base()
+        .persistence()
+        .semantic_db
+        .parent()
+        .unwrap()
+        .join(".search-index-locks")
+        .join(format!("shard-{shard:02x}"));
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _lock = orbit_common::fs::io::hold_exclusive_file_lock_options(
+            &target,
+            "test shard",
+            Default::default(),
+        )
+        .unwrap();
+        ready_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    });
+    ready_rx.recv().unwrap();
+    let started = std::time::Instant::now();
+    task::repair_search_for_test(&fx.runtime, started + std::time::Duration::from_secs(2)).unwrap();
+    let pending = stores.task_coordination().pending_search_repairs().unwrap();
+    assert!(pending.contains(&ids[0]));
+    assert!(!pending.contains(&ids[1]), "a free shard must still repair");
+    let started = std::time::Instant::now();
+    task::repair_search_for_test(&fx.runtime, started + std::time::Duration::from_millis(100))
+        .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&ids[0])
+    );
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+}
+
+#[test]
+fn scheduled_search_repair_bounds_database_busy_by_deadline() {
+    if run_isolated_test(
+        "forge_hold_resume::scheduled_search_repair_bounds_database_busy_by_deadline",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "pending deadline".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stores = fx.runtime.stored().stores();
+    stores
+        .task_coordination()
+        .set_search_repair_pending(&task.id, true)
+        .unwrap();
+    let lock = rusqlite::Connection::open(&fx.runtime.base().persistence().semantic_db).unwrap();
+    lock.execute(
+        "DELETE FROM chunks WHERE source_kind = 'task' AND source_id = ?1",
+        [&task.id],
+    )
+    .unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = std::time::Instant::now();
+    let _ =
+        task::repair_search_for_test(&fx.runtime, started + std::time::Duration::from_millis(150));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&task.id)
+    );
+}
+
+#[test]
 fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair() {
     if run_isolated_test(
         "forge_hold_resume::search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair",
@@ -1388,6 +1551,7 @@ fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair(
         return;
     }
     let fx = Fixture::new();
+    isolate_native_clock_manager(&fx);
     let other = task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -1561,6 +1725,7 @@ fn normal_update_releases_task_and_partition_locks_before_search_index_and_clock
         return;
     }
     let fx = Fixture::new();
+    isolate_native_clock_manager(&fx);
     let stores = fx.runtime.stored().stores();
     // Open semantic.db first with a short busy timeout so SQLite contention
     // fails promptly after our deterministic lock-freedom checks complete.
@@ -1815,23 +1980,8 @@ fn search_lock_warning_names_reindex_without_active_clock() {
     ) {
         return;
     }
-    use std::os::unix::fs::PermissionsExt;
-
     let fx = Fixture::new();
-    let bin = fx._root.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let systemctl = bin.join("systemctl");
-    std::fs::write(
-        &systemctl,
-        "#!/bin/sh\necho 'Unit orbit-sweep.timer could not be found.' >&2\nexit 4\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    )))
-    .unwrap();
-    unsafe { std::env::set_var("PATH", path) };
+    isolate_native_clock_manager(&fx);
 
     let task = task::add_task(
         &fx.runtime,
@@ -1921,6 +2071,113 @@ fn the_clock_resumes_a_pr_open_graphql_quota_hold_once_after_reset_and_not_befor
     // A later tick must not resume the source run a second time.
     fx.tick_at(reset_at + Duration::minutes(5));
     assert_eq!(fx.retries(&held_run), 1, "must resume at most once");
+}
+
+#[test]
+fn split_delivery_task_survives_two_quota_windows_and_respects_takeover() {
+    if run_isolated_test(
+        "forge_hold_resume::split_delivery_task_survives_two_quota_windows_and_respects_takeover",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let held_at = Utc::now();
+    let first_reset = held_at + Duration::minutes(30);
+    let second_reset = held_at + Duration::minutes(60);
+    let mut children = Vec::new();
+    for _ in 0..2 {
+        let mut input = serde_json::Map::new();
+        let submitted = task::add_task(
+            &fx.runtime,
+            TaskAddParams {
+                title: "Submitted task".into(),
+                description: "Separate from delivery".into(),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        input.insert("task_ids".into(), json!([submitted]));
+        let (task, source) = fx.held_pr_open_quota_delivery(
+            input,
+            Some(PrOpenGraphqlQuotaHold {
+                reset_epoch_seconds: u64::try_from(first_reset.timestamp()).unwrap(),
+                held_at,
+                delivery_task_ids: Vec::new(),
+            }),
+            DeliveryRefusal::ForgeObservationUnavailable,
+        );
+        children.push((task, source));
+    }
+    fx.tick_at(first_reset);
+    let mut held_children = Vec::new();
+    for (task, source) in children {
+        assert_eq!(fx.retries(&source), 1);
+        let child = fx.jobs.job_run_retries(&source, 1).unwrap()[0]
+            .run_id
+            .clone();
+        let mut worker = Command::new("true").spawn().unwrap();
+        worker.wait().unwrap();
+        fx.jobs
+            .mark_job_run_running(&child, Utc::now(), worker.id())
+            .unwrap();
+        let mut state = fx.jobs.read_run_state(&child).unwrap().unwrap();
+        state.pull_drain.pr_open_graphql_quota_hold = Some(PrOpenGraphqlQuotaHold {
+            reset_epoch_seconds: u64::try_from(second_reset.timestamp()).unwrap(),
+            held_at: first_reset,
+            delivery_task_ids: vec![task.clone()],
+        });
+        fx.jobs.write_run_state(&child, &state).unwrap();
+        let now = Utc::now();
+        fx.jobs
+            .complete_job_run_step(
+                &child,
+                &JobRunStepParams {
+                    lock_wait_ms: None,
+                    step_index: 1,
+                    target_type: JobTargetType::Activity,
+                    target_id: "diagnostic".into(),
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: Some(1),
+                    exit_code: None,
+                    agent_response_json: None,
+                    state: JobRunState::Held,
+                    error_code: Some(
+                        DeliveryRefusal::ForgeObservationUnavailable
+                            .error_code()
+                            .into(),
+                    ),
+                    error_message: Some("held".into()),
+                },
+            )
+            .unwrap();
+        fx.jobs
+            .finalize_job_run(&child, JobRunState::Held, now, None)
+            .unwrap();
+        held_children.push((task, child));
+    }
+    fx.admit_unrelated_run(&held_children[1].0);
+    fx.tick_at(second_reset - Duration::seconds(1));
+    assert_eq!(fx.retries(&held_children[0].1), 0);
+    fx.tick_at(second_reset);
+    assert_eq!(
+        fx.retries(&held_children[0].1),
+        1,
+        "second hold resumes after reset"
+    );
+    assert_eq!(
+        fx.retries(&held_children[1].1),
+        0,
+        "taken-over task stays excluded"
+    );
+    fx.tick_at(second_reset + Duration::minutes(1));
+    assert_eq!(
+        fx.retries(&held_children[0].1),
+        1,
+        "second hold resumes only once"
+    );
 }
 
 #[test]
