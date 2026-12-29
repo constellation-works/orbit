@@ -14,7 +14,10 @@ use orbit_types::task::{
 };
 
 use super::auto_landing::delivery_run;
-use super::manual_link::{link, link_fields, open_pr, session, session_update};
+use super::manual_link::{
+    link, link_fields, open_pr, operator_command_under_a_scope, operator_session, session,
+    session_update,
+};
 use super::*;
 
 crate::scenario_table!(
@@ -35,6 +38,7 @@ crate::scenario_table!(
     a_changed_state_starts_its_own_request_without_a_wait,
     one_forge_answer_stands_for_five_minutes_unless_the_records_change,
     the_session_that_linked_the_head_is_an_author,
+    an_agents_link_from_an_operator_session_is_an_authors_act,
     a_session_recorded_in_both_forms_is_not_independent_of_itself,
     an_id_that_names_no_session_never_proves_independence,
     an_earlier_attempt_never_hides_the_author_of_the_current_one,
@@ -429,6 +433,17 @@ fn the_session_that_linked_the_head_is_an_author() {
     delivery.sends(&[], "the linking session accepts its own delivery");
     delivery.accept(LAND_HEAD, REVIEWER);
     delivery.sends(&[ADDED], "a session that wrote nothing accepts it");
+}
+
+/// A link an agent writes from a session served with operator authority is
+/// the author's act, not an approval, so its missing session ID counts.
+fn an_agents_link_from_an_operator_session_is_an_authors_act() {
+    let delivery = Delivery::opened_by_hand();
+    let fx = &delivery.fx;
+    open_pr(fx, LAND_PR, LAND_HEAD, &fx.base);
+    link(fx, &delivery.task, LAND_PR, LAND_HEAD).expect("the captain links it");
+    delivery.accept(LAND_HEAD, REVIEWER);
+    delivery.sends(&[], "no session ID tells the linker from the reviewer");
 }
 
 /// One process records a session's ID in clear and another its digest, so
@@ -1044,7 +1059,13 @@ fn an_operators_link_approves_its_head_and_a_sessions_link_does_not() {
     delivery.accept(LAND_HEAD, REVIEWER);
     delivery.session_links(LAND_HEAD, AUTHOR);
     delivery.sends(&[ADDED], "a session's link approves nothing");
-    link(fx, &delivery.task, LAND_PR, LAND_HEAD).expect("the operator links it");
+    let mut captain = operator_session();
+    captain.origin_session_id = Some("captain-session".into());
+    session_update(fx, captain, &delivery.task, link_fields(LAND_PR, LAND_HEAD))
+        .expect("the captain links it");
+    delivery.sends(&[], "a link an agent writes approves nothing either");
+    operator_command_under_a_scope(fx, &delivery.task, link_fields(LAND_PR, LAND_HEAD))
+        .expect("the operator links it themself");
     delivery.sends(&[REMOVED], "the operator approved this head");
     delivery.hold();
     delivery.sends(&[ADDED], "a link does not end a hold");

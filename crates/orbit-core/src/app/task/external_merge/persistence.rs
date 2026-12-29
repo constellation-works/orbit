@@ -14,8 +14,9 @@ use super::candidate::{
     recorded_pre_merge, settlement_candidate, settlement_hold_detail, settlement_met,
 };
 use super::handoff::{
-    check_shortfall_fences, external_handoff_settlement_context, stopped_handoff_evidence,
+    check_handoff_fences, external_handoff_settlement_context, stopped_handoff_evidence,
 };
+use super::interrupted::write_hold;
 use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
 use super::refusal::{
     MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
@@ -206,6 +207,34 @@ fn write_settlement_as_checked(
     }
 }
 
+/// The `completion.hold` rule the merged diff of `task`'s pull request
+/// matches, as a refusal says it.
+fn merged_rule_hold(
+    rt: &Run,
+    task: &Task,
+    merge: &MergedPullRequest,
+) -> Result<Option<String>, OrbitError> {
+    let rules = rt.base().completion_hold_rules();
+    if rules.is_empty() {
+        return Ok(None);
+    }
+    let hold = orbit_engine::merged_pull_completion_hold(
+        rt.base().env(),
+        rules,
+        task,
+        &rt.base().paths().repo_root,
+        &orbit_engine::MergedPullDiff {
+            head_sha: &merge.head_sha,
+            merge_commit: &merge.merge_commit,
+            base_branch: &merge.base_branch,
+            head_branch: &merge.pull.head_branch,
+            pull_request: merge.pull.number,
+        },
+        "external merge",
+    )?;
+    Ok(hold.map(|hold| hold.summary()))
+}
+
 fn classify_merged_refusal(
     task_id: &str,
     landing: &MergedPullRequest,
@@ -367,7 +396,7 @@ fn write_revoked_handoff_settlement_checked(
             verified_candidate_head: revoked.candidate.as_ref().map(|_| landing.head_sha.clone()),
             observed: evidence.clone().unwrap_or_default(),
         },
-        || check_shortfall_fences(rt.stored(), id, evidence.as_deref()),
+        || check_handoff_fences(rt.stored(), id, evidence.as_deref(), revoked),
     )
     .map_err(|error| {
         SweepMergeError::other(refusal::refused(id, &refusal::bare_reason(id, error)))
@@ -453,6 +482,15 @@ fn write_external_merge_settlement_checked(
         }
     };
     let owner_revision = delivery.and_then(|d| d.owner_revision.as_ref());
+    // Holds are asked in this writer, so that every route without a handoff
+    // meets them. A link the operator made themself names a head they approve,
+    // which answers a rule; a recorded hold or an open decision stands against
+    // it. A link an agent's session wrote answers none of them.
+    let rule_hold = match delivery.and_then(|d| d.manual_link.as_ref()) {
+        Some(linked) if linked.by_the_operator => None,
+        _ => merged_rule_hold(rt, &task::get_task(rt.stored(), id)?, landing)
+            .map_err(SweepMergeError::other)?,
+    };
     let mut refused_detail: Option<MergeSettlementRefusal> = None;
     let locked = task::with_task_write_locked(rt.stored(), id, || {
         let task = task::get_task(rt.stored(), id)?;
@@ -546,6 +584,24 @@ fn write_external_merge_settlement_checked(
                     "its manual delivery link changed after the merge was matched",
                 ));
             }
+        }
+        let history = task::get_task_history(rt.stored(), id)?;
+        let held = write_hold(&task, &history)
+            .map(|why| (MergeSettlementRefusalCode::SettlementRefused, why))
+            .or_else(|| {
+                let why = rule_hold.clone()?;
+                Some((MergeSettlementRefusalCode::ApprovalInsufficient, why))
+            });
+        if let Some((code, why)) = held {
+            let error = refusal::refused(id, &why);
+            refused_detail = Some(MergeSettlementRefusal {
+                code,
+                pull_request: number,
+                head_sha: landing.head_sha.clone(),
+                merge_commit: Some(landing.merge_commit.clone()),
+                reason: why,
+            });
+            return Err(error);
         }
         if let Some(hold) = settlement_hold_detail(rt, id, task.status, None, &evidence) {
             // The merge is verified: record what it proves, keep the task in

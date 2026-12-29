@@ -366,7 +366,7 @@ pub(super) fn action_err(host: &DeliveryHost, name: &str, input: &Value) -> Orbi
     action(host, name, input).expect_err(name)
 }
 
-pub(super) fn task(status: TaskStatus) -> Task {
+pub(crate) fn task(status: TaskStatus) -> Task {
     let now = Utc::now();
     Task {
         granted_tools: Vec::new(),
