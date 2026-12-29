@@ -51,22 +51,6 @@ struct AskedLabel {
     retry_at: Option<DateTime<Utc>>,
 }
 
-/// The forge's answer about `asked`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct ForgeRead {
-    asked: AcceptedHeads,
-    at: DateTime<Utc>,
-    answer: Answer,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum Answer {
-    Waiting,
-    NotWaiting,
-    /// The read failed, so the label stays as it is.
-    Unread,
-}
-
 impl AskedLabel {
     fn new(pull_request: u64, label: &str) -> Self {
         Self {
@@ -110,6 +94,22 @@ impl AskedLabel {
             "could not change the awaiting-approval label; the delivery is unaffected"
         );
     }
+}
+
+/// The forge's answer about `asked`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ForgeRead {
+    asked: AcceptedHeads,
+    at: DateTime<Utc>,
+    answer: Answer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Answer {
+    Waiting,
+    NotWaiting,
+    /// The read failed, so the label stays as it is.
+    Unread,
 }
 
 /// Bring the labels in line with [`awaited_approval`](super::awaited_approval)

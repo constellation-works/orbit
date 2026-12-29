@@ -394,11 +394,12 @@ pub(crate) fn is_operator_link(entry: &TaskHistoryEntry) -> bool {
 /// unreadable link names none.
 pub(crate) fn linked_delivery_head(history: &[TaskHistoryEntry]) -> Option<LinkedDeliveryHead> {
     let (_, linked) = newest_link(history).ok()??;
+    let by_operator = linked.link.is_operators();
     Some(LinkedDeliveryHead {
-        by_operator: linked.link.is_operators(),
         pull_request: linked.link.pull_request,
         url: linked.link.url,
         head: linked.link.head_sha,
+        by_operator,
     })
 }
 

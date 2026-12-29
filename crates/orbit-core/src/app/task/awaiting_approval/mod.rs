@@ -34,6 +34,14 @@ pub struct AwaitedApproval {
     pub head: String,
 }
 
+/// What the records alone say: a person is asked about `pull_request`, and
+/// each of `heads` is accepted and not approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct AcceptedHeads {
+    pull_request: u64,
+    heads: BTreeSet<String>,
+}
+
 /// The pull request of `task` that waits only for a person, or `None`.
 ///
 /// All of these hold for the pull request's current head:
@@ -51,14 +59,6 @@ pub fn awaited_approval(rt: &Run, task: &Task) -> Result<Option<AwaitedApproval>
         Some(accepted) => read_awaited_approval(rt, &accepted),
         None => Ok(None),
     }
-}
-
-/// What the records alone say: a person is asked about `pull_request`, and
-/// each of `heads` is accepted and not approved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct AcceptedHeads {
-    pull_request: u64,
-    heads: BTreeSet<String>,
 }
 
 /// The accepted heads of `task` while a person is asked to approve it, or
@@ -194,9 +194,10 @@ fn newest_independent_verdict<'a>(
 /// review is the reviewer's act and makes nobody an author.
 ///
 /// Sessions alone decide only when each of those acts in the current attempt
-/// names one; an operator's own link is an approval and no such act. Otherwise part of the attempt was written by someone no session
-/// names, such as a run, and the reviewer must also bear another name than the
-/// recorded implementer. An earlier attempt never answers for the current one.
+/// names one; an operator's own link is an approval and no such act.
+/// Otherwise part of the attempt was written by someone no session names, such
+/// as a run, and the reviewer must also bear another name than the recorded
+/// implementer. An earlier attempt never answers for the current one.
 fn independent_of_the_author(
     task: &Task,
     history: &[TaskHistoryEntry],
