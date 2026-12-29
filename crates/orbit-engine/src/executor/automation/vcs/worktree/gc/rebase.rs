@@ -2,13 +2,13 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRun;
-use std::fs;
 use std::path::Path;
 
 use super::autostash;
 use super::leftovers::worker_may_be_alive;
 use super::paths::{branch_name, removal_bytes};
 use super::rescue::delete_run_branch;
+use super::state_file::{self, OBJECT_ID_LIMIT};
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
@@ -45,8 +45,9 @@ fn snapshot(env: &dyn VcsEnvironment, path: &Path, branch: &str) -> Result<Snaps
         .map(|name| Path::new(&admin).join(name))
         .find(|dir| dir.join("head-name").is_file())
         .ok_or_else(|| "rebase metadata disappeared".to_string())?;
-    let original = fs::read_to_string(rebase_dir.join("orig-head"))
-        .map_err(|error| format!("cannot read rebase original head: {error}"))?;
+    let original = state_file::read(&rebase_dir.join("orig-head"), OBJECT_ID_LIMIT)
+        .map_err(|error| format!("cannot read rebase original head: {error}"))?
+        .ok_or_else(|| "rebase original head disappeared".to_string())?;
     if original.trim() != tip {
         return Err("rebase original head differs from the run branch tip".into());
     }
@@ -188,7 +189,7 @@ pub(super) fn rescue_rebase_worktree(
         Ok(value) => value,
         Err(reason) => return retain(report, format!("rebase recovery refused: {reason}")),
     };
-    let put_aside = match autostash::commits(env, path, &before.tip) {
+    let put_aside = match autostash::commits(env, path) {
         Ok(value) => value,
         Err(reason) => {
             report.action = autostash::UNSAVED_ACTION.into();
@@ -271,8 +272,7 @@ pub(super) fn rescue_rebase_worktree(
     });
     match snapshot(env, path, branch) {
         Ok(current)
-            if current == before
-                && autostash::commits(env, path, &before.tip).as_ref() == Ok(&put_aside) => {}
+            if current == before && autostash::commits(env, path).as_ref() == Ok(&put_aside) => {}
         _ => {
             return retain(
                 report,
