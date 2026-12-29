@@ -12,9 +12,10 @@ use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
 use orbit_store::migrate::task::{
-    AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationPublishOutcome,
-    PublicationPublishRequest, PublicationPublishStatus, ScannerFailureBehavior,
-    publish_task_snapshot,
+    AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationInspectRequest,
+    PublicationPublishOutcome, PublicationPublishRequest, PublicationPublishStatus,
+    PublicationRestoreMode, PublicationRestoreRequest, ScannerFailureBehavior, inspect_publication,
+    publish_task_snapshot, restore_publication,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -106,6 +107,14 @@ impl Fixture {
     }
 
     fn request(&self, lineage: &Lineage) -> PublicationPublishRequest {
+        self.request_with_remote(lineage, self.bare.to_str().expect("remote path"))
+    }
+
+    fn request_with_remote(
+        &self,
+        lineage: &Lineage,
+        publication_remote: &str,
+    ) -> PublicationPublishRequest {
         PublicationPublishRequest {
             workspace_id: lineage.workspace_id.to_string(),
             task_workspace_id: lineage.workspace_id.to_string(),
@@ -114,7 +123,7 @@ impl Fixture {
             authority_machine_id: AUTHORITY.to_string(),
             local_machine_id: AUTHORITY.to_string(),
             caller_role: PublicationCallerRole::Owner,
-            publication_remote: self.bare.to_str().expect("remote path").to_string(),
+            publication_remote: publication_remote.to_string(),
             publication_branch: lineage.branch.to_string(),
             cache_dir: self.cache.clone(),
             published_at: Utc.with_ymd_and_hms(2026, 10, 25, 0, 0, 0).unwrap(),
@@ -123,12 +132,29 @@ impl Fixture {
     }
 
     fn publish(&self, lineage: &Lineage) -> Result<PublicationPublishOutcome, OrbitError> {
+        self.publish_with_remote(lineage, self.bare.to_str().expect("remote path"))
+    }
+
+    fn publish_with_remote(
+        &self,
+        lineage: &Lineage,
+        publication_remote: &str,
+    ) -> Result<PublicationPublishOutcome, OrbitError> {
         publish_task_snapshot(
             &orbit_common::Env::capture(),
             &self.registry,
-            self.request(lineage),
+            self.request_with_remote(lineage, publication_remote),
             &policy(),
         )
+    }
+
+    fn cached_origin(&self, lineage: &Lineage, cache_kind: Option<&str>) -> String {
+        let mut git_dir = self.cache.join(lineage.publication_id);
+        if let Some(cache_kind) = cache_kind {
+            git_dir.push(cache_kind);
+        }
+        git_dir.push("origin.git");
+        git_output_exact(&git_dir, &["remote", "get-url", "origin"])
     }
 
     fn tip(&self, branch: &str) -> String {
@@ -181,6 +207,144 @@ impl Fixture {
         );
         git_output(&work, &["rev-parse", "HEAD"])
     }
+}
+
+#[test]
+fn equivalent_remote_spelling_rebinds_publish_cache_origin() {
+    if !isolated("equivalent_remote_spelling_rebinds_publish_cache_origin") {
+        return;
+    }
+    let fixture = Fixture::open();
+    fixture
+        .publish(&LINEAGE_A)
+        .expect("initial publication succeeds");
+    let original_remote = fixture.bare.to_str().expect("remote path");
+    let equivalent_remote = format!("file://{original_remote}");
+
+    fixture
+        .publish_with_remote(&LINEAGE_A, &equivalent_remote)
+        .expect("publish reuses the cache through the equivalent URL");
+    assert_eq!(
+        fixture.cached_origin(&LINEAGE_A, Some("publish")),
+        equivalent_remote,
+        "publish cache follows the caller's requested spelling"
+    );
+
+    let other_remote = fixture.bare.with_file_name("other-publication.git");
+    git(
+        fixture.bare.parent().expect("remote parent"),
+        &[
+            "init",
+            "--bare",
+            "--quiet",
+            other_remote.to_str().expect("other remote path"),
+        ],
+    );
+    let error = fixture
+        .publish_with_remote(
+            &LINEAGE_A,
+            other_remote.to_str().expect("other remote path"),
+        )
+        .expect_err("a non-equivalent publication remote is refused");
+    assert!(
+        error.to_string().contains("publication cache origin"),
+        "expected the cache origin mismatch, got {error}"
+    );
+    assert_eq!(
+        fixture.cached_origin(&LINEAGE_A, Some("publish")),
+        equivalent_remote,
+        "a refused remote must not change the cached origin"
+    );
+}
+
+#[test]
+fn equivalent_remote_spelling_rebinds_consumer_cache_for_inspect_and_restore() {
+    if !isolated("equivalent_remote_spelling_rebinds_consumer_cache_for_inspect_and_restore") {
+        return;
+    }
+    let fixture = Fixture::open();
+    fixture
+        .publish(&LINEAGE_A)
+        .expect("initial publication succeeds");
+    let original_remote = fixture.bare.to_str().expect("remote path").to_string();
+    let equivalent_remote = format!("file://{original_remote}");
+    let inspect_request = |publication_remote: String| PublicationInspectRequest {
+        workspace_id: LINEAGE_A.workspace_id.to_string(),
+        source_repository_fingerprint: LINEAGE_A.fingerprint.to_string(),
+        publication_id: LINEAGE_A.publication_id.to_string(),
+        authority_machine_id: AUTHORITY.to_string(),
+        publication_remote,
+        publication_branch: LINEAGE_A.branch.to_string(),
+        cache_dir: fixture.cache.clone(),
+        commit: None,
+    };
+
+    inspect_publication(
+        &orbit_common::Env::capture(),
+        inspect_request(original_remote.clone()),
+    )
+    .expect("initial inspection succeeds");
+    assert_eq!(
+        fixture.cached_origin(&LINEAGE_A, None),
+        original_remote,
+        "consumer cache starts with the requested path spelling"
+    );
+    inspect_publication(
+        &orbit_common::Env::capture(),
+        inspect_request(equivalent_remote.clone()),
+    )
+    .expect("inspection reuses the cache through the equivalent URL");
+    assert_eq!(
+        fixture.cached_origin(&LINEAGE_A, None),
+        equivalent_remote,
+        "inspect cache follows the caller's requested spelling"
+    );
+
+    restore_publication(
+        &orbit_common::Env::capture(),
+        &fixture.registry,
+        PublicationRestoreRequest {
+            task_workspace_id: LINEAGE_A.workspace_id.to_string(),
+            publication: inspect_request(original_remote.clone()),
+            mode: PublicationRestoreMode::EmptyDestination,
+        },
+    )
+    .expect("restore fetches through the requested path spelling");
+    assert_eq!(
+        fixture.cached_origin(&LINEAGE_A, None),
+        original_remote,
+        "restore updates the consumer cache to its requested spelling"
+    );
+
+    let other_remote = fixture.bare.with_file_name("other-consumer.git");
+    git(
+        fixture.bare.parent().expect("remote parent"),
+        &[
+            "init",
+            "--bare",
+            "--quiet",
+            other_remote.to_str().expect("other remote path"),
+        ],
+    );
+    let error = inspect_publication(
+        &orbit_common::Env::capture(),
+        inspect_request(
+            other_remote
+                .to_str()
+                .expect("other remote path")
+                .to_string(),
+        ),
+    )
+    .expect_err("a non-equivalent consumer remote is refused");
+    assert!(
+        error.to_string().contains("consumer cache origin"),
+        "expected the cache origin mismatch, got {error}"
+    );
+    assert_eq!(
+        fixture.cached_origin(&LINEAGE_A, None),
+        original_remote,
+        "a refused remote must not change the cached origin"
+    );
 }
 
 #[test]
@@ -314,4 +478,23 @@ fn git_output(cwd: &Path, args: &[&str]) -> String {
         .expect("git output is utf-8")
         .trim()
         .to_ascii_lowercase()
+}
+
+fn git_output_exact(cwd: &Path, args: &[&str]) -> String {
+    let output = crate::git_test_support::command()
+        .current_dir(cwd)
+        .args(args)
+        .output()
+        .expect("spawn git");
+    assert!(
+        output.status.success(),
+        "git {} failed\nstdout:\n{}\nstderr:\n{}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .expect("git output is utf-8")
+        .trim()
+        .to_string()
 }
