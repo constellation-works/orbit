@@ -25,6 +25,8 @@ struct Inheritance {
     /// the first update still happens, and the failure is not treated as
     /// surviving onto a passing tip.
     tip_passes: bool,
+    /// The base commit that fails with the same signature, when one was read.
+    red_base: Option<String>,
 }
 
 /// The commits one landing attempt classifies failed jobs against: the
@@ -47,7 +49,15 @@ pub(super) struct LoggedJobClassification {
     pub(super) class: CheckFailureClass,
     pub(super) why: String,
     pub(super) tip_passes: bool,
+    pub(super) red_base: Option<String>,
     pub(super) signature: String,
+}
+
+/// A hold on a failure the base already fails the same way.
+pub(in crate::executor::automation::vcs) struct UnmovedRedBase {
+    pub(in crate::executor::automation::vcs) reason: String,
+    /// The newest base commit read failing the same way.
+    pub(in crate::executor::automation::vcs) red_base: Option<String>,
 }
 
 /// Classify a failed job against the same rules for landing and auto-fix.
@@ -85,6 +95,7 @@ pub(super) fn classify_logged_job<H: HostEnvironment + ?Sized>(
                     class: CheckFailureClass::Inherited,
                     why: found.why,
                     tip_passes: found.tip_passes,
+                    red_base: found.red_base,
                     signature: signature.text,
                 });
             }
@@ -125,6 +136,7 @@ pub(super) fn classify_logged_job<H: HostEnvironment + ?Sized>(
         class,
         why,
         tip_passes: false,
+        red_base: None,
         signature: signature.text,
     })
 }
@@ -136,7 +148,7 @@ pub(super) fn classify_logged_job<H: HostEnvironment + ?Sized>(
 /// Untouched-file suspicion and passing-base classifications do not hold
 /// auto-fix: only established inheritance can suppress its repair.
 ///
-/// `Ok(Some(reason))` is that hold: auto-fix waits and spends no repair. A
+/// `Ok(Some(hold))` is that hold: auto-fix waits and spends no repair. A
 /// moved tip holds while a same job on it has not concluded, while one of
 /// the failed checks has no same job there that ran to success or failure
 /// (its CI skipped the job, or lists no such job yet), and while its jobs
@@ -153,7 +165,7 @@ pub(super) fn classify_logged_job<H: HostEnvironment + ?Sized>(
 pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: HostEnvironment + ?Sized>(
     mut comparison: BaseComparison<'_, H>,
     failed: &[(Option<String>, String)],
-) -> Result<Option<String>, CheckReadGap> {
+) -> Result<Option<UnmovedRedBase>, CheckReadGap> {
     let BaseComparison {
         host,
         workspace,
@@ -165,6 +177,7 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: HostEnvironment 
     } = comparison;
     let head_jobs = commit_jobs(host, workspace, head).map_err(|error| error.to_string())?;
     let mut reasons = Vec::new();
+    let mut red_base: Option<String> = None;
     let mut inconclusive = None;
     let mut candidate_owned = false;
     for check in failed {
@@ -179,10 +192,21 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: HostEnvironment 
         };
         let label = job_label(job);
         let log = prerequisite_log(host, workspace, head, job, run_id, job_id, deadline_ms)?;
-        let LoggedJobClassification { class, why, .. } =
-            classify_logged_job(&mut comparison, job, &log).map_err(CheckReadGap::Deferred)?;
+        let LoggedJobClassification {
+            class,
+            why,
+            red_base: found_red,
+            ..
+        } = classify_logged_job(&mut comparison, job, &log).map_err(CheckReadGap::Deferred)?;
         match class {
-            CheckFailureClass::Inherited => reasons.push(why),
+            CheckFailureClass::Inherited => {
+                reasons.push(why);
+                // Only the base and its moved tip are read, and the tip is
+                // the newer of the two.
+                if red_base.is_none() || found_red.as_deref() == moved_tip {
+                    red_base = found_red.or(red_base);
+                }
+            }
             CheckFailureClass::BaseSuspect | CheckFailureClass::Flaky => return Ok(None),
             // Only an independently source-attributed candidate overrides
             // the hold. A diagnostic-only aggregate must not cancel its
@@ -227,19 +251,25 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: HostEnvironment 
         comparison.tip_jobs.get_or_insert_with(|| {
             commit_jobs(host, workspace, tip).map_err(|error| error.to_string())
         });
-        return Ok(unproven_tip(&head_jobs, failed, &comparison.tip_jobs).map(|unproven| {
-            format!(
-                "base_red: {} and the base branch moved to {tip}, {unproven}, so no repair agent \
-                 runs on this poll",
-                reasons.join("; ")
-            )
-        }));
+        return Ok(
+            unproven_tip(&head_jobs, failed, &comparison.tip_jobs).map(|unproven| UnmovedRedBase {
+                reason: format!(
+                    "base_red: {} and the base branch moved to {tip}, {unproven}, so no repair \
+                     agent runs on this poll",
+                    reasons.join("; ")
+                ),
+                red_base,
+            }),
+        );
     }
-    Ok(Some(format!(
-        "base_red: {} and the base branch has not moved past it, so the base is still red and no \
-         repair agent runs",
-        reasons.join("; ")
-    )))
+    Ok(Some(UnmovedRedBase {
+        reason: format!(
+            "base_red: {} and the base branch has not moved past it, so the base is still red \
+             and no repair agent runs",
+            reasons.join("; ")
+        ),
+        red_base,
+    }))
 }
 
 /// Why the moved tip cannot prove yet whether the base fixed the failed
@@ -346,6 +376,7 @@ fn inherited<H: HostEnvironment + ?Sized>(
             return Ok(Some(Inheritance {
                 why: format!("the same signature fails on base {base}"),
                 tip_passes,
+                red_base: Some(base.to_string()),
             }));
         }
     }
@@ -378,6 +409,7 @@ fn inherited<H: HostEnvironment + ?Sized>(
         return Ok(Some(Inheritance {
             why: format!("the base branch moved from {base} to {tip}, where it passes"),
             tip_passes: true,
+            red_base: None,
         }));
     }
     if untouched {
@@ -420,6 +452,7 @@ fn inherited<H: HostEnvironment + ?Sized>(
                 return Ok(Some(Inheritance {
                     why: format!("the same signature fails on the current base {tip}"),
                     tip_passes: false,
+                    red_base: Some(tip.to_string()),
                 }));
             }
         }

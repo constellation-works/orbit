@@ -200,15 +200,15 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
                     so only an operator, or a session the operator served with operator \
                     authority, may link one",
     },
-    // Not a tool: `orbit.auto_task` actions `update` and `toggle` additionally
-    // require it when they switch off a shipped review or waive a batch.
+    // Not a tool: `orbit.auto_task` actions additionally require it when they
+    // add, delete or loosen a shipped review, or waive a batch.
     GovernedOperation {
         id: AUTO_TASK_STOP_REVIEW_OPERATION_ID,
         surface: OperationSurface::Tool,
         consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
-        rationale: "switching off a review automation Orbit ships, or waiving a failed batch, \
-                    leaves work unreviewed, so only an operator decides it",
+        rationale: "switching off or loosening a review automation Orbit ships, or waiving a \
+                    failed batch, leaves work less reviewed, so only an operator decides it",
     },
     GovernedOperation {
         id: "orbit.task.review_reset",

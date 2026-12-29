@@ -66,6 +66,7 @@ pub use crate::builtin::github::run::view::{
 pub use crate::builtin::github::task_prs::{
     add_pull_request_label as add_pull_request_label_request,
     authenticated_login as authenticated_login_request,
+    base_check_history as base_check_history_request,
     base_check_rollup as base_check_rollup_request,
     bound_branch_pull_request as bound_branch_pull_request_request,
     branch_classic_protection as branch_classic_protection_request,

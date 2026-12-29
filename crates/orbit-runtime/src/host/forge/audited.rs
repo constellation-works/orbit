@@ -161,6 +161,15 @@ impl TaskPrForge for AuditedTaskPrForge {
         self.inner.base_branch_checks(repo_root, branch, deadline)
     }
 
+    fn base_branch_history(
+        &self,
+        repo_root: &Path,
+        branch: &str,
+        deadline: std::time::Instant,
+    ) -> Result<Option<Vec<super::BaseCommitChecks>>, OrbitError> {
+        self.inner.base_branch_history(repo_root, branch, deadline)
+    }
+
     /// The trait's errors come before any request, so an error is a receipt
     /// that nothing was re-requested; an uncertain request is not.
     fn rerun_failed_checks(

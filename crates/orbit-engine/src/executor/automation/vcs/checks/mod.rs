@@ -142,7 +142,9 @@ mod rerun_request;
 mod review_watch;
 mod suspect;
 
-pub(in crate::executor::automation::vcs) use base_tip::{BaseTipOutcome, base_tip_check_evidence};
+pub(in crate::executor::automation::vcs) use base_tip::{
+    BaseTipOutcome, BaseTipQuery, base_tip_check_evidence,
+};
 pub use base_update::verify_refreshed_head_from_base;
 pub use base_update::{
     HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh,
@@ -150,7 +152,9 @@ pub use base_update::{
 pub(in crate::executor::automation::vcs) use base_update::{
     fetch_merged_pull, verify_published_base_update,
 };
-pub(in crate::executor::automation::vcs) use classify::{BaseComparison, unmoved_red_base};
+pub(in crate::executor::automation::vcs) use classify::{
+    BaseComparison, UnmovedRedBase, unmoved_red_base,
+};
 pub(in crate::executor::automation::vcs) use head::{
     HeadCheckEvidence, HeadCheckRead, dependency_base, head_check_evidence,
 };

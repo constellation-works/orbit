@@ -27,7 +27,7 @@ const WRITABLE_DEVICES: &[&str] = &["/dev/null", "/dev/tty", "/dev/zero", "/dev/
 /// both: a host grant never reopens a denied or excluded path.
 ///
 /// Every path is absolute. A relative one refuses the spawn, also when it comes
-/// from the child's environment, such as a relative `XDG_CONFIG_HOME`.
+/// from the child's `HOME`, `CARGO_HOME` or `XDG_CONFIG_HOME`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LandlockBoundary {
     /// Directories (read as trees) or files the child may read and execute.
@@ -106,7 +106,7 @@ pub fn linux_landlock_boundary_grants(
     boundary: &LandlockBoundary,
 ) -> Result<Vec<LandlockPathGrant>, OrbitError> {
     let environment = child_environment(env, req);
-    refuse_relative_config_home(&environment)?;
+    refuse_relative_state_roots(&environment)?;
     // The host grants follow the child's environment, which can name a
     // denied tree or one above it (`$GH_CONFIG_DIR`, `$ORBIT_ROOT`). Grants
     // are a union, so they are carved too or they would reopen it.
@@ -138,23 +138,26 @@ pub fn linux_landlock_boundary_grants(
     Ok(compiled.grants)
 }
 
-/// Refuse a relative `XDG_CONFIG_HOME` in the child's environment before any
-/// host grant is compiled from it. The git tool state grant is joined onto that
-/// value, and a relative one would otherwise resolve against this process's
-/// working directory. An empty value is unset, as the host grants treat it.
-fn refuse_relative_config_home(environment: &[(String, String)]) -> Result<(), OrbitError> {
-    let Some(value) =
-        env_pair(environment, env_vars::XDG_CONFIG_HOME).filter(|value| !value.is_empty())
-    else {
-        return Ok(());
-    };
-    if Path::new(value).is_absolute() {
-        return Ok(());
+/// Refuse a relative `HOME`, `CARGO_HOME` or `XDG_CONFIG_HOME` in the child's
+/// environment before any host grant is compiled from it. Tool state grants are
+/// joined onto these values, and a relative one would otherwise resolve against
+/// this process's working directory. An empty value is unset, as the host
+/// grants treat it.
+fn refuse_relative_state_roots(environment: &[(String, String)]) -> Result<(), OrbitError> {
+    for variable in [
+        env_vars::HOME,
+        env_vars::CARGO_HOME,
+        env_vars::XDG_CONFIG_HOME,
+    ] {
+        if let Some(value) = env_pair(environment, variable).filter(|value| !value.is_empty())
+            && !Path::new(value).is_absolute()
+        {
+            return Err(OrbitError::InvalidInput(format!(
+                "{variable} `{value}` is not an absolute path"
+            )));
+        }
     }
-    Err(OrbitError::InvalidInput(format!(
-        "{} `{value}` is not an absolute path",
-        env_vars::XDG_CONFIG_HOME
-    )))
+    Ok(())
 }
 
 /// Refuse a write root that the compile did not grant under its own name. The

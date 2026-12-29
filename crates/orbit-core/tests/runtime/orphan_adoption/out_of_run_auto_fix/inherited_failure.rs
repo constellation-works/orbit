@@ -6,7 +6,8 @@
 //! base waits without spending a repair; an unrelated failure, a changed
 //! head, a stopped drain and an opted-out task keep their ordinary handling.
 
-use orbit_core::runtime::task_pr_forge::BaseBranchChecks;
+use orbit_core::runtime::task_pr_forge::{BaseBranchChecks, BaseCommitChecks};
+use orbit_engine::CheckState;
 use orbit_types::workflow::{CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_BASE_RED_EVENT};
 
 use super::*;
@@ -14,6 +15,9 @@ use super::*;
 const SHARD: &str = "Test shard 1/3";
 
 const CLIPPY: &str = "Check / Clippy / Test";
+
+/// A base commit and how its required checks ended.
+type BaseCommit<'a> = (&'a str, Option<CheckState>);
 
 /// Records `head` of `leaf`'s pull request failing as its base does: a
 /// base-red hold that names no check (as a poll records it) and a
@@ -43,6 +47,21 @@ fn base(fx: &Fixture, tip: &str, green: bool) {
         tip_sha: tip.to_string(),
         green,
     });
+}
+
+/// The base's tip is not green, and its newest commits, tip first, ended as
+/// `commits` say.
+fn moving_base(fx: &Fixture, commits: &[BaseCommit<'_>]) {
+    base(fx, commits[0].0, false);
+    fx.forge.0.lock().unwrap().base_history = Some(
+        commits
+            .iter()
+            .map(|(sha, state)| BaseCommitChecks {
+                sha: (*sha).to_string(),
+                state: *state,
+            })
+            .collect(),
+    );
 }
 
 fn refreshes(fx: &Fixture) -> Vec<(u64, String, String, String)> {
@@ -144,6 +163,152 @@ fn an_inherited_failure_waits_on_a_red_base_and_is_refreshed_once_it_turns_green
     let pass = fx.pass(&drain, "review", true);
     assert_not_started(&pass, &leaf.task);
     assert_eq!(refreshes(&fx).len(), 1, "{pass}");
+}
+
+/// Commits land faster than their checks finish, so the tip is always running:
+/// the newest finished commit decides, and only when it contains `base-0`, the
+/// commit recorded red.
+#[test]
+fn a_green_commit_behind_a_running_tip_ends_the_wait() {
+    const RUNNING: Option<CheckState> = Some(CheckState::Pending);
+    const GREEN: Option<CheckState> = Some(CheckState::Passed);
+    const RED: Option<CheckState> = Some(CheckState::Failed);
+    let fx = fixture();
+    let drain = fx.drain();
+    let leaf = fx.stopped_leaf(152, "review", Shelf::Review);
+    fx.blocked(&leaf, PUBLISHED, BOT, false, &[SHARD]);
+    record_inherited(&fx, &leaf, PUBLISHED, true);
+
+    let keeps_waiting: [(&str, &[BaseCommit<'_>], &str); 5] = [
+        (
+            "a newer finished run is red",
+            &[
+                ("tip", RUNNING),
+                ("red", RED),
+                ("green", GREEN),
+                ("base-0", RED),
+            ],
+            "still red at red",
+        ),
+        (
+            "the green commit is older than the recorded red",
+            &[("tip", RUNNING), ("base-0", RUNNING), ("green", GREEN)],
+            "not known to contain base-0",
+        ),
+        (
+            "a newer commit cannot be read",
+            &[
+                ("tip", RUNNING),
+                ("odd", None),
+                ("green", GREEN),
+                ("base-0", RED),
+            ],
+            "checks of odd cannot be read",
+        ),
+        (
+            "nothing finished",
+            &[("tip", RUNNING), ("base-0", RUNNING)],
+            "no recent commit finished",
+        ),
+        (
+            "the tip itself is red",
+            &[("tip", RED), ("green", GREEN)],
+            "still red at tip",
+        ),
+    ];
+    for (case, commits, why) in keeps_waiting {
+        moving_base(&fx, commits);
+        let pass = fx.pass(&drain, "review", true);
+        assert_skip_with(&pass, &leaf.task, "base_red", &[why, "spends no repair"]);
+        assert!(refreshes(&fx).is_empty(), "{case}: {pass}");
+    }
+
+    moving_base(
+        &fx,
+        &[
+            ("tip", RUNNING),
+            ("green", GREEN),
+            ("red", RED),
+            ("base-0", RED),
+        ],
+    );
+    let pass = fx.pass(&drain, "review", true);
+    let started = started_of(&pass, &leaf.task);
+    assert_eq!(started["action"], "inherited_refresh", "{pass}");
+    assert_eq!(started["base_sha"], "tip", "{pass}");
+    assert_eq!(started["green_base_sha"], "green", "{pass}");
+    assert_eq!(refreshes(&fx).len(), 1, "{pass}");
+    fx.assert_not_resumed(&leaf);
+
+    // The refresh proves no merge: the new head owes its required checks.
+    let state = fx.forge.0.lock().unwrap();
+    let blockers = &state.blockers[&152];
+    assert_eq!(blockers.head_sha, format!("{PUBLISHED}-refreshed"));
+    assert_eq!(blockers.pending_required_checks, [SHARD]);
+    drop(state);
+    let pass = fx.pass(&drain, "review", true);
+    assert_not_started(&pass, &leaf.task);
+}
+
+/// A recorded red commit older than the commits the forge lists is found in
+/// the local checkout; one the checkout does not know keeps the wait.
+#[test]
+fn a_recorded_red_commit_behind_the_listed_history_is_found_in_the_checkout() {
+    let fx = fixture();
+    let drain = fx.drain();
+    let repo = fx.runtime.base().paths().repo_root.clone();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "--quiet"]);
+    let tree = git(&["write-tree"]);
+    let red = git(&["commit-tree", &tree, "-m", "red"]);
+    let green = git(&["commit-tree", &tree, "-p", &red, "-m", "green"]);
+    let unrelated = git(&["commit-tree", &tree, "-m", "unrelated"]);
+    let leaf = fx.stopped_leaf(153, "review", Shelf::Review);
+    fx.blocked(&leaf, PUBLISHED, BOT, false, &[SHARD]);
+    append_history(
+        &fx.runtime,
+        &leaf.task,
+        vec![history_entry(
+            PR_AUTO_FIX_BASE_RED_EVENT,
+            json!({"failed_head": PUBLISHED, "reason": "base_red", "red_base": red,
+                "landed_base": "tip-then"})
+            .to_string(),
+        )],
+    );
+
+    let listed = |oldest: &str| {
+        moving_base(
+            &fx,
+            &[
+                ("tip", Some(CheckState::Pending)),
+                (oldest, Some(CheckState::Passed)),
+            ],
+        );
+    };
+    listed(&unrelated);
+    let pass = fx.pass(&drain, "review", true);
+    assert_skip_with(
+        &pass,
+        &leaf.task,
+        "base_red",
+        &["not known to contain", &red],
+    );
+    assert!(refreshes(&fx).is_empty(), "{pass}");
+    listed(&green);
+    let pass = fx.pass(&drain, "review", true);
+    assert_eq!(
+        started_of(&pass, &leaf.task)["green_base_sha"],
+        green.as_str()
+    );
 }
 
 #[test]

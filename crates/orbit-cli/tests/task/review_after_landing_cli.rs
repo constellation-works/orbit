@@ -4,6 +4,7 @@
 //! once looked healthy for weeks.
 
 use chrono::Utc;
+use orbit_core::app::auto_task::{AutoTaskTemplatePatch, AutoTaskUpdateParams};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::{
     BatchAttempt, BatchState, CoverageBatch, Delivery, SourceRevision, UNATTRIBUTED_NO_LANDING_TASK,
@@ -262,14 +263,35 @@ pub(super) fn land_tasks_and_evaluate(
 
 /// Point the shipped consumer at `trigger` without touching its `enabled`.
 pub(super) fn retarget(fixture: &Fixture, trigger: &Value) {
-    fixture.json(&[
-        "auto-task",
-        "update",
-        CONSUMER,
-        "--deliveries-landed",
-        &trigger.to_string(),
-        "--json",
-    ]);
+    let schedule = serde_json::from_value(json!({"deliveries_landed": trigger})).unwrap();
+    edit_consumer(
+        fixture,
+        AutoTaskUpdateParams {
+            schedule: Some(schedule),
+            ..Default::default()
+        },
+    );
+}
+
+/// Replace the shipped consumer's task tags.
+pub(super) fn retag(fixture: &Fixture, tags: &[&str]) {
+    edit_consumer(
+        fixture,
+        AutoTaskUpdateParams {
+            template: Some(AutoTaskTemplatePatch {
+                tags: Some(tags.iter().map(ToString::to_string).collect()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+}
+
+/// Edit the shipped consumer as an operator does. It goes through the runtime:
+/// loosening a shipped review is operator only, and a sandboxed test process
+/// never counts as an operator.
+fn edit_consumer(fixture: &Fixture, params: AutoTaskUpdateParams) {
+    orbit_core::app::auto_task::auto_task_update(&open_runtime(fixture), CONSUMER, params).unwrap();
 }
 
 /// A persisted definition may still name the retired coverage. Add and schedule

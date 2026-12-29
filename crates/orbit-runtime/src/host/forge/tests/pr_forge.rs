@@ -2,6 +2,8 @@
 //! once a rate-limit answer holds `graphql`, a forge read is refused with the
 //! typed throttle and runs nothing.
 
+#[cfg(unix)]
+use orbit_common::OrbitError;
 use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaStore};
 use tempfile::TempDir;
@@ -10,7 +12,7 @@ use tempfile::TempDir;
 use crate::host::forge;
 use crate::host::forge::task_forge_gh_request;
 #[cfg(unix)]
-use crate::host::forge::{BaseBranchChecks, BaseMergeInspection};
+use crate::host::forge::{BaseCommitChecks, BaseMergeInspection};
 use crate::host::forge::{GhTaskPrForge, PullRequestMergeOutcome, ReviewDelivery, TaskPrForge};
 
 #[test]
@@ -213,24 +215,30 @@ fn merge_permission_refusal_stays_refused() {
     }
 }
 
-/// Drive `base_branch_checks` against a fake `gh` for a base branch with no
-/// classic protection and no rulesets, so it requires no checks. `nodes` is
-/// the tip commit's rollup contexts, or `null` for no rollup.
+/// Run `read` on a forge whose fake `gh` answers the base ref's GraphQL query
+/// with the commit `target`. The branch requires `required` through classic
+/// protection, and has no rulesets.
 #[cfg(unix)]
-fn base_checks_with_fake_gh(scratch: &std::path::Path, nodes: &str) -> Option<BaseBranchChecks> {
+fn with_base_ref<T>(
+    scratch: &std::path::Path,
+    target: &serde_json::Value,
+    required: &[&str],
+    read: impl FnOnce(&GhTaskPrForge, std::time::Instant) -> Result<Option<T>, OrbitError>,
+) -> Option<T> {
     use std::os::unix::fs::PermissionsExt;
 
-    let tip = "b".repeat(40);
-    let rollup = if nodes == "null" {
-        "null".to_string()
+    let protection = if required.is_empty() {
+        serde_json::Value::Null
     } else {
-        format!("{{\"contexts\":{{\"pageInfo\":{{\"hasNextPage\":false}},\"nodes\":{nodes}}}}}")
+        let checks: Vec<_> = required
+            .iter()
+            .map(|name| serde_json::json!({"context": name}))
+            .collect();
+        serde_json::json!({"requiredStatusChecks": checks})
     };
-    let graphql = format!(
-        "{{\"data\":{{\"repository\":{{\"ref\":{{\"branchProtectionRule\":null,\
-         \"target\":{{\"oid\":\"{tip}\",\"statusCheckRollup\":{rollup}}}}}}}}}}}"
-    );
-    std::fs::write(scratch.join("graphql.json"), graphql).unwrap();
+    let graphql = serde_json::json!({"data": {"repository": {"ref": {
+        "branchProtectionRule": protection, "target": target}}}});
+    std::fs::write(scratch.join("graphql.json"), graphql.to_string()).unwrap();
     let gh = scratch.join("gh");
     let reset = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -264,13 +272,25 @@ fn base_checks_with_fake_gh(scratch: &std::path::Path, nodes: &str) -> Option<Ba
         ..GithubQuotaPolicy::default()
     };
     github_quota::with_scoped_guard(store, policy, || {
-        GhTaskPrForge::new(&env).base_branch_checks(
-            scratch,
-            "agent-main",
+        read(
+            &GhTaskPrForge::new(&env),
             std::time::Instant::now() + std::time::Duration::from_secs(30),
         )
     })
     .expect("the base check can spend the GraphQL reserve unavailable to agents")
+}
+
+/// A commit's rollup of `(name, status, conclusion)` check runs.
+#[cfg(unix)]
+fn rollup(checks: &[(&str, &str, Option<&str>)]) -> serde_json::Value {
+    let nodes: Vec<_> = checks
+        .iter()
+        .map(|(name, status, conclusion)| {
+            serde_json::json!({"__typename": "CheckRun", "name": name, "status": status,
+                "conclusion": conclusion})
+        })
+        .collect();
+    serde_json::json!({"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": nodes}})
 }
 
 /// A base branch that requires no checks is green only when it reports
@@ -278,21 +298,99 @@ fn base_checks_with_fake_gh(scratch: &std::path::Path, nodes: &str) -> Option<Ba
 #[cfg(unix)]
 #[test]
 fn base_without_required_checks_is_green_only_when_reported_checks_pass() {
-    let pass =
-        r#"{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"}"#;
-    let fail =
-        r#"{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"}"#;
-    for (nodes, green) in [
-        (format!("[{pass},{fail}]"), false),
-        ("[]".to_string(), false),
-        ("null".to_string(), false),
-        (format!("[{pass}]"), true),
+    let pass = ("build", "COMPLETED", Some("SUCCESS"));
+    let fail = ("test", "COMPLETED", Some("FAILURE"));
+    for (rollup, green) in [
+        (rollup(&[pass, fail]), false),
+        (rollup(&[]), false),
+        (serde_json::Value::Null, false),
+        (rollup(&[pass]), true),
     ] {
         let scratch = TempDir::new().unwrap();
-        let answer = base_checks_with_fake_gh(scratch.path(), &nodes).expect("a readable base");
-        assert_eq!(answer.tip_sha, "b".repeat(40), "{nodes}");
-        assert_eq!(answer.green, green, "{nodes}");
+        let tip = "b".repeat(40);
+        let target = serde_json::json!({"oid": tip, "statusCheckRollup": rollup});
+        let answer = with_base_ref(scratch.path(), &target, &[], |forge, deadline| {
+            forge.base_branch_checks(scratch.path(), "agent-main", deadline)
+        })
+        .expect("a readable base");
+        assert_eq!(answer.tip_sha, tip, "{rollup}");
+        assert_eq!(answer.green, green, "{rollup}");
     }
+}
+
+/// The base history follows first parents from the tip. Only an explicit
+/// success of every required check is green: a run cancelled because a newer
+/// push replaced it, a skipped, missing or running check says nothing, a
+/// failed one is red at once, and a truncated listing cannot be read.
+#[cfg(unix)]
+#[test]
+fn base_history_reads_each_first_parent_commit_by_its_required_checks() {
+    use orbit_engine::CheckState::{Failed, Passed, Pending};
+
+    let passed = |name| (name, "COMPLETED", Some("SUCCESS"));
+    let ended = |name, conclusion| (name, "COMPLETED", Some(conclusion));
+    let mut truncated = rollup(&[passed("test"), passed("lint")]);
+    truncated["contexts"]["pageInfo"]["hasNextPage"] = serde_json::json!(true);
+    let commits = [
+        (
+            rollup(&[passed("lint"), ("test", "IN_PROGRESS", None)]),
+            Some(Pending),
+        ),
+        (serde_json::Value::Null, Some(Pending)),
+        (
+            rollup(&[passed("lint"), ended("test", "CANCELLED")]),
+            Some(Pending),
+        ),
+        (
+            rollup(&[passed("lint"), ended("test", "SKIPPED")]),
+            Some(Pending),
+        ),
+        (rollup(&[passed("lint")]), Some(Pending)),
+        (
+            rollup(&[ended("test", "FAILURE"), ("lint", "QUEUED", None)]),
+            Some(Failed),
+        ),
+        (truncated, None),
+        (
+            rollup(&[passed("lint"), passed("test"), ended("optional", "FAILURE")]),
+            Some(Passed),
+        ),
+    ];
+    let sha = |index: usize| format!("{index:040x}");
+    let mut nodes: Vec<_> = commits
+        .iter()
+        .enumerate()
+        .map(|(index, (rollup, _))| {
+            serde_json::json!({"oid": sha(index), "statusCheckRollup": rollup,
+                "parents": {"nodes": [{"oid": sha(index + 1)}]}})
+        })
+        .collect();
+    // A commit merged from another branch is listed, but is no first parent.
+    nodes.insert(
+        1,
+        serde_json::json!({"oid": sha(99), "parents": {"nodes": []},
+            "statusCheckRollup": rollup(&[passed("lint"), passed("test")])}),
+    );
+    let target = serde_json::json!({"oid": sha(0), "history": {"nodes": nodes}});
+    let scratch = TempDir::new().unwrap();
+    let history = with_base_ref(
+        scratch.path(),
+        &target,
+        &["lint", "test"],
+        |forge, deadline| forge.base_branch_history(scratch.path(), "agent-main", deadline),
+    )
+    .expect("a readable base");
+    assert_eq!(
+        history,
+        commits
+            .iter()
+            .enumerate()
+            .map(|(index, (_, state))| BaseCommitChecks {
+                sha: sha(index),
+                state: *state,
+            })
+            .collect::<Vec<_>>()
+    );
 }
 
 /// Regression test [ORB-39378]: `forge::refresh` git children (both local

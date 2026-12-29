@@ -67,6 +67,15 @@ impl TaskPrForge for GhTaskPrForge {
         review_delivery::read_base_branch_checks(&self.env, repo_root, branch, deadline)
     }
 
+    fn base_branch_history(
+        &self,
+        repo_root: &Path,
+        branch: &str,
+        deadline: std::time::Instant,
+    ) -> Result<Option<Vec<BaseCommitChecks>>, OrbitError> {
+        review_delivery::read_base_branch_history(&self.env, repo_root, branch, deadline)
+    }
+
     fn lease_pull_request(
         &self,
         repo_root: &Path,

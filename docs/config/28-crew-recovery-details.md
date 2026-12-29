@@ -424,15 +424,25 @@ distinct candidate failure keeps the ordinary repair path and three-attempt budg
 
 A failure the base already failed the same way at the head's fork point also waits,
 without spending a repair attempt, while the moved tip cannot prove it fixed it. That is
-when its same job is still pending, skipped or not listed, no commit within the bound ran
-it, or its jobs cannot be read.
+when its same job is still running, skipped, cancelled or not listed and no earlier
+commit proves the repair, or when its jobs cannot be read.
 
 - Each poll evaluates the hold again.
 - It is released only when the same job succeeds for every held check. That is judged on
-  the tip, or on the newest earlier first-parent commit within the bound that ran it.
-- The refresh then runs when the head is behind.
-- A red result with the same signature keeps the hold. So does a pending or unreadable tip
-  job.
+  the tip, or on the newest earlier first-parent commit that ran it. The read covers eight
+  commits that did not run the job, and at most 20 in all with those still running it.
+- While a newer commit is still running the job, a green result behind it counts only when
+  its commit contains every base commit recorded red for this head, and the head does not
+  contain that commit already. A base that moves faster than its checks finish therefore
+  ends the hold too.
+- The refresh then runs when the head is behind. It merges the current tip, and the pull
+  request's own required checks on the new head decide the merge.
+- A green commit behind the tip must contain every base commit recorded red for this head,
+  also when nothing is running.
+- A newest finished result that is red keeps the hold. So does a base job that timed out,
+  never started or cannot be read.
+- When only an older commit finishes, an unchanged tip can hide it from the cheap poll. The
+  full read every ten minutes finds it.
 - Once a head is recorded that way (`pr_auto_fix_base_red`), a later poll that cannot read
   the base evidence again keeps waiting instead of repairing.
 

@@ -207,7 +207,7 @@ ci_job_tokens!(CiJobEvent { PullRequest => "pull_request" });
 ci_job_tokens!(CiJobConclusion {
     Success => "success", Failure => "failure", Cancelled => "cancelled",
     TimedOut => "timed_out", ActionRequired => "action_required",
-    StartupFailure => "startup_failure",
+    StartupFailure => "startup_failure", Skipped => "skipped", Neutral => "neutral",
 });
 
 impl CiJobConclusion {
@@ -220,6 +220,11 @@ impl CiJobConclusion {
                 | Self::ActionRequired
                 | Self::StartupFailure
         )
+    }
+
+    /// Whether the job ended without a verdict on the commit.
+    pub(in crate::executor::automation::vcs) fn no_verdict(&self) -> bool {
+        matches!(self, Self::Cancelled | Self::Skipped | Self::Neutral)
     }
 
     pub(in crate::executor::automation::vcs) fn stopped(&self) -> Option<&'static str> {

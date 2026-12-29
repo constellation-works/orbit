@@ -137,8 +137,9 @@ Completion then merges only when the run holds `--complete`. A review-only run l
 
 A head can fail a required check only because the base failed it too. The leaf records this as `pr_auto_fix_base_red` or `ci_base_suspect` in task history. When that record names the pull request's current head, and covers every failed check, the pass reads the base branch's required checks first:
 
+- The base is green when its required checks pass on the current tip. While the tip has not finished, the newest finished commit among the 20 newest decides: it must be green and contain every base commit recorded red for the head. Cancelled, skipped and missing checks say nothing; a newer red commit or an unreadable one keeps the wait.
 - While the base is red, a clean pull request waits: the task is skipped as `base_red` and no repair is spent. The same wait applies to a conflicting pull request behind a held successor (see below). A conflicting pull request with no held successor is repaired through the ledger at once, whatever the base reports, with the ordinary repair reason.
-- Once the base is green, a clean pull request is refreshed: the pass merges the base into the branch through the audited refresh, and new checks start. No agent runs and no repair is spent. The refresh is recorded as `pr_inherited_refresh` (`reserved`, then its outcome), at most once per head and base tip. The pass's `auto_fix.started` entry has `action: "inherited_refresh"` and `seconds_to_new_checks`, the time from the recorded failure to the new checks.
+- Once the base is green, a clean pull request is refreshed: the pass merges the base into the branch through the audited refresh, and new checks start. No agent runs and no repair is spent. The refresh is recorded as `pr_inherited_refresh` (`reserved`, then its outcome), at most once per head and base tip. The pass's `auto_fix.started` entry has `action: "inherited_refresh"`, `green_base_sha` (the green commit that ended the wait) and `seconds_to_new_checks`, the time from the recorded failure to the new checks.
 - Once the base is green, a conflicting pull request behind a held successor is repaired through the ledger, as any conflict is, with `reason: "inherited_base_cleared"`. A conflict with no held successor never waits for the base, so its ledger repair keeps the ordinary reason.
 
 A failed check that the record does not name is repaired as usual.
@@ -184,7 +185,7 @@ Then read `step_output.auto_fix.skipped`. Each entry names `task_id`, `pr_number
 | `already_repaired`, `already_started`, `budget_exhausted` | The ledger refused the repair. See the note below. |
 | `live_run`, `claimed_execution` | Another run or machine owns the delivery. |
 | `not_resumable` | Checkpoint resume refused the run, for example one that stopped before its completion step. |
-| `base_red` | The head failed only as its base did, and the base is still red. No repair is spent. |
+| `base_red` | The head failed only as its base did, and the base is not proven repaired yet; the detail names the commit that decided. No repair is spent. |
 | `already_refreshed`, `base_contained` | The head was already refreshed onto this base tip, or already contains it. |
 | `refresh_conflicted`, `refresh_refused`, `refresh_failed` | The base refresh did not move the head. Only a newer base tip earns the same head another refresh. |
 | `held_successor` | The task's newest delivery held before it published, and the blocker is not a failure that a now-green base caused. |

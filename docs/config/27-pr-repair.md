@@ -172,6 +172,12 @@ recorded head is still the pull request's head, and every failed check is one th
 record names (a base-red hold that names none covers the whole head), the pass handles
 the pull request as follows:
 
+- **How the base is judged.** The base counts as green when its required checks pass on
+  the current tip. While the tip's checks have not finished, the newest commit whose
+  checks did finish decides, among the 20 newest: it must be green and contain every base
+  commit recorded red for this head. A commit whose required check was cancelled, skipped
+  or never ran says nothing. A newer red commit, or one whose checks cannot be read, keeps
+  the wait.
 - **The base is still red.** A clean pull request waits: the pass skips the task as
   `base_red` and spends no repair. The same wait applies to a conflicting pull request
   behind a held successor (see below). A conflicting pull request with no held successor
@@ -179,7 +185,9 @@ the pull request as follows:
   repair reason.
 - **The base is green and the pull request is clean.** The pass merges the base into
   the branch through the same audited refresh delivery uses, so new checks start. This
-  needs no agent and spends no repair. Each head is refreshed at most once per base tip.
+  needs no agent and spends no repair. The refresh takes the current tip, and the pull
+  request still owes its own required checks before a merge. Each head is refreshed at
+  most once per base tip.
   The pass output, task history (`pr_inherited_refresh`) and the drain log record the
   seconds from the failure being recorded to the new checks (`seconds_to_new_checks`).
 - **The base is green and the pull request conflicts behind a held successor.** The pass
