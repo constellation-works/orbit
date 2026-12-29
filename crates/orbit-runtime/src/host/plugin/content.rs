@@ -16,11 +16,9 @@
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     LoadedPlugin, PluginBackendSpec, PluginFileGuard, PluginProgramGrants, PluginProgramStatus,
-    manifest_digest, plugin_program_digest, plugin_tree_digest,
+    follow_step, manifest_digest, plugin_program_digest, plugin_tree_digest,
 };
-use orbit_types::plugin::{
-    InstalledPlugin, MANIFEST_FILE_NAME, escape_terminal_control, posix_shell_word,
-};
+use orbit_types::plugin::{InstalledPlugin, MANIFEST_FILE_NAME, escape_terminal_control};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -231,25 +229,25 @@ fn check_files(
     Ok(Some(current))
 }
 
-/// The command that records the followed programs again. It names every one,
-/// because `enable` pins each program it is not told to follow.
-fn follow_command(name: &str, inspected: &[PluginProgramStatus]) -> String {
-    let mut command = format!("orbit plugin enable {name}");
-    for status in inspected
-        .iter()
-        .filter(|status| status.follow_link.is_some())
-    {
-        let program = posix_shell_word(&status.name).unwrap_or("<program>".into());
-        command.push_str(&format!(" --follow {program}"));
-    }
-    command
-}
-
 /// What the doctor reports about the code one enabled plugin's grant covers,
 /// each entry naming the step that settles it. A row that is refused at load
 /// has its own finding and yields nothing here. `inspected` is what each of
-/// `programs` would run now.
+/// `programs` would run now. Names, paths and causes come from outside Orbit,
+/// so control characters are shown escaped.
 pub fn plugin_content_findings(
+    global_root: &Path,
+    installed: &InstalledPlugin,
+    plugin: &LoadedPlugin,
+    programs: &PluginProgramGrants,
+    inspected: &[PluginProgramStatus],
+) -> Vec<String> {
+    raw_content_findings(global_root, installed, plugin, programs, inspected)
+        .iter()
+        .map(|finding| escape_terminal_control(finding).into_owned())
+        .collect()
+}
+
+fn raw_content_findings(
     global_root: &Path,
     installed: &InstalledPlugin,
     plugin: &LoadedPlugin,
@@ -264,9 +262,11 @@ pub fn plugin_content_findings(
     }
     let name = &installed.name;
     let content = recorded_content(global_root, name).unwrap_or_default();
-    let mut findings: Vec<String> = inspected
+    let followed = inspected
         .iter()
-        .filter(|status| status.follow_link.is_some())
+        .filter(|status| status.follow_link.is_some());
+    let mut findings: Vec<String> = followed
+        .clone()
         .filter_map(|status| {
             if let Some(problem) = &status.problem {
                 return Some(problem.clone());
@@ -280,10 +280,10 @@ pub fn plugin_content_findings(
                 };
                 format!(
                     "plugin '{name}' cannot read followed program '{}' at {}: {error}. Check that \
-                     it is the program you expect and {fix}, then run `{}` to record it",
-                    escape_terminal_control(&status.name),
-                    escape_terminal_control(&path.to_string_lossy()),
-                    follow_command(name, inspected),
+                     it is the program you expect and {fix}, then {} to record it",
+                    status.name,
+                    path.display(),
+                    follow_step(name, followed.clone().map(|status| status.name.as_str())),
                 )
             })
         })
@@ -301,8 +301,7 @@ pub fn plugin_content_findings(
             .into_iter()
             .filter_map(|path| {
                 let recorded = content.program_digests.get(&path);
-                let shown = path.to_string_lossy();
-                let shown = escape_terminal_control(&shown);
+                let shown = path.display();
                 match (plugin_program_digest(&path), recorded) {
                     (Ok(current), Some(recorded)) if current == *recorded => None,
                     (Ok(current), Some(recorded)) => Some(format!(

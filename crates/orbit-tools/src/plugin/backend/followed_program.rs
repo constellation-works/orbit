@@ -1,3 +1,4 @@
+use orbit_types::plugin::escape_terminal_control;
 use std::borrow::Cow;
 use std::path::Component;
 
@@ -67,7 +68,8 @@ impl PluginBackendSpec {
         let mut paths = grants.programs.clone();
         for (name, link) in &grants.followed_programs {
             if self.programs.contains(name) {
-                let target = self.followed_target(profile, name, link)?;
+                let target =
+                    self.followed_target(profile, name, link, &grants.followed_programs)?;
                 paths.insert(name.clone(), target);
             }
         }
@@ -96,7 +98,9 @@ impl PluginBackendSpec {
                     );
                 };
                 let target = match &profile {
-                    Ok(profile) => self.followed_target(profile, name, link),
+                    Ok(profile) => {
+                        self.followed_target(profile, name, link, &self.followed_programs)
+                    }
                     Err(error) => Err(OrbitError::PolicyDenied(error.to_string())),
                 };
                 let (path, problem) = match target {
@@ -127,15 +131,17 @@ impl PluginBackendSpec {
         profile: &PluginSandboxProfile,
         name: &str,
         link: &Path,
+        followed: &BTreeMap<String, PathBuf>,
     ) -> Result<PathBuf, OrbitError> {
         let refuse = |reason: &str| {
             let plugin = &self.provenance.name;
-            let name = name.replace(['\r', '\n'], " ");
-            let reason = reason.replace(['\r', '\n'], " ");
+            let step = programs::follow_step(plugin, followed.keys().map(String::as_str));
+            let name = escape_terminal_control(name);
+            let reason = escape_terminal_control(reason);
             OrbitError::PolicyDenied(format!(
                 "plugin '{plugin}' cannot follow program '{name}': {reason}; use a link and \
-                  executable outside plugin-writable and unreadable paths, then run \
-                  `orbit plugin enable {plugin} --follow {name}`, or enable without --follow to pin it"
+                  executable outside plugin-writable and unreadable paths, then {step}, or enable \
+                  without --follow to pin it"
             ))
         };
         if profile.unsandboxed {

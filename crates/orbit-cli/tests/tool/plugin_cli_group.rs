@@ -192,7 +192,7 @@ fn program_follow_refreshes_witness_links_and_audit() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "orbit plugin enable linkfollow --follow followprog",
+            "orbit plugin enable linkfollow --follow=followprog",
         ));
     assert!(followed.witness().get("followed_programs").is_none());
 
@@ -280,7 +280,7 @@ fn doctor_checks_what_a_followed_link_leads_to() {
     let not_permitted = followed
         .fixture
         .home
-        .join(".orbit/state/plugins/other/tool");
+        .join(".orbit/state/plugins/ot\u{1b}her/tool");
     write_executable(&not_permitted, "#!/bin/sh\nprintf other\n");
     let original = std::fs::read(&followed.first).expect("original program");
     let host_link = followed
@@ -304,6 +304,10 @@ fn doctor_checks_what_a_followed_link_leads_to() {
         );
         let findings = followed.plugin_doctor_findings();
         assert_eq!(findings.len(), 1, "{}: {findings:?}", target.display());
+        assert!(!findings[0].contains('\u{1b}'), "{findings:?}");
+        if target == not_permitted {
+            assert!(findings[0].contains("ot\\u{1b}her"), "{findings:?}");
+        }
         assert_eq!(followed.witness(), recorded);
         assert_eq!(
             std::fs::read(&followed.first).expect("original program"),
@@ -336,8 +340,8 @@ fn doctor_checks_what_a_followed_link_leads_to() {
         .expect("skip notice");
     } else {
         let advice = "Check that it is the program you expect and give read access only to the \
-                      user that runs Orbit, then run `orbit plugin enable linkfollow --follow \
-                      followprog` to record it";
+                      user that runs Orbit, then run `orbit plugin enable linkfollow \
+                      --follow=followprog` to record it";
         let row = followed.plugin_files_row();
         let message = row["message"].as_str().expect("message");
         let shown = followed.first.display().to_string();
