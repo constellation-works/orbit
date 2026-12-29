@@ -7,7 +7,10 @@ use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task::{
     self, MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
 };
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{
+    DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
+    DecisionGate, DecisionRequest, TaskHistoryEntry,
+};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::UNMET_CRITERIA_HELD_EVENT;
 use serde_json::{Value, json};
@@ -19,7 +22,8 @@ crate::scenario_table!(
     held_unmet_criteria_records_refusal_once_and_raises_clearable_attention,
     held_partial_shortfall_surfaces_accept_shortfall_next_step_and_dedupes_by_reason,
     successful_settlement_and_unmerged_pr_record_no_refusal_or_attention,
-    retargeted_merged_delivery_records_one_refusal
+    retargeted_merged_delivery_records_one_refusal,
+    unrelated_settlement_refusal_keeps_settle_merged_under_hold_or_decision
 );
 
 pub(super) fn query_attention(fx: &Fixture, fields: Value) -> Value {
@@ -372,4 +376,225 @@ fn retargeted_merged_delivery_records_one_refusal() {
     fx.merge(816, "OTHER-1", BOT, "wrong-target");
     assert!(fx.settle_all().is_empty());
     assert!(refusal_entries(&fx, &unrelated).is_empty());
+}
+
+fn append_history_entry(fx: &Fixture, task_id: &str, entry: TaskHistoryEntry) {
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            task_id,
+            TaskAutomationUpdate {
+                append_history: vec![entry],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+fn record_refusal(
+    fx: &Fixture,
+    task_id: &str,
+    code: MergeSettlementRefusalCode,
+    pull_request: u64,
+    reason: &str,
+) {
+    let refusal = MergeSettlementRefusal {
+        code,
+        pull_request,
+        head_sha: LAND_HEAD.into(),
+        merge_commit: Some(MERGE_COMMIT.into()),
+        reason: reason.into(),
+    };
+    append_history_entry(
+        fx,
+        task_id,
+        TaskHistoryEntry::new(Utc::now(), "system", MERGE_SETTLEMENT_REFUSED_EVENT)
+            .with_note(Some(serde_json::to_string(&refusal).unwrap())),
+    );
+}
+
+fn record_completion_hold(fx: &Fixture, task_id: &str) -> CompletionHold {
+    let hold = CompletionHold {
+        rule: "release-freeze".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "guarded.txt".into(),
+        matched: "guarded.txt".into(),
+        matched_task_id: None,
+        run_id: "jrun-held".into(),
+    };
+    append_history_entry(
+        fx,
+        task_id,
+        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+            .with_decision(Some(TaskDecision::CompletionHeld(hold.clone()))),
+    );
+    hold
+}
+
+fn record_open_decision(fx: &Fixture, task_id: &str) -> String {
+    let bound = task::get_task(fx.runtime.stored(), task_id).unwrap();
+    let request = DecisionRequest::new(
+        task_id.to_string(),
+        DecisionGate::AgentRequest,
+        vec![
+            DecisionAnswer::plain("accept", "Accept", "Proceed"),
+            DecisionAnswer::plain("hold", "Hold", "Keep held"),
+        ],
+        DecisionBinding::for_task(&bound, None),
+        "agent_request".into(),
+        Utc::now(),
+    );
+    let request_id = request.id.clone();
+    append_history_entry(
+        fx,
+        task_id,
+        TaskHistoryEntry::new(Utc::now(), "system", DECISION_REQUESTED_EVENT)
+            .with_note(Some(serde_json::to_string(&request).unwrap())),
+    );
+    request_id
+}
+
+fn single_refusal_item(fx: &Fixture, task_id: &str) -> Value {
+    let attention = query_attention(
+        fx,
+        json!({"kind": "merge_settlement_refused", "task": task_id}),
+    );
+    let items = attention["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{attention}");
+    items[0].clone()
+}
+
+fn assert_settle_merged_next(item: &Value, task_id: &str) {
+    assert!(item["detail"]["operator_act"].is_null(), "{item}");
+    assert_eq!(item["awaits"], "agent", "{item}");
+    let command = item["next"]["command"].as_str().unwrap();
+    assert!(
+        command.contains(&format!("task settle-merged {task_id}")),
+        "{item}"
+    );
+    assert!(!command.contains("--approve"), "{item}");
+    assert!(!command.contains("decision show"), "{item}");
+    assert!(
+        item["next"]["also"].as_array().unwrap().iter().any(|alt| {
+            alt["command"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(&format!("task show {task_id}"))
+        }),
+        "{item}"
+    );
+}
+
+fn unrelated_settlement_refusal_keeps_settle_merged_under_hold_or_decision() {
+    // Active recorded completion hold + unrelated wrong-target merge.
+    let fx = Fixture::new();
+    let held_task = fx.add_task("Held wrong target", TaskStatus::Review, &[821]);
+    let hold = record_completion_hold(&fx, &held_task);
+    fx.merge(821, &held_task, BOT, "wrong-target");
+    assert!(fx.settle_all().is_empty());
+    let item = single_refusal_item(&fx, &held_task);
+    assert_eq!(item["detail"]["code"], "settlement_refused", "{item}");
+    assert_settle_merged_next(&item, &held_task);
+
+    // Matching recorded completion hold still routes to approval.
+    record_refusal(
+        &fx,
+        &held_task,
+        MergeSettlementRefusalCode::SettlementRefused,
+        821,
+        &format!("task '{held_task}' is not settled yet: {}", hold.summary()),
+    );
+    let item = single_refusal_item(&fx, &held_task);
+    assert_eq!(item["detail"]["operator_act"], "completion_hold", "{item}");
+    assert_eq!(item["awaits"], "operator", "{item}");
+    assert!(
+        item["next"]["command"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("task update {held_task} --approve")),
+        "{item}"
+    );
+
+    // Active recorded completion hold + missing-review refusal keeps review remedy.
+    record_refusal(
+        &fx,
+        &held_task,
+        MergeSettlementRefusalCode::SettlementRefused,
+        821,
+        "the required review does not cover the merged head",
+    );
+    let item = single_refusal_item(&fx, &held_task);
+    assert_eq!(
+        item["detail"]["operator_act"], "review_certificate",
+        "{item}"
+    );
+    assert!(
+        item["next"]["command"]
+            .as_str()
+            .unwrap()
+            .contains("gh pr view 821"),
+        "{item}"
+    );
+
+    // Active recorded completion hold + ApprovalInsufficient rule match keeps relink.
+    record_refusal(
+        &fx,
+        &held_task,
+        MergeSettlementRefusalCode::ApprovalInsufficient,
+        821,
+        "pull request #821 merged, but held for review: paths other.txt matched other.txt (rule other). \
+         The operator reads the merged head and approves it",
+    );
+    let item = single_refusal_item(&fx, &held_task);
+    assert_eq!(item["detail"]["code"], "approval_insufficient", "{item}");
+    assert!(
+        item["next"]["command"].as_str().unwrap().contains(&format!(
+            "task update {held_task} --delivery-pr 821 --delivery-head {LAND_HEAD}"
+        )),
+        "{item}"
+    );
+
+    // Active open decision + unrelated wrong-target merge.
+    let decision_task = fx.add_task("Decision wrong target", TaskStatus::Review, &[822]);
+    let request_id = record_open_decision(&fx, &decision_task);
+    fx.merge(822, &decision_task, BOT, "wrong-target");
+    assert!(fx.settle_all().is_empty());
+    let item = single_refusal_item(&fx, &decision_task);
+    assert_eq!(item["detail"]["code"], "settlement_refused", "{item}");
+    assert_settle_merged_next(&item, &decision_task);
+
+    // Matching open-decision refusal still routes to the decision, then falls
+    // back to settle-merged once the decision is answered.
+    record_refusal(
+        &fx,
+        &decision_task,
+        MergeSettlementRefusalCode::SettlementRefused,
+        822,
+        "an operator decision is still open",
+    );
+    let item = single_refusal_item(&fx, &decision_task);
+    assert_eq!(item["detail"]["operator_act"], "open_decision", "{item}");
+    assert_eq!(item["awaits"], "operator", "{item}");
+    assert!(
+        item["next"]["command"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("decision show {request_id}")),
+        "{item}"
+    );
+
+    append_history_entry(
+        &fx,
+        &decision_task,
+        TaskHistoryEntry::new(Utc::now(), "operator", DECISION_ANSWERED_EVENT).with_note(Some(
+            json!({
+                "request_id": request_id,
+                "answer_id": "accept",
+                "answered_by": "operator",
+                "answered_at": Utc::now(),
+            })
+            .to_string(),
+        )),
+    );
+    let item = single_refusal_item(&fx, &decision_task);
+    assert_settle_merged_next(&item, &decision_task);
 }
