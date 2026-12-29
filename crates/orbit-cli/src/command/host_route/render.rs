@@ -20,8 +20,8 @@ pub(super) enum Render {
     ReviewReset,
     Requeue,
     Reconcile,
-    Pilot,
-    RecoverClaim,
+    Document,
+    DocumentWithHost,
     ToolRun(tool::ToolRunShape),
 }
 
@@ -93,9 +93,8 @@ pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> Comman
             let text = operation::requeue_text(&value);
             Ok(Payload::detail(with_host(value, holder), text).into())
         }
-        Render::Pilot | Render::RecoverClaim => {
-            Ok(Payload::document(with_host(value, holder)).into())
-        }
+        Render::Document => Ok(Payload::document(value).into()),
+        Render::DocumentWithHost => Ok(Payload::document(with_host(value, holder)).into()),
         Render::Reconcile => {
             let text = reconcile_review::reconciliation_text(&value);
             Ok(Payload::detail(with_host(value, holder), text).into())

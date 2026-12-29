@@ -171,7 +171,7 @@ council's ballots are recorded against.
 
 An `orbit` act is off the floor only as a plain `orbit.auto_task` `add` or
 `update`: one without `granted_tools`, `expected_enabled` or `waive_batch`, and
-not setting `enabled` to `false` on a review Orbit ships.
+doing nothing to a review Orbit ships except setting `enabled` to `true`.
 
 The line gives the configured threshold, not whether a council sits. A council
 seats only while the `act-council` routine is enabled in the workspace holding

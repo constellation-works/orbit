@@ -6,7 +6,7 @@ use orbit_types::workflow::automation::DirectLandingRequest;
 use serde_json::{Value, json};
 
 use super::intent::LandingView;
-use super::observe::{observe_or_stop, resolve_landing_ref};
+use super::observe::{ensure_no_earlier_merged_pr, observe_or_stop, resolve_landing_ref};
 use super::record::{
     complete, complete_or_hold_stale_evidence, completion_hold_stop, record, stop, stop_for_repair,
 };
@@ -53,6 +53,10 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
         });
         return complete(host, context, observed, &evidence);
     }
+
+    // An earlier recorded delivery PR that already merged into the landing
+    // branch stops a local fast-forward too.
+    ensure_no_earlier_merged_pr(host, context, &json!({}), None)?;
 
     // [ORB-23365] A candidate the landing ref does not already contain is
     // still unlanded, so a completion hold stops it here, before the

@@ -306,10 +306,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         let scope = &self.scope;
         let base_evidence = match base_tip_checks(
             scope.host,
-            scope.input,
-            scope.workspace_path,
-            scope.pr_number,
-            &status,
+            scope.pull(auto_fix, &status),
             failed,
             self.budget.observation_budget(),
         ) {

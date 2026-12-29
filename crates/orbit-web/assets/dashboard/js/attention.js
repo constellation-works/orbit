@@ -329,7 +329,12 @@ function severityRank(item) {
 }
 
 /// Group items that refer to the same task into one list entry headed by the
-/// most severe condition (preserving server order on ties). Act requests stay
+/// most severe condition (preserving server order on ties). The one exception:
+/// when the group holds `held_ready` and a condition that prevents the task from
+/// starting (`attentionPreventsStart`), every such condition sorts ahead of the
+/// rest, so a medium `pilot_hold` can head a high `held_ready`. Within each of
+/// those two categories, severity and then server order decide. The API still
+/// returns one item per condition; this order is view only. Act requests stay
 /// separate because their task ref is an auto-filed container, and host health
 /// items stay separate per host.
 function attentionGroupKey(item) {

@@ -60,6 +60,8 @@ orbit task settle-merged <task-id>   # read each pull request Orbit recorded for
 orbit task settle-merged             # match every candidate against the recent merges
 ```
 
+A task can be built a second time while its first pull request is still open, for example after a requeue for busy files. If the first one has merged into the landing branch by the time the second is handed off, Orbit does not land the second. The stop names the merged pull request and how to close the claim. If GitHub's answer about the first one is unclear, the landing waits and reads it again.
+
 ### What a task needs before it settles
 
 A task settles only when all of these hold:
@@ -75,7 +77,8 @@ A task settles only when all of these hold:
       by the current owner publication, into the original landing branch. A
       host-authenticated push replacement counts only when it is the exact
       current publication head. A clean base refresh is not accepted on this
-      route.
+      route. A run that took the publication over and was requeued for busy
+      files before publishing anything does not replace it.
     - A **preserved failure-handoff receipt** must still be the current requeue
       receipt, and its task-spec digest must match. The modern digest covers
       the description and acceptance criteria; legacy receipts can also

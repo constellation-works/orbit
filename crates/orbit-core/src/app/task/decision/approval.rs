@@ -155,7 +155,7 @@ fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<Cow<'static, str>> {
                 return Some(Cow::Owned(reason));
             }
             act_call_floor_reason(&operation, &call)
-                .or_else(|| review_switch_off_reason(&operation, &call))
+                .or_else(|| shipped_review_reason(&operation, &call))
         }
         DecisionAct::Script(script) => script.grant_and_run.then_some("granting a script"),
         DecisionAct::FreeForm(act) => free_form_floor_reason(&act.command),
@@ -163,16 +163,31 @@ fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<Cow<'static, str>> {
     reason.map(Cow::Borrowed)
 }
 
-/// Why an auto-task update is on the floor: it switches off a review Orbit
-/// ships. Any `enabled` that is not `true` counts.
-fn review_switch_off_reason(operation: &str, call: &Value) -> Option<&'static str> {
-    let switches_off = operation == AutoTaskVerb::Update.tool_name()
-        && call
-            .get("enabled")
-            .is_some_and(|enabled| enabled.as_bool() != Some(true));
+/// Why an auto-task add or update is on the floor: it switches off a review
+/// Orbit ships, or does anything to one but switch it on. A council releases
+/// no other change, since whether one tightens depends on the definition at
+/// the time of the call. Any `enabled` that is not `true` switches off.
+fn shipped_review_reason(operation: &str, call: &Value) -> Option<&'static str> {
+    let adds = operation == AutoTaskVerb::Add.tool_name();
+    if !adds && operation != AutoTaskVerb::Update.tool_name() {
+        return None;
+    }
     let name = call.get("name").and_then(Value::as_str)?.trim();
-    (switches_off && TaskAutoTask.is_shipped_review(name))
-        .then_some("switching off a shipped review automation")
+    if !TaskAutoTask.is_shipped_review(name) {
+        return None;
+    }
+    let enabled = call.get("enabled").filter(|_| !adds);
+    if enabled.is_some_and(|enabled| enabled.as_bool() != Some(true)) {
+        return Some("switching off a shipped review automation");
+    }
+    let only_switches_on = enabled.is_some()
+        && call.as_object().is_some_and(|fields| {
+            fields.iter().all(|(field, value)| {
+                value.is_null()
+                    || ["action", "enabled", "model", "name", "workspace"].contains(&field.as_str())
+            })
+        });
+    (!only_switches_on).then_some("changing a shipped review automation")
 }
 
 /// Why a task update is on the floor: it moves a proposal a tag holds for a

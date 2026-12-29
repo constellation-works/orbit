@@ -136,7 +136,7 @@ use model::SETTLEABLE_STATUSES;
 use refusal::refused;
 
 pub use auto_land::land_completion_authorized_tasks;
-pub(crate) use candidate::delivery_target_branch;
+pub(crate) use candidate::{delivery_target_branch, recorded_pull_requests};
 pub(crate) use close_refusal::{
     ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
 };

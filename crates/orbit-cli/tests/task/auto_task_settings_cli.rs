@@ -284,7 +284,13 @@ fn bundled_auto_task_settings_stay_outside_the_body_and_survive_a_body_refresh()
     let bundled = fs::read(&path).unwrap();
 
     fixture.json(&["auto-task", "enable", "security-review", "--json"]);
-    fixture.json(&[
+    // Changing a shipped review's settings is the operator's.
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_settings_cli::auto_task_settings_and_managed_bodies",
+    ) {
+        return;
+    }
+    fixture.json_as_operator(&[
         "auto-task",
         "update",
         "security-review",
@@ -1015,6 +1021,18 @@ fn auto_task_tool(fixture: &Fixture, input: Value) -> Value {
     ])
 }
 
+fn auto_task_tool_as_operator(fixture: &Fixture, input: Value) -> Value {
+    fixture.json_as_operator(&[
+        "tool",
+        "run",
+        "orbit.auto_task",
+        "--input",
+        &input.to_string(),
+        "--format",
+        "json",
+    ])
+}
+
 fn set_condition(fixture: &Fixture, name: &str, when: &str) {
     auto_task_tool(
         fixture,
@@ -1636,7 +1654,13 @@ fn security_review_previous_body_upgrades_and_local_overrides_stay_preserved() {
     // 1. Managed previous copy + settings-table overrides refreshes and keeps
     //    every operator setting on the upgraded body and next minted task.
     fixture.json(&["auto-task", "enable", "security-review", "--json"]);
-    fixture.json(&[
+    // Changing a shipped review's settings is the operator's.
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_settings_cli::security_review_previous_body_upgrades_and_local_overrides_stay_preserved",
+    ) {
+        return;
+    }
+    fixture.json_as_operator(&[
         "auto-task",
         "update",
         "security-review",
@@ -1959,6 +1983,13 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     assert_eq!(restored["layering"]["body"], "managed", "{restored}");
     assert_eq!(fs::read_to_string(&doc_path).unwrap(), bundled_doc);
 
+    // Changing a shipped review's settings is the operator's.
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_settings_cli::update_reports_fork_notice_once_and_restore_command_reverts_it",
+    ) {
+        return;
+    }
+
     // Plain text output names the field, effect and restore command.
     let text_fork = fixture
         .command(&[
@@ -1968,6 +1999,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
             "--title",
             "Custom security review",
         ])
+        .env("ORBIT_OPERATOR", "1")
         .assert()
         .success()
         .get_output()
@@ -1995,7 +2027,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
         tool_setting.get("forked").is_none(),
         "tool settings-only update must stay silent: {tool_setting}"
     );
-    let tool_fork = auto_task_tool(
+    let tool_fork = auto_task_tool_as_operator(
         &fixture,
         json!({
             "action": "update",
@@ -2016,7 +2048,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
         tool_fork["forked"]["restore_command"],
         "orbit auto-task remove code-review && orbit auto-task restore code-review"
     );
-    let tool_second = auto_task_tool(
+    let tool_second = auto_task_tool_as_operator(
         &fixture,
         json!({
             "action": "update",
@@ -2077,6 +2109,13 @@ fn update_emits_no_fork_notice_for_a_shipped_default_left_out_by_seeding() {
     config.push_str("\n[seeding]\nauto_tasks = [\"code-review\"]\n");
     fs::write(&config_path, config).unwrap();
 
+    // Changing a shipped review's settings is the operator's.
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_settings_cli::update_emits_no_fork_notice_for_a_shipped_default_left_out_by_seeding",
+    ) {
+        return;
+    }
+
     // The text surface stays silent on the transition edit.
     let text = fixture
         .command(&[
@@ -2086,6 +2125,7 @@ fn update_emits_no_fork_notice_for_a_shipped_default_left_out_by_seeding() {
             "--title",
             "Custom security review",
         ])
+        .env("ORBIT_OPERATOR", "1")
         .assert()
         .success()
         .get_output()

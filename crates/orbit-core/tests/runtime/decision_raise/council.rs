@@ -23,7 +23,7 @@ use orbit_types::task::{
     ActCouncilMember, ActCouncilState, CouncilPanel, DecisionActState, DecisionRequest,
     DecisionRequestState, TaskComplexity, TaskHistoryEntry, TaskStatus,
 };
-use orbit_types::tool::{McpTransport, ToolSessionContext};
+use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use orbit_types::workflow::activity_job::SCRIPT_CAPABILITY_HOST;
 use orbit_types::workflow::{ExecutorDef, ExecutorType, JobRunState, RoutineDefinition};
 use serde_json::{Value, json};
@@ -1327,14 +1327,23 @@ fn auto_task_tool_grants_and_expected_enabled_stay_with_the_operator() {
 fn a_council_never_stops_a_shipped_review() {
     let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
     let review = "code-review";
-    orbit_core::adapter::tool_execution::run_tool(
+    // Adding under a shipped review's name is itself the operator's.
+    dispatch::execute_tool_command_dispatch_with_session_context(
         &council.fx.runtime,
-        "orbit.auto_task.add",
+        "orbit.auto_task",
         json!({
+            "action": "add",
             "name": review,
             "schedule": {"every_minutes": 60},
             "template": {"title": "Review"},
         }),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
     )
     .unwrap();
     let enabled = || {
@@ -1353,6 +1362,11 @@ fn a_council_never_stops_a_shipped_review() {
             "off",
             json!({"enabled": false}),
             "switching off a shipped review automation",
+        ),
+        (
+            "loosen",
+            json!({"schedule": {"every_minutes": 600}}),
+            "changing a shipped review automation",
         ),
     ] {
         let mut input = json!({"action": "update", "name": review});
@@ -1384,9 +1398,17 @@ fn a_council_never_stops_a_shipped_review() {
         // check; the switch-off applies.
         council.answer(&request, "1").unwrap();
         let row = only_row(&council.request(&holder));
-        if label == "off" {
+        if label != "waive" {
             assert_eq!(row.state, DecisionActState::Applied, "{row:?}");
-            assert!(!enabled());
+            assert_eq!(enabled(), label == "loosen", "{label}");
+            if label == "off" {
+                orbit_core::adapter::tool_execution::run_tool(
+                    &council.fx.runtime,
+                    "orbit.auto_task.update",
+                    json!({"name": review, "enabled": true}),
+                )
+                .unwrap();
+            }
         } else {
             assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
             assert!(!format!("{row:?}").contains("capability"), "{row:?}");

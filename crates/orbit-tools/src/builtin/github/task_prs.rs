@@ -226,12 +226,37 @@ pub fn review_delivery(number: u64, owner: &str, name: &str) -> ExecRequest {
 
 /// The base ref's current check rollup and classic branch protection.
 pub fn base_check_rollup(branch: &str) -> ExecRequest {
-    let query = "query($owner:String!,$repo:String!,$ref:String!){\
-        repository(owner:$owner,name:$repo){\
-        ref(qualifiedName:$ref){branchProtectionRule{requiredStatusChecks{context}} \
-        target{... on Commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} \
-        nodes{__typename ... on CheckRun{name status conclusion} \
-        ... on StatusContext{context state}}}}}}}}}";
+    base_ref_query(
+        branch,
+        "oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} \
+         nodes{__typename ... on CheckRun{name status conclusion} \
+         ... on StatusContext{context state}}}}",
+    )
+}
+
+/// The check rollups of the base ref's newest `commits` commits, each with
+/// its first parent, and classic branch protection.
+pub fn base_check_history(branch: &str, commits: usize) -> ExecRequest {
+    base_ref_query(
+        branch,
+        &format!(
+            "oid history(first:{commits}){{nodes{{oid parents(first:1){{nodes{{oid}}}} \
+             statusCheckRollup{{contexts(first:100){{pageInfo{{hasNextPage}} \
+             nodes{{__typename ... on CheckRun{{name status conclusion}} \
+             ... on StatusContext{{context state}}}}}}}}}}}}"
+        ),
+    )
+}
+
+/// Read `selection` of the commit `branch` points at, beside the branch's
+/// classic protection.
+fn base_ref_query(branch: &str, selection: &str) -> ExecRequest {
+    let query = format!(
+        "query($owner:String!,$repo:String!,$ref:String!){{\
+         repository(owner:$owner,name:$repo){{\
+         ref(qualifiedName:$ref){{branchProtectionRule{{requiredStatusChecks{{context}}}} \
+         target{{... on Commit{{{selection}}}}}}}}}}}"
+    );
     super::gh_exec_request(
         vec![
             "api".into(),

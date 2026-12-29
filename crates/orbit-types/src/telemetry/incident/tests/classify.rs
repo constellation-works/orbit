@@ -271,6 +271,52 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
             "destination capability text in a path, quote, stderr tail, or without colon stays unexpected: {quoted}"
         );
     }
+
+    // [ORB-42892] A source repair whose retained local branch moved holds for an
+    // operator decision: `candidate_resume` holds the run, and its audit row keeps
+    // only the refusal text. Other `source repair refused:` integrity or authority
+    // failures, this reason with extra detail, and a copy quoted after another
+    // failure's own prefix stay unexpected.
+    let moved = "source repair refused: retained local branch moved";
+    let held = format!("deterministic action `candidate_resume` refused: {moved}");
+    for message in [
+        held.clone(),
+        format!("deterministic action candidate_resume refused: {moved}"),
+        format!("execution failed: {held}"),
+        format!("v2 job dispatch: {held}"),
+        format!("execution failed: v2 job dispatch: {held}"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&message),
+            ),
+            FailureClass::Expected,
+            "a retained-branch-moved source repair hold is expected: {message}"
+        );
+    }
+    for message in [
+        "source repair refused: published branch lease drifted or disappeared".to_string(),
+        "execution failed: deterministic action `candidate_resume` refused: \
+         source repair refused: published branch lease drifted or disappeared"
+            .to_string(),
+        format!(
+            "execution failed: deterministic action `candidate_resume` refused: {moved}; the lease drifted"
+        ),
+        format!("execution failed: plugin tool 'guard.run' exited with 1: {held}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{held}"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&message),
+            ),
+            FailureClass::Unexpected,
+            "an unrelated or quoted source repair refusal stays unexpected: {message}"
+        );
+    }
 }
 
 #[test]

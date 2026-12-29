@@ -83,6 +83,7 @@ fn hand_off<'a>(fx: &Fixture, follower: &'a DeliveryHost, spent: bool) -> DraftL
             automatic_retries_spent: false,
             operator_approved: false,
             owner_distributed_completion_done: false,
+            earlier_recorded_pull_requests: Vec::new(),
             candidate: follower.handoffs().last().unwrap().candidate.clone(),
         },
         updates: Mutex::default(),

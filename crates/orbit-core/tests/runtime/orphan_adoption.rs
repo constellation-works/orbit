@@ -29,8 +29,8 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
-    BaseBranchChecks, ForgePullRequest, GhTaskPrForge, LeasePullRequest, PullRequestBlockers,
-    PullRequestRefreshOutcome, TaskPrForge,
+    BaseBranchChecks, BaseCommitChecks, ForgePullRequest, GhTaskPrForge, LeasePullRequest,
+    PullRequestBlockers, PullRequestRefreshOutcome, TaskPrForge,
 };
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -61,6 +61,8 @@ struct ForgeState {
     gh_blocker_reads: std::collections::BTreeSet<u64>,
     /// What the forge reports for the base branch's tip and required checks.
     base: Option<BaseBranchChecks>,
+    /// The base branch's newest commits, tip first.
+    base_history: Option<Vec<BaseCommitChecks>>,
     /// Every branch refresh requested: pull request, head branch, base
     /// branch and expected head.
     refreshes: Vec<(u64, String, String, String)>,
@@ -135,6 +137,15 @@ impl TaskPrForge for FakeForge {
         _deadline: std::time::Instant,
     ) -> Result<Option<BaseBranchChecks>, OrbitError> {
         Ok(self.0.lock().unwrap().base.clone())
+    }
+
+    fn base_branch_history(
+        &self,
+        _repo_root: &Path,
+        _branch: &str,
+        _deadline: std::time::Instant,
+    ) -> Result<Option<Vec<BaseCommitChecks>>, OrbitError> {
+        Ok(self.0.lock().unwrap().base_history.clone())
     }
 
     fn lease_pull_request(

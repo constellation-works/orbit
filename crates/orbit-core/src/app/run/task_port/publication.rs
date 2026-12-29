@@ -11,6 +11,8 @@ use crate::app::run::escalated_publication_local_gate_with;
 use crate::app::run::escalated_publication_requeue_record_with;
 use crate::app::run::failure_handoff_local_gate;
 use crate::app::run::failure_handoff_requeue_record_with;
+use crate::app::run::footprint_held_adopted_source;
+use crate::app::run::get_job_run_backend;
 use crate::app::run::held_forge_observation_source;
 use crate::app::run::observe_job_run_resumable;
 use crate::app::run::observe_job_run_resumable_for_final_recovery;
@@ -166,14 +168,26 @@ impl TaskPublicationPort for TaskPort<'_> {
     }
 
     fn preserved_owner_settlement_pr(&self, task: &Task) -> Result<Option<u64>, OrbitError> {
-        Ok(published_resume(self.0, task)?
-            .filter(|resume| {
-                task.job_run_id.as_deref() == Some(resume.source_run_id.as_str())
-                    || self
-                        .held_completion_retry_keeps_publication_impl(task)
-                        .unwrap_or(false)
-            })
-            .and_then(|resume| resume.pull_request)
+        let Some(resume) = published_resume(self.0, task)? else {
+            return Ok(None);
+        };
+        let matches_bound = task.job_run_id.as_deref() == Some(resume.source_run_id.as_str())
+            || self
+                .held_completion_retry_keeps_publication_impl(task)
+                .unwrap_or(false)
+            || match task.job_run_id.as_deref() {
+                Some(bound_id) => match get_job_run_backend(self.0.stored(), bound_id)? {
+                    Some(run) => {
+                        footprint_held_adopted_source(self.0.host(), &run)?.as_deref()
+                            == Some(resume.source_run_id.as_str())
+                    }
+                    None => false,
+                },
+                None => false,
+            };
+        Ok(matches_bound
+            .then_some(resume.pull_request)
+            .flatten()
             .and_then(|number| number.parse().ok()))
     }
 

@@ -18,6 +18,8 @@ mod delivery_recovery;
 mod delivery_security;
 #[path = "scheduling/failed_members.rs"]
 mod failed_members;
+#[path = "scheduling/frequency.rs"]
+mod frequency;
 #[path = "scheduling/member_consumers.rs"]
 mod member_consumers;
 #[path = "scheduling/missed_slot_reason.rs"]
