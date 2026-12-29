@@ -14,11 +14,14 @@ use crate::runner::{EnvironmentMode, ExecRequest, StdinMode};
 /// number inherits it. A descendant that closes it holds nothing, which is the
 /// point — identity travels on the descriptor, not on the environment or the
 /// process tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InheritedFd {
-    /// The parent's descriptor. The caller keeps it open until `spawn`
+#[derive(Debug, Clone, Copy)]
+pub struct InheritedFd<'a> {
+    /// The parent's descriptor, borrowed so that it stays open until the spawn
     /// returns; `exec` closes the parent's own copy in the child.
-    pub source: i32,
+    #[cfg(unix)]
+    pub source: std::os::fd::BorrowedFd<'a>,
+    #[cfg(windows)]
+    pub source: std::os::windows::io::BorrowedHandle<'a>,
     /// The number the child sees it at.
     pub target: i32,
 }
@@ -26,27 +29,19 @@ pub struct InheritedFd {
 /// `fds` as `cw-sandbox` maps them, each source duplicated so the command
 /// holds its own handle on the object until it is dropped after the spawn.
 #[cfg(unix)]
-pub(crate) fn held_fds(fds: &[InheritedFd]) -> Result<Vec<cw_sandbox::fd::Inherited>, OrbitError> {
-    use std::os::fd::BorrowedFd;
-
+pub(crate) fn held_fds(
+    fds: &[InheritedFd<'_>],
+) -> Result<Vec<cw_sandbox::fd::Inherited>, OrbitError> {
     fds.iter()
         .map(|fd| {
-            if fd.source < 0 {
-                return Err(OrbitError::InvalidInput(format!(
-                    "inherited descriptor {} is not open",
-                    fd.source
-                )));
-            }
-            // SAFETY: the caller keeps `source` open until the spawn returns
-            // ([`InheritedFd::source`]), and the borrow ends with this line.
-            let source = unsafe { BorrowedFd::borrow_raw(fd.source) }.try_clone_to_owned();
+            let source = fd.source.try_clone_to_owned().map_err(|error| {
+                OrbitError::Io(format!(
+                    "duplicate the descriptor inherited as {}: {error}",
+                    fd.target
+                ))
+            })?;
             Ok(cw_sandbox::fd::Inherited {
-                source: std::sync::Arc::new(source.map_err(|error| {
-                    OrbitError::Io(format!(
-                        "duplicate inherited descriptor {}: {error}",
-                        fd.source
-                    ))
-                })?),
+                source: std::sync::Arc::new(source),
                 target: fd.target,
             })
         })
@@ -58,7 +53,7 @@ pub(crate) fn held_fds(fds: &[InheritedFd]) -> Result<Vec<cw_sandbox::fd::Inheri
 #[cfg(unix)]
 pub(crate) fn attach_inherited_fds(
     command: &mut Command,
-    fds: &[InheritedFd],
+    fds: &[InheritedFd<'_>],
 ) -> Result<(), OrbitError> {
     cw_sandbox::fd::attach(command, &held_fds(fds)?);
     Ok(())
@@ -133,7 +128,7 @@ pub(crate) fn spawn(req: &ExecRequest) -> Result<Child, OrbitError> {
 /// the credential must not depend on which boundary the host applied.
 pub fn spawn_with_inherited_fds(
     req: &ExecRequest,
-    fds: &[InheritedFd],
+    fds: &[InheritedFd<'_>],
 ) -> Result<Child, OrbitError> {
     let mut command = command(req);
     attach_inherited_fds(&mut command, fds)?;
