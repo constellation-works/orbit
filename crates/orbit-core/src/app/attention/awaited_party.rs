@@ -21,6 +21,9 @@ use crate::app::task::MergeSettlementRefusalCode;
 /// The detail key set on an item carrying an open decision for the operator.
 pub(super) const DECISION_AWAITS_OPERATOR: &str = "decision_awaits_operator";
 
+/// The detail key naming the operator act a `settlement_refused` item waits on.
+pub(super) const OPERATOR_ACT: &str = "operator_act";
+
 /// How the items of one kind get their value.
 enum Rule {
     /// Every item of the kind waits for this party.
@@ -102,9 +105,14 @@ fn rule(kind: AttentionKind) -> Rule {
         }),
         K::MergeSettlementRefused => ByDetail(|detail| {
             match serde_json::from_value::<MergeSettlementRefusalCode>(detail["code"].clone()) {
-                Ok(MergeSettlementRefusalCode::SettlementRefused) => Agent,
+                Ok(MergeSettlementRefusalCode::SettlementRefused)
+                    if detail[OPERATOR_ACT].is_null() =>
+                {
+                    Agent
+                }
                 Ok(
-                    MergeSettlementRefusalCode::UnmetCriteriaHeld
+                    MergeSettlementRefusalCode::SettlementRefused
+                    | MergeSettlementRefusalCode::UnmetCriteriaHeld
                     | MergeSettlementRefusalCode::UnverifiedMergedHead
                     | MergeSettlementRefusalCode::NotApproved
                     | MergeSettlementRefusalCode::ApprovalInsufficient,

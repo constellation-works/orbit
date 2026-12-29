@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: attention item kinds with their source of truth, the item and response schema, severity derivation and the next action"
-last_validated: 2026-12-26
+last_validated: 2026-12-28
 title: Spec — Attention item
 owner: claude
 status: Draft
@@ -366,12 +366,17 @@ with `detail.decision_awaits_operator` is `operator` whatever its kind. Otherwis
 | `pilot_hold` | `stable_tier_breaking`, `operator_validation`, `host_operational`, `native_os` | `pilot_duplicate`, `pilot_already_landed`, `pilot_assessment_stale`, `pilot_footprint_unresolved` | |
 | `review_waiting` | `approval`, `completion_hold`, `review_budget`, `unmet_criteria_held`; a `delivery_hold` that only a new or resumed delivery settles | a `delivery_hold` that a repair or a later pass settles (below) | |
 | `review_delivery_stalled` | landing stopped with a green base (the retry is an operator act) | otherwise | |
-| `merge_settlement_refused` | `unmet_criteria_held`, `unverified_merged_head` (approving and reconciling are operator acts) | `settlement_refused` | |
+| `merge_settlement_refused` | `unmet_criteria_held`, `unverified_merged_head`, `not_approved`, `approval_insufficient` (approving, linking and reconciling are operator acts); `settlement_refused` with `detail.operator_act` | `settlement_refused` without `detail.operator_act` | |
 | `claim_stale` | no live run | `detail.run_alive` | |
 | `ci_red` | its repair waits for an OS no serving host has | otherwise | |
 | `host_unhealthy` | a sign-in check (`detail.sign_in_needed`), an error, or an unreachable or skewed host | doctor warnings only | |
 | `notice_open` | `warn` | `incident`, `info` | `maintenance` |
 | `resident_stalled` | an unfilled seat or a disabled cycle routine | otherwise | |
+
+A `settlement_refused` item carries `detail.operator_act` when an operator step stands against it:
+`check_proof` (required or hosted checks lack passing proof), `completion_hold` (a recorded hold is
+active), `open_decision` (an open decision for the operator) or `review_certificate` (no review
+certificate covers the merged head).
 
 A held delivery (`review_waiting` with `detail.waiting_on: "delivery_hold"`) is `agent` for
 `delivery_repair_dispatched`, `delivery_landing_conflict`, `delivery_base_checks_pending`,
@@ -418,7 +423,7 @@ and are not waiting on a single task.
 | `act_failed` | high | high | none; `refs` carries `decision_id` and `task_id`, `detail` carries `gate`, optional `entry`/`words`, `state`, optional `run_id`/`code`, and optional `filer`; `expires_at` is omitted because the request is already answered |
 | `review_waiting` | low for `approval`, `completion_hold` and `unmet_criteria_held`; medium for `delivery_hold` and `review_budget` | high | `review_budget` and `delivery_hold` start at medium |
 | `review_delivery_stalled` | medium | high | 30 minutes qualifies a PR condition. Severity follows the regular age thresholds |
-| `merge_settlement_refused` | medium | high | none; `refs` carries `task_id` and `pr_number`, `detail` carries `code`, `pr_number`, `head_sha` and optional `merge_commit`, and severity follows the regular age thresholds |
+| `merge_settlement_refused` | medium | high | none; `refs` carries `task_id` and `pr_number`, `detail` carries `code`, `pr_number`, `head_sha` and optional `merge_commit` and `operator_act`, and severity follows the regular age thresholds |
 | `run_failed` | medium | high | high when `detail.held_claim` is true (a live claim; a settled claim does not raise severity) |
 | `run_stuck` | medium | high | high when the run holds a claim |
 | `claim_stale` | high | high | none |

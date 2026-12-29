@@ -360,6 +360,11 @@ fn retargeted_merged_delivery_records_one_refusal() {
     assert!(entries[0].reason.contains(&fx.base));
     let attention = query_attention(&fx, json!({"kind":"merge_settlement_refused", "task":task}));
     assert_eq!(attention["items"].as_array().unwrap().len(), 1);
+    // No act is the operator's alone, so an agent may settle it.
+    let item = &attention["items"][0];
+    assert_eq!(item["detail"]["code"], "settlement_refused", "{item}");
+    assert!(item["detail"]["operator_act"].is_null(), "{item}");
+    assert_eq!(item["awaits"], "agent", "{item}");
     assert!(fx.settle_all().is_empty());
     assert_eq!(refusal_entries(&fx, &task).len(), 1);
 
