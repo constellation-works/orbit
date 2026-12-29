@@ -18,7 +18,6 @@ import {
   effectiveRecommended,
   isStaleDecisionRefusal,
   requestHasActs,
-  staleDecisionLine,
 } from './decision-act.js';
 
 // Long enough to read the recovery the refusal names, then gone on its own.
@@ -145,6 +144,10 @@ function loadDecisionDetail(task, requestId, context) {
   })).then((result) => {
     if (!visit.isCurrent() || decisionDetailLoads.get(key) !== entry) return;
     decisionDetailLoads.set(key, result);
+    if ((result.state === "loaded" && result.request.state !== "open")
+        || result.code === "request_not_found" || result.status === 404) {
+      taskShared.taskState.decisionAnswerRefusals.delete(key);
+    }
     taskShared.rerender(context);
   });
   return entry;
@@ -745,14 +748,6 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
     if (!visit.isCurrent()) return;
     decisionAnswersInFlight.delete(flightKey);
     for (const control of controls) control.disabled = false;
-    if (isStaleDecisionRefusal(error)) {
-      forgetDecisionDetail(task, requestId);
-      forgetTaskDetailLoad(task);
-      taskShared.taskState.taskActionNotice = `${task.id}: ${staleDecisionLine(error)}`;
-      taskShared.notifyDecisionAnswered();
-      await taskShared.refreshTasks(context);
-      return;
-    }
     const refusalDetail = error && error.body && typeof error.body.detail === "string"
       ? error.body.detail.trim()
       : "";
@@ -768,7 +763,7 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
     // connection reads them when it returns.
     if (!error.unconfirmed) forgetDecisionDetail(task, requestId);
     taskShared.rerender(context);
-    scheduleDecisionAnswerRefusalExpiry(flightKey, message, context);
+    if (!isStaleDecisionRefusal(error)) scheduleDecisionAnswerRefusalExpiry(flightKey, message, context);
     return;
   }
   if (!visit.isCurrent()) return;
