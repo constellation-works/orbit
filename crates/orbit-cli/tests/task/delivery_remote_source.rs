@@ -26,6 +26,7 @@ use std::process::Command;
 
 use crate::auto_task_lifecycle_cli::{git, publish_origin_if_configured};
 use crate::isolated_cli_fixture::Fixture;
+use crate::review_after_landing_cli::retarget;
 
 const BRANCH: &str = "fixture-delivery";
 
@@ -181,14 +182,7 @@ fn baseline_named_consumer(
     publish_origin_if_configured(fixture);
     if name == REVIEW_CONSUMER {
         enable_review_crew(fixture);
-        fixture.json(&[
-            "auto-task",
-            "update",
-            name,
-            "--deliveries-landed",
-            &trigger_with_retries(60, retries).to_string(),
-            "--json",
-        ]);
+        retarget(fixture, &trigger_with_retries(60, retries));
     } else {
         fixture.json(&[
             "auto-task",
@@ -954,14 +948,7 @@ fn enable_review_crew(fixture: &Fixture) {
 }
 
 fn retarget_review(fixture: &Fixture, max_wait_minutes: u32) {
-    fixture.json(&[
-        "auto-task",
-        "update",
-        REVIEW_CONSUMER,
-        "--deliveries-landed",
-        &trigger(max_wait_minutes).to_string(),
-        "--json",
-    ]);
+    retarget(fixture, &trigger(max_wait_minutes));
 }
 
 fn doctor_review(fixture: &Fixture) -> Value {

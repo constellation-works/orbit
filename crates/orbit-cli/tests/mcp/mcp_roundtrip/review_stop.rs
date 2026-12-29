@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use super::{McpWorkspace, stderr, stdout_json};
 use crate::confined_answer::defer_confined_answer;
 
+/// The one refusal every loosening edit gets.
+const LOOSENED: &str = "may only be switched on, run more often";
 const SHIPPED_REVIEWS: [&str; 4] = [
     "code-review",
     "delivery-code-review",
@@ -244,9 +246,6 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
         stderr(&unmatched)
     );
 }
-
-/// The one refusal every loosening edit gets.
-const LOOSENED: &str = "may only be switched on, run more often";
 
 #[test]
 fn an_agent_only_tightens_a_shipped_review() {

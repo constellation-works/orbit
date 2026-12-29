@@ -19,8 +19,8 @@ use std::io::Write as _;
 
 use crate::isolated_cli_fixture::Fixture;
 use crate::review_after_landing_cli::{
-    commit, enable_review_crew, in_isolated_child, land_and_evaluate, open_runtime, retarget,
-    set_policy, toggle, trigger,
+    commit, enable_review_crew, in_isolated_child, land_and_evaluate, open_runtime, retag,
+    retarget, set_policy, toggle, trigger,
 };
 use crate::review_crew_os_cli::{escalated_hold_body, minted_crew, reclaim};
 
@@ -424,18 +424,10 @@ fn a_linux_tagged_model_refusal_resumes_for_a_crew_that_passes_both_filters() {
     }
 
     let (fixture, model, account) = consumer_with_pool(r#"["muse-wonder", "muse-alias"]"#);
-    fixture.json(&[
-        "auto-task",
-        "update",
-        CONSUMER,
-        "--tag",
-        "delivery-code-review",
-        "--tag",
-        "no-diff-expected",
-        "--tag",
-        "os:linux",
-        "--json",
-    ]);
+    retag(
+        &fixture,
+        &["delivery-code-review", "no-diff-expected", "os:linux"],
+    );
     let access = (model, account);
     let runtime = open_runtime(&fixture);
     seed_access(

@@ -7,6 +7,7 @@
 //! a code or security review. The bundled body decides, never the workspace's
 //! copy, so editing the local definition does not take it out of the rule.
 
+use orbit_automation::auto_tasks::frequency::runs_more_often;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::AUTO_TASK_STOP_REVIEW_OPERATION_ID;
 use orbit_common::process::shell::quote_posix_arg_if_needed;
@@ -19,7 +20,6 @@ use super::DEFAULT_AUTO_TASK_FILES;
 use crate::app::task::TaskAutoTaskPort;
 use crate::app::tool_call::Caller;
 use crate::runtime::Run;
-use orbit_automation::auto_tasks::frequency::runs_more_often;
 
 /// Tag endings that mark a minted task as a review of the workspace's code:
 /// `code-review`, `delivery-code-review`, `security-review` and the like.
