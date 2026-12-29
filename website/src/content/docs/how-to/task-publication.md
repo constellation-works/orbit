@@ -139,13 +139,20 @@ Rebind applies the same checks as `bind`:
   workspace's source repository.
 - The publication ID must be unused by any other workspace on this
   machine. If you change `--remote` to a different (non-equivalent)
-  repository after a prior publish, you must use a fresh
-  `--publication-id`: reusing the previous publication ID leaves the
-  local publication cache pinned to the old remote, and the next
-  `orbit task publication publish` refuses the mismatched remote.
-  Reusing the ID is fine before the first publish, when only
-  `--branch` changes, or when the new `--remote` is an equivalent
-  spelling (for example SSH versus HTTPS) of the same repository.
+  repository after any prior `orbit task publication publish` attempt
+  — including a failed first publish, before any snapshot lands —
+  you must use a fresh `--publication-id`, because `publish`
+  initializes and pins the local bare publication cache to the bound
+  remote before it contacts that remote, and the next `publish`
+  refuses a mismatched remote. Reusing the ID is fine before any
+  publish attempt, or when only `--branch` changes. An equivalent
+  spelling (for example SSH versus HTTPS) of the same repository is
+  matched as equivalent, but reusing the ID to switch spellings after
+  a prior publish attempt works only if the cache check updates the
+  cached `origin` URL to the new spelling; otherwise the cached
+  `origin` stays pinned to the earlier spelling, so switching
+  between SSH and HTTPS spellings after a prior publish attempt
+  also requires a fresh `--publication-id`.
 - The branch must be an ordinary `refs/heads/*` branch.
 
 `rebind` changes only this machine's record. It contacts no remote,
