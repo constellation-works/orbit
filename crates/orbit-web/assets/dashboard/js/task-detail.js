@@ -247,6 +247,7 @@ export function buildTaskDetail(task, context, drain = null) {
   const holdRow = { node: null, note: null };
   let deliverySignature = null;
   const known = lastKnownConsole(task.id);
+  let lastConsole = known;
   let claimReadState = known ? "ready" : "pending";
   const paintHoldRow = (console, state = claimReadState) => {
     if (!holdRow.node) return;
@@ -276,6 +277,7 @@ export function buildTaskDetail(task, context, drain = null) {
   };
   const paintDelivery = (console) => {
     claimReadState = "ready";
+    lastConsole = console;
     // Hide the Overview hold row only when Delivery shows this same hold, and
     // point to Delivery instead of ordinary approval while a claim is open.
     paintHoldRow(console, "ready");
@@ -289,9 +291,17 @@ export function buildTaskDetail(task, context, drain = null) {
     });
     attentionSlot.replaceChildren(...(warning ? [warning] : []));
   };
-  const paintDeliveryError = () => {
+  const paintDeliveryError = (error) => {
     claimReadState = "failed";
     paintHoldRow(null, "failed");
+    if (!lastConsole) return;
+    // Clear so a subsequent successful reread repaints even with the same payload.
+    deliverySignature = null;
+    const warning = buildDeliveryWarning(lastConsole.claims, {
+      ...lastConsole, pullRequest, hold: task.completion_hold, readError: error || "unknown error",
+      onAction: (action) => taskWhyStuck.pressDeliveryAction(detail, action),
+    });
+    attentionSlot.replaceChildren(...(warning ? [warning] : []));
   };
   if (known) paintDelivery(known);
 

@@ -231,6 +231,7 @@ impl TaskCoordination {
                 .filter(|task| screen.queued(task, &snapshot.statuses))
                 .count(),
             gates: ordering.gates.clone(),
+            pull_request_settings: ordering.pull_request_settings.clone(),
             tag_instructions: ordering.tag_instructions.clone(),
             experiments: None,
             affinity: None,

@@ -42,6 +42,8 @@ mod claimed_host_evidence;
 mod claimed_host_gates;
 mod claimed_owed_evidence;
 pub(super) mod claimed_owner;
+#[cfg(unix)]
+mod claimed_pull_request;
 mod claimed_review;
 mod claimed_steering;
 mod claimed_tag_instructions;
@@ -1254,9 +1256,13 @@ impl DrainOwnerTransport for Wire {
                 "orbit.drain.probe" => {
                     answer.as_object_mut().unwrap().remove("validation_gates");
                     answer.as_object_mut().unwrap().remove("pr_required_fields");
+                    let answer = answer.as_object_mut().unwrap();
+                    answer.remove("pull_request_settings");
                 }
                 "orbit.task.pull" => {
-                    answer["receipt"].as_object_mut().unwrap().remove("gates");
+                    let receipt = answer["receipt"].as_object_mut().unwrap();
+                    receipt.remove("gates");
+                    receipt.remove("pull_request_settings");
                 }
                 _ => {}
             }

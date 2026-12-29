@@ -610,6 +610,14 @@ impl PrBodyTemplateSource {
         }
         Ok(Self::Path(value.to_string()))
     }
+
+    /// The `pr.body_template` value that names this source.
+    pub fn setting(&self) -> &str {
+        match self {
+            Self::Repository => REPO_PR_BODY_TEMPLATE,
+            Self::Path(path) => path,
+        }
+    }
 }
 
 /// A workspace's delivery conventions, admitted from configuration.
