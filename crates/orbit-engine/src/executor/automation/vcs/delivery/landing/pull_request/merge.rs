@@ -9,6 +9,7 @@ use super::poll::{LandingPoll, Step};
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
+use crate::executor::automation::vcs::clear_merge;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::base::refresh::{
     self as base_refresh, BaseRefreshOwner, RefreshStep,
@@ -483,7 +484,14 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         if let Some(coverage) = &bubblewrap {
             intent_evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!([coverage]);
         }
-        let send_merge = merger(host)?;
+        let clearance = match clear_merge(host, std::slice::from_ref(&context.task_id)) {
+            Ok(clearance) => clearance,
+            Err(OrbitError::DeliveryRefused {
+                refusal, message, ..
+            }) => return Err(self.hold(false, refusal, &message)?),
+            Err(error) => return Err(self.stop_on(error)),
+        };
+        let send_merge = merger(host, clearance)?;
         record(
             host,
             context,

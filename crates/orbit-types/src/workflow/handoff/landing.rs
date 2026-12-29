@@ -106,15 +106,40 @@ pub struct LandingAttempt {
     pub job_run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
+    /// How many earlier attempts only met the task's hold.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub held_attempts: u32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 impl LandingAttempt {
+    /// This attempt's number without the ones that only met the task's hold:
+    /// waiting for a hold spends no retry.
+    pub fn counted_attempt(&self) -> u32 {
+        self.attempt.saturating_sub(self.held_attempts)
+    }
+
     /// Whether the owner opens no further attempt after this one by itself.
     pub fn automatic_retries_spent(&self) -> bool {
-        self.attempt >= MAX_AUTOMATIC_LANDING_ATTEMPTS
+        self.counted_attempt() >= MAX_AUTOMATIC_LANDING_ATTEMPTS
     }
+
+    /// The gate a stopped attempt waits for, when its evidence names one.
+    pub fn waiting_gate(&self) -> Option<LandingWaitGate> {
+        match LandingStopEvidence::parse(self.evidence.as_deref()?) {
+            LandingStopEvidence::OwnerRefusal(refusal) => refusal.waiting_gate,
+            _ => None,
+        }
+    }
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes the field by reference"
+)]
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// Discriminator of an [`OwnerLandingRefusal`]: its `kind` is always
@@ -148,6 +173,8 @@ pub enum LandingWaitGate {
     JobLogsUnavailable,
     /// The forge must answer read-only observation queries again before landing resumes.
     ForgeObservationUnavailable,
+    /// The task's hold must be released before landing resumes.
+    TaskHeld,
 }
 
 impl LandingWaitGate {
@@ -156,6 +183,7 @@ impl LandingWaitGate {
         match self {
             Self::BaseChecksPending => "delivery_base_checks_pending",
             Self::RequiredChecksPending => "delivery_requirements_unsatisfied",
+            Self::TaskHeld => "delivery_task_held",
             Self::JobLogsUnavailable | Self::ForgeObservationUnavailable => {
                 "delivery_forge_observation_unavailable"
             }

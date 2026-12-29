@@ -4,8 +4,8 @@ use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::{
-    self, JobRun, PipelineState, RunCompletion, RunDeliveryObservation, is_claimed_run,
-    run_completion,
+    self, DeliveryRefusal, JobRun, PipelineState, RunCompletion, RunDeliveryObservation,
+    is_claimed_run, run_completion,
 };
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -116,7 +116,11 @@ impl TaskRunReadPort for TaskPort<'_> {
                 // whose read reports none required) reads as no blocker at
                 // all, which merged a held pull request before its CI ran.
                 needs_passed_check = true;
-                refusal.is_some_and(handed_back_hold)
+                // [`DeliveryRefusal::TaskHeld`]: the owner pass waits out the
+                // hold and then judges the pull request anew.
+                refusal.is_some_and(|refusal| {
+                    refusal == DeliveryRefusal::TaskHeld || handed_back_hold(refusal)
+                })
             }
             _ => false,
         };

@@ -27,6 +27,7 @@ use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
 use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{
     TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskWorkspaceAutoPort,
 };
@@ -594,6 +595,8 @@ pub(super) fn merge_delivery_pull_request(
             ),
         });
     }
+    // Before `before_merge`, so a held merge leaves no intent behind.
+    let clearance = orbit_engine::clear_merge(&rt.engine_host(), &[id.to_string()])?;
     before_merge()?;
     match super::audited_forge_merge(
         rt.stored(),
@@ -603,6 +606,7 @@ pub(super) fn merge_delivery_pull_request(
         &fresh.head_sha,
         &message,
         attribution,
+        clearance,
     )? {
         PullRequestMergeOutcome::Merged { merge_commit } => {
             let mut pre_merge: Vec<_> = required_checks_evidence(number, &fresh, &merge_commit)

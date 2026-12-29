@@ -16,6 +16,7 @@ use crate::executor::automation::review::normalize_review_decision;
 use crate::executor::automation::vcs::candidate::{
     base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
 };
+use crate::executor::automation::vcs::clear_merge;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::completion_hold::{
     evaluate_completion_hold, pull_request_changed_paths, record_completion_hold,
@@ -294,7 +295,7 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         Ok(lost) => batch.unread_base(&lost.detail, &lost.error),
         Err(stale) => stale,
     })?;
-    let send_merge = pr::merger(host)?;
+    let send_merge = pr::merger(host, clear_merge(host, &task_ids)?)?;
     let response = send_merge(request)?;
     batch.confirm(&view, &response)?;
 

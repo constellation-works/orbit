@@ -44,7 +44,7 @@ pub(crate) struct PullRequestMergeAttribution<'a> {
 }
 
 /// Merge `number` at `head_sha` through `forge`, auditing the request and its
-/// outcome.
+/// outcome. The caller shows the clearance the merge needs.
 pub(crate) fn audited_forge_merge(
     runtime: &Stored,
     forge: &dyn TaskPrForge,
@@ -53,6 +53,7 @@ pub(crate) fn audited_forge_merge(
     head_sha: &str,
     message: &MergeMessage,
     attribution: &PullRequestMergeAttribution<'_>,
+    _clearance: orbit_engine::MergeClearance,
 ) -> Result<PullRequestMergeOutcome, OrbitError> {
     let pull_request = number.to_string();
     let request = json!({"pull_request": number, "head_sha": head_sha});

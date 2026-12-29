@@ -196,6 +196,7 @@ fn delivery_refusal(refusal: DeliveryRefusal) -> AttentionAwaits {
         | R::TaskNotPromotable
         | R::CompletionConflict
         | R::CompletionHeld
+        | R::TaskHeld
         | R::RequirementsUnsatisfied
         | R::CompletionBudgetExpired
         | R::MergeInProgress

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use super::resolve_shared_worktree_path;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
+use crate::executor::automation::vcs::MergeClearance;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, Integration, base_sync_mode_from_input, git_command_success, git_output,
     git_output_paths, git_output_raw, git_worktrees, is_ancestor, normalize_base_branch,
@@ -99,18 +100,29 @@ impl Batch {
     pub(in crate::executor::automation::vcs) fn integrate(
         &self,
         integration: &Integration<'_>,
+        clear: &dyn Fn() -> Result<MergeClearance, OrbitError>,
         record_intent: &dyn Fn(String, String) -> Result<(), OrbitError>,
     ) -> Result<BatchResult, OrbitError> {
         let env = integration.environment();
         for attempt in 0..=MAX_REBASE_RETRY_ATTEMPTS {
             let (before, candidate) = self.prepare_heads(integration)?;
-            if before != candidate && is_ancestor(env, &self.repo_root, &before, &candidate)? {
+            // A hold cannot keep back what the base already contains.
+            if is_ancestor(env, &self.repo_root, &candidate, &before)? {
+                ensure_base_checkout_ready(env, &self.base_checkout, Some(&candidate))?;
+                return Ok(BatchResult {
+                    before: before.clone(),
+                    after: before,
+                });
+            }
+            // Asked again on every attempt: a rebase takes time.
+            let clearance = clear()?;
+            if is_ancestor(env, &self.repo_root, &before, &candidate)? {
                 record_intent(before.clone(), candidate.clone())?;
             }
             // Recheck on every attempt, after base synchronization and intent
             // recording: operator files can appear while the candidate is built.
             ensure_base_checkout_ready(env, &self.base_checkout, Some(&candidate))?;
-            if integration.fast_forward(&self.base_checkout, &candidate)? {
+            if integration.fast_forward(&self.base_checkout, &candidate, clearance)? {
                 let after = git_output(env, &self.base_checkout, &["rev-parse", "HEAD"])?;
                 if after != before && after != candidate {
                     return Err(OrbitError::Execution(

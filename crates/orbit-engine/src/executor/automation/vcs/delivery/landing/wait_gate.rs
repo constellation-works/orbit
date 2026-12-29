@@ -6,7 +6,7 @@ use orbit_types::workflow::handoff::{HandoffDelivery, LandingWaitGate};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use crate::context::{HandoffLandingContext, HostEnvironment};
+use crate::context::{HandoffLandingContext, HostEnvironment, RunLifecycle};
 use crate::executor::automation::vcs::checks;
 use crate::executor::automation::vcs::delivery::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, resolve_permitted_merge,
@@ -49,11 +49,15 @@ pub fn landing_merged_past_head<H: HostEnvironment + ?Sized>(
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks
 /// every gate and identity before it may merge.
-pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
+pub fn landing_wait_gate_cleared<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     context: &HandoffLandingContext,
     gate: LandingWaitGate,
 ) -> Result<bool, OrbitError> {
+    // The new attempt reads the pull request, its checks and its base anew.
+    if gate == LandingWaitGate::TaskHeld {
+        return Ok(host.get_task(&context.task_id)?.hold.is_none());
+    }
     let HandoffDelivery::PullRequest { number } = context.candidate.delivery else {
         return Ok(false);
     };

@@ -7,6 +7,7 @@ mod deferral_probe;
 mod deferred_sandbox;
 mod delivery;
 pub mod git;
+mod merge_clearance;
 mod operations;
 mod owed_criteria;
 pub mod pr;
@@ -70,6 +71,7 @@ pub(super) use delivery::{
 pub use delivery::{handoff_land, landing_merged_past_head, landing_wait_gate_cleared};
 pub use git::fetch_remote_base;
 pub(crate) use git::orbit_committer_identity;
+pub use merge_clearance::{MergeClearance, clear_merge, held_merge_refusal};
 pub use operations::process::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };

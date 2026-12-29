@@ -114,6 +114,7 @@ pub use executor::automation::vcs::{
 pub use executor::automation::vcs::{
     HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh,
 };
+pub use executor::automation::vcs::{MergeClearance, clear_merge, held_merge_refusal};
 pub use executor::automation::vcs::{
     MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,
     merged_pull_completion_hold,

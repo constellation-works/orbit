@@ -134,6 +134,7 @@ pub(super) fn hold_pr<H: ReviewGate + ?Sized>(
         reason,
         match refusal {
             DeliveryRefusal::BaseChecksPending => Some(LandingWaitGate::BaseChecksPending),
+            DeliveryRefusal::TaskHeld => Some(LandingWaitGate::TaskHeld),
             DeliveryRefusal::ForgeObservationUnavailable
                 if observation.get("log_read_gap").is_some() =>
             {

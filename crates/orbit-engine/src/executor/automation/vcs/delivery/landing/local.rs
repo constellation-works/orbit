@@ -8,11 +8,13 @@ use serde_json::{Value, json};
 use super::intent::LandingView;
 use super::observe::{ensure_no_earlier_merged_pr, observe_or_stop, resolve_landing_ref};
 use super::record::{
-    complete, complete_or_hold_stale_evidence, completion_hold_stop, record, stop, stop_for_repair,
+    complete, complete_or_hold_stale_evidence, completion_hold_stop, hold_pr, record, stop,
+    stop_for_repair,
 };
 use super::run::LandingPass;
 use crate::context::{HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::clear_merge;
 use crate::executor::automation::vcs::commit::handoff::executing_git_run;
 use crate::executor::automation::vcs::delivery::completion_hold::{
     ChangedPaths, candidate_commit_changed_paths,
@@ -82,6 +84,23 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
         LocalBase::Ready(target) => target,
     };
 
+    let clearance = match clear_merge(host, std::slice::from_ref(&context.task_id)) {
+        Ok(clearance) => clearance,
+        Err(OrbitError::DeliveryRefused {
+            refusal, message, ..
+        }) => {
+            return Err(hold_pr(
+                host,
+                context,
+                &json!({}),
+                false,
+                refusal,
+                &message,
+            )?);
+        }
+        Err(error) => return Err(stop(host, context, &error.to_string())?),
+    };
+
     // A fast-forward is a direct landing with no provider identity, so the
     // owner's delivery consumers learn which task it delivered only from an
     // intent retained before the branch moves [ORB-13894]. A candidate that
@@ -123,7 +142,7 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
             "candidate": candidate.candidate.commit,
         }),
     )?;
-    let fast_forwarded = target.apply(&integration)?;
+    let fast_forwarded = target.apply(&integration, clearance)?;
     // The ref itself is the evidence either way: a failed fast-forward left it
     // where it was, which is a resolved intent rather than an uncertain one.
     let merged = is_contained_in(

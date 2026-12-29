@@ -51,6 +51,9 @@ pub enum DeliveryRefusal {
     /// stopped unmerged with the hold recorded, leaving the task in review for
     /// a person to approve.
     CompletionHeld,
+    /// A delivered task carried a hold directly before the merge. Nothing was
+    /// merged; the task stays in review until someone releases the hold.
+    TaskHeld,
     /// Required reviews or checks remain unsatisfied, without a red check.
     RequirementsUnsatisfied,
     /// Failed checks require the base's own result before candidate recovery.
@@ -141,6 +144,7 @@ impl DeliveryRefusal {
             "delivery_landing_conflict" => Some(Self::LandingConflict),
             "delivery_completion_conflict" => Some(Self::CompletionConflict),
             "delivery_completion_held" => Some(Self::CompletionHeld),
+            "delivery_task_held" => Some(Self::TaskHeld),
             "delivery_requirements_unsatisfied" => Some(Self::RequirementsUnsatisfied),
             "delivery_base_checks_pending" => Some(Self::BaseChecksPending),
             "delivery_completion_budget_expired" => Some(Self::CompletionBudgetExpired),
@@ -184,6 +188,7 @@ impl DeliveryRefusal {
             Self::LandingConflict => "delivery_landing_conflict",
             Self::CompletionConflict => "delivery_completion_conflict",
             Self::CompletionHeld => "delivery_completion_held",
+            Self::TaskHeld => "delivery_task_held",
             Self::RequirementsUnsatisfied => "delivery_requirements_unsatisfied",
             Self::BaseChecksPending => "delivery_base_checks_pending",
             Self::CompletionBudgetExpired => "delivery_completion_budget_expired",
@@ -252,6 +257,9 @@ impl DeliveryRefusal {
                 "resume this held run."
             )
             .into(),
+            Self::TaskHeld => format!(
+                "Release the task's hold. A delivery of one task through a pull request, or an accepted handoff, then goes on by itself after a fresh read of the pull request, its review, its checks and its base. For any other delivery, run `orbit job resume {run_id}`."
+            ),
             Self::RequirementsUnsatisfied => {
                 concat!(
                     "Satisfy the named gate. A stopped authorized owner landing with typed ",

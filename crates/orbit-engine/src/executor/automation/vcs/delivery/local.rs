@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::merge::tagged_candidate_requires_pr_review;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::canonicalize_existing_dir;
+use crate::executor::automation::vcs::clear_merge;
 use crate::executor::automation::vcs::commit::handoff::executing_git_run;
 use crate::executor::automation::vcs::worktree::{
     Batch, BatchResult, integration_grant, integration_time_budget, require_run_id,
@@ -32,6 +33,7 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
         EngineDeterministicAction::GitMerge,
         executing.as_deref(),
     )?;
+    let task_ids: Vec<_> = batch_tasks.iter().map(|task| task.id.clone()).collect();
     let request = |before, after| DirectLandingRequest {
         run_id: run_id.into(),
         branch: batch.base.clone(),
@@ -48,9 +50,11 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
             .verify_contained(&integration)?
             .ok_or_else(tagged_candidate_requires_pr_review)?
     } else {
-        batch.integrate(&integration, &|before, after| {
-            host.record_direct_landing_intent(&request(before, after))
-        })?
+        batch.integrate(
+            &integration,
+            &|| clear_merge(host, &task_ids),
+            &|before, after| host.record_direct_landing_intent(&request(before, after)),
+        )?
     };
     // A moved branch is a fact even if recording its diff stats fails.
     if before != after

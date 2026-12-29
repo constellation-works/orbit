@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{Binding, MergeRequest, Publication};
 use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::{MergeClearance, operations};
 
 impl Publication {
     pub fn operation(&self) -> &'static str {
@@ -67,9 +67,11 @@ pub(in crate::executor::automation::vcs) fn prepare_publication<H: HostEnvironme
 }
 
 /// Select before writing the merge intent. Only an explicitly private host
-/// may route a merge through the legacy dispatcher.
+/// may route a merge through the legacy dispatcher. The sender carries the
+/// clearance its merge needs.
 pub(in crate::executor::automation::vcs) fn merger<H: HostEnvironment + ?Sized>(
     host: &H,
+    _clearance: MergeClearance,
 ) -> Result<impl FnOnce(Value) -> Result<Value, OrbitError> + '_, OrbitError> {
     let merger = match host.pr_merger() {
         Binding::Bound(port) => {

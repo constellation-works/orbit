@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::{
-    HandoffDelivery, LandingAttempt, LandingRetryRequest, LandingStopEvidence,
+    HandoffDelivery, LandingAttempt, LandingRetryRequest, LandingStopEvidence, LandingWaitGate,
 };
 use orbit_types::workflow::latest_pr_base_update_reservation;
 
@@ -56,12 +56,18 @@ pub(super) fn retry_waiting_landing(
     attempt: &LandingAttempt,
     now: DateTime<Utc>,
 ) -> Result<Option<LandingDispatch>, OrbitError> {
-    if attempt.automatic_retries_spent()
-        || attempt.attempt == 0
-        || now.signed_duration_since(attempt.updated_at).num_seconds()
-            < 60 * (1_i64 << (attempt.attempt - 1))
-        || dispatch::landing_job_is_live(rt.stored(), attempt)?
+    // A hold is waited out, however long it stands, and spends no retry.
+    let held = attempt.waiting_gate() == Some(LandingWaitGate::TaskHeld);
+    let counted = attempt.counted_attempt();
+    if !held
+        && (attempt.automatic_retries_spent()
+            || counted == 0
+            || now.signed_duration_since(attempt.updated_at).num_seconds()
+                < 60 * (1_i64 << (counted - 1)))
     {
+        return Ok(None);
+    }
+    if dispatch::landing_job_is_live(rt.stored(), attempt)? {
         return Ok(None);
     }
     let Some(evidence) = attempt.evidence.as_deref() else {
@@ -92,12 +98,18 @@ pub(super) fn retry_waiting_landing(
         expected_base_commit: context.candidate.base.commit,
         expected_latest_attempt: attempt.attempt,
         expected_latest_state: attempt.state,
-        reason: format!(
-            "Automatic waiting-gate retry {}/3; stop_reason={}; landing_attempt={}",
-            attempt.attempt,
-            gate.stop_code(),
-            attempt.attempt + 1
-        ),
+        reason: if held {
+            format!(
+                "The task's hold was released; landing_attempt={}",
+                attempt.attempt + 1
+            )
+        } else {
+            format!(
+                "Automatic waiting-gate retry {counted}/3; stop_reason={}; landing_attempt={}",
+                gate.stop_code(),
+                attempt.attempt + 1
+            )
+        },
         request_key: format!("owner-waiting-gate:{}", attempt.attempt),
     };
     retry::reserve_landing_retry(rt, &rt.base().workspace_id()?, &request, "owner-landing")

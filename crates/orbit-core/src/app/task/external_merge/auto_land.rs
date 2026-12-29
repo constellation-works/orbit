@@ -13,8 +13,8 @@
 //!   request is open;
 //! - its newest delivery run carried `completion: done` and ended `success`
 //!   or `held` on a delivery hold a fresh forge read can clear;
-//! - no `completion.hold` rule holds it, and the pre-landing review covers the
-//!   pull request's head;
+//! - the task carries no hold, no `completion.hold` rule holds it, and the
+//!   pre-landing review covers the pull request's head;
 //! - its one open delivery pull request (several record
 //!   `ambiguous_delivery_pull_requests` and merge nothing) is mergeable with
 //!   every required check passed (after a held run, at least one required
@@ -197,6 +197,7 @@ fn auto_land_one(
         } => (run_id, needs_passed_check, claimed),
     };
     if current_completion_hold(task.status, &history).is_some()
+        || task.hold.is_some()
         || super::waiting::manual_merge_pending(rt, &task)?
     {
         return Ok(None);
