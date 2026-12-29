@@ -220,6 +220,17 @@ pub(crate) fn source_repair_hold_next_step(run_id: &str) -> String {
     )
 }
 
+/// [`source_repair_hold_next_step`] for a run whose task is still
+/// `in-progress`: only the routes Orbit accepts for that status.
+pub(crate) fn in_progress_source_repair_hold_next_step(run_id: &str) -> String {
+    format!(
+        "Inspect run {run_id}; operator source-repair authority covers one attempt only, so do \
+         not resume this held run. Review the pull request and its required checks, merge it and \
+         run `orbit task settle-merged <task-id>`, or discard it with `orbit task requeue \
+         <task-id> --discard-candidate --reason '<why>'`."
+    )
+}
+
 /// The task's open `handed_off` claim, if one is active on this owner.
 ///
 /// Strictly read-only: uses claim inspection and observational handoff reads so
