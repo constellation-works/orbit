@@ -145,14 +145,10 @@ Rebind applies the same checks as `bind`:
   initializes and pins the local bare publication cache to the bound
   remote before it contacts that remote, and the next `publish`
   refuses a mismatched remote. Reusing the ID is fine before any
-  publish attempt, or when only `--branch` changes. An equivalent
-  spelling (for example SSH versus HTTPS) of the same repository is
-  matched as equivalent, but reusing the ID to switch spellings after
-  a prior publish attempt works only if the cache check updates the
-  cached `origin` URL to the new spelling; otherwise the cached
-  `origin` stays pinned to the earlier spelling, so switching
-  between SSH and HTTPS spellings after a prior publish attempt
-  also requires a fresh `--publication-id`.
+  publish attempt, when only `--branch` changes, or when changing
+  `--remote` to an equivalent spelling (for example SSH versus
+  HTTPS) of the same repository, because Orbit updates the cached
+  `origin` URL to the new spelling.
 - The branch must be an ordinary `refs/heads/*` branch.
 
 `rebind` changes only this machine's record. It contacts no remote,
