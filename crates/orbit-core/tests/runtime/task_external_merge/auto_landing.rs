@@ -23,6 +23,7 @@ use super::*;
 crate::scenario_table!(
     auto_landing,
     the_land_tool_sends_no_merge_for_a_held_task,
+    landing_skips_terminal_carried_siblings_matching_a_hold_rule,
     auto_landing_sends_no_merge_for_a_held_carried_task,
     a_held_authorised_run_whose_checks_went_green_is_merged_by_the_owner_tick,
     a_held_absent_runs_delivery_is_not_merged_until_a_required_check_passes,
@@ -119,6 +120,94 @@ fn the_land_tool_sends_no_merge_for_a_held_task() {
             "{case}: no merge request leaves"
         );
         fx.assert_status(&task, TaskStatus::Review, case);
+    }
+}
+
+/// A carried sibling already settled to `done` or `rejected` cannot be held
+/// open by a merge, so a `completion.hold` rule matching it must not block
+/// landing `task`; a non-terminal carried sibling matching the same rule still
+/// refuses the merge.
+fn landing_skips_terminal_carried_siblings_matching_a_hold_rule() {
+    const RULE: &str = "[[completion.hold]]\nname = \"owner sign-off\"\n\
+        tags = [\"owner-hold\"]\n";
+    for (label, sibling_status, should_land) in [
+        ("done sibling", TaskStatus::Done, true),
+        ("rejected sibling", TaskStatus::Rejected, true),
+        ("review sibling", TaskStatus::Review, false),
+    ] {
+        for direct in [true, false] {
+            let case = format!("{label} (direct={direct})");
+            let fx = Fixture::with_config(RULE);
+            let task = fx.add_task("Unheld land", TaskStatus::Review, &[LAND_PR]);
+            let sibling = task::add_task(
+                &fx.runtime,
+                orbit_core::app::task::TaskAddParams {
+                    title: "Held sibling".to_string(),
+                    description: "Fixture sibling task.".to_string(),
+                    acceptance_criteria: vec!["Fixture task is observable.".to_string()],
+                    plan: "Fixture plan.".to_string(),
+                    context_files: vec!["file:shared.txt".to_string()],
+                    tags: vec!["owner-hold".to_string()],
+                    status: Some(sibling_status),
+                    external_refs: vec![
+                        orbit_types::task::ExternalRef::github_pr(LAND_PR.to_string()).unwrap(),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .expect("add held sibling")
+            .id;
+            fx.forge
+                .script_land(&task, &fx.base.clone(), &[], MergeabilityAnswer::Mergeable);
+            let now = Utc::now();
+            if !direct {
+                // `auto_land_one` takes completion authority from the newest
+                // single-task run; the newer multi-task run supplies carried siblings.
+                delivery_run_for_tasks_at(&fx, &[&task], "done", JobRunState::Success, None, now);
+                observe_passed(&fx, &task);
+            }
+            delivery_run_for_tasks_at(
+                &fx,
+                &[&task, &sibling],
+                "review",
+                JobRunState::Success,
+                None,
+                now + chrono::Duration::seconds(1),
+            );
+            if should_land {
+                if direct {
+                    let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                        .expect(&case);
+                    assert_eq!(landed.pull_request, LAND_PR, "{case}");
+                } else {
+                    let landed = task::land_completion_authorized_tasks(&fx.runtime).expect(&case);
+                    assert_eq!(landed.len(), 1, "{case}: {landed:?}");
+                }
+                assert_eq!(
+                    fx.forge.merges(),
+                    vec![(LAND_PR, LAND_HEAD.to_string())],
+                    "{case}: merge proceeds"
+                );
+                fx.assert_done(&task, &case);
+            } else if direct {
+                let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                    .expect_err(&case)
+                    .to_string();
+                assert!(
+                    error.contains("task_landing_refused")
+                        && error.contains(&sibling)
+                        && error.contains("owner sign-off"),
+                    "{case}: {error}"
+                );
+                assert!(fx.forge.merges().is_empty(), "{case}: no merge leaves");
+                fx.assert_status(&task, TaskStatus::Review, &case);
+            } else {
+                let landed = task::land_completion_authorized_tasks(&fx.runtime).expect(&case);
+                assert!(landed.is_empty(), "{case}: {landed:?}");
+                assert!(fx.forge.merges().is_empty(), "{case}: no merge leaves");
+                fx.assert_status(&task, TaskStatus::Review, &case);
+            }
+        }
     }
 }
 

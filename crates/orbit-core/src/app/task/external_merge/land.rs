@@ -474,9 +474,9 @@ pub(super) fn open_delivery_pull_request(
 }
 
 /// Refuse a merge of `head` into `base` that would land a task a hold keeps:
-/// `id`, or another its newest delivery run carried, since a hold keeps its
-/// task open after any merge. `approved_head` is the head the operator's own
-/// link of `id` approves. It answers the rules for `id` alone.
+/// `id`, or another non-terminal task its newest delivery run carried, since a
+/// hold keeps an open task open after any merge. `approved_head` is the head
+/// the operator's own link of `id` approves. It answers the rules for `id` alone.
 pub(super) fn refuse_held_delivery(
     rt: &Run,
     id: &str,
@@ -488,8 +488,13 @@ pub(super) fn refuse_held_delivery(
     delivered.insert(id.to_string());
     for task_id in &delivered {
         let task = task::get_task(rt.stored(), task_id)?;
-        let history = task::get_task_history(rt.stored(), task_id)?;
         let own = task_id == id;
+        // Already-terminal siblings (done, archived, rejected) cannot be held
+        // open by this merge, matching local_completion_hold.
+        if !own && task.status.is_terminal() {
+            continue;
+        }
+        let history = task::get_task_history(rt.stored(), task_id)?;
         let refuse = |hold: String| match own {
             true => landing_refused(id, hold),
             false => landing_refused(id, format_args!("it also delivers {task_id}: {hold}")),
