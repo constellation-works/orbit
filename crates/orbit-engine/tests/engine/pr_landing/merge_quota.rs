@@ -1655,3 +1655,543 @@ fn local_graphql_pr_view_refusal_holds_pr_complete_only_before_mutation() {
         },
     );
 }
+
+/// Regression test for `pr_open` quota holds beyond `gh pr list` (local
+/// `gh repo view` refusal during screenshot publication and GitHub quota
+/// refusals of `gh pr create`), resume reuse/creation without a second push,
+/// and the neighbouring refusals that must keep failing.
+#[test]
+fn pr_open_quota_refusal_holds_repo_view_and_pr_create_and_resumes_cleanly() {
+    isolated(
+        "merge_quota::pr_open_quota_refusal_holds_repo_view_and_pr_create_and_resumes_cleanly",
+        |sandbox| {
+            let now = u64::try_from(Utc::now().timestamp()).unwrap();
+            let reset = now + 300;
+            let reset_text = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+                .unwrap()
+                .to_rfc3339();
+            let png_bytes = b"\x89PNG\r\n\x1a\nfake-shot";
+
+            let build_job = |open_input: Value| {
+                let asset = json!({
+                    "schemaVersion": 2,
+                    "kind": "Job",
+                    "metadata": {"name": "pr_open_quota_widening"},
+                    "spec": {
+                        "state": "enabled",
+                        "kind": "workflow",
+                        "steps": [
+                            {
+                                "id": "git_push",
+                                "spec": {
+                                    "type": "deterministic",
+                                    "action": "push_step",
+                                    "config": {}
+                                }
+                            },
+                            {"id": "pr_open", "default_input": open_input,
+                             "spec": {"type": "deterministic", "action": "pr_open", "config": {}}}
+                        ]
+                    }
+                });
+                let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+                let activity = |action: &str| {
+                    load_activity_asset(
+                        &json!({
+                            "schemaVersion": 2,
+                            "kind": "Activity",
+                            "metadata": {"name": action},
+                            "spec": {"type": "deterministic", "description": "fixture",
+                                     "action": action, "config": {}}
+                        })
+                        .to_string(),
+                    )
+                    .unwrap()
+                    .spec
+                };
+                job.steps[1].recovery_activity = Some("test_recovery".into());
+                job.steps[1].resolved_recovery_activity = Some(activity("test_recovery"));
+                job.final_recovery_activity = Some("test_final_decision".into());
+                job.resolved_final_recovery_activity = Some(activity("test_final_decision"));
+                job.failure_activity = Some("test_failure".into());
+                job.resolved_failure_activity = Some(activity("test_failure"));
+                job
+            };
+
+            let seed_recovery = |host: &DeliveryHost, fx: &Fixture| {
+                host.script(
+                    "push_step",
+                    json!({"pushed": true, "workspace_path": fx.repo}),
+                );
+                host.script("test_recovery", json!({"recovered": true}));
+                host.script("test_failure", json!({}));
+                host.script(
+                    "test_final_decision",
+                    json!({
+                        "decision": "escalate",
+                        "fault": "implementer",
+                        "fault_evidence": "fixture",
+                        "diagnosis": "agent was called",
+                        "human_action": "inspect"
+                    }),
+                );
+            };
+
+            let configure_screenshots = |host: &DeliveryHost| {
+                locked(&host.tasks)
+                    .get_mut(TASK_ID)
+                    .expect("seeded task")
+                    .tags
+                    .push("ui".to_string());
+                locked(&host.pr_config).conventions.screenshot_section =
+                    orbit_types::workflow::ScreenshotSection::Auto;
+                host.put_artifact_bytes(TASK_ID, "screenshots/view-dark-1440.png", png_bytes);
+            };
+
+            let exhaust_graphql = |store: &GithubQuotaStore| {
+                store.record_throttle(
+                    &GithubQuotaPolicy::default(),
+                    &github_quota::inherited_account_key(&orbit_common::Env::capture()),
+                    github_quota::RESOURCE_GRAPHQL,
+                    &orbit_common::ProviderReadThrottle {
+                        reset_epoch_seconds: Some(reset),
+                        ..Default::default()
+                    },
+                    now,
+                );
+            };
+
+            let assert_held_without_recovery =
+                |result: &Result<orbit_engine::JobOutcome, DispatchError>,
+                 host: &DeliveryHost,
+                 writer: &std::sync::Arc<orbit_engine::V2AuditWriter>,
+                 label: &str| {
+                    let Err(
+                        error @ DispatchError::DeliveryRefused {
+                            action,
+                            refusal,
+                            cause,
+                            ..
+                        },
+                    ) = result
+                    else {
+                        panic!("{label}: expected held run, got {result:?}");
+                    };
+                    assert_eq!(action, "pr_open", "{label}");
+                    assert_eq!(
+                        *refusal,
+                        DeliveryRefusal::ForgeObservationUnavailable,
+                        "{label}"
+                    );
+                    assert_eq!(
+                        *cause,
+                        Some(HeldStepCause::PrOpenGraphqlQuota {
+                            reset_epoch_seconds: reset,
+                            delivery_task_ids: vec![TASK_ID.to_string()],
+                        }),
+                        "{label}"
+                    );
+                    let message = error.to_string();
+                    assert!(message.contains(&reset_text), "{label}: {message}");
+                    assert!(
+                        message.contains(&format!("orbit job resume {RUN_ID}")),
+                        "{label}: {message}"
+                    );
+                    let events = writer.events_snapshot().expect("audit events");
+                    let finished: Vec<_> = events
+                        .iter()
+                        .filter_map(|event| match &event.kind {
+                            V2AuditEventKind::StepFinished {
+                                step_id,
+                                outcome,
+                                error_code,
+                                ..
+                            } if step_id == "pr_open" => {
+                                Some((outcome.as_str(), error_code.as_deref()))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(
+                        finished,
+                        vec![(
+                            "held",
+                            Some(DeliveryRefusal::ForgeObservationUnavailable.error_code())
+                        )],
+                        "{label}: {finished:?}"
+                    );
+                    assert_eq!(host.status(TASK_ID), TaskStatus::InProgress, "{label}");
+                    let ran = |action: &str| locked(&host.scripted_inputs).contains_key(action);
+                    assert!(!ran("test_recovery"), "{label}: step recovery must not run");
+                    assert!(
+                        !ran("test_final_decision"),
+                        "{label}: final recovery must not run"
+                    );
+                    assert!(
+                        !ran("applied_final_recovery"),
+                        "{label}: final recovery must not apply"
+                    );
+                    assert!(
+                        !ran("test_failure"),
+                        "{label}: failure handoff must not run"
+                    );
+                };
+
+            let resume_from_push_checkpoint =
+                |job: &orbit_types::workflow::activity_job::JobV2,
+                 host: &DeliveryHost,
+                 fx: &Fixture| {
+                    // Record that step 0 (`git_push`) already succeeded so the
+                    // resumed run skips it and never pushes a second candidate.
+                    locked(&host.scripted_inputs).remove("push_step");
+                    let mut state = orbit_types::workflow::PipelineState::new(
+                        RUN_ID.into(),
+                        "pr_open_quota_widening".into(),
+                        json!({"task_ids": [TASK_ID]}),
+                    );
+                    state.record_step(
+                        0,
+                        orbit_types::workflow::JobRunState::Success,
+                        Some(json!({"pushed": true})),
+                        None,
+                    );
+                    let audit = tempfile::tempdir().unwrap();
+                    let (writer, _, _) = build_writer_and_sinks(audit.path(), "jrun-resumed");
+                    let outcome = execute_job_with_resume(
+                        job,
+                        json!({"task_ids": [TASK_ID]}),
+                        "jrun-resumed",
+                        writer,
+                        host,
+                        Some(&state),
+                    )
+                    .expect("resumed run succeeds");
+                    assert!(outcome.success, "{outcome:?}");
+                    assert!(
+                        !locked(&host.scripted_inputs).contains_key("push_step"),
+                        "resumed run must not push a second candidate"
+                    );
+                    let _ = fx;
+                    outcome.pipeline["pr_open"].clone()
+                };
+
+            // 1. Local quota refusal of `gh repo view` (screenshot evidence URL)
+            //    holds the owner run until reset, then resumes without pushing
+            //    a second candidate (both creating one PR and reusing an open PR).
+            for pr_already_open in [false, true] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    seed_recovery(&host, &fx);
+                    configure_screenshots(&host);
+                    let store = GithubQuotaStore::new(fx.forge.join("repo-view-quota"));
+                    exhaust_graphql(&store);
+                    let job = build_job(fx.open_input(&fx.candidate, &fx.base_sha));
+                    let audit = tempfile::tempdir().unwrap();
+                    let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                    let result = github_quota::with_scoped_guard(
+                        store,
+                        GithubQuotaPolicy::default(),
+                        || {
+                            execute_job_with_resume(
+                                &job,
+                                json!({"task_ids": [TASK_ID]}),
+                                RUN_ID,
+                                writer.clone(),
+                                &host,
+                                None,
+                            )
+                        },
+                    );
+                    assert_held_without_recovery(&result, &host, &writer, "local repo view");
+                    assert!(
+                        !fx.forge_calls().iter().any(|call| call == "repo view"),
+                        "local refusal must not invoke gh repo view: {:?}",
+                        fx.forge_calls()
+                    );
+                    assert!(
+                        !fx.forge_calls().iter().any(|call| call == "pr create"),
+                        "{:?}",
+                        fx.forge_calls()
+                    );
+                    let evidence_commit = fx.remote_parse("refs/orbit/evidence/T-LANDING");
+
+                    if pr_already_open {
+                        fx.write_forge("pr-head", format!("{BRANCH}\n"));
+                        fx.write_forge("pr-base", "agent-main\n");
+                    }
+                    let pr_open = resume_from_push_checkpoint(&job, &host, &fx);
+                    assert_eq!(
+                        fx.remote_parse("refs/orbit/evidence/T-LANDING"),
+                        evidence_commit,
+                        "resumed screenshot step reuses the evidence commit"
+                    );
+                    let creates = fx
+                        .forge_calls()
+                        .into_iter()
+                        .filter(|call| call == "pr create")
+                        .count();
+                    if pr_already_open {
+                        assert_eq!(pr_open["pr_reused"], true, "{pr_open}");
+                        assert_eq!(pr_open["pr_created"], false, "{pr_open}");
+                        assert_eq!(creates, 0, "reused open PR must not create another");
+                    } else {
+                        assert_eq!(pr_open["pr_created"], true, "{pr_open}");
+                        assert_eq!(pr_open["pr_reused"], false, "{pr_open}");
+                        assert_eq!(creates, 1, "resumed run creates exactly one PR");
+                    }
+                });
+            }
+
+            // 2. GitHub quota refusal of `gh pr create` with a known reset
+            //    (via `X-RateLimit-Reset` header, and via `gh api rate_limit`
+            //    when `gh` omits response headers) holds until reset, and
+            //    resumes cleanly for both reuse and single-create cases.
+            for (label, with_header, pr_already_open) in [
+                ("remote pr create header", true, false),
+                ("remote pr create rate_limit create", false, false),
+                ("remote pr create rate_limit reuse", false, true),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    seed_recovery(&host, &fx);
+                    if with_header {
+                        fx.write_forge(
+                            "pr-create-failure",
+                            format!(
+                                "GraphQL: API rate limit already exceeded for user ID 270255973.\n\
+                                 X-RateLimit-Reset: {reset}\n"
+                            ),
+                        );
+                    } else {
+                        fx.write_forge(
+                            "pr-create-failure",
+                            "GraphQL: API rate limit already exceeded for user ID 270255973.\n",
+                        );
+                        quota_capacity(&fx, reset, 4000, 0);
+                    }
+                    let job = build_job(fx.open_input(&fx.candidate, &fx.base_sha));
+                    let audit = tempfile::tempdir().unwrap();
+                    let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                    let result = execute_job_with_resume(
+                        &job,
+                        json!({"task_ids": [TASK_ID]}),
+                        RUN_ID,
+                        writer.clone(),
+                        &host,
+                        None,
+                    );
+                    assert_held_without_recovery(&result, &host, &writer, label);
+
+                    std::fs::remove_file(fx.forge.join("pr-create-failure")).unwrap();
+                    if pr_already_open {
+                        fx.write_forge("pr-head", format!("{BRANCH}\n"));
+                        fx.write_forge("pr-base", "agent-main\n");
+                    }
+                    let creates_before_resume = fx
+                        .forge_calls()
+                        .into_iter()
+                        .filter(|call| call == "pr create")
+                        .count();
+                    assert_eq!(creates_before_resume, 1, "{label}");
+                    let pr_open = resume_from_push_checkpoint(&job, &host, &fx);
+                    let creates_after_resume = fx
+                        .forge_calls()
+                        .into_iter()
+                        .filter(|call| call == "pr create")
+                        .count();
+                    if pr_already_open {
+                        assert_eq!(pr_open["pr_reused"], true, "{label}: {pr_open}");
+                        assert_eq!(pr_open["pr_created"], false, "{label}: {pr_open}");
+                        assert_eq!(
+                            creates_after_resume, creates_before_resume,
+                            "{label}: resumed reuse must not call pr create"
+                        );
+                    } else {
+                        assert_eq!(pr_open["pr_created"], true, "{label}: {pr_open}");
+                        assert_eq!(pr_open["pr_reused"], false, "{label}: {pr_open}");
+                        assert_eq!(
+                            creates_after_resume,
+                            creates_before_resume + 1,
+                            "{label}: resumed run creates exactly one PR"
+                        );
+                    }
+                });
+            }
+
+            // 3. Neighbouring outcomes that must stay failures:
+            //    a) non-quota refusal fails the step;
+            //    b) claimed leaf keeps its failure for its owner to settle;
+            //    c) quota refusal with no known reset is not held with an
+            //       invented time (including with the host guard on, where
+            //       `record_throttle` writes a fallback refresh hold).
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = fx_host(row);
+                seed_recovery(&host, &fx);
+                fx.write_forge("pr-create-failure", "HTTP 403: forbidden\n");
+                let job = build_job(fx.open_input(&fx.candidate, &fx.base_sha));
+                let audit = tempfile::tempdir().unwrap();
+                let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                let result = execute_job_with_resume(
+                    &job,
+                    json!({"task_ids": [TASK_ID], "workspace_path": fx.repo}),
+                    RUN_ID,
+                    writer.clone(),
+                    &host,
+                    None,
+                );
+                assert!(
+                    matches!(
+                        &result,
+                        Err(DispatchError::JobExecution(_))
+                            | Err(DispatchError::DeterministicActionFailed { .. })
+                    ),
+                    "non-quota failure must fail the step: {result:?}"
+                );
+                let events = writer.events_snapshot().expect("audit events");
+                assert!(events.iter().any(|event| matches!(
+                    &event.kind,
+                    V2AuditEventKind::StepFinished { step_id, outcome, .. }
+                        if step_id == "pr_open" && outcome == "error"
+                )));
+                assert!(locked(&host.scripted_inputs).contains_key("test_final_decision"));
+                assert!(locked(&host.scripted_inputs).contains_key("test_failure"));
+            });
+
+            for claimed_case in ["local_repo_view", "remote_pr_create"] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    seed_recovery(&host, &fx);
+                    let job = build_job(fx.open_input(&fx.candidate, &fx.base_sha));
+                    let audit = tempfile::tempdir().unwrap();
+                    let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                    let claimed_input = json!({
+                        "task_ids": [TASK_ID],
+                        "workspace_path": fx.repo,
+                        "claimed": true,
+                    });
+                    let result = if claimed_case == "local_repo_view" {
+                        configure_screenshots(&host);
+                        let store = GithubQuotaStore::new(fx.forge.join("claimed-repo-view"));
+                        exhaust_graphql(&store);
+                        github_quota::with_scoped_guard(store, GithubQuotaPolicy::default(), || {
+                            execute_job_with_resume(
+                                &job,
+                                claimed_input.clone(),
+                                RUN_ID,
+                                writer.clone(),
+                                &host,
+                                None,
+                            )
+                        })
+                    } else {
+                        fx.write_forge(
+                            "pr-create-failure",
+                            format!(
+                                "GraphQL: API rate limit already exceeded for user ID 270255973.\n\
+                                 X-RateLimit-Reset: {reset}\n"
+                            ),
+                        );
+                        execute_job_with_resume(
+                            &job,
+                            claimed_input,
+                            RUN_ID,
+                            writer.clone(),
+                            &host,
+                            None,
+                        )
+                    };
+                    assert!(
+                        matches!(
+                            &result,
+                            Err(DispatchError::PrOpenGraphqlQuota {
+                                reset_epoch_seconds,
+                                ..
+                            }) if *reset_epoch_seconds == reset
+                        ),
+                        "{claimed_case}: claimed leaf must keep typed failure for owner: {result:?}"
+                    );
+                    let events = writer.events_snapshot().expect("audit events");
+                    assert!(events.iter().any(|event| matches!(
+                        &event.kind,
+                        V2AuditEventKind::StepFinished { step_id, outcome, .. }
+                            if step_id == "pr_open" && outcome == "error"
+                    )));
+                    assert!(
+                        locked(&host.scripted_inputs).contains_key("test_final_decision"),
+                        "{claimed_case}"
+                    );
+                    assert!(
+                        locked(&host.scripted_inputs).contains_key("test_failure"),
+                        "{claimed_case}"
+                    );
+                });
+            }
+
+            for (label, stderr, with_guard) in [
+                (
+                    "primary without reset or rate_limit (unguarded)",
+                    "GraphQL: API rate limit already exceeded for user ID 270255973.\n",
+                    false,
+                ),
+                (
+                    "primary without reset or rate_limit (guarded fallback)",
+                    "GraphQL: API rate limit already exceeded for user ID 270255973.\n",
+                    true,
+                ),
+                (
+                    "secondary without reset or retry-after",
+                    "gh: You have exceeded a secondary rate limit (HTTP 403)\n",
+                    false,
+                ),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    seed_recovery(&host, &fx);
+                    fx.write_forge("pr-create-failure", stderr);
+                    let mut job = build_job(fx.open_input(&fx.candidate, &fx.base_sha));
+                    // Omit step recovery so the initial refusal's own failure
+                    // reaches the executor directly without a second call
+                    // hitting the guard's fallback hold.
+                    job.steps[1].recovery_activity = None;
+                    job.steps[1].resolved_recovery_activity = None;
+                    let audit = tempfile::tempdir().unwrap();
+                    let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                    let run = || {
+                        execute_job_with_resume(
+                            &job,
+                            json!({"task_ids": [TASK_ID], "workspace_path": fx.repo}),
+                            RUN_ID,
+                            writer.clone(),
+                            &host,
+                            None,
+                        )
+                    };
+                    let result = if with_guard {
+                        let store = GithubQuotaStore::new(fx.forge.join("unknown-reset-guard"));
+                        github_quota::with_scoped_guard(store, GithubQuotaPolicy::default(), run)
+                    } else {
+                        run()
+                    };
+                    assert!(
+                        !matches!(
+                            &result,
+                            Err(DispatchError::DeliveryRefused { .. })
+                                | Err(DispatchError::PrOpenGraphqlQuota { .. })
+                        ),
+                        "{label}: quota refusal without known reset must not hold with an invented time: {result:?}"
+                    );
+                    assert!(
+                        result.is_err(),
+                        "{label}: unknown-reset refusal must fail: {result:?}"
+                    );
+                    let events = writer.events_snapshot().expect("audit events");
+                    assert!(events.iter().any(|event| matches!(
+                        &event.kind,
+                        V2AuditEventKind::StepFinished { step_id, outcome, .. }
+                            if step_id == "pr_open" && outcome == "error"
+                    )));
+                });
+            }
+        },
+    );
+}

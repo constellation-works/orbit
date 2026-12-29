@@ -348,6 +348,10 @@ status() {
     fi
 }
 create() {
+    if [ -f "$forge/pr-create-failure" ]; then
+        cat "$forge/pr-create-failure" >&2
+        exit 1
+    fi
     attempt=$(awk '$0 == "pr create" { n++ } END { print n }' "$forge/calls")
     outcome=success
     if [ -f "$forge/create-outcomes" ]; then

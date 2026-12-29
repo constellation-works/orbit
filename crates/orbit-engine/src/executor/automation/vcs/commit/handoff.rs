@@ -351,15 +351,20 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
             FailedHandoffPhase::StaleReviewGate => "the review no longer matches the candidate",
         }
     };
-    // A local GraphQL lookup refusal may occur on a branch that does not stop
+    // A `pr_open` quota refusal may occur on a branch that does not stop
     // the job; only the top-level run hold records held-handoff and resume
-    // guidance. Record the lookup refusal and reset here without claiming a hold.
-    let local_graphql_pr_list_quota = host.worker_claim().is_none().then(|| {
+    // guidance. Record the quota refusal and reset here without claiming a hold.
+    let pr_open_quota_failure = host.worker_claim().is_none().then(|| {
         error.private_vcs_failure().filter(|failure| {
             failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
+                || failure
+                    .read_throttle
+                    .as_ref()
+                    .and_then(|throttle| throttle.reset_epoch_seconds)
+                    .is_some_and(|reset| reset > 0)
         })
     });
-    let local_graphql_pr_list_quota = local_graphql_pr_list_quota.flatten();
+    let pr_open_quota_failure = pr_open_quota_failure.flatten();
     let held = matches!(
         error,
         OrbitError::DeliveryRefused {
@@ -372,19 +377,36 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
             "Pull request handoff is held because the pull request could not be read; inspect `orbit run show {} --json` for when reads resume.",
             context.batch_id
         )
-    } else if let Some(failure) = local_graphql_pr_list_quota {
-        match failure
+    } else if let Some(failure) = pr_open_quota_failure {
+        let reset = failure
             .read_throttle
             .as_ref()
             .and_then(|throttle| throttle.reset_epoch_seconds)
-            .map(github_quota_reset_text)
-        {
-            Some(reset) => format!(
-                "Pull request lookup was refused locally on GitHub `graphql` quota (`graphql` resets at {reset}); inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
-            ),
-            None => format!(
-                "Pull request lookup was refused locally on GitHub `graphql` quota; inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
-            ),
+            .filter(|reset| *reset > 0)
+            .map(github_quota_reset_text);
+        if failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused {
+            match reset {
+                Some(reset) => format!(
+                    "Pull request lookup was refused locally on GitHub `graphql` quota (`graphql` resets at {reset}); inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
+                ),
+                None => format!(
+                    "Pull request lookup was refused locally on GitHub `graphql` quota; inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
+                ),
+            }
+        } else {
+            let resource = failure
+                .read_throttle
+                .as_ref()
+                .and_then(|throttle| throttle.resource.as_deref())
+                .unwrap_or("graphql");
+            match reset {
+                Some(reset) => format!(
+                    "Pull request handoff hit GitHub `{resource}` quota (`{resource}` resets at {reset}); inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
+                ),
+                None => format!(
+                    "Pull request handoff hit GitHub `{resource}` quota; inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
+                ),
+            }
         }
     } else {
         format!(
@@ -401,7 +423,7 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
     let (operation_id, legacy_prefix) = match repair.as_deref().and_then(review_repair_comment_key)
     {
         Some((key, prefix)) => (key, prefix),
-        None if local_graphql_pr_list_quota.is_some() => (
+        None if pr_open_quota_failure.is_some() => (
             pr_lookup_quota_operation_id(lookup_run_id, phase),
             message.clone(),
         ),

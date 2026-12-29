@@ -102,7 +102,12 @@ pub(in crate::executor::automation) fn pr_open<
             Ok(output)
         }
         Err(failure) => {
-            let (phase, error) = *failure;
+            let (phase, mut error) = *failure;
+            enrich_pr_open_quota_reset(
+                &host.run_settings().execution.delivery,
+                &context.workspace_path,
+                &mut error,
+            );
             record_failed_handoff(host, &context, input, phase, &error)?;
             Err(error)
         }
@@ -580,4 +585,53 @@ pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<
 
 fn invalid_prepare(error: OrbitError) -> Box<(FailedHandoffPhase, OrbitError)> {
     Box::new((FailedHandoffPhase::PrLookup, error))
+}
+
+/// When `pr_open` hit a GitHub rate limit whose response omitted
+/// `X-RateLimit-Reset`, fill in a known reset from provider-named `Retry-After`
+/// or, for an authenticated primary rate limit, from GitHub's observed
+/// exhausted quota. Never invents a reset when none is known.
+fn enrich_pr_open_quota_reset(
+    process_env: &dyn crate::context::VcsEnvironment,
+    workspace_path: &Path,
+    error: &mut OrbitError,
+) {
+    let OrbitError::PrivateVcs(failure) = error else {
+        return;
+    };
+    let Some(throttle) = failure.read_throttle.as_mut() else {
+        return;
+    };
+    if throttle.reset_epoch_seconds.is_some_and(|reset| reset > 0) {
+        return;
+    }
+    if let Some(wait) = throttle.retry_after_seconds.filter(|wait| *wait > 0)
+        && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+    {
+        throttle.reset_epoch_seconds = Some(now.as_secs().saturating_add(wait));
+        return;
+    }
+    if throttle.principal.is_none() {
+        return;
+    }
+    let candidates: Vec<&str> = match throttle.resource.as_deref() {
+        Some(resource) => vec![resource],
+        None if failure.message.to_ascii_lowercase().contains("graphql:") => {
+            vec![orbit_tools::github_quota::RESOURCE_GRAPHQL]
+        }
+        None => vec![
+            orbit_tools::github_quota::RESOURCE_GRAPHQL,
+            orbit_tools::github_quota::RESOURCE_CORE,
+        ],
+    };
+    if let Some((resource, reset)) = operations::process::observed_exhausted_quota_reset(
+        process_env,
+        workspace_path,
+        &candidates,
+    ) {
+        throttle.reset_epoch_seconds = Some(reset);
+        if throttle.resource.is_none() {
+            throttle.resource = Some(resource);
+        }
+    }
 }

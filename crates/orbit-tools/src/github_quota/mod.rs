@@ -40,7 +40,7 @@ use admission::remaining_millis;
 
 pub use account::{
     SharedReset, bind_core_hold_credential, core_capacity_restored, inherited_account_key,
-    request_account_key, shared_exhausted_reset,
+    observed_exhausted_reset, request_account_key, shared_exhausted_reset,
 };
 pub use admission::{
     admit_gh_request, admit_gh_request_by_deadline, admit_gh_request_for_deadline,

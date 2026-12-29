@@ -564,18 +564,20 @@ fn completion_quota_refusal(
     unadmitted_completion_quota(hold, message)
 }
 
-/// Hold an owner-local run whose `pr_open` pull request lookup the local
-/// GraphQL quota guard refused: the candidate was not judged and the reset is
-/// known. A claimed leaf keeps the failure, which its owner settles.
+/// Hold an owner-local run whose `pr_open` call was refused on GitHub quota
+/// with a known reset: the candidate was not judged and the reset is known.
+/// A claimed leaf keeps the failure, which its owner settles.
 /// The run is not settled yet, so finalization writes the task comment.
 pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> DispatchError {
     match error {
         DispatchError::PrOpenGraphqlQuota {
             reset_epoch_seconds,
             delivery_task_ids,
+            resource,
             message,
         } if !is_claimed_run(&ctx.input) => {
             let reset = github_quota_reset_text(reset_epoch_seconds);
+            let resource = resource.as_deref().unwrap_or("graphql");
             DispatchError::DeliveryRefused {
                 cause: Some(HeldStepCause::PrOpenGraphqlQuota {
                     reset_epoch_seconds,
@@ -584,7 +586,7 @@ pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> Dis
                 action: "pr_open".into(),
                 refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
                 message: format!(
-                    "{}: pr_open could not list pull requests ({message}); `graphql` reads may \
+                    "{}: pr_open hit GitHub quota ({message}); `{resource}` reads may \
                      resume at {reset}; the run is held and the task stays in progress; after the \
                      reset, `orbit job resume {}` looks for an open pull request again before \
                      creating one",

@@ -1,5 +1,5 @@
-//! The task comment of a run held because the local GitHub quota guard refused
-//! `pr_open`'s pull request lookup.
+//! The task comment of a run held because `pr_open` hit GitHub API quota
+//! with a known reset.
 //!
 //! It tells the reader to resume the run, which is true only of a run that
 //! ended `held`. Finalization therefore writes it after winning that
@@ -27,8 +27,8 @@ pub(crate) fn record_pr_open_quota_hold(
     reset_epoch_seconds: u64,
 ) {
     let message = format!(
-        "Pull request handoff is held because the pull request could not be read; \
-         `graphql` reads may resume at {}; the clock resumes this run automatically after the \
+        "Pull request handoff is held on GitHub API quota; \
+         quota resets at {}; the clock resumes this run automatically after the \
          reset, or run `orbit job resume {run_id}`.",
         github_quota_reset_text(reset_epoch_seconds)
     );
