@@ -94,7 +94,7 @@ remaining criteria or the unreadability reason.
 Operator approval and operator merges follow separate rules:
 
 - Claimed handoff approval (`workflow.distributed_completion = "review"` or
-  **Approve handoff**) accepts a readable shortfall: it is exempt from the
+  **Approve for landing**) accepts a readable shortfall: it is exempt from the
   unmet-criteria hold, records no `unmet_criteria_met_by_pipeline` entry,
   and skips the Bubblewrap preflight; outstanding post-deploy criteria still
   hold completion in `review`.

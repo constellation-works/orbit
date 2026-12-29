@@ -8,7 +8,10 @@
 use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
 use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_exec::{EnvironmentMode, ExecRequest, ExecutionResult, StdinMode};
-use orbit_tools::github_cli::{LogReadBounds, RunLogRequests, read_run_log_guarded};
+use orbit_tools::github_cli::{
+    LogReadBounds, RunLogRequests, SOURCE_JOB_API_LOG, read_run_log_guarded,
+    with_older_cli_log_retry_budget,
+};
 use orbit_tools::github_quota::GithubCaller::{Agent, Background, Delivery};
 use orbit_tools::github_quota::{
     self, GithubCaller, GithubQuotaPolicy, GithubQuotaStatus, GithubQuotaStore,
@@ -33,7 +36,8 @@ const AMBIGUOUS_RELEASE_PAYLOADS: [&[u8]; 2] = [
 ];
 
 /// A fake `gh` that logs every call and answers the rate-limit endpoint from
-/// `rate_limit` and every other call from `answer` (`ok`, `empty` or `throttle`).
+/// `rate_limit` and every other call from `answer` (`ok`, `empty`, `throttle`,
+/// or `older-cli-job-log`).
 struct FakeGh {
     dir: TempDir,
 }
@@ -66,6 +70,7 @@ impl FakeGh {
                empty-then-throttle) case \"$*\" in *--log*) exit 0 ;; esac; echo 'gh: API rate limit exceeded for user ID 42. (HTTP 403)' >&2; exit 1 ;;\n\
                empty-then-ignore-term) case \"$*\" in *--log*) exit 0 ;; esac; trap '' TERM; sleep 30; exit 0 ;;\n\
                fallback-job-timeout) case \"$*\" in *--log-failed*) exit 0 ;; *actions/jobs/9/logs*) sleep 30; exit 0 ;; *actions/jobs/10/logs*) echo 'later job log'; exit 0 ;; esac ;;\n\
+               older-cli-job-log) case \"$*\" in *--allow-escape-sequences*) echo 'unknown flag: --allow-escape-sequences' >&2; exit 1 ;; *actions/jobs/*/logs*) echo 'older cli job log'; exit 0 ;; *--log*) exit 0 ;; esac ;;\n\
                log-then-ignore-term) case \"$*\" in *--log*) echo 'log line'; exit 0 ;; esac; trap '' TERM; sleep 30; exit 0 ;;\n\
              esac\n\
              echo '{{}}'\n",
@@ -1792,7 +1797,8 @@ fn timed_out_fallback_job_log_is_typed_and_stops_after_first_candidate() {
         gh.calls(),
         vec![
             "run view 123 --repo acme/orbit --log-failed".to_string(),
-            "api --method GET repos/acme/orbit/actions/jobs/9/logs".to_string(),
+            "api --method GET --allow-escape-sequences repos/acme/orbit/actions/jobs/9/logs"
+                .to_string(),
         ],
         "timed-out first job log must stop the fallback loop"
     );
@@ -1828,4 +1834,103 @@ fn budgeted_run_metadata_read_ends_at_its_budget_when_gh_ignores_sigterm() {
         gh.calls()
     );
     assert!(read.log.text.contains("log line"), "{:?}", read.log.text);
+}
+
+/// Regression [ORB-43293]: an older `gh` rejects `--allow-escape-sequences`
+/// locally, before any HTTP call. The job-log retry strips the flag inside the
+/// read already admitted, so that guard runs once, the retry keeps the original
+/// deadline, and one call above the agent reserve still returns the log while
+/// debiting core by 1.
+#[test]
+fn older_cli_job_log_retry_admits_once_and_succeeds_at_the_reserve_boundary() {
+    const BUDGET_MS: u64 = 5_000;
+    const ADVANCE_MS: u64 = 1_200;
+    let (f, gh) = (QuotaFixture::new(), FakeGh::new("{}", "older-cli-job-log"));
+    let (_, acct) = gh.view_req(None);
+    let reserve = f.policy.reserve_calls(Agent, RESOURCE_CORE, 5_000);
+    // The empty run-scoped read is admitted first. What remains is one call
+    // above the reserve: the job log spends it, and a second admission would
+    // be refused.
+    let seed_remaining = reserve + 2;
+    let reset = now() + 1_800;
+    f.seed(&acct, now(), seed_remaining, reset);
+    let run_view = json!({
+        "run_id": 123,
+        "failed_jobs": [
+            {"job_id": 9, "name": "test", "status": "completed", "conclusion": "failure"}
+        ]
+    });
+    let requests =
+        budgeted_run_requests(&gh, json!({"run": "123", "repo": "acme/orbit"}), BUDGET_MS);
+
+    let guards = AtomicUsize::new(0);
+    let job_log_guards = AtomicUsize::new(0);
+    let (read, timeouts) = github_quota::with_fixed_clock(|| {
+        with_older_cli_log_retry_budget(Duration::from_millis(ADVANCE_MS), || {
+            f.scoped(|| {
+                read_run_log_guarded(
+                    &orbit_common::Env::capture(),
+                    &requests,
+                    LogReadBounds::new(4096),
+                    Some(&run_view),
+                    &|request| {
+                        guards.fetch_add(1, Ordering::SeqCst);
+                        if request
+                            .args
+                            .iter()
+                            .any(|arg| arg.contains("/actions/jobs/") && arg.ends_with("/logs"))
+                        {
+                            job_log_guards.fetch_add(1, Ordering::SeqCst);
+                        }
+                        github_quota::admit_gh_request_within_budget(
+                            &orbit_common::Env::capture(),
+                            Agent,
+                            request,
+                        )
+                    },
+                )
+            })
+        })
+    });
+
+    let read = read.expect("older gh job log is served after one admission");
+    assert_eq!(read.source, SOURCE_JOB_API_LOG);
+    assert!(
+        read.log.text.contains("older cli job log"),
+        "{:?}",
+        read.log.text
+    );
+    assert_eq!(
+        (
+            guards.load(Ordering::SeqCst),
+            job_log_guards.load(Ordering::SeqCst)
+        ),
+        (2, 1),
+        "run-scoped read once, job-log admission once: {:?}",
+        gh.calls()
+    );
+    assert_eq!(
+        gh.calls(),
+        vec![
+            "run view 123 --repo acme/orbit --log-failed".to_string(),
+            "api --method GET --allow-escape-sequences repos/acme/orbit/actions/jobs/9/logs"
+                .to_string(),
+            "api --method GET repos/acme/orbit/actions/jobs/9/logs".to_string(),
+        ]
+    );
+    let core = f.core(&acct, now());
+    assert_eq!(
+        (core.remaining, core.calls.agent, core.refused.agent),
+        (Some(reserve), 2, 0),
+        "job log debits one call, not two: {core:?}"
+    );
+    assert_eq!(
+        timeouts,
+        vec![
+            Some(BUDGET_MS),
+            Some(BUDGET_MS),
+            Some(BUDGET_MS - ADVANCE_MS)
+        ],
+        "retry keeps the admitted deadline's remainder"
+    );
 }

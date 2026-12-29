@@ -30,7 +30,7 @@ The MCP equivalent is `orbit.task.recover` action `retry_handoff` with `workspac
 `expected_candidate_commit`, `expected_base_commit`, `expected_latest_attempt`,
 `expected_latest_state`, `reason`, and `request_key`; the workspace is the
 owner's logical workspace ID or absolute checkout path. It is operator-only and
-unavailable inside a managed run. The dashboard's **Retry landing** uses the
+unavailable inside a managed run. The dashboard's **Try landing again** uses the
 same expectations and keeps its replay key in browser storage.
 
 After a lost reply, reuse the key and exact inputs: the durable receipt reserves

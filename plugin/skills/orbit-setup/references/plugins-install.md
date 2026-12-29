@@ -224,10 +224,11 @@ A boolean's explicit value needs `=`: `--kebab-case value` never takes
 `value` as the flag's, so a boolean flag can precede a positional argument.
 
 Only an enabled, loading plugin has a group. `orbit <ns>` for a disabled one
-is an unknown command, not a silent no-op; `orbit --help` lists the
-machine's groups under `Plugins:`. A plugin switched off in the current
-workspace keeps its group, and a call refuses with
-`plugin_disabled_in_workspace`.
+is an unknown command, not a silent no-op. `orbit --help` lists the machine's
+groups under one `Plugins:` heading; with more than ten groups, the heading
+numbers its sections, `Plugins 1:`, `Plugins 2:` and so on, each holding up to
+ten. A plugin switched off in the current workspace keeps its group, and a call
+refuses with `plugin_disabled_in_workspace`.
 
 ## The dashboard's Plugins tab
 

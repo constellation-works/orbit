@@ -70,6 +70,14 @@ dashboard shows it under **Held for review**, and the run's `complete_pr` step
 succeeds with the task in `held_task_ids`. Approve it like any review task:
 merge the PR, then `orbit task update <id> --approve`.
 
+An owner-landing hold on a claimed leaf is the exception: the Overview
+**Held for review** row is hidden only while the current stopped landing is
+the run named by the hold and Delivery shows that same hold as held for a
+person. If approval is withdrawn, Delivery shows the withdrawal and Overview
+keeps the current completion hold under **Held for review**, even when the
+stopped landing and hold name the same run. The independent task-history entry
+remains visible in either case.
+
 A held claimed leaf (an owner landing under
 `workflow.distributed_completion = "done"`) ends its run `held`
 (`delivery_completion_held`), not `failed`. It is an exception only to that
@@ -132,7 +140,7 @@ authority, and nothing it sends changes what the owner requires.
 
 | Value | Behavior |
 |---|---|
-| `review` | Every accepted handoff waits for an operator's **Approve handoff** on the owner's dashboard before anything lands. |
+| `review` | Every accepted handoff waits for an operator's **Approve for landing** on the owner's dashboard before anything lands. |
 | `done` | Acceptance authorizes the handoff and the owner's landing pipeline merges and completes it, as `--complete` does for owner tasks. |
 
 Set it in the owner's workspace, from its registered checkout:
@@ -153,7 +161,7 @@ Revert by writing `review`; since landing rechecks the key, this stops
 owner-policy-authorized handoffs not yet landed, but not one an operator
 already approved (it lands through the operator authorization path). Claims
 admitted before opting in keep their `review` contract and still need
-**Approve handoff**.
+**Approve for landing**.
 
 `done` changes only who authorizes completion. Every gate captured at
 admission still holds: the owner's required validation commands, any review
@@ -209,7 +217,7 @@ The preflight does not read an unreadable report, so that report follows this
 path. If the evidence observed after a merge falls short of the anticipated
 evidence, the same post-merge hold applies.
 
-An operator's approval of the handoff (`review` policy or **Approve handoff**)
+An operator's approval of the handoff (`review` policy or **Approve for landing**)
 accepts a readable shortfall: it is exempt from the unmet-criteria hold and
 writes no `unmet_criteria_met_by_pipeline` entry, while outstanding
 post-deploy measurements still hold completion in `review`. It also skips

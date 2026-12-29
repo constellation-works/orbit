@@ -436,7 +436,10 @@ root only inside the plugin's `{{plugin_state}}` (§4.3) [ORB-12778].
 
 - Grant and build witnesses use private files. The loader requires an owner-only regular file
   and host-owned, non-symlink directories beneath the global root. Reauthorization replaces
-  a regular witness with owner-only permissions.
+  a regular witness with owner-only permissions. When other users can write to one of
+  these directories, the refusal leaves its mode alone and names the directory and the `chmod`
+  that repairs it, and says to check what was written there meanwhile; both doctor commands show
+  the same text.
 - An enabled row with no witness is refused, even without grants. Witnesses are not back-filled
   from existing rows; re-run `orbit plugin enable <ns>` (with its required grants) to authorize
   a legacy installation. A new disabled install records a disabled, empty-grant witness.
@@ -565,15 +568,17 @@ call to a running server [ORB-40900].
 - *Files changed outside `add` and `upgrade`.* The plugin is inactive and its diagnostic names
   both digests. A runtime that already loaded it refuses the call the same way and ends its
   `mcp` servers. `orbit plugin enable <ns>` grants the files as they are; when `plugin.yaml`
-  itself changed, reinstall first. The dashboard's re-enable refuses changed files.
-- *Files changed by `add` or `upgrade`.* The command is the grant for the new files when they
-  ask for no more permissions, and it reports the change with both digests (`code_change` in
-  JSON). A widening leaves the new files ungranted until `enable`. A running `mcp` server
+  itself changed, reinstall first. The dashboard's re-enable refuses changed or explicitly ungranted files.
+- *Files changed by `add` or `upgrade`.* The command grants the new files when they
+  ask for no more permissions and the previous files were granted (or a legacy plugin without a
+  file record was enabled). It reports the change with both digests (`code_change` in JSON). A
+  widening or ungranted previous files leave the new files ungranted until `enable`. A running `mcp` server
   started from the old files is replaced on the next call.
 - *Programs outside the folder*, such as one in `~/.cargo/bin`: a `requires.programs` entry or
   an absolute `backend.command`. The witness records their digests at each consent. A changed
-  one is reported by `orbit doctor` (`plugin-files`) and `orbit plugin doctor`, and the plugin
-  keeps running. This is a recorded [deviation](./4_decisions.md#a-grant-covers-the-files-in-the-plugins-folder).
+  or unreadable one is reported by `orbit doctor` (`plugin-files`) and `orbit plugin doctor`,
+  and the plugin stays active. A followed program's removed version is not reported while its
+  link leads to a program the plugin may run. This is a recorded [deviation](./4_decisions.md#a-grant-covers-the-files-in-the-plugins-folder).
 - *Grants from before the digest was recorded.* The plugin keeps running and both doctors ask
   for `orbit plugin enable <ns>`, which keeps the recorded permissions. The next `add` or
   `upgrade` records the folder's digest too.

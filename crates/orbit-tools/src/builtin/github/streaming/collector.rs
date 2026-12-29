@@ -11,6 +11,7 @@ use super::selection::{
 };
 use crate::builtin::github::diagnostic;
 use crate::builtin::github::nextest_regions::NextestRegions;
+use crate::builtin::github::terminal::TerminalFilter;
 
 /// Incrementally retain the head/tail excerpt and checkout evidence from a
 /// potentially large log. `scan_limit` makes incomplete identity explicit
@@ -25,7 +26,12 @@ use crate::builtin::github::nextest_regions::NextestRegions;
 /// lookbehind, a bounded 4 KiB input batch, and bounded original line-prefix
 /// context for selection boundaries are retained. `finish` processes the last
 /// partial batch before rendering.
+///
+/// Terminal control sequences are removed as bytes arrive, so the excerpt, the
+/// evidence, the byte and line coordinates and `total_bytes` all describe the
+/// log without them.
 pub struct StreamedLogCollector {
+    terminal: TerminalFilter,
     max_bytes: usize,
     /// How much of the budget the head window may keep; the rest is the tail.
     head_bytes: usize,
@@ -101,6 +107,7 @@ impl StreamedLogCollector {
 
     fn with_head_bytes(max_bytes: usize, head_bytes: usize, max_evidence_lines: usize) -> Self {
         Self {
+            terminal: TerminalFilter::default(),
             max_bytes,
             head_bytes,
             head: Vec::with_capacity(head_bytes),
@@ -133,8 +140,9 @@ impl StreamedLogCollector {
     }
 
     pub fn push(&mut self, chunk: &[u8]) {
-        self.total_bytes = self.total_bytes.saturating_add(chunk.len());
-        let mut remaining = chunk;
+        let text = self.terminal.filter(chunk);
+        self.total_bytes = self.total_bytes.saturating_add(text.len());
+        let mut remaining = text.as_ref();
         while !remaining.is_empty() {
             let take = (STREAM_BATCH_BYTES - self.pending.len()).min(remaining.len());
             self.pending.extend_from_slice(&remaining[..take]);
@@ -394,6 +402,10 @@ impl StreamedLogCollector {
     pub fn finish(mut self) -> StreamedLog {
         // Include the short stream or final partial batch in every collector
         // and both retained windows before rendering or checking completeness.
+        if let Some(held) = self.terminal.finish() {
+            self.total_bytes = self.total_bytes.saturating_add(1);
+            self.pending.push(held);
+        }
         self.flush_pending(true);
         if let Some(selection) = self.selection.clone()
             && selection.needs_line_mode()

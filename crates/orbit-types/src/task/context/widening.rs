@@ -8,12 +8,18 @@
 //! [`ContextFilesWidening`] naming the step that introduced the paths. Its note
 //! is the same record as JSON, for people and older binaries.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use crate::task::{TaskDecision, TaskHistoryEntry};
 
 /// History event recording selectors appended for agent-changed paths.
 pub const CONTEXT_FILES_WIDENED_EVENT: &str = "context_files_widened";
+
+/// History event recording that admission took recovery-added selectors off a
+/// task because its published candidate does not need them.
+pub const RECOVERY_CONTEXT_RECONCILED_EVENT: &str = "recovery_context_reconciled";
 
 /// The kind of agent step whose change a widening covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,4 +87,49 @@ impl ContextFilesWidening {
     fn from_legacy_note(note: &str) -> Option<Self> {
         serde_json::from_str(note).ok()
     }
+}
+
+/// The selectors a [`RECOVERY_CONTEXT_RECONCILED_EVENT`] entry released, or
+/// `None` for another event or an unreadable note.
+#[must_use]
+pub fn released_recovery_selectors(entry: &TaskHistoryEntry) -> Option<Vec<String>> {
+    if entry.event != RECOVERY_CONTEXT_RECONCILED_EVENT {
+        return None;
+    }
+    let note: serde_json::Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
+    note.get("selectors")?
+        .as_array()?
+        .iter()
+        .map(|selector| selector.as_str().map(str::to_string))
+        .collect()
+}
+
+/// The selectors a failed step's recovery added that no later entry of
+/// `history` took over or released, each with the run and the time of its
+/// last addition. Only Orbit's own entries count. `None` when one of them
+/// cannot be read, since it could name any selector.
+#[must_use]
+pub fn outstanding_recovery_selectors(
+    history: &[TaskHistoryEntry],
+) -> Option<BTreeMap<String, (String, DateTime<Utc>)>> {
+    let mut outstanding = BTreeMap::new();
+    for entry in history.iter().filter(|entry| entry.by == "system") {
+        if entry.event == CONTEXT_FILES_WIDENED_EVENT {
+            let widening = ContextFilesWidening::from_entry(entry)?;
+            let recovery = widening.step == ContextWideningStep::Recovery
+                && widening.activity == "step_failure_recovery";
+            for selector in widening.selectors {
+                if recovery {
+                    outstanding.insert(selector, (widening.run_id.clone(), entry.at));
+                } else {
+                    outstanding.remove(&selector);
+                }
+            }
+        } else if entry.event == RECOVERY_CONTEXT_RECONCILED_EVENT {
+            for selector in released_recovery_selectors(entry)? {
+                outstanding.remove(&selector);
+            }
+        }
+    }
+    Some(outstanding)
 }

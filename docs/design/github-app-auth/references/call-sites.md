@@ -72,9 +72,9 @@ above.
 | .../vcs/operations/pr/queries.rs:401 / :408 | `gh api graphql` statusCheckRollup + `isRequired` + `checkSuites{checkRuns(filterBy...)}` (pr.required_checks) | Deadline::execute / execute_with_transient_retry | gh_env | required-check gating (Checks read) |
 | .../vcs/operations/pr/status_rollup.rs:136 (via local `run_gh` :477, spawns :484/:492) | `gh api graphql` `prStatusRollup` paged statusCheckRollup; fallback REST `repos/{owner}/{repo}/commits/{head}/check-runs?filter=latest` (:265) and `.../commits/{head}/status` (:275) via `get_json` (:439) | Deadline::execute / execute_with_transient_retry | gh_env | pr.status rollup (Checks read) |
 | .../vcs/operations/pr/create.rs:42 | `gh pr create --title --body --base --head [--draft] [--label] [--reviewer]` | `execute` -> run_vcs_process | gh_env | pr_open (`pr.labels`, `pr.reviewers`) |
-| .../vcs/operations/pr/edit_body.rs:22 | `gh pr edit <n> --body` | execute | gh_env | PR body refresh |
-| .../vcs/operations/pr/labels.rs:47 | `gh label create <label>` | execute_with_transient_retry | gh_env | task-derived labels |
-| .../vcs/operations/pr/labels.rs:85 | `gh pr edit <n> --add-label ...` | execute_with_transient_retry | gh_env | task-derived labels |
+| .../vcs/operations/pr/edit_body.rs:25 | `gh api repos/{owner}/{repo}/pulls/{n} --method PATCH --raw-field body=` | execute | gh_env | PR body refresh |
+| .../vcs/operations/pr/labels.rs:48 | `gh label create <label>` | execute_with_transient_retry | gh_env | task-derived labels |
+| .../vcs/operations/pr/labels.rs:89 | `gh api repos/{owner}/{repo}/issues/{n}/labels --method POST --raw-field labels[]= ...` | execute_with_transient_retry | gh_env | task-derived labels |
 | .../vcs/operations/pr/ready.rs:22 | `gh pr ready <n>` | execute | gh_env | draft recovery |
 | .../vcs/operations/pr/mutations.rs:32 | `gh pr close <n> --comment` (pr.close) | execute | gh_env | superseded PR close |
 | .../vcs/operations/pr/mutations.rs:68 | `gh api repos/{owner}/{repo}/pulls/{n}/update-branch --method PUT -f expected_head_sha=` (pr.update_branch) | execute | gh_env | base refresh |

@@ -1397,6 +1397,41 @@ sys.exit(3)
                 self.assertNotIn("exited without signaling completion", result.stderr)
                 self.assertNotIn("FAILED", result.stderr)
 
+    def test_progress_lines_appear_while_the_first_guard_still_runs(self):
+        """A slow first guard holds every buffered output, not the progress lines.
+
+        The first guard ends only after it reads, from the run's own stderr,
+        a later guard's finish line and a line naming itself as still running."""
+        self.prepare_ci()
+        slow, fast = "check-orphan-modules.sh", "check-doc-links.py"
+        stderr = self.root / "stderr"
+        self.write_executable(self.scripts / script_path(slow), f'''#!/usr/bin/env python3
+import re, sys, time
+deadline = time.monotonic() + 60
+while time.monotonic() < deadline:
+    seen = open({str(stderr)!r}).read()
+    if (re.search(r"^ci-guardrails-progress: {re.escape(fast)} finished in [0-9]+ s$", seen, re.M)
+            and re.search(r"^ci-guardrails-progress: still running:.* {re.escape(slow)}( |$)", seen, re.M)):
+        sys.exit(0)
+    time.sleep(0.05)
+sys.exit(3)
+''')
+        with stderr.open("w") as stream:
+            result = subprocess.run(
+                ["/bin/bash", str(self.scripts / "ci/ci-guardrails.sh"), "--static"],
+                env=dict(self.env, ORBIT_GUARD_PROGRESS_SECONDS="1"),
+                text=True, stdout=subprocess.PIPE, stderr=stream, timeout=120,
+            )
+        logged = stderr.read_text()
+        self.assertEqual(result.returncode, 0, logged)
+        finished = re.search(rf"^ci-guardrails-progress: {re.escape(slow)} finished in [0-9]+ s$", logged, re.M)
+        self.assertIsNotNone(finished, logged)
+        # The buffered output still follows every progress line, in launch order.
+        buffered = [logged.index(f"\nci-guardrails: {name} ") for name in (slow, fast)]
+        self.assertLess(finished.start(), buffered[0], logged)
+        self.assertLess(buffered[0], buffered[1], logged)
+        self.assertNotIn("ci-guardrails-progress:", logged[buffered[0]:])
+
     def test_failed_stdout_is_mirrored_before_guard_boundary(self):
         self.prepare_ci()
         diagnostic = "STD-11 §R11 docs/example.md: paragraph is too long"

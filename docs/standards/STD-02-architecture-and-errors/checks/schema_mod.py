@@ -1,17 +1,19 @@
 """STD-02 §R53: a `schema/mod.rs` defines no function, struct or enum.
 
-Run from the repository root. Walks the tree (skipping `.git`, `target` and
-`node_modules`) for every `schema/mod.rs`, removes comments and string and
-character literals, and reports each line that declares `fn`, `struct` or
-`enum` under any visibility, qualifier or ABI. Exits 0 when clean, 1 with
-findings and 2 when a directory or file cannot be read.
+Run from the repository root. Asks git for every tracked or new
+`schema/mod.rs` (skipping ignored files, `target` and `node_modules`), removes
+comments and string and character literals, and reports each line that declares
+`fn`, `struct` or `enum` under any visibility, qualifier or ABI. Exits 0 when
+clean, 1 with findings and 2 when git cannot list the files or a file that
+exists cannot be read. A file that is gone by the time it is read is skipped.
 """
 
 import os
 import re
+import subprocess
 import sys
 
-SKIP = {".git", "target", "node_modules"}
+SKIP = {"target", "node_modules"}
 RAW = re.compile(r'[bc]?r(#*)"')
 CHAR = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n\r])|[^'\\\n\r])'")
 DECL = re.compile(r"(?<![\w#])(?:fn|struct|enum)\s+(?:r#)?[^\W\d]\w*")
@@ -79,23 +81,46 @@ def strip(text):
     return "".join(out)
 
 
+def listed():
+    """Every tracked or new `schema/mod.rs`, from git, outside the skipped folders."""
+    listing = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+         "--", ":(glob)**/schema/mod.rs"],
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout.decode("utf-8")
+    return sorted(
+        path for path in set(listing.split("\0")) if path and SKIP.isdisjoint(path.split("/"))
+    )
+
+
+def is_gone(path):
+    """True when nothing is at `path`; an error other than that is not an answer."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def main():
+    try:
+        paths = listed()
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError) as err:
+        print(f"schema_mod: cannot list the files with git: {err}", file=sys.stderr)
+        return 2
+
     failed = []
-
-    def on_error(err):
-        failed.append(err)
-
     found = False
-    for dirpath, dirnames, filenames in os.walk(".", onerror=on_error):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP)
-        if os.path.basename(dirpath) != "schema" or "mod.rs" not in filenames:
-            continue
-        path = os.path.relpath(os.path.join(dirpath, "mod.rs"))
+    for path in paths:
         try:
             with open(path, encoding="utf-8") as f:
                 text = f.read()
         except (OSError, UnicodeDecodeError) as err:
-            failed.append(err)
+            if not is_gone(path):
+                failed.append(err)
             continue
         seen = set()
         stripped = strip(text)

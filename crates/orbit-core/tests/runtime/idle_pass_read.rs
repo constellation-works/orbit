@@ -3,8 +3,10 @@
 //! nor blocked recovery may cost anything per finished task or run.
 
 use chrono::{Duration, Utc};
+use orbit_common::OrbitError;
 use orbit_core::app::automation::evaluate_routine;
 use orbit_core::app::task::{self, TaskAddParams};
+use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_core::runtime::{JobRuns, Run};
 use orbit_store::contract::{TaskCandidates, TaskListFilter};
 use orbit_store::maintenance::task_registry::task_registry_path;
@@ -60,11 +62,36 @@ impl<S: tracing::Subscriber> Layer<S> for Reads {
             fn record_u64(&mut self, field: &Field, value: u64) {
                 if matches!(field.name(), "indexed_tasks" | "listed_runs") {
                     self.0.add(field.name(), value);
+                    if field.name() == "indexed_tasks" {
+                        self.0.add("index_snapshots", 1);
+                    }
                 }
             }
             fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
         }
         event.record(&mut Sizes(self));
+    }
+}
+
+struct MergeForge {
+    merged: Mutex<Option<MergedPullRequest>>,
+}
+
+impl TaskPrForge for MergeForge {
+    fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        Ok(Vec::new())
+    }
+
+    fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
+        Ok(self.merged.lock().unwrap().iter().cloned().collect())
+    }
+
+    fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
+        Ok("orbit-bot".into())
+    }
+
+    fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
+        Ok(())
     }
 }
 
@@ -191,9 +218,16 @@ fn an_idle_pass_reads_no_more_on_a_long_history_than_on_a_short_one() {
         assert!(!long[step].is_empty(), "{step} reads something: {long:#?}");
     }
     let blocked = &long["blocked_recovery"];
-    assert!(
-        blocked.get("indexed_tasks").is_some_and(|tasks| *tasks > 0),
-        "the counters see blocked recovery read its one blocked task: {long:#?}"
+    assert_eq!(
+        blocked.get("index_snapshots").copied().unwrap_or_default(),
+        2,
+        "an idle blocked_recovery pass takes one snapshot for expire_recovery_waits \
+         and one blocked_rows() snapshot shared by recheck and recovery views: {long:#?}"
+    );
+    assert_eq!(
+        blocked.get("indexed_tasks").copied().unwrap_or_default(),
+        2,
+        "each of the two open-index snapshots sees only the single blocked task: {long:#?}"
     );
     assert_eq!(
         blocked.get("listed_runs").copied().unwrap_or_default(),
@@ -201,6 +235,96 @@ fn an_idle_pass_reads_no_more_on_a_long_history_than_on_a_short_one() {
         "with every episode decided, no finished recovery run is read"
     );
     assert_eq!(short, long);
+}
+
+fn a_blocked_recovery_tick_rereads_blocked_rows_only_when_recheck_settles_a_task() {
+    let mut fx = fixture_with_config("[decision_channel]\nenabled = true\n");
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=Orbit Test",
+            "-c",
+            "user.email=orbit-test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "seed",
+        ][..],
+    ] {
+        let status = crate::git_test_support::command()
+            .args(args)
+            .current_dir(&fx.repo)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+    let stayed_blocked = fx.task(&[]);
+    fx.escalate(&stayed_blocked);
+    let merged_task = fx.task(&[]);
+    fx.record_pull_request(&merged_task, 17);
+    fx.escalate(&merged_task);
+
+    let forge = Arc::new(MergeForge {
+        merged: Mutex::new(None),
+    });
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
+    let now = Utc::now();
+
+    // Nothing settles: blocked_rows() runs once and is shared with blocked_recovery_views.
+    let idle = counted(|| {
+        let tick = task::run_blocked_task_recovery_tick(&fx.runtime, now).unwrap();
+        assert_eq!(tick.skipped, None);
+        assert!(tick.rechecked.is_empty() && tick.settled.is_empty() && tick.dispatched.is_empty());
+    });
+    assert_eq!(
+        idle.get("index_snapshots").copied().unwrap_or_default(),
+        2,
+        "idle tick takes one backlog snapshot and one shared blocked_rows() snapshot: {idle:#?}"
+    );
+    assert_eq!(
+        idle.get("indexed_tasks").copied().unwrap_or_default(),
+        4,
+        "both snapshots see the two blocked tasks: {idle:#?}"
+    );
+
+    // Recheck settles one task: blocked_rows() is re-read before deciding recovery dispatch.
+    *forge.merged.lock().unwrap() = Some(MergedPullRequest {
+        pull: ForgePullRequest {
+            number: 17,
+            head_branch: format!("orbit/{merged_task}-0123abcd"),
+            body: format!("Delivers {merged_task}."),
+            author: "orbit-bot".into(),
+        },
+        url: "https://github.com/owner/repo/pull/17".into(),
+        base_branch: "main".into(),
+        head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
+        merge_commit: "89abcdef0123456789abcdef0123456789abcdef".into(),
+        merged_at: now,
+    });
+    let settled = counted(|| {
+        let tick =
+            task::run_blocked_task_recovery_tick(&fx.runtime, now + Duration::minutes(1)).unwrap();
+        assert_eq!(tick.skipped, None);
+        assert_eq!(tick.rechecked.len(), 1, "{tick:?}");
+        assert_eq!(tick.rechecked[0].task_id, merged_task);
+        assert!(tick.settled.is_empty() && tick.dispatched.is_empty());
+    });
+    assert_eq!(
+        settled.get("index_snapshots").copied().unwrap_or_default(),
+        3,
+        "tick that settles a task re-reads blocked_rows() after recheck: {settled:#?}"
+    );
+    assert_eq!(
+        settled.get("indexed_tasks").copied().unwrap_or_default(),
+        5,
+        "backlog and recheck see 2 blocked tasks; the post-recheck re-read sees 1: {settled:#?}"
+    );
+    assert_eq!(fx.status(&merged_task), "done");
+    assert_eq!(fx.status(&stayed_blocked), "blocked");
 }
 
 /// The narrower freshness scan of an open read never changes its answer.
@@ -283,5 +407,6 @@ fn task_envelope(dir: &Path, id: &str) -> PathBuf {
 crate::scenario_table!(
     idle_pass_read_scenarios,
     an_open_task_read_answers_as_the_ordinary_read_whatever_the_index_holds,
-    an_idle_pass_reads_no_more_on_a_long_history_than_on_a_short_one
+    an_idle_pass_reads_no_more_on_a_long_history_than_on_a_short_one,
+    a_blocked_recovery_tick_rereads_blocked_rows_only_when_recheck_settles_a_task
 );

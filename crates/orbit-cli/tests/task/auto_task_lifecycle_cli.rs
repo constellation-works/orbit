@@ -1046,8 +1046,10 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() ->
     };
 
     // CLI: the waiver exits zero and carries the tool problem as a warning.
+    // The deferral names the runnable libtest that replays this row natively,
+    // as the other deferrals do: a bare `<module>::<test>` with no annotation.
     fail_active_batch("fixture-failed-batch");
-    if defer_confined_answer("auto_task_lifecycle_cli::auto_task_lifecycle_and_recovery (waiver)") {
+    if defer_confined_answer("auto_task_lifecycle_cli::auto_task_lifecycle_and_recovery") {
         return RowOutcome::Deferred;
     }
     let cli = operator_json(

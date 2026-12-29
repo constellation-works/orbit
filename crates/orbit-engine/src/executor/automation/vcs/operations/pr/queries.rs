@@ -346,6 +346,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
     let (selector, pr_number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
     let identity_only = input["identity_only"] == true;
+    let no_rest_rollup = input["no_rest_rollup"] == true;
     let (fields, label) = if identity_only {
         (PR_WAIT_VIEW_FIELDS, "PR check-wait identity")
     } else {
@@ -376,7 +377,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
             label,
         )?
     };
-    let mut pull_request: Value =
+    let pull_request: Value =
         process_env
             .decode_forge_response(&result.stdout)
             .map_err(|error| {
@@ -384,16 +385,20 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
                     "private automation VCS PR status returned invalid JSON: {error}"
                 ))
             })?;
-    if !identity_only {
-        super::status_rollup::attach_status_check_rollup(
+    let mut response = json!({ "pull_request": pull_request });
+    if !identity_only
+        && let Some(reason) = super::status_rollup::attach_status_check_rollup(
             process_env,
             input,
             Path::new(workspace_path),
             pr_number,
-            &mut pull_request,
-        )?;
+            &mut response["pull_request"],
+            !no_rest_rollup,
+        )?
+    {
+        response["rollup_deferred"] = json!(reason);
     }
-    Ok(json!({ "pull_request": pull_request }))
+    Ok(response)
 }
 
 /// Which checks on a PR's head commit branch protection requires.
