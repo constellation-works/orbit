@@ -17,7 +17,7 @@ use crate::adapter::engine_host::runtime_host::{claims, executors, task_automati
 use crate::app::automation::{accepted_action_coverage, record_direct_landing_intent};
 use crate::app::resident::ResidentCycleEvent::ModelLaunched;
 use crate::app::resident::record_resident_cycle_event_for_run;
-use crate::app::task;
+use crate::app::{run, task};
 
 impl EngineHost<'_> {
     fn with_task_run_provenance<T>(&self, write: impl FnOnce() -> T) -> T {
@@ -150,7 +150,7 @@ impl RunLifecycle for EngineHost<'_> {
     }
 
     fn recorded_push(&self, run_id: &str) -> Result<Option<(u32, serde_json::Value)>, OrbitError> {
-        crate::app::run::recorded_push(self.runtime.host(), run_id)
+        run::recorded_push(self.runtime.host(), run_id)
     }
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {

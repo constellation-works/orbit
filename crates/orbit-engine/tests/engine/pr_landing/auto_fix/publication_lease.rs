@@ -277,7 +277,7 @@ fn resumed_run_leases_a_base_refresh_with_its_own_push() {
             let mut input = waited_auto_fix_input(&fx, 15, Some(5));
             input["run_id"] = json!("jrun-resumed");
             input["job_run_id"] = json!(RUN_ID);
-            super::super::complete_with_logical_clock(&host, &input).expect(case);
+            complete_with_logical_clock(&host, &input).expect(case);
             let refreshed = fx.remote_tip(BRANCH);
             assert_ne!(refreshed, fx.candidate, "{case}");
             assert_eq!(git(&fx.repo, &["merge-base", &tip, &refreshed]), tip);
