@@ -246,21 +246,34 @@ export function buildTaskDetail(task, context, drain = null) {
   const attentionSlot = el("div", { class: "task-attention-slot" });
   const holdRow = { node: null, note: null };
   let deliverySignature = null;
-  const paintHoldRow = (console) => {
+  const known = lastKnownConsole(task.id);
+  let claimReadState = known ? "ready" : "pending";
+  const paintHoldRow = (console, state = claimReadState) => {
     if (!holdRow.node) return;
+    const runId = task.completion_hold?.run_id || "?";
+    if (state === "pending") {
+      holdRow.node.hidden = false;
+      holdRow.note.textContent = `Hold recorded on run ${runId}. Reading delivery state…`;
+      return;
+    }
+    if (state === "failed") {
+      holdRow.node.hidden = false;
+      holdRow.note.textContent = `Hold recorded on run ${runId}. Delivery state could not be read; see Delivery to retry.`;
+      return;
+    }
     const claims = console?.claims || [];
     holdRow.node.hidden = deliveryShowsHold(claims, task.completion_hold, { completion: console?.completion ?? null });
     const claim = currentClaim(claims);
     const openClaim = Boolean(claim && (claim.unsettled === true || (claim.phase === "handed_off" && claim.unsettled !== false)));
-    const runId = task.completion_hold?.run_id || "?";
     holdRow.note.textContent = openClaim
       ? `Hold recorded on run ${runId}. See Delivery for the current attempt.`
       : `Run ${runId} was authorized to complete this task; approve it to finish.`;
   };
   const paintDelivery = (console) => {
+    claimReadState = "ready";
     // Hide the Overview hold row only when Delivery shows this same hold, and
     // point to Delivery instead of ordinary approval while a claim is open.
-    paintHoldRow(console);
+    paintHoldRow(console, "ready");
     // The age grows with every read and is shown nowhere.
     const signature = JSON.stringify(console, (key, value) => (key === "age_seconds" ? undefined : value));
     if (signature === deliverySignature) return;
@@ -271,7 +284,10 @@ export function buildTaskDetail(task, context, drain = null) {
     });
     attentionSlot.replaceChildren(...(warning ? [warning] : []));
   };
-  const known = lastKnownConsole(task.id);
+  const paintDeliveryError = () => {
+    claimReadState = "failed";
+    paintHoldRow(null, "failed");
+  };
   if (known) paintDelivery(known);
 
   if (showsEditor("acceptance_criteria")) {
@@ -476,6 +492,7 @@ export function buildTaskDetail(task, context, drain = null) {
   delivery.appendChild(buildDeliveryPanel(task.id, {
     onTaskChanged: () => refreshTasks(context),
     onConsole: paintDelivery,
+    onConsoleError: paintDeliveryError,
     onContent: (rendered) => detail.setTabAvailable("delivery", rendered),
     hold: task.completion_hold,
     pullRequest,

@@ -46,8 +46,9 @@ function feedbackNode({ text, kind, remedy }) {
 /// holds no claim for the task, which is the normal case; a replica checkout
 /// keeps it hidden too, since the owner machine holds claim state. `onContent`
 /// says whether there is anything to show, `onConsole` hands on every read that
-/// lands, and `hold` and `pullRequest` come from the task's record.
-export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole, hold, pullRequest } = {}) {
+/// lands, `onConsoleError` reports a failed read, and `hold` and `pullRequest`
+/// come from the task's record.
+export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole, onConsoleError, hold, pullRequest } = {}) {
   const container = el("div", { class: "delivery-panel" });
   const visit = captureWorkspaceVisit();
   const announce = (shown) => {
@@ -146,6 +147,7 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
     const note = feedbackNode({ text: [outcome?.text, detail].filter(Boolean).join(" "), kind: "error" });
     container.replaceChildren(note, retry);
     if (outcome) carryFocus(note);
+    onConsoleError?.(error);
     announce(true);
   };
 
