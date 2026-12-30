@@ -97,6 +97,21 @@ impl CrewEnvUnset {
     }
 }
 
+/// Deterministic configuration failure recorded when a pipeline worker exited
+/// before claiming its run because the effective configuration failed admission.
+///
+/// Stored on the run's persisted state so drain holds are decided from a typed
+/// fact rather than error-message text and lift automatically when the
+/// effective configuration changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerStartupConfigFailure {
+    /// SHA-256 digest of the effective configuration inputs that failed
+    /// admission when the worker exited.
+    pub config_fingerprint: String,
+    /// Concise configuration admission error observed for that snapshot.
+    pub error: String,
+}
+
 pipeline_state! {
     pub run_id: String,
     pub job_id: String,
@@ -272,6 +287,11 @@ pipeline_state! {
     /// resident cycle on this run; cleared once a valid checkpoint is accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resident_checkpoint_refusal: Option<ResidentCheckpointRefusal>,
+    /// Deterministic effective-configuration failure recorded when this run's
+    /// worker exited before claiming it. Absent on every other run and on runs
+    /// recorded before this fact existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_config_failure: Option<WorkerStartupConfigFailure>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -314,6 +334,7 @@ impl PipelineState {
             steering_rounds: BTreeMap::new(),
             auto_task: None,
             resident_checkpoint_refusal: None,
+            startup_config_failure: None,
             updated_at: Utc::now(),
         }
     }

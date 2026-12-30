@@ -149,6 +149,7 @@ pub(super) fn pipeline_worker_supervisor(
             rt.base().paths(),
             rt.base().environment().worker_launch_environment(),
         )
+        .with_config_reader(rt.base().environment().config().clone())
         .with_scope_environment(rt.base().environment().worker_scope_environment())
         .environment(rt.base().execution_env_policy().clone())
         .contained(limits)
