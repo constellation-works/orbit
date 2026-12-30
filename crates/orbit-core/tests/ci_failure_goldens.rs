@@ -2631,3 +2631,433 @@ fn ci_filing_at_workspace_scale_files_once_and_repeats_without_duplicates() {
         assert!(fids.contains(&e["task_id"].as_str().unwrap()), "{repeated}");
     }
 }
+
+fn dispatch_no_diagnostic_run(
+    run_id: u64,
+    job_id: u64,
+    checkout: &str,
+    log: &str,
+    job_name: &str,
+    step_name: &str,
+) -> Value {
+    json!({
+        "run_id": run_id,
+        "job_id": job_id,
+        "log_job_id": job_id,
+        "log_source": "job_api_log",
+        "log_source_complete": true,
+        "log_scope": "failed_step",
+        "log_source_jobs": [{
+            "job_id": job_id,
+            "name": job_name,
+            "conclusion": "failure",
+        }],
+        "checkout_identity": {
+            "state": "observed",
+            "provenance": {
+                "job_id": job_id,
+                "complete": true,
+            },
+        },
+        "workflow": "Windows compile",
+        "status": "completed",
+        "conclusion": "failure",
+        "event": "workflow_dispatch",
+        "url": format!("https://github.com/acme/orbit/actions/runs/{run_id}"),
+        "created_at": "2026-12-30T04:00:00Z",
+        "head_branch": "agent-main",
+        "ref_kind": "integration",
+        "event_reported_head_sha": checkout,
+        "current_ref_head_sha": checkout,
+        "actual_checkout_shas": [checkout],
+        "checkout_evidence": [format!("HEAD is now at {checkout}")],
+        "checkout_evidence_scope": "all",
+        "investigated": true,
+        "log_excerpt": log,
+        "log_truncated": false,
+        "diagnostic_unit": {
+            "kind": "runner_command",
+            "complete": true,
+            "text": log,
+            "returned_bytes": log.len(),
+            "step_attribution": "unattributed",
+            "job_id": job_id,
+            "step": step_name,
+        },
+        "failed_jobs": [{
+            "job_id": job_id,
+            "name": job_name,
+            "conclusion": "failure",
+            "failed_steps": [{
+                "name": step_name,
+                "conclusion": "failure",
+            }],
+        }],
+    })
+}
+
+fn no_diagnostic_evidence_input(runs: Vec<Value>, checkout: &str) -> Value {
+    evidence_input(
+        runs,
+        json!({
+            "heads": [{
+                "kind": "integration",
+                "branch": "agent-main",
+                "current_head_sha": checkout,
+            }],
+        }),
+    )
+}
+
+#[test]
+fn ci_no_diagnostic_lone_run_and_repeated_sweeps_do_not_fail_or_defer() {
+    if !isolated("ci_no_diagnostic_lone_run_and_repeated_sweeps_do_not_fail_or_defer") {
+        return;
+    }
+    let (_root, rt, c) = operator_fixture("");
+    let log = "##[group]Run probe\n##[endgroup]\n✗\n##[error]Process completed with exit code 1.\n";
+    let run_id = 52_655_970_698_u64;
+    let job_id = 162_952_384_576_u64;
+    let run = dispatch_no_diagnostic_run(
+        run_id,
+        job_id,
+        &c[0],
+        log,
+        "Windows compile",
+        "Compile probe",
+    );
+
+    // Repeat past the routine circuit breaker threshold (3).
+    for sweep in 1..=4 {
+        let out = file_input(&rt, no_diagnostic_evidence_input(vec![run.clone()], &c[0]))
+            .unwrap_or_else(|err| panic!("sweep {sweep} must succeed without error: {err}"));
+        assert_str(&out, "outcome", "current_failures");
+        assert_filed(&out, 0, &format!("sweep {sweep}"));
+        assert_eq!(out["pilot_candidate_count"], 0, "sweep {sweep}: {out}");
+        assert_empty(&out, "pilot_candidates", &format!("sweep {sweep}"));
+        assert_eq!(out["deferred_count"], 0, "sweep {sweep}: {out}");
+        assert_empty(&out, "deferred", &format!("sweep {sweep}"));
+        assert_len(&out, "no_diagnostic", 1);
+        assert_eq!(out["audit"]["no_diagnostic"], 1, "{out}");
+        assert_eq!(
+            out["audit"]["no_diagnostic_run_ids"],
+            json!([run_id]),
+            "{out}"
+        );
+        assert_eq!(
+            out["audit"]["no_diagnostic_job_ids"],
+            json!([job_id]),
+            "{out}"
+        );
+        let entry = &out["no_diagnostic"][0];
+        assert_str(entry, "outcome", "no_diagnostic");
+        assert_str(
+            entry,
+            "reason",
+            "selected evidence contains no concrete diagnostic",
+        );
+        assert_eq!(entry["run_id"], json!(run_id), "{entry}");
+        assert_eq!(entry["job_id"], json!(job_id), "{entry}");
+        assert_str(entry, "workflow", "Windows compile");
+        assert_str(entry, "head_branch", "agent-main");
+        assert_str(entry, "ref_kind", "integration");
+        assert_str(entry, "event", "workflow_dispatch");
+        assert_str(entry, "job", "Windows compile");
+        assert_str(entry, "step", "Compile probe");
+        assert_str(&entry["evidence_source"], "log_source", "job_api_log");
+        assert_eq!(
+            entry["evidence_source"]["log_job_id"],
+            json!(job_id),
+            "{entry}"
+        );
+        assert_eq!(
+            entry["evidence_source"]["log_source_complete"],
+            json!(true),
+            "{entry}"
+        );
+        assert_str(&entry["evidence_source"], "log_scope", "failed_step");
+        assert_eq!(
+            entry["evidence_source"]["log_source_jobs"][0]["job_id"],
+            json!(job_id),
+            "{entry}"
+        );
+        assert_str(
+            &entry["evidence_source"],
+            "diagnostic_unit_kind",
+            "runner_command",
+        );
+        assert_str(
+            &entry["evidence_source"],
+            "step_attribution",
+            "unattributed",
+        );
+        assert_str(
+            &entry["evidence_source"],
+            "checkout_identity_state",
+            "observed",
+        );
+        assert_str(&entry["evidence_source"], "checkout_sha", &c[0]);
+    }
+    assert!(
+        task::list_tasks(rt.stored()).unwrap().is_empty(),
+        "no-diagnostic run must create no task"
+    );
+    let incidents = orbit_core::app::audit::audit_failure_incidents(
+        rt.stored(),
+        &orbit_types::telemetry::incident::FailureIncidentQuery::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        incidents.affected_runs_by_class.get("deferred"),
+        None,
+        "{:?}",
+        incidents.incidents
+    );
+    assert_eq!(
+        incidents.affected_runs_by_class.get("unexpected"),
+        None,
+        "{:?}",
+        incidents.incidents
+    );
+
+    // Valid runner_failure_regions with no concrete diagnostic also reports no_diagnostic.
+    let mut regions_run = dispatch_no_diagnostic_run(
+        run_id + 1,
+        job_id + 1,
+        &c[0],
+        log,
+        "Windows compile",
+        "Compile probe",
+    );
+    regions_run["diagnostic_unit"] = json!({
+        "kind": "runner_failure_regions",
+        "complete": false,
+        "command_complete": true,
+        "selection_complete": true,
+        "text": log,
+        "returned_bytes": log.len(),
+        "command_bytes": log.len() + 100,
+        "retained_source_bytes": log.len(),
+        "omitted_bytes": 100,
+        "assertion_payload_omitted_bytes": 0,
+        "failure_anchor_count": 1,
+        "job_id": job_id + 1,
+        "step": "Compile probe",
+    });
+    let regions_out = file_input(&rt, no_diagnostic_evidence_input(vec![regions_run], &c[0]))
+        .expect("valid regions without concrete diagnostic must not fail");
+    assert_str(&regions_out, "outcome", "current_failures");
+    assert_filed(&regions_out, 0, "regions");
+    assert_str(
+        &regions_out["no_diagnostic"][0]["evidence_source"],
+        "diagnostic_unit_kind",
+        "runner_failure_regions",
+    );
+}
+
+#[test]
+fn ci_no_diagnostic_mixed_snapshot_files_and_dedupes_eligible_failures() {
+    if !isolated("ci_no_diagnostic_mixed_snapshot_files_and_dedupes_eligible_failures") {
+        return;
+    }
+    let (_root, rt, c) = operator_fixture("");
+    let no_diag_log =
+        "##[group]Run probe\n##[endgroup]\n✗\n##[error]Process completed with exit code 1.\n";
+    let no_diag = dispatch_no_diagnostic_run(
+        52_655_970_698,
+        162_952_384_576,
+        &c[0],
+        no_diag_log,
+        "Windows compile",
+        "Compile probe",
+    );
+    let mut push_red = failure("error: concrete push regression in parser", 1, &c[0]);
+    push_red["current_ref_head_sha"] = json!(c[0]);
+    let mut manual_red = dispatch_no_diagnostic_run(
+        52_655_970_699,
+        162_952_384_577,
+        &c[0],
+        "error: concrete manual dispatch regression in builder\n",
+        "Windows compile",
+        "Build",
+    );
+    manual_red["log_excerpt"] = json!("error: concrete manual dispatch regression in builder\n");
+
+    let runs = vec![no_diag, push_red, manual_red];
+    let first = file_input(&rt, no_diagnostic_evidence_input(runs.clone(), &c[0]))
+        .expect("mixed snapshot must succeed");
+    assert_str(&first, "outcome", "current_failures");
+    assert_filed(&first, 2, "mixed_first");
+    assert_eq!(first["pilot_candidate_count"], 2, "{first}");
+    assert_eq!(first["deferred_count"], 0, "{first}");
+    assert_len(&first, "no_diagnostic", 1);
+    assert_eq!(first["audit"]["no_diagnostic"], 1, "{first}");
+    assert_eq!(
+        first["no_diagnostic"][0]["run_id"],
+        json!(52_655_970_698_u64),
+        "{first}"
+    );
+    let filed_run_ids: Vec<u64> = arr(&first, "filed")
+        .iter()
+        .flat_map(|e| arr(e, "run_ids"))
+        .filter_map(Value::as_u64)
+        .collect();
+    assert!(!filed_run_ids.contains(&52_655_970_698), "{first}");
+    assert!(filed_run_ids.contains(&52_655_970_699), "{first}");
+    assert!(filed_run_ids.contains(&11), "{first}");
+    let pilot_run_ids: Vec<u64> = arr(&first, "pilot_candidates")
+        .iter()
+        .flat_map(|e| arr(e, "run_ids"))
+        .filter_map(Value::as_u64)
+        .collect();
+    assert!(!pilot_run_ids.contains(&52_655_970_698), "{first}");
+    assert!(pilot_run_ids.contains(&52_655_970_699), "{first}");
+
+    let first_task_ids: Vec<&str> = arr(&first, "filed")
+        .iter()
+        .filter_map(|e| e["task_id"].as_str())
+        .collect();
+    let second = file_input(&rt, no_diagnostic_evidence_input(runs, &c[0]))
+        .expect("repeated mixed snapshot must succeed");
+    assert_str(&second, "outcome", "current_failures");
+    assert_filed(&second, 0, "mixed_repeat");
+    assert_len(&second, "skipped_existing", 2);
+    assert_len(&second, "no_diagnostic", 1);
+    assert_eq!(second["audit"]["no_diagnostic"], 1, "{second}");
+    for e in arr(&second, "skipped_existing") {
+        assert!(
+            first_task_ids.contains(&e["task_id"].as_str().unwrap()),
+            "{second}"
+        );
+    }
+    assert_eq!(task::list_tasks(rt.stored()).unwrap().len(), 2);
+}
+
+#[test]
+fn ci_no_diagnostic_preserves_identity_completeness_and_region_protections() {
+    if !isolated("ci_no_diagnostic_preserves_identity_completeness_and_region_protections") {
+        return;
+    }
+    let (_root, rt, c) = operator_fixture("");
+    let log = "##[group]Run probe\n##[endgroup]\n✗\n##[error]Process completed with exit code 1.\n";
+    let base = |run_id: u64, job_id: u64| {
+        dispatch_no_diagnostic_run(
+            run_id,
+            job_id,
+            &c[0],
+            log,
+            "Windows compile",
+            "Compile probe",
+        )
+    };
+
+    let mut ambiguous_checkout = base(60_001, 70_001);
+    ambiguous_checkout["checkout_identity"]["state"] = json!("ambiguous");
+    ambiguous_checkout["actual_checkout_shas"] = json!([c[0], c[1]]);
+
+    let mut wrong_checkout_job = base(60_002, 70_002);
+    wrong_checkout_job["checkout_identity"]["provenance"]["job_id"] = json!(99_999);
+
+    let mut wrong_log_job = base(60_003, 70_003);
+    wrong_log_job["log_job_id"] = json!(99_999);
+
+    let mut wrong_fallback_log_job = base(60_004, 70_004);
+    wrong_fallback_log_job["log_source_jobs"][0]["job_id"] = json!(99_999);
+
+    let mut incomplete_log_source = base(60_005, 70_005);
+    incomplete_log_source["log_source_complete"] = json!(false);
+
+    let mut invalid_region = base(60_006, 70_006);
+    invalid_region["diagnostic_unit"] = json!({
+        "kind": "runner_failure_regions",
+        "complete": false,
+        "command_complete": true,
+        "selection_complete": true,
+        "text": log,
+        "returned_bytes": log.len(),
+        "command_bytes": log.len() + 10,
+        "retained_source_bytes": log.len(),
+        "omitted_bytes": 99,
+        "assertion_payload_omitted_bytes": 0,
+        "failure_anchor_count": 1,
+        "job_id": 70_006,
+        "step": "Compile probe",
+    });
+
+    for (label, run, expected_substr) in [
+        ("ambiguous checkout", ambiguous_checkout, "state=ambiguous"),
+        (
+            "wrong checkout provenance job",
+            wrong_checkout_job,
+            "provenance.job_id_matches=false",
+        ),
+        (
+            "wrong log job",
+            wrong_log_job,
+            "diagnostic evidence is not bound to the named job",
+        ),
+        (
+            "wrong fallback log job",
+            wrong_fallback_log_job,
+            "fallback log evidence belongs to a different or unknown job",
+        ),
+        (
+            "incomplete log source",
+            incomplete_log_source,
+            "job log source is incomplete",
+        ),
+        (
+            "invalid failure region",
+            invalid_region,
+            "failure regions have invalid completeness, omission accounting or attribution",
+        ),
+    ] {
+        let out = retryable_error_payload(
+            file_input(&rt, no_diagnostic_evidence_input(vec![run], &c[0]))
+                .expect_err(&format!("{label} must fail with retryable_error")),
+        );
+        assert_str(&out, "outcome", "retryable_error");
+        assert_str(&out["errors"][0], "stage", "registration");
+        assert_str(&out["errors"][0], "operation", "job_evidence_identity");
+        let message = out["errors"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains(expected_substr),
+            "{label}: expected `{expected_substr}` in `{message}`"
+        );
+    }
+    assert!(
+        task::list_tasks(rt.stored()).unwrap().is_empty(),
+        "protection failures must create no task"
+    );
+}
+
+#[test]
+fn ci_no_diagnostic_declared_infrastructure_stays_infrastructure() {
+    if !isolated("ci_no_diagnostic_declared_infrastructure_stays_infrastructure") {
+        return;
+    }
+    let (_root, rt, c) = operator_commits(
+        "[workflow]\nci_infrastructure_signatures = [\"infra-probe:\"]\n",
+        1,
+    );
+    let log = concat!(
+        "##[group]Run probe\n##[endgroup]\n",
+        "infra-probe: transient\n",
+        "##[error]Process completed with exit code 1.\n",
+    );
+    let run = dispatch_no_diagnostic_run(
+        61_001,
+        71_001,
+        &c[0],
+        log,
+        "Windows compile",
+        "Compile probe",
+    );
+    let out = file_input(&rt, no_diagnostic_evidence_input(vec![run], &c[0]))
+        .expect("infrastructure run must succeed");
+    assert_str(&out, "outcome", "current_failures");
+    assert_filed(&out, 0, "infra");
+    assert_len(&out, "infrastructure", 1);
+    assert_empty(&out, "no_diagnostic", "infra");
+    assert_eq!(out["audit"]["no_diagnostic"], 0, "{out}");
+}

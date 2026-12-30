@@ -36,6 +36,7 @@ pub(super) fn empty_clusters_outcome(
         evidence_incomplete,
         inconclusive,
         infrastructure,
+        no_diagnostic,
         already_repaired,
         pending_supersession,
         excluded_branch_failures,
@@ -70,6 +71,7 @@ pub(super) fn empty_clusters_outcome(
         && incomplete_waiters.is_empty()
         && retention.observation_errors.is_empty()
         && infrastructure.is_empty()
+        && no_diagnostic.is_empty()
     {
         OUTCOME_NO_CURRENT_FAILURE
     } else {
@@ -78,6 +80,19 @@ pub(super) fn empty_clusters_outcome(
     let detail = if !infrastructure.is_empty() && deferred.is_empty() {
         "the current failures carry a declared infrastructure signature, so no task is \
          filed for them; nothing here is a CI pass"
+    } else if deferred.is_empty()
+        && !no_diagnostic.is_empty()
+        && infrastructure.is_empty()
+        && evidence_incomplete.is_empty()
+        && incomplete_waiters.is_empty()
+        && inconclusive.is_empty()
+        && retention.deferred_attribution.is_empty()
+        && retention.attributed.is_empty()
+        && excluded_branch_failures.is_empty()
+    {
+        "the current failure(s) were investigated with valid evidence binding, but selected \
+         evidence contains no concrete diagnostic, so no task is filed for them; nothing here \
+         is a CI pass"
     } else if deferred.is_empty()
         && evidence_incomplete.is_empty()
         && !incomplete_waiters.is_empty()
@@ -141,6 +156,7 @@ pub(super) fn empty_clusters_outcome(
             "evidence_incomplete": evidence_incomplete,
             "inconclusive": inconclusive,
             "infrastructure": infrastructure,
+            "no_diagnostic": no_diagnostic,
             "already_repaired": already_repaired,
             "pending_supersession": pending_supersession,
             "attributed": retention.attributed,
@@ -171,6 +187,7 @@ pub(super) fn current_failures_outcome(
         evidence_incomplete,
         inconclusive,
         infrastructure,
+        no_diagnostic,
         already_repaired,
         pending_supersession,
         excluded_branch_failures,
@@ -298,6 +315,7 @@ pub(super) fn current_failures_outcome(
             "evidence_incomplete": evidence_incomplete,
             "inconclusive": inconclusive,
             "infrastructure": infrastructure,
+            "no_diagnostic": no_diagnostic,
             "already_repaired": already_repaired,
             "pending_supersession": pending_supersession,
             "max_tasks": max_tasks,
