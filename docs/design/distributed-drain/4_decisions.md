@@ -352,7 +352,14 @@ The generic scheduler and unrelated routines remain.
 ## Ship sweep remains an admission entry point
 
 **Recorded:** 2026-09 · the owner reversed ship-sweep retirement after review of [ORB-12488].
-**Code anchors:** `crates/orbit-core/assets/routines/retired/ship_sweep.yaml`, `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`, `crates/orbit-cli/src/command/run/ship.rs`
+**Code anchors:** retired seeded-copy provenance: `crates/orbit-core/assets/routines/retired/ship_sweep.yaml`;
+current owner dispatch: `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml` and
+`crates/orbit-cli/src/command/run/ship.rs`. See [the later retirement and current entry points](./2_design.md#73-ship-sweep).
+
+**Later retirement:** The seeded routine, `workspace_ship_pipeline` wrapper, registry-driven
+`orbit run ship-sweep` CLI and `workflow.auto_ship` opt-in were retired; the YAML file remains only
+as provenance for seeded copies. Current owner dispatch is the `orbit run auto` drain or on-demand
+`orbit run ship`; follower dispatch is the pull drain ([§7.3](./2_design.md#73-ship-sweep)).
 
 ### Context
 
@@ -594,7 +601,7 @@ claim-scoped handoff approval instead of the refused status write.
 `jrun-20260928-0230-c1` and both commit steps failed.
 **Code anchors:** `crates/orbit-core/src/app/task/query.rs::list_run_tasks`,
 `crates/orbit-core/src/adapter/tool_host/worker_tools.rs` (`filtered` owner read),
-`crates/orbit-engine/src/context/hosts/runtime_host/lifecycle.rs::RuntimeHost::list_run_tasks`
+`crates/orbit-engine/src/context/hosts/runtime_host/lifecycle.rs::RunLifecycle::list_run_tasks`
 
 ### Context
 
