@@ -46,28 +46,43 @@ impl WorkspaceSyncArgs {
             }
             return sync_all::execute_sync_all(mode, resolved);
         }
-        let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
-        let roots =
-            RegisteredRuntimeFactory::try_resolve_initialized_roots(env, &cwd, root_override)?
+        let report = if let Some(selector) = workspace_selector {
+            let global_root = resolved.generation_root()?;
+            let selected =
+                RegisteredRuntimeFactory::resolve_workspace_selector(env, global_root, selector)?;
+            workspace::sync_registered_workspace_checkout(
+                global_root,
+                &selected.workspace,
+                &selected.checkout,
+                mode,
+            )?
+        } else {
+            let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
+            let roots =
+                RegisteredRuntimeFactory::try_resolve_initialized_roots(env, &cwd, root_override)?
+                    .ok_or_else(workspace_init_required)?;
+            let bootstrap_roots = RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(
+                env,
+                &cwd,
+                root_override,
+            )?;
+            let global_root = bootstrap_roots.global_root;
+            let registry = workspace_registry::load_registry_from(
+                &workspace_registry::registry_path_for(&global_root),
+            )?;
+            let checkout = registry
+                .checkouts
+                .iter()
+                .filter(|checkout| {
+                    checkout.orbit_dir == roots.shared_root && cwd.starts_with(&checkout.repo_root)
+                })
+                .max_by_key(|checkout| checkout.repo_root.components().count())
                 .ok_or_else(workspace_init_required)?;
-        let bootstrap_roots =
-            RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(env, &cwd, root_override)?;
-        let global_root = bootstrap_roots.global_root;
-        let registry = workspace_registry::load_registry_from(
-            &workspace_registry::registry_path_for(&global_root),
-        )?;
-        let checkout = registry
-            .checkouts
-            .iter()
-            .filter(|checkout| {
-                checkout.orbit_dir == roots.shared_root && cwd.starts_with(&checkout.repo_root)
-            })
-            .max_by_key(|checkout| checkout.repo_root.components().count())
-            .ok_or_else(workspace_init_required)?;
-        let workspace = workspace_registry::find_workspace_by_id(&registry, &checkout.workspace_id)
-            .ok_or_else(workspace_init_required)?;
-        let report =
-            workspace::sync_registered_workspace_checkout(&global_root, workspace, checkout, mode)?;
+            let workspace =
+                workspace_registry::find_workspace_by_id(&registry, &checkout.workspace_id)
+                    .ok_or_else(workspace_init_required)?;
+            workspace::sync_registered_workspace_checkout(&global_root, workspace, checkout, mode)?
+        };
         let exit_code = if self.check && report.has_pending_changes() {
             3
         } else {
