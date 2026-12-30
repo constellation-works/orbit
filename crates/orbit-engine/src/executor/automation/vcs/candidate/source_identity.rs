@@ -8,19 +8,19 @@ use orbit_types::task::{
     PublicationPushProof, PublicationSettlingDecision, PublicationSettlingObservation,
     TaskDecision, TaskHistoryEntry,
 };
-use orbit_types::workflow::{JobRunState, SourceRepairBinding};
+use orbit_types::workflow::SourceRepairBinding;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
 
 use crate::context::retry_wait::fixed_wait;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::candidate::publication_admission;
 use crate::executor::automation::vcs::candidate::publication_hold::{Pause, ReadHold};
+use crate::executor::automation::vcs::candidate::{publication_admission, published_head_in_run};
 use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::git::{exact_remote_ref_sha, git_output, remote_ref_output};
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr::answer::read_pr_status;
+use crate::executor::automation::vcs::pr::answer::{PullRequestStatus, read_pr_status};
 use crate::executor::automation::vcs::pr::identity;
 use crate::executor::automation::vcs::pr::identity::mismatches;
 
@@ -93,16 +93,34 @@ struct PushCheckpoint {
 /// including convergence, reapplies authority, identity and merge predicates.
 /// A read GitHub quota refused shows no identity at all, so `reads` holds it
 /// until the reset and the loop then repeats every check.
+///
+/// Checkout and pull request agreeing on a head does not show who published
+/// it. A head other than the adopted one therefore needs this delivery's own
+/// record on every look: its recorded push, or an auto-fix push reached from
+/// it ([`published_head_in_run`]). A failure handoff's push is no such record.
+/// The pipeline runs `pr_open` only after a successful `push` checkpoint, which
+/// a resume may inherit, so a head the handoff left is recorded there or not at
+/// all.
+///
+/// Returns the answer every check passed on. The caller decides from that
+/// answer and reads the pull request no second time.
 pub(in crate::executor::automation::vcs) fn verify_publication<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
+    input: &Value,
     context: &HandoffContext,
     binding: &SourceRepairBinding,
     head: &str,
     base: &str,
     reads: &mut ReadHold,
-) -> Result<(), OrbitError> {
+) -> Result<PullRequestStatus, OrbitError> {
+    let authority_run_id = input
+        .get("run_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&context.batch_id);
     let mut budget = Settling::load(host, &binding.task_id, &context.batch_id)?;
     let admission = admission_evidence(binding)?;
     let binding_hash =
@@ -117,7 +135,7 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
             &["rev-parse", "HEAD"],
         )?;
         let published_head = published.trim();
-        let push = successful_push(host, &context.batch_id, binding, published_head)?;
+        let push = successful_push(host, authority_run_id, binding, published_head)?;
         let mut differences = match &read {
             Ok(pr) => mismatches(binding, pr, published_head),
             Err(_) => vec![json!({
@@ -141,18 +159,35 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
                 }));
             }
         }
+        if published_head != binding.head_sha
+            && !published_head_in_run(
+                host,
+                input,
+                &binding.branch,
+                &binding.pull_request,
+                published_head,
+            )?
+        {
+            differences.push(json!({
+                "field": "recorded_head",
+                "expected": "the adopted head or a head this delivery recorded publishing",
+                "observed": {
+                    "presence": "unrecorded",
+                    "value": identity::redacted_bounded_text(published_head)
+                }
+            }));
+        }
         // Read immutable admission again after each provider observation. The
         // explicit operator route also checks current task ownership/scope and
         // its reservation; the adopted-owner route checks those in its reader.
         let authority = (|| {
-            let input = json!({"job_run_id":context.batch_id});
-            if publication_admission(host, &input)?.as_ref() != Some(binding) {
+            if publication_admission(host, input)?.as_ref() != Some(binding) {
                 return Err(OrbitError::SourceRepairAuthorityRefused(
                     SourceRepairAuthorityRefusal::PublicationAdmissionChanged,
                 ));
             }
-            if host.source_repair_admission(&context.batch_id)?.is_some() {
-                host.validate_source_repair(&context.batch_id)?;
+            if host.source_repair_admission(authority_run_id)?.is_some() {
+                host.validate_source_repair(authority_run_id)?;
             }
             Ok::<_, OrbitError>(())
         })();
@@ -183,8 +218,9 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
         });
         let head_only = differences.len() == 1 && differences[0]["field"] == "headRefOid";
         let mut remote = Value::Null;
-        // Once waiting started, convergence must still prove the branch ref.
-        if (stale && head_only) || budget.rereads > 0 && differences.is_empty() {
+        // An unsettled wait must still prove the branch ref when it converges.
+        // A settled one did, and says nothing about a head published since.
+        if (stale && head_only) || budget.pending_push.is_some() && differences.is_empty() {
             let reference = format!("refs/heads/{}", binding.branch);
             let probe = remote_ref_output(
                 &host.run_settings().execution.delivery,
@@ -339,7 +375,7 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
         });
         record_observation(host, binding, finished_at, &evidence, observation)?;
         if settled {
-            return Ok(());
+            return read;
         }
         if can_wait {
             fixed_wait(Duration::from_secs(delay));
@@ -459,13 +495,7 @@ fn successful_push<H: RunLifecycle + ?Sized>(
     binding: &SourceRepairBinding,
     head: &str,
 ) -> Result<Option<PublicationPushProof>, OrbitError> {
-    let Ok(Some(state)) = host.read_run_state(run_id) else {
-        return Ok(None);
-    };
-    if state.run_id != run_id || state.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB {
-        return Ok(None);
-    }
-    let Some(push) = state.pipeline.get("push") else {
+    let Ok(Some((index, push))) = host.recorded_push(run_id) else {
         return Ok(None);
     };
     let Ok(checkpoint) = serde_json::from_value::<PushCheckpoint>(push.clone()) else {
@@ -474,13 +504,8 @@ fn successful_push<H: RunLifecycle + ?Sized>(
     if checkpoint.branch != binding.branch || checkpoint.local_sha != head {
         return Ok(None);
     }
-    let Some((index, _)) = state.step_outputs.iter().find(|(index, output)| {
-        *output == push && state.step_states.get(index) == Some(&JobRunState::Success)
-    }) else {
-        return Ok(None);
-    };
     Ok(Some(PublicationPushProof {
-        step_index: *index,
+        step_index: index,
         checkpoint: checkpoint.phase,
         checkpoint_sha256: sha256_hex(push.to_string().as_bytes()),
         branch: proof_value(&json!(checkpoint.branch))?,

@@ -109,21 +109,6 @@ impl ReadHold {
         }
         Ok(())
     }
-
-    /// Wait when GitHub quota refused the read behind `error`; hand any other
-    /// error back.
-    pub(in crate::executor::automation::vcs) fn wait_for<H: RunLifecycle + ?Sized>(
-        &mut self,
-        host: &H,
-        context: &HandoffContext,
-        binding: &SourceRepairBinding,
-        error: OrbitError,
-    ) -> Result<(), OrbitError> {
-        match self.plan(&error)? {
-            Some(pause) => self.wait(host, context, binding, &pause),
-            None => Err(error),
-        }
-    }
 }
 
 /// One planned wait. `fits` is false when it would pass [`MAX_HOLD_MS`].

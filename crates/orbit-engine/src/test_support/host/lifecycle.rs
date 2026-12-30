@@ -138,6 +138,13 @@ macro_rules! __orbit_test_host_lifecycle {
                 Ok(None)
             }
 
+            fn recorded_push(
+                &self,
+                _run_id: &str,
+            ) -> Result<Option<(u32, fixture::Value)>, fixture::OrbitError> {
+                Ok(None)
+            }
+
             fn get_task(
                 &self,
                 _task_id: &str,

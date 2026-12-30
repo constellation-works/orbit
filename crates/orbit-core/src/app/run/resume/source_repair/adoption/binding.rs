@@ -150,9 +150,34 @@ pub(in crate::app::run::resume::source_repair) fn admitted_task_matches(
     run_created_at: chrono::DateTime<Utc>,
     admitted_crew: Option<&str>,
 ) -> Result<bool, OrbitError> {
+    admitted_task_matches_lineage(
+        task,
+        entries,
+        &[run_id],
+        authorized_at,
+        expected,
+        run_created_at,
+        admitted_crew,
+    )
+}
+
+/// [`admitted_task_matches`] across a retry lineage `[executing, ..., owner]`:
+/// host selector widenings recorded by any run in `lineage_runs` since
+/// `authorized_at` are set aside, and any admission write-back window is bound
+/// to the adopting owner (`lineage_runs.last()`).
+pub(in crate::app::run::resume::source_repair) fn admitted_task_matches_lineage(
+    task: &Task,
+    entries: &[TaskHistoryEntry],
+    lineage_runs: &[&str],
+    authorized_at: chrono::DateTime<Utc>,
+    expected: &str,
+    run_created_at: chrono::DateTime<Utc>,
+    admitted_crew: Option<&str>,
+) -> Result<bool, OrbitError> {
     // Delivery legitimately appends selectors for changed files. Account
-    // only for this attempt's system-recorded additions in memory; arbitrary
-    // scope edits still change the original digest and no history is edited.
+    // only for this attempt's (or its retry lineage's) system-recorded
+    // additions in memory; arbitrary scope edits still change the original
+    // digest and no history is edited.
     let mut original_task = task.clone();
     for entry in entries.iter().rev().filter(|entry| {
         entry.by == "system"
@@ -163,7 +188,7 @@ pub(in crate::app::run::resume::source_repair) fn admitted_task_matches(
             orbit_types::task::ContextFilesWidening::from_entry(entry).ok_or_else(|| {
                 refuse_authority(SourceRepairAuthorityRefusal::HostWideningUnreadable)
             })?;
-        if widening.run_id == run_id {
+        if lineage_runs.contains(&widening.run_id.as_str()) {
             for selector in widening.selectors {
                 let index = original_task
                     .context_files
@@ -176,8 +201,9 @@ pub(in crate::app::run::resume::source_repair) fn admitted_task_matches(
             }
         }
     }
+    let owner_run_id = lineage_runs.last().copied().unwrap_or_default();
     let write_back = admitted_crew.and_then(|crew| {
-        admission_write_back_window(entries, run_id, authorized_at, run_created_at, crew)
+        admission_write_back_window(entries, owner_run_id, authorized_at, run_created_at, crew)
     });
     match_task_before_admission_crew_changes(
         &original_task,

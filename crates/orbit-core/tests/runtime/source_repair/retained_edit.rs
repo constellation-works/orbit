@@ -619,7 +619,8 @@ fn retained_binary_conflict_preserves_both_sides_in_successor() {
     f.action("git_rebase", rebase_input);
     let validated = f.action("candidate_validate", pr_input.clone());
     assert_eq!(validated["decision"], "passed");
-    f.action("git_push", pr_input.clone());
+    let pushed = f.action("git_push", pr_input.clone());
+    published_owner::checkpoint(&f, &id, 4, "push", pushed);
     let head = git(&successor, &["rev-parse", "HEAD"]);
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(head);
@@ -846,7 +847,8 @@ fn retained_symlink_conflict_to_directory_preserves_both_sides_in_successor() {
     f.action("git_rebase", rebase_input);
     let validated = f.action("candidate_validate", pr_input.clone());
     assert_eq!(validated["decision"], "passed");
-    f.action("git_push", pr_input.clone());
+    let pushed = f.action("git_push", pr_input.clone());
+    published_owner::checkpoint(&f, &id, 4, "push", pushed);
     let head = git(&successor, &["rev-parse", "HEAD"]);
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(head);
@@ -1102,7 +1104,8 @@ fn retained_custom_width_text_conflict_stays_a_marked_text_conflict() {
     f.action("git_rebase", rebase_input);
     let validated = f.action("candidate_validate", pr_input.clone());
     assert_eq!(validated["decision"], "passed");
-    f.action("git_push", pr_input.clone());
+    let pushed = f.action("git_push", pr_input.clone());
+    published_owner::checkpoint(&f, &id, 4, "push", pushed);
     let head = git(&successor, &["rev-parse", "HEAD"]);
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(head);
@@ -1296,7 +1299,8 @@ fn retained_merge_time_attribute_and_invalid_marker_size_stay_marked_conflicts()
     f.action("git_rebase", rebase_input);
     let validated = f.action("candidate_validate", pr_input.clone());
     assert_eq!(validated["decision"], "passed");
-    f.action("git_push", pr_input.clone());
+    let pushed = f.action("git_push", pr_input.clone());
+    published_owner::checkpoint(&f, &id, 4, "push", pushed);
     let head = git(&successor, &["rev-parse", "HEAD"]);
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(head);

@@ -29,7 +29,7 @@ pub(in crate::executor::automation::vcs) const PR_LIST_OPEN_LIMIT: usize = 500;
 const PR_STATUS_VIEW_FIELDS: &str = concat!(
     "number,state,isDraft,mergedAt,mergeable,mergeStateStatus,",
     "reviewDecision,headRefName,headRefOid,baseRefName,",
-    "mergeCommit,url,autoMergeRequest",
+    "mergeCommit,url,autoMergeRequest,body",
 );
 
 const PR_WAIT_VIEW_FIELDS: &str =

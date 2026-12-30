@@ -660,6 +660,36 @@ pub fn pr_auto_fix_pushes(
     Ok(pushes)
 }
 
+/// `published` and every repaired head it reached on `pr_number`, oldest first:
+/// each one recorded by the host, under a run `in_lineage` accepts, and taken
+/// only from the head before it. A push another writer or run recorded, or one
+/// that does not continue the chain when it is read, is not followed.
+///
+/// # Errors
+///
+/// A host-written [`PR_AUTO_FIX_PUSHED_EVENT`] entry of any pull request is
+/// unreadable: the chain may continue through it.
+pub fn pr_auto_fix_head_chain(
+    history: &[TaskHistoryEntry],
+    pr_number: &str,
+    published: &str,
+    in_lineage: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, PrLedgerError> {
+    let mut head = published.to_string();
+    let mut chain = vec![head.clone()];
+    for entry in history
+        .iter()
+        .filter(|entry| entry.by == "system" && entry.event == PR_AUTO_FIX_PUSHED_EVENT)
+    {
+        let push: PrAutoFixPush = read_pr_ledger_note(entry)?;
+        if push.pr_number == pr_number && in_lineage(&push.run_id) && push.from_head_sha == head {
+            head = push.to_head_sha;
+            chain.push(head.clone());
+        }
+    }
+    Ok(chain)
+}
+
 /// Every out-of-run auto-fix recorded for `pr_number`, oldest first, as
 /// [`PrAutoFixOutOfRunStart::from_entry`] reads them.
 ///

@@ -224,6 +224,7 @@ where
     push_batch_changes(
         host,
         &json!({
+            "run_id": input["run_id"],
             "job_run_id": input["job_run_id"],
             "completed_task_ids": input["completed_task_ids"],
             "workspace_path": refresh.workspace_path,
