@@ -40,6 +40,7 @@ pub(crate) use jsonl::{append_jsonl_rows, jsonl_valid_prefix_len};
 pub(crate) use read::{
     read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at, read_comments_at,
     read_committed_events_at, read_envelope_at, read_events_at, read_search_docs_at,
+    read_task_search_fields_at,
 };
 pub use stub::is_unpublished_stub;
 pub(crate) use stub::reap_unpublished_stub;

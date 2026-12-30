@@ -257,19 +257,39 @@ pub(super) fn read_bundle_for_id(
     expected_task_id: &str,
     payloads: ArtifactPayloadCheck,
 ) -> Result<TaskBundleV2, BlobReadError> {
-    let mut bundle = TaskBundleV2 {
+    let mut bundle = read_task_fields_for_id(bundle_dir, expected_task_id)?;
+    bundle.comments = read_task_comments(&bundle_dir.join(TASK_COMMENTS_FILE_NAME))?;
+    bundle.artifact_manifest = read_artifact_manifest(bundle_dir, payloads)?;
+    commit::apply_pending_read_view(bundle_dir, &mut bundle)?;
+    validate_bundle(&bundle)?;
+    Ok(bundle)
+}
+
+/// Search repair may use the task documents without claiming sidecar coverage.
+/// Keep the same identity, pending-write view and event/status checks as a
+/// normal read. The caller holds the shared bundle lock.
+pub(crate) fn read_task_search_fields_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
+    let id = task_id_from_bundle_dir(bundle_dir)?;
+    let mut bundle = read_task_fields_for_id(bundle_dir, &id)?;
+    commit::apply_pending_read_view(bundle_dir, &mut bundle)?;
+    validate_bundle(&bundle)?;
+    Ok(bundle)
+}
+
+fn read_task_fields_for_id(
+    bundle_dir: &Path,
+    expected_task_id: &str,
+) -> Result<TaskBundleV2, OrbitError> {
+    Ok(TaskBundleV2 {
         envelope: read_envelope_for_id(bundle_dir, expected_task_id)?,
         description: read_required_text(&bundle_dir.join(TASK_DESCRIPTION_FILE_NAME))?,
         acceptance: read_required_text(&bundle_dir.join(TASK_ACCEPTANCE_FILE_NAME))?,
         plan: read_required_text(&bundle_dir.join(TASK_PLAN_FILE_NAME))?,
         execution_summary: read_required_text(&bundle_dir.join(TASK_EXECUTION_SUMMARY_FILE_NAME))?,
         events: read_task_events(&bundle_dir.join(TASK_EVENTS_FILE_NAME))?,
-        comments: read_task_comments(&bundle_dir.join(TASK_COMMENTS_FILE_NAME))?,
-        artifact_manifest: read_artifact_manifest(bundle_dir, payloads)?,
-    };
-    commit::apply_pending_read_view(bundle_dir, &mut bundle)?;
-    validate_bundle(&bundle)?;
-    Ok(bundle)
+        comments: Vec::new(),
+        artifact_manifest: None,
+    })
 }
 
 pub(super) fn validate_bundle(bundle: &TaskBundleV2) -> Result<(), OrbitError> {

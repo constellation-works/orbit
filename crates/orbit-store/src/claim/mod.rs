@@ -13,6 +13,7 @@ mod perf_lane;
 mod repair;
 mod selection;
 
+use orbit_common::security::token;
 use std::sync::Arc;
 
 use crate::boundary::TaskCommitBoundary;
@@ -71,8 +72,9 @@ impl TaskCoordination {
 
     /// Record or settle a search repair for this workspace's task.
     ///
-    /// Each pending mark advances a per-task generation token so an indexing
-    /// attempt that started before a newer mark cannot clear the newer mark.
+    /// Mint an independent token for each write. Ordinary sections can overlap,
+    /// and deriving the token from the previous payload would also reuse it
+    /// after settlement. Older boolean and numeric marks remain readable.
     pub fn set_search_repair_pending(
         &self,
         task_id: &str,
@@ -81,12 +83,7 @@ impl TaskCoordination {
         orbit_types::task::validate_orb_task_id(task_id)?;
         self.boundary.enter_ordinary(|| {
             let payload_json = if pending {
-                let next = self
-                    .boundary
-                    .task_coordination_row("search-repair-v1", task_id)?
-                    .and_then(|row| parse_search_repair_generation(&row.payload_json))
-                    .map_or(1, |generation| generation.saturating_add(1));
-                format!("pending:{next}")
+                format!("pending:{}", token::random_hex(16)?)
             } else {
                 "false".into()
             };
@@ -124,8 +121,8 @@ impl TaskCoordination {
     /// Settle an existing repair mark only if it still matches `expected`.
     ///
     /// Returns `true` when the row is absent, already settled, or settled by
-    /// this call; returns `false` when a newer pending mark arrived after
-    /// `expected` was observed and was left pending.
+    /// this call. A different pending token or a lost conditional update
+    /// returns `false` so the caller can retry from a fresh snapshot.
     pub fn settle_search_repair_if_unchanged(
         &self,
         task_id: &str,
@@ -142,9 +139,9 @@ impl TaskCoordination {
                 return Ok(true);
             }
             if expected == Some(row.payload_json.as_str()) {
-                self.boundary
-                    .replace_task_coordination_payload(&row, "false")?;
-                return Ok(true);
+                return self
+                    .boundary
+                    .replace_task_coordination_payload(&row, "false");
             }
             Ok(false)
         })
@@ -168,12 +165,4 @@ impl TaskCoordination {
 
 fn is_search_repair_pending(payload: &str) -> bool {
     payload == "true" || payload.starts_with("pending:")
-}
-
-fn parse_search_repair_generation(payload: &str) -> Option<u64> {
-    if payload == "true" {
-        Some(0)
-    } else {
-        payload.strip_prefix("pending:")?.parse::<u64>().ok()
-    }
 }

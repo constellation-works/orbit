@@ -30,17 +30,14 @@ and a rebuild restores search coverage after an import or restore.
 
 ## 2. Core Concepts
 
-`orbit-search` owns a regenerable SQLite index of task text. Task mutations
-synchronously replace the title, description, acceptance criteria, plan, and
-execution summary chunks. That includes claim-backed evidence writes ([ORB-24482]): a
-committed claim mutation (a worker update, an evidence or settlement write, an
-accepted handoff, and any deferred branch observation it lands in the same
-commit) re-indexes its task from the settled row before returning, so the
-recorded sidecar coverage — comment bodies and artifact paths — vouches only
-for chunks the index currently holds. A replayed claim mutation commits
-nothing and leaves the index untouched.
+`orbit-search` owns a regenerable SQLite index of task text. After a task
+mutation commits, Orbit normally replaces the chunks for its title, description,
+acceptance criteria, plan, execution summary, external references, comments and
+artifact paths. This includes claim-backed evidence writes ([ORB-24482]) and
+any deferred branch observation they commit. A replay commits nothing and
+leaves the index untouched.
 
-Ordinary task updates index as a post-lock effect. Resident seat admission
+Task updates index after releasing their locks. Resident seat admission
 extends the thread’s post-commit queue around the seat file lock. Task writes
 inside nested admissions or separate task commits share that queue, with one
 index action per task and index path. The outermost scope drains it after
@@ -48,28 +45,35 @@ releasing the seat, host, partition and bundle locks. Indexing then reads the
 current task and sidecars under a per-task sharded search-index lock
 (`.search-index-locks/shard-XX`) and writes to `semantic.db`, so an older
 attempt cannot replace newer text and SQLite contention cannot stall unrelated
-reads, task locks, or same-partition admissions. If the sidecar row cannot be
-read, a readable current task is indexed without sidecar coverage and any
-pending repair remains due.
+reads, task locks, or same-partition admissions. Deletion retracts chunks
+and coverage under the same shard lock after the task locks are released.
+If comments or the artifact manifest are unreadable, repair indexes the
+validated task fields alone, drops sidecar coverage and keeps the mark pending.
+
 Paragraph-first word chunks are bounded to 256 words;
 long paragraphs overlap by 32 words. SQLite triggers maintain the external-content
 `corpus_fts` table over `chunks`. Each task replacement and a complete task rebuild
-are transactional. If index contention outlasts the busy timeout, the saved
-task records a durable repair mark in a brief boundary entry and then probes
-the host clock manager outside task, partition and seat admission locks before emitting its
-warning; when the host clock is installed and enabled
-(schedulable), the owner scheduler retries from its current state, continuing
-past an unreadable task or a contended search shard. Scheduled repair does not
-wait for a held shard, and its independent search connection bounds SQLite busy
-waits during both index open and writes by the remaining tick time (and the
-normal SQLite busy timeout). A database-wide busy failure ends the pass after
-that one bounded wait. Pending marks remain for later ticks; other filesystem
-and task-store operations are cooperative and can finish after the deadline. When no scheduled sweep is active on the host (clock not
-installed, disabled, or unschedulable), the warning names
-`orbit search reindex` and the mark stays until the task is written again or
-`orbit search reindex` runs. Other index failures retain their existing warnings
-and recovery; `orbit search reindex` repairs coverage after imports or restores
-and removes stale sources.
+are transactional.
+
+A saved write can leave search behind even when SQLite is healthy. If the
+search shard or SQLite stays busy past its timeout, Orbit records a pending
+repair in the host store and checks the host clock outside task, partition and
+seat admission locks. Each mark has a fresh token. A successful per-task
+refresh from a later write or owner sweep clears only the mark it observed
+before reading the bundle. A newer mark remains pending.
+
+When the clock is enabled and schedulable, the owner retries pending repairs.
+An idle pass leaves the index unopened. Scheduled repair skips busy shards
+and continues past unreadable tasks. Its independent search connection bounds
+SQLite waits during open and writes by the remaining tick time and the normal
+busy timeout. A database-wide busy failure ends the pass. Other filesystem
+and task-store operations can finish after the deadline.
+
+Without a scheduled sweep, the warning recommends `orbit search reindex`.
+This rebuild restores coverage and removes stale sources after imports or
+restores. Even a successful rebuild leaves host repair marks unchanged, so a
+later sweep can repeat the work. A subsequent successful per-task refresh
+settles the mark.
 
 Search quotes whitespace-separated query terms individually and joins them with
 FTS5 AND, preserving non-adjacent matching. BM25 chunk order rolls up to first-hit
