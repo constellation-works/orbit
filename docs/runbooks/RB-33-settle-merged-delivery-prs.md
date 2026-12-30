@@ -207,7 +207,7 @@ Everything under [What a task needs before it settles](#what-a-task-needs-before
 
 - The linked pull request merged in the linked repository, from the linked head branch, at exactly the linked head, into the linked base. A merge of any other head does not settle the task, even after a clean base refresh. Review the merged head, then link it.
 - The link still stands. It goes stale when the task's description or acceptance criteria change, a run is bound to the task afterwards, the task leaves `blocked`, `in-progress` and `review`, the task's delivery branch changes, or the workspace's repository changes. The refusal names the reason. Link the delivered head again.
-- No open operator decision stands. The linked delivery follows the same verified merge rule, with outstanding criteria moved to a follow-up.
+- No open operator decision stands. An automatic triage question for a blocked task is answered by its verified delivery. Outstanding criteria move to a follow-up.
 
 The landing note names who linked which head, how they were admitted and the run it followed.
 

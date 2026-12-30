@@ -11,6 +11,7 @@ import {
   bindItemNavLink,
   buildAttentionDetailParts,
   buildNextPressButton,
+  buildNextPressOutcome,
   canDismissCardWithoutOpenRequest,
   dismissClosedItem,
   readDecision,
@@ -238,7 +239,11 @@ function residentCard(item, action, hooks) {
   const why = [["The routine that wakes the residents is off. What agents would settle stays open until it is on again."]];
   if (action.press) {
     const node = buildNextPressButton(item, item.next, null, hooks, { label: action.label, className: "delivery-button" });
-    return { why, choices: [{ id: "lead", node, does: item.next?.summary || "" }] };
+    return {
+      why,
+      before: [buildNextPressOutcome(item, null, hooks)],
+      choices: [{ id: "lead", node, does: item.next?.summary || "" }],
+    };
   }
   const node = action.node || bindItemNavLink(el("a", { class: "delivery-button", text: "Open residents" }), "#tasks/residents", item);
   return {

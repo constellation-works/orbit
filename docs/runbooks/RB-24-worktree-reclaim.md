@@ -299,11 +299,11 @@ named in `detail`. Restore with `git worktree add --detach <directory>
 
 ### Checkouts deleted by hand
 
-Any `git worktree prune` drops the entry of a deleted checkout, with the edits
-a rebase or merge put aside there. Every sweep looks for such entries first,
-whatever `--run` names. Run setup, worktree removal and recovery look for them
-too, as a deleting sweep does, before each prune of their own, and skip the prune
-when they cannot look:
+Only a prune run outside Orbit, such as a manual `git worktree prune`, can drop
+the entry of a deleted checkout before the edits put aside by a rebase or
+merge are saved. Every sweep looks for such entries first, whatever `--run`
+names. Run setup, worktree removal and recovery also check for these entries
+before pruning. Orbit skips the prune if it cannot inspect them.
 
 - A deleting sweep saves each commit under `refs/orbit/autostash/<commit>` and
   reports `saved_autostash`; a dry run reports `would_save_autostash`. The
@@ -315,7 +315,6 @@ when they cannot look:
   then delete its `locked` file.
 
 An entry whose `gitdir` record does not lead to a file counts as deleted too.
-A prune that runs before the first sweep still drops the entry.
 
 Collection reads these files, `head-name`, `orig-head` and the lock reason
 without following a link to the file or its directory, without blocking, and

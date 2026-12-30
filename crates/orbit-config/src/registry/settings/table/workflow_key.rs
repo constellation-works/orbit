@@ -96,7 +96,12 @@ macro_rules! with_workflow_keys {
                  workflow job failures fall back to per-job log-based classification, \
                  while cancelled or timed-out jobs keep their conclusion-only route \
                  without reading logs. Empty declares none.",
-        resolve: |raw: Option<Vec<String>>| resolve_name_list(raw, "workflow.ci_infrastructure_retry.handoff_steps"),
+        resolve: |raw: Option<Vec<String>>| {
+            resolve::resolve_step_name_patterns(
+                raw,
+                "workflow.ci_infrastructure_retry.handoff_steps",
+            )
+        },
     },
     workflow_ci_sweep_resolution_runs: u32 => u32 {
         key: "workflow.ci_sweep_resolution_runs", value_type: "integer",

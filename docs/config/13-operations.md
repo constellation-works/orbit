@@ -390,13 +390,13 @@ By default (`backoff_seconds = 60`), the first rerun is immediate, then waits ar
 
 Each entry in `workflow.ci_infrastructure_retry.handoff_steps` matches the whole failed-step name, case-sensitively. `*` matches any characters. Empty declares none.
 
-When every failed job on a PR head failed in exactly one step (as reported by the provider's job listing) and that step matches a pattern:
+The shortcut applies when every failed check on the PR head is answered by an unsuccessful workflow job, all answering jobs belong to one workflow run, and every unsuccessful job in that run has a `failure` conclusion and exactly one reported failed step that matches a pattern.
 
 - Orbit treats the failure set as transient from the step names alone.
 - No job log is read, so a truncated or unreadable log cannot make the set unclassified or inconclusive.
 - Orbit reruns the failed jobs within `max_attempts` using the same backoff, starts no repair agent, and records `ci_infrastructure_retry_exhausted` if the budget runs out.
 
-A failed job in any other step, a job with several failed steps, or failed jobs across more than one workflow run fall back to normal classification. Cancelled or timed-out jobs keep their own conclusion route.
+When the shortcut does not apply, Orbit classifies ordinary workflow job failures one job at a time from their logs. Cancelled or timed-out jobs keep their conclusion-only route without reading logs.
 
 ### Auto-archive resolved CI-sweep repairs
 

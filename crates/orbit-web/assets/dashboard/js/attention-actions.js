@@ -753,6 +753,13 @@ function outcomeNode(key, outcome, hooks) {
   return node;
 }
 
+/// The latest outcome of a next-step press, if one has settled.
+export function buildNextPressOutcome(item, alsoIndex, hooks) {
+  const key = pressKey(item, alsoIndex);
+  const outcome = pressOutcomes.get(key);
+  return outcome ? outcomeNode(key, outcome, hooks) : null;
+}
+
 /// The button that makes the item's next step (or its `also` alternative):
 /// reads the card, asks, and on Run makes the call once as the operator.
 export function buildNextPressButton(item, next, alsoIndex, hooks, { label = "Run", className = "" } = {}) {
@@ -772,7 +779,6 @@ export function buildNextPressButton(item, next, alsoIndex, hooks, { label = "Ru
 }
 
 function nextActionBlock(item, next, alsoIndex, hooks) {
-  const key = pressKey(item, alsoIndex);
   const controls = [];
 
   if (next.command) {
@@ -800,9 +806,8 @@ function nextActionBlock(item, next, alsoIndex, hooks) {
   if (controls.length) {
     children.push(el("div", { class: "attention-command-row" }, controls));
   }
-  if (pressOutcomes.has(key)) {
-    children.push(outcomeNode(key, pressOutcomes.get(key), hooks));
-  }
+  const outcome = buildNextPressOutcome(item, alsoIndex, hooks);
+  if (outcome) children.push(outcome);
   return el("div", { class: alsoIndex == null ? "attention-next-primary" : "attention-next-also-item" }, children);
 }
 

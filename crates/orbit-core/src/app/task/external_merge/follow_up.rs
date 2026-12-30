@@ -93,12 +93,12 @@ pub(super) fn close_records(
                     merge.pull.number, merge.head_sha, task.id
                 ),
                 acceptance_criteria,
-                status: Some(orbit_types::task::TaskStatus::Proposed),
                 relations: vec![TaskRelation {
                     target: task.id.clone(),
                     relation_type: TaskRelationType::SpawnedFrom,
                     regression: None,
                 }],
+                status: Some(orbit_types::task::TaskStatus::Proposed),
                 system_created: true,
                 ..Default::default()
             },

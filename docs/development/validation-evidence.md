@@ -105,10 +105,10 @@ With `ORBIT_VALIDATION_SELECTION`, the script tests exactly the packages in the 
 A selection may also name `failing_tests`. Each is a nextest `<binary-id> <test>`, or a bare test name, as the failed run printed them. Then the script runs only those tests:
 
 - it builds only the packages their binary ids name;
-- it filters with a nextest filterset, or `cargo test -- --exact <names>` in the fallback;
+- it filters with a nextest filterset; when all names are bare, the fallback uses `cargo test -- --exact <names>`;
 - it reports the selection it was handed.
 
-A malformed list, or a binary id outside the packages, fails the run without a summary.
+Any selection containing a binary-qualified entry requires `cargo-nextest` and fails without a summary when it is unavailable. A malformed list, or a binary id outside the packages, also fails the run without a summary.
 
 ## The lint summary
 

@@ -4,8 +4,7 @@ use orbit_common::{Env, OrbitError};
 use std::path::{Path, PathBuf};
 
 use crate::layering::{
-    EffectiveConfig, effective_config_fingerprint, load_effective_config,
-    validate_effective_config_with_fingerprint,
+    EffectiveConfig, load_effective_config, validate_effective_config_with_fingerprint,
 };
 use crate::{ConfigRoots, ConfigScope, ConfigStore, ResolvedConfig, WorkspaceInitMode};
 
@@ -32,14 +31,9 @@ impl ConfigReader {
         load_effective_config(&self.env, roots)
     }
 
-    /// Compute the deterministic SHA-256 fingerprint of the effective
-    /// configuration inputs for `roots`.
-    pub fn effective_config_fingerprint(&self, roots: &ConfigRoots) -> String {
-        effective_config_fingerprint(&self.env, roots)
-    }
-
-    /// Compute the effective configuration fingerprint and validate that exact
-    /// snapshot against [`ResolvedConfig::load`]'s admission rules.
+    /// Fingerprint the configuration files and validate those same layers
+    /// with the reader's startup environment against [`ResolvedConfig::load`]'s
+    /// admission rules.
     pub fn validate_effective_config_with_fingerprint(
         &self,
         roots: &ConfigRoots,

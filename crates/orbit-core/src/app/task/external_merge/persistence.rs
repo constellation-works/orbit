@@ -276,10 +276,12 @@ fn check_delivery_binding(
         _ => false,
     };
     if !current {
-        return Err(refusal::refused(
-            &task.id,
-            "its verified delivery changed during settlement",
-        ));
+        let reason = if task.status == TaskStatus::Backlog {
+            "the preserved delivery changed after the merge was matched"
+        } else {
+            "its verified delivery changed during settlement"
+        };
+        return Err(refusal::refused(&task.id, reason));
     }
     Ok(())
 }

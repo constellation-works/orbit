@@ -558,15 +558,15 @@ step started, in two cases:
 - *Pre-claim worker startup configuration failure (`interrupted`).* When a spawned worker exits
   non-zero without a terminating signal or scope limit breach before claiming its pending run
   (`pid` is absent), `PipelineWorkerSupervisor` validates the workspace's effective
-  configuration (global and workspace `config.toml` layers plus the config-admitted environment
-  defaults) together with its SHA-256 fingerprint (`effective_config_fingerprint`). When that
-  configuration fails admission, the supervisor persists a typed `WorkerStartupConfigFailure`
-  (`config_fingerprint` and redacted `error`) on the leaf's `PipelineState` and records the
-  diagnostic step with error code `worker_startup_config_invalid` before terminalizing the run
-  as `interrupted`. `leaf_load_failure_holds` decides this hold strictly from those typed facts
-  (matching `worker_startup_config_invalid`, `PipelineState.startup_config_failure`, absent
-  claimed `pid`, no other step and no `step_started` audit event), never from error-message
-  text. An `interrupted` leaf without that typed fact — a lost or signalled worker, stale-owner
+  configuration using the global and workspace `config.toml` layers and the supervisor's
+  startup environment. It computes a SHA-256 fingerprint of the same file layers, independent
+  of the environment. When validation fails, the supervisor persists a typed
+  `WorkerStartupConfigFailure` (`config_fingerprint` and redacted `error`) on the leaf's
+  `PipelineState` and records the `worker_startup_config_invalid` diagnostic step before
+  terminalizing the run as `interrupted`. `leaf_load_failure_holds` decides this hold from
+  those facts (matching `worker_startup_config_invalid`, `PipelineState.startup_config_failure`,
+  absent claimed `pid`, no other step and no `step_started` audit event), never from
+  error-message text. An `interrupted` leaf without that typed fact — a lost or signalled worker, stale-owner
   reconciliation, or an upgrade pause (`upgrade_quiesce`) — is not held and keeps ordinary
   re-admission.
 
@@ -575,16 +575,17 @@ same tasks on every drain iteration (one bad manifest produced 88 failed leaves 
 invalid crew model produced 856 pre-claim startup failures across two tasks in under 8 minutes).
 The pass records each held task in its deferred list with reason `leaf_load_failed` and returns
 it in `leaf_load_failed_holds`, naming the leaf run and its load or startup error. Readiness
-reports that same hold (`eligible: false`, reason `leaf_load_failed`, detail
-`leaf <run> failed at job load: <error>` or `leaf <run> failed at worker startup: <error>`), so
-a held task is not projected as ready and does not take a slot from work the drain will start.
+reports that same hold across different startup environments (`eligible: false`, reason
+`leaf_load_failed`, detail `leaf <run> failed at job load: <error>` or
+`leaf <run> failed at worker startup: <error>`), so a held task is not projected as ready
+and does not take a slot from work the drain will start.
 
 A task update after the failure (`task.updated_at > finished_at`) lifts either hold, and a new
-drain carries no hold from an earlier one. A startup configuration hold also lifts automatically
-without editing the held tasks as soon as the workspace's effective configuration changes
-(producing a different `effective_config_fingerprint`). A leaf whose audit shows an activity
-started — a transient failure, a post-step failure, or a worker exit after real work — is not
-held and keeps ordinary re-admission, however long it ran and however its job record looks. The
+drain carries no hold from an earlier one. Admission and readiness compare the recorded
+startup fingerprint with the current global and workspace `config.toml` layers. Changing
+either file lifts a startup configuration hold without editing the task. A leaf whose audit
+shows an activity started — a transient failure, a post-step failure, or a worker exit after
+real work — is not held and keeps ordinary re-admission, however long it ran and however its job record looks. The
 rule is generic over load and startup configuration failures, never keyed to error-message text
 or to the leaf's duration.
 

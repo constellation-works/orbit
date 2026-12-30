@@ -3,6 +3,8 @@
 //! invalid.
 
 use chrono::{Duration, Utc};
+#[cfg(unix)]
+use orbit_common::Env;
 use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::Run;
@@ -456,9 +458,9 @@ fn interrupted_leaf(
 /// Reproduces the 19 December Canon drain burst: two admissible backlog tasks
 /// whose workers exit before claiming their runs because the effective crew
 /// configuration is invalid must each start at most once while that
-/// configuration is unchanged, show as held in readiness with their leaf and
-/// startup error, and lift when the effective configuration changes (or when a
-/// task is updated).
+/// configuration is unchanged, show as held to a readiness reader with a
+/// different startup environment, and lift when either config file or the
+/// held task changes.
 #[cfg(unix)]
 #[test]
 fn startup_config_failed_worker_holds_two_tasks_until_config_or_task_changes() {
@@ -469,7 +471,31 @@ fn startup_config_failed_worker_holds_two_tasks_until_config_or_task_changes() {
     if !isolated(TEST) {
         return;
     }
+    let drain_env = orbit_common::test_env::scoped([
+        ("CONSTELLATION_DEFAULT_PROVIDER", Some("codex")),
+        ("ORBIT_BACKEND", None),
+    ]);
     let (_root, runtime, _repo) = runtime();
+    let global_root = runtime.base().global_root();
+    let workspace_root = runtime.base().shared_root();
+    let workspace_config = workspace_root.join("config.toml");
+    let original_workspace_config = "# workspace config\n";
+    std::fs::write(&workspace_config, original_workspace_config).unwrap();
+    let reader_env = Env::from_vars(
+        Env::capture()
+            .vars()
+            .filter(|(key, _)| *key != "CONSTELLATION_DEFAULT_PROVIDER"),
+    );
+    drop(drain_env);
+    let reader = orbit_core::composition::from_resolved_roots(
+        &reader_env,
+        &global_root,
+        &workspace_root,
+        &workspace_root,
+    )
+    .expect("open readiness runtime before configuration becomes invalid");
+    let reader =
+        orbit_core::runtime::with_host_resource_probe(reader, super::PressureProbe::calm());
     install_leaf_job_definition(&runtime);
     let first = seed(
         &runtime,
@@ -492,7 +518,7 @@ fn startup_config_failed_worker_holds_two_tasks_until_config_or_task_changes() {
 
     // Corrupt the effective crew config, then let each leaf's worker exit 1
     // before claiming its run.
-    let global_config = runtime.base().global_root().join("config.toml");
+    let global_config = global_root.join("config.toml");
     std::fs::write(&global_config, INVALID_HELIUM_CONFIG).unwrap();
     install_substitute_pipeline_worker(["/bin/sh", "-c", "exit 1"]);
 
@@ -567,10 +593,10 @@ fn startup_config_failed_worker_holds_two_tasks_until_config_or_task_changes() {
         "{recorded:?}"
     );
 
-    // Readiness reports both held tasks as held, not ready, naming the failed
-    // leaf and its startup configuration error.
+    // The readiness reader has no provider default. It still reports each
+    // hold with the failed leaf and its startup error.
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&reader, &[], None, 50, &[])
             .expect("readiness");
     for (task, leaf) in [(&first, &leaf_a), (&second, &leaf_b)] {
         let entry = readiness_task(&readiness, &task.id);
@@ -602,8 +628,29 @@ fn startup_config_failed_worker_holds_two_tasks_until_config_or_task_changes() {
     assert_eq!(holds.len(), 1, "{pass}");
     assert_eq!(holds[0]["task_id"], second.id, "{pass}");
 
-    // Changing the effective configuration lifts the hold on the unedited task
-    // in the same drain without touching the task record.
+    // Repair either config layer independently. Restoring the original
+    // workspace bytes restores the hold until the global file is repaired.
+    std::fs::write(
+        &workspace_config,
+        "[crews.helium]\nmodel = \"gemini-helium-high\"\n",
+    )
+    .unwrap();
+    let pass = classify(&runtime, &drain);
+    assert_eq!(
+        pass["loose_task_ids"],
+        json!([first.id, second.id]),
+        "{pass}"
+    );
+    assert_eq!(pass["leaf_load_failed_holds"], json!([]), "{pass}");
+
+    std::fs::write(&workspace_config, original_workspace_config).unwrap();
+    let pass = classify(&runtime, &drain);
+    assert_eq!(pass["loose_task_ids"], json!([first.id]), "{pass}");
+    assert_eq!(
+        pass["leaf_load_failed_holds"][0]["task_id"], second.id,
+        "{pass}"
+    );
+
     std::fs::write(&global_config, VALID_HELIUM_CONFIG).unwrap();
     let pass = classify(&runtime, &drain);
     assert_eq!(
@@ -614,7 +661,7 @@ fn startup_config_failed_worker_holds_two_tasks_until_config_or_task_changes() {
     assert_eq!(pass["leaf_load_failed_holds"], json!([]), "{pass}");
 
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&reader, &[], None, 50, &[])
             .expect("readiness after config fix");
     for task in [&first, &second] {
         let entry = readiness_task(&readiness, &task.id);

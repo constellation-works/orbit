@@ -43,6 +43,10 @@ fn delivery_templates_refuse_unknown_placeholders_and_missing_markers_at_load() 
             ["pr.reviewers", "'--admin'"],
         ),
         (
+            "[pr]\nlabels = [\"enhancement\", \"--label\"]\n",
+            ["pr.labels", "'--label'"],
+        ),
+        (
             "[pr]\nawaiting_approval_label = \" \"\n",
             ["pr.awaiting_approval_label", "empty"],
         ),
@@ -82,6 +86,43 @@ fn delivery_templates_refuse_unknown_placeholders_and_missing_markers_at_load() 
     assert_eq!(
         conventions.branch_name.source(),
         "{{prefix}}/{{ext.jira}}-{{task_id}}-{{hash}}"
+    );
+}
+
+#[test]
+fn ci_handoff_steps_trim_and_keep_case_distinct_patterns() {
+    let roots = Roots::new();
+    fs::write(
+        roots.workspace_config(),
+        "[workflow.ci_infrastructure_retry]\nhandoff_steps = [\" Await * \", \"await *\", \"Await *\"]\n",
+    )
+    .expect("write workspace config");
+
+    assert_eq!(roots.load().pr.ci_handoff_steps, ["Await *", "await *"]);
+}
+
+#[test]
+fn ci_handoff_steps_admit_leading_hyphens_and_refuse_blank_entries() {
+    let roots = Roots::new();
+    fs::write(
+        roots.workspace_config(),
+        "[workflow.ci_infrastructure_retry]\nhandoff_steps = [\" - Await * \"]\n",
+    )
+    .expect("write workspace config");
+    assert_eq!(roots.load().pr.ci_handoff_steps, ["- Await *"]);
+
+    fs::write(
+        roots.workspace_config(),
+        "[workflow.ci_infrastructure_retry]\nhandoff_steps = [\" \"]\n",
+    )
+    .expect("write workspace config");
+    let error = ResolvedConfig::load(&orbit_common::Env::capture(), &roots.config_roots())
+        .expect_err("a blank handoff pattern is refused")
+        .to_string();
+    assert!(
+        error.contains("workflow.ci_infrastructure_retry.handoff_steps")
+            && error.contains("empty entry"),
+        "{error}"
     );
 }
 

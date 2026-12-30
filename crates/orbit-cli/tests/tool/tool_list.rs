@@ -641,6 +641,85 @@ fn tool_run_reaches_the_operator_claim_listing() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn operator_can_run_the_claim_inspection_command_from_attention() {
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).expect("create home");
+    git_repo::init(&work);
+    orbit_at_home(&work, &home)
+        .args(["workspace", "init", "--name", "stale-claim-test"])
+        .assert()
+        .success();
+    let read = |args: &[&str]| -> Value {
+        let mut command = orbit_at_home_as_operator(&work, &home);
+        let output = command.args(args).assert().success();
+        serde_json::from_slice(&output.get_output().stdout).expect("CLI JSON")
+    };
+    let workspace = read(&["workspace", "show", "--json"]);
+    let workspace_id = workspace["workspace"]["id"].as_str().unwrap();
+    let task = read(&[
+        "task",
+        "add",
+        "--title",
+        "Expired claim",
+        "--complexity",
+        "low",
+        "--json",
+    ]);
+    let task_id = task["id"].as_str().unwrap();
+
+    // One expired reservation makes the inspection step deterministic.
+    let expired_at = "2020-01-01T00:00:00Z";
+    let claim = json!({
+        "claim_id": "claim-expired",
+        "task_id": task_id,
+        "request_id": "request-expired",
+        "executed_on": {"machine_id": "other-host"},
+        "run_context": {"run_id": "parent-fixture", "job_name": "fixture"},
+        "footprint": [],
+        "reservation_id": "reservation-expired",
+        "reservation_expires_at": expired_at,
+        "phase": "claimed",
+    });
+    rusqlite::Connection::open(home.join(".orbit/orbit.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO task_coordination_rows
+             (workspace_id, kind, row_id, payload_json, journal_id, created_at)
+             VALUES (?1, 'distributed-execution-claim-v1', 'claim-expired', ?2, 'fixture', ?3)",
+            rusqlite::params![workspace_id, claim.to_string(), expired_at],
+        )
+        .unwrap();
+
+    let attention = read(&["attention", "--kind", "claim_stale", "--json"]);
+    let step = &attention["items"][0]["next"]["also"][0];
+    assert_eq!(step["tool"], "orbit.drain.claims", "{attention}");
+    let command = step["command"].as_str().unwrap();
+
+    // A fresh noninteractive shell inherits fixture routing but no grant.
+    let binary_dir = Path::new(env!("CARGO_BIN_EXE_orbit")).parent().unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        std::iter::once(binary_dir.to_path_buf()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    let output = assert_cmd::Command::new("sh")
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .current_dir(&work)
+        .args(["-c", command])
+        .assert()
+        .success();
+    let claims: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(claims.as_array().unwrap().len(), 1, "{claims}");
+    assert_eq!(claims[0]["claim"]["task_id"], task_id, "{claims}");
+}
+
 /// [ORB-12582] The owner's read-only drain surface answers `orbit tool run` on
 /// the owner's own machine.
 ///

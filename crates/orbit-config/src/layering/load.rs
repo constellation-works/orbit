@@ -74,26 +74,23 @@ pub fn load_effective_config(
     })
 }
 
-/// Deterministic SHA-256 fingerprint of the effective configuration inputs for
-/// `roots` and `env`.
+/// Deterministic SHA-256 fingerprint of the global and (when distinct)
+/// workspace `config.toml` layers.
 ///
-/// Covers the raw global and (when distinct) workspace `config.toml` documents
-/// — including absent files and unreadable/rejected leaves — plus the two
-/// environment defaults that [`ResolvedConfig::load`] admits (`ORBIT_BACKEND`
-/// and `CONSTELLATION_DEFAULT_PROVIDER`). Never requires the documents to parse
-/// cleanly, so an invalid configuration still has a stable digest that changes
-/// as soon as either layer or admission input changes.
-pub fn effective_config_fingerprint(env: &orbit_common::Env, roots: &ConfigRoots) -> String {
+/// Covers each layer's raw text or its absent or unreadable state. The
+/// documents need no parsing, and the digest is independent of the process
+/// environment.
+pub fn config_layers_fingerprint(roots: &ConfigRoots) -> String {
     let global_path = roots.global().join("config.toml");
     let global_raw = read_config_file(&global_path);
     let workspace_raw = roots
         .has_workspace_layer()
         .then(|| read_config_file(&roots.workspace().join("config.toml")));
-    fingerprint_raw_layers(env, &global_raw, workspace_raw.as_ref())
+    fingerprint_raw_layers(&global_raw, workspace_raw.as_ref())
 }
 
-/// Fingerprint the effective configuration inputs and validate that exact
-/// snapshot through [`ResolvedConfig::load`]'s admission rules.
+/// Fingerprint the configuration files and validate those same layers
+/// with `env` through [`ResolvedConfig::load`]'s admission rules.
 ///
 /// Reading both layers once ensures the returned fingerprint matches the exact
 /// document bytes that produced the validation result.
@@ -107,7 +104,7 @@ pub(crate) fn validate_effective_config_with_fingerprint(
     let workspace_raw = roots
         .has_workspace_layer()
         .then(|| read_config_file(&workspace_path));
-    let fingerprint = fingerprint_raw_layers(env, &global_raw, workspace_raw.as_ref());
+    let fingerprint = fingerprint_raw_layers(&global_raw, workspace_raw.as_ref());
     let validation = (|| -> Result<(), OrbitError> {
         let global = match global_raw {
             Ok(Some(raw)) => Some(parse_config_document(&global_path, &raw)?),
@@ -126,12 +123,11 @@ pub(crate) fn validate_effective_config_with_fingerprint(
 }
 
 fn fingerprint_raw_layers(
-    env: &orbit_common::Env,
     global_raw: &Result<Option<String>, OrbitError>,
     workspace_raw: Option<&Result<Option<String>, OrbitError>>,
 ) -> String {
     let mut encoded = Vec::new();
-    encoded.extend_from_slice(b"orbit-effective-config-v1\0");
+    encoded.extend_from_slice(b"orbit-config-layers-v1\0");
     encoded.extend_from_slice(if workspace_raw.is_some() {
         b"ws=1\0"
     } else {
@@ -141,12 +137,6 @@ fn fingerprint_raw_layers(
     if let Some(workspace_raw) = workspace_raw {
         encode_layer_state(&mut encoded, workspace_raw);
     }
-    encode_optional_os_str(&mut encoded, b"backend", env.orbit_backend());
-    encode_optional_os_str(
-        &mut encoded,
-        b"default_provider",
-        env.constellation_default_provider(),
-    );
     orbit_types::identity::sha256_hex(&encoded)
 }
 
@@ -160,30 +150,7 @@ fn encode_layer_state(out: &mut Vec<u8>, layer: &Result<Option<String>, OrbitErr
             out.push(0);
         }
         Ok(None) => out.extend_from_slice(b"absent\0"),
-        Err(error) => {
-            let text = error.to_string();
-            out.extend_from_slice(b"error:");
-            out.extend_from_slice(text.len().to_string().as_bytes());
-            out.push(b':');
-            out.extend_from_slice(text.as_bytes());
-            out.push(0);
-        }
-    }
-}
-
-fn encode_optional_os_str(out: &mut Vec<u8>, label: &[u8], value: Option<&std::ffi::OsStr>) {
-    out.extend_from_slice(label);
-    out.push(b'=');
-    match value {
-        Some(value) => {
-            let text = value.to_string_lossy();
-            out.extend_from_slice(b"some:");
-            out.extend_from_slice(text.len().to_string().as_bytes());
-            out.push(b':');
-            out.extend_from_slice(text.as_bytes());
-            out.push(0);
-        }
-        None => out.extend_from_slice(b"none\0"),
+        Err(_) => out.extend_from_slice(b"unreadable\0"),
     }
 }
 
