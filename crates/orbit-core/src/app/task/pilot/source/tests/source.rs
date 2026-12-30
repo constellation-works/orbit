@@ -5,6 +5,8 @@
 #![cfg(unix)]
 
 use orbit_common::fs::git::GIT_FETCH_CAS_ATTEMPTS;
+#[cfg(target_os = "linux")]
+use orbit_common::process::identity::parse_linux_process_stat;
 use orbit_common::process::shell::quote_posix_arg;
 use orbit_common::test_env::{
     assert_child_test_passed, report_git_feature_deferral, run_child_test,
@@ -367,12 +369,25 @@ fn hung_origin_fetch_is_killed_at_its_deadline() {
         TEST,
         "ORBIT_TEST_HUNG_FETCH_DIR",
         |stub_dir, real_git| {
-            let quoted = |name: &str| quote_posix_arg(&stub_dir.join(name).display().to_string());
+            let records = quote_posix_arg(&stub_dir.display().to_string());
+            let real_git = quote_posix_arg(real_git);
             format!(
-                "#!/bin/sh\nif [ \"$1\" = fetch ]; then\n  echo $$ > {}\n  sleep 600 &\n  echo $! > {}\n  wait\n  exit 1\nfi\nexec {} \"$@\"\n",
-                quoted("leader.pid"),
-                quoted("child.pid"),
-                quote_posix_arg(real_git),
+                r#"#!/bin/sh
+if [ "$1" = fetch ]; then
+  sleep 600 &
+  if [ -r /proc/$$/stat ]; then
+    record={records}/fetch-1.stat
+    if [ -f "$record" ]; then
+      record={records}/fetch-2.stat
+    fi
+    # Publish readiness only after both identities have been captured.
+    cat "/proc/$$/stat" "/proc/$!/stat" > "$record.tmp" && mv "$record.tmp" "$record"
+  fi
+  wait
+  exit 1
+fi
+exec {real_git} "$@"
+"#,
             )
         },
         hung_fetch_child,
@@ -389,12 +404,8 @@ fn hung_fetch_child(stub_dir: &Path) {
         assert!(output.success, "git {args:?}: {}", output.stderr);
     }
 
-    // The stub shell must record leader.pid and child.pid before the
-    // deadline kills the fetch: it creates each file before writing to it,
-    // so a kill in between leaves an empty file to parse. A few seconds
-    // (as in the double-timeout test above) leaves a loaded runner ample
-    // time to start the shell and write both pids, while still proving the
-    // hung fetch is stopped well before the stub's 600 s sleep.
+    // Allow a loaded runner time to start each stub and publish its ready
+    // record, while still bounding the fetch well below the stub's sleep.
     let deadline = Duration::from_secs(3);
     let started = Instant::now();
     let fetched = fetch_origin_branch(
@@ -417,17 +428,57 @@ fn hung_fetch_child(stub_dir: &Path) {
         "the failure names the timeout: {error}"
     );
 
-    // Only Linux exposes `/proc` to tell a survivor apart.
-    if !cfg!(target_os = "linux") {
-        return;
+    #[cfg(target_os = "linux")]
+    assert_hung_fetch_processes_gone(stub_dir);
+    #[cfg(not(target_os = "linux"))]
+    let _ = stub_dir;
+}
+
+#[cfg(target_os = "linux")]
+fn assert_hung_fetch_processes_gone(stub_dir: &Path) {
+    for attempt in 1..=2 {
+        let ready = fs::read_to_string(stub_dir.join(format!("fetch-{attempt}.stat")))
+            .unwrap_or_else(|error| {
+                panic!("fetch attempt {attempt} did not publish readiness: {error}")
+            });
+        let records: Vec<_> = ready.lines().collect();
+        assert_eq!(
+            records.len(),
+            2,
+            "fetch attempt {attempt} needs two identities"
+        );
+        for (role, record) in ["leader", "child"].into_iter().zip(records) {
+            let pid: u32 = record
+                .split_once(' ')
+                .expect("stat PID field")
+                .0
+                .parse()
+                .expect("pid");
+            let identity = parse_linux_process_stat(record).expect("recorded process stat");
+            assert_gone(attempt, role, pid, identity.start_ticks);
+        }
     }
-    for (file, marker) in [("leader.pid", "git"), ("child.pid", "sleep")] {
-        let pid: u32 = fs::read_to_string(stub_dir.join(file))
-            .expect("stub recorded its pid")
-            .trim()
-            .parse()
-            .expect("pid");
-        assert_gone(pid, marker.as_bytes());
+}
+
+#[cfg(target_os = "linux")]
+fn assert_gone(attempt: usize, role: &str, pid: u32, start_ticks: u64) {
+    let give_up = Instant::now() + Duration::from_secs(2);
+    loop {
+        let stat = match fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => parse_linux_process_stat(&stat).expect("live process stat"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                panic!("cannot inspect fetch attempt {attempt} {role} PID {pid}: {error}")
+            }
+        };
+        if stat.state == 'Z' || stat.start_ticks != start_ticks {
+            return;
+        }
+        assert!(
+            Instant::now() < give_up,
+            "fetch attempt {attempt} {role} PID {pid} survived the timeout"
+        );
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -772,22 +823,4 @@ if [ \"$1\" = fetch ]; then\n\
 fi\n\
 exec {real_git} \"$@\"\n"
     )
-}
-
-/// The process is gone or a zombie, or its pid now belongs to something else.
-fn assert_gone(pid: u32, marker: &[u8]) {
-    let give_up = Instant::now() + Duration::from_secs(2);
-    loop {
-        match fs::read(format!("/proc/{pid}/cmdline")) {
-            Err(_) => return,
-            Ok(cmdline) if !cmdline.windows(marker.len()).any(|window| window == marker) => {
-                return;
-            }
-            Ok(cmdline) if Instant::now() >= give_up => panic!(
-                "pid {pid} survived the timeout: {}",
-                String::from_utf8_lossy(&cmdline)
-            ),
-            Ok(_) => thread::sleep(Duration::from_millis(20)),
-        }
-    }
 }

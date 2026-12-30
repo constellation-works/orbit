@@ -114,9 +114,11 @@ Common parked cases include:
 
 - a reported head changed, a repair is already dispatched, the pull request is draft or closed, or the task refuses promotion;
 - owner landing needs a validated conflict repair, or required reviews or checks are unsatisfied without a red check;
-- `delivery_evidence_stale`: an already-landed or no-diff delivery's evidence went stale because the task's scope changed after capture (the **candidate**, the committed change, stays in `review`); at the implement-side commit, a comment appended after capture holds the same way, with no candidate in review yet;
+- `delivery_evidence_stale`: owner landing found a scope mismatch when rechecking verified `already-landed.json` evidence, so the candidate stays in `review`. At the implement-side commit, that report holds when only comments were appended after capture. Other scope mismatches at commit fail the step;
 - `delivery_completion_budget_expired`: the completion budget expired while the task stays in `review` and the pull request was last seen unmerged; or
 - `delivery_base_checks_pending`: failed checks need the base's own result before candidate recovery can proceed.
+
+If the run verified genuine no-change evidence (`no-diff.json`), check the task ID, run lineage, tested head and validation logs. That verifier has no captured-scope or comment comparison at either step.
 
 When `delivery_completion_budget_expired` occurs, the pull request may have merged since the run's last check, through forge auto-merge that was already enabled (a held run does not cancel it, and completion newly requests no auto-merge) or another actor. Check the **forge** (the hosted Git service).
 
