@@ -652,7 +652,7 @@ fn a_released_local_delivery_has_one_clock_continuation() {
     // Simulate a tick whose earlier observation preceded the first child.
     assert!(
         fx.jobs
-            .insert_resume_job_run("test_pipeline", 2, Utc::now(), None, &second, true)
+            .insert_clock_continuation("test_pipeline", 2, Utc::now(), None, &second)
             .is_err()
     );
     assert_eq!(fx.retries(&second), 1);

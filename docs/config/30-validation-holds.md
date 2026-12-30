@@ -133,7 +133,7 @@ Release the hold with `orbit task update <task-id> --release-hold`. What happens
 - **Everything is read again.** The merge needs the same reviewed head, a current base, green checks and no matching `completion.hold` rule. Clock retries recheck the required review for every task immediately before merging. A changed candidate, a stale review or a failed check stops the merge. If the local base has diverged, Orbit leaves the candidate in its worktree for validation on the new base.
 - **A required check must have passed.** The owner's pass leaves a pull request without a passed required check to you. Merge it with the land action.
 - **The wait costs nothing.** It spends no landing retry.
-- **Manual resume stays disabled.** `orbit job resume` refuses it, before and after the release, and says what to do instead.
+- **Manual resume stays disabled.** Even after release, `orbit job resume` refuses the held run, its ancestors and all their descendants, including replays.
 - **The review stays valid** for the head it covers, however long the wait lasts. Setting or releasing the hold, during the review or after it, does not change that.
 - **The files stay locked.** The task keeps its footprint locks while it waits. When they keep other tasks out of every drain for two hours, `orbit attention` reports `parked_lock`.
 - **A task that cannot be read waits the same way.** Nothing shows then that it is free. The delivery goes on once the task can be read and carries no hold.

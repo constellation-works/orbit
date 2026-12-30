@@ -44,7 +44,7 @@ pub(super) const RESUME_LINEAGE_SCAN_LIMIT: usize = 500;
 
 pub(crate) struct ResumePlan {
     /// The owner clock may only create the first child of this hold.
-    pub(crate) first_child_only: bool,
+    pub(crate) clock_continuation: bool,
     pub(crate) source: JobRun,
     pub(crate) input: Value,
     pub(crate) attempt: u32,
@@ -399,15 +399,15 @@ fn plan_resume(
     let check_evidence_held =
         held_refusal(&source) == Some(DeliveryRefusal::CheckEvidenceInconclusive);
     let merge_quota_held = held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
-    // Only the clock may continue a held delivery. It must also prove
-    // the merge checkpoint below and win the first-child reservation.
-    let first_child_only = mode == ResumePlanMode::ContinueDelivery;
-    let task_held = held_refusal(&source) == Some(DeliveryRefusal::TaskHeld);
-    if task_held && !first_child_only {
-        return Err(OrbitError::JobValidation(format!(
-            "job run '{source_run_id}' stopped at a task's hold and cannot be resumed. {}",
-            DeliveryRefusal::TaskHeld.operator_next_step(source_run_id)
-        )));
+    // Only the owner clock may continue the exact held run. The insert
+    // repeats the lineage check after the merge checkpoint is verified.
+    let clock_continuation = mode == ResumePlanMode::ContinueDelivery;
+    let task_held = clock_continuation && held_refusal(&source) == Some(DeliveryRefusal::TaskHeld);
+    let jobs = rt.stored().stores().jobs();
+    if clock_continuation {
+        jobs.check_clock_continuation(&source.job_id, source_run_id)?;
+    } else {
+        jobs.refuse_resume_past_task_hold(source_run_id)?;
     }
     // A moving-base yield is resumable through the same certified
     // checkpoints; recovery attempts are scoped to the new run.
@@ -593,7 +593,7 @@ fn plan_resume(
         mode.is_observational(),
     )?;
 
-    if first_child_only
+    if clock_continuation
         && (!task_held
             || !super::forge_hold_resume::at_delivery_step(
                 &definition,
@@ -606,7 +606,7 @@ fn plan_resume(
         )));
     }
     Ok(ResumePlan {
-        first_child_only,
+        clock_continuation,
         source,
         input,
         attempt,
@@ -647,17 +647,6 @@ pub(crate) fn resume_lineage_run_ids(
         let ancestor = get_job_run_backend(rt, &run_id)?.ok_or_else(invalid)?;
         if ancestor.run_id != run_id || ancestor.job_id != source.job_id {
             return Err(invalid());
-        }
-        // A later failure or quota stop grants no new resume authority.
-        // A fresh task hold still requires the clock's verified checkpoint.
-        if held_refusal(&ancestor) == Some(DeliveryRefusal::TaskHeld)
-            && held_refusal(source) != Some(DeliveryRefusal::TaskHeld)
-        {
-            return Err(OrbitError::JobValidation(format!(
-                "job run '{}' cannot be resumed because its delivery stopped at a task hold \
-                 in run '{run_id}'",
-                source.run_id
-            )));
         }
         cursor = ancestor.retry_source_run_id;
     }

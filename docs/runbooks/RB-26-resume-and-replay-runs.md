@@ -42,7 +42,7 @@ Resume accepts the states below. Any other state errors with `resume requires an
 | `held`, push refused by the forge | Resume accepts it. See [A delivery held for the forge](./RB-30-environment-and-provider-holds.md#a-delivery-held-for-the-forge). |
 | `held` as `delivery_forge_observation_unavailable` | The completion or publication could not read the forge. Resume accepts it, except for a run an [explicit source repair](../config/30-validation-holds.md#delivery_forge_observation_unavailable) admitted (before `pr_open` succeeded or at completion). See [An unchanged published completion observation](#an-unchanged-published-completion-observation). |
 | `held` as `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge request before sending it. An owner drain with `--complete` resumes eligible runs after the reset. You can also resume the run manually once quota returns. |
-| `held` as `delivery_task_held` | A task of the delivery is held. Manual resume is refused even after release. The owner clock resumes eligible batch and local merges unless the drain is paused or a retry already exists. See [a held task](../config/30-validation-holds.md#delivery_task_held). |
+| `held` as `delivery_task_held` | Manual resume refuses the entire retry lineage even after release. Only the owner clock can continue an eligible batch or local merge at its verified checkpoint. See [a held task](../config/30-validation-holds.md#delivery_task_held). |
 | `held` as `operator_stopped` | The host manager stopped the run. Resume accepts it. |
 | `held`, stopped by an implementer's blocker | Resume refuses it, with salvage steps in [a task blocked by an implementer's blocker](./RB-31-operator-decision-holds.md#a-task-blocked-by-an-implementers-blocker). |
 
@@ -151,7 +151,7 @@ All lineage runs share one worktree, so a second one would edit it concurrently.
 1. Watch or cancel the named run with `orbit run show <run_id>` or `orbit run cancel <run_id> --confirm`.
 2. Once it is terminal, resume again.
 
-A later resume chains from the run you name, using that run's checkpoints and `attempt + 1`. To continue from further along, resume the latest attempt instead of the original source.
+A later resume chains from the run you name, using that run's checkpoints and `attempt + 1`. It is refused once any run of the lineage stopped at [a task's hold](../config/30-validation-holds.md#delivery_task_held). To continue from further along, resume the latest attempt instead of the original source.
 
 A lineage run stuck as `running` after its worker died, for example after a host reboot, is reconciled to `interrupted` before the check. It does not block recovery.
 

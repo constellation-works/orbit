@@ -262,7 +262,7 @@ pub(super) fn prepare_checkpoint_resume(
         }
         plan.merge_quota_recovery = Some(recovery);
     }
-    if (quota_held || plan.first_child_only)
+    if (quota_held || plan.clock_continuation)
         && let Some(state) = plan.resume_state.as_mut()
         && let Some(pr_number) = state.pipeline["pr_open"]["pr_number"].as_str()
     {
