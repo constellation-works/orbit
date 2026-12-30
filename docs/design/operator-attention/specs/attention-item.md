@@ -185,6 +185,10 @@ one owner-side projection. The timed condition requires an exact match between
 the PR head, the check rollup and the latest update of the head ref. If that
 clock is unavailable the timed source reports `source_unavailable`. The
 stored stop reason remains available when timing evidence alone is missing.
+A standing completion hold suppresses the owner landing stop when the handoff
+lacks operator approval and has no unresolved merge intent. `review_waiting`
+shows the hold, and the current PR head can still qualify on a conflict or
+failed required checks.
 PR observations can be cached for 20 seconds. The dashboard projection
 carries the blocker, head and time of the provider observation. For an open
 PR without a projected stall, the dashboard preserves the delivery run's
