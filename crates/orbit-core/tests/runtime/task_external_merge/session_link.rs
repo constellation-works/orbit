@@ -35,7 +35,8 @@ crate::scenario_table!(
     a_link_that_records_no_actor_answers_no_rule,
     a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt,
     a_recorded_task_hold_keeps_a_session_link_open,
-    an_answered_decision_re_surfaces_the_refusal_under_since
+    an_answered_decision_re_surfaces_the_refusal_under_since,
+    a_blocked_task_triage_decision_does_not_hold_a_session_link
 );
 
 /// Turn the host setting on, in the file the owner host reads.
@@ -582,12 +583,12 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
     assert_operator_refusal(&fx, &task, "open_decision", case);
 }
 
-/// Records an open agent request on `task`, returning its id.
-pub(super) fn raise_decision(fx: &Fixture, task: &str) -> String {
+/// Records an open decision request for `gate` on `task`, returning its id.
+pub(super) fn raise_decision_for_gate(fx: &Fixture, task: &str, gate: DecisionGate) -> String {
     let bound = task::get_task(fx.runtime.stored(), task).unwrap();
     let request = DecisionRequest::new(
         task.to_string(),
-        DecisionGate::AgentRequest,
+        gate,
         vec![
             DecisionAnswer::plain("accept", "Accept", "Proceed"),
             DecisionAnswer::plain("hold", "Hold", "Keep held"),
@@ -600,6 +601,11 @@ pub(super) fn raise_decision(fx: &Fixture, task: &str) -> String {
     let note = serde_json::to_string(&request).unwrap();
     append_history(fx, task, DECISION_REQUESTED_EVENT, note);
     request_id
+}
+
+/// Records an open agent request on `task`, returning its id.
+pub(super) fn raise_decision(fx: &Fixture, task: &str) -> String {
+    raise_decision_for_gate(fx, task, DecisionGate::AgentRequest)
 }
 
 /// The `merge_settlement_refused` attention read for `task` since `cursor`:
@@ -916,4 +922,35 @@ fn a_recorded_task_hold_keeps_a_session_link_open() {
     );
     task::approve_task(&fx.runtime, &task, None, None).expect("approval answers the hold");
     fx.assert_done(&task, "the operator answered the hold");
+}
+
+fn a_blocked_task_triage_decision_does_not_hold_a_session_link() {
+    for route in Route::ALL {
+        let fx = Fixture::new();
+        let task = fx.add_task("Blocked with triage question", Blocked, &[]);
+        open_pr(&fx, REVIEW_PR, REVIEW_HEAD, &fx.base);
+        let_sessions_link(&fx);
+        agent_link(&fx, &task, REVIEW_HEAD).expect("the session links");
+        raise_decision_for_gate(&fx, &task, DecisionGate::BlockTriage);
+        merge_linked(&fx);
+        assert_eq!(route.settle(&fx, &task).len(), 1, "{route:?}");
+        fx.assert_done(&task, "triage question does not hold a session link");
+    }
+
+    let fx = Fixture::new();
+    let task = fx.add_task("Blocked with non-triage decision", Blocked, &[]);
+    open_pr(&fx, REVIEW_PR, REVIEW_HEAD, &fx.base);
+    let_sessions_link(&fx);
+    agent_link(&fx, &task, REVIEW_HEAD).expect("the session links");
+    raise_decision_for_gate(&fx, &task, DecisionGate::BlockTriage);
+    raise_decision_for_gate(&fx, &task, DecisionGate::AgentRequest);
+    merge_linked(&fx);
+    assert_doubt(
+        &fx,
+        &task,
+        "approval_insufficient",
+        "an operator decision is still open",
+        "non-triage decision on blocked task",
+    );
+    fx.assert_status(&task, Blocked, "non-triage decision keeps task blocked");
 }
