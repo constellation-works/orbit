@@ -64,7 +64,13 @@
 #   escalates after three sweeps, `file` reports `deferred` with a
 #   `deferred_count` and the sweep succeeds; it records a
 #   `pipeline.run.deferred` audit row, which Incidents lists as `deferred`.
-#   That is never `no_current_failure`. One that names no run — a repository
+#   That is never `no_current_failure`. A properly identified and investigated
+#   failure whose validated `diagnostic_unit` holds no concrete diagnostic is
+#   reported in `no_diagnostic` per run and job with its reason and evidence
+#   source; it files no task, starts no pilot, records no deferral, and does
+#   not fail the sweep (so repeated sweeps neither trip nor hold open the
+#   routine breaker). A snapshot holding only such failures reports
+#   `current_failures` and is not a CI pass. One that names no run — a repository
 #   or listing read — leaves the whole snapshot in doubt, so `file` files
 #   nothing and reports `deferred` (stage `collection_or_investigation`,
 #   with the retryable errors and audit) and records a
