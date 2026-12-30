@@ -449,9 +449,13 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
             });
 
             // The operator saw the tag hold. A later rule must still run.
-            for also_path in [true, false] {
+            for (also_path, moved) in [(true, false), (false, true), (false, false)] {
                 in_fresh_row(sandbox, |row| {
-                    let (fx, host) = copied_new_setup(row);
+                    let (mut fx, host) = copied_new_setup(row);
+                    // The refresh fixture advances BASE after saving the old revision.
+                    if !moved {
+                        fx.base_sha = git(&fx.repo, &["rev-parse", BASE]);
+                    }
                     fs::write(fx.forge.join("base-applied"), "current").unwrap();
                     locked(&host.tasks)
                         .get_mut(TASK_ID)
@@ -514,10 +518,18 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                             .rule,
                             "protected-feature"
                         );
+                    } else if moved {
+                        assert!(matches!(
+                            result,
+                            Err(OrbitError::DeliveryRefused {
+                                refusal: DeliveryRefusal::EvidenceStale,
+                                ..
+                            })
+                        ));
                     } else {
                         assert_eq!(result.unwrap()["phase"], "landed");
                     }
-                    assert_eq!(fx.forge.join("merged").exists(), !also_path);
+                    assert_eq!(fx.forge.join("merged").exists(), !also_path && !moved);
                 });
             }
 

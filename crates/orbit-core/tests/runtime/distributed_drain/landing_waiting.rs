@@ -22,8 +22,24 @@ impl WaitingOwner {
     }
 
     fn with_prior_pr(prior_pr: Option<u64>) -> Self {
-        let mut pair =
-            Pair::with_owner_config("[workflow]\ndistributed_completion = \"done\"\n", &[None]);
+        Self::with_rules(prior_pr, "")
+    }
+
+    fn with_rules(prior_pr: Option<u64>, rules: &str) -> Self {
+        let config = format!("[workflow]\ndistributed_completion = \"done\"\n{rules}");
+        let mut pair = Pair::with_owner_config(&config, &[None]);
+        if !rules.is_empty() {
+            task::update_task_as_human(
+                &pair.wire.owner,
+                &pair.tasks[0],
+                task::TaskUpdateParams {
+                    tags: Some(vec!["security".into()]),
+                    ..Default::default()
+                },
+                "operator".into(),
+            )
+            .unwrap();
+        }
         if let Some(number) = prior_pr {
             let task_id = pair.tasks[0].clone();
             orbit_core::test_support::EngineHost::new(&pair.wire.owner)
@@ -75,6 +91,10 @@ impl WaitingOwner {
         std::fs::write(repo.join("src/f0.rs"), "fn changed() {}\n").unwrap();
         git(repo, &["add", "src/f0.rs"]);
         git(repo, &["commit", "-q", "-m", "candidate"]);
+        git(
+            repo,
+            &["push", "-q", "origin", &delivered.candidate.source_branch],
+        );
         git(repo, &["checkout", "-q", "main"]);
         delivered.candidate = orbit_engine::observe_candidate(
             &orbit_common::Env::capture(),
@@ -103,7 +123,11 @@ impl WaitingOwner {
         .unwrap();
         std::fs::write(forge.join("phase"), "pending").unwrap();
         install_waiting_forge();
-        pair.wire.accept(delivered.clone()).unwrap();
+        let policy = (!rules.is_empty())
+            .then(|| orbit_core::unit::distributed::OWNER_COMPLETION_POLICY.to_owned());
+        pair.wire
+            .accept_with_policy(delivered.clone(), Default::default(), policy)
+            .unwrap();
         let runtime = &pair.wire.owner;
         let accepted =
             orbit_core::app::review::accepted_task_handoff(runtime.stored(), &delivered.claim_id)
@@ -177,7 +201,8 @@ impl WaitingOwner {
                         .with_run_id(&run_id),
                     "handoff_land",
                     &json!({}),
-                    &json!({"handoff_id":self.handoff, "max_wait_seconds":0}),
+                    // Direct execution skips the activity dispatcher's run_id injection.
+                    &json!({"handoff_id":self.handoff,"run_id":run_id,"max_wait_seconds":0}),
                     false,
                     &Default::default(),
                     None,
@@ -301,6 +326,80 @@ impl WaitingOwner {
         landing::dispatch_landing_requests_at(&self.owner.pair.wire.owner, now).unwrap()
     }
 }
+
+fn dashboard_approval_waits_then_merges_the_held_version() {
+    use orbit_core::app::{DashboardOrigin, Session, review};
+    use orbit_core::composition::{core_for_session, from_roots};
+    use orbit_core::runtime::with_automation_machine_identity;
+    use orbit_types::workflow::current_completion_hold;
+    use orbit_types::workflow::handoff::HeldPullRequest;
+
+    let fx = WaitingOwner::with_rules(None, "[[completion.hold]]\ntags = ['security']\n");
+    let pair = &fx.owner.pair;
+    let rt = &pair.wire.owner;
+    fx.land_refused("security tag");
+    let first = fx.attempt();
+    let history = task::get_task_history(rt.stored(), &fx.task).unwrap();
+    let hold = current_completion_hold(TaskStatus::Review, &history).expect("standing hold");
+    assert_eq!(hold.pattern, "security");
+    assert_eq!(first.job_run_id.as_ref(), Some(&hold.run_id));
+    fx.owner
+        .finish_landing_worker(&hold.run_id, JobRunState::Cancelled);
+    let candidate: HandoffCandidate =
+        serde_json::from_slice(&std::fs::read(fx.forge.join("candidate.json")).unwrap()).unwrap();
+    let owner = from_roots(&rt.base().global_root(), &pair.owner_repo.join(".orbit")).unwrap();
+    let core = core_for_session(
+        calm_host(with_automation_machine_identity(owner, Some(OWNER.into()))),
+        Session::new(true),
+    );
+    let action = review::DashboardAction {
+        write_caller: None,
+        write: review::DashboardWrite::ApproveHandoff {
+            handoff_id: fx.handoff.clone(),
+            expected: review::ExpectedCandidate {
+                candidate_commit: candidate.candidate.commit,
+                base_commit: candidate.base.commit,
+            },
+            held_pull_request: Some(Box::new(HeldPullRequest {
+                number: 42,
+                attempt: first.attempt,
+                hold: hold.clone(),
+            })),
+            request_id: "operator-press".into(),
+        },
+    };
+    let outcome = review::exec(
+        &core,
+        review::Command::Dashboard(DashboardOrigin::default(), Box::new(action)),
+    )
+    .unwrap();
+    match outcome {
+        review::Outcome::Dashboard(review::DashboardWritten::Applied(_)) => {}
+        review::Outcome::Dashboard(review::DashboardWritten::Refused { message, .. }) => {
+            panic!("{message}")
+        }
+        review::Outcome::Dashboard(review::DashboardWritten::Failed(error)) => panic!("{error}"),
+        _ => panic!("expected approval"),
+    }
+    assert_eq!(fx.attempt().attempt, first.attempt + 1);
+    let stopped = fx.stop(LandingWaitGate::RequiredChecksPending);
+    assert!(!fx.forge.join("merged").exists());
+    fx.phase("green");
+    // The approved successor is attempt two and has a two-minute backoff.
+    assert_eq!(
+        fx.dispatch(stopped.updated_at + TimeDelta::seconds(120))
+            .len(),
+        1
+    );
+    assert_eq!(fx.land_once().unwrap()["phase"], "landed");
+    assert!(fx.forge.join("merged").exists());
+    assert_eq!(pair.owner_status(&fx.task), "done");
+}
+
+crate::scenario_table!(
+    dashboard_held_landing,
+    dashboard_approval_waits_then_merges_the_held_version,
+);
 
 fn waiting_gates_resume_and_land_the_same_handoff() {
     for (gate, pending_phase, recovered_phase) in [
@@ -1154,7 +1253,7 @@ fn install_waiting_forge() {
     std::fs::create_dir_all(&bin).unwrap();
     let gh = bin.join("gh");
     std::fs::write(&gh, r#"#!/usr/bin/env python3
-import json, os, pathlib, sys
+import json, os, pathlib, subprocess, sys
 f = pathlib.Path((pathlib.Path(os.environ['HOME']) / 'waiting-forge-path').read_text())
 c = json.loads((f / 'candidate.json').read_text())
 p = (f / 'phase').read_text()
@@ -1190,6 +1289,7 @@ if p.startswith('base_') or p == 'candidate_failed':
     check['status'] = 'COMPLETED'
     check['conclusion'] = 'FAILURE'
 pr = {'number':42,'state':'MERGED' if (f / 'merged').exists() else 'OPEN','isDraft':False,'mergedAt':'2026-11-08T00:00:00Z' if (f / 'merged').exists() else None,'mergeStateStatus':'CLEAN' if p in ['green','transient_merge_capabilities'] or p.startswith('final_') else 'BLOCKED','reviewDecision':'APPROVED','headRefName':c['source_branch'],'headRefOid':head,'baseRefName':c['base_branch'],'mergeCommit':{'oid':head} if (f / 'merged').exists() else None,'url':'https://github.com/owner/repository/pull/42','statusCheckRollup':[check]}
+pr['author'] = {'login':'worker'}
 if p == 'review':
     pr['reviewDecision'] = 'REVIEW_REQUIRED'
 if p == 'conflict':
@@ -1210,12 +1310,14 @@ if a[:2] == ['pr','view']:
             out = pr
     else:
         out = pr
-elif any(x.endswith('/pulls/42/merge') for x in a):
+elif any(x.endswith('/pulls/42/merge') for x in a) or a[:2] == ['pr','merge']:
+    remote = f.parent / 'owner' / 'repository.git'
+    subprocess.run(['git', '--git-dir', str(remote), 'update-ref',
+                    'refs/heads/' + c['base_branch'], head, base], check=True)
     (f / 'merged').write_text('owner requested merge')
+    if a[:2] == ['pr','merge']:
+        sys.exit(0)
     out = {'merged':True,'sha':head,'message':'merged'}
-elif a[:2] == ['pr','merge']:
-    (f / 'merged').write_text('owner requested merge')
-    sys.exit(0)
 elif a[:2] == ['repo','view']:
     out = {'nameWithOwner':'owner/repository'}
 elif any(x.endswith('/protection') for x in a):
@@ -1235,6 +1337,10 @@ elif 'graphql' in a:
         out = {'data':{'repository':{'autoMergeAllowed':False,'mergeCommitAllowed':True,'rebaseMergeAllowed':False,'squashMergeAllowed':False,'pullRequest':{'baseRefName':c['base_branch'],'baseRef':{'branchProtectionRule':{'requiresLinearHistory':False}}}}}}
     else:
         out = {'data':{'repository':{'pullRequest':{'headRefOid':head,'baseRefName':c['base_branch'],'baseRef':{'target':{'oid':base}},'commits':{'nodes':[{'commit':{'oid':head,'statusCheckRollup':{'contexts':{'pageInfo':{'hasNextPage':False},'nodes':[check]}},'checkSuites':{'pageInfo':{'hasNextPage':False},'nodes':[]}}}]}}}}}
+        out['data']['repository']['pullRequest'].update({
+            'number':42, 'author':{'login':'worker'}, 'state':'OPEN',
+            'isDraft':False, 'mergeable':'MERGEABLE', 'headRefName':c['source_branch'],
+            'url':'https://github.com/owner/repository/pull/42'})
 elif a[:2] == ['run','view']:
     # The failing job's log. The candidate and the red base fail the same way.
     sys.stdout.write('Test\tRun tests\t2026-11-08T00:00:00.0000000Z error: shutdown test timed out\n')
