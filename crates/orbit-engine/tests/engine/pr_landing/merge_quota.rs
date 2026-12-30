@@ -2151,7 +2151,7 @@ fn pr_open_quota_refusal_holds_repo_view_and_pr_create_and_resumes_cleanly() {
                     false,
                     Some(5),
                 ),
-                ("reset out of range", out_of_range.as_str(), false, None),
+                ("reset out of range", out_of_range.as_str(), true, None),
                 ("reset already past", past.as_str(), false, None),
                 (
                     "primary that names no bucket",
@@ -2216,6 +2216,10 @@ fn pr_open_quota_refusal_holds_repo_view_and_pr_create_and_resumes_cleanly() {
                         assert_eq!(creates.count(), 1, "{label}: the retry is refused locally");
                         let error = result.unwrap_err().to_string();
                         assert!(error.contains("refused locally"), "{label}: {error}");
+                        assert!(
+                            !error.contains(&format!("may resume at {}", u64::MAX / 2)),
+                            "{label}: an unusable time is not recorded: {error}"
+                        );
                     }
                     let events = writer.events_snapshot().expect("audit events");
                     assert!(events.iter().any(|event| matches!(
@@ -2226,22 +2230,34 @@ fn pr_open_quota_refusal_holds_repo_view_and_pr_create_and_resumes_cleanly() {
                 });
             }
 
-            // A later `Retry-After` outlasts the reset GitHub named with it.
+            // A later `Retry-After` outlasts the reset GitHub named with it, for the
+            // refused job and for the next one the shared record refuses locally.
             in_fresh_row(sandbox, |row| {
                 let (fx, host) = fx_host(row);
                 fx.write_forge(
                     "pr-create-failure",
                     format!("{primary}X-RateLimit-Reset: {reset}\nRetry-After: 1800\n"),
                 );
-                let error = action_err(
-                    &host,
-                    "pr_open",
-                    &fx.open_input(&fx.candidate, &fx.base_sha),
-                );
-                let settled = error
-                    .private_vcs_failure()
-                    .and_then(|failure| failure.read_throttle.as_ref()?.reset_epoch_seconds);
-                assert!(settled >= Some(now + 1_800), "{settled:?}");
+                let store = GithubQuotaStore::new(fx.forge.join("later-retry-after"));
+                let open = || {
+                    action_err(
+                        &host,
+                        "pr_open",
+                        &fx.open_input(&fx.candidate, &fx.base_sha),
+                    )
+                };
+                let errors =
+                    github_quota::with_scoped_guard(store, GithubQuotaPolicy::default(), || {
+                        [open(), open()]
+                    });
+                assert!(!errors[0].to_string().contains("refused locally"));
+                assert!(errors[1].to_string().contains("refused locally"));
+                for error in errors {
+                    let settled = error
+                        .private_vcs_failure()
+                        .and_then(|failure| failure.read_throttle.as_ref()?.reset_epoch_seconds);
+                    assert!(settled >= Some(now + 1_800), "{settled:?}: {error}");
+                }
             });
 
             // A source repair refused after its pull request was read, at the

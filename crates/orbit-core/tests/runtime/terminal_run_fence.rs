@@ -728,6 +728,8 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
             ),
             // The worker keeps the input it was started with. The stored copy
             // loses the key, so that no step asks for a complete admission.
+            // This proves only the comment, not source-repair admission or that
+            // a generic resume is refused.
             "source repair" => Some(
                 "CREATE TRIGGER admission_unread AFTER UPDATE ON job_run_states \
                  BEGIN UPDATE job_runs \

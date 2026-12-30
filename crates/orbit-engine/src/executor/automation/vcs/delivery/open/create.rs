@@ -604,35 +604,26 @@ fn settle_pr_open_quota_reset(
     let Some(throttle) = failure.read_throttle.as_mut() else {
         return;
     };
-    let named = throttle.reset_epoch_seconds.take();
+    let Ok(now) = u64::try_from(chrono::Utc::now().timestamp()) else {
+        return;
+    };
+    let provided = throttle.provided_reset(now);
+    throttle.reset_epoch_seconds = provided;
     if throttle.local_cooldown {
         return;
     }
     if throttle.resource.is_none() && failure.message.to_ascii_lowercase().contains("graphql:") {
         throttle.resource = Some(orbit_tools::github_quota::RESOURCE_GRAPHQL.to_string());
     }
-    let now = chrono::Utc::now();
-    let usable = |reset: &u64| {
-        i64::try_from(*reset)
-            .ok()
-            .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-            .is_some_and(|reset| reset > now)
-    };
-    let retry_after = throttle
-        .retry_after_seconds
-        .filter(|wait| *wait > 0)
-        .zip(u64::try_from(now.timestamp()).ok())
-        .and_then(|(wait, now)| now.checked_add(wait));
-    throttle.reset_epoch_seconds = named
-        .filter(usable)
-        .max(retry_after.filter(usable))
-        .or_else(|| {
-            throttle.principal.as_ref()?;
-            operations::process::observed_exhausted_quota_reset(
-                process_env,
-                workspace_path,
-                throttle.resource.as_deref()?,
-            )
-            .filter(usable)
-        });
+    if provided.is_none()
+        && throttle.principal.is_some()
+        && let Some(resource) = throttle.resource.as_deref()
+    {
+        throttle.reset_epoch_seconds = operations::process::observed_exhausted_quota_reset(
+            process_env,
+            workspace_path,
+            resource,
+        )
+        .filter(|reset| orbit_common::is_usable_reset(*reset, now));
+    }
 }

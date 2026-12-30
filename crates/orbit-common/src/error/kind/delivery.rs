@@ -174,6 +174,33 @@ pub struct ProviderReadThrottle {
     pub local_core_hold: Option<GithubCoreQuotaHold>,
 }
 
+impl ProviderReadThrottle {
+    /// When the provider said its limit ends: the later of its reset and its
+    /// `Retry-After` counted from `now`. `None` when it gave no usable time.
+    #[must_use]
+    pub fn provided_reset(&self, now: u64) -> Option<u64> {
+        if self.local_cooldown {
+            return None;
+        }
+        let retry_after = self
+            .retry_after_seconds
+            .and_then(|wait| now.checked_add(wait));
+        [self.reset_epoch_seconds, retry_after]
+            .into_iter()
+            .flatten()
+            .filter(|reset| is_usable_reset(*reset, now))
+            .max()
+    }
+}
+
+/// Whether `reset` lies after `now` and is an instant the host can represent.
+#[must_use]
+pub fn is_usable_reset(reset: u64, now: u64) -> bool {
+    reset > now
+        && i64::try_from(reset)
+            .is_ok_and(|seconds| chrono::DateTime::from_timestamp(seconds, 0).is_some())
+}
+
 /// The credential binding and reset of a delivery request refused by the local
 /// GitHub core quota guard. Provider diagnostics cannot construct this evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
