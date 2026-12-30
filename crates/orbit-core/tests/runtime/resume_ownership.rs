@@ -45,6 +45,9 @@ enum SplitSetResume {
     DescendantPromotionPending,
     /// A failed descendant whose only unfinished step delivers nothing.
     DescendantHoldResolved,
+    /// A failed descendant that finished `pr_open` and `pr_promote` but
+    /// not a downstream delivery step (`git_merge`).
+    DescendantDownstreamPending,
 }
 
 fn run_isolated_test(test_name: &str) -> bool {
@@ -1753,6 +1756,16 @@ fn resume_failed_descendant_keeps_the_quota_delivery_task_while_promotion_is_pen
 }
 
 #[test]
+fn resume_failed_descendant_keeps_the_quota_delivery_task_while_git_merge_is_pending() {
+    if run_isolated_test(
+        "resume_ownership::resume_failed_descendant_keeps_the_quota_delivery_task_while_git_merge_is_pending",
+    ) {
+        return;
+    }
+    split_set_quota_hold_resume(SplitSetResume::DescendantDownstreamPending);
+}
+
+#[test]
 fn resume_after_checkpointed_pr_open_ignores_the_resolved_quota_hold() {
     if run_isolated_test(
         "resume_ownership::resume_after_checkpointed_pr_open_ignores_the_resolved_quota_hold",
@@ -1938,15 +1951,25 @@ fn split_set_quota_hold_resume(case: SplitSetResume) {
     use orbit_types::workflow::PrOpenGraphqlQuotaHold;
 
     let fx = Fixture::new();
-    let last_step = match case {
-        SplitSetResume::DescendantPromotionPending => ("promote_tasks", "pr_promote"),
-        _ => ("notify", "sleep"),
+    let steps: &[(&str, &str)] = match case {
+        SplitSetResume::DescendantPromotionPending => &[
+            ("worktree", "worktree_setup"),
+            ("pr_open", "pr_open"),
+            ("promote_tasks", "pr_promote"),
+        ],
+        SplitSetResume::DescendantDownstreamPending => &[
+            ("worktree", "worktree_setup"),
+            ("pr_open", "pr_open"),
+            ("promote_tasks", "pr_promote"),
+            ("merge_pr", "git_merge"),
+        ],
+        _ => &[
+            ("worktree", "worktree_setup"),
+            ("pr_open", "pr_open"),
+            ("notify", "sleep"),
+        ],
     };
-    fx.set_job_steps(&[
-        ("worktree", "worktree_setup"),
-        ("pr_open", "pr_open"),
-        last_step,
-    ]);
+    fx.set_job_steps(steps);
     let repo = fx._root.path().join("repo");
     std::fs::write(repo.join("shared.rs"), "fn shared() {}\n").unwrap();
     std::fs::write(repo.join("sibling.rs"), "fn sibling() {}\n").unwrap();
@@ -2060,11 +2083,26 @@ fn split_set_quota_hold_resume(case: SplitSetResume) {
     child_state.pull_drain.pr_open_graphql_quota_hold = None;
     if matches!(
         case,
-        SplitSetResume::DescendantPromotionPending | SplitSetResume::DescendantHoldResolved
+        SplitSetResume::DescendantPromotionPending
+            | SplitSetResume::DescendantHoldResolved
+            | SplitSetResume::DescendantDownstreamPending
     ) {
         let pr_open = json!({"pr_number": "41"});
         child_state.record_step(1, JobRunState::Success, Some(pr_open.clone()), None);
         child_state.record_pipeline_output("pr_open", pr_open);
+    }
+    if case == SplitSetResume::DescendantDownstreamPending {
+        // `pr_promote` already delivered the split-set task; only the
+        // downstream `git_merge` step is unfinished.
+        let promote = json!({
+            "phase": "promote",
+            "decision": "performed",
+            "performed_task_ids": [delivery_task],
+            "reused_task_ids": [],
+            "pr_number": "41",
+        });
+        child_state.record_step(2, JobRunState::Success, Some(promote.clone()), None);
+        child_state.record_pipeline_output("promote_tasks", promote);
     }
     fx.jobs
         .write_run_state(&child.run_id, &child_state)
