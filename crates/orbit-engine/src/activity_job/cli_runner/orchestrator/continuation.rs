@@ -14,20 +14,25 @@
 //! the candidate.
 //!
 //! `max_rounds` bounds rounds that make no progress. A round that left
-//! strictly fewer `remaining_work` items than the request before it earns a
-//! further round, up to [`PROGRESS_ROUND_CEILING`] rounds in all when
-//! `max_rounds` is smaller; a policy of six or more stops at its own
-//! `max_rounds` as `rounds_exhausted` even while the chain keeps shrinking.
+//! strictly fewer `remaining_work` items than the request before it, or added
+//! or modified a task artifact since the prior round, earns a further round,
+//! up to [`PROGRESS_ROUND_CEILING`] rounds in all when `max_rounds` is
+//! smaller; a policy of six or more stops at its own `max_rounds` as
+//! `rounds_exhausted` even while the chain keeps progressing.
 
+use orbit_types::identity::sha256_hex;
+use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, IncompleteContinuationPolicy};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use super::dispatch::{CliDispatchContext, dispatch_cli_invocation};
 use super::prepare::{invocation_timeout_seconds, reject_removed_trusted_host_execution};
 use super::response_correction;
+use crate::activity_job::cli_runner::envelope;
 use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
-use crate::context::Dispatch;
+use crate::context::{Dispatch, RunLifecycle};
 
 /// Orbit-owned step output key carrying the typed request the projection
 /// read from the invocation's envelope, or null. Written over any
@@ -41,7 +46,7 @@ const OUTCOME_OUTPUT_KEY: &str = "incomplete_continuation";
 const CONTINUATION_INPUT_KEY: &str = "implementation_continuation";
 
 /// Most continuation rounds one dispatch may run in total for a chain that
-/// keeps shrinking: six, or `max_rounds` when it is larger. A larger policy
+/// keeps progressing: six, or `max_rounds` when it is larger. A larger policy
 /// reports the stop at its own bound as `rounds_exhausted`, not `round_ceiling`.
 const PROGRESS_ROUND_CEILING: u32 = 6;
 
@@ -72,8 +77,63 @@ impl ContinuationRefusal {
 struct Round {
     /// Continuations already run.
     completed: u32,
-    /// The request now asking left strictly fewer items than the one before.
+    /// The request now asking either left strictly fewer items or added or
+    /// modified a task artifact compared with the request before it.
     progressed: bool,
+}
+
+/// Compact snapshot of a task's persisted artifacts keyed by path, storing
+/// only byte length and SHA-256 digest so progress checks retain no payloads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ArtifactSnapshot(BTreeMap<String, (usize, String)>);
+
+impl ArtifactSnapshot {
+    fn from_artifacts(artifacts: &[TaskArtifact]) -> Self {
+        let entries = artifacts
+            .iter()
+            .map(|artifact| {
+                (
+                    artifact.path.clone(),
+                    (artifact.content.len(), sha256_hex(&artifact.content)),
+                )
+            })
+            .collect();
+        Self(entries)
+    }
+
+    /// True when at least one artifact path was added or its byte length or
+    /// digest changed compared with `previous`.
+    fn has_new_or_modified_since(&self, previous: &Self) -> bool {
+        self.0
+            .iter()
+            .any(|(path, meta)| previous.0.get(path) != Some(meta))
+    }
+}
+
+/// Best-effort snapshot of the task's artifacts for continuation progress.
+/// Returns `None` when `input` names no singular task ID or the lookup fails,
+/// leaving `task_unavailable` handling to [`refuse_continuation`].
+fn snapshot_task_artifacts(
+    host: &(impl RunLifecycle + ?Sized),
+    run_id: &str,
+    step_id: &str,
+    input: &Value,
+) -> Option<ArtifactSnapshot> {
+    let task_id = envelope::task_id_from_input(input)?;
+    match host.get_task_artifacts(task_id) {
+        Ok(artifacts) => Some(ArtifactSnapshot::from_artifacts(&artifacts)),
+        Err(error) => {
+            tracing::debug!(
+                target: "orbit.engine.cli_runner",
+                run_id,
+                step_id,
+                task_id,
+                error = %error,
+                "could not snapshot task artifacts for continuation progress; falling back to remaining_work"
+            );
+            None
+        }
+    }
 }
 
 /// Run a CLI agent-loop step, continuing a typed unfinished implementation
@@ -169,9 +229,17 @@ pub(crate) fn run_cli_backend_for_step(
     let mut refusal = None;
     // How many items the request before the current one left.
     let mut previous_items: Option<usize> = None;
+    // Best-effort artifact snapshot taken after the request before the current one.
+    let mut previous_artifacts: Option<ArtifactSnapshot> = None;
     while let Some(remaining_work) = continuation_request(&outcome) {
         let remaining = budget.saturating_sub(started.elapsed());
-        let progressed = previous_items.is_some_and(|previous| remaining_work.len() < previous);
+        let current_artifacts = snapshot_task_artifacts(host, run_id, step_id, input);
+        let list_shrank = previous_items.is_some_and(|previous| remaining_work.len() < previous);
+        let artifacts_changed = previous_artifacts
+            .as_ref()
+            .zip(current_artifacts.as_ref())
+            .is_some_and(|(previous, current)| current.has_new_or_modified_since(previous));
+        let progressed = list_shrank || artifacts_changed;
         if let Some(refused) = refuse_continuation(
             host,
             run_id,
@@ -188,6 +256,7 @@ pub(crate) fn run_cli_backend_for_step(
             break;
         }
         previous_items = Some(remaining_work.len());
+        previous_artifacts = current_artifacts;
         rounds += 1;
         if original_message.is_none() {
             original_message = Some(
@@ -206,6 +275,9 @@ pub(crate) fn run_cli_backend_for_step(
             max_rounds = policy.max_rounds,
             round_ceiling = round_ceiling(policy),
             remaining_seconds = remaining.as_secs(),
+            progressed,
+            list_shrank,
+            artifacts_changed,
             "continuing an implementation declared incomplete"
         );
         let mut continuation_spec = spec.clone();
@@ -267,8 +339,8 @@ fn continuation_request(outcome: &DispatchOutcome) -> Option<Vec<String>> {
         .filter(|items| !items.is_empty())
 }
 
-/// Most rounds a chain that keeps shrinking its `remaining_work` may run:
-/// six, or `max_rounds` when it is larger.
+/// Most rounds a chain that keeps progressing may run: six, or `max_rounds`
+/// when it is larger.
 fn round_ceiling(policy: IncompleteContinuationPolicy) -> u32 {
     policy.max_rounds.max(PROGRESS_ROUND_CEILING)
 }
@@ -278,7 +350,7 @@ fn round_ceiling(policy: IncompleteContinuationPolicy) -> u32 {
 /// progress (the first request has no predecessor, so it counts as no
 /// progress) or whenever `max_rounds` is at least the ceiling even with
 /// progress; then `round_ceiling` once `completed >= ceiling` for a
-/// still-shrinking chain under a smaller policy; then the wall-clock and
+/// still-progressing chain under a smaller policy; then the wall-clock and
 /// task-record bounds.
 fn refuse_continuation(
     host: &(impl Dispatch + ?Sized),
