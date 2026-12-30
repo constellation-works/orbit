@@ -91,7 +91,7 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
    git push origin "v$version"
    ```
 
-   To have the long build done before the tag, first start a release candidate for `release` ([RELEASING.md §9c](../../RELEASING.md#9c-build-the-release-candidate)) and wait for it to succeed. Never re-run a candidate run or its failed jobs; start a new one. If the tag run then stops at the candidate, follow [§10](../../RELEASING.md#10-tag-and-publish).
+   To have the long build done before the tag, first start a release candidate for `release` ([RELEASING.md §9c](../../RELEASING.md#9c-build-the-release-candidate)) and wait for it to succeed. Never re-run a candidate run or its failed jobs; start a new one. If `agent-main` holds another `release.yml` or `scripts/release/release_candidate.py` than `release`, skip dispatch: a tag with no candidate builds normally. If you already started a candidate and it failed this check, follow [§10](../../RELEASING.md#10-tag-and-publish) for a failed candidate before tagging. If the tag run then stops at the candidate, follow [§10](../../RELEASING.md#10-tag-and-publish).
 
 8. **Watch [`.github/workflows/release.yml`](../../.github/workflows/release.yml).** Review every job in [Release workflow jobs](#release-workflow-jobs). Verify an open repair task covers any failed job, or file one. Desktop failures never block steps 9, 10 or promotion. Promotion waits for all applicable CLI checks; prereleases skip `bump-homebrew-tap` by design.
 

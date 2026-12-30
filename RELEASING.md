@@ -364,7 +364,7 @@ gh run list --workflow release.yml --branch agent-main --event workflow_dispatch
 gh run watch <run-id> --exit-status
 ```
 
-The run is titled `release candidate <X.Y.Z> <commit>`. `agent-main` may have moved past the release commit; the commit only has to be on it. The run builds the four CLI archives, the bundled Bubblewrap and the Linux desktop bundles, runs each archive on its own platform, and keeps every file with its digest in the `orbit-release-candidate` artifact. It holds no signing or publishing secret and publishes nothing. `install.sh` requires a signature, so it first runs on these files in the tag run.
+The run is titled `release candidate <X.Y.Z> <commit>`. `agent-main` may have moved past the release commit, as long as the commit is on it and neither file named below has changed. The run builds the four CLI archives, the bundled Bubblewrap and the Linux desktop bundles, runs each archive on its own platform, and keeps every file with its digest in the `orbit-release-candidate` artifact. It holds no signing or publishing secret and publishes nothing. `install.sh` requires a signature, so it first runs on these files in the tag run.
 
 GitHub keeps the artifact for 14 days, or less where the repository's retention limit is shorter.
 
@@ -372,7 +372,7 @@ GitHub keeps the artifact for 14 days, or less where the repository's retention 
 
 Do not build a candidate when:
 
-- `agent-main` holds another `release.yml` or `scripts/release/release_candidate.py` than the release commit. The candidate run refuses at its start, and the release builds in the tag run.
+- `agent-main` holds another `release.yml` or `scripts/release/release_candidate.py` than the release commit. If either file differs, skip dispatch. A tag with no candidate builds normally. If you already started a candidate and it failed this check, follow [§10](#10-tag-and-publish) for a failed candidate before tagging.
 - Desktop releases are on and all six Apple secrets are set. A candidate holds no signed macOS bundle, so the tag run would refuse it.
 
 ### 10. Tag and publish
