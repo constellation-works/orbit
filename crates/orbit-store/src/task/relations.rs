@@ -1,5 +1,6 @@
 use orbit_common::fs::physical::normalize_path;
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use super::*;
@@ -24,18 +25,23 @@ impl TaskV2Store {
             for binding in bindings {
                 // Writers replace task.yaml atomically. Stamp it before reading
                 // so a replacement during the read forces a fresh decision.
-                let stamp = dependency_envelope_stamp(binding);
-                let depends_on_target = self.read_dependency_relation(binding, target)?;
-                if let Some(stamp) = stamp {
-                    observations.push((
-                        binding.task_id.clone(),
-                        DependencyObservation {
-                            path: binding.canonical_path.clone(),
-                            stamp,
-                            depends_on_target,
-                        },
-                    ));
-                }
+                let Some(stamp) = dependency_envelope_stamp(binding) else {
+                    continue;
+                };
+                // A live writer can leave the envelope temporarily unreadable.
+                // The locked pass verifies everything this pass could not read.
+                let Ok(Some(depends_on_target)) = self.read_dependency_relation(binding, target)
+                else {
+                    continue;
+                };
+                observations.push((
+                    binding.task_id.clone(),
+                    DependencyObservation {
+                        path: binding.canonical_path.clone(),
+                        stamp,
+                        depends_on_target,
+                    },
+                ));
             }
             Ok(observations)
         };
@@ -58,6 +64,7 @@ impl TaskV2Store {
         let bindings = self.dependency_bindings(target)?;
         let recheck = |bindings: &[TaskBundleBinding]| {
             let mut histories = Vec::new();
+            let mut absent = Vec::new();
             for binding in bindings {
                 let observed = observations
                     .get(&binding.task_id)
@@ -66,22 +73,28 @@ impl TaskV2Store {
                         dependency_envelope_stamp(binding).as_ref() == Some(&observation.stamp)
                     });
                 let depends = match observed {
-                    Some(observation) => observation.depends_on_target,
+                    Some(observation) => Some(observation.depends_on_target),
                     None => self.read_dependency_relation(binding, target)?,
                 };
-                if depends {
-                    histories.push(read_dependent_history(
+                match depends {
+                    Some(true) => histories.push(read_dependent_history(
                         binding,
                         pending_commits.contains(&binding.task_id),
-                    )?);
+                    )?),
+                    Some(false) => {}
+                    None => absent.push(binding.clone()),
                 }
             }
-            Ok(histories)
+            Ok((histories, absent))
         };
         let mut histories = Vec::new();
+        let mut absent = Vec::new();
         for chunk in parallel_chunks(&bindings, 512, 4, recheck, dependency_scan_failed) {
-            histories.extend(chunk?);
+            let (chunk_histories, chunk_absent) = chunk?;
+            histories.extend(chunk_histories);
+            absent.extend(chunk_absent);
         }
+        self.check_absent_dependency_folders(target, &absent)?;
         Ok(histories)
     }
 
@@ -118,13 +131,24 @@ impl TaskV2Store {
         &self,
         binding: &TaskBundleBinding,
         target: &str,
-    ) -> Result<bool, OrbitError> {
-        let text = bundle_io::read_bundle_file_string(&dependency_envelope_path(binding))
-            .map_err(|_| reopen_task_error(binding, "envelope"))?;
+    ) -> Result<Option<bool>, OrbitError> {
+        let text = match bundle_io::read_bundle_file_string(&dependency_envelope_path(binding)) {
+            Ok(text) => text,
+            Err(error)
+                if error.kind() == ErrorKind::NotFound
+                    && binding
+                        .canonical_path
+                        .symlink_metadata()
+                        .is_err_and(|error| error.kind() == ErrorKind::NotFound) =>
+            {
+                return Ok(None);
+            }
+            Err(_) => return Err(reopen_task_error(binding, "envelope")),
+        };
         // The bundle writer serializes validated ASCII task IDs as literal
         // YAML scalars. Escaped scalars from other writers still need parsing.
         if !text.contains(target) && !text.contains('\\') {
-            return Ok(false);
+            return Ok(Some(false));
         }
         let owner = TaskBundleStoreV2::new(self.registry.clone(), binding.partition_id.clone());
         let envelope = owner
@@ -132,9 +156,51 @@ impl TaskV2Store {
             .ok()
             .flatten()
             .ok_or_else(|| reopen_task_error(binding, "envelope"))?;
-        Ok(envelope.relations.iter().any(|relation| {
+        Ok(Some(envelope.relations.iter().any(|relation| {
             relation.relation_type == TaskRelationType::BlockedBy && relation.target == target
-        }))
+        })))
+    }
+
+    fn check_absent_dependency_folders(
+        &self,
+        target: &str,
+        absent: &[TaskBundleBinding],
+    ) -> Result<(), OrbitError> {
+        if absent.is_empty() {
+            return Ok(());
+        }
+        // Only an absent task folder needs the projection. For a readable
+        // folder the canonical relation remains the authority.
+        let indexed: HashSet<_> = self
+            .registry
+            .relation_sources_for_target(TaskRelationType::BlockedBy, target)
+            .map_err(|_| {
+                OrbitError::Store(format!(
+                    "Could not check the dependency index for missing task folders of {target}."
+                ))
+            })?
+            .into_iter()
+            .collect();
+        let mut skipped_by_workspace = BTreeMap::new();
+        for binding in absent {
+            if indexed.contains(&binding.task_id) {
+                return Err(OrbitError::Store(format!(
+                    "Reopen {target} refused: indexed dependent {} has no folder in workspace {}.",
+                    binding.task_id, binding.partition_id
+                )));
+            }
+            *skipped_by_workspace
+                .entry(binding.partition_id.as_str())
+                .or_insert(0) += 1;
+        }
+        for (workspace_id, missing_task_folders) in skipped_by_workspace {
+            orbit_common::tracing::warn!(
+                workspace_id,
+                missing_task_folders,
+                "Skipped registered tasks with missing folders during the reopen check"
+            );
+        }
+        Ok(())
     }
 
     fn pending_dependency_commits(&self) -> Result<HashSet<String>, OrbitError> {
