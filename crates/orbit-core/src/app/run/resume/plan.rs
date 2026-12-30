@@ -392,6 +392,14 @@ fn plan_resume(
     let check_evidence_held =
         held_refusal(&source) == Some(DeliveryRefusal::CheckEvidenceInconclusive);
     let merge_quota_held = held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
+    // What else may have stopped the delivery during the wait, the merge step
+    // a resume goes back to does not ask. A person finishes it instead.
+    if held_refusal(&source) == Some(DeliveryRefusal::TaskHeld) {
+        return Err(OrbitError::JobValidation(format!(
+            "job run '{source_run_id}' stopped at a task's hold and cannot be resumed. {}",
+            DeliveryRefusal::TaskHeld.operator_next_step(source_run_id)
+        )));
+    }
     // A moving-base yield is resumable through the same certified
     // checkpoints; recovery attempts are scoped to the new run.
     let base_chase_held = held_refusal(&source) == Some(DeliveryRefusal::BaseChaseExhausted);

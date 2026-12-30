@@ -9,10 +9,27 @@ use serde_json::{Value, json};
 use super::merge::tagged_candidate_requires_pr_review;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::canonicalize_existing_dir;
+use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::vcs::commit::handoff::executing_git_run;
 use crate::executor::automation::vcs::worktree::{
-    Batch, BatchResult, integration_grant, integration_time_budget, require_run_id,
+    Batch, BatchResult, MergeGate, integration_grant, integration_time_budget, require_run_id,
 };
+
+/// Take back the intent of a landing that was refused before its branch moved.
+/// The refusal stands even when the store cannot withdraw it: only an intent
+/// whose commits reach the branch ever counts as a landing.
+pub(super) fn withdraw_unsent_landing<H: RunLifecycle + ?Sized>(
+    host: &H,
+    request: &DirectLandingRequest,
+) {
+    if let Err(error) = host.withdraw_direct_landing_intent(request) {
+        tracing::warn!(
+            %error,
+            run_id = %request.run_id,
+            "withdrawing an unsent landing's intent failed"
+        );
+    }
+}
 
 pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
@@ -32,6 +49,7 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
         EngineDeterministicAction::GitMerge,
         executing.as_deref(),
     )?;
+    let task_ids: Vec<_> = batch_tasks.iter().map(|task| task.id.clone()).collect();
     let request = |before, after| DirectLandingRequest {
         run_id: run_id.into(),
         branch: batch.base.clone(),
@@ -48,9 +66,18 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
             .verify_contained(&integration)?
             .ok_or_else(tagged_candidate_requires_pr_review)?
     } else {
-        batch.integrate(&integration, &|before, after| {
-            host.record_direct_landing_intent(&request(before, after))
-        })?
+        batch.integrate(
+            &integration,
+            &MergeGate {
+                record_intent: &|before, after| {
+                    host.record_direct_landing_intent(&request(before, after))
+                },
+                clear: &|| clear_merge(host, &task_ids),
+                withdraw_intent: &|before, after| {
+                    withdraw_unsent_landing(host, &request(before, after));
+                },
+            },
+        )?
     };
     // A moved branch is a fact even if recording its diff stats fails.
     if before != after

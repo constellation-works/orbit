@@ -9,6 +9,7 @@ use super::poll::{LandingPoll, Step};
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
+use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::base::refresh::{
     self as base_refresh, BaseRefreshOwner, RefreshStep,
@@ -488,22 +489,6 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         if let Some(coverage) = &bubblewrap {
             intent_evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!([coverage]);
         }
-        // Asked here, not where the wait began: a decision can be opened while
-        // the checks run.
-        if let Some(held) = standing_hold_stop(host, context, "before merging")? {
-            return Err(held);
-        }
-        let send_merge = merger(host)?;
-        record(
-            host,
-            context,
-            HandoffLandingStep::PublishIntent {
-                intent_id: intent_id.clone(),
-            },
-            Some(observed),
-            &intent_evidence,
-        )?;
-        self.intent = Some(intent_id.clone());
         // The synchronous mutation carries the pinned head, so the
         // provider itself refuses a candidate that moved. A base-modified
         // refusal comes back as a value, so the intent is resolved below.
@@ -517,8 +502,8 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             "workspace_path": self.workspace_path,
             (PR_MERGE_ATTRIBUTION_FIELD): context.merge_attribution,
         });
-        // An unreadable task still lands: the squash takes its subject from
-        // the candidate's own commits, which were composed from the task.
+        // This read only words the squash message, which can come from the
+        // candidate's own commits. The clearance below judges the task.
         let tasks = match host.get_task(&context.task_id) {
             Ok(task) => vec![task],
             Err(error) => {
@@ -540,7 +525,39 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 &pr_number,
             )?);
         }
-        let response = match send_merge(request) {
+        // Asked here, not where the wait began: a decision can be opened while
+        // the checks run.
+        if let Some(held) = standing_hold_stop(host, context, "before merging")? {
+            return Err(held);
+        }
+        let send_merge = merger(host)?;
+        record(
+            host,
+            context,
+            HandoffLandingStep::PublishIntent {
+                intent_id: intent_id.clone(),
+            },
+            Some(observed),
+            &intent_evidence,
+        )?;
+        self.intent = Some(intent_id.clone());
+        // The last read before the send: everything the request needs is ready.
+        let clearance = match clear_merge(host, std::slice::from_ref(&context.task_id)) {
+            Ok(clearance) => clearance,
+            Err(error) => {
+                self.resolve_merge_intent(
+                    false,
+                    &json!({"reconciled": "merge_unsent", "pull_request": number}),
+                )?;
+                return Err(match error {
+                    OrbitError::DeliveryRefused {
+                        refusal, message, ..
+                    } => self.hold(false, refusal, &message)?,
+                    error => self.stop_on(error),
+                });
+            }
+        };
+        let response = match send_merge(request, clearance) {
             Ok(response) => response,
             // The host's quota guard refused the merge before starting the
             // process, so it never reached GitHub: discharge the intent as

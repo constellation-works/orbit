@@ -266,8 +266,8 @@ fn prepare_checkpoint_resume(
         && let Some(state) = plan.resume_state.as_mut()
         && let Some(pr_number) = state.pipeline["pr_open"]["pr_number"].as_str()
     {
-        // Quota can outlast the stopped watch's deadline. The new watch
-        // checks the durable reset and reuses the original review pins.
+        // The wait can outlast the stopped watch's deadline. The new watch
+        // asks again and reuses the original review pins.
         state.completion_deadlines.remove(pr_number);
     }
     Ok(plan)

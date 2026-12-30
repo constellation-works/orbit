@@ -12,7 +12,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{
     DeliveryRefusal, JobTargetType, PR_COMPLETION_MUTATION_STARTED_EVENT,
     PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent, REVIEW_GATE_ARTIFACT,
-    SOURCE_REPAIR_KEY, SOURCE_REPAIR_RESERVED, TASK_PR_PIPELINE_JOB,
+    SOURCE_REPAIR_KEY, SOURCE_REPAIR_RESERVED, TASK_PR_PIPELINE_JOB, UnsentMergeCause,
 };
 
 use super::*;
@@ -123,8 +123,10 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
             attempt_id: "fixture-merge-attempt".into(),
             run_id: f.source.run_id.clone(),
             pr_number: "17".into(),
-            resource: "core".into(),
-            reset_epoch_seconds: now - 30,
+            cause: UnsentMergeCause::Quota {
+                resource: "core".into(),
+                reset_epoch_seconds: now - 30,
+            },
         };
         let started_note = json!({
             "operation": "merge",
@@ -159,7 +161,7 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
                 "complete_pr",
                 &GithubCoreQuotaHold {
                     account,
-                    reset_epoch_seconds: proof.reset_epoch_seconds,
+                    reset_epoch_seconds: now - 30,
                     fallback: Some(refusal),
                 },
             )

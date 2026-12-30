@@ -2,6 +2,7 @@ pub(crate) mod ci;
 mod dependabot;
 mod github_host;
 mod input;
+pub(crate) mod merge_clearance;
 mod read_throttle;
 pub(crate) mod review;
 mod shell;

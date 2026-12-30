@@ -507,6 +507,21 @@ To read the hold, use `orbit task show`, or `orbit.task.show`. `orbit.task.list`
 - **Outside resident held promotion.** The `promote_held` right applies to eligible `no-auto-approve` proposals. A `no-drain` proposal, or one [held by its tag](#hold-proposals-for-a-person), stays outside that right.
 - **Explicit dispatch still works.** `orbit run ship <id>` runs it. An agent or human can also claim it to `in-progress` and deliver it by hand.
 
+### What a hold does to a delivery that already runs
+
+A recorded hold, one with a reason and a release condition, also stops the merge. A bare `no-drain` tag does not.
+
+- **The work goes on until its merge.** Orbit prepares the merge, then reads the hold one last time, directly before it sends the merge or moves the base branch. This holds for a run's own completion, the owner's landing, `orbit.workflow` land, a landing answer to a decision request, and local delivery. A batch waits when any of its tasks is held.
+- **Nobody is exempt.** A person who lands the task is refused too. The refusal names the reason, the release condition, who set the hold and the command that releases it.
+- **The wait has no end of its own.** The run or landing stops as [`delivery_task_held`](30-validation-holds.md#delivery_task_held) and spends no retry.
+- **The answer tells you what still moves.** Setting a hold on a task with a live run, an open claim or a delivery in review returns a warning that names it.
+- **Under an execution claim, only the operator can set or release the hold.** No agent and no MCP call can, so an agent asks the operator. Change nothing else in the same command, because a claimed or handed-off task refuses every other write. The claim, its handoff and its review stay as they are. A bare `no-drain` tag cannot be released there, because it is no hold.
+- **A release is not an approval.** It ends this hold only. On the owner's pass, an open decision request, a recorded completion hold or a missing required review still stops the merge. An [unmet criterion](11-review.md#unmet-criteria-hold) still keeps the task in `review`. A [held batch or local delivery](30-validation-holds.md#delivery_task_held) is finished by a person.
+
+That last read is the limit: a hold set after it comes too late for that merge. A hold also does not reach a merge that someone makes on the forge itself, such as GitHub's automatic merge. Switch that off on the pull request.
+
+The reason and the release condition stay in the task's history. A workspace that [publishes its tasks](../runbooks/RB-19-task-publication.md) exports them with it, so write nothing there that its readers should not see.
+
 ### How `orbit attention` reports a hold
 
 Orbit leaves the hold in place until a writer releases it. To wait for a date, use `not_before`. To wait for other tasks, use dependencies.
@@ -521,7 +536,7 @@ A `no-drain` task that sits in `review` or `in-progress` for two hours can also 
 
 ### Release the hold
 
-Removing the tag releases the hold. Any of these clears the record and removes the exclusion on the next admission pass:
+Removing the tag releases the hold. Any of these clears the record, removes the exclusion on the next admission pass and ends the wait of a [held delivery](30-validation-holds.md#delivery_task_held):
 
 - Send `hold: {}` on update.
 - Use `orbit task update --release-hold`.

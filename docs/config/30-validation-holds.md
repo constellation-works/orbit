@@ -59,6 +59,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_landing_conflict` | Owner landing requires a conflict repair with fresh validation and a new handoff. |
 | `delivery_completion_conflict` | [Details](#delivery_completion_conflict) |
 | `delivery_completion_held` | [Details](#delivery_completion_held) |
+| `delivery_task_held` | [Details](#delivery_task_held) |
 | `delivery_merge_in_progress` | [Details](#delivery_merge_in_progress) |
 | `delivery_merge_quota_unsent` | [Details](#delivery_merge_quota_unsent) |
 | `base_chase_exhausted` | [Details](#base_chase_exhausted) |
@@ -113,6 +114,28 @@ An owner landing under `workflow.distributed_completion = "done"` matched a `[[c
 Review the held candidate, then merge the pull request or land the local candidate. The handed-off claim is still open, so the task cannot be approved (`--approve` and the dashboard refuse it). After a merge, run `orbit task settle-merged <task-id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`; the claim ID is in the task's `pulled_by` history entry. A new recovery to `done` requires a landing already on record, so merge or land first when the task should close on that evidence. Retrying the landing re-evaluates `completion.hold` and holds again until the candidate or rules change. This hold is not handed back by `--auto-fix` and the held run is not resumed.
 
 A landing is a landing record in the task's history, a linked pull request merged into its landing branch, or a commit on that branch, as last fetched, that names the task. Recovery to `done` is refused when nothing landed or the branch or forge could not be read. A task that delivers no change is the exception and recovers without a landing: one tagged `no-diff-expected`, `orchestration`, `resident` or `act-request`, a human crew's decision or act request, a plugin request, or a workspace checkout that is not a git repository. To close a refused task that lands nothing, recover the claim to `review`, then run `orbit task update <task-id> --status done --lands-nothing <reason>` (`lands_nothing` on `orbit.task.update`). Task history keeps the reason. The reason is refused when a landing is found.
+
+### `delivery_task_held`
+
+A task of the delivery carries a [hold](04-workflow-tags.md#what-a-hold-does-to-a-delivery-that-already-runs), so Orbit did not merge. The work, the pull request and the review are kept, and the task stays in `review`, or where it was for a local delivery.
+
+Release the hold with `orbit task update <task-id> --release-hold`. What happens then depends on the delivery:
+
+| Delivery | After the release |
+| --- | --- |
+| One task through a pull request, with completion authority | The owner's next pass merges it. |
+| An accepted handoff that the owner lands | The owner's next pass opens a new landing attempt, without a backoff. |
+| Several tasks in one pull request | Nothing carries it on. Review and merge the pull request yourself, run `git fetch`, then `orbit task update <task-id> --approve` for each task. |
+| A local delivery | Nothing carries it on. Review the run's branch and merge it into the base yourself, move the task to `review`, then run `orbit task update <task-id> --approve`. Moved to `backlog` instead, the task is implemented again from the start. |
+| An operator source repair | It cannot be resumed. Submit a new source-repair request, or review and merge the pull request yourself. |
+
+- **Everything is read again.** The merge needs the same reviewed head, a current base, green checks and no matching `completion.hold` rule. A head that changed or a check that turned red stops it, as it would without the hold.
+- **A required check must have passed.** The owner's pass leaves a pull request without a passed required check to you. Merge it with the land action.
+- **The wait costs nothing.** It spends no landing retry.
+- **The held run is not resumed.** `orbit job resume` refuses it, before and after the release, and says what to do instead.
+- **The review stays valid** for the head it covers, however long the wait lasts. Setting or releasing the hold, during the review or after it, does not change that.
+- **The files stay locked.** The task keeps its footprint locks while it waits. When they keep other tasks out of every drain for two hours, `orbit attention` reports `parked_lock`.
+- **A task that cannot be read waits the same way.** Nothing shows then that it is free. The delivery goes on once the task can be read and carries no hold.
 
 ### `delivery_merge_in_progress`
 

@@ -11,8 +11,8 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::canonical_selector_in_workspace;
 use orbit_types::task::{
-    RegressionClassification, SeveritySource, Task, TaskRelation, TaskRelationType, TaskStatus,
-    backlog_footprint_warning, canonical_artifact_path, normalize_task_tags,
+    RegressionClassification, SeveritySource, Task, TaskHoldInput, TaskRelation, TaskRelationType,
+    TaskStatus, backlog_footprint_warning, canonical_artifact_path, normalize_task_tags,
 };
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::automation::COVERAGE_ARTIFACT;
@@ -22,6 +22,7 @@ use crate::app::port::TaskAutomation;
 use crate::app::port::TaskResident;
 use crate::app::task;
 use crate::app::task::pilot::approval_blocker_warnings;
+use crate::app::task::update::task_hold_notice;
 use crate::app::task::{
     AppliedTaskUpdate, ContextCreationAuthorization, ResidentMandateAttachment, TaskAddParams,
     TaskAutomationPort, TaskResidentPort, TaskRow, TaskUpdateParams, compute_task_add_warnings,
@@ -536,6 +537,7 @@ fn write_screened_update(
         || params.tags.is_some()
         || params.context_files.is_some()
         || params.complexity.is_some();
+    let sets_hold = matches!(params.hold, Some(TaskHoldInput::Set(_)));
     let started_from_other_status = params.status == Some(TaskStatus::InProgress)
         && stored
             .as_ref()
@@ -551,6 +553,15 @@ fn write_screened_update(
         .is_some_and(|prior| !prior.tags.iter().any(|tag| tag == RESIDENT_TAG))
     {
         warnings.extend(missing_resident_mandate_warning(rt, &task));
+    }
+    if sets_hold {
+        // The hold is written; a notice nobody can build does not undo it.
+        match task_hold_notice(rt.stored(), &task) {
+            Ok(notice) => warnings.extend(notice),
+            Err(error) => warnings.push(format!(
+                "task '{id}' is held, but its running work could not be read: {error}"
+            )),
+        }
     }
     if updates_readiness {
         warnings.extend(backlog_footprint_warning(

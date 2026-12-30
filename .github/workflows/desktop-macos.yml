@@ -1,0 +1,84 @@
+name: Desktop App (macOS)
+
+# The macOS half of desktop.yml: the same check on a Mac runner, and, on a
+# manual run, an unsigned app and disk image for testing.
+#
+# [ORB-43975] It runs only on a pull request labeled `mac-ci` or by hand, as
+# ci-macos.yml explains. A file of its own keeps the job name fixed: a condition
+# cannot skip one leg of a matrix.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-macos.yml"
+      - "clippy.toml"
+      - "rustfmt.toml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep in step with desktop/Cargo.toml's tauri dependency line and with
+  # the build-desktop job in release.yml (release-bundles in desktop.yml mirrors it).
+  TAURI_CLI_VERSION: 2.12.3
+
+jobs:
+  check:
+    name: Desktop check (macos-latest)
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'mac-ci') }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
+        with:
+          toolchain: "1.98.1"
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          cache-bin: "false"
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Watcher notifications
+        run: cargo test --locked --no-default-features --test watcher_notifications
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Install Tauri CLI
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
+
+      - name: Bundle
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo tauri build --bundles app,dmg
+
+      - name: Upload bundles
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orbit-desktop-macOS
+          path: desktop/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error

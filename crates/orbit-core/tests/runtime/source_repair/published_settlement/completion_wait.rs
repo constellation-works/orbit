@@ -12,6 +12,8 @@ use super::*;
 /// A failure injected before the merge request is sent.
 #[derive(Clone, Copy)]
 enum PreSendFailure {
+    /// A hold stands: the last read before the send refuses the merge.
+    Held,
     NotSent,
     QuotaRefused,
     /// The base advances between the landing's blockers read and its
@@ -160,6 +162,7 @@ impl TaskPrForge for CompletionForge {
                     },
                 )));
             }
+            Some(PreSendFailure::Held) => panic!("a held merge reaches no forge"),
             Some(PreSendFailure::BaseMoved) | None => {}
         }
         assert_eq!(self.merge_calls.fetch_add(1, Ordering::SeqCst), 0);
@@ -290,6 +293,10 @@ pub(super) fn a_quota_refused_operator_merge_is_unsent_and_retryable() {
     land_during_check_wait(false, Some(PreSendFailure::QuotaRefused), None, false);
 }
 
+pub(super) fn a_held_operator_merge_is_unsent_and_retryable_after_the_release() {
+    land_during_check_wait(false, Some(PreSendFailure::Held), None, false);
+}
+
 pub(super) fn a_base_moved_before_the_operator_merge_leaves_it_retryable() {
     land_during_check_wait(false, Some(PreSendFailure::BaseMoved), None, false);
 }
@@ -411,9 +418,23 @@ fn land_during_check_wait(
                     ]
                     .into();
                 }
+                if matches!(pre_send, PreSendFailure::Held) {
+                    crate::task_hold_fixture::set(&wait_runtime, &id);
+                }
                 let unsent =
                     task::land_task_pull_request(&wait_runtime, &id, Some("operator")).unwrap_err();
                 match pre_send {
+                    PreSendFailure::Held => {
+                        for part in [
+                            "Wait for the vendor",
+                            "Release is confirmed",
+                            "--release-hold",
+                        ] {
+                            assert!(unsent.to_string().contains(part), "{part}: {unsent}");
+                        }
+                        forge.fail_before_send.lock().unwrap().take();
+                        crate::task_hold_fixture::release(&wait_runtime, &id);
+                    }
                     PreSendFailure::NotSent => assert!(
                         unsent
                             .to_string()

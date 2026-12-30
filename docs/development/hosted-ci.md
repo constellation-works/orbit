@@ -20,6 +20,7 @@ This page covers how those jobs run, what narrows or skips them, how caches and 
 - [Keep workflow helpers separate from candidate code](#keep-workflow-helpers-separate-from-candidate-code)
 - [Compile for Windows by hand](#compile-for-windows-by-hand)
 - [Get a completed result for a chosen agent-main SHA](#get-a-completed-result-for-a-chosen-agent-main-sha)
+- [Change the release workflow's candidate run](#change-the-release-workflows-candidate-run)
 - [How builds, lints, and profiles behave in CI](#how-builds-lints-and-profiles-behave-in-ci)
 - [How hosted CI caches dependencies and workspace outputs](#how-hosted-ci-caches-dependencies-and-workspace-outputs)
 - [Measure the 400-second CI budget after a merge](#measure-the-400-second-ci-budget-after-a-merge)
@@ -44,7 +45,9 @@ On open pull requests, `.github/workflows/ci.yml` splits the full `make ci` gate
 
 ### Live PR state gate
 
-Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
+Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`, with the two macOS exceptions below. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
+
+`ci-macos.yml` and `desktop-macos.yml` omit `Live PR state` (`MAC_WORKFLOWS` in [test-pr-state-workflows.py](../../scripts/ci/test-pr-state-workflows.py) exempts them): their jobs run only on a pull request labeled `mac-ci` or on manual dispatch, so they need no live state read on every pull request.
 
 In `ci.yml`, `desktop.yml`, `website-check.yml`, and `security-review-record.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
 
@@ -233,16 +236,15 @@ Only `Docs guards` runs in `docs` mode (`ci-guardrails.sh --static`: doc links a
 
 ### Branch concurrency and parent checks
 
-Push runs of `ci.yml` share one concurrency group per branch without cancelling the running workflow, as `ci-macos.yml` does. One run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in `full` unless its tree already passed full CI on the PR head, or its delta from a checked `before` commit qualifies for `docs`. Replacing a pending code push therefore cannot let a later Markdown-only delta hide untested code.
+Push runs of `ci.yml` share one concurrency group per branch without cancelling the running workflow. One run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in `full` unless its tree already passed full CI on the PR head, or its delta from a checked `before` commit qualifies for `docs`. Replacing a pending code push therefore cannot let a later Markdown-only delta hide untested code.
 
 Skipped jobs keep their check names and report as skipped, which GitHub required checks treat as passing. Orbit's landing logic pays an owed check only with an explicit `success`, so a skipped owed check keeps landing waiting. Orbit's absent-context repair recognizes this exact scope job when proving a missing required check will report after a branch update.
 
-`ci-macos.yml`, `codeql.yml`, and `ci-cache-seed.yml` run the same `ci-change-scope.sh` classifier. Workflows can set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) to override the parent check required for `docs` pushes.
+`codeql.yml` and `ci-cache-seed.yml` run the same `ci-change-scope.sh` classifier. Workflows can set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) to override the parent check required for `docs` pushes.
 
 | Workflow | `DOCS_BEFORE_CHECKS` | Precedence and event behavior |
 |---|---|---|
 | `ci.yml`, `ci-cache-seed.yml` | Unset (defaults to `Check / Clippy / Test`) | `skip` wins over `docs` on pushes |
-| `ci-macos.yml` | `macOS Clippy (informational)` and `macOS Sandbox` | Every listed check must succeed on `BEFORE`; `docs` overrides `skip`; `workflow_dispatch` always runs builds |
 | `codeql.yml` | `Analyze (actions)`, `Analyze (javascript-typescript)`, `Analyze (rust)` | Every listed check must succeed on `BEFORE`; `docs` overrides `skip`; `schedule` and `workflow_dispatch` always analyze |
 
 An empty mode, or a missing, failed, cancelled, or unfinished parent check, keeps the heavy jobs. `scripts/ci/test-pr-state-workflows.py` tests the classifier against recorded API responses and checks which jobs each mode admits.
@@ -367,26 +369,28 @@ gh workflow run windows-check.yml --ref agent-main
 
 ## Get a completed result for a chosen agent-main SHA
 
-The release runbook ([RB-15](../runbooks/RB-15-release.md)) deploys only an exact `agent-main` SHA with a completed successful `CI` result, plus a completed successful `macOS Platform` result for macOS.
+The release runbook ([RB-15](../runbooks/RB-15-release.md)) deploys only an exact `agent-main` SHA with a completed successful `CI` result, plus completed successful `macOS Platform` (`ci-macos.yml`) and `Desktop App (macOS)` (`desktop-macos.yml`) results for macOS, as [RELEASING.md](../../RELEASING.md) requires.
 
-On a busy day, a push to `agent-main` may never finish. Each workflow keeps one running and one pending push run per branch, so a later merge replaces the waiting run and leaves that SHA `cancelled` with no jobs started. Running `gh run rerun` re-enters the same push group and can be replaced again.
+On a busy day, a push to `agent-main` may never finish. `ci.yml`'s push runs share one group per branch (one running, one pending), so a later merge replaces the waiting run and leaves that SHA `cancelled` with no jobs started. Running `gh run rerun` re-enters the same push group and can be replaced again.
 
-Use a manual `workflow_dispatch` instead. Both `ci.yml` and `ci-macos.yml` assign dispatch runs a per-run concurrency group (`run-<run_id>`) with cancellation off, so later `agent-main` pushes never queue behind, replace, or cancel them.
+Use a manual `workflow_dispatch` instead. All three workflows — `ci.yml`, `ci-macos.yml` and `desktop-macos.yml` — give each dispatch run a concurrency group of its own (`run-<run_id>`), so later `agent-main` pushes never queue behind, replace, or cancel them.
 
-Ordinary push and PR concurrency groups, macOS push volume, required PR checks, and the ruleset stay unchanged. A dispatch run always takes the `full` change scope (covering every crate in `ci.yml`) and runs all macOS and CodeQL jobs rather than skipping for `docs`. A docs-only push whose parent already completed both macOS checks starts no macOS build job; this dispatch is how that SHA gets a macOS result.
+A dispatch run always takes the `full` change scope (covering every crate in `ci.yml`) and runs all macOS and CodeQL jobs rather than skipping for `docs`. No push starts either macOS workflow, so this dispatch is the only way an `agent-main` SHA gets a [macOS Platform and Desktop App (macOS) result](validation-and-ci.md#run-the-mac-checks).
 
 Workflow helpers still run from the dispatched ref's `github.sha`, as on push and PR runs.
 
 ### When the SHA is still the agent-main head
 
-Dispatch both workflows on `agent-main` and confirm both runs report your exact `$SHA` (a merge landing between choosing and dispatching moves the branch head):
+Dispatch all three workflows on `agent-main` and confirm all three runs report your exact `$SHA` (a merge landing between choosing and dispatching moves the branch head):
 
 ```bash
 SHA=<full agent-main commit>
 gh workflow run ci.yml --ref agent-main
 gh workflow run ci-macos.yml --ref agent-main
+gh workflow run desktop-macos.yml --ref agent-main
 gh run list --workflow ci.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
 gh run list --workflow ci-macos.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
+gh run list --workflow desktop-macos.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
 ```
 
 ### When the SHA is no longer the head
@@ -398,19 +402,36 @@ SHA=<full agent-main commit>
 git push origin "$SHA:refs/heads/deploy-candidate/${SHA:0:12}"
 gh workflow run ci.yml --ref "deploy-candidate/${SHA:0:12}"
 gh workflow run ci-macos.yml --ref "deploy-candidate/${SHA:0:12}"
+gh workflow run desktop-macos.yml --ref "deploy-candidate/${SHA:0:12}"
 ```
 
 ### Wait, verify, and clean up
 
-Wait for both runs, then verify each run's `headSha` equals `$SHA` and its `conclusion` is `success` before treating the SHA as deployable under RB-15. If a dispatch on `agent-main` reports a different `headSha`, redo it through a `deploy-candidate/*` ref. Delete the temporary ref only after both runs complete:
+Wait for all three runs, then verify each run's `headSha` equals `$SHA` and its `conclusion` is `success` before treating the SHA as deployable under RB-15. If a dispatch on `agent-main` reports a different `headSha`, redo it through a `deploy-candidate/*` ref. Delete the temporary ref only after all three runs complete:
 
 ```bash
 gh run watch <ci-run-id> --exit-status
 gh run watch <macos-run-id> --exit-status
+gh run watch <desktop-macos-run-id> --exit-status
 gh run view <ci-run-id> --json headSha,conclusion,event
 gh run view <macos-run-id> --json headSha,conclusion,event
-git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-ref route, after both runs complete
+gh run view <desktop-macos-run-id> --json headSha,conclusion,event
+git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-ref route, after all three runs complete
 ```
+
+## Change the release workflow's candidate run
+
+`release.yml` runs in three modes, chosen by its `plan` job: a tag push publishes, a manual start with `candidate_version` and `candidate_commit` builds a [release candidate](../../RELEASING.md#9c-build-the-release-candidate), and a manual start with `tag` backfills desktop bundles. A workflow edit must keep these true; `scripts/release/test-release-candidate.py` checks them offline:
+
+- A candidate run reaches no job that names a `secrets.` value or asks for write access. That is why its desktop legs are a job of their own, with the steps of `build-desktop`'s Linux legs less the cache.
+- One source choice holds for the whole tag run. `plan` picks the candidate or a new build, `desktop-preflight` refuses a candidate the run could not publish whole, and both `prepare-release` and the desktop jobs wait for it.
+- A job downstream of one that a mode skips needs `!cancelled()` in its `if`, with each result it needs spelled out. Without it GitHub skips the job too, and a candidate would never be published.
+- `scripts/release/release_candidate.py` holds the asset list and every check on a candidate. The list matches `prepare-release`'s. A candidate fits only a tag on the commit the run was started on.
+- A candidate run builds the commit that started it. `candidate_commit` only guards against starting on the wrong one, and only the desktop backfill names a checkout `ref`: a run on the default branch that executes a commit named by an input could poison its caches.
+- The `orbit-release-candidate` artifact name stays outside every `pattern:` the workflow downloads.
+- No job that a candidate runs restores or saves a cache. It runs on the default branch, whose caches every later tag run can restore.
+
+A change to a workflow file also needs the hosted CodeQL on its exact head: `gh workflow run codeql.yml --ref <branch>`, then read the `Analyze (actions)` job and its alerts. Pull requests do not start it, and `scripts/codeql-rust-local.sh` reads only Rust.
 
 ## How builds, lints, and profiles behave in CI
 

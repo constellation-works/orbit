@@ -315,7 +315,10 @@ The pull and drain verbs (`orbit.task.pull`, `orbit.drain.*`) are absent from th
 tool list and reach an owner through the internal drain protocol. Generic task writes refuse
 active execution claims; claimed work writes through claim-scoped mutations. A live landing attempt
 records its completion hold (the `completion_held` history entry and comment) through the handed-off
-claim as `RecordLandingCompletionHold`, never as an unscoped update. The one exception is an
+claim as `RecordLandingCompletionHold`, never as an unscoped update. There are two exceptions.
+`update_task_document` admits an operator's change of the task's hold and nothing else: under the
+lock it refuses a change of any tag but `no-drain` and a release without a recorded hold, and it
+records no creation grant. The other is an
 operator's comment-only update: orbit-core flags it, and `update_task_history` admits it under
 the claim only when its sole effect is appending one comment, recording no creation grant.
 Every other write inside that update still takes the ordinary fence. Frozen

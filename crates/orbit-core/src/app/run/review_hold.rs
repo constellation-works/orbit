@@ -76,6 +76,8 @@ pub struct ReviewHold {
     pub reason: String,
     /// The documented next step. Reading it changes nothing.
     pub next_summary: String,
+    /// The hold the task still carries, when the delivery waits for it.
+    pub task_held: bool,
     /// Open `handed_off` claim blocking ordinary approval of a completion hold.
     pub handed_off_claim: Option<HandedOffReviewClaim>,
     /// True when the held delivery run carries explicit operator source-repair
@@ -104,6 +106,13 @@ impl ReviewHold {
                     quote_posix_arg_if_needed(task_id),
                 ),
             },
+            ReviewHoldKind::DeliveryHold if self.task_held => {
+                format!(
+                    "orbit --workspace {} task update {} --release-hold",
+                    quote_posix_arg(workspace_id),
+                    quote_posix_arg_if_needed(task_id),
+                )
+            }
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 format!(
                     "orbit --workspace {} job resume {}",
@@ -125,10 +134,11 @@ impl ReviewHold {
     /// holds its capability. A completion hold completes an unclaimed task in
     /// review through `orbit.task.update`, uses no MCP tool for `settle-merged`,
     /// and uses `orbit.task.recover_claim` for a local candidate's open
-    /// handed-off claim. A resumable delivery hold uses the resume tool only
-    /// for an operator reader (`orbit.workflow.run.resume` is operator-only);
-    /// non-operator readers omit `tool` and `input`. Other delivery holds show
-    /// their runs only to operator readers as well.
+    /// handed-off claim. A delivery hold that waits for the task's hold releases
+    /// it. A resumable one uses the resume tool only for an operator reader
+    /// (`orbit.workflow.run.resume` is operator-only); non-operator readers omit
+    /// `tool` and `input`. Other delivery holds show their runs only to operator
+    /// readers as well.
     #[must_use]
     pub fn next_tool(&self, operator: bool) -> Option<&'static str> {
         match self.kind {
@@ -137,6 +147,7 @@ impl ReviewHold {
                 Some(_) => None,
                 None => Some("orbit.task.update"),
             },
+            ReviewHoldKind::DeliveryHold if self.task_held => Some("orbit.task.update"),
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 operator.then_some("orbit.workflow.run.resume")
             }
@@ -168,6 +179,11 @@ impl ReviewHold {
                     "status": "done",
                 })),
             },
+            ReviewHoldKind::DeliveryHold if self.task_held => Some(serde_json::json!({
+                "id": task_id,
+                "workspace": workspace_id,
+                "hold": {},
+            })),
             ReviewHoldKind::DeliveryHold if !operator => None,
             ReviewHoldKind::DeliveryHold => Some(serde_json::json!({
                 "id": self.run_id,
@@ -219,7 +235,7 @@ pub(crate) fn is_source_repair_run(run: &JobRun) -> bool {
 
 /// Next-step guidance for a held explicit source-repair run whose refusal
 /// would otherwise direct the operator to resume.
-pub(crate) fn source_repair_hold_next_step(run_id: &str) -> String {
+fn source_repair_hold_next_step(run_id: &str) -> String {
     format!(
         "Inspect run {run_id}; operator source-repair authority covers one attempt only, so do \
          not resume this held run. Submit a new explicit source-repair request (if this attempt \
@@ -231,13 +247,37 @@ pub(crate) fn source_repair_hold_next_step(run_id: &str) -> String {
 
 /// [`source_repair_hold_next_step`] for a run whose task is still
 /// `in-progress`: only the routes Orbit accepts for that status.
-pub(crate) fn in_progress_source_repair_hold_next_step(run_id: &str) -> String {
+fn in_progress_source_repair_hold_next_step(run_id: &str) -> String {
     format!(
         "Inspect run {run_id}; operator source-repair authority covers one attempt only, so do \
          not resume this held run. Review the pull request and its required checks, merge it and \
          run `orbit task settle-merged <task-id>`, or discard it with `orbit task requeue \
          <task-id> --discard-candidate --reason '<why>'`."
     )
+}
+
+/// The next step for `run`, held on `refusal`. An explicit source-repair run
+/// is never told to resume; `in_progress` says its task never got to review.
+pub(crate) fn delivery_hold_next_step(
+    run: &JobRun,
+    refusal: DeliveryRefusal,
+    in_progress: bool,
+) -> String {
+    if !is_source_repair_run(run) {
+        return refusal.operator_next_step(&run.run_id);
+    }
+    let one_attempt = if in_progress {
+        in_progress_source_repair_hold_next_step(&run.run_id)
+    } else {
+        source_repair_hold_next_step(&run.run_id)
+    };
+    match refusal {
+        DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent => {
+            one_attempt
+        }
+        DeliveryRefusal::TaskHeld => format!("Release the task's hold first. {one_attempt}"),
+        other => other.operator_next_step(&run.run_id),
+    }
 }
 
 /// The task's open `handed_off` claim, if one is active on this owner.
@@ -319,16 +359,12 @@ pub fn current_review_hold(
         && let Some(refusal) = delivery_refusal_code(run)
     {
         let code = refusal.error_code();
+        let hold = task
+            .hold
+            .as_ref()
+            .filter(|_| refusal == DeliveryRefusal::TaskHeld);
         let source_repair = is_source_repair_run(run);
-        let next_summary = if source_repair
-            && matches!(
-                refusal,
-                DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent
-            ) {
-            source_repair_hold_next_step(&run.run_id)
-        } else {
-            refusal.operator_next_step(&run.run_id)
-        };
+        let next_summary = delivery_hold_next_step(run, refusal, false);
         return Ok(Some(ReviewHold {
             kind: ReviewHoldKind::DeliveryHold,
             code: Some(code.to_string()),
@@ -339,8 +375,17 @@ pub fn current_review_hold(
             run_id: run.run_id.clone(),
             pr_number: task.github_pr_number().map(str::to_string),
             since: run.finished_at.unwrap_or(run.recency_at()),
-            reason: code.to_string(),
+            reason: hold.map_or_else(
+                || code.to_string(),
+                |hold| {
+                    format!(
+                        "{code}: {} (until: {}; set by {})",
+                        hold.reason, hold.until, hold.set_by
+                    )
+                },
+            ),
             next_summary,
+            task_held: hold.is_some(),
             handed_off_claim: None,
             source_repair,
         }));
@@ -368,6 +413,7 @@ pub fn current_review_hold(
         since: completion_recorded_at(history, hold).unwrap_or(task.updated_at),
         reason: hold.summary(),
         next_summary: next_summary.to_string(),
+        task_held: false,
         handed_off_claim,
         source_repair: false,
     }))
