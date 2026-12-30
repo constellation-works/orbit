@@ -796,6 +796,28 @@ fn a_candidate_side_control_sharing_the_required_check_settles_validation_contra
     );
 }
 
+/// A hold set while the reviewer works stops the merge later. It says nothing
+/// about what was reviewed, so the review still counts.
+fn a_hold_set_during_the_review_keeps_the_review() {
+    for released in [false, true] {
+        let gated = gated_fixture(BEFORE_PR);
+        let admission = gated.admit().expect("admit");
+        let attempt_id = admission["attempt_id"].as_str().expect("attempt");
+        let runtime = &gated.fixture.runtime;
+        write_report(
+            runtime,
+            &gated.task_id,
+            &report(attempt_id, ReviewVerdict::Accept, false),
+        );
+        crate::task_hold_fixture::set(runtime, &gated.task_id);
+        if released {
+            crate::task_hold_fixture::release(runtime, &gated.task_id);
+        }
+        let settled = gated.settle(&admission).expect("the review counts");
+        assert_eq!(settled["gate"], "passed", "released={released}: {settled}");
+    }
+}
+
 /// A repair outside the admitted selectors widens them and changes the
 /// task-meaning digest. Consumption stays the runtime of the attempt that
 /// was reserved under the admission digest.
@@ -867,6 +889,7 @@ crate::scenario_table!(
     fixable_findings_become_one_reviewer_commit_over_the_untouched_implementation,
     a_held_tasks_review_sections_leave_out_the_reviewers_words,
     no_findings_accepts_without_a_reviewer_commit,
+    a_hold_set_during_the_review_keeps_the_review,
     an_unfixable_finding_rejects_and_preserves_both_commits,
     a_counterfactual_mutation_of_an_out_of_scope_file_settles_by_its_restoration,
     a_repaired_target_restores_only_on_the_attempts_own_repair,

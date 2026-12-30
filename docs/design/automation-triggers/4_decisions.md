@@ -2,15 +2,15 @@
 title: Automation Triggers — Decisions
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-13
-last_validated: 2026-11-30
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: automation-triggers
 doc_role: decisions
 type: design
 summary: Standing rules for automation triggers; an operator's `no-pilot` tag skips ordinary pilot holds and leaves a current host-operational hold in place, `readiness-waived` waives backlog readiness gaps, and a disabled task pilot is proposed to waive them for the whole workspace.
 tags: [automation-triggers, pilot]
-paths: ["crates/orbit-core/src/app/task/pilot/**", "crates/orbit-core/src/application/task/readiness_waiver.rs"]
+paths: ["crates/orbit-core/src/app/task/pilot/**", "crates/orbit-core/src/app/task/readiness_waiver.rs"]
 related_features: [routines, user-interface]
 related_artifacts: [ORB-21238, ORB-21767, ORB-25084, ORB-30077, ORB-30933]
 ---
@@ -127,11 +127,13 @@ This changes the recorded rule for no-diff tasks only. A pilot started for one t
 
 ### Consequences
 
+- [ORB-36919] later extended no-diff exclusions to automatic approval (`--approve-proposed`) and CI-sweep pilot launches; [ORB-38455] superseded that broader extension along with this decision's non-routine exclusions.
 - Under [ORB-38455], trigger provenance limits the `no-diff-expected` (and alias `no-diff-needed`) pilot exclusion strictly to the `task_pilot` routine and its downstream execution (`StateTriggerKind::PreparationEligible` / `JobRunTriggerKind::Routine`): manual CLI, dashboard, MCP, decision `re_pilot`, edit `repilot: true`, `--approve-proposed` drains and CI-failure sweep child runs still pilot `no-diff-expected` / `no-diff-needed` tasks without `--force`. `no-pilot` keeps its unforced refusal (`task_pilot_no_diff_task`) and `no-diff-expected` / `no-diff-needed` keeps clearing pilot holds and warnings.
 
 ## Task References
 
 - [ORB-38455] — limited the `no-diff-expected` (and `no-diff-needed`) pilot exclusion strictly to the `task_pilot` routine via trigger provenance, superseding the broader non-routine exclusions in [ORB-30933] and [ORB-36919].
+- [ORB-36919] — extended no-diff exclusions to automatic approval and CI-sweep pilot launches.
 - [ORB-30933] — made explicit and edit-triggered pilots skip no-diff-tagged tasks unless an operator forces one.
 - [ORB-21238] — made the `no-pilot` tag an operator skip of stale pilot holds, with a Readiness "Skip pilot" button.
 - [ORB-21767] — kept a current host-operational hold when `no-pilot` is added.

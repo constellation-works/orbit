@@ -3,8 +3,8 @@ title: Federated MCP — Overview
 id: DS-21
 owner: grok
 created_date: 2026-08-23
-updated_date: 2026-12-23
-last_validated: 2026-12-20
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Draft
 stage: shipped
 next: "—"

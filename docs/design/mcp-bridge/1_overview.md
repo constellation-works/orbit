@@ -3,8 +3,8 @@ title: Orbit MCP — Overview
 id: DS-17
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-12-23
-last_validated: 2026-11-17
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Accepted
 stage: shipped
 next: "—"
@@ -41,13 +41,18 @@ non-interactive SSH process whose remote command is equivalent to:
 ```text
 ssh -T <host> orbit mcp serve [--operator] \
     --remote-caller-machine-id <audit-label> [--orchestrator <crew>] \
-    [--role <role>] [--toolset <list>]
+    --remote-surface [--role <role>] [--toolset <list>]
 ```
 
 Orbit includes `--operator` only when the client has operator authority and is not
 running as an agent. It includes `--orchestrator` when the client has that attribution
-default configured. It includes `--role` and `--toolset` only when the proxy's role or
-toolset selection, from its flags or `machine.mcp.role` and `machine.mcp.toolsets`, sets them.
+default configured. It always includes `--remote-surface` and forwards the client's
+resolved selection with it: `--role` when a role resolves — from `--role`,
+`machine.mcp.role`, or `operator` under `--operator` — and `--toolset` for the
+toolsets beyond that role (or beyond the default tier without one), which is
+`default` when no role and no extra toolsets resolve. The destination therefore
+serves that exact selection instead of filling omitted components from its host
+defaults [ORB-36174].
 
 The proxy inherits stdin, stdout, and stderr. It does not parse MCP frames, open a
 checkout, resolve a workspace, filter tools, make authorization decisions, or
@@ -185,5 +190,6 @@ request flow is in [`2_design.md`](./2_design.md), future work in
 - [ORB-21263] grouped MCP toolsets into selectable roles.
 - [ORB-23052] made the TCP listener admit only a peer whose uid is the server's, refusing differing, missing, ambiguous or unreadable uids before any read.
 - [ORB-26910] moved the automation, codebase, task-triage, pipeline-invoke and UI tools out of the operator default into opt-in toolsets.
+- [ORB-36174] preserved the caller's complete remote selection across differing host defaults via `--remote-surface`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

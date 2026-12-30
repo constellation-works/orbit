@@ -59,7 +59,7 @@ Bump the pinned toolchain in one PR. Update `rust-toolchain.toml` and those CI s
 
 ## Gate Unix-only code for Windows
 
-Orbit supports macOS and Linux. On Windows, the supported route is the Linux build inside [WSL2](../runbooks/RB-23-windows-wsl2.md). Native Windows is not built or checked in CI.
+Orbit supports macOS and Linux. On Windows, the supported route is the Linux build inside [WSL2](../runbooks/RB-23-windows-wsl2.md). Native Windows is not supported. A [workflow started by hand](hosted-ci.md#compile-for-windows-by-hand) compiles for it and lists the errors; no required check does.
 
 - Put code using Unix-only APIs (`libc`, `std::os::fd`, `std::os::unix`) behind `#[cfg(unix)]`. Its `#[cfg(not(unix))]` counterpart must return an explicit unsupported error or `Unknown` and never invent Windows semantics.
 - Gate tests that need those APIs or drive a `#!/bin/sh` fake with `#[cfg(unix)]` at the narrowest level (test, module, or `#![cfg(unix)]` for a POSIX-only file). Gate them; never delete them.
@@ -105,9 +105,9 @@ Assessed on 2026-10-19. **Orbit desktop maintainers (dependency/CI PR reviewers)
 | Advisory | Committed desktop chain | Migration constraint |
 |---|---|---|
 | [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370.html) | `orbit-desktop -> tauri 2.12.4 -> gtk 0.18.2` via `gtk3-macros 0.18.2` and `glib 0.18.5 -> glib-macros 0.18.5` to `proc-macro-error 1.0.4` | Build-time macro diagnostics; [Tauri 2.12.4](https://docs.rs/crate/tauri/2.12.4/source/Cargo.toml) requires `gtk ^0.18`, incompatible with GTK 0.19 |
-| [RUSTSEC-2026-0371](https://rustsec.org/advisories/RUSTSEC-2026-0371.html) | `orbit-desktop -> notify-rust 4.18.2 / tauri-plugin-opener 2.7.2 -> zbus 5.19.1 -> zbus_names 4.3.5` (also via `zbus_macros 5.19.1`) | Names moved into zbus 6 |
-| [RUSTSEC-2026-0370](https://rustsec.org/advisories/RUSTSEC-2026-0370.html) | Same parents and `zbus 5.19.1 -> zvariant 5.15.1` (also via `zbus_macros` and `zbus_names`) | Wire format moved into zbus 6 |
-| [RUSTSEC-2026-0372](https://rustsec.org/advisories/RUSTSEC-2026-0372.html) | Same parents and `zbus 5.19.1 -> zvariant 5.15.1 -> zvariant_derive 5.15.1` | Derives moved into zbus 6 |
+| [RUSTSEC-2026-0371](https://rustsec.org/advisories/RUSTSEC-2026-0371.html) | `orbit-desktop -> notify-rust 4.18.2 / tauri-plugin-opener 2.7.2 -> zbus 5.19.2 -> zbus_names 4.3.5` (also via `zbus_macros 5.19.2`) | Names moved into zbus 6 |
+| [RUSTSEC-2026-0370](https://rustsec.org/advisories/RUSTSEC-2026-0370.html) | Same parents and `zbus 5.19.2 -> zvariant 5.15.2` (also via `zbus_macros` and `zbus_names`) | Wire format moved into zbus 6 |
+| [RUSTSEC-2026-0372](https://rustsec.org/advisories/RUSTSEC-2026-0372.html) | Same parents and `zbus 5.19.2 -> zvariant 5.15.2 -> zvariant_derive 5.15.1` | Derives moved into zbus 6 |
 
 The three `zbus` findings describe one upstream consolidation into `zbus 6`, while each ID keeps its own disposition in `deny.toml`. Published [notify-rust 4.18.2](https://docs.rs/crate/notify-rust/4.18.2/source/Cargo.toml) and [tauri-plugin-opener 2.7.2](https://docs.rs/crate/tauri-plugin-opener/2.7.2/source/Cargo.toml) still require `zbus ^5` and `^5.9`; substituting `zbus 6` needs upstream API migrations. No patched standalone version is listed for these four advisories.
 

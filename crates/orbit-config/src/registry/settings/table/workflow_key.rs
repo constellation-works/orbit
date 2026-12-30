@@ -88,11 +88,14 @@ macro_rules! with_workflow_keys {
         section: ConfigSection::Delivery, order: 171,
         tier: ConfigKeyTier::Advanced,
         allowed: format("step names; `*` matches any characters"),
-        detail: "When every failed job on the PR head belongs to one workflow run and each \
-                 stopped in a single matching step, the set gets the infrastructure rerun from \
-                 its step names alone, even when a log is unreadable. Any other shape (jobs \
-                 across runs, several failed steps, or a non-matching step) falls back to \
-                 normal per-job log-based classification. Empty declares none.",
+        detail: "When every failed check is answered by an unsuccessful workflow job, \
+                 all answering jobs belong to one workflow run, and each unsuccessful job \
+                 in that run has a failure conclusion and one matching failed step, the \
+                 set gets the infrastructure rerun from its step names alone, even when a \
+                 log is unreadable. When this log-free shortcut does not apply, ordinary \
+                 workflow job failures fall back to per-job log-based classification, \
+                 while cancelled or timed-out jobs keep their conclusion-only route \
+                 without reading logs. Empty declares none.",
         resolve: |raw: Option<Vec<String>>| resolve_name_list(raw, "workflow.ci_infrastructure_retry.handoff_steps"),
     },
     workflow_ci_sweep_resolution_runs: u32 => u32 {

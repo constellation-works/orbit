@@ -2,9 +2,9 @@
 type: design
 summary: "Delivery automation operations [ORB-11330]"
 tags: [automation-triggers]
-last_validated: 2026-11-18
+last_validated: 2026-12-29
 created_date: 2026-09-05
-updated_date: 2026-12-24
+updated_date: 2026-12-29
 ---
 
 # Delivery automation operations [ORB-11330]
@@ -596,7 +596,7 @@ pass:
   two commands that clear it; and stops evaluating. The live tick reports
   `stalled: history_diverged` — but a default `orbit clock tick` does not
   print it: the default output filters out the `delivery` row, so
-  `orbit clock tick --json` or `--verbose` shows the reason. For a delivery
+  `orbit clock tick --json` or `--verbose` shows the reason [ORB-39238]. For a delivery
   auto-task, `--dry-run` cannot record the stall or attempt the replay, so a
   newly detected divergence appears there as an `error` row naming
   `history_diverged`, not as `stalled: history_diverged`. A dry run shows
@@ -646,7 +646,7 @@ each model-refused crew with its model and when the refusal lapses, and the tags
 the tick reports `stalled: crew_os_ineligible` instead of an error —
 though a default `orbit clock tick` does not print it, because the default
 output filters out the `delivery` row; `orbit clock tick --json` or
-`--verbose` shows the reason. Every later live tick asks again and refreshes
+`--verbose` shows the reason [ORB-39238]. Every later live tick asks again and refreshes
 the names. `--dry-run` cannot find a new hold, because it never admits a claim:
 a claim without a recorded stall reads `batch_pending` there, and a new due
 claim reads its due reason. The hold clears once an
@@ -677,7 +677,7 @@ the attempt over the same frozen obligations with
 persists the deadline is not checked: each live tick keeps reporting
 `stalled: crew_os_ineligible` (visible with `orbit clock tick --json` or
 `--verbose`, since the default output filters out the `delivery` row;
-`--dry-run` shows the stored marker but never checks the deadline), so an
+`--dry-run` shows the stored marker but never checks the deadline) [ORB-39238], so an
 expired retry surfaces only on the tick that clears the hold. Read-only
 inspection does not wait for the hold: it reads the deadline from persisted
 state and can show `retry_deadline_expired` for that claim before the tick
@@ -697,7 +697,7 @@ never reaches the retry-deadline check, so a held retry does not show
 `retry_deadline_expired` in preview. The live order stays as described above:
 clear the hold, check the deadline, then admit. `--json` and `--verbose` change
 only what prints, and they run the live evaluator. A default `orbit clock tick`
-keeps its output filter; `--dry-run`, like `--verbose`, prints every row.
+keeps its output filter; `--dry-run`, like `--verbose`, prints every row [ORB-39258].
 
 ### Resetting a consumer whose debt cannot be reconciled [ORB-12346]
 
@@ -1189,5 +1189,9 @@ part of this implementation.
   re-check (`mode: recheck`) rather than a full assessment.
 - [ORB-22808] — fixed the automation stall interval and retired unused configuration.
 - [ORB-22844] — retired finding-verification and pilot-warning-triage routines.
+- [ORB-30933] — added explicit and edit-triggered no-diff task pilot exclusions.
+- [ORB-38455] — limited no-diff pilot exclusions to the `task_pilot` routine.
+- [ORB-39238] — documented that default clock output filters delivery stall rows.
+- [ORB-39258] — distinguished live stall detection from stored markers in dry-run output.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

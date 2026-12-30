@@ -61,6 +61,7 @@ case "$1 ${2:-} ${4:-}" in
         exit ;;
 esac
 printf '%s %s\n' "$1" "${2:-}" >> "$forge/calls"
+printf '%s\n' "$*" >> "$forge/arguments"
 if [ "$1 ${2:-}" = "label create" ]; then exit; fi
 if [ -f "$forge/retry-config.json" ]; then
     if python3 "$forge/retry-gh.py" "$forge" "$@"; then exit 0; else

@@ -1156,6 +1156,28 @@ fn remote_integration_refuses_a_dirty_checkout_on_another_branch_without_switchi
 }
 
 #[test]
+fn a_held_task_leaves_the_local_base_until_the_hold_is_released() {
+    git_fixture::isolated(
+        module_path!(),
+        "a_held_task_leaves_the_local_base_until_the_hold_is_released",
+        || {
+            let fx = Fixture::new("feature.txt", "feature\n");
+            let base = fx.local("main");
+            fx.host.task.lock().unwrap().hold = Some(crate::held_fixture::hold());
+            let held = format!("{:?}", fx.try_run("done", true));
+            assert!(held.contains("FIXTURE is held"), "{held}");
+            assert_eq!((fx.local("main"), fx.remote("main")), (base.clone(), base));
+            assert!(!fx.host.completed());
+
+            fx.host.task.lock().unwrap().hold = None;
+            assert!(fx.run("done", true).success);
+            assert_eq!(fx.local("main"), fx.task_commit);
+            assert!(fx.host.completed());
+        },
+    );
+}
+
+#[test]
 fn completion_hold_skips_push_and_leaves_already_contained_candidate_in_review() {
     git_fixture::isolated(
         module_path!(),

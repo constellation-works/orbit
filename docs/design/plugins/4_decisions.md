@@ -2,8 +2,8 @@
 title: Plugins — Decisions
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-12-28
-last_validated: 2026-11-15
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: plugins
 doc_role: decisions

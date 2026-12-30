@@ -195,6 +195,7 @@ pub(super) fn assert_next_run_resumes_the_published_candidate(f: &Fixture) {
     );
     assert_eq!(pushed["branch"], f.branch);
     assert_eq!(pushed["remote_sha_before"], f.head);
+    checkpoint(f, &run.run_id, step_index(f, "push"), "push", pushed);
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(git(&checkout, &["rev-parse", "HEAD"]));
     std::fs::write(&f.answer, answer.to_string()).unwrap();

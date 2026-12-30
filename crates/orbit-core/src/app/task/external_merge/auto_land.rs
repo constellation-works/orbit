@@ -13,8 +13,8 @@
 //!   request is open;
 //! - its newest delivery run carried `completion: done` and ended `success`
 //!   or `held` on a delivery hold a fresh forge read can clear;
-//! - no `completion.hold` rule holds it, and the pre-landing review covers the
-//!   pull request's head;
+//! - the task carries no hold, no `completion.hold` rule holds it, and the
+//!   pre-landing review covers the pull request's head;
 //! - its one open delivery pull request (several record
 //!   `ambiguous_delivery_pull_requests` and merge nothing) is mergeable with
 //!   every required check passed (after a held run, at least one required
@@ -57,7 +57,7 @@ use orbit_types::task::{
 use orbit_types::workflow::handoff::{
     HistoricalLandingChecksObservation, LandingChecksObservationState,
 };
-use orbit_types::workflow::{COMPLETION_HELD_EVENT, current_completion_hold};
+use orbit_types::workflow::{COMPLETION_HELD_EVENT, DeliveryRefusal, current_completion_hold};
 use serde::{Deserialize, Serialize};
 
 use super::candidate::{settlement_candidate, stopped_publication_mismatch};
@@ -154,6 +154,12 @@ pub fn land_completion_authorized_tasks(rt: &Run) -> Result<Vec<AutoLanding>, Or
         match auto_land_one(rt, task, &carried) {
             Ok(Some(landing)) => landed.push(landing),
             Ok(None) => {}
+            // Another task of the delivery is held, or the hold is seconds
+            // old. A later pass asks again.
+            Err(OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::TaskHeld,
+                ..
+            }) => {}
             Err(error) => tracing::warn!(
                 target: "orbit.core.external_merge",
                 task_id = %id,
@@ -197,6 +203,7 @@ fn auto_land_one(
         } => (run_id, needs_passed_check, claimed),
     };
     if current_completion_hold(task.status, &history).is_some()
+        || task.hold.is_some()
         || super::waiting::manual_merge_pending(rt, &task)?
     {
         return Ok(None);

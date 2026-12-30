@@ -132,6 +132,7 @@ impl TaskCoordination {
                     state: LandingAttemptState::Dispatched,
                     job_run_id: job_run_id.cloned(),
                     evidence: None,
+                    held_attempts: 0,
                     created_at: now,
                     updated_at: now,
                 };
@@ -165,6 +166,9 @@ impl TaskCoordination {
                                 &format!("{handoff_id}:{}", attempt.attempt),
                                 &attempt,
                             )?);
+                            if attempt.waiting_gate() == Some(LandingWaitGate::TaskHeld) {
+                                attempt.held_attempts = attempt.held_attempts.saturating_add(1);
+                            }
                             attempt.attempt = attempt
                                 .attempt
                                 .checked_add(1)

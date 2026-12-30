@@ -102,7 +102,7 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
             match send_reserved_rerun(host, workspace, tasks, handoff, &plan, deadline_ms, 1)? {
                 RerunSend::Answered => Ok(Some((Box::new(plan), true))),
                 RerunSend::UnknownOutcome => Ok(Some((Box::new(plan), false))),
-                RerunSend::NotSent | RerunSend::Failed(_) => Ok(None),
+                RerunSend::NotSent => Ok(None),
             }
         }
         _ => Ok(None),

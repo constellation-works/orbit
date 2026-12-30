@@ -2,8 +2,8 @@
 title: Federated MCP — Decisions
 owner: grok
 created_date: 2026-08-23
-updated_date: 2026-12-23
-last_validated: 2026-12-23
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Draft
 feature: federated-mcp
 doc_role: decisions

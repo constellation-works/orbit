@@ -91,7 +91,8 @@ pub(crate) use published_owner::{
     failure_handoff_local_gate, failure_handoff_requeue_record_with, footprint_held_adopted_source,
     held_forge_observation_source, owner_publication_binding, owner_published_candidate,
     preservation_to_append_with, published_owner_requeue_record, published_owner_requeue_refusal,
-    published_resume, read_owner_publication_binding, unbound_publication_on_record_with,
+    published_resume, read_owner_publication_binding, recorded_push,
+    unbound_publication_on_record_with,
 };
 pub(crate) use resident::record_completion_core_quota_hold;
 

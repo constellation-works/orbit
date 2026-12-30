@@ -647,13 +647,19 @@ pub(super) fn merge_delivery_pull_request(
         });
     }
     before_merge(&fresh.head_sha)?;
+    // The last read before the send. A refusal here sent nothing, and the caller
+    // settles whatever intent `before_merge` recorded.
+    let clearance = super::clear_delivery_merge(rt, id)?;
     match super::audited_forge_merge(
         rt.stored(),
         forge,
         &repo_root,
-        number,
-        &fresh.head_sha,
-        &message,
+        &super::PullRequestMerge {
+            number,
+            head_sha: &fresh.head_sha,
+            message: &message,
+        },
+        clearance,
         attribution,
     )? {
         PullRequestMergeOutcome::Merged { merge_commit } => {

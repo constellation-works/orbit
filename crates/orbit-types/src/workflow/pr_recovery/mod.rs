@@ -20,8 +20,8 @@ pub use auto_fix::{
     PrAutoFixClaim, PrAutoFixDecision, PrAutoFixFailedCheck, PrAutoFixHeadFailure,
     PrAutoFixNoEditRerun, PrAutoFixOutOfRunStart, PrAutoFixOutOfRunStartError, PrAutoFixPush,
     PrAutoFixReadDeferral, PrAutoFixReadReset, decide_pr_auto_fix, decide_pr_auto_fix_settled,
-    is_pr_auto_fix_check_repair, pr_auto_fix_attempts, pr_auto_fix_no_edit_reruns,
-    pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
+    is_pr_auto_fix_check_repair, pr_auto_fix_attempts, pr_auto_fix_head_chain,
+    pr_auto_fix_no_edit_reruns, pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
 };
 pub use base_suspect_reclassified::{
     CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CiBaseSuspectReclassification,
@@ -50,7 +50,7 @@ pub use ci_rerun::{
 pub use completion::{
     MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, PR_CHECKS_RETRIGGER_EVENT,
     PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT, PrChecksRetrigger,
-    PrCompletionMutationUnsent, pr_completion_has_merge_provenance,
+    PrCompletionMutationUnsent, UnsentMergeCause, pr_completion_has_merge_provenance,
     pr_completion_has_mutation_provenance, pr_completion_mutation_attempts,
 };
 pub use delivery_refresh::{
