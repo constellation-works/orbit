@@ -21,10 +21,11 @@ use crate::command::mcp::claimed_owner::ClaimedOwnerBridge;
 /// `workspace` as an optional filter, and behavior must agree.
 ///
 /// `pub(crate)` and re-exported through `command::mcp` so the CLI path in
-/// `command/tool/run.rs`, `command/operation/registry.rs`'s task-artifact
-/// routing and `command/operation/spec/declare.rs`'s registry-derived task verbs share
-/// this single list instead of keeping a second one that can drift
-/// [ORB-12263].
+/// `command/tool/run.rs`, the registry-derived task verbs in
+/// `command/operation/spec/declare.rs` (`task_operation`, reached from
+/// `command/operation/registry.rs` via `command/operation/task.rs`), and the
+/// MCP workspace resolver share this single list instead of keeping a second
+/// one that can drift [ORB-12263].
 pub(crate) const ID_RESOLVED_WORKSPACE_TOOLS: &[&str] =
     &["orbit.task.show", "orbit.task.artifact.get"];
 

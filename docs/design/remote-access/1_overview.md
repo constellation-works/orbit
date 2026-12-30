@@ -3,7 +3,7 @@ title: "Remote Access — Overview"
 id: DS-11
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-12-23
+updated_date: 2026-12-29
 last_validated: 2026-12-17
 status: Accepted
 stage: shipped
