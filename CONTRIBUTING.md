@@ -88,7 +88,7 @@ entire help text.
 ## Review
 
 - Pull requests require `Check / Clippy / Test` and `Test shard 1/3`, `2/3` and `3/3`. Fork PRs get no secrets.
-- Linux CI cancels superseded runs for the same PR. The macOS workflow runs on pushes to `main` and `agent-main` and by manual dispatch, never on pull requests. Its push runs share one group per branch, so a branch has at most one running and one waiting run, and a newer push replaces the waiting one. An intermediate `agent-main` commit can therefore get no macOS run; the newest commit always gets one. `main` and `agent-main` queue separately; each manual dispatch has its own group.
+- Linux CI cancels superseded runs for the same PR. The macOS workflows (`ci-macos.yml` and `desktop-macos.yml`, the latter also path-filtered to desktop changes) trigger on pull requests (`opened`, `synchronize` and `reopened`) and by manual dispatch, never on pushes to `main` or `agent-main`. Their jobs run only when the pull request carries the `mac-ci` label — which takes effect from the next push or reopen, since adding the label is not itself a trigger — or on a manual dispatch; otherwise they report as skipped. Pull-request runs cancel superseded runs for the same PR, and each manual dispatch has its own concurrency group (`run-<run_id>`), so nothing replaces it.
 - A maintainer reviews every PR on GitHub and squash-merges it into `agent-main`. Maintainers never run contributed branches through Orbit's own pipeline host.
 - Expect a first response within a week. If a PR stalls, a comment is welcome.
 

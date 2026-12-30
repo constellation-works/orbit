@@ -33,7 +33,6 @@ use crate::app::task::{RunResumableCheck, SYSTEM_ACTOR_LABEL, TaskRecordUpdatePa
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
-use crate::runtime::run_input::carried_task_ids;
 
 /// Maximum `retry_source_run_id` hops walked upward from the resume source.
 /// A lineage this deep is pathological; the bound keeps a corrupted cycle from
@@ -393,17 +392,13 @@ fn plan_resume(
     let check_evidence_held =
         held_refusal(&source) == Some(DeliveryRefusal::CheckEvidenceInconclusive);
     let merge_quota_held = held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
-    // The merge step asks for the hold again. While it stands, a resumed run
-    // would only stop there, so it is refused with the hold's own words.
-    let task_held = held_refusal(&source) == Some(DeliveryRefusal::TaskHeld);
-    if task_held && let Some(input) = &source.input {
-        for id in carried_task_ids(input) {
-            let task = task::get_task(rt.stored(), &id)?;
-            if let Some(refusal) = orbit_engine::held_merge_refusal(&task) {
-                return Err(refusal);
-            }
-        }
-    }
+    // What else may have stopped the delivery during the wait, the merge step
+    // a resume goes back to does not ask. A person finishes it instead.
+    // The insert asks the same again, in its own transaction.
+    rt.stored()
+        .stores()
+        .jobs()
+        .refuse_resume_past_task_hold(source_run_id)?;
     // A moving-base yield is resumable through the same certified
     // checkpoints; recovery attempts are scoped to the new run.
     let base_chase_held = held_refusal(&source) == Some(DeliveryRefusal::BaseChaseExhausted);
@@ -436,7 +431,6 @@ fn plan_resume(
     if !forge_held
         && !check_evidence_held
         && !merge_quota_held
-        && !task_held
         && !base_chase_held
         && !review_budget_held
         && !review_handoff
@@ -453,8 +447,7 @@ fn plan_resume(
         return Err(OrbitError::JobValidation(format!(
             "job run '{}' is {} — resume requires an interrupted, failed, or timed-out run, \
                  one held because the host manager stopped its worker, or one held because the \
-                 forge refused its push, could not be read, a merge was held on local quota \
-                 or for a task's hold, \
+                 forge refused its push, could not be read, a merge was held on local quota, \
                  check evidence was inconclusive, \
                  the base chase exhausted, review admission exhausted its budget, an auto-fix \
                  stop's pull request now reports green required checks, or an unrepaired check \

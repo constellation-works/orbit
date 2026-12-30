@@ -264,9 +264,16 @@ impl DeliveryRefusal {
                 "resume this held run."
             )
             .into(),
-            Self::TaskHeld => format!(
-                "Release the task's hold. A delivery of one task through a pull request, or an accepted handoff, then goes on by itself after a fresh read of the pull request, its review, its checks and its base. For any other delivery, run `orbit job resume {run_id}`."
-            ),
+            Self::TaskHeld => concat!(
+                "Release the task's hold. A delivery of one task through a pull request, or an ",
+                "accepted handoff, then goes on by itself after a fresh read of the pull ",
+                "request, its review, its checks and its base. Any other delivery is finished ",
+                "by a person: for several tasks in one pull request, review and merge it, ",
+                "fetch the base, then run `orbit task update <task-id> --approve` for each task. For a local ",
+                "delivery, review and merge the run's branch into the base, move the task to ",
+                "`review` and approve it the same way."
+            )
+            .into(),
             Self::RequirementsUnsatisfied => {
                 concat!(
                     "Satisfy the named gate. A stopped authorized owner landing with typed ",

@@ -124,8 +124,8 @@ every passing Linux test, not only Bubblewrap ones. Run 50659533985 lists 5,634 
 `5ecc0d3ee2`, including the one [ORB-39577] needed.
 
 "Can be started by hand" means the workflow file at `M` declares `workflow_dispatch`. In Orbit
-that covers `ci.yml`, `ci-macos.yml` and, when they ran, `codeql.yml` and `windows-check.yml`
-(which ends green even when the compile fails). It leaves out `msrv.yml` and `ci-cache-seed.yml`: when
+that covers `ci.yml` and, when they ran, `codeql.yml`, the Mac checks (`ci-macos.yml` and
+`desktop-macos.yml`) and `windows-check.yml` (which ends green even when the compile fails). It leaves out `msrv.yml` and `ci-cache-seed.yml`: when
 their push run was cancelled, nobody can get a new result reliably, because a rerun joins the
 same queue and can be replaced again. Their missing result is shown but does not hold the
 criterion. A failure in either still does.

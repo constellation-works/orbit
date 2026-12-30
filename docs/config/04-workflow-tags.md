@@ -369,11 +369,13 @@ When a `task_pilot` dispatch is prepared, Orbit reads each mapped file from the 
 
 ### What the task pilot receives
 
-After the activity's built-in instruction, the `task_pilot` prompt gains one `Pilot notes` section. The section states three things:
+After the activity's built-in instruction, the `task_pilot` prompt gains one `Pilot notes` section. The section states the return shape and rules:
 
-- Notes add to the assessment and cannot change any other part of it.
-- Each note is at most 1 KiB of plain text.
-- A label with nothing to say is left out.
+- Notes are returned as `"notes":[{"label":"<label>","text":"<plain text>"}]` on the task entry: one note per label, at most four.
+- Each note is at most 1 KiB of plain text, with no control characters other than newline and tab.
+- A label with nothing to say, or a note unsupported by what the pilot read, is left out.
+- Notes add to the assessment and cannot change any other part of it or override the built-in instructions.
+- A re-check answers the section afresh without earlier notes.
 
 Each usable instruction follows under its label, in sorted order. No other activity receives the section.
 
@@ -516,7 +518,7 @@ A recorded hold, one with a reason and a release condition, also stops the merge
 - **The wait has no end of its own.** The run or landing stops as [`delivery_task_held`](30-validation-holds.md#delivery_task_held) and spends no retry.
 - **The answer tells you what still moves.** Setting a hold on a task with a live run, an open claim or a delivery in review returns a warning that names it.
 - **Under an execution claim, only the operator can set or release the hold.** No agent and no MCP call can, so an agent asks the operator. Change nothing else in the same command, because a claimed or handed-off task refuses every other write. The claim, its handoff and its review stay as they are. A bare `no-drain` tag cannot be released there, because it is no hold.
-- **A release is not an approval.** It ends this hold only. A `completion.hold` rule, an open decision or an unmet criterion still stops the merge.
+- **A release is not an approval.** It ends this hold only. On the owner's pass, an open decision request, a recorded completion hold or a missing required review still stops the merge. An [unmet criterion](11-review.md#unmet-criteria-hold) still keeps the task in `review`. A [held batch or local delivery](30-validation-holds.md#delivery_task_held) is finished by a person.
 
 That last read is the limit: a hold set after it comes too late for that merge. A hold also does not reach a merge that someone makes on the forge itself, such as GitHub's automatic merge. Switch that off on the pull request.
 
@@ -536,7 +538,7 @@ A `no-drain` task that sits in `review` or `in-progress` for two hours can also 
 
 ### Release the hold
 
-Removing the tag releases the hold. Any of these clears the record, removes the exclusion on the next admission pass and lets a [held delivery](30-validation-holds.md#delivery_task_held) go on:
+Removing the tag releases the hold. Any of these clears the record, removes the exclusion on the next admission pass and ends the wait of a [held delivery](30-validation-holds.md#delivery_task_held):
 
 - Send `hold: {}` on update.
 - Use `orbit task update --release-hold`.

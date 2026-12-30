@@ -216,7 +216,7 @@ Both emitter and importer require all exact workflow commands, nonzero completed
 
 #### Download and import the hosted macOS artifact
 
-A newer `agent-main` push can replace a landed commit's waiting run before it starts, leaving that commit with no `macOS Platform` run. The newest landed commit always has one.
+No push starts the Mac checks, so a landed commit has no `macOS Platform` run until somebody [starts one](../development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) on it.
 
 1. Select the successful hosted `macOS Platform` run for the landed commit.
 2. Download the evidence artifact through authenticated GitHub Actions (that download is the authentication; the file itself carries none):

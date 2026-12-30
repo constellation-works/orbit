@@ -27,6 +27,71 @@ const OPEN_MARKERS: [&str; 9] = [
     "decision required",
 ];
 
+const CLAUSE_PUNCT: [char; 8] = [',', ':', ';', '(', ')', '\u{2013}', '\u{2014}', '|'];
+
+const OPEN_COPULAS: [&str; 17] = [
+    "is", "are", "was", "were", "be", "been", "being", "remain", "remains", "stay", "stays",
+    "seem", "seems", "appear", "appears", "become", "becomes",
+];
+
+/// Participles that sit between a copula and `undecided` / `unsettled`
+/// ("was left undecided", "is left unsettled"). They are not copulas, so
+/// the backward scan steps over them to reach the copula.
+const PREDICATIVE_PARTICIPLES: [&str; 6] =
+    ["left", "kept", "held", "marked", "considered", "deemed"];
+
+const CLAUSE_VERBS: [&str; 21] = [
+    "do", "does", "did", "is", "are", "was", "were", "be", "has", "have", "had", "can", "cannot",
+    "could", "will", "would", "shall", "should", "may", "might", "must",
+];
+
+const CHOICE_OR_LINK_WORDS: [&str; 29] = [
+    "choice",
+    "choices",
+    "decision",
+    "decisions",
+    "question",
+    "questions",
+    "option",
+    "options",
+    "rule",
+    "rules",
+    "default",
+    "defaults",
+    "setting",
+    "settings",
+    "behavior",
+    "behaviour",
+    "policies",
+    "of",
+    "about",
+    "on",
+    "for",
+    "over",
+    "between",
+    "regarding",
+    "in",
+    "to",
+    "into",
+    "from",
+    "with",
+];
+
+/// Conjunctions that open a following clause ("undecided until the team can
+/// agree"). They are not the start of an attributive noun phrase, including
+/// when earlier tokens in that span were already counted.
+const SUBORDINATING_CONJUNCTIONS: [&str; 12] = [
+    "because", "until", "while", "since", "unless", "although", "though", "before", "after", "as",
+    "whereas", "once",
+];
+
+const NON_ATTRIBUTIVE_STARTS: [&str; 35] = [
+    "the", "a", "an", "this", "that", "these", "those", "whether", "if", "who", "what", "which",
+    "when", "where", "why", "how", "and", "or", "but", "yet", "so", "nor", "not", "because",
+    "until", "while", "since", "unless", "although", "though", "before", "after", "as", "whereas",
+    "once",
+];
+
 /// Same-sentence phrases that cancel an ownership or policy reading.
 /// "ordinary implementation" keeps a naming policy that the spec already
 /// classifies as an implementer choice from holding.
@@ -224,11 +289,15 @@ fn utility_warnings_mut(assessment: &mut Value) -> Option<&mut Vec<Value>> {
 /// resolves that same choice. An open marker wins over settlement words in
 /// that sentence: "choose whether to preserve the current ownership policy"
 /// is still undecided. A later sentence that only says "undecided" does not
-/// attach the choice named in a different sentence. A later keep, preserve
-/// or retain of the same choice, with no open marker of its own, clears that
-/// choice [ORB-23274]. A resolution that precedes the open marker does not,
-/// and a negated verb ("do not preserve") is not a resolution. "not only ...
-/// but also ..." affirms the verb and does resolve the choice.
+/// attach the choice named in a different sentence. An adjectival marker
+/// (`undecided`, `unsettled`) that clearly modifies a separate subject noun
+/// phrase before a clause verb (such as "says undecided fork evidence does not
+/// establish candidate ownership") does not open the choice; unclear wording
+/// keeps the hold. A later keep, preserve or retain of the same choice, with
+/// no open marker of its own, clears that choice [ORB-23274]. A resolution
+/// that precedes the open marker does not, and a negated verb ("do not
+/// preserve") is not a resolution. "not only ... but also ..." affirms the
+/// verb and does resolve the choice.
 fn ownership_name(description: &str) -> Option<&'static str> {
     let mut open = Vec::new();
     for sentence in sentences(description) {
@@ -240,7 +309,7 @@ fn ownership_name(description: &str) -> Option<&'static str> {
             continue;
         };
         let identity = ownership_choice_identity(&lower, name);
-        if OPEN_MARKERS.iter().any(|cue| lower.contains(cue)) {
+        if sentence_has_open_marker(&lower) {
             if !open.contains(&(name, identity.clone())) {
                 open.push((name, identity));
             }
@@ -253,6 +322,124 @@ fn ownership_name(description: &str) -> Option<&'static str> {
     open.into_iter()
         .max_by_key(|(name, _)| rank(name))
         .map(|(name, _)| name)
+}
+
+fn sentence_has_open_marker(lower: &str) -> bool {
+    OPEN_MARKERS
+        .iter()
+        .any(|cue| open_marker_applies(lower, cue))
+}
+
+fn open_marker_applies(lower: &str, cue: &str) -> bool {
+    lower.match_indices(cue).any(|(at, _)| {
+        let end = at + cue.len();
+        let word = (at == 0 || !lower.as_bytes()[at - 1].is_ascii_alphanumeric())
+            && (end >= lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric());
+        if !word {
+            return false;
+        }
+        if !matches!(cue, "undecided" | "unsettled") {
+            return true;
+        }
+        !modifies_unrelated_subject(lower, at, end)
+    })
+}
+
+/// Whether an adjectival open marker (`undecided`, `unsettled`) clearly
+/// modifies a separate subject noun phrase before a clause verb, such as
+/// "says undecided fork evidence does not establish candidate ownership".
+/// A copula, choice noun, or subordinating conjunction ("was left undecided
+/// until", "policy still undecided because") is not that noun phrase.
+/// Returns `false` whenever the wording is unclear so the hold stays in place.
+fn modifies_unrelated_subject(lower: &str, at: usize, end: usize) -> bool {
+    let before = lower[..at].trim_end();
+    if before.ends_with(CLAUSE_PUNCT)
+        || before.ends_with('-')
+        || preceded_by_choice_or_copula(before)
+    {
+        return false;
+    }
+    let after = &lower[end..];
+    if !after.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let mut subject_words = 0usize;
+    for raw in after.split_whitespace() {
+        if raw.starts_with(CLAUSE_PUNCT) || raw.starts_with('-') {
+            return false;
+        }
+        let ends_clause = raw.contains(CLAUSE_PUNCT) || raw.ends_with('-');
+        let token = normalize_token(raw);
+        if token.is_empty() {
+            if ends_clause {
+                return false;
+            }
+            continue;
+        }
+        if contains_term(&token, "ownership")
+            || contains_term(&token, "policy")
+            || token.ends_with("'s")
+            || CHOICE_OR_LINK_WORDS.contains(&token.as_str())
+        {
+            return false;
+        }
+        if token.ends_with("n't") || CLAUSE_VERBS.contains(&token.as_str()) {
+            return subject_words > 0;
+        }
+        // A subordinating conjunction opens a clause at any point in the
+        // span. Other non-attributive words only count as the first token,
+        // so a real noun phrase ("fork evidence") is unchanged.
+        if SUBORDINATING_CONJUNCTIONS.contains(&token.as_str())
+            || (subject_words == 0 && NON_ATTRIBUTIVE_STARTS.contains(&token.as_str()))
+        {
+            return false;
+        }
+        if ends_clause {
+            return false;
+        }
+        subject_words += 1;
+    }
+    false
+}
+
+fn preceded_by_choice_or_copula(before: &str) -> bool {
+    let mut scanned = 0;
+    for raw in before.split_whitespace().rev() {
+        let token = normalize_token(raw);
+        if token.is_empty() {
+            continue;
+        }
+        scanned += 1;
+        // An adverb or predicative participle may sit between the choice
+        // noun or copula and the marker ("policy still undecided",
+        // "was left undecided"). Only the three tokens nearest the marker
+        // count; the first other word ends the scan.
+        if scanned > 3 {
+            break;
+        }
+        if contains_term(&token, "ownership") || contains_term(&token, "policy") {
+            return true;
+        }
+        if OPEN_COPULAS.contains(&token.as_str()) {
+            return true;
+        }
+        if token.ends_with("ly")
+            || PREDICATIVE_PARTICIPLES.contains(&token.as_str())
+            || matches!(
+                token.as_str(),
+                "still" | "yet" | "now" | "just" | "also" | "even" | "always" | "not"
+            )
+        {
+            continue;
+        }
+        break;
+    }
+    false
+}
+
+fn normalize_token(raw: &str) -> String {
+    raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '\u{2019}' && c != '-')
+        .replace('\u{2019}', "'")
 }
 
 /// Retain the policy's modifiers independently from its user-facing label.

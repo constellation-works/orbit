@@ -125,12 +125,14 @@ Release the hold with `orbit task update <task-id> --release-hold`. What happens
 | --- | --- |
 | One task through a pull request, with completion authority | The owner's next pass merges it. |
 | An accepted handoff that the owner lands | The owner's next pass opens a new landing attempt, without a backoff. |
-| Several tasks in one pull request, or a local delivery | Run `orbit job resume <run_id>`. Nothing carries it on by itself. |
+| Several tasks in one pull request | Nothing carries it on. Review and merge the pull request yourself, run `git fetch`, then `orbit task update <task-id> --approve` for each task. |
+| A local delivery | Nothing carries it on. Review the run's branch and merge it into the base yourself, move the task to `review`, then run `orbit task update <task-id> --approve`. Moved to `backlog` instead, the task is implemented again from the start. |
 | An operator source repair | It cannot be resumed. Submit a new source-repair request, or review and merge the pull request yourself. |
 
 - **Everything is read again.** The merge needs the same reviewed head, a current base, green checks and no matching `completion.hold` rule. A head that changed or a check that turned red stops it, as it would without the hold.
 - **A required check must have passed.** The owner's pass leaves a pull request without a passed required check to you. Merge it with the land action.
-- **The wait costs nothing.** It spends no landing retry, and a resumed run gets a new completion deadline. `orbit job resume` is refused while the hold stands.
+- **The wait costs nothing.** It spends no landing retry.
+- **The held run is not resumed.** `orbit job resume` refuses it, before and after the release, and says what to do instead. It also refuses every other run of the same retry lineage, such as the earlier run that the held one resumed or a replay of the held one.
 - **The review stays valid** for the head it covers, however long the wait lasts. Setting or releasing the hold, during the review or after it, does not change that.
 - **The files stay locked.** The task keeps its footprint locks while it waits. When they keep other tasks out of every drain for two hours, `orbit attention` reports `parked_lock`.
 - **A task that cannot be read waits the same way.** Nothing shows then that it is free. The delivery goes on once the task can be read and carries no hold.
@@ -338,7 +340,7 @@ Only fresh `MERGED` evidence matching the published and reviewed candidate, PR, 
 
 The auto-fix base-tip comparison and repair-admission recheck of required checks hold a read that persists through the provider's bounded retries as `delivery_forge_observation_unavailable` (a transient transport error or throttle) or `delivery_check_evidence_inconclusive` (an empty, truncated or unparsed answer), with or without that provenance; a credential or permission refusal is an unheld `auto_fix_stopped` failure. They get no in-run observation retry, and the next auto-fix pass hands the task back to completion. In particular, `delivery_evidence_stale` text alone does not establish a hold. Completion's ordinary conflict-recovery path also retains its existing failure and repair semantics.
 
-Resolve the named refusal before starting a new delivery attempt; generic `orbit job resume` is admitted only for `delivery_forge_observation_unavailable` (when the task stays in review, is parked in `blocked`, or is still `in-progress` on a run held at `pr_open`, either on a GitHub quota hold or on an adopted owner publication; never for an operator source-repair run, see [above](#delivery_forge_observation_unavailable)), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`, `delivery_task_held` (after the release), `base_chase_exhausted` and a local `review_budget_exhausted` (after a review-reset). The other holds do not enable it.
+Resolve the named refusal before starting a new delivery attempt; generic `orbit job resume` is admitted only for `delivery_forge_observation_unavailable` (when the task stays in review, is parked in `blocked`, or is still `in-progress` on a run held at `pr_open`, either on a GitHub quota hold or on an adopted owner publication; never for an operator source-repair run, see [above](#delivery_forge_observation_unavailable)), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`, `base_chase_exhausted` and a local `review_budget_exhausted` (after a review-reset). The other holds do not enable it.
 
 ## A red base is held, not blocked
 

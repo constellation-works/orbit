@@ -63,6 +63,7 @@ pub struct ServeArgs {
     pub no_open: bool,
 
     // ORB-10029: source provenance for the global-only dashboard mode.
+    // compat-until: 2026-08-04 (124e5b1c8543)
     /// Deprecated no-op: the dashboard always serves every registered workspace
     #[arg(long)]
     pub global: bool,

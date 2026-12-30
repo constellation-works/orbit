@@ -6,8 +6,9 @@
 //! implementation choices. The incidents are an open ownership policy
 //! [ORB-21111], a later resolution of that same choice [ORB-23274], an
 //! affirmative "not only ... but also ..." that must still resolve [ORB-23299],
-//! and a surface the stop rule reaches that the spec did not enumerate
-//! [ORB-21174].
+//! a surface the stop rule reaches that the spec did not enumerate
+//! [ORB-21174], and a predicative or plural open ownership-policy phrasing
+//! that must still hold promotion.
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
@@ -380,6 +381,95 @@ fn unprefixed_markdown_table_rows_do_not_share_resolution_cues() {
     );
 }
 
+fn unrelated_undecided_subject_does_not_hold_ownership() {
+    let workspace = Workspace::new();
+
+    // F2026-12-648 / ORB-43509: "undecided" modifies "fork evidence" before
+    // a finite clause verb, not the candidate ownership decision.
+    let quoted = filed(
+        &workspace,
+        "The replacement list at \
+         `crates/orbit-core/assets/skills/orbit-orchestrate/references/run-debugging-no-edit-rerun.md:13\u{2013}37` \
+         gives the walk bounds and says undecided fork evidence does not establish candidate ownership.",
+    );
+    assert_no_consequential_hold(
+        &assess(&workspace, &quoted, json!([])),
+        "F2026-12-648: undecided modifying fork evidence must not hold ownership",
+    );
+    assert_public_clear(&workspace, &quoted);
+
+    let mixed = filed(
+        &workspace,
+        "Undecided fork evidence does not establish candidate ownership, \
+         and the ownership policy is undecided.",
+    );
+    assert_holds(
+        &assess(&workspace, &mixed, json!([])),
+        "the ownership policy",
+        "a real open ownership policy in the same sentence must still hold",
+    );
+    assert_public_hold(&workspace, &mixed, "the ownership policy");
+
+    let open_question = filed(
+        &workspace,
+        "An undecided question is blocking the ownership policy.",
+    );
+    assert_holds(
+        &assess(&workspace, &open_question, json!([])),
+        "the ownership policy",
+        "an undecided decision noun before a clause verb must still hold",
+    );
+    assert_public_hold(&workspace, &open_question, "the ownership policy");
+}
+
+fn predicative_and_plural_open_policy_phrasing_holds() {
+    let workspace = Workspace::new();
+
+    let left_until = filed(
+        &workspace,
+        "The ownership policy was left undecided until the team can agree.",
+    );
+    assert_holds(
+        &assess(&workspace, &left_until, json!([])),
+        "the ownership policy",
+        "predicative undecided before a subordinate clause must hold",
+    );
+    assert_public_hold(&workspace, &left_until, "the ownership policy");
+
+    let still_because = filed(
+        &workspace,
+        "Leave the ownership policy still undecided because callers will decide.",
+    );
+    assert_holds(
+        &assess(&workspace, &still_because, json!([])),
+        "the ownership policy",
+        "an adverb between the policy noun and undecided must still hold",
+    );
+    assert_public_hold(&workspace, &still_because, "the ownership policy");
+
+    let left_while = filed(
+        &workspace,
+        "The retry policy is left unsettled while callers can choose.",
+    );
+    assert_holds(
+        &assess(&workspace, &left_while, json!([])),
+        "the policy choice",
+        "predicative unsettled before a subordinate clause must hold",
+    );
+    assert_public_hold(&workspace, &left_while, "the policy choice");
+
+    let plural = filed(
+        &workspace,
+        "Undecided policies are blocking the ownership policy.",
+    );
+    assert_holds(
+        &assess(&workspace, &plural, json!([])),
+        "the ownership policy",
+        "plural policies before a clause verb must still hold",
+    );
+    assert_public_hold(&workspace, &plural, "the ownership policy");
+}
+
 fn filed(workspace: &Workspace, description: &str) -> Task {
     task::add_task(
         &workspace.runtime,
@@ -517,4 +607,6 @@ crate::scenario_table!(
     wrapped_stop_and_report_convention_does_not_hold,
     omitted_subject_stops_at_table_cell_separator,
     unprefixed_markdown_table_rows_do_not_share_resolution_cues,
+    unrelated_undecided_subject_does_not_hold_ownership,
+    predicative_and_plural_open_policy_phrasing_holds,
 );

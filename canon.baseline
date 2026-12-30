@@ -871,7 +871,6 @@ STD-12 §R22	4	crates/orbit-automation/src/condition/typing.rs
 STD-12 §R22	2	crates/orbit-cli/src/command/clock/tick.rs
 STD-12 §R22	2	crates/orbit-cli/src/command/log/tests/tail.rs
 STD-12 §R22	1	crates/orbit-cli/src/command/mcp/listen.rs
-STD-12 §R22	1	crates/orbit-cli/src/command/operation/spec.rs
 STD-12 §R22	1	crates/orbit-cli/src/command/run/format.rs
 STD-12 §R22	1	crates/orbit-cli/src/command/tool/run.rs
 STD-12 §R22	4	crates/orbit-cli/src/output/common/payload.rs

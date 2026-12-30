@@ -57,6 +57,7 @@ const ANALYTICS_SUBTABS = ["metrics", "reliability", "codebase", "resources", "f
 const RELIABILITY_VIEWS = ["pipeline", "tools"];
 const OPERATIONS_SUBTABS = ["routines", "auto-tasks", "scripts"];
 const JOBS_SUBTABS = ["history", "catalogue"];
+// compat-until: 2026-12-21 (dab3a7c435ea)
 // The retired Live subtab: its address opens History with Running selected.
 const RETIRED_JOBS_LIVE = "live";
 // Health views that replace the list panel with their own full-width <main>.
@@ -590,12 +591,14 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
   const { segments, query, queryStr } = parseHashRoute(raw);
   let head = segments[0] || "tasks";
   let legacyRoute = false;
+  // compat-until: 2026-11-26 (d936fe59bea7)
   let dockView = query.get("dock") || query.get("dockMode") || query.get("panel");
   let residentRoute = false;
   let residentId = null;
   // Residents keeps its own dock route (`#tasks/residents` and
   // `#tasks/residents/<task-id>` for the modal details dialog). Legacy
   // `#operations/residents` normalizes to it in place.
+  // compat-until: 2026-12-22 (9bcef8cafd24)
   if (head === "operations" && segments[1] === "residents") {
     residentRoute = true;
     dockView = "residents";
@@ -623,12 +626,14 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
   }
   // Retired panel pages open their Tasks dock tab, preserving scope and
   // rewriting the address in place so Back never loops through a redirect.
+  // compat-until: 2026-12-22 (9bcef8cafd24)
   if (head === "notices") {
     dockView = "notices";
     head = "tasks";
     segments.splice(0, segments.length, "tasks");
     legacyRoute = true;
   }
+  // compat-until: 2026-12-22 (9bcef8cafd24)
   if (!residentRoute && (["drain", "auto-drain"].includes(head) || (head === "operations" && segments[1] === "auto-drain") ||
       (head === "tasks" && ["drain", "fleet", "auto-drain", "log", "locks", "start", "notices"].includes(segments[1])))) {
     dockView = ["log", "fleet", "start", "locks", "notices"].includes(segments.at(-1)) ? segments.at(-1) : dockView || "drain";
@@ -646,6 +651,7 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
   }
   // Retired host settings and aggregate dock links retain the address's
   // host/workspace scope; only the destination changes.
+  // compat-until: 2026-12-15 (ae6c09e1dd63)
   if ((head === "config" && segments[1] === "hosts") || (head === "tasks" && dockView === "fleet")) {
     head = "fleet";
     segments.splice(0, segments.length, "fleet");
@@ -653,6 +659,7 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     dockView = null;
     legacyRoute = true;
   }
+  // compat-until: 2026-11-22 (ea79bc142af0)
   // Old standalone Agents links normalize to Analytics › Agents in place.
   if (head === "agents") {
     const role = AGENT_ROLES.includes(segments[1]) || segments[1] === "orchestrators" ? segments[1] : ctx.getAgentsRole();
@@ -660,12 +667,14 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     segments.splice(0, segments.length, "analytics", "agents", role);
     legacyRoute = true;
   }
+  // compat-until: 2026-12-08 (669ceff94dff)
   // Analytics › Orchestrators became Analytics › Agents › Orchestrators, and
   // that role was retired: both links open Rank.
   if (head === "analytics" && (segments[1] === "orchestrators" || (segments[1] === "agents" && segments[2] === "orchestrators"))) {
     segments.splice(0, segments.length, "analytics", "agents", "rank");
     legacyRoute = true;
   }
+  // compat-until: 2026-11-29 (7377b19c1a0b)
   // A `#comment-<task>-<n>` fragment, as older copies of a comment link carry
   // it, opens that task and names the comment.
   const legacyComment = /^comment-([\w.-]{1,64})-(\d+)$/.exec(head);
@@ -676,6 +685,7 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     query.set("comment", legacyComment[2]);
     legacyRoute = true;
   }
+  // compat-until: 2026-06-18 (333389a7f14a)
   if (head === "runs" && !segments[1] && query.get("run_id")) {
     segments[1] = encodeURIComponent(query.get("run_id"));
   }
