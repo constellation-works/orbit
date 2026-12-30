@@ -21,7 +21,7 @@ created_date: 2026-10-05
 
 # Run Orbit on Windows through WSL2
 
-Run Orbit's Linux build inside a WSL2 Linux distribution, because native Windows is not built, checked in CI, or supported. Nothing in this runbook has been verified on a Windows host yet; start in an administrator PowerShell by listing available WSL distributions.
+Run Orbit's Linux build inside a WSL2 Linux distribution, because native Windows is unsupported and no required CI check builds it. The manually started `windows-check.yml` workflow compiles the workspace for `x86_64-pc-windows-msvc`, but it is not a gate (see [Compile for Windows by hand](../development/hosted-ci.md#compile-for-windows-by-hand)). Nothing in this runbook has been verified on a Windows host yet; start in an administrator PowerShell by listing available WSL distributions.
 
 ```powershell
 wsl --list --online          # distributions available to install
