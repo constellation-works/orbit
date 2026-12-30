@@ -220,13 +220,14 @@ assessment, warning or hold. A task-pilot run naming one still starts: that
 crew is not the run's agent crew, preparation leaves the task out, and the run
 keeps an agent crew. An approve-proposed drain does not select the task.
 
-**Closed by the operator.** The operator's `orbit task update <id> --status
-<status>` or the dashboard status control (which offers every status) moves a
-human-crew task between statuses, e.g. proposed to done, with no plan,
-review, completion evidence or `--force`; a note is optional. Closing from
-`review` as `done` still needs a landing on record or `--lands-nothing
-<reason>` (`lands_nothing` on `orbit.task.update`); the dashboard asks and
-records the confirmation.
+**Closed by the operator.** Use `orbit task update <id> --status <status>` or
+the dashboard status control. `proposed` to `done` needs no plan, review,
+completion evidence or `--force`. A note is optional.
+
+From `review`, follow the [landing rules](../../orbit/references/lifecycle-essentials.md).
+If a landing is expected and unverified, close with `--lands-nothing <reason>`.
+A `no-diff-expected` task needs no reason. The dashboard asks for landing
+confirmation only when the preview has a landing question.
 
 Each move is recorded as a `forced` status entry with the actor, from and to
 statuses and a note naming the human crew (`human-crew bypass`). Only the
