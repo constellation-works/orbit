@@ -39,7 +39,7 @@ mod load;
 mod provenance;
 mod types;
 
-pub use load::{effective_config_fingerprint, load_effective_config};
+pub use load::{config_layers_fingerprint, load_effective_config};
 pub(crate) use load::{
     reject_workspace_acts_table, reject_workspace_crew_env, reject_workspace_machine_table,
     resolve_workspace_file_document, strip_workspace_refused_keys,
