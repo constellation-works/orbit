@@ -4,8 +4,9 @@
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 use tempfile::tempdir;
 
@@ -229,28 +230,52 @@ fn workspace_remove_deregisters_deleted_checkout_by_name_id_and_path() {
     fs::remove_dir_all(&deleted_by_id).expect("delete id-selected checkout");
     fs::remove_dir_all(&deleted_by_path).expect("delete path-selected checkout");
 
+    let global_root = home.join(".orbit");
+    for id in ["ws_deleted-by-name", "ws_deleted-by-id"] {
+        let partition = orbit_cmd::task_store_partition_path(&global_root, id);
+        assert!(
+            !partition.exists(),
+            "{id} must have no store in this fixture"
+        );
+    }
+    let empty_store = orbit_cmd::task_store_partition_path(&global_root, "ws_deleted-by-path");
+    fs::create_dir_all(&empty_store).expect("create an empty task store");
+
     run_orbit_as_operator(
         &survivor_repo,
         &home,
         &["workspace", "remove", "deleted-by-name"],
     )
-    .success();
-    run_orbit_as_operator(
+    .success()
+    .stdout(predicates::str::diff(
+        "workspace 'deleted-by-name' removed from registry\n",
+    ));
+    let removed = run_orbit_as_operator(
         &survivor_repo,
         &home,
-        &["workspace", "remove", "ws_deleted-by-id"],
+        &["workspace", "remove", "ws_deleted-by-id", "--json"],
     )
     .success();
-    run_orbit_as_operator(
+    let json: Value = serde_json::from_slice(&removed.get_output().stdout).expect("removal JSON");
+    assert_eq!(json.get("left_task_store"), Some(&Value::Null));
+
+    let removed = run_orbit_as_operator(
         &survivor_repo,
         &home,
         &[
             "workspace",
             "remove",
             deleted_by_path.to_str().expect("deleted path is utf8"),
+            "--json",
         ],
     )
     .success();
+    let json: Value = serde_json::from_slice(&removed.get_output().stdout).expect("removal JSON");
+    assert_eq!(
+        json["left_task_store"],
+        serde_json::json!({"path": empty_store, "task_bundles": 0}),
+    );
+    assert!(empty_store.is_dir(), "removal must keep an empty store");
 
     let registry: Value = serde_json::from_slice(
         &fs::read(home.join(".orbit/workspaces.json")).expect("read workspace registry"),
@@ -306,7 +331,11 @@ fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
     let bundle = partition.join(task["id"].as_str().expect("created task id"));
     assert!(bundle.is_dir(), "fixture must hold a task bundle");
 
-    let removed = run_orbit_as_operator(&kept_repo, &home, &["workspace", "remove", "kept"]);
+    let operator = temp.path().join("operator");
+    crate::git_repo::seal_lookup_boundary(&operator);
+    let checkout_before = removal_file_tree(&kept_repo);
+    let store_before = removal_file_tree(&partition);
+    let removed = run_orbit_as_operator(&operator, &home, &["workspace", "remove", "kept"]);
     let removed = removed.success();
     let output = removed.get_output();
     let removal_text = format!(
@@ -319,12 +348,28 @@ fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
         "remove must name the kept task partition: {removal_text}"
     );
     assert!(
-        removal_text.contains("orbit workspace teardown kept --confirm"),
-        "remove must say teardown comes before removal to delete the data: {removal_text}"
+        removal_text.contains("When you no longer need the task records")
+            && removal_text.contains("orbit workspace teardown kept --confirm"),
+        "remove must give the cleanup route for unneeded records: {removal_text}"
     );
     assert!(
         removal_text.contains("`orbit workspace init --name kept`"),
         "remove must name the original workspace name for re-registration: {removal_text}"
+    );
+    assert!(
+        removal_file_tree(&kept_repo) == checkout_before,
+        "catalog removal must preserve the checkout tree and its contents"
+    );
+    let mut store_after = removal_file_tree(&partition);
+    // Deregistration records the original display name for the teardown route.
+    let (kind, name) = store_after
+        .remove(&partition.join(".workspace-name"))
+        .expect("teardown recovery name");
+    assert!(kind.is_file());
+    assert_eq!(name, b"kept");
+    assert!(
+        store_after == store_before,
+        "catalog removal must preserve all existing task-store files"
     );
 
     let unknown = run_orbit_as_operator(
@@ -388,6 +433,33 @@ fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
         !kept_repo.join(".orbit").exists(),
         "teardown after re-registering must delete the checkout's .orbit"
     );
+}
+
+fn removal_file_tree(root: &Path) -> BTreeMap<PathBuf, (fs::FileType, Vec<u8>)> {
+    fn collect(path: &Path, tree: &mut BTreeMap<PathBuf, (fs::FileType, Vec<u8>)>) {
+        let kind = fs::symlink_metadata(path)
+            .expect("snapshot metadata")
+            .file_type();
+        let contents = if kind.is_dir() {
+            for entry in fs::read_dir(path).expect("snapshot directory") {
+                collect(&entry.expect("snapshot entry").path(), tree);
+            }
+            Vec::new()
+        } else if kind.is_symlink() {
+            fs::read_link(path)
+                .expect("snapshot symlink")
+                .as_os_str()
+                .as_encoded_bytes()
+                .to_vec()
+        } else {
+            fs::read(path).expect("snapshot file")
+        };
+        tree.insert(path.to_path_buf(), (kind, contents));
+    }
+
+    let mut tree = BTreeMap::new();
+    collect(root, &mut tree);
+    tree
 }
 
 fn workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metacharacters() {
@@ -513,7 +585,14 @@ fn workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metach
     );
     let bundle = partition.join(task["id"].as_str().expect("created task id"));
     assert!(bundle.is_dir(), "second fixture must hold a task bundle");
-    run_orbit_as_operator(&kept_repo, &home, &["workspace", "remove", name]).success();
+    let removed =
+        run_orbit_as_operator(&kept_repo, &home, &["workspace", "remove", name, "--json"])
+            .success();
+    let json: Value = serde_json::from_slice(&removed.get_output().stdout).expect("removal JSON");
+    assert_eq!(
+        json["left_task_store"],
+        serde_json::json!({"path": partition, "task_bundles": 1}),
+    );
 
     let name_refusal = run_orbit_as_operator(
         &kept_repo,

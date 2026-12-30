@@ -14,8 +14,7 @@ use crate::task_store::{self, LeftTaskStore};
 /// Repo-local discovery directories a legacy workspace init linked skills into.
 const LEGACY_SKILL_DISCOVERY_DIRS: [&str; 2] = [".agents", ".claude"];
 
-/// Catalog removal preserves local data and reports any partition that holds,
-/// or may hold, task bundles.
+/// Catalog removal preserves local data and reports the retained task-store partition.
 #[derive(Debug, Clone)]
 pub struct WorkspaceRemovalResult {
     pub workspace: String,
@@ -74,7 +73,7 @@ pub fn remove_workspace(
         Ok(WorkspaceRemovalResult {
             workspace: removed.name,
             id: removed.id,
-            left_task_store: leftover.filter(|partition| partition.task_bundles != Some(0)),
+            left_task_store: leftover,
         })
     })
 }

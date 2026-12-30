@@ -53,10 +53,10 @@ impl ExecuteCore for WorkspaceRemoveArgs {
                  access to the partition, then run `orbit doctor` again."
             };
             text.push_str(&format!(
-                "\nkept task-store partition {} ({}); its task ids stay taken. \
-                 To delete this data, run `orbit workspace teardown {} --confirm` before \
-                 removal; after removal, teardown needs the checkout registered again with \
-                 `orbit workspace init --name {}`. \
+                "\nKept task store at {} ({}). Its task IDs stay reserved. \
+                 When you no longer need the task records, you can delete the store and \
+                 checkout-local Orbit files with `orbit workspace teardown {} --confirm`. \
+                 First re-register the checkout with `orbit workspace init --name {}`. \
                  The task-registry workspace binding is retained as checkout evidence \
                  so `orbit doctor` can classify it. {}",
                 partition.path.display(),
