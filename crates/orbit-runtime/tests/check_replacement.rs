@@ -131,17 +131,23 @@ fn later_same_workflow_success_supersedes_the_required_skip() {
     assert!(blockers.pending_required_checks.is_empty());
     assert_eq!(calls.matches("/check-runs?").count(), 1);
     assert_eq!(calls.matches("/actions/runs?").count(), 1);
+
+    let (explicit_pass, _) =
+        read_blockers(vec![rollup_run(CHECK, "SUCCESS", true)], vec![], vec![]);
+    assert_eq!(blockers, explicit_pass);
 }
 
 #[test]
 fn only_or_newest_inconclusive_check_stays_inconclusive() {
     for conclusion in ["skipped", "neutral"] {
-        let (only, _) = read_blockers(
+        let (only, calls) = read_blockers(
             vec![rollup_run(CHECK, &conclusion.to_ascii_uppercase(), true)],
             vec![rest_run(101, "completed", Some(conclusion))],
             vec![workflow(101, WORKFLOW)],
         );
         assert_eq!(only.inconclusive_required_checks, [CHECK]);
+        assert_eq!(calls.matches("/check-runs?").count(), 1);
+        assert!(!calls.contains("/actions/runs?"));
         let newest = rest_run(103, "completed", Some(conclusion));
         let (blockers, _) = read_skipped(
             vec![newest, success(), skipped()],

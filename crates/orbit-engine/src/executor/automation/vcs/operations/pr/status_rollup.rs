@@ -43,7 +43,7 @@ const ROLLUP_PAGE: &str = concat!(
     "commits(last:1){nodes{commit{oid statusCheckRollup{",
     "contexts(first:20){pageInfo{hasNextPage endCursor} ",
     "nodes{__typename ",
-    "... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$pr) ",
+    "... on CheckRun{databaseId name status conclusion ",
     "checkSuite{app{databaseId} workflowRun{workflow{name}}}} ",
     "... on StatusContext{context state}}}}}}}}}}",
 );
@@ -56,7 +56,7 @@ const ROLLUP_PAGE_AFTER: &str = concat!(
     "commits(last:1){nodes{commit{oid statusCheckRollup{",
     "contexts(first:20,after:$cursor){",
     "pageInfo{hasNextPage endCursor} nodes{__typename ",
-    "... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$pr) ",
+    "... on CheckRun{databaseId name status conclusion ",
     "checkSuite{app{databaseId} workflowRun{workflow{name}}}} ",
     "... on StatusContext{context state}}}}}}}}}}",
 );
@@ -137,22 +137,20 @@ pub(super) fn attach_status_check_rollup(
     };
     if allow_rest
         && pull_request["state"] == "OPEN"
+        && let Some(owed) = input["owed_hosted_checks"].as_array()
         && let Some(nodes) = rollup.as_array()
         && let Some(reconciled) = orbit_tools::github_cli::reconcile_skipped_checks(
             head,
             nodes,
             |row| {
-                row["isRequired"] == true
-                    || input["owed_hosted_checks"].as_array().is_some_and(|owed| {
-                        owed.iter().any(|owed| {
-                            let name = row["name"].as_str().unwrap_or_default();
-                            owed == name
-                                || row["workflowName"].as_str().is_some_and(|workflow| {
-                                    owed.as_str()
-                                        .is_some_and(|owed| owed == format!("{workflow} / {name}"))
-                                })
+                owed.iter().any(|owed| {
+                    let name = row["name"].as_str().unwrap_or_default();
+                    owed == name
+                        || row["workflowName"].as_str().is_some_and(|workflow| {
+                            owed.as_str()
+                                .is_some_and(|owed| owed == format!("{workflow} / {name}"))
                         })
-                    })
+                })
             },
             |request| {
                 let result = run_gh(process_env, input, workspace, request.args).ok()?;
@@ -167,7 +165,6 @@ pub(super) fn attach_status_check_rollup(
     if let Some(nodes) = rollup.as_array_mut() {
         for context in nodes.iter_mut().filter_map(Value::as_object_mut) {
             context.remove("databaseId");
-            context.remove("isRequired");
             context.remove("checkSuite");
         }
     }
@@ -298,7 +295,6 @@ fn map_graphql_node(node: &Value) -> Result<Value, OrbitError> {
                 "__typename": "CheckRun",
                 "name": node.get("name").cloned().unwrap_or(Value::Null),
                 "databaseId": node.get("databaseId").cloned().unwrap_or(Value::Null),
-                "isRequired": node.get("isRequired").cloned().unwrap_or(Value::Null),
                 "checkSuite": {"app": app},
                 "status": node.get("status").cloned().unwrap_or(Value::Null),
                 "conclusion": node.get("conclusion").cloned().unwrap_or(Value::Null),

@@ -39,6 +39,57 @@ impl<'a> CheckRun<'a> {
             conclusion: conclusion(row.get("status")?.as_str()?, row["conclusion"].as_str()),
         })
     }
+
+    fn read_history(head: &str, document: &'a Value) -> Option<Vec<Self>> {
+        if !orbit_types::plugin::is_full_commit_id(head) {
+            return None;
+        }
+        let mut ids = HashSet::new();
+        complete_list(document, "check_runs")?
+            .iter()
+            .map(|row| {
+                let run = Self::parse(row, head)?;
+                ids.insert(run.id).then_some(run)
+            })
+            .collect()
+    }
+
+    fn later_success<'runs>(
+        runs: &'runs [Self],
+        skipped_id: u64,
+        name: &str,
+        app: u64,
+    ) -> Option<(&'runs Self, &'runs Self)> {
+        let skipped = runs.iter().find(|check| check.id == skipped_id)?;
+        if skipped.conclusion != Conclusion::Inconclusive
+            || skipped.name != name
+            || skipped.app != app
+        {
+            return None;
+        }
+        let mut newest = skipped;
+        let mut tied = false;
+        for run in runs {
+            if run.id == skipped_id || run.name != skipped.name || run.app != skipped.app {
+                continue;
+            }
+            if run.conclusion == Conclusion::Other {
+                return None;
+            }
+            match run.start.as_ref()?.cmp(newest.start.as_ref()?) {
+                std::cmp::Ordering::Greater => {
+                    newest = run;
+                    tied = false;
+                }
+                std::cmp::Ordering::Equal => tied = true,
+                std::cmp::Ordering::Less => {}
+            }
+        }
+        if tied || newest.conclusion != Conclusion::Success {
+            return None;
+        }
+        Some((skipped, newest))
+    }
 }
 
 struct WorkflowRun<'a> {
@@ -59,17 +110,10 @@ impl<'a> CheckRunEvidence<'a> {
     /// Parse the two bounded responses. An incomplete list, a row from another
     /// head, or a duplicate identity cannot prove a replacement.
     pub fn from_responses(head: &'a str, checks: &'a Value, workflows: &'a Value) -> Option<Self> {
-        if !orbit_types::plugin::is_full_commit_id(head) {
-            return None;
-        }
-        let mut ids = HashSet::new();
-        let checks = complete_list(checks, "check_runs")?
-            .iter()
-            .map(|row| {
-                let run = CheckRun::parse(row, head)?;
-                ids.insert(run.id).then_some(run)
-            })
-            .collect::<Option<Vec<_>>>()?;
+        Self::with_checks(head, CheckRun::read_history(head, checks)?, workflows)
+    }
+
+    fn with_checks(head: &'a str, checks: Vec<CheckRun<'a>>, workflows: &'a Value) -> Option<Self> {
         let mut by_suite = HashMap::new();
         for row in complete_list(workflows, "workflow_runs")? {
             if row.get("head_sha")?.as_str()? != head {
@@ -118,35 +162,14 @@ impl<'a> CheckRunEvidence<'a> {
         name: &str,
         app: u64,
     ) -> Option<(&CheckRun<'_>, &WorkflowRun<'_>)> {
-        let skipped = self.checks.iter().find(|check| check.id == skipped_id)?;
-        if skipped.conclusion != Conclusion::Inconclusive
-            || skipped.name != name
-            || skipped.app != app
-        {
-            return None;
-        }
+        let (skipped, newest) = CheckRun::later_success(&self.checks, skipped_id, name, app)?;
         let old_workflow = self.workflows.get(&skipped.suite)?;
-        let mut newest = skipped;
-        let mut tied = false;
-        for run in &self.checks {
-            if run.id == skipped_id || run.name != skipped.name || run.app != skipped.app {
-                continue;
-            }
-            if run.conclusion == Conclusion::Other {
-                return None;
-            }
+        for run in self
+            .checks
+            .iter()
+            .filter(|run| run.name == name && run.app == app)
+        {
             self.workflows.get(&run.suite)?;
-            match run.start.as_ref()?.cmp(newest.start.as_ref()?) {
-                std::cmp::Ordering::Greater => {
-                    newest = run;
-                    tied = false;
-                }
-                std::cmp::Ordering::Equal => tied = true,
-                std::cmp::Ordering::Less => {}
-            }
-        }
-        if tied || newest.conclusion != Conclusion::Success {
-            return None;
         }
         let workflow = self.workflows.get(&newest.suite)?;
         (workflow.path == old_workflow.path).then_some((newest, workflow))
@@ -208,7 +231,8 @@ pub fn exact_head_check_history(head: &str) -> Option<ExecRequest> {
 
 /// Reconcile the required or owed skipped runs in a head-verified GitHub rollup.
 /// The caller identifies those contexts from its current policy. Both reads
-/// must fit one complete page. A read gap leaves the inconclusive row intact.
+/// must fit one complete page. Read workflows only after a candidate success
+/// has survived the check history. A read gap leaves the inconclusive row intact.
 pub fn reconcile_skipped_checks(
     head: &str,
     contexts: &[Value],
@@ -232,9 +256,14 @@ pub fn reconcile_skipped_checks(
         return None;
     }
     let checks = read(exact_head_check_history(head)?)?;
-    complete_list(&checks, "check_runs")?;
+    let runs = CheckRun::read_history(head, &checks)?;
+    if !candidates.iter().any(|(_, skipped, name, app)| {
+        CheckRun::later_success(&runs, *skipped, name, *app).is_some()
+    }) {
+        return None;
+    }
     let workflows = read(commit_workflow_runs_api(head, 1).ok()?)?;
-    let evidence = CheckRunEvidence::from_responses(head, &checks, &workflows)?;
+    let evidence = CheckRunEvidence::with_checks(head, runs, &workflows)?;
 
     let mut reconciled = None;
     for (index, skipped, name, app) in candidates {
