@@ -3,7 +3,7 @@
 //! invalid.
 
 use chrono::{DateTime, Utc};
-use orbit_config::ConfigRoots;
+use orbit_config::{ConfigRoots, config_layers_fingerprint};
 use orbit_store::V2AuditEventFilter;
 use orbit_types::task::Task;
 use orbit_types::workflow::{ChildDispatchPhase, JobRunState, JobTargetType};
@@ -79,8 +79,8 @@ pub(in crate::unit::workspace_auto) fn retain_leaf_load_failure_holds(
 
 /// This drain's leaves that ended deterministically before any activity step
 /// started: either `failed` at job load, or `interrupted` before claiming
-/// their run with a typed startup configuration failure whose effective
-/// configuration is still unchanged.
+/// their run with a typed startup configuration failure whose configuration
+/// files are still unchanged.
 ///
 /// A load failure (a bad job or activity definition, an invalid catalog
 /// entry, a retired declaration, a script manifest that does not resolve)
@@ -92,10 +92,9 @@ pub(in crate::unit::workspace_auto) fn retain_leaf_load_failure_holds(
 ///
 /// An `interrupted` leaf is held only when the run carries the typed
 /// `worker_startup_config_invalid` step code and `PipelineState`
-/// `startup_config_failure` record for the workspace's current effective
-/// configuration fingerprint — never by matching error-message text. Lost
-/// workers and upgrade pauses (`upgrade_quiesce`) carry no such fact and keep
-/// ordinary re-admission, and changing the effective configuration lifts the
+/// `startup_config_failure` record matching the current configuration files.
+/// Lost workers and upgrade pauses (`upgrade_quiesce`) carry no such fact and
+/// keep ordinary re-admission. Changing either configuration file lifts the
 /// hold without editing the task.
 pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
     runtime: &Stored,
@@ -112,7 +111,7 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
     };
     let jobs = runtime.stores().jobs();
     let mut holds: BTreeMap<String, LeafLoadFailureHold> = BTreeMap::new();
-    let mut current_config_fingerprint: Option<String> = None;
+    let mut current_layers_fingerprint: Option<String> = None;
     for dispatch in &state.child_dispatches {
         if dispatch.job_name != LEAF_JOB_NAME {
             continue;
@@ -162,7 +161,7 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
                     runtime,
                     action,
                     &run,
-                    &mut current_config_fingerprint,
+                    &mut current_layers_fingerprint,
                 )?
                 else {
                     continue;
@@ -191,20 +190,19 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
     Ok(holds)
 }
 
-/// Whether an `interrupted` leaf holds its task on an unchanged invalid
-/// effective configuration, returning the recorded startup configuration error.
+/// Return the recorded startup configuration error while the configuration
+/// files that led to the interruption are unchanged.
 ///
 /// Decided strictly from the typed step error code and persisted
 /// `PipelineState.startup_config_failure` record — never from diagnostic
 /// message text. A lost worker, an upgrade pause (`upgrade_quiesce`), a leaf
 /// that claimed its run or started a step, and a failure whose recorded
-/// effective configuration fingerprint no longer matches the current
-/// configuration all return `Ok(None)`.
+/// fingerprint no longer matches the current files all return `Ok(None)`.
 fn startup_config_failure_hold(
     runtime: &Stored,
     action: &str,
     run: &orbit_types::workflow::JobRun,
-    current_config_fingerprint: &mut Option<String>,
+    current_layers_fingerprint: &mut Option<String>,
 ) -> Result<Option<String>, PassError> {
     if run.pid.is_some()
         || !job_record_shows_only_load_diagnostic(run)
@@ -225,13 +223,9 @@ fn startup_config_failure_hold(
     else {
         return Ok(None);
     };
-    let current = current_config_fingerprint.get_or_insert_with(|| {
+    let current = current_layers_fingerprint.get_or_insert_with(|| {
         let roots = ConfigRoots::new(runtime.base().global_root(), runtime.base().shared_root());
-        runtime
-            .base()
-            .environment()
-            .config()
-            .effective_config_fingerprint(&roots)
+        config_layers_fingerprint(&roots)
     });
     if failure.config_fingerprint != *current {
         return Ok(None);
