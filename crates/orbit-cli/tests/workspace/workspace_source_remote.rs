@@ -414,6 +414,12 @@ fn owner_can_dry_run_apply_read_back_and_retry_source_remote_rebind() {
         .build();
     crate::git_repo::run(repo.path(), &["remote", "add", "origin", OLD_REMOTE]);
     initialize_workspace(repo.path(), home.path(), "remote-owner");
+    let other = tempdir().expect("other checkout");
+    SeededRepo::new(other.path()).build();
+    orbit(other.path(), home.path())
+        .args(["workspace", "init", "--name", "ws_orbit"])
+        .assert()
+        .success();
 
     let task = run_json(
         repo.path(),
@@ -442,12 +448,14 @@ fn owner_can_dry_run_apply_read_back_and_retry_source_remote_rebind() {
             .expect("parse initial registry");
     let initial_workspace = initial_registry["workspaces"][0].clone();
     let initial_checkouts = initial_registry["checkouts"].clone();
+    assert_eq!(initial_registry["workspaces"][1]["name"], "ws_orbit");
 
     let inspected = run_json(
         repo.path(),
         home.path(),
         &["workspace", "source-remote", "show", "--json"],
     );
+    assert_eq!(inspected["workspace_id"], "ws_orbit");
     assert_eq!(inspected["remote"], OLD_REMOTE);
     assert_eq!(inspected["repository_identity"], "github.com/example/orbit");
 
@@ -466,6 +474,7 @@ fn owner_can_dry_run_apply_read_back_and_retry_source_remote_rebind() {
         ],
     );
     assert_eq!(dry_run["action"], "would_rebind");
+    assert_eq!(dry_run["workspace_id"], "ws_orbit");
     assert_eq!(dry_run["changed"], true);
     assert_eq!(dry_run["dry_run"], true);
     assert_eq!(
@@ -486,6 +495,7 @@ fn owner_can_dry_run_apply_read_back_and_retry_source_remote_rebind() {
         ],
     );
     assert_eq!(applied["action"], "rebound");
+    assert_eq!(applied["workspace_id"], "ws_orbit");
     assert_eq!(
         applied["old"]["repository_identity"],
         "github.com/example/orbit"
@@ -508,6 +518,10 @@ fn owner_can_dry_run_apply_read_back_and_retry_source_remote_rebind() {
     );
     assert_eq!(rebound_registry["checkouts"], initial_checkouts);
     assert_eq!(rebound_registry["workspaces"][0]["git_remote"], NEW_REMOTE);
+    assert_eq!(
+        rebound_registry["workspaces"][1], initial_registry["workspaces"][1],
+        "the workspace named ws_orbit must stay unchanged"
+    );
     let preserved_task = run_json(
         repo.path(),
         home.path(),
@@ -541,6 +555,7 @@ fn owner_can_dry_run_apply_read_back_and_retry_source_remote_rebind() {
         home.path(),
         &["workspace", "source-remote", "show", "--json"],
     );
+    assert_eq!(verified["workspace_id"], "ws_orbit");
     assert_eq!(verified["remote"], NEW_REMOTE);
 }
 

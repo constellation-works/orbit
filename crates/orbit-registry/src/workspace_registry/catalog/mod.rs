@@ -17,9 +17,9 @@ pub use lookup::{
 };
 pub use mutations::{
     WorkspaceRename, WorkspaceShipModeRebind, WorkspaceSourceRemoteRebind, assign_checkout_role,
-    rebind_workspace_ship_mode, rebind_workspace_source_remote, reconcile_workspace_source_remote,
-    register_checkout, register_workspace, remove_workspace, rename_workspace,
-    sync_replica_workspace_name, validate_workspace_name,
+    rebind_workspace_ship_mode_by_id, rebind_workspace_source_remote_by_id,
+    reconcile_workspace_source_remote, register_checkout, register_workspace, remove_workspace,
+    rename_workspace, sync_replica_workspace_name, validate_workspace_name,
 };
 pub use validation::{parse_workspace_registry, validate_workspace_registry, validate_workspaces};
 

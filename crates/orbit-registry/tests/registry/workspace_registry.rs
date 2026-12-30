@@ -33,11 +33,7 @@ fn logical_workspace(id: &str, owner_machine_id: Option<&str>) -> Workspace {
     }
 }
 
-fn write_machine_identity(root: &Path, _legacy_mode: &str, machine_id: &str) {
-    write_current_machine_identity(root, machine_id);
-}
-
-fn write_current_machine_identity(root: &Path, machine_id: &str) {
+fn write_machine_identity(root: &Path, machine_id: &str) {
     fs::write(
         root.join("config.toml"),
         format!(
@@ -54,10 +50,9 @@ fn write_json(path: &Path, value: &Value) -> Vec<u8> {
 }
 
 #[test]
-fn multi_host_modes_reject_missing_unknown_and_contradictory_roles_by_workspace_id() {
+fn a_machine_identity_requires_valid_checkout_roles_by_workspace_id() {
     let cases = [
         (
-            "hub",
             json!({
                 "workspace_id": "ws_missing_role",
                 "repo_root": "/repos/missing",
@@ -66,7 +61,6 @@ fn multi_host_modes_reject_missing_unknown_and_contradictory_roles_by_workspace_
             "missing a local checkout role",
         ),
         (
-            "spoke",
             json!({
                 "workspace_id": "ws_unknown_role",
                 "repo_root": "/repos/unknown",
@@ -76,7 +70,6 @@ fn multi_host_modes_reject_missing_unknown_and_contradictory_roles_by_workspace_
             "unknown checkout role 'secondary'",
         ),
         (
-            "hub",
             json!({
                 "workspace_id": "ws_contradictory",
                 "repo_root": "/repos/contradictory",
@@ -86,7 +79,6 @@ fn multi_host_modes_reject_missing_unknown_and_contradictory_roles_by_workspace_
             "logical owner is machine 'hm_remote'",
         ),
         (
-            "spoke",
             json!({
                 "workspace_id": "ws_replica_without_owner",
                 "repo_root": "/repos/replica",
@@ -97,9 +89,9 @@ fn multi_host_modes_reject_missing_unknown_and_contradictory_roles_by_workspace_
         ),
     ];
 
-    for (mode, checkout, expected) in cases {
+    for (checkout, expected) in cases {
         let root = tempdir().expect("tempdir");
-        write_machine_identity(root.path(), mode, "hm_local");
+        write_machine_identity(root.path(), "hm_local");
         let path = root.path().join("workspaces.json");
         let workspace_id = checkout["workspace_id"].as_str().expect("workspace id");
         let owner = match workspace_id {
@@ -120,6 +112,20 @@ fn multi_host_modes_reject_missing_unknown_and_contradictory_roles_by_workspace_
         assert!(message.contains(workspace_id), "{message}");
         assert!(message.contains(expected), "{message}");
         assert_eq!(fs::read(&path).expect("read unchanged registry"), original);
+        if workspace_id == "ws_missing_role" {
+            assert!(
+                message.contains("restore a known-good copy of"),
+                "{message}"
+            );
+            let mut repaired: Value = serde_json::from_slice(&original).expect("registry JSON");
+            repaired["checkouts"][0]["role"] = json!("owner");
+            write_json(&path, &repaired);
+            let recovered = load_registry_from(&path).expect("load restored registry");
+            assert_eq!(
+                recovered.checkouts[0].role,
+                Some(WorkspaceCheckoutRole::Owner)
+            );
+        }
     }
 }
 
@@ -500,6 +506,15 @@ fn workspace_rename_forwards_retired_names_and_enforces_uniqueness() {
         },
     )
     .expect("register replica");
+    let mut other = logical_workspace("ws_other", None);
+    other.retired_names = vec!["reserved-on-replica".into()];
+    register_workspace(&mut replica, other).expect("register retired forward");
+    let before = replica.clone();
+    let error = sync_replica_workspace_name(&mut replica, "ws_boson", "reserved-on-replica", &[])
+        .expect_err("replica sync must respect another workspace's retired name");
+    assert!(error.to_string().contains("retired forward"), "{error}");
+    assert_eq!(replica, before);
+
     let synced =
         sync_replica_workspace_name(&mut replica, "ws_boson", "limbus", &["boson".to_string()])
             .expect("sync replica name");
@@ -566,8 +581,16 @@ fn best_effort_validation_falls_back_to_in_memory_on_read_only_lock() {
     // A process that bypasses permission bits (e.g. root) cannot exercise the
     // read-only path; the writable test below still covers its behavior.
     if fs::write(root.path().join(".writability-probe"), b"probe").is_ok() {
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            b"skipping BestEffort read-only lock coverage: this process can write to a mode-0555 directory\n",
+        );
         let _ = fs::remove_file(root.path().join(".writability-probe"));
         drop(restore);
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must exercise the BestEffort read-only lock path"
+        );
         return;
     }
 
@@ -613,9 +636,12 @@ fn persist_validation_stays_fail_closed_without_lock() {
             original,
             "failed Persist must not rewrite a read-only registry"
         );
+    } else {
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            b"skipping Persist read-only lock coverage: this process can write to a mode-0555 directory\n",
+        );
     }
-    // When permission bits are bypassed (e.g. root) the read-only refusal
-    // cannot be exercised; the writable assertions below still run.
     let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o644));
     let _ = fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755));
 
@@ -635,5 +661,9 @@ fn persist_validation_stays_fail_closed_without_lock() {
         persisted_status(&path),
         "invalid",
         "writable BestEffort must persist the validation update"
+    );
+    assert!(
+        readonly || std::env::var_os("CI").is_none(),
+        "CI must exercise the Persist read-only lock path"
     );
 }
