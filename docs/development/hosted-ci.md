@@ -20,6 +20,7 @@ This page covers how those jobs run, what narrows or skips them, how caches and 
 - [Keep workflow helpers separate from candidate code](#keep-workflow-helpers-separate-from-candidate-code)
 - [Compile for Windows by hand](#compile-for-windows-by-hand)
 - [Get a completed result for a chosen agent-main SHA](#get-a-completed-result-for-a-chosen-agent-main-sha)
+- [Change the release workflow's candidate run](#change-the-release-workflows-candidate-run)
 - [How builds, lints, and profiles behave in CI](#how-builds-lints-and-profiles-behave-in-ci)
 - [How hosted CI caches dependencies and workspace outputs](#how-hosted-ci-caches-dependencies-and-workspace-outputs)
 - [Measure the 400-second CI budget after a merge](#measure-the-400-second-ci-budget-after-a-merge)
@@ -410,6 +411,20 @@ gh run view <ci-run-id> --json headSha,conclusion,event
 gh run view <macos-run-id> --json headSha,conclusion,event
 git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-ref route, after both runs complete
 ```
+
+## Change the release workflow's candidate run
+
+`release.yml` runs in three modes, chosen by its `plan` job: a tag push publishes, a manual start with `candidate_version` and `candidate_commit` builds a [release candidate](../../RELEASING.md#9c-build-the-release-candidate), and a manual start with `tag` backfills desktop bundles. A workflow edit must keep these true; `scripts/release/test-release-candidate.py` checks them offline:
+
+- A candidate run reaches no job that names a `secrets.` value or asks for write access. That is why its desktop legs are a job of their own, with the steps of `build-desktop`'s Linux legs less the cache.
+- One source choice holds for the whole tag run. `plan` picks the candidate or a new build, `desktop-preflight` refuses a candidate the run could not publish whole, and both `prepare-release` and the desktop jobs wait for it.
+- A job downstream of one that a mode skips needs `!cancelled()` in its `if`, with each result it needs spelled out. Without it GitHub skips the job too, and a candidate would never be published.
+- `scripts/release/release_candidate.py` holds the asset list and every check on a candidate. The list matches `prepare-release`'s. A candidate fits only a tag on the commit the run was started on.
+- A candidate run builds the commit that started it. `candidate_commit` only guards against starting on the wrong one, and only the desktop backfill names a checkout `ref`: a run on the default branch that executes a commit named by an input could poison its caches.
+- The `orbit-release-candidate` artifact name stays outside every `pattern:` the workflow downloads.
+- No job that a candidate runs restores or saves a cache. It runs on the default branch, whose caches every later tag run can restore.
+
+A change to a workflow file also needs the hosted CodeQL on its exact head: `gh workflow run codeql.yml --ref <branch>`, then read the `Analyze (actions)` job and its alerts. Pull requests do not start it, and `scripts/codeql-rust-local.sh` reads only Rust.
 
 ## How builds, lints, and profiles behave in CI
 
