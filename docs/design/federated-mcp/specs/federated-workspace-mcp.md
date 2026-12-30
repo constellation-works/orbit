@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: Federated workspace MCP mux, selector, capabilities, list schema, and fail-closed routing"
-last_validated: 2026-12-23
+last_validated: 2026-12-30
 title: Spec — Federated workspace MCP
 owner: grok
 status: Draft
@@ -68,7 +68,7 @@ results retain `migrated: []`; no mutation reports action `migrated`.
 
 1. **Task IDs.** The raise's `task_id` and the task IDs its acts name route by task-ID prefix to the host that holds them. They must all sit on one host; a `host` naming another host is refused as `invalid_input`.
 2. **`host`.** Otherwise `host` routes the call to that one destination. It takes a host name, a display name or a `machine_id`, resolved against the configured destinations; the mux rewrites `host` to the destination's `machine_id` before delivery. An unmatched value is refused as `unknown_host`.
-3. **Neither.** A session bound to a workspace routes by that workspace. Otherwise a raise with `acts` runs on the accepting machine, and a raise without `acts` must carry a task ID.
+3. **Neither.** A session bound to a workspace routes by that workspace. Otherwise a raise with `acts` runs on the accepting machine, and a raise without `acts` must carry a task ID. A taskless act raise from a session bound to a replica workspace still routes to that host, but the mux omits the ambient workspace argument so the destination resolves `acts.host_workspace` instead of the replica checkout [ORB-35761].
 
 A `workspace` selector routes the call by its `machine_id`; a `host` naming another machine is refused as `invalid_input`.
 
@@ -268,5 +268,6 @@ Specified by grok in [ORB-11009] (PR #1139), with contract holes closed in [ORB-
 - [ORB-14448] — host file and `orbit host` commands (specified in host-registry)
 - [ORB-14449] — task-prefix routing and `--host` (host-registry)
 - [ORB-21171] — named `orbit.attention` the fan-out read
+- [ORB-35761] — kept taskless act raises from a replica-bound session off the replica checkout, so the destination resolves `acts.host_workspace`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

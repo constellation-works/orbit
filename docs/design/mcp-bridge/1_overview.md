@@ -3,8 +3,8 @@ title: Orbit MCP — Overview
 id: DS-17
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-12-23
-last_validated: 2026-11-17
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Accepted
 stage: shipped
 next: "—"

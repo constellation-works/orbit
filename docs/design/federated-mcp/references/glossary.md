@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Glossary: Federated MCP"
-last_validated: 2026-12-23
+last_validated: 2026-12-30
 title: Glossary — Federated MCP
 owner: grok
 status: Draft
