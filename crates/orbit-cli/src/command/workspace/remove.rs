@@ -38,19 +38,25 @@ impl ExecuteCore for WorkspaceRemoveArgs {
                 || "unreadable, task bundle count unknown".to_string(),
                 |count| format!("{count} task bundle(s)"),
             );
-            // An unreadable inventory overrides checkout evidence: doctor keeps the
-            // partition and binding, so the reclaim route applies only to a count.
-            let recovery = if partition.task_bundles.is_some() {
-                "If the checkout is absent beneath a populated, readable immediate parent \
-                 with no checkout entry, `orbit doctor --fix-orphan-task-stores --confirm` \
-                 can reclaim the partition and delete its task bundles. Restore offline \
-                 volumes first. If the parent is empty, missing or unreadable, or absence \
-                 cannot otherwise be confirmed, doctor preserves the partition and binding \
-                 as unreachable; restore access and run doctor again."
-            } else {
-                "Its task bundles could not be read completely, so doctor keeps the \
-                 partition and binding even when the checkout is confirmed gone. Restore \
-                 access to the partition, then run `orbit doctor` again."
+            let recovery = match partition.task_bundles {
+                Some(0) => {
+                    "`orbit doctor --fix-orphan-task-stores --confirm` can reclaim this empty \
+                     partition when it is unclaimed, even if the checkout's immediate parent \
+                     is empty, missing or unreadable."
+                }
+                Some(_) => {
+                    "If the checkout is absent beneath a populated, readable immediate parent \
+                     with no checkout entry, `orbit doctor --fix-orphan-task-stores --confirm` \
+                     can reclaim the partition and delete its task bundles. Restore offline \
+                     volumes first. If the parent is empty, missing or unreadable, or absence \
+                     cannot otherwise be confirmed, doctor preserves the partition and binding \
+                     as unreachable; restore access and run doctor again."
+                }
+                None => {
+                    "Its task bundles could not be read completely, so doctor keeps the \
+                     partition and binding even when the checkout is confirmed gone. Restore \
+                     access to the partition, then run `orbit doctor` again."
+                }
             };
             text.push_str(&format!(
                 "\nKept task store at {} ({}). Its task IDs stay reserved. \

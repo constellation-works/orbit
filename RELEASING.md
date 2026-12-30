@@ -604,7 +604,7 @@ Details are in the [runbook](docs/runbooks/RB-15-release.md#cursor-marketplace-l
 
 ### 13. Remove the test workspace
 
-Once the release is complete, remove the disposable workspace from [step 9a](#9a-verify-the-deployed-candidate), in this order. In the commands, replace each `<trial-...>` value with the trial's own full name or path, never a pattern. `orbit workspace list` shows the workspace ID.
+Once the release is complete, remove the disposable workspace from [step 9a](#9a-verify-the-deployed-candidate), in this order. In the commands, replace each `<trial-...>` value with the trial's own full name or path, never a pattern. Use `orbit workspace list --all` to find the workspace ID on each machine, including the pull follower.
 
 1. **Save the records.** The release operator saves the records of the trial on the release task. Do this first, because the later parts delete the trial's tasks.
 2. **Stop the test dashboard.** The release operator presses Ctrl-C in its terminal, or runs `kill <trial-dashboard-pid>` with the process ID of that dashboard. Don't stop processes by name, which can also stop a dashboard in real use.
@@ -622,7 +622,7 @@ Once the release is complete, remove the disposable workspace from [step 9a](#9a
    ls -d -- "<trial-folder>" "$HOME/.orbit/tasks/workspaces/<trial-workspace-id>"
    ```
 
-   Check that both names are the trial's. If the removal printed a different `kept task-store partition` path, check that one and use it instead. Then delete the trial's folder and its task store:
+   Check that both names are the trial's. If `orbit workspace remove` reports a different path after `Kept task store at`, verify that path and use it in place of the default below. Then delete the trial's folder and its task store:
 
    ```sh
    cd "$HOME" &&
