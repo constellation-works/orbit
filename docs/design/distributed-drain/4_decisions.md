@@ -602,7 +602,7 @@ claim-scoped handoff approval instead of the refused status write.
 `jrun-20260928-0230-c1` and both commit steps failed.
 **Principles:** CP-1 and CP-2 decided it. CP-1 over CP-4: a shared run id resolves to each
 machine's own task instead of refusing the claim or matching a machine-marked string, at the
-cost of one local run-record read per lookup. Before ORB-13958 added protocol fingerprint
+cost of one local run-record read per lookup. Before [ORB-13958] added protocol fingerprint
 negotiation, an older owner's projection could answer a follower's run-keyed read using the run
 id alone. Current pull admission checks the protocol schema and fingerprint before a fresh claim
 sends its pull request, refusing an incompatible owner. CP-2: run ids stay unchanged because
@@ -887,7 +887,7 @@ the ceiling.
 - [ORB-13637] — added the owner completion policy ([An owner completion policy lands accepted handoffs without per-task approval](#an-owner-completion-policy-lands-accepted-handoffs-without-per-task-approval)).
 - [ORB-13649] — scoped run-keyed task lookups to the executing machine ([A run is its id plus the machine that executes it](#a-run-is-its-id-plus-the-machine-that-executes-it)).
 - [ORB-13663] — moved settlement from the admitting drain to the admission record ([Settlement belongs to the admission record, not to the drain that admitted it](#settlement-belongs-to-the-admission-record-not-to-the-drain-that-admitted-it)).
-- ORB-13958 — added owner/follower protocol fingerprint negotiation.
+- [ORB-13958] — added owner/follower protocol fingerprint negotiation.
 - [ORB-13992] — narrowed [V1 review policy is none](#v1-review-policy-is-none) to the `review.before_pr` switch.
 - [ORB-13895] — prepared [V1 review policy is none](#v1-review-policy-is-none) for before-PR review on claims and handoffs.
 - [ORB-13908] — superseded it ([A claimed leaf runs the before-PR review its claim captured](#a-claimed-leaf-runs-the-before-pr-review-its-claim-captured)).
