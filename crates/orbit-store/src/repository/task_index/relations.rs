@@ -105,8 +105,9 @@ impl TaskRegistryStore {
             .collect()
     }
 
-    /// Task IDs across every workspace registered on this machine whose
-    /// `relation_type` edge targets `target_task_id`, in ascending order.
+    /// Task IDs whose generated relation rows target `target_task_id`,
+    /// in ascending order across registered workspaces. An incomplete
+    /// projection can omit edges that are present in canonical bundles.
     pub fn relation_sources_for_target(
         &self,
         relation_type: TaskRelationType,

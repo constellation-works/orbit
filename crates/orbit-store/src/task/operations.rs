@@ -8,6 +8,22 @@ use crate::contract::{RegisteredTaskResolution, TaskCreateParams};
 /// The task operations callers reach on the concrete store: each enters the
 /// commit boundary or the claim section it needs, then delegates.
 impl TaskV2Store {
+    /// Revalidate the prerequisite's canonical dependents before taking back
+    /// its close. The expensive scan precedes the host admission section;
+    /// the final read and task write share that section.
+    pub fn with_registered_dependent_write_lock<T>(
+        &self,
+        id: &str,
+        op: impl FnOnce(Vec<(String, Vec<TaskHistoryEntry>)>) -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        orbit_types::task::validate_orb_task_id(id)?;
+        let observations = self.observe_dependencies(id)?;
+        self.coordination.commit_boundary().with_host_admission(|| {
+            let histories = self.read_verified_dependent_histories(id, &observations)?;
+            self.with_task_lock(id, || op(histories))
+        })
+    }
+
     /// Run an optional coordination write under the task lock, skipping a
     /// task protected by an execution claim. Claim admission cannot race
     /// the check because both participate in the task commit boundary.
@@ -528,8 +544,9 @@ impl TaskV2Store {
         self.in_boundary(|| TaskV2Store::registered_task_bare(self, id))
     }
 
-    /// Tasks across every registered workspace that depend on `id`
-    /// (`blocked_by -> id`), in ascending task-ID order.
+    /// Registered dependents present in the generated relation projection.
+    /// Use [`Self::with_registered_dependent_write_lock`] for a decision that
+    /// must account for canonical dependents omitted from that projection.
     pub fn registered_dependent_ids(&self, id: &str) -> Result<Vec<String>, OrbitError> {
         self.in_boundary(|| {
             self.registry
