@@ -3,10 +3,10 @@
 use orbit_common::Env;
 use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, CallerProvenance, CapabilityResolution,
-    GOVERNED_OPERATIONS, GovernedOperation, OPERATOR_OVERRIDE_ENV, PLUGIN_TOOL_AGENT_CALLABLE,
-    PLUGIN_TOOL_MUTATING, PLUGIN_TOOL_READ_ONLY, RESIDENT_GRANT_OPERATION_ID, ToolGrantability,
-    authorize, classify_agent_tool_grant, governed_command, governed_tool,
-    operator_override_active,
+    DESKTOP_TASK_COMPLETE, GOVERNED_OPERATIONS, GovernedOperation, OPERATOR_OVERRIDE_ENV,
+    PLUGIN_TOOL_AGENT_CALLABLE, PLUGIN_TOOL_MUTATING, PLUGIN_TOOL_READ_ONLY,
+    RESIDENT_GRANT_OPERATION_ID, ToolGrantability, authorize, classify_agent_tool_grant,
+    governed_command, governed_tool, operator_override_active,
 };
 use orbit_common::governance::consensus_policy::consensus_operation;
 use orbit_common::governance::floor::{
@@ -584,6 +584,64 @@ fn operator_only_governed_refusals_name_the_act_raise_in_one_line() {
                 !message.contains("orbit.decision"),
                 "non-actable operation {} must not advise raising an act: {message}",
                 row.id
+            );
+        }
+    }
+}
+
+/// Guarded completion of a reviewed task (`complete` on a review write)
+/// stays operator-only for every non-operator caller shape: an agent
+/// envelope, an unidentified caller, and a desktop (MCP-session) caller
+/// whose session carries only agent authority or none. The refusal names
+/// the missing operator authority without presuming a desktop UI, and
+/// the agent/session remedies name the act route.
+#[test]
+fn desktop_task_complete_refuses_non_operators_and_names_the_act_route() {
+    assert_eq!(DESKTOP_TASK_COMPLETE.id, "orbit.desktop.task.complete");
+    assert_eq!(DESKTOP_TASK_COMPLETE.allowed, &[McpCapability::Operator]);
+
+    let agent_cli = CallerEnvelope {
+        agent_declared: true,
+        local_cli: true,
+        ..CallerEnvelope::default()
+    };
+    // The desktop completion check resolves the caller's MCP session, so
+    // these two shapes are the session surface: agent authority only, and
+    // no identity at all.
+    let agent_session = CallerEnvelope::mcp_session(&ToolSessionContext {
+        effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+        ..ToolSessionContext::default()
+    });
+    let anonymous_session = CallerEnvelope::mcp_session(&ToolSessionContext::default());
+    let unidentified = CallerEnvelope::default();
+
+    for (label, envelope, expect_act_raise) in [
+        ("agent_cli", &agent_cli, true),
+        ("agent_session", &agent_session, true),
+        ("anonymous_session", &anonymous_session, true),
+        ("unidentified", &unidentified, false),
+    ] {
+        let caller = CallerCapabilities::resolve_for_operation(envelope, &DESKTOP_TASK_COMPLETE);
+        let denial = authorize(&DESKTOP_TASK_COMPLETE, &caller)
+            .expect_err(&format!("{label}: non-operator completion must be refused"));
+        assert_eq!(
+            denial.operation.id, "orbit.desktop.task.complete",
+            "{label}"
+        );
+        let message = denial.to_string();
+        assert!(
+            message.contains("completing a reviewed task needs an operator-authorized session"),
+            "{label} refusal must explain the missing operator authority: {message}"
+        );
+        assert!(
+            !message.contains("desktop acceptance") && !message.contains("opening the UI"),
+            "{label} refusal must not presume a desktop UI: {message}"
+        );
+        if expect_act_raise {
+            assert!(
+                message.contains("`orbit.task.update` (with `status: \"done\"`)")
+                    && message.contains("`orbit.decision` (`action: \"raise\"`)"),
+                "{label} refusal must name the act route: {message}"
             );
         }
     }

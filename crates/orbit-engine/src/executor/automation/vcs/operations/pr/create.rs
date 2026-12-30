@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::SLOW_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::required_string;
-use crate::executor::automation::vcs::operations::process::execute;
+use crate::executor::automation::vcs::operations::process::execute_gh_throttled;
 
 /// One create attempt. `pr_open` owns retries so it can reconcile an ambiguous
 /// response with a head lookup before sending another mutation.
@@ -40,9 +40,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_create(
             args.push(value);
         }
     }
-    let result = execute(
+    let result = execute_gh_throttled(
         process_env,
-        "gh",
         args,
         Some(Path::new(workspace_path)),
         SLOW_TIMEOUT_MS,

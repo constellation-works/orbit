@@ -1809,6 +1809,80 @@ fn a_follower_settled_delivery_populates_implementer_cost_and_rank_coverage() {
     );
 }
 
+fn an_unreadable_invocation_does_not_block_settlement() {
+    assert_settlement_drops_only_one_invocation(
+        json!({"crew": "sol", "reasoning_effort": "future-effort"}),
+        "unreadable_entry",
+        "invocations",
+    );
+}
+
+fn an_invocation_with_an_overlong_crew_does_not_block_settlement() {
+    assert_settlement_drops_only_one_invocation(
+        json!({"crew": "é".repeat(101), "reasoning_effort": "high"}),
+        "invalid_field",
+        "execution.crew",
+    );
+}
+
+fn assert_settlement_drops_only_one_invocation(execution: Value, kind: &str, field: &str) {
+    let pair = Pair::with_crews(&[Some("sol")]);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let record = pair.admission(&leaf);
+    let claim = record.receipt.as_ref().unwrap().claim.as_ref().unwrap();
+    let invocation = json!({
+        "ts": chrono::Utc::now(),
+        "activity_id": "implement_one",
+        "provider": "claude",
+        "model": "claude-sonnet-5-6",
+        "input_tokens": 123,
+        "execution": {"crew": "sol", "reasoning_effort": "high"},
+    });
+    let mut dropped = invocation.clone();
+    dropped["input_tokens"] = json!(321);
+    dropped["execution"] = execution;
+    let input = json!({
+        "claim_id": claim.claim_id,
+        "run_id": leaf,
+        "settlement": ClaimMutation::Fail(ClaimEvidence {
+            summary: Some("follower leaf failed".into()),
+            ..Default::default()
+        }),
+        "invocations": [dropped, invocation],
+    });
+    let mut wrong_run = input.clone();
+    wrong_run["run_id"] = json!("jrun-another-leaf");
+    let error = pair
+        .wire
+        .call("", "orbit.drain.claim.settle", wrong_run)
+        .expect_err("discarded telemetry must not allow a mismatched run to settle");
+    assert_eq!(
+        error.claim_refusal(),
+        Some(orbit_common::ClaimRefusalKind::StaleClaim)
+    );
+
+    let settled = pair
+        .wire
+        .call("", "orbit.drain.claim.settle", input)
+        .expect("the bound follower should settle with its readable invocation");
+    assert_eq!(settled["phase"], "failed");
+    assert_eq!(
+        settled["dropped_invocations"],
+        json!([{"index": 0, "kind": kind, "field": field}])
+    );
+    let tokens = pair.wire.owner.stored().task_token_totals(None).unwrap();
+    let usage = &tokens[&claim.task_id].implement;
+    assert_eq!(usage.invocation_count, 1);
+    assert_eq!(usage.normalized_token_total, 123);
+}
+
+crate::scenario_table!(
+    settlement_drops_invalid_invocation_scenarios,
+    an_unreadable_invocation_does_not_block_settlement,
+    an_invocation_with_an_overlong_crew_does_not_block_settlement,
+);
+
 /// An older follower that omits `invocations` on settlement still settles
 /// cleanly; the attempt remains counted as missing telemetry rather than
 /// failing the settlement.

@@ -102,7 +102,12 @@ pub(in crate::executor::automation) fn pr_open<
             Ok(output)
         }
         Err(failure) => {
-            let (phase, error) = *failure;
+            let (phase, mut error) = *failure;
+            settle_pr_open_quota_reset(
+                &host.run_settings().execution.delivery,
+                &context.workspace_path,
+                &mut error,
+            );
             record_failed_handoff(host, &context, input, phase, &error)?;
             Err(error)
         }
@@ -580,4 +585,45 @@ pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<
 
 fn invalid_prepare(error: OrbitError) -> Box<(FailedHandoffPhase, OrbitError)> {
     Box::new((FailedHandoffPhase::PrLookup, error))
+}
+
+/// Settle what a GitHub quota refusal of `pr_open` proves about its reset:
+/// the later of the reset and the `Retry-After` GitHub named or, for an
+/// authenticated primary limit that named neither, the reset GitHub reports
+/// for the bucket the refused request spent. The end of this host's own
+/// cooldown, an unidentified bucket and a time that is past or out of range
+/// leave the reset unknown.
+fn settle_pr_open_quota_reset(
+    process_env: &dyn crate::context::VcsEnvironment,
+    workspace_path: &Path,
+    error: &mut OrbitError,
+) {
+    let OrbitError::PrivateVcs(failure) = error else {
+        return;
+    };
+    let Some(throttle) = failure.read_throttle.as_mut() else {
+        return;
+    };
+    let Ok(now) = u64::try_from(chrono::Utc::now().timestamp()) else {
+        return;
+    };
+    let provided = throttle.provided_reset(now);
+    throttle.reset_epoch_seconds = provided;
+    if throttle.local_cooldown {
+        return;
+    }
+    if throttle.resource.is_none() && failure.message.to_ascii_lowercase().contains("graphql:") {
+        throttle.resource = Some(orbit_tools::github_quota::RESOURCE_GRAPHQL.to_string());
+    }
+    if provided.is_none()
+        && throttle.principal.is_some()
+        && let Some(resource) = throttle.resource.as_deref()
+    {
+        throttle.reset_epoch_seconds = operations::process::observed_exhausted_quota_reset(
+            process_env,
+            workspace_path,
+            resource,
+        )
+        .filter(|reset| orbit_common::is_usable_reset(*reset, now));
+    }
 }

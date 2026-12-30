@@ -438,22 +438,57 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
     // current publication/review authority are verified before any write.
     // Reading that merge is what fetches a reviewed head this checkout lacks,
     // so selection must not require the head's objects.
-    let replacement = stage != SettlementStage::PreMerge
+    let stopped_publication = (stage != SettlementStage::PreMerge
         && revoked.is_none()
         && backlog_delivery.is_none()
-        && !interrupted_completion
-        && TaskJob(rt)
-            .stopped_publication_identity(&task)
-            .ok()
-            .flatten()
-            .is_some_and(|proof| {
-                proof.replaced_head.is_some()
-                    || TaskReview(rt)
-                        .recorded_review_candidate(&task, &proof)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|cert| cert.final_candidate.commit != proof.head)
-            });
+        && !interrupted_completion)
+        .then(|| {
+            TaskJob(rt)
+                .stopped_publication_identity(&task)
+                .ok()
+                .flatten()
+        })
+        .flatten();
+    let mut replacement = stopped_publication.as_ref().is_some_and(|proof| {
+        proof.replaced_head.is_some()
+            || TaskReview(rt)
+                .recorded_review_candidate(&task, proof)
+                .ok()
+                .flatten()
+                .is_some_and(|cert| cert.final_candidate.commit != proof.head)
+    });
+    if stage == SettlementStage::PostMergeSweep
+        && replacement
+        && let Some(proof) = stopped_publication
+            .as_ref()
+            .filter(|proof| proof.replaced_head.is_none())
+        && let Ok(number) = proof.number.parse::<u64>()
+        && let Ok(history) = task::get_task_history(rt.stored(), &task.id)
+    {
+        // A certificate for another head does not change an exact-head merge
+        // that the sweep already refused for this same hold.
+        let mut base_anticipated = anticipated.clone();
+        let mut owed = settlement_hold_detail(rt, &task.id, task.status, None, &base_anticipated);
+        if owed.is_some() {
+            let recorded = recorded_pre_merge(rt.stored(), &task.id);
+            if !recorded.is_empty() {
+                base_anticipated.extend(recorded.iter().map(|bound| bound.evidence().clone()));
+                owed = settlement_hold_detail(rt, &task.id, task.status, None, &base_anticipated);
+            }
+        }
+        if owed.is_some_and(|owed| {
+            hold_refusal_already_recorded(
+                &history,
+                task.status,
+                number,
+                Some(&proof.head),
+                owed.code,
+                &owed.message,
+            )
+        }) {
+            replacement = false;
+        }
+    }
     let reads_after_merge = interrupted_completion || backlog_delivery.is_some() || replacement;
     let reads_merged_checks = match stage {
         SettlementStage::PreMerge => false,
@@ -506,24 +541,24 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
                 interrupted_completion,
                 linked,
             )?;
-            if candidate
-                .settlement_pr_numbers()
-                .first()
-                .copied()
-                .is_some_and(|pr| {
-                    task::get_task_history(rt.stored(), &candidate.task.id)
-                        .map(|history| {
-                            hold_refusal_already_recorded(
-                                &history,
-                                candidate.task.status,
-                                pr,
-                                owed.code,
-                                &owed.message,
-                            )
-                        })
-                        .unwrap_or(false)
-                })
-            {
+            let refusal_pr = stopped_publication
+                .as_ref()
+                .and_then(|proof| proof.number.parse::<u64>().ok())
+                .or_else(|| candidate.settlement_pr_numbers().first().copied());
+            if refusal_pr.is_some_and(|pr| {
+                task::get_task_history(rt.stored(), &candidate.task.id)
+                    .map(|history| {
+                        hold_refusal_already_recorded(
+                            &history,
+                            candidate.task.status,
+                            pr,
+                            None,
+                            owed.code,
+                            &owed.message,
+                        )
+                    })
+                    .unwrap_or(false)
+            }) {
                 return Err(owed.message);
             }
             return Ok(candidate);

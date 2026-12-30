@@ -554,6 +554,7 @@ fn refusal_error(
             // caller evaluates `now_ms + retry_after_seconds * 1000` later.
             retry_after_seconds: None,
             reset_epoch_seconds: Some(refusal.resume_epoch_seconds),
+            local_cooldown: refusal.local_cooldown,
             resource: Some(refusal.resource.clone()),
             principal: None,
             request_id: None,

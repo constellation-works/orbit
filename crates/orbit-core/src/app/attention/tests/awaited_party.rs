@@ -180,6 +180,11 @@ fn each_kind_and_detail_waits_for_one_party() {
         ),
         (
             "merge_settlement_refused",
+            json!({"code": "settlement_refused", "operator_act": "recover_claim"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
             json!({"code": "not_approved"}),
             O,
         ),
