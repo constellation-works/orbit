@@ -26,6 +26,11 @@ impl Tool for OrbitPipelineCancelTool {
         }
     }
 
+    fn preview(&self, input: &Value) -> Option<String> {
+        let run = input.get("run_id")?.as_str()?;
+        (input.get("confirm")?.as_bool()?).then(|| format!("Cancels pipeline run {run}."))
+    }
+
     fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {
         execute_host_action(ctx, input, OrbitBuiltinAction::PipelineCancel)
     }

@@ -12,6 +12,7 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::governed_tool;
 use orbit_common::governance::decision::DecisionVerb;
+use orbit_common::governance::floor::resident_config_floor_reason;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::task_id_alias_str;
 use orbit_common::process::identity::process_is_alive;
@@ -773,12 +774,18 @@ pub(crate) fn call_card(
             Err(_) => format!("{id}: cannot be read now"),
         });
     }
+    let mut preview = registry.preview(&operation, &call);
     if operation == CONFIG_SET_TOOL
         && let Some(key) = setting_key(&call)
     {
         targets.push(match setting_value(rt.base(), key) {
-            Ok(Some(current)) => format!("{key} = {current}"),
-            Ok(None) => format!("{key} is unset"),
+            Ok(current) => {
+                preview = config_change_preview(key, current.as_deref(), &call);
+                current.map_or_else(
+                    || format!("{key} is unset"),
+                    |value| format!("{key} = {value}"),
+                )
+            }
             Err(_) => format!("{key}: cannot be read now"),
         });
     }
@@ -794,7 +801,7 @@ pub(crate) fn call_card(
             "missing": [],
         }),
     };
-    let preview = registry.preview(&operation, &call);
+    let preview = preview.and_then(|text| decision_answer_line(&text, "preview").ok());
     json!({
         "tool": tool,
         "command": registry.cli_spelling(&operation),
@@ -815,4 +822,19 @@ pub(crate) fn call_card(
         "previewed": preview.is_some(),
         "admission": admission,
     })
+}
+
+/// Summarize a setting only when Orbit read the same old value the call expects.
+fn config_change_preview(key: &str, current: Option<&str>, call: &Value) -> Option<String> {
+    if resident_config_floor_reason(key).is_some() {
+        return None;
+    }
+    let old: Value = serde_json::from_str(current.unwrap_or("null")).ok()?;
+    let expected = serde_json::from_str::<Value>(call.get("old_value")?.as_str()?).ok()?;
+    if expected != old {
+        return None;
+    }
+    let new: Value = serde_json::from_str(call.get("value")?.as_str()?).ok()?;
+    let current = current.unwrap_or("unset");
+    Some(format!("Changes {key} from {current} to {new}."))
 }

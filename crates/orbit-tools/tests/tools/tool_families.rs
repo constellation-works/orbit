@@ -91,6 +91,98 @@ fn invalid_input(registry: &ToolRegistry, tool: &str, input: Value) -> String {
 }
 
 #[test]
+fn requested_act_previews_name_the_target_and_the_material_effect() {
+    let registry = registry();
+    let cases = [
+        (
+            "orbit.task.recover",
+            json!({"action": "requeue", "id": "T-1", "discard_candidate": true, "reason": "Retry"}),
+            Some(concat!(
+                "Throws away the work saved for T-1, closes any open delivery pull request, ",
+                "and returns the task to the backlog."
+            )),
+        ),
+        (
+            "orbit.task.recover",
+            json!({"action": "requeue", "id": "T-1", "reason": "Retry"}),
+            Some("Returns T-1 to the backlog with its saved work."),
+        ),
+        (
+            "orbit.task.recover",
+            json!({
+                "action": "resume_delivery", "id": "T-1", "run_id": "run-1", "diagnosis": "#42"
+            }),
+            Some(concat!(
+                "An agent works on T-1 again and pushes to its existing pull request. ",
+                "Then it goes back to review."
+            )),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "comment": "Keep this as the raiser's text."}),
+            Some("Adds a comment to T-1"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "archived", "relations": []}),
+            Some("Archives T-1 and updates its task links"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "description": "New plan"}),
+            Some("Updates T-1's description"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "done", "granted_tools": ["exec"]}),
+            None,
+        ),
+        (
+            "orbit.task.recover",
+            json!({
+                "action": "recover_claim", "claim_id": "claim-1", "expected_phase": "handed_off",
+                "status": "done", "reason": "Merged", "request_key": "recover"
+            }),
+            Some("Ends claim claim-1 and marks its task done."),
+        ),
+        (
+            "orbit.task.recover",
+            json!({"action": "repilot", "id": "T-1"}),
+            Some("Requests a new assessment of T-1."),
+        ),
+        (
+            "orbit.pipeline.cancel",
+            json!({"run_id": "run-1", "confirm": true}),
+            Some("Cancels pipeline run run-1."),
+        ),
+        (
+            "orbit.run",
+            json!({"action": "resume", "id": "run-1"}),
+            Some("Starts a new run linked to run-1."),
+        ),
+        (
+            "orbit.run",
+            json!({"action": "resume", "id": "run-1", "source_repair": {"action": "reconcile"}}),
+            None,
+        ),
+        (
+            "orbit.workflow",
+            json!({"action": "land", "task_id": "T-1"}),
+            Some("Merges T-1's delivery pull request and marks the task done."),
+        ),
+    ];
+
+    for (tool, input, expected) in cases {
+        let (operation, call) = registry.resolve_tool_call(tool, input).unwrap();
+        assert_eq!(
+            registry.preview(&operation, &call).as_deref(),
+            expected,
+            "{operation}: {call}"
+        );
+    }
+}
+
+#[test]
 fn each_family_action_refuses_a_call_missing_its_required_fields_by_name() {
     let registry = registry();
     for (family, action, fields) in REQUIRED {
