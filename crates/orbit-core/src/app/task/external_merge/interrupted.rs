@@ -122,7 +122,7 @@ pub(super) fn merged_landing_evidence(
 ) -> Result<Vec<HeadObservedEvidence>, OrbitError> {
     let id = &task.id;
     let history = task::get_task_history(rt.stored(), id)?;
-    if let Some(hold) = standing_hold(task, &history) {
+    if let Some(hold) = write_hold(task, &history) {
         return Err(refused(id, &hold));
     }
     if let Some(proof) = replacement
