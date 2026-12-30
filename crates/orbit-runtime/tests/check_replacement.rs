@@ -19,6 +19,8 @@ const WORKFLOW: &str = ".github/workflows/ci.yml";
 
 const APP: u64 = 15368;
 
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
 fn rollup_run(name: &str, conclusion: &str, required: bool) -> Value {
     json!({
         "__typename": "CheckRun", "databaseId": 101, "name": name, "status": "COMPLETED",
@@ -54,8 +56,8 @@ fn read_blockers(
     contexts: Vec<Value>,
     checks: Vec<Value>,
     workflows: Vec<Value>,
-) -> (PullRequestBlockers, String) {
-    let scratch = tempfile::tempdir().unwrap();
+) -> TestResult<(PullRequestBlockers, String)> {
+    let scratch = tempfile::tempdir()?;
     let dir = scratch.path();
     let pull = json!({
         "data": {"repository": {"pullRequest": {
@@ -85,7 +87,7 @@ fn read_blockers(
             json!({"total_count":workflows.len(),"workflow_runs":workflows}),
         ),
     ] {
-        fs::write(dir.join(file), value.to_string()).unwrap();
+        fs::write(dir.join(file), value.to_string())?;
     }
     let gh = dir.join("gh");
     fs::write(
@@ -103,29 +105,30 @@ case "$2" in
 esac
 "#,
         ),
-    )
-    .unwrap();
-    fs::set_permissions(gh, fs::Permissions::from_mode(0o755)).unwrap();
+    )?;
+    fs::set_permissions(gh, fs::Permissions::from_mode(0o755))?;
     let path = format!("{}:/bin:/usr/bin", dir.display());
     let env = Env::from_vars([("PATH", path.as_str())]);
     let blockers = GhTaskPrForge::new(&env)
-        .pull_request_blockers(dir, 42)
-        .unwrap()
-        .unwrap();
-    let calls = fs::read_to_string(dir.join("calls")).unwrap();
-    (blockers, calls)
+        .pull_request_blockers(dir, 42)?
+        .ok_or("fixture pull request blockers are missing")?;
+    let calls = fs::read_to_string(dir.join("calls"))?;
+    Ok((blockers, calls))
 }
 
-fn read_skipped(checks: Vec<Value>, workflows: Vec<Value>) -> (PullRequestBlockers, String) {
+fn read_skipped(
+    checks: Vec<Value>,
+    workflows: Vec<Value>,
+) -> TestResult<(PullRequestBlockers, String)> {
     read_blockers(vec![rollup_run(CHECK, "SKIPPED", true)], checks, workflows)
 }
 
 #[test]
-fn later_same_workflow_success_supersedes_the_required_skip() {
+fn later_same_workflow_success_supersedes_the_required_skip() -> TestResult {
     let (blockers, calls) = read_skipped(
         vec![skipped(), success()],
         vec![workflow(101, WORKFLOW), workflow(102, WORKFLOW)],
-    );
+    )?;
     assert_eq!(blockers.passed_required_checks, [CHECK]);
     assert!(blockers.inconclusive_required_checks.is_empty());
     assert!(blockers.pending_required_checks.is_empty());
@@ -133,18 +136,19 @@ fn later_same_workflow_success_supersedes_the_required_skip() {
     assert_eq!(calls.matches("/actions/runs?").count(), 1);
 
     let (explicit_pass, _) =
-        read_blockers(vec![rollup_run(CHECK, "SUCCESS", true)], vec![], vec![]);
+        read_blockers(vec![rollup_run(CHECK, "SUCCESS", true)], vec![], vec![])?;
     assert_eq!(blockers, explicit_pass);
+    Ok(())
 }
 
 #[test]
-fn only_or_newest_inconclusive_check_stays_inconclusive() {
+fn only_or_newest_inconclusive_check_stays_inconclusive() -> TestResult {
     for conclusion in ["skipped", "neutral"] {
         let (only, calls) = read_blockers(
             vec![rollup_run(CHECK, &conclusion.to_ascii_uppercase(), true)],
             vec![rest_run(101, "completed", Some(conclusion))],
             vec![workflow(101, WORKFLOW)],
-        );
+        )?;
         assert_eq!(only.inconclusive_required_checks, [CHECK]);
         assert_eq!(calls.matches("/check-runs?").count(), 1);
         assert!(!calls.contains("/actions/runs?"));
@@ -156,13 +160,14 @@ fn only_or_newest_inconclusive_check_stays_inconclusive() {
                 workflow(102, WORKFLOW),
                 workflow(103, WORKFLOW),
             ],
-        );
+        )?;
         assert_eq!(blockers.inconclusive_required_checks, [CHECK]);
     }
+    Ok(())
 }
 
 #[test]
-fn failed_or_unfinished_same_check_preserves_the_blocker() {
+fn failed_or_unfinished_same_check_preserves_the_blocker() -> TestResult {
     for (status, conclusion) in [
         ("completed", Some("failure")),
         ("completed", Some("cancelled")),
@@ -182,14 +187,15 @@ fn failed_or_unfinished_same_check_preserves_the_blocker() {
                     workflow(102, WORKFLOW),
                     workflow(id, WORKFLOW),
                 ],
-            );
+            )?;
             assert_eq!(blockers.inconclusive_required_checks, [CHECK]);
         }
     }
+    Ok(())
 }
 
 #[test]
-fn a_success_on_another_head_or_from_another_app_keeps_the_skip() {
+fn a_success_on_another_head_or_from_another_app_keeps_the_skip() -> TestResult {
     for (field, replacement) in [
         ("head_sha", json!(OTHER_HEAD)),
         ("app", json!({"id":APP + 1})),
@@ -199,13 +205,14 @@ fn a_success_on_another_head_or_from_another_app_keeps_the_skip() {
         let (blockers, _) = read_skipped(
             vec![other, skipped()],
             vec![workflow(101, WORKFLOW), workflow(102, WORKFLOW)],
-        );
+        )?;
         assert_eq!(blockers.inconclusive_required_checks, [CHECK]);
     }
+    Ok(())
 }
 
 #[test]
-fn a_same_name_success_needs_readable_proof_of_the_same_workflow_file() {
+fn a_same_name_success_needs_readable_proof_of_the_same_workflow_file() -> TestResult {
     for workflows in [
         vec![
             workflow(101, WORKFLOW),
@@ -214,13 +221,14 @@ fn a_same_name_success_needs_readable_proof_of_the_same_workflow_file() {
         vec![workflow(101, WORKFLOW)],
         vec![],
     ] {
-        let (blockers, _) = read_skipped(vec![success(), skipped()], workflows);
+        let (blockers, _) = read_skipped(vec![success(), skipped()], workflows)?;
         assert_eq!(blockers.inconclusive_required_checks, [CHECK]);
     }
+    Ok(())
 }
 
 #[test]
-fn explicit_success_and_optional_skips_make_no_history_reads() {
+fn explicit_success_and_optional_skips_make_no_history_reads() -> TestResult {
     let (blockers, calls) = read_blockers(
         vec![
             rollup_run(CHECK, "SUCCESS", true),
@@ -228,9 +236,10 @@ fn explicit_success_and_optional_skips_make_no_history_reads() {
         ],
         vec![],
         vec![],
-    );
+    )?;
     assert_eq!(blockers.passed_required_checks, [CHECK]);
     assert!(blockers.inconclusive_required_checks.is_empty());
     assert!(!calls.contains("/check-runs?"));
     assert!(!calls.contains("/actions/runs?"));
+    Ok(())
 }
