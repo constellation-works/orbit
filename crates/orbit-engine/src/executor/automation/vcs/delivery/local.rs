@@ -23,7 +23,11 @@ pub(super) fn withdraw_unsent_landing<H: RunLifecycle + ?Sized>(
     request: &DirectLandingRequest,
 ) {
     if let Err(error) = host.withdraw_direct_landing_intent(request) {
-        tracing::warn!(%error, run_id = %request.run_id, "withdrawing an unsent landing's intent failed");
+        tracing::warn!(
+            %error,
+            run_id = %request.run_id,
+            "withdrawing an unsent landing's intent failed"
+        );
     }
 }
 

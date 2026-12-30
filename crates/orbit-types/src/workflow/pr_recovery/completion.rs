@@ -133,6 +133,19 @@ pub struct PrCompletionMutationUnsent {
     pub cause: UnsentMergeCause,
 }
 
+impl PrCompletionMutationUnsent {
+    /// The exhausted quota bucket and its reset, or `None` for another cause.
+    pub fn quota(&self) -> Option<(&str, u64)> {
+        match &self.cause {
+            UnsentMergeCause::Quota {
+                resource,
+                reset_epoch_seconds,
+            } => Some((resource, *reset_epoch_seconds)),
+            UnsentMergeCause::Refused { .. } => None,
+        }
+    }
+}
+
 /// What kept a recorded merge attempt from being sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -149,19 +162,6 @@ pub enum UnsentMergeCause {
         /// The refusal the run ended with.
         refusal: DeliveryRefusal,
     },
-}
-
-impl PrCompletionMutationUnsent {
-    /// The exhausted quota bucket and its reset, or `None` for another cause.
-    pub fn quota(&self) -> Option<(&str, u64)> {
-        match &self.cause {
-            UnsentMergeCause::Quota {
-                resource,
-                reset_epoch_seconds,
-            } => Some((resource, *reset_epoch_seconds)),
-            UnsentMergeCause::Refused { .. } => None,
-        }
-    }
 }
 
 /// Write-ahead records paired with any later system proof that the exact

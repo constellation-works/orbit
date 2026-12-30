@@ -3,6 +3,17 @@
 use orbit_types::task::{Task, TaskHold};
 use serde_json::json;
 
+/// What the last read before a merge finds after everything else was judged.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LastRead {
+    Held,
+    Unreadable,
+}
+
+impl LastRead {
+    pub(crate) const ALL: [Self; 2] = [Self::Held, Self::Unreadable];
+}
+
 pub(crate) fn hold() -> TaskHold {
     TaskHold {
         reason: "Wait for the release".into(),
@@ -27,17 +38,6 @@ pub(crate) fn task(id: &str, held: bool) -> Task {
     .expect("fixture task");
     task.hold = held.then(hold);
     task
-}
-
-/// What the last read before a merge finds after everything else was judged.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum LastRead {
-    Held,
-    Unreadable,
-}
-
-impl LastRead {
-    pub(crate) const ALL: [Self; 2] = [Self::Held, Self::Unreadable];
 }
 
 /// `text` carries nothing of [`hold`], which can name private reasons.
