@@ -435,9 +435,14 @@ The drain watches each pull request it opened:
 - Missing approvals, permissions, admin rules, unknown status, and failed
   optional checks start no agent.
 
-If GitHub's quota runs out while completing a pull request, or if a task in the
-delivery is held before the merge, Orbit holds the delivery instead of merging
-it; see [Recover a failed delivery](/how-to/recover-delivery/).
+If GitHub's local quota runs out while completing a pull request, Orbit holds
+the delivery instead of merging it only in the cases completion classifies as
+held: a local merge or auto-merge request refused before dispatch, and a quota
+refusal while reading the pull request before any merge mutation is recorded.
+If an earlier merge request is still unresolved, that same reading refusal is
+reported as a read failure, not a hold. If a task in the delivery is held
+before the merge, Orbit holds the delivery instead of merging it; see
+[Recover a failed delivery](/how-to/recover-delivery/).
 
 Only one attempt for a head and blocker may be live at a time. If its run is
 still live or its end cannot be confirmed, that pair remains reserved. Once the
