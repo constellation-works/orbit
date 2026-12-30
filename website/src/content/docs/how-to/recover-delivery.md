@@ -814,8 +814,10 @@ The task settles only when all of these hold:
   task open.
 - Any review Orbit requires covers the merged head. A comment that says the
   head was reviewed does not count.
-- No completion hold or open decision request stands. Unmet acceptance criteria
-  and post-deploy criteria still hold the task, as they do for any task.
+- Completion holds keep the task open. So do open decision requests, except a
+  blocked task's triage question (`block_triage`). This exception applies to
+  both operator and agent-session links. Unmet acceptance criteria and
+  post-deploy criteria still hold the task.
 
 An agent session's link is narrower than an operator's — it does not approve
 the head — and leaves the task open with a recorded `merge_settlement_refused`
@@ -827,9 +829,10 @@ when:
 - a [`completion.hold`](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md#completionhold--keep-risky-completions-in-review)
   rule matches the linked diff (`approval_insufficient` — the operator must
   read and link the merged head);
-- a hold is recorded on the task, a decision request is open, or a required
-  review does not cover the head (`approval_insufficient` — those apply to an
-  operator's link too).
+- a hold is recorded on the task, a decision request other than a blocked task's
+  triage question (`block_triage`) is open, or a required review does not cover
+  the head. These refusals use `approval_insufficient` and apply to an
+  operator's link too.
 
 If Orbit cannot read what a session's link is held to (such as the pull
 request's diff), it records nothing and retries on a later pass. See
