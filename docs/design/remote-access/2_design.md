@@ -2,7 +2,7 @@
 title: "Remote Access — Design"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-12-06
+updated_date: 2026-12-29
 last_validated: 2026-12-06
 status: Accepted
 feature: remote-access
