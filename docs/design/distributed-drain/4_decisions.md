@@ -352,14 +352,15 @@ The generic scheduler and unrelated routines remain.
 ## Ship sweep remains an admission entry point
 
 **Recorded:** 2026-09 · the owner reversed ship-sweep retirement after review of [ORB-12488].
+**Superseded by:** [7.3 Ship sweep](./2_design.md#73-ship-sweep). The original decision below is
+retained as history.
+**Principles:** CP-3 and CP-9 decided it. CP-9 over CP-4: the owner reversed retirement after
+review found the independent CLI dispatch path it missed, so every retained entry point takes
+common claim admission — none rediscovering dispatch around owner serialization or implying
+completion authority — at the cost of claim-aware admission and capacity coverage on each.
 **Code anchors:** retired seeded-copy provenance: `crates/orbit-core/assets/routines/retired/ship_sweep.yaml`;
 current owner dispatch: `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml` and
-`crates/orbit-cli/src/command/run/ship.rs`. See [the later retirement and current entry points](./2_design.md#73-ship-sweep).
-
-**Later retirement:** The seeded routine, `workspace_ship_pipeline` wrapper, registry-driven
-`orbit run ship-sweep` CLI and `workflow.auto_ship` opt-in were retired; the YAML file remains only
-as provenance for seeded copies. Current owner dispatch is the `orbit run auto` drain or on-demand
-`orbit run ship`; follower dispatch is the pull drain ([§7.3](./2_design.md#73-ship-sweep)).
+`crates/orbit-cli/src/command/run/ship.rs`.
 
 ### Context
 
@@ -599,9 +600,17 @@ claim-scoped handoff approval instead of the refused status write.
 
 **Recorded:** 2026-09-28 · [ORB-13649], after the owner's drain and a follower leaf both minted
 `jrun-20260928-0230-c1` and both commit steps failed.
+**Principles:** CP-1 and CP-2 decided it. CP-1 over CP-4: a shared run id resolves to each
+machine's own task instead of refusing the claim or matching a machine-marked string, at the
+cost of one local run-record read per lookup and an older owner build still answering unscoped.
+CP-2: run ids stay unchanged because worktree paths, branch names, role parsing and stored runs
+already depend on the format.
 **Code anchors:** `crates/orbit-core/src/app/task/query.rs::list_run_tasks`,
-`crates/orbit-core/src/adapter/tool_host/worker_tools.rs` (`filtered` owner read),
-`crates/orbit-engine/src/context/hosts/runtime_host/lifecycle.rs::RunLifecycle::list_run_tasks`
+`crates/orbit-runtime/src/stored/task_access/observe.rs::run_task_scope` (local read, owner
+scoped), `crates/orbit-core/src/adapter/tool_host/worker_tools.rs` (`filtered` owner read),
+`crates/orbit-engine/src/context/hosts/runtime_host/lifecycle.rs::RunLifecycle::list_run_tasks`,
+and the direct core callers `crates/orbit-core/src/app/run/record/block_on_run_failure.rs` and
+`crates/orbit-core/src/app/run/resume/plan.rs` (`task::list_run_tasks`)
 
 ### Context
 
@@ -621,9 +630,10 @@ task. Run ids stay as they are.
   records it.
 - A claimed leaf's lookup goes to the owner, which keeps only bindings made by the leaf's trusted
   execution machine (`WorkerInvocation.execution`). The follower cannot name another machine.
-- Automation reaches this through `RuntimeHost::list_run_tasks`: `git_commit` (all three scopes),
-  `git_merge`, `merge_batch_pr`, blocking tasks when a run fails, and resume reclaiming a lineage's
-  tasks.
+- Automation in the engine reaches this through the `RunLifecycle::list_run_tasks` adapter:
+  `git_commit` (all three scopes), `git_merge` and `merge_batch_pr`. Blocking tasks when a run
+  fails and resume reclaiming a lineage's tasks call the core helper `task::list_run_tasks`
+  directly instead.
 - Checks that already hold a task id and compare its `job_run_id` with a run are not lookups. A
   colliding run could only pass them for a task it was handed, and a claimed task accepts only
   claim-scoped mutations. They are unchanged.
@@ -639,8 +649,10 @@ removing it, and it cannot stop the owner's own drain binding an id a follower a
   machine's own task.
 - A runtime host that records no execution locations keeps the id-only lookup, which is correct for
   a single store.
-- Cost: every run-keyed lookup reads the run record once more, and an owner running an older build
-  still answers a follower's run-keyed read without the scope.
+- Cost: a local run-keyed lookup reads the run record once more to name `executed_on`; a claimed
+  leaf's lookup goes through the owner's filtered projection scoped to its trusted execution
+  machine and reads no run record to determine scope. An owner running an older build still
+  answers a follower's run-keyed read without the scope.
 
 ## Settlement belongs to the admission record, not to the drain that admitted it
 
