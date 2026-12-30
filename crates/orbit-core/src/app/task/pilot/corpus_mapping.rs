@@ -25,6 +25,7 @@ const UNESTABLISHED: &[&str] = &[
     "can't read",
     "could not establish",
     "not readable",
+    "unreadable",
     "outside the pinned",
     "read boundary",
 ];
@@ -123,6 +124,7 @@ pub(in crate::app::task::pilot) fn drop_unestablished_mapping_warnings(
 
 fn unestablished_mapping_warning(text: &str) -> bool {
     let lowered = text.to_ascii_lowercase();
-    let about_mapping = lowered.contains("agent_corpus") || lowered.contains("agent corpus");
+    let about_mapping = (lowered.contains("agent_corpus") || lowered.contains("agent corpus"))
+        && lowered.contains("mapping");
     about_mapping && UNESTABLISHED.iter().any(|marker| lowered.contains(marker))
 }
