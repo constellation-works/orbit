@@ -32,9 +32,6 @@
 //! Every test re-runs itself in a child of this binary with inherited Orbit
 //! authority cleared, a disposable `HOME`, and a bounded wait.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-#![allow(missing_docs)]
-
 mod caller_env;
 mod crew_env;
 mod dependency_delivery;
