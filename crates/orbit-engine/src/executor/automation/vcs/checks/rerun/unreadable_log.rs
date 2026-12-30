@@ -8,7 +8,10 @@ use orbit_types::workflow::{
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::send::{RerunSend, send_reserved_rerun};
+use super::send::{
+    ObservedSendRecovery, RerunSend, observed_send_recovery, retry_observed_send,
+    send_reserved_rerun,
+};
 use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::jobs::{
@@ -37,17 +40,21 @@ pub(super) struct UnreadableLogRetry<'a> {
     pub(super) deadline_ms: u64,
 }
 
-pub(super) fn unreadable_log_rerun_pending(
+/// Return the reserved unreadable-log rerun plan whose attempt is still the
+/// latest attempt observed on one of `failed_runs`. Once a higher attempt
+/// appears, the provider has moved past this reservation and `None` is
+/// returned so the new attempt is evaluated on its own evidence.
+pub(super) fn unreadable_log_rerun_plan(
     history: &[TaskHistoryEntry],
     pr: &str,
     head: &str,
     jobs: &[CiCommitJobEvidence],
     failed_runs: &BTreeSet<u64>,
-) -> bool {
+) -> Option<CiRerunPlan> {
     history
         .iter()
         .filter_map(CiRerunPlan::from_reservation_entry)
-        .any(|plan| {
+        .filter(|plan| {
             plan.schema_version == 1
                 && plan.pr_number == pr
                 && plan.head_sha == head
@@ -56,11 +63,83 @@ pub(super) fn unreadable_log_rerun_pending(
                     .roots
                     .iter()
                     .any(|root| root.classification == CI_UNREADABLE_LOG_CLASSIFICATION)
-                && jobs.iter().any(|job| {
-                    job.run_id.number() == Some(plan.run_id)
-                        && job.run_attempt.number() == Some(plan.run_attempt)
-                })
+                && jobs
+                    .iter()
+                    .filter(|job| job.run_id.number() == Some(plan.run_id))
+                    .filter_map(|job| job.run_attempt.number())
+                    .max()
+                    == Some(plan.run_attempt)
         })
+        .max_by_key(|plan| plan.run_attempt)
+}
+
+/// Observe or recover a recorded failed send for a pending unreadable-log
+/// reservation before re-reading logs or attributing the original attempt.
+/// Re-authenticates against the provider only when the observation delay has
+/// elapsed and a single retry is due.
+pub(super) fn recover_pending_unreadable_log<
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
+>(
+    host: &H,
+    workspace: &Path,
+    tasks: &[String],
+    pending: &CiRerunPlan,
+    deadline_ms: u64,
+) -> Result<CiRerunStep, OrbitError> {
+    match observed_send_recovery(host, tasks, pending)? {
+        ObservedSendRecovery::Observe => Ok(CiRerunStep::ReservedWait(
+            UNREADABLE_LOG_RERUN_PENDING.into(),
+        )),
+        ObservedSendRecovery::Wait(reason) => Ok(CiRerunStep::ReservedWait(reason)),
+        ObservedSendRecovery::Stop(reason) => Ok(CiRerunStep::SendFailed(reason)),
+        ObservedSendRecovery::Retry => {
+            let request = RerunPlanRequest {
+                workspace,
+                pr: pending.pr_number.clone(),
+                head: &pending.head_sha,
+                head_branch: &pending.head_branch,
+                base_branch: &pending.base_branch,
+                accepted_base: &pending.accepted_base,
+                run_id: pending.run_id,
+                roots: &pending.roots,
+                deadline_ms,
+            };
+            let plan = match authenticated_plan(host, &request) {
+                Ok(Ok(plan)) => plan,
+                Ok(Err(PlanError::Mismatch)) => {
+                    return Ok(CiRerunStep::ReservedWait(
+                        UNREADABLE_LOG_RERUN_PENDING.into(),
+                    ));
+                }
+                Ok(Err(PlanError::Unreadable(error))) | Err(error) => {
+                    if error
+                        .private_vcs_failure()
+                        .is_some_and(|failure| failure.read_throttle.is_some())
+                    {
+                        return Err(error);
+                    }
+                    tracing::debug!(
+                        %error,
+                        run_id = pending.run_id,
+                        run_attempt = pending.run_attempt,
+                        "unreadable-log rerun retry could not re-authenticate; observing without resending"
+                    );
+                    return Ok(CiRerunStep::ReservedWait(
+                        UNREADABLE_LOG_RERUN_PENDING.into(),
+                    ));
+                }
+            };
+            if plan.run_attempt > pending.run_attempt {
+                return Ok(CiRerunStep::NotEligible);
+            }
+            if plan != *pending {
+                return Ok(CiRerunStep::ReservedWait(
+                    UNREADABLE_LOG_RERUN_PENDING.into(),
+                ));
+            }
+            retry_observed_send(host, workspace, tasks, None, plan, deadline_ms)
+        }
+    }
 }
 
 pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
@@ -161,6 +240,27 @@ pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironmen
                     .iter()
                     .any(|root| root.classification == CI_UNREADABLE_LOG_CLASSIFICATION) =>
         {
+            if *prior == plan {
+                match observed_send_recovery(host, tasks, &prior)? {
+                    ObservedSendRecovery::Stop(reason) => {
+                        return Ok(Some(CiRerunStep::SendFailed(reason)));
+                    }
+                    ObservedSendRecovery::Wait(reason) => {
+                        return Ok(Some(CiRerunStep::ReservedWait(reason)));
+                    }
+                    ObservedSendRecovery::Retry => {
+                        return Ok(Some(retry_observed_send(
+                            host,
+                            workspace,
+                            tasks,
+                            None,
+                            plan,
+                            deadline_ms,
+                        )?));
+                    }
+                    ObservedSendRecovery::Observe => {}
+                }
+            }
             Ok(Some(CiRerunStep::ReservedWait(
                 UNREADABLE_LOG_RERUN_PENDING.into(),
             )))

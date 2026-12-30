@@ -268,9 +268,9 @@ Some tasks are left out of every estimate and counted separately:
 | Count | Tasks |
 |---|---|
 | `forced_excluded` | Forced assignments. |
+| `surface_conflict_excluded` | Tasks excluded at admission because another experiment already owned an overlay surface. |
+| `explicit_crew_excluded` | Tasks excluded at admission because an explicit crew would have overridden the experiment's crew arms. |
 | `interactive_excluded` | Tasks worked in an interactive session. Only a job applies an overlay, so these were never treated. |
-
-Surface-conflict exclusions are counted too.
 
 ### The verdict
 

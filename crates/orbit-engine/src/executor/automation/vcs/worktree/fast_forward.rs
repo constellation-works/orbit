@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready, ensure_clean_checkout};
 use crate::context::VcsEnvironment;
+use crate::executor::automation::merge_clearance::MergeClearance;
 use crate::executor::automation::vcs::git::{Integration, git_output, is_ancestor};
 
 pub(in crate::executor::automation::vcs) enum LocalBase<'a> {
@@ -63,7 +64,8 @@ impl FastForward<'_> {
     pub(in crate::executor::automation::vcs) fn apply(
         self,
         integration: &Integration<'_>,
+        clearance: MergeClearance,
     ) -> Result<bool, OrbitError> {
-        integration.fast_forward(&self.path, self.candidate)
+        integration.fast_forward(&self.path, self.candidate, clearance)
     }
 }

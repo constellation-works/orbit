@@ -226,12 +226,13 @@ pub(crate) use escalation_triage_step::{
     record_pilot_warning_triage,
 };
 pub(crate) use external_merge::{
-    LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
-    audited_forge_merge, audited_private_vcs_merge, confirm_forge_merge_base,
-    current_merge_settlement_refusal, delivery_target_branch, incomplete_required_checks_reason,
-    inspect_pull_request_command, manual_merge_pending, open_recorded_pull_requests,
-    preflight_handoff_landing, recorded_pull_requests, refresh_held_delivery_pull_request,
-    refresh_run_delivery_pull_request, settle_externally_merged_task_as,
+    LandingStops, PullRequestMerge, PullRequestMergeAttribution, STALLED_REVIEW_AFTER,
+    audited_delivery_refreshes, audited_forge_merge, audited_private_vcs_merge,
+    clear_delivery_merge, confirm_forge_merge_base, current_merge_settlement_refusal,
+    delivery_target_branch, incomplete_required_checks_reason, inspect_pull_request_command,
+    manual_merge_pending, open_recorded_pull_requests, preflight_handoff_landing,
+    recorded_pull_requests, refresh_held_delivery_pull_request, refresh_run_delivery_pull_request,
+    settle_externally_merged_task_as,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use external_merge::{
@@ -244,8 +245,8 @@ pub(crate) use external_merge::{
 };
 pub(crate) use external_merge::{
     ObservedManualDelivery, ensure_link_update_keeps_its_terms, is_operator_link,
-    linked_delivery_head, links_a_delivery, manual_delivery_link_entry, observe_manual_delivery,
-    operator_approved,
+    linked_delivery_head, links_a_delivery, managed_delivery, manual_delivery_link_entry,
+    observe_manual_delivery, operator_approved,
 };
 pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
@@ -308,7 +309,7 @@ pub(crate) use os_readout::TaskOsReadout;
 pub(crate) use owner_source_identity::{
     OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct, RunResumableCheck,
 };
-pub(crate) use params::TaskRecordUpdateParams;
+pub(crate) use params::{ClaimAdmittedEffect, TaskRecordUpdateParams};
 pub(crate) use paths::ContextCreationAuthorization;
 pub(crate) use paths::context_workspace_root;
 #[cfg(test)]

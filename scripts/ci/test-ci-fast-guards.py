@@ -348,8 +348,7 @@ runpy.run_path(str(script.with_name("source_order_under_test.py")), run_name="__
             packages=[dict(id="path+file:///fixture/orbit-types#0.1.0", name="orbit-types",
                            targets=[dict(name="orbit_types", kind=["lib"])])])))
         (workflows / "ci-macos.yml").write_text('''on:
-  push:
-    branches: [main, agent-main]
+  workflow_dispatch:
 jobs:
   test:
     steps:
@@ -2954,28 +2953,40 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual(calls, [["test", "-p", "orbit-types", "--locked", "fixture_test", "--", "--list"]])
 
-    def test_macos_check_requires_agent_main_push_coverage(self):
-        # The native macOS checks run after merge on agent-main pushes, not on
-        # pull requests. Exercise the public guard with workflow-event counterfactuals.
-        for event, accepted in (
-            ("  push:\n    branches: [main, agent-main]\n", True),
-            ("  push:\n    branches: [agent-main]\n", True),
-            ("  pull_request:\n  push:\n    branches: [main, agent-main]\n", True),
-            ("  push:\n    branches: [main]\n", False),
-            ("  push:\n    branches: [agent-main-experimental]\n", False),
-            ("  push:\n    branches: [pre-agent-main]\n", False),
-            ("  push:\n    branches: [main, not-the-agent-main]\n", False),
-            ("  pull_request:\n", False),
-            ("  pull_request:\n    branches: [agent-main]\n", False),
+    def test_macos_check_requires_a_manual_start_and_no_push(self):
+        # The native macOS checks run only on request: by hand, or on a labeled
+        # pull request. Exercise the public guard with trigger counterfactuals.
+        by_hand, push = "must be startable by hand", "must not run on pushes"
+        for event, refusals in (
+            ("  workflow_dispatch:\n", ()),
+            ("  pull_request:\n    types: [opened]\n  workflow_dispatch:\n", ()),
+            ("  pull_request:\n", (by_hand,)),
+            ("  workflow_dispatch:\n  push:\n    branches: [main]\n", (push,)),
+            ("  push:\n    branches: [main, agent-main]\n", (by_hand, push)),
         ):
             with self.subTest(event=event):
                 self.prepare_ci()
                 workflow = self.root / ".github/workflows/ci-macos.yml"
-                workflow.write_text(workflow.read_text().replace("  push:\n    branches: [main, agent-main]\n", event))
+                workflow.write_text(workflow.read_text().replace("  workflow_dispatch:\n", event))
+                result = self.run_guard("check-ci-macos.sh")
+                self.assertEqual(result.returncode, 1 if refusals else 0, result.stdout + result.stderr)
+                for refusal in (by_hand, push):
+                    self.assertEqual(refusal in result.stderr, refusal in refusals, result.stderr)
+
+    def test_macos_check_requires_the_label_on_every_mac_job(self):
+        condition = ("    if: ${{ github.event_name == 'workflow_dispatch' || "
+                     "contains(github.event.pull_request.labels.*.name, 'mac-ci') }}\n")
+        for line, accepted in ((condition, True), ("", False),
+                               (condition.replace("mac-ci", "macos"), False)):
+            with self.subTest(condition=line):
+                self.prepare_ci()
+                workflow = self.root / ".github/workflows/ci-macos.yml"
+                workflow.write_text(workflow.read_text().replace(
+                    "  test:\n", "  test:\n" + line + "    runs-on: macos-latest\n"))
                 result = self.run_guard("check-ci-macos.sh")
                 self.assertEqual(result.returncode, 0 if accepted else 1, result.stdout + result.stderr)
                 if not accepted:
-                    self.assertIn("must run on agent-main pushes", result.stderr)
+                    self.assertIn("must require the pull request label mac-ci", result.stderr)
 
     def test_macos_check_forwards_target_selectors_and_exact_to_the_listing(self):
         self.prepare_ci()

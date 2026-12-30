@@ -61,15 +61,9 @@ impl OwnerRead<'_> {
     }
 
     /// The owner answers `Option<Task>`: `null` for a dangling or foreign
-    /// prerequisite. An older owner instead refuses that case with `owner
-    /// dependency unavailable`; treat that exact refusal as the same missing
-    /// answer rather than a failure.
+    /// prerequisite. Any owner error propagates to the caller.
     pub(super) fn dependency(&self, id: &str) -> Result<Option<Task>, OrbitError> {
-        match self.projection(id, "dependency") {
-            Ok(task) => Ok(task),
-            Err(error) if is_legacy_dependency_unavailable(&error) => Ok(None),
-            Err(error) => Err(error),
-        }
+        self.projection(id, "dependency")
     }
 }
 
@@ -95,13 +89,6 @@ impl<'a> TaskAccess<'a> {
         self.visible_read()
             .unwrap_or(Chosen::Local(&self.stored.stores))
     }
-}
-
-/// Whether `error` is an older owner's refusal of an unavailable dependency
-/// projection, which a current owner answers as `null` instead.
-fn is_legacy_dependency_unavailable(error: &OrbitError) -> bool {
-    let text = error.to_string();
-    text.contains("owner dependency unavailable")
 }
 
 pub(super) fn task_not_found(id: &str) -> OrbitError {

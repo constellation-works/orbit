@@ -107,12 +107,71 @@ def scope_admits(name, job, mode):
 
 DISPATCH_ONLY = "github.event_name == 'workflow_dispatch'"
 FAIL_SOFT_WORKFLOWS = {"ci.yml", "desktop.yml", "security-review-record.yml", "website-check.yml"}
+# Their jobs run only on a labeled pull request or by hand, so they need no live
+# state read, which would take a runner on every pull request.
+MAC_WORKFLOWS = {"ci-macos.yml", "desktop-macos.yml"}
 
 
 def event_admits(job, event):
     """A dispatch-only job, such as desktop.yml's release bundles, runs only on
     a manual run; every other job runs on each event its workflow handles."""
     return DISPATCH_ONLY not in job["if"] or event == "workflow_dispatch"
+
+
+@unittest.skipIf(yaml is None, "PyYAML is required to inspect workflow steps")
+class MacRunnerAdmissionTests(unittest.TestCase):
+    """Mac runners serve requested checks only: a `mac-ci` pull request or a manual start."""
+
+    JOBS = {("ci-macos.yml", "macos-clippy"): "macOS Clippy (informational)",
+            ("ci-macos.yml", "macos-sandbox"): "macOS Sandbox",
+            ("desktop-macos.yml", "check"): "Desktop check (macos-latest)"}
+    # They serve a release itself, or the published package.
+    RELEASE_WORKFLOWS = {"release.yml", "smoke-npm-install.yml"}
+
+    def setUp(self):
+        self.documents = {path.name: yaml.safe_load(path.read_text())
+                          for path in (ROOT / ".github/workflows").glob("*.y*ml")}
+
+    @staticmethod
+    def resolve(expression, event, labels=()):
+        """Evaluate the event-only expressions of the Mac workflows."""
+        expression = expression.removeprefix("${{").removesuffix("}}").strip()
+        for name, value in (("github.event.pull_request.labels.*.name", list(labels)),
+                            ("github.event.pull_request.number", 42),
+                            ("github.event_name", event),
+                            ("github.run_id", 7)):
+            expression = expression.replace(name, repr(value))
+        expression = expression.replace("&&", " and ").replace("||", " or ")
+        return eval(expression, {"__builtins__": {}},
+                    {"contains": lambda search, item: item in search,
+                     "format": lambda text, *values: text.format(*values)})
+
+    def test_only_the_requested_checks_name_a_mac_runner(self):
+        found = {(name, job_id): job["name"] for name, document in self.documents.items()
+                 if name not in self.RELEASE_WORKFLOWS
+                 for job_id, job in document["jobs"].items()
+                 if "macos" in str(job.get("runs-on")) or "macos" in str(job.get("strategy"))}
+        self.assertEqual(found, self.JOBS)
+        for name in MAC_WORKFLOWS:
+            events = self.documents[name][True]
+            self.assertEqual(set(events), {"pull_request", "workflow_dispatch"})
+            # An event for any other label would add skipped jobs that stand
+            # over a failed result of the same commit.
+            self.assertEqual(events["pull_request"]["types"], ["opened", "synchronize", "reopened"])
+
+    def test_only_the_label_or_a_manual_start_admits_the_jobs(self):
+        for event, labels, admitted, group in (
+            ("workflow_dispatch", (), True, "run-7"),
+            ("pull_request", (), False, "pr-42"),
+            ("pull_request", ("docs", "mac-ci-later"), False, "pr-42"),
+            ("pull_request", ("docs", "mac-ci"), True, "pr-42"),
+        ):
+            for name, job_id in self.JOBS:
+                with self.subTest(workflow=name, job=job_id, event=event, labels=labels):
+                    document = self.documents[name]
+                    self.assertEqual(self.resolve(document["jobs"][job_id]["if"], event, labels), admitted)
+                    concurrency = document["concurrency"]["group"].removeprefix("${{ github.workflow }}-")
+                    self.assertEqual(self.resolve(concurrency, event, labels), group)
 
 
 @unittest.skipIf(yaml is None, "PyYAML is required to inspect workflow steps")
@@ -291,7 +350,8 @@ os.execv(os.environ["FIXTURE_GH"], [os.environ["FIXTURE_GH"], *args])
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
             document = yaml.safe_load(path.read_text())
             # YAML 1.1 reads the unquoted Actions key `on` as True.
-            if "pull_request" in document.get("on", document.get(True, {})):
+            if ("pull_request" in document.get("on", document.get(True, {}))
+                    and path.name not in MAC_WORKFLOWS):
                 self.workflows[path.name] = document
         self.assertTrue(self.workflows, "the fixture must exercise PR workflows")
         # Frozen original runs cannot acquire the new command by rewriting

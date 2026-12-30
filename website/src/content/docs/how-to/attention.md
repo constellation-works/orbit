@@ -71,9 +71,14 @@ the task's history. `detail.code` says why the merged PR did not settle the task
     `orbit decision answer <request-id> '<option>'`, then settle the task with
     `orbit task settle-merged <task-id>` once the decision is answered.
   - a matched `completion.hold` rule (when the refusal reason reports `held for review:`
-    and does not name an active recorded hold or open operator decision): read the merged
-    PR head, then approve that head by linking it with
-    `orbit task update <task-id> --delivery-pr <number> --delivery-head <head>`.
+    and does not name an active recorded hold or open operator decision): for a manual
+    or session-linked delivery, read the merged PR head, then approve that head by linking
+    it with `orbit task update <task-id> --delivery-pr <number> --delivery-head <head>`.
+    When Orbit already recorded a managed delivery (where `--delivery-pr` is refused),
+    approve the task with `orbit task update <task-id> --approve` in `review` (or recover
+    an open `handed_off` claim with
+    `orbit task recover-claim <claim-id> --phase handed_off --status done`, or inspect
+    with `orbit task show <task-id>` outside `review`).
   - a missing review certificate (when named in the refusal reason): inspect the merged PR
     with `gh pr view <number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`.
     Linking again does not clear it. Approve the task directly with
@@ -108,11 +113,18 @@ the task's history. `detail.code` says why the merged PR did not settle the task
     verified check evidence is available.
   - a recorded completion hold, an open operator decision, or a missing review
     certificate (when named in the refusal reason): use the same remedies as
-    `approval_insufficient` above (approve with `orbit task update <task-id> --approve`;
+    `approval_insufficient` above (for a recorded completion hold, approve with
+    `orbit task update <task-id> --approve`, or recover an open `handed_off` claim with
+    `orbit task recover-claim <claim-id> --phase handed_off --status done`;
     inspect and answer the decision using its request ID with
     `orbit decision show <request-id>` and `orbit decision answer <request-id> '<option>'`,
     then settle with `orbit task settle-merged <task-id>`; inspect the merged PR with
     `gh pr view` and approve directly).
+  - a `recover-claim` refusal on an open `handed_off` claim (for example, a matching
+    `completion.hold` rule on a stopped or revoked handoff with no recorded hold): awaits
+    `operator` (`detail.operator_act` `recover_claim`); recover the claim with
+    `orbit task recover-claim <claim-id> --phase handed_off --status done --reason '<reason>' --request '<key>'`,
+    with `orbit task show <id>` in `also`.
   - any other refusal: inspect the task with `orbit task show <id>`, resolve the refusal,
     then retry with `orbit task settle-merged <id>` only while the task remains eligible
     for settlement.

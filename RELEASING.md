@@ -20,7 +20,7 @@ How to cut an Orbit release. Follow the checklist top to bottom. Plugin, npm, si
 You need:
 
 - Actions secrets `ORBIT_RELEASE_SIGNING_KEY_PEM` (signs the checksum manifests) and `TAP_GITHUB_TOKEN` (pushes to `constellation-works/homebrew-tap`).
-- For the macOS desktop app: the six Apple signing and notarization secrets listed in [RB-52](docs/runbooks/RB-52-desktop-release.md#set-up-apple-signing-one-time). Without all six, a release still ships the Linux desktop bundles and skips only macOS. The Linux bundles need no extra secret. Setting the repository variable `ORBIT_DESKTOP_RELEASE` to `false` turns the desktop jobs off for tag pushes. Unset or any other value leaves them on.
+- For the macOS desktop app: the six Apple signing and notarization secrets listed in [RB-52](docs/runbooks/RB-52-desktop-release.md#set-up-apple-signing-one-time). Without all six, a release still ships the Linux desktop bundles and skips only macOS. The Linux bundles need no extra secret. Setting the repository variable `ORBIT_DESKTOP_RELEASE` to exact lowercase `false` turns the desktop jobs off for tag pushes and candidate runs (omitting desktop assets). Unset or any other value (including `False`) leaves them on. Backfills ignore it.
 - npm publish rights on `@orbit-tools` with your OTP. The npm package is published by hand.
 - Permission to create GitHub Releases and to push the validated release commit to `main` (or a repository admin who can make that push).
 
@@ -187,7 +187,7 @@ make release-check
 - If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/release/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
 - Before publication, the local package check packs and inspects the candidate without lifecycle scripts; the local binary check exercises isolated init, credential-origin rejection, explicit `ORBIT_ROOT` discovery and agent authority refusals against `make build`'s output. Neither proves the published download/signature chain. Run the default smoke after npm publication for that proof.
 - If `install.sh` changed, test it locally. The release smoke fetches it from the tag.
-- If this cycle changed `desktop/` or the desktop jobs, prove the Linux desktop legs before tagging: Actions → `Desktop App` → **Run workflow** on the branch you will tag. Its `Release bundle` jobs run `build-desktop`'s Linux legs (`ubuntu-22.04` x86_64 and `ubuntu-22.04-arm` arm64, the same `cargo tauri build --ci --target … -- --locked` command) and check for exactly one `.deb` and one `.AppImage` each. They upload unsigned workflow artifacts and publish nothing.
+- If this cycle changed `desktop/` or the desktop jobs, prove the Linux desktop legs before tagging: Actions → `Desktop App` → **Run workflow** on the branch you will tag. Its `Release bundle` jobs run `build-desktop`'s Linux legs (`ubuntu-22.04` x86_64 and `ubuntu-22.04-arm` arm64, the same `cargo tauri build --ci --target … -- --locked` command) and check for exactly one `.deb` and one `.AppImage` each. They upload unsigned workflow artifacts and publish nothing. The [release candidate](#9c-build-the-release-candidate) in step 9c builds the same legs from the release commit.
 
 ### 6. Create the Orbit task
 
@@ -342,9 +342,64 @@ gh run view "$run" --json jobs --jq '.jobs[] | select(.name | startswith("Test")
 
 Every job whose name starts with `Test` (`Test build`, the three `Test shard` jobs, `Test extra partition` and the `Test partition` jobs) must read `success`. If any reads `skipped`, or the push run is missing or `cancelled`, the tests did not run on this commit. Start CI by hand on the commit and wait for it, as [Get a completed result for a chosen agent-main SHA](docs/development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) describes for `ci.yml`. A dispatch always takes the full scope. Watch it with `gh run watch <run-id> --exit-status`, then check that its `headSha` is the release commit and that its `Test` jobs all read `success`. If `agent-main` has moved past the release commit, that section pins the commit with a `deploy-candidate/*` ref.
 
-Record the run link and the `Test` results in the candidate row of the step 9a record. Do not start step 10 while any `Test` job is skipped.
+No push runs the Mac checks, so start them by hand on the same commit, through the same section, and wait for both to read `success`: `ci-macos.yml` and `desktop-macos.yml`. The label `mac-ci` on the preparation PR runs them earlier, but on the PR head, not on this commit. Only a completed green run on the exact commit counts, never a skipped one.
+
+Record the run links and the `Test` and Mac results in the candidate row of the step 9a record. Do not start step 10 while any `Test` job or Mac check is skipped.
+
+### 9c. Build the release candidate
+
+A tag push used to build for 50 to 90 minutes before it could publish. A release candidate does that work first, so the tag run only checks, signs and publishes. It is optional: a commit without a candidate builds in the tag run.
+
+A candidate builds only the commit it is started on. So once 9b holds, start it on `agent-main` while the release commit is its head, for that commit and its version, then wait for it:
+
+```sh
+release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
+test -n "$release" &&
+gh workflow run release.yml --ref agent-main -f candidate_version=<X.Y.Z> -f candidate_commit="$release"
+```
+
+```sh
+gh run list --workflow release.yml --branch agent-main --event workflow_dispatch --limit 5 --json databaseId,displayTitle,status,conclusion
+```
+
+```sh
+gh run watch <run-id> --exit-status
+```
+
+The run is titled `release candidate <X.Y.Z> <commit>`. `candidate_commit` guards against starting on the wrong commit: a run whose head is another one stops in `Plan release` and builds nothing. The run builds the four CLI archives, the bundled Bubblewrap and — unless `ORBIT_DESKTOP_RELEASE` is exact lowercase `false` — the Linux desktop bundles, runs each archive on its own platform, and keeps every file with its digest in the `orbit-release-candidate` artifact. If a candidate desktop build fails, `record-candidate` does not run and the run produces no usable candidate. It holds no signing or publishing secret and publishes nothing. `install.sh` requires a signature, so it first runs on these files in the tag run.
+
+GitHub keeps the artifact for 14 days, or less where the repository's retention limit is shorter.
+
+**Never re-run a candidate run, and never re-run its failed jobs.** A candidate counts only from its first attempt. To retry, start a new one with the same inputs; when at least one matching run exists on `agent-main`, the tag run reads only the newest run started on `agent-main` for the commit. If the only matching run for the commit was started on another branch, the tag run selects it and refuses its branch instead of building fresh; recover by starting a new candidate on `agent-main` or deleting the matching off-branch run(s) before re-running the tag run (see [§10](#10-tag-and-publish)).
+
+Do not build a candidate when:
+
+- `agent-main` has moved past the release commit. Skip dispatch; a tag with no candidate builds normally. If you already started a candidate and it failed this check, follow [§10](#10-tag-and-publish) for a failed candidate before tagging.
+- Desktop releases are on and all six Apple secrets are set. A candidate holds no signed macOS bundle, so the tag run would refuse it.
 
 ### 10. Tag and publish
+
+With a candidate, do these in order: confirm that the newest candidate run for the release commit is green, tag, then watch the tag run. Its `Plan release` job logs `source=candidate` when it takes those files and `source=build` when the commit has no candidate.
+
+The tag run takes a candidate only when all of these hold:
+
+- the same commit and version as the tag;
+- a `release.yml` run started by hand on `agent-main`, on its first attempt, completed and successful;
+- the run was started on the tagged commit itself;
+- its artifact is present and unexpired, and every file has its recorded digest;
+- it holds exactly the release assets, with the Bubblewrap and libcap sources the tagged build script pins by name and hash;
+- it recorded the same desktop choice (`ORBIT_DESKTOP_RELEASE`) as the tag run sees.
+
+It then writes and signs the checksum manifest over exactly those files, runs `verify-install` on every target and publishes. A candidate for the commit that only half fits stops the run before anything is signed, and the message names what does not fit. The run also stops when it cannot list every release run, because only a complete list shows that the commit has no candidate. Files of a candidate and of a new build are never mixed.
+
+The macOS desktop bundle is signed and notarized, so no candidate holds it. A tag run that has a candidate and would build macOS therefore stops in `Plan desktop bundles`, before anything is signed. A desktop backfill is not affected.
+
+If the tag run stops at a candidate:
+
+- **Still running:** wait for it, then **Re-run all jobs** on the tag run.
+- **List of runs not certain to be complete:** **Re-run all jobs**.
+- **Failed, expired, wrong-branch or otherwise unfit:** either start a new candidate on `agent-main`, wait for it and re-run all jobs, or delete every matching candidate run for the commit (`gh run delete <run-id>`, including any off-branch dispatch when no `agent-main` run exists) and re-run all jobs, which builds as a release without a candidate does.
+- **Apple secrets set:** delete every candidate run for the commit and re-run all jobs.
 
 After the PR merges, tag its merge commit on `agent-main`. This keeps the tag
 on the preparation commit even if later development commits reach the branch:
@@ -551,19 +606,21 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`:
 
 | Job | What it does |
 |---|---|
+| `plan` | Says whether the run publishes, builds a [release candidate](#9c-build-the-release-candidate) or backfills desktop bundles. For a tag push it takes a fitting candidate, builds when the commit has none, and stops on one that only half fits (`scripts/release/release_candidate.py`) |
+| `build-candidate-desktop` / `candidate-install` / `record-candidate` | Candidate runs only: the Linux desktop legs without signing secrets, each CLI archive run on its platform, and the record of every file's digest |
 | `build-release` | `cargo build -p orbit-cli --release --locked` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu`; the x86_64 macOS binary is cross-compiled on `macos-15` and checked with `lipo` |
 | `build-bundled-bwrap` | Builds the static bundled Bubblewrap per architecture in a digest-pinned Alpine image and uploads it with its sources and recipe |
-| `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release), then signs the checksum manifest. [Every installer checks that entry](docs/runbooks/RB-15-release.md#signed-release-version) |
+| `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release), then signs the checksum manifest. For a candidate run, it verifies the candidate and stages its prebuilt Linux desktop bundles (when desktop is enabled) instead of rebuilding them. [Every installer checks that entry](docs/runbooks/RB-15-release.md#signed-release-version) |
 | `verify-install` | Installs the signed candidate on all four native targets, including running the x86_64 macOS candidate on `macos-15-intel`, and checks the packaged version and the signed `orbit-version.txt` entry against the tag |
 | `publish-release` | Rechecks the signature, checksums and tag commit, then creates the release with the tagged `CHANGELOG.md` section for its version as the notes. It refuses a missing or empty section, or one of 125,000 characters or more. Retries refuse an existing release. |
-| `desktop-preflight` | Checks the six Apple secrets and plans the desktop build. Linux is always in the plan. macOS is added only when every secret is present; otherwise the run shows a warning naming the missing ones. Turns the desktop jobs off when `ORBIT_DESKTOP_RELEASE` is `false` |
-| `build-desktop` | Runs `cargo tauri build` in `desktop/` at the tag to make the `.deb` and `.AppImage` for Linux x86_64 and arm64, and, when the secrets are present, a signed, notarized universal macOS `.dmg` |
-| `publish-desktop` | Once `publish-release` has created the release and every planned desktop leg has succeeded, writes `orbit-desktop-version.txt`, signs `orbit-desktop-checksums.txt` over it and exactly the bundles built, and attaches them. A failed Linux leg stops it; a macOS leg the preflight left out does not. Tag pushes, manual backfills, and reruns for the same tag attach one at a time: the publisher already uploading finishes, and a different tag stays independent |
+| `desktop-preflight` | Checks the six Apple secrets and plans the desktop build. Linux is always in the plan. macOS is added only when every secret is present; otherwise the run shows a warning naming the missing ones. Turns the desktop jobs off on tag pushes when `ORBIT_DESKTOP_RELEASE` is exact lowercase `false` (unset or any other value leaves them on; backfills ignore it). On a tag push reusing a candidate, if desktop is enabled and all six Apple secrets are set, `desktop-preflight` fails before `prepare-release` and blocks CLI signing and publication |
+| `build-desktop` | For fresh tag builds and manual backfills only: runs `cargo tauri build` in `desktop/` at the tag to make the `.deb` and `.AppImage` for Linux x86_64 and arm64, and, when the secrets are present, a signed, notarized universal macOS `.dmg`. Skipped when reusing a candidate |
+| `publish-desktop` | Separately writes `orbit-desktop-version.txt`, signs `orbit-desktop-checksums.txt` over it and the bundles being attached, and uploads them. On a fresh tag build, it runs after `publish-release` and every planned `build-desktop` leg succeed; when reusing a candidate, it runs after `publish-release` using the candidate's staged Linux bundles (`build-desktop` is skipped); on a backfill, it runs after `build-desktop` against the existing release. A failed Linux leg stops it; a macOS leg the preflight left out does not. Tag pushes, manual backfills, and reruns for the same tag attach one at a time: the publisher already uploading finishes, and a different tag stays independent |
 | `bump-homebrew-tap` | Updates `Formula/orbit.rb` in `constellation-works/homebrew-tap` (macOS only; Linux uses `install.sh`) |
 | `smoke-install-macos` / `smoke-install-ubuntu` | Installs from the tag's `install.sh` and runs `orbit --version` |
 | `smoke-install-ubuntu-2204-bundled-bwrap` | Removes host Bubblewrap on Ubuntu 22.04 to reach the installer fallback, then checks the bundled binary is installed and passes the capability probe |
 
-A release that shipped without desktop bundles, such as v0.29.0, can get its missing desktop assets afterwards from the workflow's manual run: Actions → `release` → **Run workflow**, with `tag` set to the existing release tag. It runs only the desktop jobs, builds the tag's source with the current workflow, and attaches missing assets under the same rules. It refuses a tag without a GitHub Release, and it ignores `ORBIT_DESKTOP_RELEASE`. See the [runbook](docs/runbooks/RB-15-release.md#desktop-backfill).
+A release that shipped without desktop bundles, such as v0.29.0, can get its missing desktop assets afterwards from the workflow's manual run: Actions → `release` → **Run workflow**, with `tag` set to the existing release tag. It runs `plan` and then the desktop jobs (`desktop-preflight`, `build-desktop`, `publish-desktop`) with no CLI jobs, builds the tag's source with the current workflow, and attaches missing assets under the same rules. It refuses a tag without a GitHub Release, and it ignores `ORBIT_DESKTOP_RELEASE`. See the [runbook](docs/runbooks/RB-15-release.md#desktop-backfill).
 
 npm isn't published from CI. The separate `smoke-npm-install.yml` workflow runs weekly, on every tag, and on demand.
 
@@ -571,7 +628,7 @@ Common failures:
 
 - **`--locked` build fails:** `Cargo.lock` wasn't refreshed. Fix it in the next patch.
 - **Homebrew step fails:** `TAP_GITHUB_TOKEN` expired, or tap branch protection rejected the push.
-- **Desktop job fails:** the CLI release has already published, so nothing is blocked. A missing Apple secret skips only the macOS leg, and the preflight's warning names it. An expired certificate or a revoked app-specific password shows up as a signing or notarization error. Fix a broken secret and re-run the failed jobs: `publish-desktop` adds only missing assets, hashing downloaded published bundles even if a rebuild differs. It uploads the checksum manifest and signature last; a complete retry verifies them without uploading again. Conflicting metadata from an older partial upload requires a new release rather than replacement assets. A release that published a Linux-only manifest can't gain a macOS bundle later, because that is a manifest conflict by design: macOS ships in the next release. Tag pushes, backfills, and reruns of the same tag share one queue, so a later attempt waits for the publisher already uploading and then applies that conflict check before it adds a disk image. A version mismatch means `desktop/Cargo.toml` wasn't bumped, so fix it in the next patch.
+- **Desktop job fails:** depends on which path ran. On a fresh tag build or backfill, `build-desktop` and `publish-desktop` failures never block CLI publication (a fresh tag's CLI release does not wait on them; a backfill updates an existing release). On a candidate run, a failed `build-candidate-desktop` job prevents `record-candidate` from recording a usable candidate. On a tag push reusing a candidate, a candidate-specific `desktop-preflight` failure — such as desktop enabled with all six Apple secrets set — stops `prepare-release`, `verify-install` and `publish-release`, blocking CLI signing and publication until resolved. Desktop checksums are signed separately in `publish-desktop`, after `publish-release` succeeds (or after `build-desktop` on a backfill). A missing Apple secret skips only the macOS leg, and the preflight's warning names it. An expired certificate or a revoked app-specific password shows up as a signing or notarization error. Fix a broken secret and re-run the failed jobs: `publish-desktop` adds only missing assets, hashing downloaded published bundles even if a rebuild differs. It uploads the checksum manifest and signature last; a complete retry verifies them without uploading again. Conflicting metadata from an older partial upload requires a new release rather than replacement assets. A release that published a Linux-only manifest can't gain a macOS bundle later, because that is a manifest conflict by design: macOS ships in the next release. Tag pushes, backfills, and reruns of the same tag share one queue, so a later attempt waits for the publisher already uploading and then applies that conflict check before it adds a disk image. A version mismatch means `desktop/Cargo.toml` wasn't bumped, so fix it in the next patch.
 - **Installer smoke fails:** there's a regression in the tagged `install.sh`.
 - **npm smoke red after publish:** either the tagged script speaks an old CLI contract, or the published artifact is bad. Triage with the [runbook](docs/runbooks/RB-15-release.md#npm-install-smoke-two-artifacts). Fix a script-only problem on `agent-main` without a patch release, and don't re-dispatch the old tag after the script has moved on.
 

@@ -188,6 +188,9 @@ const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
             "The pull request conflicts with newer work"
         }
         DeliveryRefusal::CompletionHeld => "The work is finished and needs a person's approval",
+        DeliveryRefusal::TaskHeld => {
+            "The work is finished and waits until the task's hold is released"
+        }
         DeliveryRefusal::RequirementsUnsatisfied => "A required review or check has not passed yet",
         DeliveryRefusal::BaseChecksPending => {
             "A check failed, and Orbit waits to see whether it fails on the base branch too"

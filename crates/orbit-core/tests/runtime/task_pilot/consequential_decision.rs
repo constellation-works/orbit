@@ -6,8 +6,9 @@
 //! implementation choices. The incidents are an open ownership policy
 //! [ORB-21111], a later resolution of that same choice [ORB-23274], an
 //! affirmative "not only ... but also ..." that must still resolve [ORB-23299],
-//! and a surface the stop rule reaches that the spec did not enumerate
-//! [ORB-21174].
+//! a surface the stop rule reaches that the spec did not enumerate
+//! [ORB-21174], and a predicative or plural open ownership-policy phrasing
+//! that must still hold promotion.
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
@@ -380,6 +381,143 @@ fn unprefixed_markdown_table_rows_do_not_share_resolution_cues() {
     );
 }
 
+fn ambiguous_open_markers_hold_ownership() {
+    let workspace = Workspace::new();
+
+    // Give up the fork-evidence exception. A following verb can also follow
+    // the parameter of an open policy, so ambiguity must keep the hold.
+    let quoted = filed(
+        &workspace,
+        "The replacement list at \
+         `crates/orbit-core/assets/skills/orbit-orchestrate/references/run-debugging-no-edit-rerun.md:13\u{2013}37` \
+         gives the walk bounds and says undecided fork evidence does not establish candidate ownership.",
+    );
+    assert_holds(
+        &assess(&workspace, &quoted, json!([])),
+        "the ownership choice",
+        "a following verb alone cannot clear an open-marker hold",
+    );
+    assert_public_hold(&workspace, &quoted, "the ownership choice");
+
+    let mixed = filed(
+        &workspace,
+        "Undecided fork evidence does not establish candidate ownership, \
+         and the ownership policy is undecided.",
+    );
+    assert_holds(
+        &assess(&workspace, &mixed, json!([])),
+        "the ownership policy",
+        "a real open ownership policy in the same sentence must still hold",
+    );
+    assert_public_hold(&workspace, &mixed, "the ownership policy");
+
+    let open_question = filed(
+        &workspace,
+        "An undecided question is blocking the ownership policy.",
+    );
+    assert_holds(
+        &assess(&workspace, &open_question, json!([])),
+        "the ownership policy",
+        "an undecided decision noun before a clause verb must still hold",
+    );
+    assert_public_hold(&workspace, &open_question, "the ownership policy");
+}
+
+fn predicative_and_plural_open_policy_phrasing_holds() {
+    let workspace = Workspace::new();
+
+    let left_until = filed(
+        &workspace,
+        "The ownership policy was left undecided until the team can agree.",
+    );
+    assert_holds(
+        &assess(&workspace, &left_until, json!([])),
+        "the ownership policy",
+        "predicative undecided before a subordinate clause must hold",
+    );
+    assert_public_hold(&workspace, &left_until, "the ownership policy");
+
+    let still_because = filed(
+        &workspace,
+        "Leave the ownership policy still undecided because callers will decide.",
+    );
+    assert_holds(
+        &assess(&workspace, &still_because, json!([])),
+        "the ownership policy",
+        "an adverb between the policy noun and undecided must still hold",
+    );
+    assert_public_hold(&workspace, &still_because, "the ownership policy");
+
+    let left_while = filed(
+        &workspace,
+        "The retry policy is left unsettled while callers can choose.",
+    );
+    assert_holds(
+        &assess(&workspace, &left_while, json!([])),
+        "the policy choice",
+        "predicative unsettled before a subordinate clause must hold",
+    );
+    assert_public_hold(&workspace, &left_while, "the policy choice");
+
+    let plural = filed(
+        &workspace,
+        "Undecided policies are blocking the ownership policy.",
+    );
+    assert_holds(
+        &assess(&workspace, &plural, json!([])),
+        "the ownership policy",
+        "plural policies before a clause verb must still hold",
+    );
+    assert_public_hold(&workspace, &plural, "the ownership policy");
+}
+
+fn open_ownership_and_policy_choices_hold_when_a_verb_follows() {
+    let workspace = Workspace::new();
+    for (description, decision) in [
+        (
+            "The undecided retry limit is the last open question in the retry policy.",
+            "the policy choice",
+        ),
+        (
+            "We left ownership of retries unsettled pending a vote that will decide it.",
+            "the ownership choice",
+        ),
+        (
+            "The retention policy has two undecided parameters that must be set before launch.",
+            "the policy choice",
+        ),
+        (
+            "We left ownership of retries unsettled today until the team can agree.",
+            "the ownership choice",
+        ),
+        (
+            "The retention policy has two undecided parameters before launch that must be set.",
+            "the policy choice",
+        ),
+        (
+            "The retry policy, still unsettled pending a vote that will decide it.",
+            "the policy choice",
+        ),
+        (
+            "The retry policy: only unsettled parameters will block launch.",
+            "the policy choice",
+        ),
+        (
+            "The retry and timeout policies remain undecided.",
+            "the policy choice",
+        ),
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(&assess(&workspace, &task, json!([])), decision, description);
+        assert_public_hold(&workspace, &task, decision);
+    }
+
+    let negated = "No policies are undecided.";
+    let task = filed(&workspace, negated);
+    assert_no_consequential_hold(&assess(&workspace, &task, json!([])), negated);
+    assert_public_clear(&workspace, &task);
+}
+
 fn filed(workspace: &Workspace, description: &str) -> Task {
     task::add_task(
         &workspace.runtime,
@@ -517,4 +655,7 @@ crate::scenario_table!(
     wrapped_stop_and_report_convention_does_not_hold,
     omitted_subject_stops_at_table_cell_separator,
     unprefixed_markdown_table_rows_do_not_share_resolution_cues,
+    ambiguous_open_markers_hold_ownership,
+    predicative_and_plural_open_policy_phrasing_holds,
+    open_ownership_and_policy_choices_hold_when_a_verb_follows,
 );

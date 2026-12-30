@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::conclusion::conclusion_root;
-use super::send::{RerunPurpose, RerunSend, admit_rerun, send_reserved_rerun};
+use super::send::{
+    ObservedSendRecovery, RerunPurpose, RerunSend, admit_rerun, has_unanswered_send_failure,
+    observed_send_recovery, retry_observed_send, send_reserved_rerun,
+};
 use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::log_signature;
@@ -35,13 +38,37 @@ pub(in crate::executor::automation::vcs) struct RerunLanding<'a> {
     pub(in crate::executor::automation::vcs) deadline_ms: u64,
 }
 
+/// The reserved unattributed classification rerun on `head` whose send failed
+/// without a matching answered receipt yet, if any.
+pub(in crate::executor::automation::vcs::checks) fn pending_classification_send_failure(
+    history: &[orbit_types::task::TaskHistoryEntry],
+    head: &str,
+) -> Option<CiRerunPlan> {
+    history
+        .iter()
+        .filter_map(CiRerunPlan::from_reservation_entry)
+        .filter(|plan| {
+            plan.head_sha == head
+                && plan
+                    .roots
+                    .iter()
+                    .all(|root| root.classification == "unattributed")
+                && has_unanswered_send_failure(history, plan)
+        })
+        .max_by_key(|plan| plan.run_attempt)
+}
+
 /// [model ranking §5.1] Rerun a failed set once on its unchanged head when no
 /// evidence has established its cause yet, so the second result can tell a
 /// flaky failure from the head's own. Every failed job must be in one
 /// workflow run; the provider adapter authenticates the set exactly as for a
 /// flaky retry, and the shared one-rerun budget of the head is reserved
-/// before the send. `Ok(None)` when the set is not eligible or the budget
-/// is already spent; the caller then keeps its own route.
+/// before the send. `CiRerunStep::NotEligible` when the set is not eligible or
+/// the budget is already spent without a recoverable failed send; the caller
+/// then keeps its own route. When `pending_failed_send` is supplied, a
+/// recorded failed send for that unattributed reservation is recovered under
+/// the same reservation and delay instead of falling back to candidate
+/// attribution.
 pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
@@ -49,7 +76,8 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
     target: RerunLanding<'_>,
     handoff: Option<&str>,
     failed: &[FailedJob],
-) -> Result<Option<(Box<CiRerunPlan>, bool)>, OrbitError> {
+    pending_failed_send: Option<&CiRerunPlan>,
+) -> Result<CiRerunStep, OrbitError> {
     let RerunLanding {
         workspace,
         tasks,
@@ -58,19 +86,25 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
         base_branch,
         deadline_ms,
     } = target;
+    let pending_wait = |pending: &CiRerunPlan| {
+        CiRerunStep::ReservedWait(format!(
+            "CI retry was reserved for run {} attempt {} on head {}; waiting for the failed send outcome before attributing the original attempt",
+            pending.run_id, pending.run_attempt, pending.head_sha
+        ))
+    };
     let (Some(head), Some(pr), Some(branch)) = (
         status.head_sha.as_deref(),
         status.number,
         status.head_branch.as_deref(),
     ) else {
-        return Ok(None);
+        return Ok(pending_failed_send.map_or(CiRerunStep::NotEligible, pending_wait));
     };
     let runs = failed.iter().map(|job| job.run_id).collect::<BTreeSet<_>>();
     let [Some(run_id)] = runs.into_iter().collect::<Vec<_>>()[..] else {
-        return Ok(None);
+        return Ok(pending_failed_send.map_or(CiRerunStep::NotEligible, pending_wait));
     };
     if failed.iter().any(|job| job.signature.is_empty()) {
-        return Ok(None);
+        return Ok(pending_failed_send.map_or(CiRerunStep::NotEligible, pending_wait));
     }
     let roots = failed
         .iter()
@@ -94,18 +128,42 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
     };
     let plan = match authenticated_plan(host, &request) {
         Ok(Ok(plan)) => plan,
-        Ok(Err(PlanError::Mismatch)) => return Ok(None),
+        Ok(Err(PlanError::Mismatch)) => {
+            return Ok(pending_failed_send.map_or(CiRerunStep::NotEligible, pending_wait));
+        }
         Ok(Err(PlanError::Unreadable(error))) | Err(error) => return Err(error),
     };
     match host.admit_ci_rerun(tasks, handoff, &plan, now_ms()?)? {
         CiRerunAdmission::Reserved => {
             match send_reserved_rerun(host, workspace, tasks, handoff, &plan, deadline_ms, 1)? {
-                RerunSend::Answered => Ok(Some((Box::new(plan), true))),
-                RerunSend::UnknownOutcome => Ok(Some((Box::new(plan), false))),
-                RerunSend::NotSent => Ok(None),
+                RerunSend::Answered => Ok(CiRerunStep::Acted {
+                    plan: Box::new(plan),
+                    answered: true,
+                }),
+                RerunSend::UnknownOutcome => Ok(CiRerunStep::Acted {
+                    plan: Box::new(plan),
+                    answered: false,
+                }),
+                RerunSend::NotSent => {
+                    Ok(pending_failed_send.map_or(CiRerunStep::NotEligible, pending_wait))
+                }
             }
         }
-        _ => Ok(None),
+        CiRerunAdmission::Observe(previous)
+            if plan.run_id == previous.run_id
+                && plan.run_attempt == previous.run_attempt
+                && *previous == plan =>
+        {
+            match observed_send_recovery(host, tasks, &previous)? {
+                ObservedSendRecovery::Stop(reason) => Ok(CiRerunStep::SendFailed(reason)),
+                ObservedSendRecovery::Wait(reason) => Ok(CiRerunStep::ReservedWait(reason)),
+                ObservedSendRecovery::Retry => {
+                    retry_observed_send(host, workspace, tasks, handoff, plan, deadline_ms)
+                }
+                ObservedSendRecovery::Observe => Ok(CiRerunStep::NotEligible),
+            }
+        }
+        _ => Ok(CiRerunStep::NotEligible),
     }
 }
 

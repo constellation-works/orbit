@@ -9,6 +9,7 @@ import { fmtShare, formatForecastHours, formatForecastQuantileRange, formatForec
 // An older forecast omits review-mode coverage. Its sampling table keeps these
 // labels. A response that reports the new fields uses REVIEW_BASIS_LABELS, so
 // a mode-preserving widening never reads the same as dropping the review mode.
+// compat-until: 2026-11-25 (93aaef3fe2e0)
 const LEGACY_BASIS_LABELS = { cell: "cell", complexity: "complexity", workspace: "workspace", none: "no history" };
 const REVIEW_BASIS_LABELS = {
   cell: "same complexity, crew and review mode",

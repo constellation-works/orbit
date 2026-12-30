@@ -64,16 +64,13 @@ pub(crate) fn record_direct_landing_intent(
     let evidence_digest =
         digest(&serde_json::to_vec(request).map_err(|e| OrbitError::InvalidInput(e.to_string()))?);
 
-    let (identity, evidence_reference) = match &request.handoff_id {
-        Some(handoff_id) => (handoff_id, format!("handoff:{handoff_id}:local-landing")),
-        None => (
-            &request.run_id,
-            format!("run:{}:direct-landing", request.run_id),
-        ),
+    let evidence_reference = match &request.handoff_id {
+        Some(handoff_id) => format!("handoff:{handoff_id}:local-landing"),
+        None => format!("run:{}:direct-landing", request.run_id),
     };
 
     let delivery = Delivery {
-        key: format!("direct:{repository}:{}:{identity}", request.branch),
+        key: delivery_key(&repository, request),
         repository,
         branch: request.branch.clone(),
         before,
@@ -89,6 +86,29 @@ pub(crate) fn record_direct_landing_intent(
         .stored()
         .sqlite_store()?
         .write(|tx| record_delivery_intent(tx, &delivery))
+}
+
+/// Remove the intent [`record_direct_landing_intent`] retained for `request`,
+/// whose branch never moved. An intent for other commits stays.
+pub(crate) fn withdraw_direct_landing_intent(
+    runtime: &Run,
+    request: &DirectLandingRequest,
+) -> Result<(), OrbitError> {
+    let source = Source::new(&runtime.base().paths().repo_root, runtime.base().env());
+    let (repository, _) = source
+        .local_head(&request.branch)
+        .map_err(automation_error_to_orbit)?;
+    let key = delivery_key(&repository, request);
+    runtime.stored().sqlite_store()?.write(|tx| {
+        tx.automation()
+            .delete_delivery_intent(&key, &request.after_commit)
+    })
+}
+
+/// A handoff names its landing by itself, any other delivery by its run.
+fn delivery_key(repository: &str, request: &DirectLandingRequest) -> String {
+    let identity = request.handoff_id.as_ref().unwrap_or(&request.run_id);
+    format!("direct:{repository}:{}:{identity}", request.branch)
 }
 
 pub(super) fn observe(

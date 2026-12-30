@@ -1025,6 +1025,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/architecture/test-check-unused-dependencies.py"
   run_guard "$repo_root/scripts/architecture/test-check-sandbox-test-support.py"
   run_guard "$repo_root/scripts/release/test-release-workflow.py"
+  run_guard "$repo_root/scripts/release/test-release-candidate.py"
   run_guard "$repo_root/scripts/pilot-fixtures/test-pilot-fixtures.py"
   run_guard "$repo_root/scripts/release/test-release-promotion.py"
   run_guard "$repo_root/scripts/release/test-release-readiness-adapter.py"

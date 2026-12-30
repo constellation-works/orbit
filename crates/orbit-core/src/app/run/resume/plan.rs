@@ -392,6 +392,13 @@ fn plan_resume(
     let check_evidence_held =
         held_refusal(&source) == Some(DeliveryRefusal::CheckEvidenceInconclusive);
     let merge_quota_held = held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
+    // What else may have stopped the delivery during the wait, the merge step
+    // a resume goes back to does not ask. A person finishes it instead.
+    // The insert asks the same again, in its own transaction.
+    rt.stored()
+        .stores()
+        .jobs()
+        .refuse_resume_past_task_hold(source_run_id)?;
     // A moving-base yield is resumable through the same certified
     // checkpoints; recovery attempts are scoped to the new run.
     let base_chase_held = held_refusal(&source) == Some(DeliveryRefusal::BaseChaseExhausted);

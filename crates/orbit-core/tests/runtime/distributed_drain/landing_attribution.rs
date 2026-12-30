@@ -423,6 +423,19 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
     git(repo, &["commit", "-q", "-m", "Owner-local candidate"]);
     let after = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
     git(repo, &["checkout", "-q", "main"]);
+    // An unsent landing takes its intent back, so the same candidate can
+    // record one from a base that moved on meanwhile.
+    let unsent = DirectLandingRequest {
+        run_id: "jrun-unsent".into(),
+        branch: "main".into(),
+        before_commit: git(repo, &["rev-parse", "main~1"]).trim().to_string(),
+        after_commit: after.clone(),
+        task_ids: vec![owner_local.clone()],
+        handoff_id: Some("handoff-local".into()),
+    };
+    let host = orbit_core::test_support::EngineHost::new(owner);
+    host.record_direct_landing_intent(&unsent).unwrap();
+    host.withdraw_direct_landing_intent(&unsent).unwrap();
     for run_id in ["jrun-landing", "jrun-landing-retry"] {
         orbit_core::test_support::EngineHost::new(owner)
             .record_direct_landing_intent(&DirectLandingRequest {

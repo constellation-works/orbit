@@ -405,7 +405,7 @@ Runs 2 and 3 together had 0 cache hits in 624 cacheable compiles. The paths of t
 
 ## Build on native Windows
 
-`.cargo/config.toml` sets `build.rustc-wrapper` to `scripts/build/rustc-compiler-cache.sh`, a bash script that cargo cannot execute on `x86_64-pc-windows-msvc`. Cargo config has no per-OS wrapper setting. So a native Windows build (not supported or checked in CI) disables the wrapper with an empty override:
+`.cargo/config.toml` sets `build.rustc-wrapper` to `scripts/build/rustc-compiler-cache.sh`, a bash script that cargo cannot execute on `x86_64-pc-windows-msvc`. Cargo config has no per-OS wrapper setting. So a native Windows build disables the wrapper with an empty override (native Windows is unsupported with no required CI check; the manually started `windows-check.yml` workflow sets that override — see [Compile for Windows by hand](../development/hosted-ci.md#compile-for-windows-by-hand)):
 
 ```powershell
 $env:CARGO_BUILD_RUSTC_WRAPPER = ""

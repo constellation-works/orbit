@@ -1377,6 +1377,7 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
             );
             assert_eq!(agent_next["command"], cmd, "{code}: command stays intact");
             let hold = orbit_core::app::run::ReviewHold {
+                task_held: false,
                 kind: orbit_core::app::run::ReviewHoldKind::DeliveryHold,
                 code: Some(code.into()),
                 rule: None,
@@ -1412,6 +1413,7 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
             );
             if source_repair || code == "delivery_pr_draft" {
                 let hold = orbit_core::app::run::ReviewHold {
+                    task_held: false,
                     kind: orbit_core::app::run::ReviewHoldKind::DeliveryHold,
                     code: Some(code.into()),
                     rule: None,

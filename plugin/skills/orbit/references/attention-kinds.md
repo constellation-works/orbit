@@ -26,6 +26,8 @@ For other delivery holds, an operator reader gets `next.tool` `orbit.run` `show`
 
 An explicit source-repair run, which generic resume refuses, gets one-attempt recovery guidance in `next.summary` only when held on one of those two codes. Every other hold, on any run, keeps its refusal's own next step.
 
+For `delivery_task_held`, `reason` carries the hold and `next` releases it. That is for whoever set the hold or the operator, never a way to get a merge.
+
 A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task when no claim is open. On one task, delivery holds precede completion holds, which precede unmet-criteria holds.
 
 While an open `handed_off` claim blocks approval (for `completion_hold`, `unmet_criteria_held`, or `approval`), `next` names `orbit --workspace '<ws>' task settle-merged <id>` with `orbit.task.recover` `recover_claim` (`--phase handed_off --status done`) in `also`, or names `recover_claim` directly for a non-PR/local candidate.
@@ -55,9 +57,10 @@ A `settlement_refused` item carries optional `detail.operator_act` when a specif
 | `detail.operator_act` | Condition | `next` remedy |
 |---|---|---|
 | `check_proof` | The reason says `required checks lack passing proof` or `lacks passing hosted checks`. | Inspect the merged PR checks (`gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`), with direct `orbit.task.update` (`--approve`), `orbit task settle-merged <id>` and `orbit.task.show` in `also`. |
-| `completion_hold` | A current completion hold is active and the reason names it by its summary or says `The operator answers the hold:`. | `orbit.task.update` (`orbit task update <id> --approve`), with `orbit.task.show` in `also`. |
+| `completion_hold` | A current completion hold is active and the reason names it by its summary or says `The operator answers the hold:`. | `orbit.task.update` (`orbit task update <id> --approve`), or `orbit.task.recover` (`orbit task recover-claim <claim_id> --phase handed_off --status done --reason '<reason>' --request '<key>'`) when an open `handed_off` claim protects the task, with `orbit.task.show` in `also`. |
 | `open_decision` | The reason says `an operator decision is still open` or `The operator answers the decision`, and a current open request awaits the operator. | `orbit.decision` `show` (`orbit decision show <decision_id>`), with allowed `orbit decision answer` commands, `orbit task settle-merged <id>` and `orbit.task.show` in `also`. |
 | `review_certificate` | The reason says `the required review does not cover` the merged head. | Inspect the merged PR (`gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`); linking again does not clear it. Direct `orbit.task.update` (`--approve`, certifying no head), `orbit task settle-merged <id>` and `orbit.task.show` are in `also`. |
+| `recover_claim` | No row above applies, the reason names `recover-claim`, and an open `handed_off` claim protects the task (for example, a matching `completion.hold` rule on a stopped or revoked handoff). | `orbit.task.recover` (`orbit task recover-claim <claim_id> --phase handed_off --status done --reason '<reason>' --request '<key>'`), with `orbit.task.show` in `also`. |
 | _(absent)_ | No row above applies. | `orbit task settle-merged <id>` in `next`, with `orbit.task.show` in `also`; the item awaits `agent`. |
 
 While `detail.operator_act` is present, `awaits` is `operator`. When it clears, for example after the decision is answered,
@@ -69,7 +72,7 @@ For `approval_insufficient`, `next` matches what actually clears the refusal:
 
 - Recorded completion hold named by `The operator answers the hold:`: the same remedy as the `completion_hold` row above (or `orbit task settle-merged <id>` once the hold is no longer active).
 - Open decision: the same remedy as the `open_decision` row above (or `orbit task settle-merged <id>` once the decision is no longer open).
-- Matched `completion.hold` rule: `orbit task update <id> --delivery-pr <pr_number> --delivery-head <head_sha>`, with `orbit.task.show` in `also`.
+- Matched `completion.hold` rule: for a manual or session-linked delivery, `orbit task update <id> --delivery-pr <pr_number> --delivery-head <head_sha>`, with `orbit.task.show` in `also`. When Orbit already recorded a managed delivery (where `--delivery-pr` is refused), `orbit.task.update` (`orbit task update <id> --approve`) in `review` (or `orbit.task.recover` `recover_claim` if a `handed_off` claim is open, or `orbit.task.show` outside `review`), with `orbit.task.show` in `also`.
 - Missing review certificate: the same remedy as the `review_certificate` row above.
 - Any other `approval_insufficient` refusal: `orbit.task.show`, with `orbit task settle-merged <id>` in `also`.
 

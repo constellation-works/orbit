@@ -10,6 +10,7 @@
 //! unreadable evidence spends nothing, branch updates verify against the merged
 //! base [ORB-15970], and cached heads require a fresh base fetch [ORB-15976].
 
+mod held_task;
 mod log_read;
 
 use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
@@ -42,11 +43,12 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_fixture::LocalIntegration;
+use crate::held_fixture::{self, LastRead};
 use crate::pr_landing::host;
 
 macro_rules! scenario_family {
@@ -104,6 +106,10 @@ struct LandingHost {
     record_errors: Mutex<VecDeque<RecordError>>,
     /// Errors the owner returns, in order, for the next context reads.
     context_errors: Mutex<VecDeque<OrbitError>>,
+    held: AtomicBool,
+    unreadable: AtomicBool,
+    /// Found by the reads that follow the next recorded landing intent.
+    at_intent: Mutex<Option<LastRead>>,
 }
 
 impl LandingHost {
@@ -139,8 +145,11 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for LandingHost {
-        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
-            Ok(unheld_task())
+        fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
+            if self.unreadable.load(Ordering::SeqCst) {
+                return Err(OrbitError::Store("task record is damaged".into()));
+            }
+            Ok(held_fixture::task(id, self.held.load(Ordering::SeqCst)))
         }
 
         fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
@@ -153,6 +162,19 @@ impl_test_host! {
         ) -> Result<(), OrbitError> {
             let tip = git_rev(&self.repo, "main");
             self.intents.lock().unwrap().push((req.clone(), tip));
+            match self.at_intent.lock().unwrap().take() {
+                Some(LastRead::Held) => self.held.store(true, Ordering::SeqCst),
+                Some(LastRead::Unreadable) => self.unreadable.store(true, Ordering::SeqCst),
+                None => {}
+            }
+            Ok(())
+        }
+
+        fn withdraw_direct_landing_intent(
+            &self,
+            req: &DirectLandingRequest,
+        ) -> Result<(), OrbitError> {
+            self.intents.lock().unwrap().retain(|(kept, _)| kept != req);
             Ok(())
         }
     }
@@ -439,6 +461,10 @@ enum UpdateShape {
 #[derive(Default)]
 struct ForgeState {
     head: String,
+    held: bool,
+    task_unreadable: bool,
+    /// Found by the reads that follow the next recorded merge intent.
+    at_intent: Option<LastRead>,
     merged: bool,
     merge_in_progress: Option<bool>,
     /// When set, the Nth `pr.status` after the in-progress merge response
@@ -1062,8 +1088,12 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for FakeForge {
-        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
-            Ok(unheld_task())
+        fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
+            let state = self.state.lock().unwrap();
+            if state.task_unreadable {
+                return Err(OrbitError::Store("task record is damaged".into()));
+            }
+            Ok(held_fixture::task(id, state.held))
         }
 
         fn apply_task_automation_update(
@@ -1138,7 +1168,15 @@ impl_test_host! {
                 self.push_history(history_row("owner-landing", "claim_merge_intent", Some(note)));
             };
             match &update.step {
-                PublishIntent { intent_id } => record_intent(intent_id, false),
+                PublishIntent { intent_id } => {
+                    record_intent(intent_id, false);
+                    let mut state = self.state.lock().unwrap();
+                    match state.at_intent.take() {
+                        Some(LastRead::Held) => state.held = true,
+                        Some(LastRead::Unreadable) => state.task_unreadable = true,
+                        None => {}
+                    }
+                }
                 ResolveIntent { intent_id, .. } => record_intent(intent_id, true),
                 _ => {}
             }
@@ -1384,6 +1422,9 @@ fn owner_checkout(repo: &Path) -> LandingHost {
         intents: Mutex::default(),
         record_errors: Mutex::default(),
         context_errors: Mutex::default(),
+        held: AtomicBool::default(),
+        unreadable: AtomicBool::default(),
+        at_intent: Mutex::default(),
     }
 }
 
@@ -2026,6 +2067,9 @@ fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutati
         intents: Mutex::default(),
         record_errors: Mutex::default(),
         context_errors: Mutex::default(),
+        held: AtomicBool::default(),
+        unreadable: AtomicBool::default(),
+        at_intent: Mutex::default(),
     };
     land(&next).expect("the next attempt reconciles the landed candidate");
     assert!(
@@ -4448,6 +4492,7 @@ scenario_family! {
         a_check_failure_whose_evidence_cannot_be_read_spends_nothing,
         a_required_aggregate_failure_is_classified_from_its_source_annotations,
         a_failed_rerun_request_records_error_and_settles_without_blaming_base,
+        an_unattributed_classification_failed_rerun_recovers_under_same_reservation,
 }
 
 #[cfg(unix)]
@@ -5691,6 +5736,221 @@ fn land_with_logical_clock(
         },
     );
     (outcome, waited.get() / 1000)
+}
+
+fn an_unattributed_classification_failed_rerun_recovers_under_same_reservation() {
+    let secret = "super-secret-class-token-987654";
+    let padding = "y".repeat(700);
+    let raw_error =
+        format!("gh run rerun failed: Authorization: Bearer {secret}\nHTTP 503 {padding}");
+    let assert_recorded_failure = |forge: &FakeForge, expected_attempts: &[u32], label: &str| {
+        let notes = forge.history_notes("ci_check_rerun_send_failed");
+        assert_eq!(notes.len(), expected_attempts.len(), "{label}: {notes:?}");
+        for (note, attempt) in notes.iter().zip(expected_attempts) {
+            assert_eq!(
+                note["attempt"].as_u64(),
+                Some(u64::from(*attempt)),
+                "{label}: {note}"
+            );
+            assert_eq!(note["run_id"].as_u64(), Some(1), "{label}: {note}");
+            assert_eq!(note["run_attempt"].as_u64(), Some(1), "{label}: {note}");
+            assert_eq!(note["pr_number"].as_u64(), Some(42), "{label}: {note}");
+            let err = note["error"].as_str().expect("redacted error text");
+            assert!(!err.contains(secret), "{label}: secret leaked: {err}");
+            assert!(err.len() <= 512, "{label}: unbounded error: {err}");
+        }
+    };
+
+    // 1a. Failed classification rerun request that DID start and passed.
+    {
+        let label = "unattributed_failed_request_started_and_passed";
+        let (_sb, forge, head, base) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, CANDIDATE_ERROR));
+        forge.job(&base, passed(2, 21));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let observer = Rc::clone(&forge);
+        let head_copy = head.clone();
+        let (outcome, _waited) = land_with_logical_clock(forge.as_ref(), 300, 15, move |secs| {
+            if secs == 15 {
+                observer.with_state(|s| {
+                    let mut started = passed(1, 12);
+                    started.run_attempt = 2;
+                    started.event = "pull_request";
+                    s.job_times.insert(12, (at("14:02"), at("14:03")));
+                    s.jobs.insert(head_copy.clone(), started);
+                });
+            }
+        });
+        assert_landed(outcome, label);
+        forge.assert_sent("ci.rerun_failed", 1, label);
+        let reservations = forge
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(CiRerunPlan::from_reservation_entry)
+            .collect::<Vec<_>>();
+        assert_eq!(reservations.len(), 1, "{label}");
+        assert_eq!(
+            reservations[0].roots[0].classification, "unattributed",
+            "{label}: must exercise the unattributed classification path"
+        );
+        assert_eq!(forge.history_count("ci_check_rerun"), 0, "{label}");
+        assert_recorded_failure(&forge, &[1], label);
+    }
+
+    // 1b. Failed classification rerun request that DID start and failed again at attempt 2:
+    // attributes candidate on the advanced attempt without sending again.
+    {
+        let label = "unattributed_failed_request_started_and_failed_at_attempt_2";
+        let (_sb, forge, head, base) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, CANDIDATE_ERROR));
+        forge.job(&base, passed(2, 21));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let observer = Rc::clone(&forge);
+        let head_copy = head.clone();
+        let (outcome, _waited) = land_with_logical_clock(forge.as_ref(), 300, 15, move |secs| {
+            if secs == 15 {
+                observer.with_state(|s| {
+                    let mut started = failed(1, 12, CANDIDATE_ERROR);
+                    started.run_attempt = 2;
+                    started.event = "pull_request";
+                    s.job_times.insert(12, (at("14:02"), at("14:03")));
+                    s.jobs.insert(head_copy.clone(), started);
+                });
+            }
+        });
+        outcome.expect_err(label);
+        forge.assert_sent("ci.rerun_failed", 1, label);
+        forge.assert_step(StopForRequeue, label);
+        forge.assert_reason(label, &["classified `candidate`"]);
+        let reservations = forge
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(CiRerunPlan::from_reservation_entry)
+            .collect::<Vec<_>>();
+        assert_eq!(reservations.len(), 1, "{label}");
+        assert_eq!(
+            reservations[0].roots[0].classification, "unattributed",
+            "{label}: must exercise the unattributed classification path"
+        );
+        assert_recorded_failure(&forge, &[1], label);
+    }
+
+    // 2. Failed classification rerun request that did NOT start: waits the
+    // delay without attributing attempt 1, retries once under the same
+    // reservation, and lands when attempt 2 passes.
+    {
+        let label = "unattributed_failed_request_did_not_start_retries_once";
+        let (_sb, forge, head, base) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, CANDIDATE_ERROR));
+        forge.job(&base, passed(2, 21));
+        forge.set_after_rerun(passed(1, 12));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let observer = Rc::clone(&forge);
+        let (outcome, waited) = land_with_logical_clock(forge.as_ref(), 300, 15, move |secs| {
+            if secs < 60 {
+                observer.assert_sent("ci.rerun_failed", 1, "must wait before resending");
+            }
+        });
+        assert_landed(outcome, label);
+        assert!(
+            waited >= 60,
+            "{label}: expected delay before retry, got {waited}s"
+        );
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        let reservations = forge
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(CiRerunPlan::from_reservation_entry)
+            .collect::<Vec<_>>();
+        assert_eq!(reservations.len(), 1, "{label}");
+        assert_eq!(
+            reservations[0].roots[0].classification, "unattributed",
+            "{label}: must exercise the unattributed classification path"
+        );
+        assert_eq!(forge.history_count("ci_check_rerun"), 1, "{label}");
+        assert_recorded_failure(&forge, &[1], label);
+    }
+
+    // 3. Two failed classification rerun requests while attempt 1 stays
+    // completed: observes the delay after the final request, then stops as
+    // unknown outcome without blaming the candidate or the base.
+    {
+        let label = "unattributed_two_failed_requests_stop_unknown_after_observation";
+        let (_sb, forge, head, base) = forge_fixture(true, false);
+        forge.job(&head, failed(1, 11, CANDIDATE_ERROR));
+        forge.job(&base, passed(2, 21));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.rerun_replies
+                .push_back(Err(format!("gh run rerun second failure: Bearer {secret}")));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let (outcome, waited) = land_with_logical_clock(&forge, 3600, 15, |_| {});
+        let err = outcome.expect_err(label);
+        assert!(
+            (120..3600).contains(&waited),
+            "{label}: must observe after both requests before stopping (waited {waited}s)"
+        );
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        forge.assert_none(NO_MERGE_OR_UPDATE, label);
+        forge.assert_step(STOP, label);
+        let reservations = forge
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(CiRerunPlan::from_reservation_entry)
+            .collect::<Vec<_>>();
+        assert_eq!(reservations.len(), 1, "{label}");
+        assert_eq!(
+            reservations[0].roots[0].classification, "unattributed",
+            "{label}: must exercise the unattributed classification path"
+        );
+        assert_eq!(forge.history_count("ci_check_rerun"), 0, "{label}");
+        assert_recorded_failure(&forge, &[1, 2], label);
+        let reason = forge.stop_reason();
+        assert_contains(
+            &reason,
+            &[
+                "rerun",
+                "run 1",
+                "attempt 1",
+                "unknown outcome",
+                "before retrying",
+                "may have started",
+                "next step",
+                "gh run rerun second failure",
+            ],
+            label,
+        );
+        assert!(
+            !reason.to_ascii_lowercase().contains("base"),
+            "{label}: stop reason must not mention the base: {reason}"
+        );
+        assert!(!reason.contains(secret), "{label}: secret leaked: {reason}");
+        assert!(
+            !err.to_string().to_ascii_lowercase().contains("base"),
+            "{label}: error must not mention the base: {err}"
+        );
+    }
 }
 
 fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {

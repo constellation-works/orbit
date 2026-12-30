@@ -1,17 +1,39 @@
 name: release
 
+# A candidate run is found again by this title. Every other run keeps the title
+# GitHub gives it, which an empty name leaves in place.
+run-name: >-
+  ${{ inputs.candidate_commit
+  && format('release candidate {0} {1}', inputs.candidate_version, inputs.candidate_commit)
+  || '' }}
+
 on:
   push:
     tags:
       - "v*"
-  # Desktop-only backfill for a release that already exists: builds the
-  # desktop bundles from the tag's source with this workflow and attaches the
-  # missing ones under the same publication rules. It runs no CLI job.
+  # Two separate manual starts; give the inputs of one of them.
+  # - tag: desktop-only backfill for a release that already exists. It builds
+  #   the desktop bundles from the tag's source with this workflow and attaches
+  #   the missing ones under the same publication rules. It runs no CLI job.
+  # - candidate_version and candidate_commit, started on agent-main while that
+  #   commit is its head: build and check every file of that release before the
+  #   tag. It signs and publishes nothing; the tag push takes these files
+  #   (scripts/release/release_candidate.py).
+  # No job checks out a commit that an input names: a run on the default branch
+  # that executes one could poison its caches.
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to attach missing desktop bundles to, like v0.29.0
-        required: true
+        description: "Desktop backfill: existing release tag, like v0.29.0"
+        required: false
+        type: string
+      candidate_version:
+        description: "Release candidate: version without v, like 0.64.0"
+        required: false
+        type: string
+      candidate_commit:
+        description: "Release candidate: full id of the agent-main head"
+        required: false
         type: string
 
 permissions:
@@ -20,13 +42,64 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# A job skipped by design skips everything downstream of it unless that job's
+# `if` calls a status function, so each one below names the results it needs.
 jobs:
+  plan:
+    # Publish (a tag push), candidate or backfill; and, for a tag push, whether
+    # a candidate exists to publish. One that only half fits stops the run here.
+    name: Plan release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      build_cli: ${{ steps.plan.outputs.build_cli }}
+      source: ${{ steps.plan.outputs.source }}
+      version: ${{ steps.plan.outputs.version }}
+      run_id: ${{ steps.plan.outputs.run_id }}
+      artifact_id: ${{ steps.plan.outputs.artifact_id }}
+      desktop: ${{ steps.desktop.outputs.enabled }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan the run
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_CANDIDATE_VERSION: ${{ inputs.candidate_version }}
+          INPUT_CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+        run: python3 scripts/release/release_candidate.py plan
+
+      - name: Check desktop setting
+        id: desktop
+        shell: bash
+        env:
+          DESKTOP_RELEASE: ${{ vars.ORBIT_DESKTOP_RELEASE }}
+        run: |
+          set -euo pipefail
+          # Match desktop-preflight's exact lowercase check; Actions expressions
+          # ignore case.
+          if [ "${DESKTOP_RELEASE:-}" = false ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build-release:
     name: Build ${{ matrix.slug }}
-    # Only a tag push releases the CLI. A desktop backfill skips this job, and
-    # with it every job that needs publish-release except publish-desktop,
-    # which attaches its bundles to the existing release.
-    if: ${{ github.event_name == 'push' }}
+    # A tag push without a candidate, or a candidate run. No cache: a candidate
+    # runs on the default branch, where every later tag run would restore what it
+    # saved, and a cache one tag saved is of no use to another.
+    needs: plan
+    if: ${{ needs.plan.outputs.build_cli == 'true' }}
     runs-on: ${{ matrix.runs_on }}
     permissions:
       contents: read
@@ -68,17 +141,6 @@ jobs:
           toolchain: "1.98.1"
           components: clippy, rustfmt
           targets: ${{ matrix.target }}
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.slug }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-${{ matrix.slug }}-cargo-release-
-            ${{ runner.os }}-${{ runner.arch }}-cargo-release-
 
       - name: Build release binary
         shell: bash
@@ -122,7 +184,8 @@ jobs:
     # build runs through `docker run` rather than a job container because
     # JavaScript actions cannot run inside an Alpine container on arm64.
     name: Build bundled Bubblewrap ${{ matrix.arch }}
-    if: ${{ github.event_name == 'push' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.build_cli == 'true' }}
     runs-on: ${{ matrix.runs_on }}
     permissions:
       contents: read
@@ -179,7 +242,13 @@ jobs:
     # every secret is present, so a release never ships an unsigned or
     # unnotarized macOS app and never holds back Linux for want of one.
     # ORBIT_DESKTOP_RELEASE = false turns the desktop jobs off for tag pushes.
+    # A candidate holds no signed macOS bundle and its files are never mixed
+    # with new ones, so a tag run that would build macOS refuses a candidate
+    # here, before prepare-release signs anything.
     name: Plan desktop bundles
+    # A candidate run never reaches the job that reads the Apple secrets.
+    needs: plan
+    if: ${{ needs.plan.outputs.mode != 'candidate' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -196,6 +265,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_TAG: ${{ inputs.tag }}
           DESKTOP_RELEASE: ${{ vars.ORBIT_DESKTOP_RELEASE }}
+          SOURCE: ${{ needs.plan.outputs.source }}
           GH_TOKEN: ${{ github.token }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -251,6 +321,11 @@ jobs:
               echo "$message" >> "$summary"
             fi
           fi
+          if [ "$SOURCE" = candidate ] && [ "$enabled" = true ] && [ "$macos" = true ]; then
+            echo "release candidate: a candidate holds no signed macOS bundle, and the Apple" \
+              "secrets are set; delete the candidate runs for this commit and re-run all jobs" >&2
+            exit 1
+          fi
           {
             echo "enabled=$enabled"
             echo "tag=$tag"
@@ -264,8 +339,13 @@ jobs:
     # release never waits on these jobs; publish-desktop attaches the bundles
     # to the release afterwards.
     name: Build desktop ${{ matrix.slug }}
-    needs: desktop-preflight
-    if: ${{ needs.desktop-preflight.outputs.enabled == 'true' }}
+    # A run that publishes a candidate builds nothing: the candidate already
+    # holds the set.
+    needs: [plan, desktop-preflight]
+    if: >-
+      ${{ !cancelled()
+        && needs.desktop-preflight.outputs.enabled == 'true'
+        && needs.plan.outputs.source != 'candidate' }}
     runs-on: ${{ matrix.runs_on }}
     # First-time notarization of a new app can take hours on Apple's side.
     timeout-minutes: 180
@@ -423,10 +503,166 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  prepare-release:
-    name: Prepare signed candidate
-    needs: [build-release, build-bundled-bwrap]
+  build-candidate-desktop:
+    # build-desktop's Linux legs without any signing secret, and without a cache
+    # (see build-release). Keep the other steps in step with that job;
+    # scripts/release/test-release-candidate.py compares them.
+    name: Build candidate desktop ${{ matrix.slug }}
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'candidate' && needs.plan.outputs.desktop == 'true' }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"slug":"linux-x86_64","target":"x86_64-unknown-linux-gnu","rust_targets":"x86_64-unknown-linux-gnu","runs_on":"ubuntu-22.04","bundles":"deb,appimage"},{"slug":"linux-arm64","target":"aarch64-unknown-linux-gnu","rust_targets":"aarch64-unknown-linux-gnu","runs_on":"ubuntu-22.04-arm","bundles":"deb,appimage"}]
+    env:
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+      RELEASE_TAG: v${{ needs.plan.outputs.version }}
+      # Keep in step with desktop.yml.
+      TAURI_CLI_VERSION: 2.12.3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
+        with:
+          toolchain: "1.98.1"
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Install webview build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+            libxdo-dev libssl-dev patchelf file
+
+      - name: Check desktop version matches the tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          desktop_version="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' desktop/Cargo.toml)"
+          if [ "v$desktop_version" != "$RELEASE_TAG" ]; then
+            echo "desktop/Cargo.toml version $desktop_version does not match tag $RELEASE_TAG" >&2
+            exit 1
+          fi
+
+      - name: Install Tauri CLI
+        shell: bash
+        run: cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
+
+      - name: Build Linux bundles
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        shell: bash
+        run: cargo tauri build --ci --target "$TARGET" --bundles "$BUNDLES" -- --locked
+
+      - name: Package desktop assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="desktop/target/$TARGET/release/bundle"
+          # Exactly one bundle per format, renamed to a stable,
+          # version-free name like the CLI tarballs.
+          take() {
+            local pattern="$1" asset="$2" matches
+            shopt -s nullglob
+            # Unquoted on purpose: $pattern is a glob that must expand to the
+            # bundle files. The bundle paths contain no whitespace, so splitting
+            # yields one element per match.
+            # shellcheck disable=SC2206
+            matches=($pattern)
+            shopt -u nullglob
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "expected exactly one $pattern, found ${#matches[@]}" >&2
+              exit 1
+            fi
+            cp "${matches[0]}" "dist/$asset"
+          }
+          mkdir -p dist
+          if [ "$RUNNER_OS" = macOS ]; then
+            take "$bundle/dmg/*.dmg" "orbit-desktop-$TARGET.dmg"
+          else
+            take "$bundle/deb/*.deb" "orbit-desktop-$TARGET.deb"
+            take "$bundle/appimage/*.AppImage" "orbit-desktop-$TARGET.AppImage"
+            dpkg-deb --info "dist/orbit-desktop-$TARGET.deb"
+          fi
+          ls -lh dist
+
+      - name: Upload candidate desktop artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-desktop-${{ matrix.slug }}
+          path: dist/*
+          if-no-files-found: error
+
+  candidate-install:
+    # Without a signature install.sh refuses to run, so this unpacks each
+    # platform's archive and runs it. verify-install runs install.sh on the
+    # signed files in the tag run.
+    name: Check candidate on ${{ matrix.runner }}
+    needs: [plan, build-release]
+    if: ${{ !cancelled() && needs.plan.outputs.mode == 'candidate' && needs.build-release.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            slug: darwin-arm64
+            asset: orbit-aarch64-apple-darwin.tar.gz
+          - runner: macos-15-intel
+            slug: darwin-x86_64
+            asset: orbit-x86_64-apple-darwin.tar.gz
+          - runner: ubuntu-22.04
+            slug: linux-x86_64-cli
+            asset: orbit-x86_64-unknown-linux-gnu.tar.gz
+          - runner: ubuntu-22.04-arm
+            slug: linux-arm64-cli
+            asset: orbit-aarch64-unknown-linux-gnu.tar.gz
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Download packaged artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ matrix.slug }}
+          path: dist
+
+      - name: Run the packaged version
+        shell: bash
+        env:
+          ASSET: ${{ matrix.asset }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "dist/$ASSET" -C "$RUNNER_TEMP/bin"
+          version="$("$RUNNER_TEMP/bin/orbit" --version)"
+          test "${version%%$'\n'*}" = "orbit $VERSION"
+          "$RUNNER_TEMP/bin/orbit" search --help
+
+  record-candidate:
+    name: Record release candidate
+    needs: [plan, build-release, build-bundled-bwrap, build-candidate-desktop, candidate-install]
+    if: >-
+      ${{ !cancelled()
+        && needs.plan.outputs.mode == 'candidate'
+        && needs.build-release.result == 'success'
+        && needs.build-bundled-bwrap.result == 'success'
+        && needs.candidate-install.result == 'success'
+        && (needs.build-candidate-desktop.result == 'success'
+          || (needs.build-candidate-desktop.result == 'skipped' && needs.plan.outputs.desktop == 'false')) }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -437,8 +673,110 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
+          path: candidate/cli
+          merge-multiple: true
+
+      - name: Download desktop artifacts
+        if: ${{ needs.build-candidate-desktop.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: candidate-desktop-*
+          path: candidate/desktop
+          merge-multiple: true
+
+      - name: Record the candidate
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          DESKTOP: ${{ needs.plan.outputs.desktop }}
+        run: |
+          set -euo pipefail
+          cp install.sh candidate/cli/
+          printf '%s\n' "$VERSION" > candidate/cli/orbit-version.txt
+          case "${DESKTOP:-}" in
+            true) desktop=(--desktop) ;;
+            false) desktop=() ;;
+            *)
+              echo "plan did not say whether desktop bundles are enabled" >&2
+              exit 1
+              ;;
+          esac
+          python3 scripts/release/release_candidate.py record --dir candidate \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --version "$VERSION" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --recipe scripts/build/build-bundled-bwrap.sh \
+            ${desktop[@]+"${desktop[@]}"}
+          cat candidate/candidate.json
+
+      - name: Keep the candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orbit-release-candidate
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14
+
+  prepare-release:
+    name: Prepare signed candidate
+    # A candidate run is published only once the desktop plan accepted it. A
+    # run that builds does not depend on that plan.
+    needs: [plan, desktop-preflight, build-release, build-bundled-bwrap]
+    if: >-
+      ${{ !cancelled()
+        && needs.plan.outputs.mode == 'publish'
+        && ((needs.plan.outputs.source == 'candidate' && needs.desktop-preflight.result == 'success')
+          || (needs.plan.outputs.source == 'build'
+            && needs.build-release.result == 'success'
+            && needs.build-bundled-bwrap.result == 'success')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download packaged artifacts
+        if: ${{ needs.plan.outputs.source == 'build' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
           path: dist
           merge-multiple: true
+
+      # The files are taken only from the artifact the plan checked, and only
+      # after every one of them matches what that run recorded.
+      - name: Download the release candidate
+        if: ${{ needs.plan.outputs.source == 'candidate' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.artifact_id }}
+          run-id: ${{ needs.plan.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: candidate
+          digest-mismatch: error
+
+      - name: Check the release candidate
+        if: ${{ needs.plan.outputs.source == 'candidate' }}
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+          DESKTOP: ${{ needs.desktop-preflight.outputs.enabled }}
+        run: |
+          set -euo pipefail
+          desktop=()
+          if [ "$DESKTOP" = true ]; then desktop=(--desktop); fi
+          python3 scripts/release/release_candidate.py verify --dir candidate \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --version "$VERSION" \
+            --run-id "$RUN_ID" \
+            --recipe scripts/build/build-bundled-bwrap.sh ${desktop[@]+"${desktop[@]}"}
+          # The candidate's installer must be this commit's, byte for byte.
+          cmp install.sh candidate/cli/install.sh
+          mkdir -p dist
+          cp candidate/cli/* dist/
 
       - name: Generate checksums
         shell: bash
@@ -521,9 +859,20 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+      # publish-desktop takes these when build-desktop built nothing. The name
+      # stays outside that job's `desktop-*` pattern.
+      - name: Stage the candidate's desktop bundles
+        if: ${{ needs.plan.outputs.source == 'candidate' && needs.desktop-preflight.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-desktop
+          path: candidate/desktop/*
+          if-no-files-found: error
+
   verify-install:
     name: Verify candidate on ${{ matrix.runner }}
     needs: prepare-release
+    if: ${{ !cancelled() && needs.prepare-release.result == 'success' }}
     strategy:
       matrix:
         runner: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm]
@@ -565,7 +914,9 @@ jobs:
   publish-release:
     name: Publish GitHub release
     needs: verify-install
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    if: >-
+      ${{ !cancelled() && needs.verify-install.result == 'success'
+        && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -669,12 +1020,13 @@ jobs:
     # image. Another tag has its own group. The key is the preflight tag, so a
     # backfill dispatched from a branch shares the tag push's queue.
     name: Attach desktop bundles
-    needs: [desktop-preflight, publish-release, build-desktop]
+    needs: [plan, desktop-preflight, publish-release, build-desktop]
     if: >-
       ${{ !cancelled()
         && needs.desktop-preflight.outputs.enabled == 'true'
-        && needs.build-desktop.result == 'success'
-        && (needs.publish-release.result == 'success' || github.event_name == 'workflow_dispatch') }}
+        && ((needs.plan.outputs.source == 'candidate' && needs.publish-release.result == 'success')
+          || (needs.build-desktop.result == 'success'
+            && (needs.publish-release.result == 'success' || needs.plan.outputs.mode == 'backfill'))) }}
     concurrency:
       group: ${{ github.workflow }}-publish-desktop-${{ needs.desktop-preflight.outputs.tag }}
       cancel-in-progress: false
@@ -691,7 +1043,7 @@ jobs:
       - name: Download desktop artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: desktop-*
+          pattern: ${{ needs.plan.outputs.source == 'candidate' && 'candidate-desktop' || 'desktop-*' }}
           path: dist
           merge-multiple: true
 
@@ -801,7 +1153,9 @@ jobs:
   bump-homebrew-tap:
     name: Update Homebrew tap
     needs: publish-release
-    if: ${{ needs.publish-release.outputs.prerelease == 'false' }}
+    if: >-
+      ${{ !cancelled() && needs.publish-release.result == 'success'
+        && needs.publish-release.outputs.prerelease == 'false' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -896,6 +1250,7 @@ jobs:
   smoke-install-macos:
     name: Smoke test installer on macOS arm64
     needs: publish-release
+    if: ${{ !cancelled() && needs.publish-release.result == 'success' }}
     runs-on: macos-15
     steps:
       - name: Run installer
@@ -913,6 +1268,7 @@ jobs:
   smoke-install-ubuntu:
     name: Smoke test installer on Ubuntu 24.04
     needs: publish-release
+    if: ${{ !cancelled() && needs.publish-release.result == 'success' }}
     runs-on: ubuntu-24.04
     container:
       image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
@@ -953,6 +1309,7 @@ jobs:
     # covers host-package preparation.
     name: Smoke test bundled Bubblewrap on Ubuntu 22.04
     needs: publish-release
+    if: ${{ !cancelled() && needs.publish-release.result == 'success' }}
     runs-on: ubuntu-22.04
     steps:
       - name: Remove host Bubblewrap and package manager

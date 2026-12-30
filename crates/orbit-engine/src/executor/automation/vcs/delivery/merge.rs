@@ -12,6 +12,7 @@ use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
+use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::review::normalize_review_decision;
 use crate::executor::automation::vcs::candidate::{
     base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
@@ -295,7 +296,7 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         Err(stale) => stale,
     })?;
     let send_merge = pr::merger(host)?;
-    let response = send_merge(request)?;
+    let response = send_merge(request, clear_merge(host, &task_ids)?)?;
     batch.confirm(&view, &response)?;
 
     // Best-effort remote branch cleanup.  Some repos have GitHub's

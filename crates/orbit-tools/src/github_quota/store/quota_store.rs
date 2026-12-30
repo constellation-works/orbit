@@ -1,4 +1,4 @@
-use orbit_common::ProviderReadThrottle;
+use orbit_common::{ProviderReadThrottle, is_usable_reset};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -481,9 +481,9 @@ impl GithubQuotaStore {
     }
 
     /// Record an authenticated primary rate-limit answer for `resource`:
-    /// every read of it on the host is held until the reset GitHub named,
-    /// else its `Retry-After`, else the recorded reset, else one refresh
-    /// interval.
+    /// every read of it on the host is held until the later of the reset and
+    /// the `Retry-After` GitHub named, else the recorded reset, else one
+    /// refresh interval, which later refusals report as a local cooldown.
     pub fn record_throttle(
         &self,
         policy: &GithubQuotaPolicy,
@@ -495,13 +495,15 @@ impl GithubQuotaStore {
         if let Err(error) = self.update(account, |record| {
             let entry = record.resources.entry(resource.to_string()).or_default();
             entry.roll_window(now);
-            let until = throttle
-                .reset_epoch_seconds
-                .filter(|reset| *reset > now)
-                .or_else(|| throttle.retry_after_seconds.map(|wait| now + wait))
-                .or_else(|| entry.reset_epoch_seconds.filter(|reset| *reset > now))
-                .unwrap_or(now + policy.refresh_seconds());
-            entry.hold_until(until);
+            let provided = throttle.provided_reset(now).or_else(|| {
+                entry
+                    .reset_epoch_seconds
+                    .filter(|reset| is_usable_reset(*reset, now))
+            });
+            match provided {
+                Some(until) => entry.hold_until(until),
+                None => entry.cool_down_until(now + policy.refresh_seconds()),
+            }
             if entry.limit.is_some() {
                 entry.remaining = Some(0);
             }

@@ -30,9 +30,10 @@ const OPEN_MARKERS: [&str; 9] = [
 /// Same-sentence phrases that cancel an ownership or policy reading.
 /// "ordinary implementation" keeps a naming policy that the spec already
 /// classifies as an implementer choice from holding.
-const OWNERSHIP_NEGATIONS: [&str; 6] = [
+const OWNERSHIP_NEGATIONS: [&str; 7] = [
     "no ownership",
     "no policy",
+    "no policies",
     "not an ownership",
     "not a policy",
     "not undecided",
@@ -225,8 +226,8 @@ fn utility_warnings_mut(assessment: &mut Value) -> Option<&mut Vec<Value>> {
 /// that sentence: "choose whether to preserve the current ownership policy"
 /// is still undecided. A later sentence that only says "undecided" does not
 /// attach the choice named in a different sentence. A later keep, preserve
-/// or retain of the same choice, with no open marker of its own, clears that
-/// choice [ORB-23274]. A resolution that precedes the open marker does not,
+/// or retain of the same choice clears it when that sentence has no open
+/// marker [ORB-23274]. A resolution that precedes the open marker does not,
 /// and a negated verb ("do not preserve") is not a resolution. "not only ...
 /// but also ..." affirms the verb and does resolve the choice.
 fn ownership_name(description: &str) -> Option<&'static str> {
@@ -240,7 +241,7 @@ fn ownership_name(description: &str) -> Option<&'static str> {
             continue;
         };
         let identity = ownership_choice_identity(&lower, name);
-        if OPEN_MARKERS.iter().any(|cue| lower.contains(cue)) {
+        if sentence_has_open_marker(&lower) {
             if !open.contains(&(name, identity.clone())) {
                 open.push((name, identity));
             }
@@ -255,6 +256,12 @@ fn ownership_name(description: &str) -> Option<&'static str> {
         .map(|(name, _)| name)
 }
 
+/// Match open markers on word boundaries. Wording that leaves the marker's
+/// relation to the ownership or policy choice unclear keeps the hold.
+fn sentence_has_open_marker(lower: &str) -> bool {
+    OPEN_MARKERS.iter().any(|cue| contains_term(lower, cue))
+}
+
 /// Retain the policy's modifiers independently from its user-facing label.
 /// An unqualified policy only resolves another unqualified policy; ambiguity
 /// should leave a hold in place rather than clear a potentially different one.
@@ -264,7 +271,7 @@ fn ownership_choice_identity(lower: &str, name: &str) -> String {
     }
     let mut modifiers = Vec::new();
     for word in lower.split(|c: char| !c.is_alphanumeric() && c != '-') {
-        if word == "policy" {
+        if matches!(word, "policy" | "policies") {
             break;
         }
         if matches!(
@@ -297,7 +304,7 @@ fn ownership_choice_identity(lower: &str, name: &str) -> String {
 
 fn ownership_choice_name(lower: &str) -> Option<&'static str> {
     let ownership = contains_term(lower, "ownership");
-    let policy = contains_term(lower, "policy");
+    let policy = contains_term(lower, "policy") || contains_term(lower, "policies");
     if !ownership && !policy {
         return None;
     }

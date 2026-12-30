@@ -68,6 +68,7 @@ impl Forge {
             }),
             merged: None,
             merged_checks: None,
+            merged_list_reads: 0,
             check_reads: 0,
             coverage: None,
             merge_refusal: None,
@@ -127,7 +128,9 @@ impl TaskPrForge for Forge {
     }
 
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
-        Ok(self.state().merged.iter().cloned().collect())
+        let mut state = self.state();
+        state.merged_list_reads += 1;
+        Ok(state.merged.iter().cloned().collect())
     }
 
     fn open_pull_request_url(&self, _: &Path, _: u64) -> Result<Option<String>, OrbitError> {
@@ -236,6 +239,7 @@ struct ForgeState {
     pull: Option<HandoffLandingPullRequest>,
     merged: Option<MergedPullRequest>,
     merged_checks: Option<PullRequestBlockers>,
+    merged_list_reads: usize,
     check_reads: usize,
     coverage: Option<(String, String)>,
     merge_refusal: Option<String>,
@@ -683,6 +687,21 @@ fn a_change_before_the_decision_merge_refuses_the_landing() {
         assert_eq!(forge.merges(), 1, "{case}: merged once");
         assert_status(&f, TaskStatus::Done, case);
     }
+}
+
+/// An answer cannot merge a held task. Releasing the hold leaves the same
+/// request open, and its answer then lands.
+fn a_held_task_refuses_the_decision_landing() {
+    let (f, forge, request) = green_landing();
+    crate::task_hold_fixture::set(&f.runtime, &f.task);
+    let refused = land(&f, &request).expect_err("held").to_string();
+    assert!(refused.contains("Wait for the vendor"), "{refused}");
+    assert_eq!(forge.merges(), 0);
+    assert_status(&f, TaskStatus::Blocked, "held");
+    assert_eq!(decision(&f, &request).state, DecisionRequestState::Open);
+    crate::task_hold_fixture::release(&f.runtime, &f.task);
+    land(&f, &request).expect("released");
+    assert_eq!(forge.merges(), 1);
 }
 
 /// [ORB-39484] Operator Approve-and-land refuses to merge while any required
@@ -2418,16 +2437,112 @@ fn an_interrupted_publication_refreshed_clean_lands_through_land() {
     assert_status(&f, TaskStatus::Review, "unverified head");
 }
 
+/// A review certificate for another head must not cause repeat sweep polls
+/// after an exact-head merge records its check-owed hold, while a genuine
+/// merged replacement still retries and discharges its check-owed criterion.
+fn exact_head_refusal_deduplicates_repeat_sweep_with_other_reviewed_candidate() {
+    let report_required_checks = |f: &Fixture| {
+        let report = json!({"run_id": f.source.run_id, "criteria": [
+            {"criterion": 1, "status": "partial", "reason": "checks",
+                "owed_to": "required_checks"},
+        ]});
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
+                        )
+                        .with_note(Some(report.to_string())),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+
+    // Exact published-head merge with an unrelated reviewed candidate.
+    {
+        let (mut f, checkout) = stopped_review_publication();
+        let exact_head = f.head.clone();
+        let other_head = commit_file(&checkout, "unmerged.txt", "unmerged\n", "Reviewed later");
+        record_review_certificate(&f, &checkout, &other_head, |_, _| {});
+        git(&checkout, &["reset", "-q", "--hard", &exact_head]);
+        report_required_checks(&f);
+        let (forge, _) = squash_merged_at(&mut f, &checkout, &exact_head);
+        assert!(sweep(&f).is_empty());
+        assert_status(&f, TaskStatus::Review, "exact head holds");
+        assert_eq!(forge.state().merged_list_reads, 1);
+        assert_eq!(forge.state().check_reads, 0);
+        let recorded = refusals(&f);
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(
+            recorded[0].code,
+            MergeSettlementRefusalCode::UnmetCriteriaHeld
+        );
+        assert_eq!(recorded[0].head_sha, f.head);
+
+        assert!(sweep(&f).is_empty());
+        assert_status(&f, TaskStatus::Review, "exact head stays held");
+        assert_eq!(
+            forge.state().merged_list_reads,
+            1,
+            "repeat sweep must not re-poll the merged-PR list for an exact-head refusal"
+        );
+        assert_eq!(forge.state().check_reads, 0);
+        assert_eq!(refusals(&f).len(), 1);
+    }
+
+    // Genuine merged replacement whose first sweep lacks passing checks.
+    {
+        let (mut f, checkout) = stopped_review_publication();
+        let replacement_head = resolve_conflict(&f, &checkout);
+        record_review_certificate(&f, &f.repo, &replacement_head, |_, _| {});
+        report_required_checks(&f);
+        let (forge, _) = squash_merged_at(&mut f, &checkout, &replacement_head);
+        let green = forge.state().merged_checks.clone().unwrap();
+        forge.state().merged_checks = None;
+        assert!(sweep(&f).is_empty());
+        assert_status(&f, TaskStatus::Review, "replacement waits for checks");
+        assert_eq!(forge.state().merged_list_reads, 1);
+        assert_eq!(forge.state().check_reads, 1);
+        let recorded = refusals(&f);
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].head_sha, replacement_head);
+
+        forge.state().merged_checks = Some(green);
+        let settled = sweep(&f);
+        assert_eq!(settled.len(), 1);
+        assert_eq!(forge.state().merged_list_reads, 2);
+        assert_eq!(forge.state().check_reads, 2);
+        assert_status(&f, TaskStatus::Done, "replacement discharges owed checks");
+        let met: Vec<_> = history(&f)
+            .into_iter()
+            .filter(|entry| {
+                entry.event == orbit_types::workflow::UNMET_CRITERIA_MET_BY_PIPELINE_EVENT
+            })
+            .collect();
+        assert_eq!(met.len(), 1);
+        let note: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
+        assert_eq!(note["criteria"][0]["owed_to"], "required_checks");
+    }
+}
+
 crate::scenario_table!(
     handoff_landing_regressions,
     replacement_settlement_reads_owed_checks,
     replacement_settlement_fetches_the_reviewed_head,
     replacement_check_anticipation_preserves_holds,
+    exact_head_refusal_deduplicates_repeat_sweep_with_other_reviewed_candidate,
     a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review,
     a_stopped_completion_settles_only_on_a_provable_merged_head,
     owner_lands_green_handoff_and_refusals_change_nothing,
     a_dashboard_lands_a_handoff_with_the_operator_session,
     a_change_before_the_decision_merge_refuses_the_landing,
+    a_held_task_refuses_the_decision_landing,
     handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks,
     a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,

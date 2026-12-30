@@ -11,6 +11,7 @@ use super::{
 };
 use crate::context::git::IntegrationStep;
 use crate::context::{HostEnvironment, VcsEnvironment};
+use crate::executor::automation::merge_clearance::MergeClearance;
 
 pub(in crate::executor::automation::vcs) struct Integration<'a> {
     env: &'a dyn VcsEnvironment,
@@ -58,10 +59,13 @@ impl<'a> Integration<'a> {
         self.checked(path, IntegrationStep::Checkout { base, start })
     }
 
+    /// Move the base to a candidate, which is a merge. [`Self::advance_base`]
+    /// only catches up with the remote.
     pub(in crate::executor::automation::vcs) fn fast_forward(
         &self,
         path: &Path,
         target: &str,
+        _clearance: MergeClearance,
     ) -> Result<bool, OrbitError> {
         let step = IntegrationStep::FastForward(target);
         let result = self.run(path, step)?;

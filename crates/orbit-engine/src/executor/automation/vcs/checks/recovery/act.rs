@@ -18,7 +18,8 @@ use crate::executor::automation::vcs::checks::failure::{
 use crate::executor::automation::vcs::checks::failure_ledger;
 use crate::executor::automation::vcs::checks::jobs::describe;
 use crate::executor::automation::vcs::checks::rerun::{
-    CiRerunPlanInputs, CiRerunStep, RerunLanding, plan_ci_rerun, request_classification_rerun,
+    CiRerunPlanInputs, CiRerunStep, RerunLanding, pending_classification_send_failure,
+    plan_ci_rerun, request_classification_rerun,
 };
 use crate::executor::automation::vcs::checks::suspect::green_base_proof;
 use crate::executor::automation::vcs::operations;
@@ -210,7 +211,11 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
     // job cites a changed file, none is the base's or the infrastructure's,
     // every log was read), on a head that has had no rerun, is rerun once
     // first: the second result classes it as flaky or the head's own.
-    // Unreadable evidence keeps its stop and spends nothing.
+    // A recorded failed send for an unattributed reservation re-enters here
+    // to observe or retry under the same reservation instead of attributing
+    // the original attempt. Unreadable evidence keeps its stop and spends
+    // nothing.
+    let pending_classification = pending_classification_send_failure(history(), head);
     if class == CheckFailureClass::Candidate
         && !has_aggregates
         && !jobs.iter().any(|job| {
@@ -223,7 +228,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
                         | CheckFailureClass::Inconclusive
                 )
         })
-        && !failure_ledger::head_was_rerun(history(), head)
+        && (!failure_ledger::head_was_rerun(history(), head) || pending_classification.is_some())
     {
         match request_classification_rerun(
             host,
@@ -237,8 +242,9 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             },
             Some(&context.handoff_id),
             &jobs,
+            pending_classification.as_ref(),
         ) {
-            Ok(Some((plan, answered))) => {
+            Ok(CiRerunStep::Acted { plan, answered }) => {
                 recovery.rerun = true;
                 recovery
                     .handled_checks
@@ -249,7 +255,25 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
                 ));
                 return Ok(CheckRecoveryStep::Acted { answered });
             }
-            Ok(None) => {}
+            Ok(CiRerunStep::ReservedWait(reason) | CiRerunStep::Wait(reason)) => {
+                return Ok(CheckRecoveryStep::WaitForBase(reason));
+            }
+            Ok(CiRerunStep::SendFailed(reason)) => {
+                return Ok(CheckRecoveryStep::Stop(reason));
+            }
+            Ok(_) => {}
+            Err(error) if pending_classification.is_some() => {
+                tracing::warn!(
+                    %error,
+                    head,
+                    "CI failure ledger: pending classification rerun could not be checked; \
+                     waiting without attributing the original attempt"
+                );
+                return Ok(CheckRecoveryStep::WaitForBase(format!(
+                    "CI retry outcome is pending for head {head}; failed-send recovery could not \
+                     be checked ({error}), observing without attributing the original attempt"
+                )));
+            }
             Err(error) => {
                 tracing::warn!(%error, head, "CI failure ledger: the classification rerun was not sent; the landing keeps its route");
             }

@@ -70,6 +70,8 @@ pub(crate) fn handed_back_hold(refusal: DeliveryRefusal) -> bool {
         | DeliveryRefusal::CompletionConflict
         // A completion.hold rule keeps the task in review for a person to approve.
         | DeliveryRefusal::CompletionHeld
+        // The owner landing carries it on once the hold is released.
+        | DeliveryRefusal::TaskHeld
         // The forge already has a merge in flight. Handing this back to
         // completion would not be the owner landing, and the next step is to
         // read the pull request, not to send another merge.

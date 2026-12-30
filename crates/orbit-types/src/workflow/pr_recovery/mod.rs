@@ -50,7 +50,7 @@ pub use ci_rerun::{
 pub use completion::{
     MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, PR_CHECKS_RETRIGGER_EVENT,
     PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT, PrChecksRetrigger,
-    PrCompletionMutationUnsent, pr_completion_has_merge_provenance,
+    PrCompletionMutationUnsent, UnsentMergeCause, pr_completion_has_merge_provenance,
     pr_completion_has_mutation_provenance, pr_completion_mutation_attempts,
 };
 pub use delivery_refresh::{

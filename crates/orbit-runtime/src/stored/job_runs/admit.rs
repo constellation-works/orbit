@@ -10,11 +10,14 @@
 use chrono::{DateTime, Utc};
 use orbit_common::process::build::current_orbit_build;
 use orbit_common::{NotFoundKind, OrbitError};
+use orbit_store::JobRunRepository;
 use orbit_store::contract::{
     ChildJobRunAdmissionOutcome, ChildJobRunAdmissionParams, KeyedJobRunAdmission,
     KeyedJobRunParams,
 };
-use orbit_types::workflow::{ChildDispatch, JobRun, JobRunState, PipelineState, RunIdRole};
+use orbit_types::workflow::{
+    ChildDispatch, DeliveryRefusal, JobRun, JobRunState, PipelineState, RunIdRole,
+};
 use serde_json::Value;
 
 use super::JobRuns;
@@ -72,6 +75,10 @@ impl JobRuns {
     /// checkpointed worktree and task claims. When one is `pending`,
     /// `running` or `retrying`, this inserts nothing and fails with
     /// [`OrbitError::ResumeRunInFlight`] naming the oldest such run.
+    ///
+    /// With `reuses_delivery` it also applies
+    /// [`Self::refuse_resume_past_task_hold`]: a run of the lineage can stop
+    /// at a hold after the resume was planned.
     pub fn insert_resume_job_run(
         &self,
         job_id: &str,
@@ -79,6 +86,7 @@ impl JobRuns {
         scheduled_at: DateTime<Utc>,
         input: Option<Value>,
         retry_source_run_id: &str,
+        reuses_delivery: bool,
     ) -> Result<JobRun, OrbitError> {
         orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         let created_at = Utc::now();
@@ -91,6 +99,9 @@ impl JobRuns {
                     source_run_id: retry_source_run_id.to_string(),
                     run_id,
                 });
+            }
+            if reuses_delivery {
+                refuse_past_task_hold(&runs, &self.workspace_id, retry_source_run_id)?;
             }
             let run = self.pending_run(NewRun {
                 run_id: runs.next_id(RunIdRole::TopLevel, created_at)?,
@@ -111,6 +122,19 @@ impl JobRuns {
             }
             Ok(run)
         })
+    }
+
+    /// Refuse to resume `source_run_id` when a run of its retry lineage
+    /// stopped at a task's hold. Each run of a lineage goes back to the same
+    /// delivery, so resuming another one would pass that stop by. A lineage
+    /// with a run that has no record refuses too: that run may have been the
+    /// one that stopped.
+    pub fn refuse_resume_past_task_hold(&self, source_run_id: &str) -> Result<(), OrbitError> {
+        refuse_past_task_hold(
+            &self.store.read()?.job_run(),
+            &self.workspace_id,
+            source_run_id,
+        )
     }
 
     /// Resolve or admit a run submitted under a caller retry key.
@@ -357,4 +381,35 @@ impl JobRuns {
             steps: Vec::new(),
         }
     }
+}
+
+fn refuse_past_task_hold<Access>(
+    runs: &JobRunRepository<'_, Access>,
+    workspace_id: &str,
+    source_run_id: &str,
+) -> Result<(), OrbitError> {
+    let held = DeliveryRefusal::TaskHeld;
+    if let Some(run_id) =
+        runs.get_held_in_lineage(workspace_id, source_run_id, held.error_code())?
+    {
+        let stop = if run_id == source_run_id {
+            format!("job run '{source_run_id}' stopped at a task's hold and cannot be resumed.")
+        } else {
+            format!(
+                "job run '{source_run_id}' cannot be resumed: run '{run_id}' of the same \
+                 delivery stopped at a task's hold."
+            )
+        };
+        return Err(OrbitError::JobValidation(format!(
+            "{stop} {}",
+            held.operator_next_step(source_run_id)
+        )));
+    }
+    if let Some(run_id) = runs.get_missing_in_lineage(workspace_id, source_run_id)? {
+        return Err(OrbitError::JobValidation(format!(
+            "job run '{source_run_id}' cannot be resumed: run '{run_id}' of its retry lineage \
+             has no record, so a stop at a task's hold cannot be ruled out for this delivery"
+        )));
+    }
+    Ok(())
 }

@@ -396,11 +396,11 @@ Still waiting: <A> admissible, <D> deferred and <E> excluded backlog task(s) wer
 ```
 
 Each `Task` line gives the reason, then the same blockers as the `Excluded task`
-entries (`waits-on` instead of `blocked-by` for an `unmet_dependency` wait). These
-lines carry no `crew=` field and no `detail:` line, and no `current state:`
-fallback follows them. Some reasons add their remedy in parentheses. Before you
-act on a waiting task, check its current state with
-`orbit run readiness <task-id> --json`.
+entries (`waits-on <ids>` instead of `blocked-by=<ids>` for an
+`unmet_dependency` wait). These lines carry no `crew=` field and no `detail:`
+line, and no `current state:` fallback follows them. Some reasons add their
+remedy in parentheses. Before you act on a waiting task, check its current state
+with `orbit run readiness <task-id> --json`.
 
 ### Repair blocked pull requests
 
@@ -434,6 +434,15 @@ The drain watches each pull request it opened:
   before it is pushed, and the drain then checks the new head.
 - Missing approvals, permissions, admin rules, unknown status, and failed
   optional checks start no agent.
+
+If GitHub's local quota runs out while completing a pull request, Orbit holds
+the delivery instead of merging it only in the cases completion classifies as
+held: a local merge or auto-merge request refused before dispatch, and a quota
+refusal while reading the pull request before any merge mutation is recorded.
+If an earlier merge request is still unresolved, that same reading refusal is
+reported as a read failure, not a hold. If a task in the delivery is held
+before the merge, Orbit holds the delivery instead of merging it; see
+[Recover a failed delivery](/how-to/recover-delivery/).
 
 Only one attempt for a head and blocker may be live at a time. If its run is
 still live or its end cannot be confirmed, that pair remains reserved. Once the

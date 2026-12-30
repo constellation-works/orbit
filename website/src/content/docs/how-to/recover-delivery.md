@@ -345,6 +345,7 @@ not failed.
 | `delivery_check_runs_absent` | The head reported no workflow run for five minutes, after one automatic re-request of checks. Confirm the forge runs workflows, then start the checks by hand or push a new head. |
 | `delivery_completion_budget_expired` | The completion deadline passed with the pull request unmerged. Check the forge: forge auto-merge that was already enabled, or another actor, may have merged it since; completion newly requests no auto-merge. |
 | `delivery_merge_in_progress` | GitHub already has a merge in flight. Check the pull request and do not send another merge. |
+| `delivery_task_held` | A task of the delivery is held, or could not be read directly before the merge. Release the hold. A delivery of one task through a pull request, or an accepted handoff, then goes on by itself. A person finishes any other delivery: review and merge the pull request (then run `git fetch`) or the local run's branch, move a local delivery's task to `review`, and run `orbit task update <task-id> --approve` for each task. |
 | `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge before it was sent. |
 | `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` | Check or pull request status could not be read conclusively. |
 | `delivery_runner_or_network` | A failed job's log shows the runner or the network failed, not the candidate. No repair runs. The next auto-fix pass rereads the job. |

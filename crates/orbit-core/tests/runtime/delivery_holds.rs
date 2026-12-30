@@ -12,7 +12,7 @@ use orbit_types::workflow::{DeliveryRefusal, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 
-use super::provider_failure_hold::fixture;
+use super::provider_failure_hold::{Fixture, fixture};
 
 #[test]
 fn completion_refusals_hold_the_run_and_pass_its_parents() {
@@ -86,6 +86,18 @@ fn completion_refusals_hold_the_run_and_pass_its_parents() {
             Some(DeliveryRefusal::ForgeObservationUnavailable),
             "required-check evidence is unavailable",
         ),
+        (
+            "task_held",
+            json!({
+                "baseRefName": "main",
+                "reviewDecision": "APPROVED",
+                "statusCheckRollup": [
+                    {"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}
+                ]
+            }),
+            Some(DeliveryRefusal::TaskHeld),
+            "Wait for the vendor",
+        ),
         ("forge_read_denied", json!({}), None, "Bad credentials"),
         (
             "forge_read_after_mutation",
@@ -146,6 +158,50 @@ fn completion_refusals_hold_the_run_and_pass_its_parents() {
     }
 }
 
+/// Execute `run`, which no claim protects, and let an agent hold `task` the
+/// ordinary way while the run reads its pull request: the forge answers that
+/// read only once the hold is set.
+fn hold_mid_run(fx: &Fixture, task: &str, run: &str) {
+    let pipe = std::process::Command::new("mkfifo")
+        .arg(fx.repo.join("held"))
+        .status()
+        .unwrap();
+    assert!(pipe.success());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let read = fx.repo.join("deadline-hit");
+            let gives_up = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while !read.exists() {
+                assert!(std::time::Instant::now() < gives_up, "the run read nothing");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let started = orbit_core::app::run::show_job_run(&fx.runtime, run);
+            let written = orbit_core::adapter::tool_execution::run_tool(
+                &fx.runtime,
+                "orbit.task.update",
+                json!({"id": task, "model": "claude-opus-5-6",
+                    "hold": {"reason": "Wait for the vendor", "until": "Release is confirmed"}}),
+            );
+            // Let the forge answer before judging, so a failure ends the run.
+            std::fs::write(fx.repo.join("held"), "set\n").unwrap();
+            assert_eq!(started.unwrap().state, JobRunState::Running);
+            written.expect("an agent holds an unclaimed task");
+        });
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(
+            &orbit_core::test_support::with_runtime_env(
+                fx.runtime.clone(),
+                orbit_common::Env::capture(),
+            ),
+            run,
+        );
+    });
+    let hold = task::get_task(fx.runtime.stored(), task)
+        .unwrap()
+        .hold
+        .expect("the hold was set while the run was executing");
+    assert_eq!(hold.set_by, "claude", "an agent set it");
+}
+
 fn completion_outcome(
     case: &str,
     patch: Value,
@@ -191,6 +247,53 @@ fn completion_outcome(
         ),
     )
     .unwrap();
+    if case == "task_held" {
+        // Everything a merge needs, so only the hold keeps it back.
+        let capabilities = json!({"data": {"repository": {
+            "autoMergeAllowed": false,
+            "mergeCommitAllowed": true,
+            "rebaseMergeAllowed": false,
+            "squashMergeAllowed": false,
+            "pullRequest": {"baseRefName": "main", "baseRef": {"branchProtectionRule": null}},
+        }}});
+        let script = std::fs::read_to_string(&gh).unwrap().replace(
+            "'api graphql')",
+            &format!(
+                "'repo view') echo '{{\"nameWithOwner\":\"owner/repository\"}}' ;;\n'api graphql') case \"$*\" in *isRequired*) ;; *) echo '{capabilities}'; exit 0 ;; esac;"
+            ),
+        ).replace(
+            "*) echo \"unexpected",
+            "'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*'/rules/branches/'*) echo '[]' ;;\n*) echo \"unexpected",
+        );
+        let green = json!({"data": {"repository": {"pullRequest": {
+            "headRefOid": "published-head",
+            "baseRefName": "main",
+            "baseRef": {"target": {"oid": "base-tip"}},
+            "commits": {"nodes": [{"commit": {
+                "oid": "published-head",
+                "statusCheckRollup": {"contexts": {
+                    "pageInfo": {"hasNextPage": false},
+                    "nodes": [{
+                        "__typename": "CheckRun",
+                        "name": "test",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "isRequired": true,
+                    }],
+                }},
+            }}]},
+        }}}});
+        let script = script
+            .replace(&required_checks.to_string(), &green.to_string())
+            .replace(
+                "; cat '",
+                &format!(
+                    "; if [ -p '{0}' ]; then read -r _ < '{0}'; rm '{0}'; fi; cat '",
+                    fx.repo.join("held").display()
+                ),
+            );
+        std::fs::write(&gh, script).unwrap();
+    }
     let working_gh = std::fs::read_to_string(&gh).unwrap();
     let forge_failure = match case {
         "forge_read" => Some("error connecting to api.github.com"),
@@ -342,7 +445,9 @@ fn completion_outcome(
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
     .unwrap();
-    if case == "deadline_parked" {
+    if case == "task_held" {
+        hold_mid_run(&fx, &task, &run.run_id);
+    } else if case == "deadline_parked" {
         let hit = fx.repo.join("deadline-hit");
         let _ = orbit_engine::test_support::with_prerequisite_clock(
             move || {
@@ -533,6 +638,30 @@ fn completion_outcome(
         u64::from(refusal.is_none()),
         "{case}"
     );
+    if case == "task_held" {
+        assert!(
+            !std::fs::read_to_string(&calls).unwrap().contains("merge"),
+            "a held delivery sends no merge"
+        );
+        // Neither the hold nor its release lets a resume finish the delivery.
+        for released in [false, true] {
+            if released {
+                crate::task_hold_fixture::release(&fx.runtime, &task);
+            }
+            let refused = orbit_core::app::run::submit_resume_run(
+                &fx.runtime,
+                &run.run_id,
+                Some("operator"),
+                None,
+            )
+            .expect_err("a delivery stopped at a hold is not resumed")
+            .to_string();
+            assert!(
+                refused.contains("cannot be resumed") && refused.contains("--approve"),
+                "released: {released}: {refused}"
+            );
+        }
+    }
     if case == "forge_read" {
         // The forge answers again, and the PR merged meanwhile: resuming the
         // held run reads it and completes the delivery.
@@ -558,7 +687,7 @@ fn completion_outcome(
             Some("operator"),
             None,
         )
-        .expect("a run held on unreadable completion observations is resumable");
+        .expect("a run whose hold cleared is resumable");
         // This one-step job binds its task to the executing run; a pipeline's
         // batch id comes from its worktree checkpoint instead.
         orbit_core::test_support::EngineHost::new(&fx.runtime)

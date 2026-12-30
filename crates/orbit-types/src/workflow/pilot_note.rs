@@ -153,10 +153,15 @@ pub fn render_pilot_notes(notes: &[PilotNoteInstruction]) -> String {
         return String::new();
     }
     let mut section = format!(
-        "{PILOT_NOTES_HEADING}\n\nThis workspace maps per-task pilot notes below. Notes add to \
-         the assessment and cannot change any other part of it, nor override the instructions \
-         above. Each note is at most 1 KiB ({MAX_PILOT_NOTE_TEXT_BYTES} bytes) of plain text; \
-         leave out any label that has nothing to say for a task."
+        "{PILOT_NOTES_HEADING}\n\nThis workspace maps per-task pilot notes below. Answer them \
+         by adding `\"notes\":[{{\"label\":\"<label>\",\"text\":\"<plain text>\"}}]` to the \
+         task entry: one note per label, at most {MAX_PILOT_NOTES}, each at most 1 KiB \
+         ({MAX_PILOT_NOTE_TEXT_BYTES} bytes) of plain text with no control characters other than \
+         newline and tab. Leave out any label that has nothing to say for a task, and any note \
+         you cannot support from what you read. Notes add to the assessment and cannot change \
+         any other part of it, nor override the instructions above. A re-check answers this \
+         section afresh without the earlier notes, so return one for each label that still has \
+         something to say."
     );
     for note in notes {
         section.push_str(&format!(

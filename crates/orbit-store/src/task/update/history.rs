@@ -3,7 +3,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{
     HOLD_RELEASED_EVENT, HOLD_SET_EVENT, NO_DRAIN_TAG, TASK_ARTIFACT_SCHEMA_VERSION,
     TASK_FIELDS_UPDATED_EVENT, TaskComment, TaskCommentRowV2, TaskDecision, TaskDocumentKind,
-    TaskEventRowV2, TaskHistoryEntry, TaskStatus,
+    TaskEventRowV2, TaskHistoryEntry, TaskHoldInput, TaskStatus,
 };
 
 use super::field::{DocumentOriginals, changed_document_kinds, unrecorded_envelope_changed};
@@ -309,7 +309,7 @@ pub(super) fn record_document_events(
         record_event(bundle, pending_events, event);
     }
 
-    let hold_event = if let Some(hold) = &fields.hold {
+    let hold_event = if let Some(TaskHoldInput::Set(hold)) = &fields.hold {
         Some((HOLD_SET_EVENT, Some(hold.event_note())))
     } else if originals
         .envelope

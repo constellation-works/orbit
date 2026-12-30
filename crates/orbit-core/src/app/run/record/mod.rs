@@ -119,7 +119,7 @@ pub(crate) use owner::{
     RunOwnerLiveness, run_finished_and_owner_stopped, run_owner_liveness,
     running_run_has_verified_owner, running_run_owner_is_stale,
 };
-pub(crate) use pr_open_quota_hold::record_pr_open_quota_hold;
+pub(crate) use pr_open_quota_hold::{PrOpenQuotaRecovery, record_pr_open_quota_hold};
 pub use projection::{
     ActivityInvocationEvidence, JobRunListStates, JobRunProjectionEvidence,
     JobRunProjectionProfile, display_steps_with_agent_execution_to_json, job_run_task_ids,

@@ -120,6 +120,7 @@ The shared checkout, substitute forge, delivery host, and child harness live in
 
 ### `v2_worktree_lifecycle::worktree_contracts_3`
 
+- `a_batch_held_after_its_landing_intent_moves_no_base_and_lands_later`
 - `local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge`
 - `a_validated_candidate_is_resumed_on_the_new_base_without_implementation`
 - `a_candidate_held_for_an_upgrade_refusal_is_resumed_by_the_next_run`

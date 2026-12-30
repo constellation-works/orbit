@@ -587,6 +587,26 @@ pub(super) fn local_landing_names_only_untracked_paths_conflicting_with_the_cand
     }
 }
 
+pub(super) fn a_batch_held_after_its_landing_intent_moves_no_base_and_lands_later() {
+    let (fixture, host) = Fixture::hosted();
+    let run_id = "jrun-held-batch";
+    let checkout = landing_checkout(&host, BASE, run_id);
+    commit_file(&checkout.path, "candidate.txt", "candidate\n");
+    let before = head(&fixture.repo);
+    *host.landing_hold.lock().unwrap() = true;
+    let error = merge(&host, run_id, BASE, &checkout.path).expect_err("a held batch stays");
+    assert!(error.to_string().contains("T-LAND is held"), "{error}");
+    assert_eq!(head(&fixture.repo), before);
+    assert!(
+        host.landing_intents.lock().unwrap().is_empty(),
+        "the unsent landing's intent is withdrawn"
+    );
+
+    host.tasks.lock().unwrap().get_mut("T-LAND").unwrap().hold = None;
+    merge(&host, run_id, BASE, &checkout.path).expect("released");
+    assert_eq!(head(&fixture.repo), head(&checkout.path));
+}
+
 pub(super) fn local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge() {
     for dirty_kind in ["unstaged", "staged", "unmerged"] {
         let (fixture, host) = Fixture::hosted();

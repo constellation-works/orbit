@@ -87,6 +87,7 @@ use self::checkout::worktree_setup_checks_native_linked_metadata_writes;
 #[cfg(unix)]
 use self::checkout::worktree_setup_timeout_over_limit_inventory_is_inconclusive;
 use self::checkout::{
+    a_batch_held_after_its_landing_intent_moves_no_base_and_lands_later,
     local_landing_names_only_untracked_paths_conflicting_with_the_candidate,
     local_landing_precheck_uses_the_normalized_base_checkout,
     local_landing_preserves_unrelated_untracked_files, local_landing_reports_the_actual_landing,
@@ -664,6 +665,9 @@ struct LifecycleHost {
     /// Deterministically model an operator write immediately before landing.
     landing_write: Mutex<Option<(PathBuf, Vec<u8>)>>,
     landing_advance: Mutex<Option<PathBuf>>,
+    /// Hold `T-LAND` once the next landing intent is recorded.
+    landing_hold: Mutex<bool>,
+    landing_intents: Mutex<Vec<orbit_types::workflow::automation::DirectLandingRequest>>,
     /// Scripted answers of host-run deterministic actions, by action name.
     stubs: Mutex<BTreeMap<String, Result<Value, DispatchError>>>,
     /// Every stubbed action call, as (action, input), in order.
@@ -754,6 +758,8 @@ impl LifecycleHost {
             kept_claim: copied(&self.kept_claim),
             landing_write: copied(&self.landing_write),
             landing_advance: copied(&self.landing_advance),
+            landing_hold: copied(&self.landing_hold),
+            landing_intents: copied(&self.landing_intents),
             stubs: copied(&self.stubs),
             stub_calls: copied(&self.stub_calls),
             final_recovery_admissions: copied(&self.final_recovery_admissions),
@@ -3885,6 +3891,7 @@ worktree_families! {
         local_landing_names_only_untracked_paths_conflicting_with_the_candidate,
     ],
     worktree_contracts_3: [
+        a_batch_held_after_its_landing_intent_moves_no_base_and_lands_later,
         local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge,
         a_validated_candidate_is_resumed_on_the_new_base_without_implementation,
         // An upgrade refusal or a parent wait timeout leaves a carried candidate.

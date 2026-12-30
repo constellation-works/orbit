@@ -291,18 +291,17 @@ fn run_deterministic(
         .map_err(|error| {
             if action == orbit_types::workflow::EngineDeterministicAction::PrOpen
                 && let Some(failure) = error.private_vcs_failure()
-                && failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
-                && let Some(reset_epoch_seconds) = failure
-                    .read_throttle
-                    .as_ref()
-                    .and_then(|throttle| throttle.reset_epoch_seconds)
+                && let Some(throttle) = failure.read_throttle.as_ref()
+                && let Some(reset_epoch_seconds) =
+                    throttle.reset_epoch_seconds.filter(|reset| *reset > 0)
             {
                 return DispatchError::PrOpenGraphqlQuota {
                     reset_epoch_seconds,
-                    // The lookup follows handoff admission, which verified
-                    // every task this step input names against the delivery.
+                    // `pr_open` checks handoff admission before any forge call,
+                    // verifying every task this step input names against the delivery.
                     delivery_task_ids: automation::vcs::completed_task_ids_from_input(input)
                         .unwrap_or_default(),
+                    resource: throttle.resource.clone(),
                     message: failure.message.clone(),
                 };
             }
