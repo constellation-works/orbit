@@ -124,6 +124,11 @@ own cycles posted. A status line changes every cycle and lapses by design, and a
 is not news to it; counting either would wake the mandate at its cadence floor. An answered
 decision request still wakes it.
 
+The workspace owner can close a PR warning on its sweep with the system cause
+`linked_pull_request_task_finished`. The warning must link a task that the owner can read and
+cite that task's recorded PR as evidence. See the [record rules](./notice-record.md#materializing-closure)
+for eligibility. System closure does not grant another caller permission to close a notice by hand.
+
 ## Re-posting an open subject
 
 A post whose dedupe key matches an open notice ([notice-record](./notice-record.md#dedupe)):
