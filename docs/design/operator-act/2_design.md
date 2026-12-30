@@ -119,8 +119,10 @@ write. A requeue that discards work says that it throws away saved work and
 closes any open delivery pull request. A comment preview names the target task
 and leaves the comment text in the call. A setting preview shows a non-sensitive
 boolean, number, or declared choice when the observed old value matches. A
-delivery repair or landing preview requires an open pull request read for the
-task. Tag, crew and dependency edits keep the full call open.
+repair preview describes the published delivery recorded on the source run.
+The repair checks whether the pull request is still open when approved.
+Landing has no preview because the approval names the task only. Tag, crew
+and dependency edits keep the full call open.
 
 The dashboard may put the **Exact call and instructions** in a closed fold
 when Orbit supplied a complete preview for every call and the current checks
