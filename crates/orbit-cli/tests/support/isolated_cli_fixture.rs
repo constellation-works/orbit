@@ -113,7 +113,10 @@ impl Fixture {
 
     /// [`Self::json`] as an explicit operator: a test is no terminal, so a
     /// person's command says who it is.
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "used by the task test binary, but not the tool or workspace test binaries"
+    )]
     pub(crate) fn json_as_operator(&self, args: &[&str]) -> Value {
         let mut command = self.command(args);
         command.env("ORBIT_OPERATOR", "1");
