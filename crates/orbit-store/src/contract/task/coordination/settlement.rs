@@ -69,12 +69,25 @@ impl LeafInvocationReport {
             .map(|cost| if cost == 0.0 { 0.0_f64 } else { cost }.to_bits())
     }
 
-    /// Sanitize untrusted wire fields: trim bounded strings, drop empty
-    /// activities, and strip non-finite or negative costs.
+    /// Fixed wire field path when the whole invocation must be dropped.
     #[must_use]
-    pub fn sanitize(self) -> Option<Self> {
+    pub fn invalid_invocation_field(&self) -> Option<&'static str> {
         let activity_id = self.activity_id.trim();
         if activity_id.is_empty() || activity_id.len() > MAX_LEAF_INVOCATION_FIELD_BYTES {
+            return Some("activity_id");
+        }
+        self.execution
+            .as_ref()
+            .and_then(|execution| execution.crew.as_ref())
+            .filter(|crew| crew.len() > MAX_LEAF_INVOCATION_FIELD_BYTES)
+            .map(|_| "execution.crew")
+    }
+
+    /// Sanitize untrusted wire fields: trim bounded strings, drop invalid
+    /// entries, and strip non-finite or negative costs.
+    #[must_use]
+    pub fn sanitize(self) -> Option<Self> {
+        if self.invalid_invocation_field().is_some() {
             return None;
         }
         let bounded = |value: Option<String>| {
@@ -88,7 +101,7 @@ impl LeafInvocationReport {
         };
         Some(Self {
             ts: self.ts,
-            activity_id: activity_id.to_string(),
+            activity_id: self.activity_id.trim().to_string(),
             provider: bounded(self.provider),
             model: bounded(self.model),
             duration_ms: self.duration_ms,
