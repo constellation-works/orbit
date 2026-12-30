@@ -4,10 +4,10 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use super::{OntoBase, chase, discard_rewrite, perform_rebase_onto_base};
+use super::{OntoBase, RebaseStep, chase, discard_rewrite, perform_rebase_onto_base};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
-use crate::executor::automation::input::{input_string_field, required_input_string};
+use crate::executor::automation::input::required_input_string;
 use crate::executor::automation::vcs::candidate::absorbed::{
     AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate,
 };
@@ -307,18 +307,17 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
         return Err(absorbed_outcome(host, input, context, head, &checkpoint));
     }
 
-    Ok(json!({
-        "phase": "rebase",
-        "decision": decision,
-        "head": head,
-        "head_sha": head_sha,
-        "head_sha_before": head_sha_before,
-        "base": base,
-        "base_ref": base_ref,
-        "base_sha": base_sha,
-        "remote_sha_before": input_string_field(input, "remote_sha"),
-        "rewritten": rewritten,
-    }))
+    Ok(RebaseStep {
+        decision,
+        head,
+        head_sha: &head_sha,
+        head_sha_before,
+        base,
+        base_ref,
+        base_sha,
+        rewritten,
+    }
+    .into_output(input))
 }
 
 /// The step failure for a recovered HEAD whose certified checkpoint says the
