@@ -11,7 +11,7 @@ use orbit_types::identity::RecordActor;
 use orbit_types::workflow::current_completion_hold;
 use serde::{Deserialize, Serialize};
 
-use super::interrupted::standing_hold;
+use super::interrupted::write_hold;
 use super::manual_link::{LinkedManualDelivery, ManualDeliveryLink};
 use super::refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError};
 use crate::app::port::TaskReview;
@@ -137,7 +137,7 @@ fn higher_approval_needed(
 ) -> Result<Option<(String, String)>, OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
     let history = task::get_task_history(rt.stored(), task_id)?;
-    if let Some(hold) = standing_hold(&task, &history) {
+    if let Some(hold) = write_hold(&task, &history) {
         let ends = if current_completion_hold(task.status, &history).is_some() {
             format!("The operator answers the hold: `orbit task update {task_id} --approve`")
         } else {

@@ -59,7 +59,7 @@ Bump the pinned toolchain in one PR. Update `rust-toolchain.toml` and those CI s
 
 ## Gate Unix-only code for Windows
 
-Orbit supports macOS and Linux. On Windows, the supported route is the Linux build inside [WSL2](../runbooks/RB-23-windows-wsl2.md). Native Windows is not built or checked in CI.
+Orbit supports macOS and Linux. On Windows, the supported route is the Linux build inside [WSL2](../runbooks/RB-23-windows-wsl2.md). Native Windows is not supported. A [workflow started by hand](hosted-ci.md#compile-for-windows-by-hand) compiles for it and lists the errors; no required check does.
 
 - Put code using Unix-only APIs (`libc`, `std::os::fd`, `std::os::unix`) behind `#[cfg(unix)]`. Its `#[cfg(not(unix))]` counterpart must return an explicit unsupported error or `Unknown` and never invent Windows semantics.
 - Gate tests that need those APIs or drive a `#!/bin/sh` fake with `#[cfg(unix)]` at the narrowest level (test, module, or `#![cfg(unix)]` for a POSIX-only file). Gate them; never delete them.

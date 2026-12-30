@@ -16,8 +16,11 @@ use orbit_types::workflow::UNMET_CRITERIA_HELD_EVENT;
 use serde_json::{Value, json};
 
 use super::auto_landing::delivery_run;
-use super::manual_link::{BRANCH, checks, link_fields, open_pr, operator_command};
-use super::session_link::path_rule_repo;
+use super::manual_link::{
+    BRANCH, REVIEW_HEAD, REVIEW_PR, Route, checks, link_fields, merge, merged_pr, open_pr,
+    operator_command, refusals,
+};
+use super::session_link::{path_rule_repo, raise_decision_for_gate};
 use super::*;
 
 /// What delivered a published pull request: nothing Orbit ran, or a finished
@@ -34,7 +37,9 @@ crate::scenario_table!(
     unrelated_settlement_refusal_keeps_settle_merged_under_hold_or_decision,
     a_recorded_hold_keeps_a_published_delivery_merged_by_hand,
     an_open_decision_keeps_a_published_delivery_merged_by_hand,
-    a_hold_rule_keeps_a_published_delivery_merged_by_hand
+    a_hold_rule_keeps_a_published_delivery_merged_by_hand,
+    a_blocked_task_triage_decision_does_not_hold_an_operator_link,
+    a_blocked_task_triage_decision_does_not_hold_an_authenticated_replacement
 );
 
 pub(super) fn query_attention(fx: &Fixture, fields: Value) -> Value {
@@ -703,4 +708,507 @@ fn a_hold_rule_keeps_a_published_delivery_merged_by_hand() {
             assert!(settled.is_ok(), "{case}: {settled:?}");
         }
     }
+}
+
+fn a_blocked_task_triage_decision_does_not_hold_an_operator_link() {
+    for route in Route::ALL {
+        let fx = Fixture::new();
+        let task = fx.add_task("Blocked with triage question", TaskStatus::Blocked, &[]);
+        open_pr(&fx, REVIEW_PR, REVIEW_HEAD, &fx.base);
+        operator_command(&fx, &task, link_fields(REVIEW_PR, REVIEW_HEAD))
+            .expect("the operator links the head");
+        raise_decision_for_gate(&fx, &task, DecisionGate::BlockTriage);
+        merge(&fx, merged_pr(REVIEW_PR, REVIEW_HEAD, &fx.base));
+        checks(&fx, REVIEW_PR, REVIEW_HEAD, |_| {});
+        assert_eq!(route.settle(&fx, &task).len(), 1, "{route:?}");
+        fx.assert_done(&task, "triage question does not hold an operator link");
+    }
+
+    let fx = Fixture::new();
+    let task = fx.add_task("Blocked with non-triage decision", TaskStatus::Blocked, &[]);
+    open_pr(&fx, REVIEW_PR, REVIEW_HEAD, &fx.base);
+    operator_command(&fx, &task, link_fields(REVIEW_PR, REVIEW_HEAD))
+        .expect("the operator links the head");
+    raise_decision_for_gate(&fx, &task, DecisionGate::BlockTriage);
+    raise_decision_for_gate(&fx, &task, DecisionGate::AgentRequest);
+    merge(&fx, merged_pr(REVIEW_PR, REVIEW_HEAD, &fx.base));
+    checks(&fx, REVIEW_PR, REVIEW_HEAD, |_| {});
+    for route in Route::ALL {
+        let reason = route
+            .refusal(&fx, &task, "non-triage decision on blocked operator link")
+            .unwrap_or_default();
+        assert!(
+            reason.contains("an operator decision is still open"),
+            "{route:?}: {reason}"
+        );
+    }
+    let recorded = refusals(&fx, &task);
+    let last = recorded.last().expect("the sweep records the refusal");
+    assert_eq!(last["code"], "settlement_refused", "{last}");
+    fx.assert_status(&task, TaskStatus::Blocked, "non-triage decision holds task");
+}
+
+fn blocked_replacement_fixture(extra_non_triage_decision: bool) -> (Fixture, String) {
+    use orbit_types::task::ExecutionLocation;
+    use orbit_types::workflow::{
+        REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewAttempt, ReviewAttemptState,
+        ReviewBudget, ReviewCertificate, ReviewConsumption, ReviewLedger, ReviewVerdict,
+        ReviewerIdentity,
+    };
+
+    const PR_NUMBER: u64 = 821;
+    let mut fx = Fixture::new();
+    let machine = ExecutionLocation {
+        machine_id: "hm_owner_fixture".into(),
+        machine_name: Some("owner".into()),
+    };
+    fx.runtime =
+        orbit_core::runtime::with_automation_execution_location(fx.runtime, Some(machine.clone()));
+    let global = fx.runtime.base().global_root();
+    let jobs_dir = global.join("resources/jobs");
+    let activities_dir = global.join("resources/activities");
+    std::fs::create_dir_all(&jobs_dir).unwrap();
+    std::fs::create_dir_all(&activities_dir).unwrap();
+    for name in [
+        "worktree_setup",
+        "candidate_resume",
+        "git_commit",
+        "git_rebase",
+        "pr_prepare",
+        "git_push",
+        "pr_open",
+        "pr_complete",
+    ] {
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("assets/activities/{name}.yaml")),
+            activities_dir.join(format!("{name}.yaml")),
+        )
+        .unwrap();
+    }
+    let yaml = "\
+schemaVersion: 2
+kind: Job
+metadata:
+  name: task_pr_pipeline
+spec:
+  state: enabled
+  task_delivery: {}
+  steps:
+    - {id: worktree, target: 'activity:worktree_setup'}
+    - {id: commit, target: 'activity:git_commit'}
+    - {id: prepare_branch, target: 'activity:pr_prepare'}
+    - {id: sync_base, target: 'activity:git_rebase'}
+    - {id: push, target: 'activity:git_push'}
+    - {id: pr_open, target: 'activity:pr_open'}
+    - {id: resume_candidate, target: 'activity:candidate_resume'}
+    - {id: complete_pr, target: 'activity:pr_complete'}
+";
+    std::fs::write(jobs_dir.join("task_pr_pipeline.yaml"), yaml).unwrap();
+
+    let task = fx.add_task("Blocked replacement delivery", TaskStatus::Blocked, &[]);
+    let branch = format!("orbit/{task}-47642870");
+    let url = format!("https://github.com/owner/repo/pull/{PR_NUMBER}");
+    let repo = fx.runtime.base().paths().repo_root.clone();
+    let remote = fx._root.path().join("origin.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    settlement_git(&remote, &["init", "--bare", "-q"]);
+    let git = |args: &[&str]| settlement_git(&repo, args);
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.name", "Orbit Test"][..],
+        &["config", "user.email", "orbit-test@example.com"][..],
+        &["config", "commit.gpgsign", "false"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/owner/repo.git",
+        ][..],
+        &[
+            "config",
+            &format!("url.{}.insteadOf", remote.display()),
+            "https://github.com/owner/repo.git",
+        ][..],
+        &["checkout", "-qb", &fx.base][..],
+        &["commit", "-qm", "base", "--allow-empty"][..],
+    ] {
+        git(args);
+    }
+    let base_sha = git(&["rev-parse", "HEAD"]);
+    let base_tree = git(&["rev-parse", &format!("{base_sha}^{{tree}}")]);
+    git(&["checkout", "-qb", &branch]);
+    std::fs::write(repo.join("delivery.txt"), "initial\n").unwrap();
+    git(&["add", "delivery.txt"]);
+    git(&["commit", "-qm", "initial delivery"]);
+    let published_head = git(&["rev-parse", "HEAD"]);
+    let published_tree = git(&["rev-parse", &format!("{published_head}^{{tree}}")]);
+    std::fs::write(repo.join("delivery.txt"), "replaced\n").unwrap();
+    git(&["add", "delivery.txt"]);
+    git(&["commit", "-qm", "replacement delivery"]);
+    let replacement_head = git(&["rev-parse", "HEAD"]);
+    let replacement_tree = git(&["rev-parse", &format!("{replacement_head}^{{tree}}")]);
+    git(&["checkout", "-q", &fx.base]);
+    git(&["merge", "-q", "--no-ff", "-m", "merge replacement", &branch]);
+    let merge_commit = git(&["rev-parse", "HEAD"]);
+    git(&["push", "-q", "origin", &fx.base, &branch]);
+
+    let at = Utc::now();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
+    );
+    let input = json!({"task_ids": [task], "completion": "done"});
+    let run = jobs
+        .insert_job_run("task_pr_pipeline", 1, at, Some(input.clone()), None)
+        .unwrap();
+    jobs.mark_job_run_running(&run.run_id, at, std::process::id())
+        .unwrap();
+    let origin = serde_json::to_string(&machine).unwrap();
+    fx.runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .with_transaction(|tx| {
+            tx.connection()
+                .execute(
+                    "UPDATE job_runs SET executed_on_json = ?1 WHERE run_id = ?2",
+                    [origin, run.run_id.clone()],
+                )
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let mut state = PipelineState::new(run.run_id.clone(), "task_pr_pipeline".into(), input);
+    for (idx, step, output) in [
+        (
+            0u32,
+            "worktree",
+            json!({
+                "job_run_id": run.run_id,
+                "head_ref": branch,
+                "base_sha": base_sha,
+            }),
+        ),
+        (
+            1,
+            "commit",
+            json!({
+                "phase": "commit",
+                "task_id": task,
+                "job_run_id": run.run_id,
+                "decision": "performed",
+                "committed": true,
+                "base_sha": base_sha,
+                "commit_sha": published_head,
+            }),
+        ),
+        (
+            2,
+            "prepare_branch",
+            json!({
+                "phase": "prepare",
+                "head": branch,
+                "head_sha": published_head,
+                "base": fx.base,
+                "base_sha": base_sha,
+                "base_ref": format!("refs/remotes/origin/{}", fx.base),
+                "remote_sha": published_head,
+            }),
+        ),
+        (
+            3,
+            "sync_base",
+            json!({
+                "phase": "rebase",
+                "head": branch,
+                "head_sha_before": published_head,
+                "head_sha": published_head,
+                "base": fx.base,
+                "base_sha": base_sha,
+                "base_ref": format!("refs/remotes/origin/{}", fx.base),
+                "remote_sha_before": published_head,
+                "rewritten": false,
+            }),
+        ),
+        (
+            4,
+            "push",
+            json!({
+                "phase": "push",
+                "branch": branch,
+                "local_sha": published_head,
+                "remote_sha_before": published_head,
+            }),
+        ),
+        (
+            5,
+            "pr_open",
+            json!({
+                "phase": "pr_open",
+                "pr_number": PR_NUMBER.to_string(),
+                "pr_url": url,
+                "head": branch,
+                "base": fx.base,
+                "base_sha": base_sha,
+                "base_ref": format!("refs/remotes/origin/{}", fx.base),
+            }),
+        ),
+    ] {
+        state.record_pipeline_output(step, output.clone());
+        state.record_step(idx, JobRunState::Success, Some(output), None);
+        jobs.complete_job_run_step(
+            &run.run_id,
+            &JobRunStepParams {
+                step_index: idx as usize,
+                target_type: JobTargetType::Activity,
+                target_id: step.into(),
+                started_at: at,
+                finished_at: at,
+                duration_ms: Some(1),
+                exit_code: None,
+                agent_response_json: None,
+                state: JobRunState::Success,
+                lock_wait_ms: None,
+                error_code: None,
+                error_message: None,
+            },
+        )
+        .unwrap();
+    }
+    state.record_step(7, JobRunState::Failed, None, Some(json!("stopped")));
+    jobs.complete_job_run_step(
+        &run.run_id,
+        &JobRunStepParams {
+            step_index: 7,
+            target_type: JobTargetType::Activity,
+            target_id: "complete_pr".into(),
+            started_at: at,
+            finished_at: at,
+            duration_ms: Some(1),
+            exit_code: None,
+            agent_response_json: None,
+            state: JobRunState::Failed,
+            lock_wait_ms: None,
+            error_code: Some("execution".into()),
+            error_message: Some("stopped".into()),
+        },
+    )
+    .unwrap();
+    orbit_core::app::run::write_run_state(fx.runtime.stored(), &run.run_id, &state).unwrap();
+    jobs.finalize_job_run(&run.run_id, JobRunState::Failed, at, Some(1))
+        .unwrap();
+    fx.runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .with_transaction(|tx| {
+            tx.connection()
+                .execute(
+                    "UPDATE job_runs SET pid = NULL WHERE run_id = ?1",
+                    [run.run_id.clone()],
+                )
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                job_run_id: Some(run.run_id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let stored = fx.runtime.stored();
+    let ws = fx.runtime.base().workspace_id().unwrap();
+    let bound = task::get_task(stored, &task).unwrap();
+    let digest = orbit_automation::review::combined_task_meaning_digest(&[(
+        task.clone(),
+        orbit_automation::review::task_meaning_digest(&bound).unwrap(),
+    )])
+    .unwrap();
+    let cert = ReviewCertificate {
+        schema_version: REVIEW_CONTRACT_VERSION,
+        attempt_id: format!("rev-{task}"),
+        lineage_key: format!("{ws}/{task}/{}/{run_id}", fx.base, run_id = run.run_id),
+        task_ids: vec![task.clone()],
+        task_meaning_digest: digest,
+        repository: "owner/repo".into(),
+        base: SourceRevision {
+            commit: base_sha,
+            tree: base_tree,
+        },
+        reviewed_candidate: SourceRevision {
+            commit: published_head,
+            tree: published_tree,
+        },
+        final_candidate: SourceRevision {
+            commit: replacement_head.clone(),
+            tree: replacement_tree,
+        },
+        implementation_commits: Vec::new(),
+        repair_commits: Vec::new(),
+        verdict: ReviewVerdict::Accept,
+        assurance: None,
+        findings: Vec::new(),
+        validation: Vec::new(),
+        required_validation_commands: None,
+        baseline_commands: Vec::new(),
+        validation_complete: true,
+        retained_obligations: Vec::new(),
+        retired_validation: Vec::new(),
+        validation_scope: Vec::new(),
+        reviewer: ReviewerIdentity {
+            crew: "reviewers".into(),
+            provider: "codex".into(),
+            model: "test".into(),
+            reasoning_effort: None,
+            implementer_model: None,
+            same_model_as_implementer: false,
+        },
+        consumed: ReviewConsumption { seconds: 1 },
+        budget: ReviewBudget { minutes: 10 },
+        escalation: None,
+        selectors_widened: Vec::new(),
+        evidence_carried: None,
+        baseline_red: Vec::new(),
+        host_overrides: Vec::new(),
+        known_red: Vec::new(),
+        host_evidence: Vec::new(),
+        owed_evidence: Vec::new(),
+        owner_owed_evidence: Vec::new(),
+        host_validation: Vec::new(),
+        resumed_hold_attempt: None,
+        issued_at: at,
+    };
+    let mut ledger = ReviewLedger::new(&cert.lineage_key, cert.task_ids.clone(), cert.budget, at);
+    ledger.attempts.push(ReviewAttempt {
+        attempt_id: cert.attempt_id.clone(),
+        index: 1,
+        run_id: run.run_id.clone(),
+        task_meaning_digest: cert.task_meaning_digest.clone(),
+        candidate: cert.reviewed_candidate.clone(),
+        started_at: at,
+        state: ReviewAttemptState::Settled {
+            verdict: cert.verdict,
+        },
+        elapsed_seconds: Some(1),
+        released_at: None,
+        reviewer_seconds: 1,
+        reviewer_running: None,
+    });
+    stored
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| {
+            tx.review().put_ledger(&ws, None, &mut ledger, at)?;
+            orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &cert)
+        })
+        .unwrap();
+    stored
+        .stores()
+        .task_artifacts()
+        .upsert_task_artifacts(
+            &task,
+            orbit_store::contract::TaskArtifactUpdateParams {
+                actor: "system".into(),
+                writer: Some(orbit_types::task::ArtifactWriter::System),
+                upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                    REVIEW_GATE_ARTIFACT,
+                    serde_json::to_string(&cert).unwrap(),
+                )],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                external_refs: vec![orbit_types::task::ExternalRef {
+                    system: "github-pr".into(),
+                    id: PR_NUMBER.to_string(),
+                    url: Some(url.clone()),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    raise_decision_for_gate(&fx, &task, DecisionGate::BlockTriage);
+    if extra_non_triage_decision {
+        raise_decision_for_gate(&fx, &task, DecisionGate::AgentRequest);
+    }
+
+    let pull = ForgePullRequest {
+        number: PR_NUMBER,
+        head_branch: branch.clone(),
+        body: format!("Delivers {task}."),
+        author: BOT.into(),
+    };
+    let merged = orbit_core::runtime::task_pr_forge::MergedPullRequest {
+        pull: pull.clone(),
+        url,
+        base_branch: fx.base.clone(),
+        head_sha: replacement_head.clone(),
+        merge_commit,
+        merged_at: at,
+    };
+    let mut answer = FakeForge::blockers(pull, false);
+    answer.head_sha = replacement_head;
+    let mut forge = fx.forge.0.lock().unwrap();
+    forge.recent.push(merged);
+    forge.merged_checks.insert(PR_NUMBER, answer);
+    drop(forge);
+
+    (fx, task)
+}
+
+fn a_blocked_task_triage_decision_does_not_hold_an_authenticated_replacement() {
+    for route in Route::ALL {
+        let (fx, task) = blocked_replacement_fixture(false);
+        let settled = match route {
+            Route::Sweep => fx.settle_all(),
+            Route::Targeted => vec![fx.settle_one(&task)],
+        };
+        if settled.len() != 1 {
+            panic!(
+                "{route:?}: refusals={:?}, targeted={:?}",
+                refusals(&fx, &task),
+                task::settle_externally_merged_task(&fx.runtime, &task)
+            );
+        }
+        assert!(
+            fx.forge.0.lock().unwrap().merged_check_reads > 0,
+            "{route:?}: replacement route must verify checks via merged_landing_evidence"
+        );
+        fx.assert_done(
+            &task,
+            "triage question does not hold an authenticated replacement",
+        );
+    }
+
+    let (fx, task) = blocked_replacement_fixture(true);
+    for route in Route::ALL {
+        let reason = route
+            .refusal(
+                &fx,
+                &task,
+                "non-triage decision on blocked authenticated replacement",
+            )
+            .unwrap_or_default();
+        assert!(
+            reason.contains("an operator decision is still open"),
+            "{route:?}: {reason}"
+        );
+    }
+    let recorded = refusals(&fx, &task);
+    let last = recorded.last().expect("the sweep records the refusal");
+    assert_eq!(last["code"], "settlement_refused", "{last}");
+    fx.assert_status(&task, TaskStatus::Blocked, "non-triage decision holds task");
 }
