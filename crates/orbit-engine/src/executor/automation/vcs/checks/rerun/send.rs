@@ -48,6 +48,18 @@ enum PriorSendState {
     Exhausted { failed_at_ms: u64, error: String },
 }
 
+/// Prior send recovery decision for a matching observed reservation.
+pub(super) enum ObservedSendRecovery {
+    /// No failed send is recorded (none yet or already answered).
+    Observe,
+    /// Wait before retrying or declaring the final request unconfirmed.
+    Wait(String),
+    /// Retry the failed send once under the same reservation.
+    Retry,
+    /// Both requests remained unconfirmed past the observation delay.
+    Stop(String),
+}
+
 /// The route-specific meaning of spending the shared rerun budget.
 pub(super) enum RerunPurpose<'a> {
     FailedJobs,
@@ -127,49 +139,24 @@ pub(super) fn admit_rerun<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
                 && plan.run_attempt == previous.run_attempt
                 && *previous == plan
             {
-                match prior_send_state(host, tasks, &previous)? {
-                    PriorSendState::Exhausted {
-                        failed_at_ms,
-                        error,
-                    } => {
-                        let elapsed = completion_deadline::now_ms()?.saturating_sub(failed_at_ms);
-                        if elapsed >= RERUN_SEND_RETRY_WAIT_MS {
-                            return Ok(CiRerunStep::SendFailed(rerun_send_failed_stop(
-                                &previous, &error,
-                            )));
-                        }
-                        let remaining = (RERUN_SEND_RETRY_WAIT_MS - elapsed).div_ceil(1000);
-                        return Ok(CiRerunStep::ReservedWait(format!(
-                            "CI retry outcome is unknown for run {} attempt {}; observing for {remaining}s after the last request, without resending",
-                            previous.run_id, previous.run_attempt
-                        )));
+                match observed_send_recovery(host, tasks, &previous)? {
+                    ObservedSendRecovery::Stop(reason) => {
+                        return Ok(CiRerunStep::SendFailed(reason));
                     }
-                    PriorSendState::FailedOnce {
-                        failed_at_ms,
-                        error,
-                    } => {
-                        let elapsed = completion_deadline::now_ms()?.saturating_sub(failed_at_ms);
-                        if elapsed >= RERUN_SEND_RETRY_WAIT_MS {
-                            return map_rerun_send(
-                                send_reserved_rerun(
-                                    host,
-                                    request.workspace,
-                                    tasks,
-                                    handoff,
-                                    &plan,
-                                    request.deadline_ms,
-                                    MAX_RERUN_SEND_ATTEMPTS,
-                                )?,
-                                plan,
-                            );
-                        }
-                        let remaining = (RERUN_SEND_RETRY_WAIT_MS - elapsed).div_ceil(1000);
-                        return Ok(CiRerunStep::ReservedWait(format!(
-                            "CI retry was reserved for run {} attempt {} on head {}; the previous rerun request failed ({error}), waiting {remaining}s before confirming whether it started and retrying once if it stays completed",
-                            previous.run_id, previous.run_attempt, previous.head_sha
-                        )));
+                    ObservedSendRecovery::Wait(reason) => {
+                        return Ok(CiRerunStep::ReservedWait(reason));
                     }
-                    PriorSendState::Answered | PriorSendState::None => {}
+                    ObservedSendRecovery::Retry => {
+                        return retry_observed_send(
+                            host,
+                            request.workspace,
+                            tasks,
+                            handoff,
+                            plan,
+                            request.deadline_ms,
+                        );
+                    }
+                    ObservedSendRecovery::Observe => {}
                 }
             }
             Ok(CiRerunStep::ReservedWait(format!(
@@ -323,6 +310,84 @@ pub(super) fn send_reserved_rerun<H: RunLifecycle + ReviewGate + HostEnvironment
     }
 }
 
+/// Decide how to recover a matching observed reservation from its durable
+/// send history and the elapsed observation delay.
+pub(super) fn observed_send_recovery<H: RunLifecycle + ?Sized>(
+    host: &H,
+    tasks: &[String],
+    plan: &CiRerunPlan,
+) -> Result<ObservedSendRecovery, OrbitError> {
+    match prior_send_state(host, tasks, plan)? {
+        PriorSendState::Exhausted {
+            failed_at_ms,
+            error,
+        } => {
+            let elapsed = completion_deadline::now_ms()?.saturating_sub(failed_at_ms);
+            if elapsed >= RERUN_SEND_RETRY_WAIT_MS {
+                return Ok(ObservedSendRecovery::Stop(rerun_send_failed_stop(
+                    plan, &error,
+                )));
+            }
+            let remaining = (RERUN_SEND_RETRY_WAIT_MS - elapsed).div_ceil(1000);
+            Ok(ObservedSendRecovery::Wait(format!(
+                "CI retry outcome is unknown for run {} attempt {}; observing for {remaining}s after the last request, without resending",
+                plan.run_id, plan.run_attempt
+            )))
+        }
+        PriorSendState::FailedOnce {
+            failed_at_ms,
+            error,
+        } => {
+            let elapsed = completion_deadline::now_ms()?.saturating_sub(failed_at_ms);
+            if elapsed >= RERUN_SEND_RETRY_WAIT_MS {
+                return Ok(ObservedSendRecovery::Retry);
+            }
+            let remaining = (RERUN_SEND_RETRY_WAIT_MS - elapsed).div_ceil(1000);
+            Ok(ObservedSendRecovery::Wait(format!(
+                "CI retry was reserved for run {} attempt {} on head {}; the previous rerun request failed ({error}), waiting {remaining}s before confirming whether it started and retrying once if it stays completed",
+                plan.run_id, plan.run_attempt, plan.head_sha
+            )))
+        }
+        PriorSendState::Answered | PriorSendState::None => Ok(ObservedSendRecovery::Observe),
+    }
+}
+
+/// Send the single permitted retry for an observed reservation whose initial
+/// request failed and whose observation delay has elapsed.
+pub(super) fn retry_observed_send<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    workspace: &Path,
+    tasks: &[String],
+    handoff: Option<&str>,
+    plan: CiRerunPlan,
+    deadline_ms: u64,
+) -> Result<CiRerunStep, OrbitError> {
+    map_rerun_send(
+        send_reserved_rerun(
+            host,
+            workspace,
+            tasks,
+            handoff,
+            &plan,
+            deadline_ms,
+            MAX_RERUN_SEND_ATTEMPTS,
+        )?,
+        plan,
+    )
+}
+
+/// Whether `history` records a failed send for `plan` with no matching
+/// answered receipt yet.
+pub(super) fn has_unanswered_send_failure(
+    history: &[orbit_types::task::TaskHistoryEntry],
+    plan: &CiRerunPlan,
+) -> bool {
+    matches!(
+        prior_send_state_from_history(history, plan),
+        PriorSendState::FailedOnce { .. } | PriorSendState::Exhausted { .. }
+    )
+}
+
 /// Read prior send attempts for `plan` from durable task history.
 fn prior_send_state<H: RunLifecycle + ?Sized>(
     host: &H,
@@ -332,8 +397,16 @@ fn prior_send_state<H: RunLifecycle + ?Sized>(
     let Some(task) = tasks.iter().min() else {
         return Ok(PriorSendState::None);
     };
-    let pr = plan.pr_number.parse::<u64>().ok();
     let history = host.get_task_history(task)?;
+    Ok(prior_send_state_from_history(&history, plan))
+}
+
+/// Derive prior send state for `plan` from an already-loaded task history.
+fn prior_send_state_from_history(
+    history: &[orbit_types::task::TaskHistoryEntry],
+    plan: &CiRerunPlan,
+) -> PriorSendState {
+    let pr = plan.pr_number.parse::<u64>().ok();
     let answered = history
         .iter()
         .filter(|entry| entry.event == CI_CHECK_RERUN_EVENT)
@@ -348,7 +421,7 @@ fn prior_send_state<H: RunLifecycle + ?Sized>(
                     }))
         });
     if answered {
-        return Ok(PriorSendState::Answered);
+        return PriorSendState::Answered;
     }
     let mut failures = Vec::new();
     for entry in history
@@ -371,7 +444,7 @@ fn prior_send_state<H: RunLifecycle + ?Sized>(
         }
     }
     if failures.is_empty() {
-        return Ok(PriorSendState::None);
+        return PriorSendState::None;
     }
     if failures.len() >= usize::try_from(MAX_RERUN_SEND_ATTEMPTS).unwrap_or(2)
         || failures
@@ -382,16 +455,16 @@ fn prior_send_state<H: RunLifecycle + ?Sized>(
             .into_iter()
             .max_by_key(|(attempt, time, _)| (*attempt, *time))
             .unwrap_or_default();
-        return Ok(PriorSendState::Exhausted {
+        return PriorSendState::Exhausted {
             failed_at_ms,
             error,
-        });
+        };
     }
     let (_, failed_at_ms, error) = failures.remove(0);
-    Ok(PriorSendState::FailedOnce {
+    PriorSendState::FailedOnce {
         failed_at_ms,
         error,
-    })
+    }
 }
 
 /// Redact before collapsing whitespace and truncating on a UTF-8 boundary so a
