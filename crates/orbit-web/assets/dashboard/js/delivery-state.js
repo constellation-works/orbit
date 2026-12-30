@@ -173,7 +173,7 @@ function stoppedLanding(claim, evidence, hold) {
     };
   }
   const retryHeld = standingHoldBlocksRetry(claim, hold);
-  const stopped = { kind: "stopped", tone: "danger", needs: retryHeld ? null : "retry", title: ["Landing of ", SUBJECT, " stopped"], landing: "failed" };
+  const stopped = { kind: "stopped", tone: "danger", needs: retryHeld ? "person" : "retry", title: ["Landing of ", SUBJECT, " stopped"], landing: "failed" };
   const why = (...parts) => {
     const reason = parts.filter(Boolean);
     if (!retryHeld) return reason;
