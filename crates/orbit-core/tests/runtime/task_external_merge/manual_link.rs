@@ -888,8 +888,8 @@ fn a_linked_merge_respects_open_decisions_and_live_claims() {
                 owed["owed_to"] = json!("base_ci");
                 report_shortfall(fx, task, json!([owed]));
             },
-            follow_up: true,
             met: 0,
+            follow_up: true,
             ..HOLD
         },
         Hold {
