@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -119,8 +119,15 @@ everything the registry declares about it. The card shows, in this order:
 3. **The targets, read now.** Each input the spec routes by id is loaded and shown with its
    current title and status: "<task-id> (proposed): the task's title".
 4. **A preview, where the operation has one.** An operation may implement `preview(input)`,
-   which returns one sentence and writes nothing: "Rejects <task-id>". The task status moves get
-   one first. A tool without one shows "No preview. Orbit shows the call, not its effect."
+   which describes the target and effect without making a write. A requeue that
+   discards work says that it throws away saved work and closes any open delivery
+   pull request. A comment preview names the target task and leaves the comment
+   text in the call. A setting preview shows a non-sensitive boolean, number, or
+   declared choice when the observed old value matches. A repair preview
+   describes the published delivery recorded on the source run. The repair
+   checks whether the pull request is still open when approved.
+   Landing has no preview because the approval names the task only.
+   Requests without a complete preview show the exact call.
 5. **Whether it would be admitted.** The existing dry run reports policy and missing inputs
    without running the tool (`run_tool_dry_run_with_session_context`,
    `crates/orbit-core/src/adapter/command/dispatch/dry_run.rs`). A call that would be refused
@@ -1053,7 +1060,6 @@ operator sets `machine_approval` to `on`.
 - The origin guard on the dashboard's write routes, beyond the forward module's own header.
 - Whether the dashboard's decision view already lists other hosts' requests, or only forwards.
 - Plugin operations: whether install, enable and update are tools with inputs an act can carry.
-- How a preview function fits the operation spec. No operation has one today.
 - The council job's cost. One run for each member for each request, at a length nobody has
   measured.
 - The embedded skill files were counted, not read.
