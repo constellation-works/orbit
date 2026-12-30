@@ -120,6 +120,9 @@
 .for-you-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .for-you-pick > a { flex: none; color: var(--accent); text-decoration: none; }
 .for-you-pick > a:hover { text-decoration: underline; }
+.for-you-choices.for-you-act-choices { display: flex; flex-wrap: wrap; }
+.for-you-act-choices > .for-you-choice { flex: 1 1 8rem; }
+.for-you-act-choices .for-you-choice:has(.for-you-ask) { flex-basis: 100%; }
 .for-you-picks + .for-you-choices { border-top: 0; }
 
 /* An answer that asks once more, or for the operator's words. */
@@ -179,8 +182,6 @@
 
 /* A read that failed leaves what stood here before, with nothing to press. */
 .for-you-old { padding: var(--space-10) 0; opacity: 0.7; }
-.for-you-account { margin-top: var(--space-12); color: var(--fg-soft); }
-.for-you-account > summary { cursor: pointer; }
 .for-you-causes { margin-top: var(--space-6); color: var(--fg-soft); font-size: var(--text-sm); }
 .for-you-causes ul { margin: var(--space-4) 0 0; padding-left: var(--space-18); }
 

@@ -2238,10 +2238,61 @@ input.field-editor-input {
 .decision-answered-option { font-weight: 600; color: var(--fg-strong); }
 .decision-answered-meta, .decision-answered-note, .decision-answered-apply { color: var(--fg-dim); }
 .decision-apply-failed, .decision-apply-unknown { color: var(--warn-fg); }
-/* Act cards (operator acts §3.1): Orbit's account of each call above the
-   raiser's words, which sit in a tinted block of their own. Label/value rows
-   share one grid; nothing is cut or folded, so values wrap. */
+/* The summary and the complete approval account share the card's edges. */
 .act-card { display: grid; gap: var(--space-12); min-width: 0; }
+.act-summary-head { display: grid; gap: var(--space-4); min-width: 0; }
+.act-summary-head h3, .act-summary-option h4 {
+  margin: 0;
+  color: var(--fg-strong);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.act-summary-head h3 { font-size: var(--text-lg); }
+.act-summary-option h4 { font-size: var(--text-md); }
+.act-summary-head p, .act-summary-why small {
+  margin: 0;
+  color: var(--fg-dim);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.act-summary-option { display: grid; gap: var(--space-8); min-width: 0; }
+.act-summary-rows {
+  display: grid;
+  grid-template-columns: minmax(76px, 22%) minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: var(--space-12);
+  margin: 0;
+}
+.act-summary-rows > :is(dt, dd) {
+  padding-block: var(--space-10);
+  border-top: 1px solid var(--border);
+}
+.act-summary-rows > dd { line-height: 1.45; }
+.act-summary-task, .act-summary-why { display: grid; gap: var(--space-4); }
+.act-summary-task > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-6); }
+.act-summary-task-link { color: var(--accent); }
+.act-summary-why q { unicode-bidi: isolate; }
+.act-summary-command {
+  margin: 0;
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunk);
+  color: var(--fg-strong);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.act-exact-account { min-width: 0; }
+div.act-exact-account, .act-exact-details { display: grid; gap: var(--space-12); }
+.act-exact-account > summary {
+  padding-block: var(--space-8);
+  color: var(--fg-strong);
+  font-weight: 600;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.act-exact-account[open] > summary { margin-bottom: var(--space-6); }
 .act-account { display: grid; gap: var(--space-12); min-width: 0; }
 .act-option { display: grid; gap: var(--space-8); min-width: 0; }
 .act-option-head, .act-call-head, .act-raiser-title, .act-outcome-title { font-size: var(--text-md); font-weight: 600; color: var(--fg-strong); }
@@ -2264,6 +2315,12 @@ input.field-editor-input {
 .act-raiser { display: grid; gap: var(--space-8); min-width: 0; padding: var(--space-10) var(--space-12); border: 1px solid var(--warn-line); border-radius: var(--radius); background: var(--bg-control); }
 .act-raiser-head { display: grid; gap: var(--space-2); }
 .act-raiser-meta { color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.action.act-approval, .delivery-button.act-approval {
+  border-color: var(--accent-line);
+  background: var(--accent-wash);
+  color: var(--accent-hi);
+}
+.action.act-approval:hover:not(:disabled), .delivery-button.act-approval:hover:not(:disabled) { border-color: var(--accent); }
 .decision-act-answers { display: flex; flex-wrap: wrap; gap: var(--space-8); }
 .act-rows { flex-basis: 100%; display: grid; gap: var(--space-4); margin: 0; padding-left: var(--space-20); font-size: var(--text-sm); }
 .act-row { min-width: 0; color: var(--fg-soft); }
@@ -2308,6 +2365,7 @@ a.act-row-run:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   .decision-option .decision-answer:focus-visible { outline: none; }
   .decision-option .decision-consequence { grid-column: 1; padding-right: 0; }
   .decision-act-answers .decision-answer { flex: 1 1 auto; }
+  .act-exact-account > summary { min-height: 44px; align-content: center; }
   .task-decision :is(.action:not(.decision-option > *), .attention-action, .decision-note) { min-height: 44px; }
   .decision-details > summary { min-height: 44px; align-content: center; }
 }

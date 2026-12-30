@@ -163,7 +163,12 @@ fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
         .clone();
     let card = String::from_utf8(output).unwrap();
     let parts = [
+        "Run this command?".to_string(),
         format!("line: {command}"),
+        "What happens: Orbit can’t say what this command does. Read the line.".to_string(),
+        "Undo: Orbit cannot say whether this can be undone.".to_string(),
+        "Why: “Settle the design from the host.” (codex’s words, not checked by Orbit)".to_string(),
+        "Exact call and instructions".to_string(),
         "host: audit-qa · user: ".to_string(),
         format!("directory: {}", cwd.display()),
         "read now: workspace ".to_string(),
@@ -185,12 +190,8 @@ fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
     // Orbit describes none of the line, and a first approval says nothing
     // of earlier ones.
     let heading = card.find("The raiser's words").unwrap();
-    for words in [
-        "preview:",
-        "dry run:",
-        "approved before",
-        "Settle the design",
-    ] {
+    assert_eq!(card.matches(&format!("line: {command}")).count(), 1);
+    for words in ["preview:", "dry run:", "approved before"] {
         assert!(!card[..heading].contains(words), "`{words}` in:\n{card}");
     }
 }

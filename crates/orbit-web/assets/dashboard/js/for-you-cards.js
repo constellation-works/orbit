@@ -17,7 +17,7 @@ import {
   rereadDecision,
   submitDecisionAnswer,
 } from './attention-actions.js';
-import { answerIsRefused, answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
+import { actAnswerEffect, actAnswerLabel, answerIsRefused, answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
 import { approvalCard, forgetDeliveries, mergeCard, mergedCard, startOverChoice } from './for-you-delivery.js';
 import { asSentence, nobodyOnDuty, waitsMerged } from './for-you-words.js';
 
@@ -83,14 +83,6 @@ function unmarkedNote(request) {
 /// An older Orbit does not say whether an answer can be undone.
 const UNSTATED = { state: "not_stated", sentence: "This Orbit does not say whether this can be undone." };
 
-/// Everything a press would run, as Orbit reads it.
-function accountNode(request) {
-  return keepsFold(el("details", { class: "for-you-account" }, [
-    el("summary", { text: "See exactly what would run" }),
-    buildActAccount(request),
-  ]), request.id);
-}
-
 /// A fold that stays as the operator left it when the card is drawn again.
 function keepsFold(details, key) {
   details.open = unfolded.has(key);
@@ -101,23 +93,15 @@ function keepsFold(details, key) {
   return details;
 }
 
-/// One call in a sentence, as Orbit reads it.
-function callWords(act) {
-  const card = act.card || {};
-  const mono = (text) => el("span", { class: "mono", text });
-  if (act.kind === "free_form") return ["Runs ", mono(act.command || ""), ` on ${card.host || "this host"}${card.user ? ` as ${card.user}` : ""}. `];
-  if (act.kind === "script") return ["Runs the script ", mono(act.script || ""), ". "];
-  return card.preview ? [`${card.preview}. `] : ["Calls ", mono(act.tool || ""), ". "];
-}
-
-/// The words of an answer that may run something: Orbit's, never the agent's
-/// own label.
-function actWords(answers, answer) {
-  const runs = (candidate) => (candidate.acts || []).length > 0;
-  const alike = answers.filter((candidate) => runs(candidate) === runs(answer));
-  const which = alike.length > 1 ? `option ${answers.indexOf(answer) + 1}` : "";
-  if (!runs(answer)) return { label: which ? `Choose ${which}` : "Refuse", does: "Nothing runs, and the agent is told." };
-  return { label: `Allow ${which || "it"}`, more: "…", does: [...answer.acts.flatMap(callWords), "Orbit does it, not the agent."] };
+/// Put the effect in the confirmation. The act card already shows it.
+function actWords(request, answer) {
+  const effect = actAnswerEffect(request, answer);
+  return {
+    label: actAnswerLabel(request, answer),
+    does: effect || "This choice runs no calls.",
+    confirmAction: Boolean(effect),
+    compact: true,
+  };
 }
 
 /// What a request says, with its writer named: only Orbit's own words stand bare.
@@ -147,7 +131,7 @@ function decisionCard(item, hooks) {
   }
   const acts = requestHasActs(request);
   const answers = Array.isArray(request.answers) ? request.answers : [];
-  const why = [askedWords(item, request), request.human_action && `Do this: ${request.human_action}`].filter(Boolean).map((text) => [text]);
+  const why = [acts ? null : askedWords(item, request), request.human_action && `Do this: ${request.human_action}`].filter(Boolean).map((text) => [text]);
   if (request.derived_answers?.state === "unavailable") {
     why.push([`Some answers could not be checked: ${request.derived_answers.reason || "the evidence is not available"}`]);
   }
@@ -155,14 +139,14 @@ function decisionCard(item, hooks) {
   const off = outcome?.state === "refused" && !outcome.lost ? String(outcome.answer) : null;
   const choices = answers.map((answer) => (String(answer.id) === off || answerIsRefused(answer) ? {
     id: String(answer.id),
-    label: (acts && actWords(answers, answer).label) || answer.label || String(answer.id),
-    does: String(answer.id) === off ? "Not possible now." : "Not possible now. “See exactly what would run” says why.",
+    label: (acts && actWords(request, answer).label) || answer.label || String(answer.id),
+    does: String(answer.id) === off ? "Not possible now." : "Not possible now. The exact call says why.",
     disabled: true,
   } : {
     id: String(answer.id),
     label: answer.label || String(answer.id),
     does: answer.consequence || "",
-    ...(acts ? actWords(answers, answer) : {}),
+    ...(acts ? actWords(request, answer) : {}),
     undo: answer.undo || UNSTATED,
     recommended: recommendationOf(request, answer),
     refusal,
@@ -181,7 +165,7 @@ function decisionCard(item, hooks) {
       const last = readDecision(item, hooks).outcome;
       return last?.state === "refused" ? last.text : "";
     },
-    done: `${item.refs.task_id || request.id}: “${(acts && actWords(answers, answer).label) || answer.label || answer.id}”.`,
+    done: `${item.refs.task_id || request.id}: “${(acts && actWords(request, answer).label) || answer.label || answer.id}”.`,
   }));
   // A stopped task Orbit asks about can also begin anew. Leaving it comes last.
   if (request.gate === "block_triage" && request.raised_by === "final_recovery") {
@@ -193,9 +177,12 @@ function decisionCard(item, hooks) {
   return {
     why,
     choices,
-    before: [buildDecisionResumeHint(request), acts ? accountNode(request) : null],
-    refused: outcome?.state === "refused" ? { ...outcome, label: refused && ((acts && actWords(answers, refused).label) || refused.label) } : null,
-    note: unmarkedNote(request),
+    actChoices: acts,
+    before: [buildDecisionResumeHint(request), acts ? buildActAccount(request, {
+      linkTask: (link, id) => bindItemNavLink(link, `#tasks?open=${encodeURIComponent(id)}`, item),
+    }) : null],
+    refused: outcome?.state === "refused" ? { ...outcome, label: refused && ((acts && actWords(request, refused).label) || refused.label) } : null,
+    note: acts ? "" : unmarkedNote(request),
   };
 }
 
@@ -287,9 +274,9 @@ function doesNode(choice) {
     recommended
       ? el("span", { class: "for-you-recommended" }, [el("b", { text: "Recommended:" }), ` ${recommended.reason}${checked}`])
       : null,
-    ...parts,
-    choice.undo ? " " : null,
-    finalWords(choice.undo),
+    ...(choice.compact ? [] : parts),
+    !choice.compact && choice.undo ? " " : null,
+    choice.compact ? null : finalWords(choice.undo),
   ].filter(Boolean));
 }
 
@@ -356,8 +343,9 @@ function choiceNode(item, choice, hooks) {
       ? el("a", { class: "delivery-button", href: choice.href, target: "_blank", rel: "noopener noreferrer", text: choice.label })
       : el("span", { text: choice.label });
   } else if (!control) {
-    const asks = Boolean(choice.ask) || (choice.undo && choice.undo.state !== "yes");
-    control = button(`${choice.label}${choice.more || ""}`, choice.recommended ? "go" : "", () => {
+    const asks = choice.confirmAction || Boolean(choice.ask) || (choice.undo && choice.undo.state !== "yes");
+    const tone = choice.recommended ? "go" : choice.confirmAction ? "act-approval" : "";
+    control = button(`${choice.label}${choice.more || ""}`, tone, () => {
       if (!asks) {
         void answer(item, choice, "", hooks);
         return;
@@ -367,7 +355,7 @@ function choiceNode(item, choice, hooks) {
       hooks.redrawDetail({ focus: choice.ask ? ".for-you-ask textarea" : ".for-you-ask button:last-child" });
     }, { description: choice.refusal || null, disabled: Boolean(choice.disabled || choice.refusal || choice.busy) || sending.has(item.id) });
   }
-  return el("li", { class: "for-you-choice" }, [control, doesNode(choice)]);
+  return el("li", { class: "for-you-choice" }, [control, choice.compact && !choice.recommended ? null : doesNode(choice)]);
 }
 
 /// `lost` is an answer that was sent and got no reply: what it did is not known.
@@ -396,7 +384,10 @@ export function cardBody(item, action, hooks) {
     readOnly ? answerReadOnlyNote(readOnly) : null,
     content.reread ? el("div", { class: "for-you-ask-acts" }, [button("Read it again", "", content.reread)]) : null,
     content.choices.length
-      ? el("ul", { class: "for-you-choices", role: "list" }, content.choices.map((choice) => choiceNode(item, choice, hooks)))
+      ? el("ul", {
+        class: content.actChoices ? "for-you-choices for-you-act-choices" : "for-you-choices",
+        role: "list",
+      }, content.choices.map((choice) => choiceNode(item, choice, hooks)))
       : null,
     content.note ? el("p", { class: "for-you-why", text: content.note }) : null,
   ].filter(Boolean);

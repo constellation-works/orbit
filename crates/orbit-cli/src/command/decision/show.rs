@@ -19,7 +19,11 @@ pub(crate) fn render_value(value: Value) -> CommandOut {
 }
 
 fn show_blocks(value: &Value) -> Vec<Block> {
-    let mut out = format!(
+    let acts = card::has_acts(value);
+    let mut out = String::new();
+    let command_above = acts && value["state"] == "open" && card::summary_section(&mut out, value);
+    let _ = write!(
+        out,
         "{} ({}, {})\ntask {} · raised by {} at {} · expires {}\nrisk: {} · category: {}",
         text(&value["id"]),
         text(&value["gate"]),
@@ -34,9 +38,6 @@ fn show_blocks(value: &Value) -> Vec<Block> {
     if let Some(actor) = record_actor::read_actor(&value["actor"]) {
         let _ = write!(out, "\nrequester: {}", safe_str(&actor.to_string()));
     }
-    // A request whose options carry acts shows Orbit's account of each call
-    // first and the raiser's label, consequence and topic last.
-    let acts = card::has_acts(value);
     for (index, answer) in value["answers"]
         .as_array()
         .into_iter()
@@ -61,7 +62,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         let _ = write!(out, "\nbinding: {}", safe_json(binding));
     }
     if acts {
-        card::calls_section(&mut out, value);
+        card::calls_section(&mut out, value, command_above);
         out.push('\n');
     }
     card::council_section(&mut out, value);

@@ -22,6 +22,7 @@ import {
 } from './common.js';
 import { confirmActPress } from './act-press.js';
 import {
+  actAnswerEffect,
   actAnswerLabel,
   actOutcomeNotice,
   answerReadOnlyNote,
@@ -30,6 +31,7 @@ import {
   buildActRows,
   buildDecisionDetails,
   buildDecisionResumeHint,
+  confirmActAnswer,
   closedDecisionLine,
   effectiveRecommended,
   isStaleDecisionRefusal,
@@ -630,7 +632,9 @@ function decisionCardSection(item, decisionId, hooks) {
     }));
   }
   if (hasActs) {
-    card.appendChild(buildActAccount(request));
+    card.appendChild(buildActAccount(request, {
+      linkTask: (link, id) => bindItemNavLink(link, `#tasks?open=${encodeURIComponent(id)}`, item),
+    }));
   }
 
   const rawAnswers = Array.isArray(request.answers) ? request.answers : [];
@@ -672,7 +676,8 @@ function decisionCardSection(item, decisionId, hooks) {
   if (hasActs) {
     for (const answer of options) {
       const btn = el("button", {
-        class: "action decision-answer",
+        class: actAnswerEffect(request, answer)
+          ? "action decision-answer act-approval" : "action decision-answer",
         type: "button",
         text: decisionAnswering.has(key) ? "Applying…" : actAnswerLabel(request, answer),
         "aria-description": refusal
@@ -681,6 +686,7 @@ function decisionCardSection(item, decisionId, hooks) {
       });
       btn.disabled = disabled;
       btn.addEventListener("click", () => {
+        if (!confirmActAnswer(request, answer)) return;
         void submitDecisionAnswer(item, request, String(answer.id), note.value.trim(), hooks);
       });
       list.appendChild(btn);

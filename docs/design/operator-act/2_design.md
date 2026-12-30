@@ -107,33 +107,32 @@ no seat does.
 
 ### 3.1 What the card says
 
-Core cannot say what an arbitrary tool will do. It can say exactly what will be called, and
-everything the registry declares about it. The card shows, in this order:
+The summary card starts with Orbit’s question, the requester, when they asked and
+when the request expires. Its rows read **What happens**, **Task**, **Undo**
+and **Why**. Orbit writes the effect and the undo guidance. Why is a short
+quotation attributed to the raiser and marked as unchecked. A missing reason
+on an older request leaves the rest of the card readable. The decision CLI
+shows the same facts in the same order.
 
-1. **The call.** The tool id, its command-line spelling where the operation has one
-   (`OperationSpec.cli_path`, `crates/orbit-common/src/governance/operation/spec.rs`), and the
-   input field by field. Nothing is cut or folded.
-2. **What Orbit knows about the tool.** Whether it writes, the hints `destructive`, `idempotent`
-   and `open_world` (`crates/orbit-tools/src/mcp/annotations.rs`), whether it is operator-only
-   and why (the `rationale` of its `GovernedOperation` row), and whether it is a plugin's.
-3. **The targets, read now.** Each input the spec routes by id is loaded and shown with its
-   current title and status: "<task-id> (proposed): the task's title".
-4. **A preview, where the operation has one.** An operation may implement `preview(input)`,
-   which describes the target and effect without making a write. A requeue that
-   discards work says that it throws away saved work and closes any open delivery
-   pull request. A comment preview names the target task and leaves the comment
-   text in the call. A configuration preview shows the key, the observed old
-   value and the proposed value when the old value matches the call. A tool or
-   input without a complete preview shows "No preview. Orbit shows the call, not its effect."
-5. **Whether it would be admitted.** The existing dry run reports policy and missing inputs
-   without running the tool (`run_tool_dry_run_with_session_context`,
-   `crates/orbit-core/src/adapter/command/dispatch/dry_run.rs`). A call that would be refused
-   says so before the press.
-6. **The raiser's words**: who raised it, the label, the consequence and the reason, marked as
-   the raiser's.
+An operation can provide a preview of the target and effect without making a
+write. A requeue that discards work says that it throws away saved work and
+closes any open delivery pull request. A comment preview names the target task
+and leaves the comment text in the call. A configuration preview shows the
+key, the observed old value and the proposed value when the old value matches
+the call. Tag and dependency edits keep the full call open because they can
+remove a hold or release waiting work.
 
-A raiser cannot label an option "Keep all four" and attach four rejections without the card
-saying so above the label.
+The dashboard may put the **Exact call and instructions** in a closed fold
+when Orbit supplied a complete preview for every call and the current checks
+admit them. The full account includes the tool, each input, its digest, the
+registry’s declarations, the current targets, the dry run, and the raiser’s
+complete instructions. The account stays open for a call without a complete
+preview or a current refusal. A command line always appears whole and outside
+the fold. The CLI prints the complete account after its summary.
+
+The buttons name the act. An approval retains its confirmation and binds
+the exact stored call. The raiser’s label can never supply the title, effect,
+or an approval label.
 
 ### 3.2 Checked at the raise
 

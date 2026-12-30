@@ -1,15 +1,8 @@
 //! The approver's card for a request whose options carry acts.
 //!
-//! Orbit's own account of each call comes first: the call, what the registry
-//! declares about its tool, the targets as they read now, a preview and
-//! whether the call would be admitted. The raiser's label, consequence and
-//! reason come last and are marked as the raiser's, so a label cannot stand
-//! in for what the calls do. A `script` act shows the script, its grant's
-//! state, the input and the rendered arguments, and, when approving it would
-//! grant the script first ("Grant and run"), the diff and the requested
-//! against the granted capabilities. A `free_form` act shows the line whole,
-//! then where and as whom it would run, read now; Orbit says nothing about
-//! what the line does.
+//! The approval summary followed by the exact calls and the raiser's words.
+//! Commands are printed whole, and every exact input and digest remains in
+//! the account below the summary.
 
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -21,8 +14,81 @@ pub(super) fn has_acts(request: &Value) -> bool {
     options(request).any(|answer| !acts(answer).is_empty())
 }
 
+/// The same leading account as the dashboard. Returns whether the whole
+/// command was already printed above the rows.
+pub(super) fn summary_section(out: &mut String, request: &Value) -> bool {
+    let mut all = options(request).flat_map(|answer| acts(answer).iter());
+    let single = all.next().filter(|_| all.next().is_none());
+    let question = single
+        .and_then(|act| act["summary"]["question"].as_str())
+        .unwrap_or("Approve these calls?");
+    let asker = request["filer"]
+        .as_str()
+        .or_else(|| request["actor"]["label"].as_str())
+        .unwrap_or("an unnamed raiser");
+    let _ = write!(
+        out,
+        "{}\nAsked by {} · {} · expires {}",
+        safe_str(question),
+        safe_str(asker),
+        text(&request["raised_at"]),
+        text(&request["expires_at"]),
+    );
+    let command = single
+        .filter(|act| act["kind"] == "free_form")
+        .and_then(|act| act["command"].as_str());
+    if let Some(command) = command {
+        let _ = write!(out, "\nline: {}", safe_str(command));
+    }
+    for (index, answer) in options(request).enumerate() {
+        for (position, act) in acts(answer).iter().enumerate() {
+            if single.is_none() {
+                let _ = write!(out, "\n\nOption {}, call {}", index + 1, position + 1);
+            }
+            summary_rows(out, act, answer, asker);
+        }
+    }
+    out.push_str("\n\n");
+    command.is_some()
+}
+
+fn summary_rows(out: &mut String, act: &Value, answer: &Value, asker: &str) {
+    let summary = &act["summary"];
+    let effect = summary["effect"].as_str().unwrap_or_else(|| {
+        if act["kind"] == "free_form" {
+            "Orbit can’t say what this command does. Read the line."
+        } else {
+            "Orbit can’t say what this call does. Read the exact call."
+        }
+    });
+    let _ = write!(out, "\nWhat happens: {}", safe_str(effect));
+    if let Some(id) = summary["task"]["id"].as_str() {
+        let task = &summary["task"];
+        let _ = write!(
+            out,
+            "\nTask: {} ({}) {}",
+            safe_str(id),
+            text(&task["status"]),
+            text(&task["title"]),
+        );
+    }
+    let undo = answer["undo"]["sentence"]
+        .as_str()
+        .unwrap_or("Orbit can’t tell.");
+    let _ = write!(out, "\nUndo: {}", safe_str(undo));
+    if let Some(why) = summary["why"].as_str() {
+        let _ = write!(
+            out,
+            "\nWhy: “{}” ({}’s words, not checked by Orbit)",
+            safe_str(why),
+            safe_str(asker)
+        );
+    }
+}
+
 /// Orbit's account of every act of `request`, option by option.
-pub(super) fn calls_section(out: &mut String, request: &Value) {
+pub(super) fn calls_section(out: &mut String, request: &Value, command_above: bool) {
+    out.push_str("\n\nExact call and instructions");
     for (index, answer) in options(request).enumerate() {
         let acts = acts(answer);
         let _ = write!(
@@ -39,7 +105,7 @@ pub(super) fn calls_section(out: &mut String, request: &Value) {
         );
         for (position, act) in acts.iter().enumerate() {
             let _ = write!(out, "\n  Call {} of {}", position + 1, acts.len());
-            call_lines(out, act);
+            call_lines(out, act, command_above);
             let approval = &act["card"]["approval"];
             if let Some(who) = approval["approval"].as_str() {
                 let _ = write!(
@@ -204,7 +270,7 @@ fn acts(answer: &Value) -> &[Value] {
 
 /// One call, in the order the approver reads it. An open request's act
 /// carries `card`; any other shows the call alone.
-fn call_lines(out: &mut String, act: &Value) {
+fn call_lines(out: &mut String, act: &Value, command_above: bool) {
     let card = &act["card"];
     if act["kind"].as_str() == Some("script") {
         let _ = write!(out, "\n    script: {}", text(&act["script"]));
@@ -216,7 +282,7 @@ fn call_lines(out: &mut String, act: &Value) {
         return;
     }
     if act["kind"].as_str() == Some("free_form") {
-        line_lines(out, act);
+        line_lines(out, act, command_above);
         return;
     }
     let _ = write!(out, "\n    tool: {}", text(&act["tool"]));
@@ -224,6 +290,12 @@ fn call_lines(out: &mut String, act: &Value) {
         let _ = write!(out, "\n    command: {}", safe_str(command));
     }
     input_lines(out, act);
+    if act["bindings"]
+        .as_array()
+        .is_some_and(|bindings| !bindings.is_empty())
+    {
+        let _ = write!(out, "\n    bindings: {}", safe_json(&act["bindings"]));
+    }
     let _ = write!(out, "\n    digest: {}", text(&act["digest"]));
     if !card.is_object() {
         return;
@@ -287,7 +359,7 @@ fn call_lines(out: &mut String, act: &Value) {
 
 /// A `free_form` act: the line whole, then what it asks for and, on an open
 /// request, where and as whom it would run, read now.
-fn line_lines(out: &mut String, act: &Value) {
+fn line_lines(out: &mut String, act: &Value, command_above: bool) {
     let card = &act["card"];
     let names = |names: &Value| {
         let names: Vec<_> = names
@@ -303,7 +375,9 @@ fn line_lines(out: &mut String, act: &Value) {
             names.join(", ")
         }
     };
-    let _ = write!(out, "\n    line: {}", text(&act["command"]));
+    if !command_above {
+        let _ = write!(out, "\n    line: {}", text(&act["command"]));
+    }
     if card.is_object() {
         let _ = write!(
             out,

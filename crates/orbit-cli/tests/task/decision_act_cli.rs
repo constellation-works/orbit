@@ -203,12 +203,23 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
         .clone();
     let card = String::from_utf8(output).unwrap();
     // Orbit's account, in the order the approver reads it, then the raiser's.
+    let shown = fixture.json(&["decision", "show", &request_id, "--json"]);
+    let digest = shown["answers"][0]["acts"][0]["digest"].as_str().unwrap();
     let parts = [
+        "Reject this task?".to_string(),
+        "Asked by codex".to_string(),
+        format!("What happens: Rejects {target}"),
+        format!("Task: {target} (backlog) Design part one"),
+        "Undo: Orbit cannot say whether this can be undone.".to_string(),
+        "Why: “The expectations proposal replaced it.” (codex’s words, not checked by Orbit)"
+            .to_string(),
+        "Exact call and instructions".to_string(),
         "tool: orbit.task.update".to_string(),
         "command: orbit task update".to_string(),
         format!("id: \"{target}\""),
         "status: \"rejected\"".to_string(),
         "note: \"Withdrawn after review\"".to_string(),
+        format!("digest: {digest}"),
         "the tool: writes · destructive: no · idempotent: no · open world: no · \
          operator-only: no · plugin: no"
             .to_string(),
@@ -229,11 +240,13 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
             .unwrap_or_else(|| panic!("`{part}` is missing or out of order in:\n{card}"));
         from += at + part.len();
     }
-    // The raiser's words appear nowhere above their heading.
+    // The quoted Why is the only raiser text above the complete account.
+    let detail = card.find("Exact call and instructions").unwrap();
     let heading = card.find("The raiser's words").unwrap();
-    for words in [LABEL, "Nothing is lost.", "The expectations proposal"] {
+    for words in [LABEL, "Nothing is lost."] {
         assert!(!card[..heading].contains(words), "`{words}` in:\n{card}");
     }
+    assert!(!card[detail..heading].contains("The expectations proposal"));
 }
 
 #[test]
