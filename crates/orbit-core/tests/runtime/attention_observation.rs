@@ -1248,6 +1248,7 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
         ),
         ("delivery_merge_quota_unsent", false, "resume", "job resume"),
         ("delivery_merge_quota_unsent", true, "show", "run show"),
+        ("delivery_task_held", true, "show", "run show"),
         ("delivery_pr_draft", false, "show", "run show"),
         ("delivery_repair_dispatched", false, "show", "run show"),
     ] {

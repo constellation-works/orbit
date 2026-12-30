@@ -62,7 +62,7 @@ pub fn held_merge_refusal(task: &Task) -> Option<OrbitError> {
         refusal: DeliveryRefusal::TaskHeld,
         message: format!(
             "task {id} is held, so nothing was merged: {} (until: {}; set by {}). Release the \
-             hold with `orbit task update {id} --release-hold`",
+             hold if it still applies with `orbit task update {id} --release-hold` on the operator command line",
             hold.reason, hold.until, hold.set_by
         ),
     })

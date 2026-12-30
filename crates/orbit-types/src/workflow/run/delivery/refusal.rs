@@ -265,7 +265,7 @@ impl DeliveryRefusal {
             )
             .into(),
             Self::TaskHeld => format!(
-                "Release the task's hold. A delivery of one task through a pull request, or an accepted handoff, then goes on by itself after a fresh read of the pull request, its review, its checks and its base. For any other delivery, run `orbit job resume {run_id}`."
+                "If the task is still held, release it on the operator command line. A delivery of one task through a pull request, or an accepted handoff, then goes on by itself after a fresh read of the pull request, its review, its checks and its base. For any other delivery, run `orbit job resume {run_id}`."
             ),
             Self::RequirementsUnsatisfied => {
                 concat!(

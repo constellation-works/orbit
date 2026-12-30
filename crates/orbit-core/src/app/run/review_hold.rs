@@ -275,7 +275,9 @@ pub(crate) fn delivery_hold_next_step(
         DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent => {
             one_attempt
         }
-        DeliveryRefusal::TaskHeld => format!("Release the task's hold first. {one_attempt}"),
+        DeliveryRefusal::TaskHeld => format!(
+            "If the task is still held, release it first on the operator command line. {one_attempt}"
+        ),
         other => other.operator_next_step(&run.run_id),
     }
 }
