@@ -24,7 +24,8 @@ use orbit_engine::Dispatch;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
-    PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixOutOfRunStart,
+    PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixOutOfRunStart,
+    PrAutoFixPush,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
@@ -1327,6 +1328,28 @@ fn an_unrepaired_check_repair_hold_is_judged_on_its_newest_publication() {
         fx.record_attempts(&leaf, "reviewed-head", &leaf.run, 1);
         leaf
     };
+    let record_publications = |leaf: &Leaf| {
+        let entries = [
+            ("system", "latest-head", "earlier-tip"),
+            ("system", "reviewed-head", "first-repair"),
+            ("operator", "first-repair", "retained-tip"),
+            ("system", "first-repair", "latest-head"),
+        ]
+        .into_iter()
+        .map(|(by, from, to)| {
+            let note = serde_json::to_string(&PrAutoFixPush {
+                pr_number: leaf.number.to_string(),
+                from_head_sha: from.into(),
+                to_head_sha: to.into(),
+                blocker: PrAutoFixBlocker::FailedChecks,
+                run_id: leaf.run.clone(),
+            })
+            .unwrap();
+            TaskHistoryEntry::new(Utc::now(), by, PR_AUTO_FIX_PUSHED_EVENT).with_note(Some(note))
+        })
+        .collect();
+        append_history(&fx.runtime, &leaf.task, entries);
+    };
     let admissions = |task: &str| {
         task::get_task_history(fx.runtime.stored(), task)
             .unwrap()
@@ -1337,7 +1360,8 @@ fn an_unrepaired_check_repair_hold_is_judged_on_its_newest_publication() {
 
     // Fix PR hands back a green re-review publication.
     let fix_pr = rereviewed(160);
-    fx.report_required_checks(&fix_pr, "reviewed-head", BOT, &["Check"], &[]);
+    record_publications(&fix_pr);
+    fx.report_required_checks(&fix_pr, "latest-head", BOT, &["Check"], &[]);
     let readiness = fx.fix_pr_readiness(&fix_pr.task, true);
     assert_eq!(readiness["available"], true, "{readiness}");
     fx.dashboard_start(&fix_pr.task, true).unwrap();
@@ -1345,7 +1369,8 @@ fn an_unrepaired_check_repair_hold_is_judged_on_its_newest_publication() {
 
     // The drain hands back a green re-review publication.
     let drained = rereviewed(161);
-    fx.report_required_checks(&drained, "reviewed-head", BOT, &["Check"], &[]);
+    record_publications(&drained);
+    fx.report_required_checks(&drained, "latest-head", BOT, &["Check"], &[]);
 
     // Red and conflicting replacements of the published head, on the
     // first-round and on the re-reviewed publication alike.
@@ -1362,7 +1387,7 @@ fn an_unrepaired_check_repair_hold_is_judged_on_its_newest_publication() {
     let pass = fx.pass(&drain, "done", true);
     let handed = started_of(&pass, &drained.task);
     assert_eq!(handed["reason"], "checks_green_after_hold", "{pass}");
-    assert_eq!(handed["head_sha"], "reviewed-head", "{pass}");
+    assert_eq!(handed["head_sha"], "latest-head", "{pass}");
     fx.assert_resumed(&drained, 1);
     for leaf in [&red, &conflicting, &superseded] {
         assert_skip(&pass, &leaf.task, "publication_identity_changed");
