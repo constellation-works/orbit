@@ -31,9 +31,10 @@ use crate::unit::sweep_filing::ci_failure::dependency_fold::{
 use crate::unit::sweep_filing::ci_failure::escalation::file_landing_evidence_incomplete;
 use crate::unit::sweep_filing::ci_failure::evidence::{
     CapturedFailure, DeferralKind, DeferredFailure, NOT_INVESTIGATED_MESSAGE, PendingSupersession,
-    audit_summary, deferral_audit, exclude_already_repaired, normalize_retryable_error,
-    partition_retryable_errors, repaired_audit, retryable_pipeline_error, run_id_key,
-    single_retryable_error, split_deferred_failures,
+    audit_summary, deferral_audit, exclude_already_repaired, no_diagnostic_audit,
+    normalize_retryable_error, partition_retryable_errors, repaired_audit,
+    retryable_pipeline_error, run_id_key, single_retryable_error, split_deferred_failures,
+    split_no_diagnostic,
 };
 use crate::unit::sweep_filing::ci_failure::grouping::cluster_failures;
 use crate::unit::sweep_filing::ci_failure::infrastructure::{
@@ -60,6 +61,7 @@ pub(super) struct FilingSnapshot {
     pub(super) evidence_incomplete: Vec<Value>,
     pub(super) inconclusive: Vec<CiFailureRow>,
     pub(super) infrastructure: Vec<Value>,
+    pub(super) no_diagnostic: Vec<Value>,
     pub(super) already_repaired: Vec<Value>,
     pub(super) pending_supersession: Vec<PendingSupersession>,
     pub(super) branch_observations: Vec<(String, CiFailureRow)>,
@@ -296,6 +298,8 @@ where
             .ci_infrastructure_signatures,
     );
     let audit = infrastructure_audit(audit, &infrastructure);
+    let (complete, no_diagnostic) = split_no_diagnostic(complete);
+    let audit = no_diagnostic_audit(audit, &no_diagnostic);
     // Recheck old/replayed snapshots too: ref_kind and the PR/event head alone
     // do not prove the failing checkout belongs to a landing branch.
     let BranchPartition {
@@ -359,6 +363,7 @@ where
         evidence_incomplete,
         inconclusive,
         infrastructure,
+        no_diagnostic,
         already_repaired,
         pending_supersession,
         branch_observations,

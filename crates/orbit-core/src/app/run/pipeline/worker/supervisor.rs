@@ -677,9 +677,9 @@ impl PipelineWorkerSupervisor {
     }
 
     /// Check whether this workspace's effective configuration currently fails
-    /// admission, returning the exact fingerprint and redacted error when it
-    /// does. Used after a non-signalled pre-claim worker exit so drain holds
-    /// are decided from a typed fact rather than error-message text.
+    /// admission, returning the configuration files' fingerprint and redacted
+    /// error when it does. Used after a non-signalled pre-claim worker exit so
+    /// drain holds are decided from a typed fact rather than error-message text.
     fn startup_config_failure(&self) -> Option<WorkerStartupConfigFailure> {
         let roots = ConfigRoots::new(&self.paths.global_dir, &self.paths.orbit_dir);
         let (config_fingerprint, result) = self

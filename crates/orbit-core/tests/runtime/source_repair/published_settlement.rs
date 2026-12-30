@@ -469,6 +469,39 @@ fn footprint_held_publication_settles_through_both_entry_points() {
     }
 }
 
+fn a_claim_observation_arriving_after_preflight_prevents_settlement() {
+    let (f, _) = footprint_held_requeued_publisher();
+    let merged = external_merge(&f);
+    let runtime = runtime_with_merge(&f, Some(merged), None);
+    let run_id = "jrun-observed-claim";
+    external_merge_fixture::Fixture::insert_claim(&runtime, &f.task, run_id, "expired_running");
+    let writer = runtime.clone();
+    orbit_core::test_support::on_merge_close_preflight(move || {
+        writer
+            .stored()
+            .stores()
+            .tasks()
+            .record_leaf_observation(
+                &format!("claim-{run_id}"),
+                &orbit_store::contract::LeafObservation {
+                    machine_id: "machine-1".into(),
+                    run_id: run_id.into(),
+                    received_at: Utc::now(),
+                    memory_stalled_since: None,
+                },
+            )
+            .unwrap();
+    });
+    let error = task::settle_externally_merged_task(&runtime, &f.task).unwrap_err();
+    assert!(error.to_string().contains("claim"), "{error}");
+    assert_eq!(
+        task::get_task(runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Backlog
+    );
+    let after = task::inspect_task_execution_claims(runtime.stored(), &f.task).unwrap();
+    assert!(after[0].fresh_leaf_observation(Utc::now()).is_some());
+}
+
 fn footprint_held_publication_keeps_all_refusals() {
     for case in [
         "other_branch",
@@ -1385,6 +1418,7 @@ crate::scenario_table!(
     settlement_refuses_a_task_in_another_workspace,
     final_recovery_publication_settles_through_both_entry_points,
     footprint_held_publication_settles_through_both_entry_points,
+    a_claim_observation_arriving_after_preflight_prevents_settlement,
     footprint_held_publication_keeps_all_refusals,
     local_base_refresh_without_publication_checkpoint_stays_unsettled,
     the_operator_can_merge_during_the_exact_owners_check_wait,

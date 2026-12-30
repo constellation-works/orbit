@@ -375,16 +375,18 @@ text appears in the sweep row, `orbit auto-task show` and
 not backpressure: `orbit doctor` reports every enabled definition this host owns
 whose branch does not resolve under `automation-consumers`, naming the branch,
 git's text and the fix (point `schedule.deliveries_landed.branch` at the
-workspace base branch, or create the branch). The same check reports every
-enabled definition whose resolved owner is not this host, naming the refusal
+workspace base branch, or create the branch). The same check reports
+enabled definitions whose resolved owner is not this host, naming the refusal
 (`owned_elsewhere` or `ownership_unresolved`), the owner machine and this host's,
 and pointing at `orbit auto-task show <name> --preview` for the coverage debt it
-is holding. It also reports a consumer *wedged* on a claimed or admitted action whose task
-closed without acceptable evidence, reporting its terminal status and its recorded
-validation reason. Evaluation settles such an action even while its definition
-has changed, so one still reported
-means no evaluation is reaching it; the remediation names `orbit auto-task
-recover <name> --reissue-action --reason <why>` and `orbit auto-task reset`.
+is holding. The ownership warning skips `delivery-code-review` on a replica
+when the resolved owner matches the registered workspace owner and the replica's
+owner. The check also reports a consumer *wedged* on a claimed or admitted
+action whose task closed without acceptable evidence, reporting its terminal
+status and recorded validation reason. Evaluation settles such an action even
+while its definition has changed, so a wedged consumer indicates that evaluation
+has yet to reach it. The remediation names `orbit auto-task recover <name>
+--reissue-action --reason <why>` and `orbit auto-task reset`.
 An unminted retry can retain the closed task's failure reason while its own
 action ID is empty. Recovery checks the preceding attempt's durable action
 key and terminal outcome; it does not mistake that scheduled retry for a live

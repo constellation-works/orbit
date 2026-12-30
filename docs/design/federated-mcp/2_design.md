@@ -38,7 +38,7 @@ Every workspace-scoped federated call that supplies a workspace selector carries
 
 The stable key is `machine_id` (`hm_…`), not renameable `host_id`. Example form: `hm_<id>/ws_orbit`. A display host name such as `orbit-linux/ws_orbit` is not a valid selector.
 
-A token that is not uniquely host-qualified (a bare `ws_*`, including a v1 session-defaulted form) is `unknown_selector` before the mux opens a destination session. The shipped config, selector and routing-error contract is tracked by [ORB-11013]. The exceptions are a named **fan-out read** (§6.1), which without a host-qualified selector reads every in-scope destination instead, and `orbit.decision.raise` (§6.2), which routes by its task IDs or its `host`. Duplicate `machine_id` across configured destinations is config-load `ambiguous_destination`, not a per-call routing outcome.
+A token that is not uniquely host-qualified (a bare `ws_*`, including a v1 session-defaulted form) is `unknown_selector` before the mux opens a destination session. The shipped config, selector and routing-error contract is tracked by [ORB-11013]. The exceptions are a named **fan-out read** (§6.1), which without a host-qualified selector reads every in-scope destination instead, and `orbit.decision.raise` (§6.2), which routes by its task IDs or its `host`. Duplicate `machine_id` across configured destinations is config-load `ambiguous_destination`; a workspace selector itself never produces that error per call.
 
 Federated `tools/list` advertises that callers copy `selector` from federated `orbit.workspace.list`. It does not present cwd, a registered name, or a bare `ws_*` as valid. The v1 id-only default for `orbit.task.show` does not apply in this namespace. Instead, an id-only call to an id-routed task tool routes by task-id prefix to the host that holds it ([host-registry host-routing](../host-registry/specs/host-routing.md), [ORB-14449]). A call that carries a selector is routed by that selector. `orbit mcp serve --mode federated` does not take `--workspace ws_*`. V1 bound sessions (`orbit mcp serve --workspace ws_orbit`) and the default v1 `tools/list` snapshot stay unchanged.
 
@@ -109,7 +109,7 @@ Caller-facing precedence when more than one class could apply:
 `unknown_selector` → `ambiguous_destination` (config load) → `unreachable_destination` → `stale_route` → `unhealthy_checkout` → `tool_not_on_this_host` → `capability_refused`
 
 - `unknown_selector` — token never valid, including a bare `ws_*`.
-- `ambiguous_destination` — duplicate configured `machine_id`, raised at config load, not per call.
+- `ambiguous_destination` — duplicate configured `machine_id` at config load, or a per-call `orbit.decision.raise` `host` value matching multiple destinations before delivery. A workspace selector itself cannot produce this error per call.
 - `unreachable_destination` — configured destination does not answer. Unreachable wins over capability and stale because those are undecidable without the host.
 - `stale_route` — destination configured; a live probe shows the workspace is absent.
 - `unhealthy_checkout` — destination answers but the checkout is not usable.
@@ -136,10 +136,10 @@ This is a read, not a merge of state: nothing is written, nothing is cached betw
 `orbit.decision.raise` is the second named exception [ORB-34927]. Without a `workspace` selector the mux routes it by what the call names, first match wins:
 
 - **Task IDs.** The raise's `task_id`, and the task IDs its acts name, route by task-ID prefix to the host that holds them ([host-routing](../host-registry/specs/host-routing.md)). They must all sit on one host, and a `host` that names a different host is refused as `invalid_input`.
-- **`host`.** Otherwise a `host` routes the call to that one destination. It takes a host name, a display name or a `machine_id`, resolved against the configured destinations; the mux rewrites `host` to that destination's `machine_id` before delivery. A value that matches no destination is refused as `unknown_host`.
+- **`host`.** Otherwise a `host` routes the call to that one destination. It takes a case-insensitive host or display name, or an exact `machine_id`, resolved against the configured destinations. A value matching multiple destinations is refused as `ambiguous_destination` before delivery; a value matching none is refused as `unknown_host`. The mux rewrites the resolved `host` to that destination's `machine_id` before delivery.
 - **Neither.** A session bound to a workspace routes by that workspace. Otherwise a raise with `acts` runs on the accepting machine, and a raise without `acts` must carry a task ID. A taskless act raise from a session bound to a replica workspace still routes to that host, but the mux omits the ambient workspace argument so the destination resolves `acts.host_workspace` instead of the replica checkout [ORB-35761].
 
-A `workspace` selector routes the call by its `machine_id`; a `host` that names another machine is refused as `invalid_input`.
+A `workspace` selector routes the call by its `machine_id`; a `host` that names another machine is refused as `invalid_input`. The workspace selector itself cannot produce per-call `ambiguous_destination`, but an accompanying `host` is resolved separately and can produce that error.
 
 ### Delivery budget and post-dispatch ambiguity
 

@@ -372,7 +372,8 @@ A log line emitted by the job must start with an entry in `workflow.ci_infrastru
 
 `workflow.ci_infrastructure_retry.max_attempts` bounds reruns per PR head. A new head gets a fresh budget.
 
-- Reservations count across completion, landing and watch restarts and across workflow runs on that head, including unknown send outcomes. An unchanged provider attempt is never resent.
+- Reservations count across completion, landing and watch restarts and across workflow runs on that head, including unknown send outcomes. If no send outcome was recorded, later polls only observe the reservation.
+- After a recorded first `ci_check_rerun_send_failed`, Orbit retries the request once under the same reservation after 60 seconds if a fresh authenticated read confirms the same workflow run attempt is still completed.
 - Candidate failures are excluded, including a candidate sibling beside a transient failure.
 - Flaky failures, conclusion-only cancellation or timeout sets, and a failure whose log is only a `ci-await` timeout keep their existing single rerun.
 - Once the budget is spent, `orbit task show` history records `ci_infrastructure_retry_exhausted` with `classification=transient` and `attempts=<n>`. The hold reason names `limit=<n>`, and no repair agent runs.
@@ -389,13 +390,13 @@ By default (`backoff_seconds = 60`), the first rerun is immediate, then waits ar
 
 Each entry in `workflow.ci_infrastructure_retry.handoff_steps` matches the whole failed-step name, case-sensitively. `*` matches any characters. Empty declares none.
 
-When every failed job on a PR head failed in exactly one step (as reported by the provider's job listing) and that step matches a pattern:
+The shortcut applies when every failed check on the PR head is answered by an unsuccessful workflow job, all answering jobs belong to one workflow run, and every unsuccessful job in that run has a `failure` conclusion and exactly one reported failed step that matches a pattern.
 
 - Orbit treats the failure set as transient from the step names alone.
 - No job log is read, so a truncated or unreadable log cannot make the set unclassified or inconclusive.
 - Orbit reruns the failed jobs within `max_attempts` using the same backoff, starts no repair agent, and records `ci_infrastructure_retry_exhausted` if the budget runs out.
 
-A failed job in any other step, a job with several failed steps, or failed jobs across more than one workflow run fall back to normal classification. Cancelled or timed-out jobs keep their own conclusion route.
+When the shortcut does not apply, Orbit classifies ordinary workflow job failures one job at a time from their logs. Cancelled or timed-out jobs keep their conclusion-only route without reading logs.
 
 ### Auto-archive resolved CI-sweep repairs
 

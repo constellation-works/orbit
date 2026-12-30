@@ -380,16 +380,25 @@ pub fn merged_pull_completion_hold(
     merged: &MergedPullDiff<'_>,
     run_id: &str,
 ) -> Result<Option<CompletionHold>, OrbitError> {
-    fetch_merged_pull(
+    let tasks = std::slice::from_ref(task);
+    if let Some(hold) = evaluate_completion_hold(rules, tasks, &ChangedPaths::NoDiff, run_id)? {
+        return Ok(Some(hold));
+    }
+    if rules.iter().all(|rule| rule.paths.is_empty()) {
+        return Ok(None);
+    }
+    let fetched = fetch_merged_pull(
         process_env,
         workspace,
         merged.base_branch,
         merged.head_sha,
         merged.head_branch,
         merged.pull_request,
-    )?;
+    );
     let checkout = Checkout::local(process_env, workspace);
-    let changed = if merged.merge_commit == merged.head_sha {
+    let changed = if let Err(error) = fetched {
+        ChangedPaths::Unreadable(error.to_string())
+    } else if merged.merge_commit == merged.head_sha {
         ChangedPaths::Unreadable("the base was moved forward to the head".to_string())
     } else {
         candidate_commit_changed_paths(

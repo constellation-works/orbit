@@ -74,7 +74,7 @@ pub enum WorkspaceSubcommand {
     Role(WorkspaceRoleArgs),
     /// Manage the owner-local task-publication repository binding
     Publication(WorkspacePublicationCommand),
-    /// Remove a workspace from the registry (does not delete .orbit)
+    /// Deregister a workspace and keep its files and task store
     Remove(WorkspaceRemoveArgs),
     /// Rename a workspace while keeping its stable id fixed and forwarding the old name
     Rename(WorkspaceRenameArgs),

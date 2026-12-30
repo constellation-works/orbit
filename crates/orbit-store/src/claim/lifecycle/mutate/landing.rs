@@ -282,7 +282,15 @@ impl TaskCoordination {
             },
         )?;
         landing_comments.extend(held);
-        state.claim.phase = ExecutionClaimPhase::Landed;
+        // A verified merge can close the task without reinstating revoked landing authority.
+        if auth.verified_merge_close.is_some()
+            && (state.landing_invalidated || self.handoff_authority_revoked(handoff_id)?)
+        {
+            state.claim.phase = ExecutionClaimPhase::Revoked;
+            state.landing_invalidated = true;
+        } else {
+            state.claim.phase = ExecutionClaimPhase::Landed;
+        }
         state.last_event = handoff::LANDING_COMPLETED_EVENT.into();
         Ok(())
     }

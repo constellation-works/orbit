@@ -199,6 +199,9 @@ const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
         DeliveryRefusal::BaseChecksPending => {
             "A check failed, and Orbit waits to see whether it fails on the base branch too"
         }
+        DeliveryRefusal::CandidateRerunPending => {
+            "Orbit is waiting for the pull request's CI rerun"
+        }
         DeliveryRefusal::CompletionBudgetExpired => {
             "The pull request was not merged in the time the run had for it"
         }

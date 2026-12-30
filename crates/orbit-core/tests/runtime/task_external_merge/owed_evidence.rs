@@ -129,6 +129,7 @@ fn a_preserved_backlog_merge_files_a_follow_up_for_base_ci() {
         output: json!({
             "decision": FailureHandoffDecision::BlockedFailurePr.as_str(),
             "pr_number": number.to_string(),
+            "pr_url": format!("https://github.com/owner/repo/pull/{number}"),
             "branch": format!("orbit/{task}-47642870"),
             "head_sha": LAND_HEAD,
             "task_spec_digest": stored.spec_digest(),

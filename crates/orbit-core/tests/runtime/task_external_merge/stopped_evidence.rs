@@ -27,6 +27,8 @@ crate::scenario_table!(
     a_stopped_handoff_follows_up_on_missing_check_evidence,
     a_stopped_handoff_without_a_shortfall_reads_no_checks,
     a_verified_handoff_records_a_completion_hold_when_it_closes,
+    a_merge_with_an_unreadable_diff_still_records_the_hold,
+    a_retried_settlement_reuses_its_existing_follow_up,
     an_open_decision_keeps_a_handoff_that_owes_nothing,
     revoked_authority_cannot_submit_evidence_through_the_store,
     a_verified_merge_closes_under_the_claims_own_review_contract
@@ -217,13 +219,17 @@ fn a_security_held_follower_settles_by_tick_and_fences_late_results() {
 
     let history = || task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
     let first = history();
-    assert_eq!(
-        first
-            .iter()
-            .filter(|entry| entry.event == "merged_past_hold")
-            .count(),
-        1
-    );
+    let holds: Vec<Value> = first
+        .iter()
+        .filter(|entry| entry.event == "merged_past_hold")
+        .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap()).unwrap())
+        .collect();
+    let merge = &fx.forge.0.lock().unwrap().recent[0].clone();
+    assert_eq!(holds.len(), 1);
+    assert_eq!(holds[0]["pull_request"], LAND_PR);
+    assert_eq!(holds[0]["head"], merge.head_sha);
+    assert_eq!(holds[0]["merge_commit"], merge.merge_commit);
+    assert!(holds[0]["hold"].as_str().unwrap().contains("security-tag"));
     let follow_up = first
         .iter()
         .find(|entry| entry.event == "merged_delivery_follow_up")
@@ -309,8 +315,45 @@ fn an_active_landing_resolves_only_the_accepted_merge() {
         "the intent and claim survive a different merge",
     );
 
+    let mut wrong_repository = exact.clone();
+    wrong_repository.url = format!("https://github.com/other/repo/pull/{LAND_PR}");
+    fx.forge.0.lock().unwrap().recent[0] = wrong_repository.clone();
+    assert!(resolve(&wrong_repository).is_err());
+    let claims = task::inspect_task_execution_claims(fx.runtime.stored(), &handoff.task).unwrap();
+    assert!(claims[0].unresolved_merge_intent.is_some());
+
     fx.forge.0.lock().unwrap().recent[0] = exact.clone();
     resolve(&exact).unwrap();
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    )
+    .with_handoff_observation(obs(&candidate, vec![], Some(COMPLETION_POLICY)))
+    .with_verified_merge_close(orbit_store::contract::VerifiedMergeClose {
+        evidence: orbit_types::workflow::handoff::ExternalMergeSettlementEvidence {
+            pr_number: LAND_PR,
+            base_branch: LANDING.into(),
+            merge_commit: "unverified".into(),
+        },
+        history: Vec::new(),
+    });
+    let error = mutate(
+        &fx,
+        &operator,
+        "incomplete-merge-proof",
+        ClaimMutation::CompleteLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            evidence: "reported completion".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("verified merge"), "{error}");
+    review_handed_off(
+        &fx,
+        &handoff,
+        "invalid merge evidence leaves the claim open",
+    );
     record(
         HandoffLandingStep::Complete,
         Some(candidate),
@@ -470,6 +513,65 @@ fn a_verified_handoff_records_a_completion_hold_when_it_closes() {
     }
 }
 
+fn a_merge_with_an_unreadable_diff_still_records_the_hold() {
+    const RULE: &str =
+        "[[completion.hold]]\nname = \"security-tag\"\ntags = [\"security-review\"]\n";
+    for tagged in [false, true] {
+        let extra_rule = if tagged { RULE } else { "" };
+        let fx = Fixture::with_config(&format!("{LANDS_ON_BASE}{GUARDED}{extra_rule}"));
+        *fx.tags_before_claim.borrow_mut() = vec!["security-review".into()];
+        let handoff = fx.handed_off(LAND_PR, Authority::Stopped);
+        merge_outside_at(&fx, &handoff, Authority::Stopped, LAND_PR, false);
+        let head = fx.forge.0.lock().unwrap().recent[0].head_sha.clone();
+        update_ref(
+            &fx._root.path().join("remote.git"),
+            &format!("refs/heads/{LANDING}"),
+            &head,
+        );
+        fx.forge.0.lock().unwrap().recent[0].merge_commit = head;
+        fx.settle_one(&handoff.task);
+        let history = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+        let notes: Vec<_> = history
+            .iter()
+            .filter(|entry| entry.event == "merged_past_hold")
+            .collect();
+        assert_eq!(notes.len(), 1);
+        let hold: Value = serde_json::from_str(notes[0].note.as_deref().unwrap()).unwrap();
+        let hold = hold["hold"].as_str().unwrap();
+        let expected = if tagged { "security-tag" } else { "unreadable" };
+        assert!(hold.contains(expected), "{hold}");
+    }
+}
+
+fn a_retried_settlement_reuses_its_existing_follow_up() {
+    let (fx, handoff) = merged(Authority::Stopped, "", json!([owing("required_checks")]));
+    let merge = fx.forge.0.lock().unwrap().recent[0].clone();
+    let key = format!("merge-close:{}:{}", handoff.task, merge.merge_commit);
+    let (existing, _) = task::add_task_with_options(
+        &fx.runtime,
+        task::TaskAddParams {
+            title: "A follow-up filed before checks turned green".into(),
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+        task::TaskAddOptions {
+            action_key: Some(&key),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    fx.settle_one(&handoff.task);
+    assert_landed(&fx, &handoff, "retry reused the existing follow-up");
+    let notes = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+    let linked: Vec<_> = notes
+        .iter()
+        .filter(|entry| entry.event == "merged_delivery_follow_up")
+        .collect();
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0].note.as_deref(), Some(existing.id.as_str()));
+    assert_eq!(existing.status, TaskStatus::Proposed);
+}
+
 fn an_open_decision_keeps_a_handoff_that_owes_nothing() {
     for authority in [
         Authority::Stopped,
@@ -547,8 +649,15 @@ fn a_verified_merge_closes_under_the_claims_own_review_contract() {
 fn an_approved_stopped_handoff_settles_with_its_shortfall() {
     let unmet = json!([{"criterion": 1, "status": "unmet", "reason": "not delivered"}]);
     let (fx, handoff) = merged(Authority::ApprovedStopped, "", unmet);
+    record_hold(&fx, &handoff);
     fx.settle_one(&handoff.task);
     assert_landed(&fx, &handoff, "approved shortfall");
+    let history = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+    assert!(
+        history
+            .iter()
+            .all(|entry| entry.event != "merged_past_hold")
+    );
     assert_eq!(check_reads(&fx), 0, "the approval needs no evidence");
     assert!(
         met(&fx, &handoff.task).is_empty(),

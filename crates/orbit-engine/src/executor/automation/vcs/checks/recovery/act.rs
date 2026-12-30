@@ -134,9 +134,10 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
         recovery.unreadable_rerun_cycles.remove(head);
     }
     match planned {
-        CiRerunStep::Backoff(reason)
-        | CiRerunStep::Wait(reason)
-        | CiRerunStep::ReservedWait(reason) => {
+        CiRerunStep::ReservedWait(reason) => {
+            return Ok(CheckRecoveryStep::WaitForCandidateRerun(reason));
+        }
+        CiRerunStep::Backoff(reason) | CiRerunStep::Wait(reason) => {
             return Ok(CheckRecoveryStep::WaitForBase(reason));
         }
         CiRerunStep::Unreadable(reason) if unreadable_retry.is_none() => {
@@ -255,7 +256,10 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
                 ));
                 return Ok(CheckRecoveryStep::Acted { answered });
             }
-            Ok(CiRerunStep::ReservedWait(reason) | CiRerunStep::Wait(reason)) => {
+            Ok(CiRerunStep::ReservedWait(reason)) => {
+                return Ok(CheckRecoveryStep::WaitForCandidateRerun(reason));
+            }
+            Ok(CiRerunStep::Wait(reason)) => {
                 return Ok(CheckRecoveryStep::WaitForBase(reason));
             }
             Ok(CiRerunStep::SendFailed(reason)) => {
@@ -269,7 +273,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
                     "CI failure ledger: pending classification rerun could not be checked; \
                      waiting without attributing the original attempt"
                 );
-                return Ok(CheckRecoveryStep::WaitForBase(format!(
+                return Ok(CheckRecoveryStep::WaitForCandidateRerun(format!(
                     "CI retry outcome is pending for head {head}; failed-send recovery could not \
                      be checked ({error}), observing without attributing the original attempt"
                 )));

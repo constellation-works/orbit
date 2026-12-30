@@ -116,6 +116,7 @@ pub(super) enum BacklogDelivery {
 impl NativePublicationIdentity {
     pub(super) fn matches_exact_merge(&self, merged: &MergedPullRequest) -> bool {
         self.number.parse::<u64>().ok() == Some(merged.pull.number)
+            && orbit_types::plugin::is_sha1_commit_id(&merged.merge_commit)
             && self.url.as_deref() == Some(merged.url.as_str())
             && self.branch == merged.pull.head_branch
             && self.base_branch == merged.base_branch

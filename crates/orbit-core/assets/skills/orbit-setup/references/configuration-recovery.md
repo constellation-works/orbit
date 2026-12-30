@@ -80,13 +80,15 @@ failing command. Each entry is a step-name pattern matching the whole name,
 case-sensitively, with `*` for any characters, such as
 `["Download nextest archive part *", "Await the *"]`.
 
-When all failed jobs for a PR head belong to one workflow run, each has exactly
-one failed step per the provider's job listing, and every step matches a
-pattern, the set gets these reruns from step names alone, without reading logs.
-If failed jobs span workflow runs, a job has another failed step, or a step does
-not match, Orbit uses its usual classification and reads logs for ordinary
-failures; an unreadable log can leave a failure unknown. Default `[]` declares
-none.
+Orbit uses step names alone when every failed check on the PR head is answered
+by an unsuccessful workflow job, all answering jobs belong to one workflow run,
+and every unsuccessful job in that run has a `failure` conclusion and exactly
+one reported failed step that matches a pattern. Default `[]` declares none.
+
+When the shortcut does not apply, Orbit reads each ordinary workflow job
+failure's log for classification. An unreadable log can leave a failure unknown.
+Cancelled or timed-out jobs keep their conclusion-only route without reading
+logs.
 
 Behavior:
 
@@ -96,8 +98,11 @@ Behavior:
   sets, and a failure whose log is only a ci-await timeout keep their existing
   single rerun instead of this budget.
 - Reservations are durable per head across restarts and workflow runs,
-  including unknown send outcomes; an unchanged provider attempt is never
-  resent. A new head gets its own budget.
+  including unknown send outcomes. If no send outcome was recorded, later polls
+  only observe the reservation. A new head gets its own budget.
+- After a recorded first `ci_check_rerun_send_failed`, Orbit retries the request
+  once under the same reservation after 60 seconds if a fresh authenticated read
+  confirms the same workflow run attempt is still completed.
 - The watch or completion deadline is never extended. Backoff uses durable
   reservation timestamps and avoids re-reading completed-job logs or
   authenticating another rerun while one is owed. Provider throttling uses the

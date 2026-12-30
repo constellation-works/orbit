@@ -184,11 +184,11 @@ impl TaskRecordService<'_> {
         skip_contended_shard: bool,
         database_busy: &mut bool,
     ) -> Result<bool, OrbitError> {
-        if TaskCommitBoundary::in_boundary_section() {
+        if TaskCommitBoundary::actions_deferred() {
             return Err(OrbitError::StorageLockBusy {
                 layer: StorageLayer::Store,
                 message: format!(
-                    "search indexing for task {id} deferred while a task commit boundary is active"
+                    "search indexing for task {id} deferred while task or admission locks are active"
                 ),
             });
         }
@@ -307,7 +307,7 @@ impl TaskRecordService<'_> {
 
 impl TaskRecordService<'_> {
     pub(crate) fn index_task(&self, task: &Task) {
-        if !TaskCommitBoundary::in_boundary_section() {
+        if !TaskCommitBoundary::actions_deferred() {
             self.index_task_outside_boundary(&task.id);
             return;
         }
@@ -595,7 +595,7 @@ impl TaskRecordService<'_> {
         // index reports here exactly like a failed cascade: the task is gone
         // either way, and the index reconciles on its next reindex.
         if deleted {
-            if !TaskCommitBoundary::in_boundary_section() {
+            if !TaskCommitBoundary::actions_deferred() {
                 delete_search_source(self.stores, id);
             } else {
                 let stores = self.stores.clone();
@@ -824,10 +824,10 @@ fn search_lock_target(search_index_path: &Path, task_id: &str) -> PathBuf {
 }
 
 fn scheduled_search_repair_active(global_root: &Path) -> bool {
-    if TaskCommitBoundary::in_boundary_section() {
+    if TaskCommitBoundary::actions_deferred() {
         debug_assert!(
             false,
-            "clock-manager health probe must run outside task and partition sections"
+            "clock-manager health probe must run outside task, partition and seat admission sections"
         );
         return false;
     }

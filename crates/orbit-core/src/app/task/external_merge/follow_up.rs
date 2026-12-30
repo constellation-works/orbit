@@ -1,6 +1,7 @@
 //! The records a verified merge writes beside the task's close.
 
 use orbit_common::OrbitError;
+use orbit_common::security::release::sha256_hex;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelation, TaskRelationType};
 use orbit_types::workflow::{
     ObservedEvidence, PostDeployRecord, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport,
@@ -62,7 +63,10 @@ pub(super) fn close_records(
             .to_string(),
         ));
     }
-    if unreadable || !indices.is_empty() {
+    let key = format!("merge-close:{}:{}", task.id, merge.merge_commit);
+    if let Some(follow_up) = rt.stored().stores().tasks().automation_task_for_key(&key)? {
+        history.push(record("merged_delivery_follow_up", follow_up.id));
+    } else if unreadable || !indices.is_empty() {
         let mut acceptance_criteria: Vec<_> = indices
             .iter()
             .map(|index| {
@@ -79,7 +83,7 @@ pub(super) fn close_records(
                 "Resolve the unreadable criteria record in the original task's history.".into(),
             );
         }
-        let key = format!("merge-close:{}:{}", task.id, merge.merge_commit);
+        let digest = sha256_hex(key.as_bytes());
         let (follow_up, _) = task::add_task_with_options(
             rt,
             TaskAddParams {
@@ -94,11 +98,13 @@ pub(super) fn close_records(
                     relation_type: TaskRelationType::SpawnedFrom,
                     regression: None,
                 }],
+                status: Some(orbit_types::task::TaskStatus::Proposed),
                 system_created: true,
                 ..Default::default()
             },
             TaskAddOptions {
                 action_key: Some(&key),
+                request_digest: Some(&digest),
                 ..Default::default()
             },
         )?;

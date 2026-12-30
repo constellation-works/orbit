@@ -40,7 +40,7 @@ the same flag.
 | `orbit workspace ship-mode [pr\|local]` | Print the workspace's ship mode, or change it. |
 | `orbit workspace role <workspace> <owner\|replica>` | Validate or reassert this checkout's role. |
 | `orbit workspace publication show\|bind\|rebind\|remove` | Manage the binding to a [task-publication repository](/how-to/task-publication/). |
-| `orbit workspace remove\|teardown <workspace>` | `remove` deregisters a workspace and keeps its `.orbit`. `teardown --confirm` removes all Orbit artifacts from it. |
+| `orbit workspace remove\|teardown <workspace>` | `remove` deregisters a workspace and keeps its `.orbit` and task store. `teardown --confirm` removes all Orbit artifacts from it. |
 | `orbit host list` \| `show <host>` \| `add <ssh-target>` \| `rename <host> <new-name>` | Register, inspect, and rename [remote Orbit hosts](/how-to/multi-host/). |
 | `orbit host offline --reason <REASON> [--until <TIMESTAMP>] <HOST>` \| `online <HOST>` | [Acknowledge planned downtime](/how-to/multi-host/#acknowledge-planned-downtime) while keeping a host registered, or mark it online again. |
 | `orbit host remove <host>` | Remove a [remote Orbit host](/how-to/multi-host/). |

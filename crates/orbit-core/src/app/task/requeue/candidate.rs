@@ -109,6 +109,7 @@ pub(crate) fn handoff_receipt(rt: &Run, task: &Task) -> Result<Option<HandoffRec
     Ok(Some(HandoffReceipt {
         run_id: run_id.to_string(),
         pull_request,
+        pull_request_url: text("pr_url"),
         branch,
         head_sha,
         task_spec_digest,

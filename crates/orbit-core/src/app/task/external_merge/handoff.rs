@@ -4,8 +4,6 @@
 use orbit_common::OrbitError;
 use orbit_engine::{HandoffHeadVerificationError, PullRequestStatus};
 use orbit_store::contract::{ClaimInvocation, HandoffObservation};
-use orbit_types::task::Task;
-use orbit_types::workflow::CompletionHold;
 use orbit_types::workflow::handoff::HandoffCandidate;
 use serde_json::json;
 
@@ -24,10 +22,22 @@ pub(super) fn verify_merged_handoff(
     candidate: &HandoffCandidate,
     landing: &MergedPullRequest,
 ) -> Result<(), HandoffHeadVerificationError> {
-    if landing.head_sha.trim().is_empty() || landing.merge_commit.trim().is_empty() {
+    if !orbit_types::plugin::is_sha1_commit_id(&landing.head_sha)
+        || !orbit_types::plugin::is_sha1_commit_id(&landing.merge_commit)
+    {
         return Err(HandoffHeadVerificationError::Failed(OrbitError::Execution(
             "forge merge lacks a head or merge commit".into(),
         )));
+    }
+    let repository = super::manual_link::pull_request_repository(&landing.url, landing.pull.number);
+    if !landing.url.starts_with("https://github.com/")
+        || repository
+            .as_deref()
+            .is_none_or(|observed| !observed.eq_ignore_ascii_case(&candidate.repository))
+    {
+        return Err(HandoffHeadVerificationError::Mismatch(
+            "merged pull request belongs to another repository".into(),
+        ));
     }
     let status = PullRequestStatus::from_status_response(&json!({"pull_request":{
         "number":landing.pull.number,
@@ -89,26 +99,4 @@ pub(super) fn external_handoff_settlement_context(
         known_red: Vec::new(),
         light_delivery: task::owner_light_delivery(rt, &accepted.handoff.task_id, candidate)?,
     }))
-}
-
-/// The `completion.hold` rule, if any, that the accepted diff of `handoff`
-/// matches.
-pub(super) fn accepted_diff_hold(
-    rt: &Run,
-    task: &Task,
-    handoff: &RevokedHandoff,
-) -> Result<Option<CompletionHold>, OrbitError> {
-    let rules = rt.base().completion_hold_rules();
-    if rules.is_empty() {
-        return Ok(None);
-    }
-    orbit_engine::candidate_commit_completion_hold(
-        rt.base().env(),
-        rules,
-        task,
-        &rt.base().paths().repo_root,
-        &handoff.accepted.handoff.candidate.base.commit,
-        &handoff.accepted.handoff.candidate.candidate.commit,
-        &handoff.handoff_id,
-    )
 }

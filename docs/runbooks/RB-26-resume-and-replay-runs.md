@@ -109,12 +109,11 @@ A blocked task whose run published a pull request is requeued instead (`orbit ta
 
 ### A blocked task cannot be readmitted
 
-A resume tries to readmit only:
+A resume can readmit a task owned by any run in the retry lineage, including the original run when you resume a retry. A `blocked` task qualifies if its latest status transition records a block by a run in the lineage. A `backlog` task qualifies only on a completion repair and only if its latest status transition records a requeue by a run in the lineage.
 
-- a `blocked` task still owned by the run whose latest status transition records a block by a run in the retry lineage; or
-- on a completion repair only, a `backlog` task still owned by the run whose latest status transition records a requeue by a run in the retry lineage.
+Resume skips tasks owned by another run in the lineage that is still live. It also skips manual blocks, manual requeues, and other statuses (including `backlog` outside completion repair).
 
-Manual blocks, manual requeues, tasks owned by another run, and other statuses (including `backlog` outside completion repair) are left alone.
+If the source names a task bound to a run outside the lineage or to the same run ID on another machine, [resume refuses before creating a run](#a-task-is-bound-to-a-different-run).
 
 When an eligible task cannot be readmitted, the resume is refused. The usual cause is that the task's footprint, the files it declares, overlaps an execution claim held by another run.
 
@@ -160,7 +159,7 @@ A lineage run stuck as `running` after its worker died, for example after a host
 
 ### A task is bound to a different run
 
-Resume also refuses before it creates a run when a task the source names is bound to a different run, or to the same run id on another machine. The error names that binding (run id and machine).
+Resume refuses before it creates a run when a task the source names is bound to a run outside the retry lineage or to the same run ID on another machine. The error names that binding (run ID and machine).
 
 Checkpoints, the worktree, and the validation input are not reused, and the foreign claim is left as it is. `orbit job resume` does not rebind a foreign claim. Do one of these:
 

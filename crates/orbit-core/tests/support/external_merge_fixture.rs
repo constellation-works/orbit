@@ -654,6 +654,17 @@ impl Fixture {
 
     pub(crate) fn insert_claim(runtime: &Run, task_id: &str, run_id: &str, phase: &str) {
         let claim_id = format!("claim-{run_id}");
+        let (phase, reservation_time, bound) = match phase {
+            "repair_pending" => (phase, -1, true),
+            "expired_running" => ("running", -1, true),
+            _ => (phase, 1, false),
+        };
+        let expiry = Utc::now() + chrono::Duration::hours(reservation_time);
+        let last_event = if phase == "repair_pending" {
+            "landing_repair_pending"
+        } else {
+            "bound"
+        };
         let claim = json!({
             "claim_id": claim_id,
             "task_id": task_id,
@@ -662,7 +673,7 @@ impl Fixture {
             "run_context": {"run_id": run_id, "job_name": "test-job", "machine_name": null},
             "footprint": ["file:shared.txt"],
             "reservation_id": format!("res-{run_id}"),
-            "reservation_expires_at": (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+            "reservation_expires_at": expiry.to_rfc3339(),
             "phase": phase,
         });
         let db = rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
@@ -676,7 +687,7 @@ impl Fixture {
             ).unwrap();
         };
         insert("distributed-execution-claim-v1", claim.clone());
-        if phase == "repair_pending" {
+        if bound {
             insert(
                 "distributed-claim-lifecycle-v1",
                 json!({
@@ -684,8 +695,8 @@ impl Fixture {
                     "bound_run": {"machine_id": "machine-1", "run_id": run_id},
                     "created_at": now,
                     "updated_at": now,
-                    "last_event": "landing_repair_pending",
-                    "landing_invalidated": true,
+                    "last_event": last_event,
+                    "landing_invalidated": phase == "repair_pending",
                 }),
             );
         }
@@ -1208,6 +1219,23 @@ impl Fixture {
     // -- shared scenario helpers --
     pub(crate) fn merge(&self, n: u64, task: &str, author: &str, base: &str) {
         self.forge.merge_recent(n, task, author, base);
+        let claims =
+            task::inspect_task_execution_claims(self.runtime.stored(), task).unwrap_or_default();
+        if let Some(candidate) = claims
+            .into_iter()
+            .filter_map(|claim| {
+                orbit_core::app::review::accepted_task_handoff(
+                    self.runtime.stored(),
+                    &claim.claim.claim_id,
+                )
+                .ok()
+            })
+            .map(|accepted| accepted.handoff.candidate)
+            .find(|candidate| candidate.delivery == (HandoffDelivery::PullRequest { number: n }))
+        {
+            self.forge.0.lock().unwrap().recent.last_mut().unwrap().url =
+                format!("https://github.com/{}/pull/{n}", candidate.repository);
+        }
     }
 
     pub(crate) fn push_merged(&self, n: u64, head: String, body: String, author: &str, base: &str) {

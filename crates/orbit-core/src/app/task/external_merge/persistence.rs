@@ -1,5 +1,5 @@
 use orbit_common::OrbitError;
-use orbit_store::contract::{ClaimInvocation, ClaimMutation};
+use orbit_store::contract::{ClaimInspection, ClaimInvocation, ClaimMutation, ExecutionClaimPhase};
 use orbit_types::task::{
     ExternalRef, Task, TaskDecision, TaskHistoryEntry, TaskStatus, push_external_ref_if_missing,
 };
@@ -212,6 +212,80 @@ fn merged_rule_hold(
     Ok(hold.map(|hold| hold.summary()))
 }
 
+fn audited_rule_hold(rt: &Run, task: &Task, merge: &MergedPullRequest) -> Option<String> {
+    merged_rule_hold(rt, task, merge).unwrap_or_else(|error| Some(unreadable_hold_rule(&error)))
+}
+
+fn unreadable_hold_rule(error: &OrbitError) -> String {
+    format!("could not read the merged diff's hold rule: {error}")
+}
+
+fn check_leftover_claim(
+    rt: &Stored,
+    task: &Task,
+    claim: &ClaimInspection,
+) -> Result<(), OrbitError> {
+    if let Some(live) = task::live_task_run(rt, task) {
+        return Err(refusal::refused(&task.id, &live));
+    }
+    let now = chrono::Utc::now();
+    if claim.claim.phase == ExecutionClaimPhase::HandedOff
+        || claim.unresolved_merge_intent.is_some()
+        || claim.fresh_leaf_observation(now).is_some()
+        || chrono::DateTime::parse_from_rfc3339(&claim.claim.reservation_expires_at)
+            .map_or(true, |expiry| expiry >= now)
+    {
+        return Err(refusal::refused(
+            &task.id,
+            &task::unsettled_claim_reason(claim),
+        ));
+    }
+    Ok(())
+}
+
+fn check_delivery_binding(
+    rt: &Run,
+    task: &Task,
+    delivery: Option<&DeliveryLanding>,
+    landing: &MergedPullRequest,
+) -> Result<(), OrbitError> {
+    let current = match (
+        delivery,
+        delivery.and_then(|delivery| delivery.owner_revision.as_ref()),
+    ) {
+        (Some(delivery), Some(revision)) => {
+            let review = delivery
+                .replacement
+                .as_ref()
+                .and_then(|replacement| replacement.review.as_ref());
+            owner_publication_revision(rt, task, revision.publisher())?.as_ref() == Some(revision)
+                && match review {
+                    Some(cert) => TaskReview(rt).confirm_replacement_review(task, cert)?,
+                    None => true,
+                }
+        }
+        (Some(delivery), None) if delivery.manual_link.is_some() => {
+            super::manual_link::standing_manual_link(rt, task)
+                .map_err(|reason| refusal::refused(&task.id, &reason))?
+                == delivery.manual_link
+        }
+        (Some(delivery), None) if delivery.handoff.is_some() => {
+            task::handoff_receipt(rt, task)? == delivery.handoff
+                && delivery_target_branch(rt.stored(), task) == landing.base_branch
+        }
+        _ => false,
+    };
+    if !current {
+        let reason = if task.status == TaskStatus::Backlog {
+            "the preserved delivery changed after the merge was matched"
+        } else {
+            "its verified delivery changed during settlement"
+        };
+        return Err(refusal::refused(&task.id, reason));
+    }
+    Ok(())
+}
+
 pub(crate) fn verified_close(
     rt: &Run,
     task: &Task,
@@ -221,9 +295,18 @@ pub(crate) fn verified_close(
     approved: bool,
     rule: Option<String>,
 ) -> Result<orbit_store::contract::VerifiedMergeClose, OrbitError> {
-    let hold = orbit_types::workflow::current_completion_hold(task.status, history)
-        .map(|hold| hold.summary())
-        .or_else(|| (!approved).then_some(rule).flatten());
+    let hold = if approved {
+        None
+    } else {
+        match (
+            orbit_types::workflow::current_completion_hold(task.status, history),
+            rule,
+        ) {
+            (Some(hold), Some(rule)) => Some(format!("{}; {rule}", hold.summary())),
+            (Some(hold), None) => Some(hold.summary()),
+            (None, rule) => rule,
+        }
+    };
     let history = super::follow_up::close_records(rt, task, history, merge, evidence, hold)?;
     Ok(orbit_store::contract::VerifiedMergeClose {
         evidence: ExternalMergeSettlementEvidence {
@@ -317,17 +400,20 @@ pub(crate) fn close_owner_merged_handoff(
     let history = task::get_task_history(rt.stored(), &task.id)?;
     let mut evidence = ObservedEvidence::from_completion_evidence(completion_evidence);
     evidence.push(merged_evidence(&merge));
-    let rule = merged_rule_hold(rt, task, &merge).ok().flatten();
-    verified_close(
-        rt,
-        task,
-        &history,
-        &merge,
-        &evidence,
-        super::candidate::operator_approved(rt.stored(), accepted),
-        rule,
-    )
-    .map(Some)
+    let (claim, current) = task::landing_claim(rt.stored(), &accepted.handoff_id)?;
+    if current.handoff.candidate != accepted.handoff.candidate
+        || claim.unresolved_merge_intent.is_some()
+    {
+        return Err(refusal::refused(
+            &task.id,
+            "its landing changed before completion",
+        ));
+    }
+    let approved = super::candidate::operator_approved(rt.stored(), accepted);
+    let rule = (!approved)
+        .then(|| audited_rule_hold(rt, task, &merge))
+        .flatten();
+    verified_close(rt, task, &history, &merge, &evidence, approved, rule).map(Some)
 }
 
 fn observed_merge_checks(
@@ -489,14 +575,11 @@ fn write_revoked_handoff_settlement_checked(
     let evidence: Vec<_> = std::iter::once(merged_evidence(landing))
         .chain(checks.iter().map(|proof| proof.evidence().clone()))
         .collect();
+    check_verified_close(rt, observed)
+        .map_err(|error| classify_merged_refusal(id, landing, error))?;
     let approved = revoked.operator_approved;
     let rule = (!approved)
-        .then(|| {
-            super::handoff::accepted_diff_hold(rt, observed, revoked)
-                .ok()
-                .flatten()
-                .map(|hold| hold.summary())
-        })
+        .then(|| audited_rule_hold(rt, observed, landing))
         .flatten();
     let context = context.with_verified_merge_close(verified_close(
         rt, observed, &history, landing, &evidence, approved, rule,
@@ -614,20 +697,38 @@ fn write_external_merge_settlement_checked(
     } else {
         match merged_rule_hold(rt, &task::get_task(rt.stored(), id)?, landing) {
             Ok(rule) => rule,
-            Err(error) if verified => {
-                tracing::warn!(task_id = id, %error, "could not read the merged diff's hold rule");
-                None
-            }
+            Err(error) if verified => Some(unreadable_hold_rule(&error)),
             Err(error) => return Err(error.into()),
         }
     };
-    let close = if verified {
-        check_verified_close(rt, observed)
-            .map_err(|error| classify_merged_refusal(id, landing, error))?;
+    if verified
+        && let Some(claim) = task::inspect_task_execution_claims(rt.stored(), id)?
+            .into_iter()
+            .find(|claim| claim.claim.phase.is_unsettled())
+    {
+        let check = || {
+            check_verified_close(rt, observed)?;
+            let task = task::get_task(rt.stored(), id)?;
+            let unsettled = task::inspect_task_execution_claims(rt.stored(), id)?
+                .into_iter()
+                .filter(|current| current.claim.phase.is_unsettled())
+                .collect::<Vec<_>>();
+            let [current] = unsettled.as_slice() else {
+                return Err(refusal::refused(id, "another claim now owns the task"));
+            };
+            if current.claim.claim_id != claim.claim.claim_id
+                || current.updated_at != claim.updated_at
+            {
+                return Err(refusal::refused(id, "its execution claim changed"));
+            }
+            check_leftover_claim(rt.stored(), &task, current)?;
+            check_delivery_binding(rt, &task, delivery, landing)
+        };
+        check().map_err(|error| classify_merged_refusal(id, landing, error))?;
         let current = task::get_task(rt.stored(), id)?;
         task::ensure_resolves_are_workspace_local(rt.stored(), &current)?;
         let history = task::get_task_history(rt.stored(), id)?;
-        Some(verified_close(
+        let close = verified_close(
             rt,
             &current,
             &history,
@@ -635,34 +736,15 @@ fn write_external_merge_settlement_checked(
             &evidence,
             approved,
             rule_hold.clone(),
-        )?)
-    } else {
-        None
-    };
-    if let Some(close) = &close
-        && let Some(claim) = task::inspect_task_execution_claims(rt.stored(), id)?
-            .into_iter()
-            .find(|claim| claim.claim.phase.is_unsettled())
-    {
-        if claim.claim.phase == orbit_store::contract::ExecutionClaimPhase::HandedOff
-            || claim.unresolved_merge_intent.is_some()
-            || (matches!(
-                claim.claim.phase,
-                orbit_store::contract::ExecutionClaimPhase::Claimed
-                    | orbit_store::contract::ExecutionClaimPhase::Running
-            ) && (claim.fresh_leaf_observation(chrono::Utc::now()).is_some()
-                || chrono::DateTime::parse_from_rfc3339(&claim.claim.reservation_expires_at)
-                    .is_ok_and(|expiry| expiry > chrono::Utc::now())))
-        {
-            return Err(refusal::refused(id, &task::unsettled_claim_reason(&claim)).into());
-        }
-        let claim_id = claim.claim.claim_id;
+        )?;
         let context = ClaimInvocation::trusted_operator(
             id.to_string(),
-            claim_id.clone(),
+            claim.claim.claim_id.clone(),
             history_actor.clone(),
         )
-        .with_verified_merge_close(close.clone());
+        .with_verified_merge_close(close);
+        #[cfg(feature = "test-support")]
+        crate::test_support::after_merge_close_preflight();
         task::mutate_execution_claim_guarded(
             rt.host(),
             Some(&context),
@@ -671,52 +753,11 @@ fn write_external_merge_settlement_checked(
                 status: TaskStatus::Done,
                 reason: note.clone(),
                 expected_phase: claim.claim.phase,
-                observed_updated_at: Some(claim.updated_at),
+                observed_updated_at: Some(claim.updated_at.clone()),
             },
-            || {
-                check_verified_close(rt, observed)?;
-                let claims = task::inspect_task_execution_claims(rt.stored(), id)?;
-                if claims.iter().any(|current| {
-                    current.claim.phase.is_unsettled() && current.claim.claim_id != claim_id
-                }) {
-                    return Err(refusal::refused(id, "another claim now owns the task"));
-                }
-                let task = task::get_task(rt.stored(), id)?;
-                let current = match (delivery, owner_revision) {
-                    (Some(delivery), Some(revision)) => {
-                        owner_publication_revision(rt, &task, revision.publisher())?.as_ref()
-                            == Some(revision)
-                            && match delivery
-                                .replacement
-                                .as_ref()
-                                .and_then(|r| r.review.as_ref())
-                            {
-                                Some(cert) => {
-                                    TaskReview(rt).confirm_replacement_review(&task, cert)?
-                                }
-                                None => true,
-                            }
-                    }
-                    (Some(delivery), None) if delivery.manual_link.is_some() => {
-                        super::manual_link::standing_manual_link(rt, &task)
-                            .map_err(|reason| refusal::refused(id, &reason))?
-                            == delivery.manual_link
-                    }
-                    (Some(delivery), None) if delivery.handoff.is_some() => {
-                        task::handoff_receipt(rt, &task)? == delivery.handoff
-                            && delivery_target_branch(rt.stored(), &task) == landing.base_branch
-                    }
-                    _ => false,
-                };
-                if !current {
-                    return Err(refusal::refused(
-                        id,
-                        "its verified delivery changed during settlement",
-                    ));
-                }
-                Ok(())
-            },
-        )?;
+            check,
+        )
+        .map_err(|error| classify_merged_refusal(id, landing, error))?;
         let task = task::get_task(rt.stored(), id)?;
         task::record_resolves_side_effects(rt, observed.status, &task);
         task::close_task_prs_after_transition(rt.host(), observed.status, &task, Some(&note));
@@ -750,23 +791,8 @@ fn write_external_merge_settlement_checked(
         if let Some(live) = task::live_task_delivery(rt.stored(), &task) {
             return Err(refusal::refused(id, &live));
         }
-        if let Some(replacement) = delivery.and_then(|d| d.replacement.as_ref()) {
-            let review_current = match &replacement.review {
-                Some(cert) => TaskReview(rt).confirm_replacement_review(&task, cert)?,
-                None => true,
-            };
-            if !review_current
-                || task.job_run_id != observed.job_run_id
-                || task.job_run_machine != observed.job_run_machine
-                || owner_revision.is_none()
-                || owner_publication_revision(rt, &task, Some(&replacement.publisher))?.as_ref()
-                    != owner_revision
-            {
-                return Err(refusal::refused(
-                    id,
-                    "replacement evidence changed during settlement",
-                ));
-            }
+        if verified {
+            check_delivery_binding(rt, &task, delivery, landing)?;
         }
         if task.status == TaskStatus::Backlog {
             // Recheck the narrow backlog exception under the write lock:
@@ -809,18 +835,6 @@ fn write_external_merge_settlement_checked(
         }
         if let Some(rescue) = rescue {
             check_recovered_merge(rt.stored(), &task, rescue, landing)?;
-        }
-        if let Some(linked) = delivery.and_then(|d| d.manual_link.as_ref()) {
-            // The link is the settlement's only authority: it must still
-            // stand, unchanged, when the task is written.
-            let standing = super::manual_link::standing_manual_link(rt, &task)
-                .map_err(|reason| refusal::refused(id, &reason))?;
-            if standing.as_ref() != Some(linked) {
-                return Err(refusal::refused(
-                    id,
-                    "its manual delivery link changed after the merge was matched",
-                ));
-            }
         }
         let history = task::get_task_history(rt.stored(), id)?;
         let held = if verified {
@@ -891,22 +905,6 @@ fn write_external_merge_settlement_checked(
             });
             return Err(error);
         }
-        let met = close
-            .as_ref()
-            .map(|close| close.history.clone())
-            .unwrap_or_else(|| {
-                settlement_met(rt.stored(), id, &evidence)
-                    .map(|met| {
-                        TaskHistoryEntry::new(
-                            chrono::Utc::now(),
-                            SYSTEM_ACTOR_LABEL,
-                            UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
-                        )
-                        .with_note(Some(met.note()))
-                    })
-                    .into_iter()
-                    .collect()
-            });
         if !verified && let Err(error) = task::ensure_mutation_proposals_applied(rt.stored(), &task)
         {
             let reason = refusal::reason(error);
@@ -931,6 +929,30 @@ fn write_external_merge_settlement_checked(
             .trim()
             .is_empty()
             .then(|| format!("Delivered by {landed}."));
+        let met = if verified {
+            verified_close(
+                rt,
+                &task,
+                &history,
+                landing,
+                &evidence,
+                approved,
+                rule_hold.clone(),
+            )?
+            .history
+        } else {
+            settlement_met(rt.stored(), id, &evidence)
+                .map(|met| {
+                    TaskHistoryEntry::new(
+                        chrono::Utc::now(),
+                        SYSTEM_ACTOR_LABEL,
+                        UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+                    )
+                    .with_note(Some(met.note()))
+                })
+                .into_iter()
+                .collect()
+        };
         let updated = rt.stored().stores().task_records().update(
             id,
             TaskRecordUpdateParams {

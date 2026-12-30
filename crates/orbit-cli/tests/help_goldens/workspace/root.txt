@@ -18,7 +18,7 @@ Change:
   publication    Manage the owner-local task-publication repository binding
 
 Finish:
-  remove         Remove a workspace from the registry (does not delete .orbit)
+  remove         Deregister a workspace and keep its files and task store
   teardown       Remove all Orbit artifacts from a named workspace
 
 Options:

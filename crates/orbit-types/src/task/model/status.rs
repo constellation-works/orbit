@@ -158,13 +158,12 @@ impl TaskStatus {
     /// Returns true when the delivery handoff steps (`pr_open`, `pr_promote`,
     /// `pr_complete`) accept a task in this status.
     ///
-    /// For other statuses, resume does not readmit arbitrarily: it only
-    /// readmits a `Blocked` task still owned by that run whose latest status
-    /// transition records a block by a run in the retry lineage, or (on a
-    /// completion repair only) a `Backlog` task still owned by that run whose
-    /// latest status transition records a requeue by a run in the retry
-    /// lineage. Manual blocks, manual requeues, and all other statuses are
-    /// left alone.
+    /// Resume can readmit tasks owned by any run in the retry lineage. A
+    /// `Blocked` task qualifies if its latest status transition records a
+    /// block by a run in the lineage. A `Backlog` task qualifies only on a
+    /// completion repair and only if its latest status transition records a
+    /// requeue by a run in the lineage. Resume skips tasks owned by another
+    /// lineage run that is still live.
     pub fn accepts_delivery_handoff(self) -> bool {
         matches!(
             self,

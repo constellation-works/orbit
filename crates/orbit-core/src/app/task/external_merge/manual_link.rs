@@ -944,6 +944,12 @@ pub(super) fn linked_delivery_merge<'a>(
             ),
         );
     }
+    if !orbit_types::plugin::is_sha1_commit_id(&merged.merge_commit) {
+        return refuse(
+            MergeSettlementRefusalCode::UnverifiedMergedHead,
+            "invalid merge commit".into(),
+        );
+    }
     if !merged.head_sha.eq_ignore_ascii_case(&link.head_sha) {
         return refuse(
             MergeSettlementRefusalCode::UnverifiedMergedHead,

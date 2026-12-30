@@ -786,6 +786,59 @@ fn one_mandate_per_seat_and_hand_opened_mandate_unchanged() {
     assert_ne!(replacement, first);
 }
 
+fn seated_creation_releases_admission_before_search_and_clock_probe() {
+    let temp = temp_dir();
+    super::forge_hold_resume::isolate_native_clock_manager(temp.path());
+    let runtime = runtime_at(temp.path(), "alpha");
+    cfg(&runtime, "resident.seats", json!({ "alpha": "sol" }));
+    let stores = runtime.stored().stores();
+    orbit_common::storage::sqlite::with_sqlite_busy_timeout(500, || {
+        stores.lexical_index().unwrap().store().unwrap();
+    });
+    let lock = rusqlite::Connection::open(&runtime.base().persistence().semantic_db).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    // Each checkpoint holds the writer until another thread has entered and
+    // left the same seat lock. A timeout bounds a regression, never signals success.
+    let (seen, checkpoints) = std::sync::mpsc::channel();
+    let check_admission = |phase: &'static str| {
+        let core = core_of(&runtime);
+        let seen = seen.clone();
+        move || {
+            let (done, completed) = std::sync::mpsc::channel();
+            let contender = std::thread::spawn(move || {
+                with_seat_admission_for_test(&core, || Ok(())).unwrap();
+                done.send(()).unwrap();
+            });
+            completed
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap_or_else(|error| panic!("seat admission blocked during {phase}: {error}"));
+            contender.join().unwrap();
+            seen.send(phase).unwrap();
+        }
+    };
+    let core = core_of(&runtime);
+    let draft = mandate_draft(Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z");
+    let created = task::with_search_index_write_checkpoint(check_admission("index write"), || {
+        task::with_search_clock_probe_checkpoint(check_admission("clock probe"), || {
+            with_seat_admission_for_test(&core, || create_resident_mandate_for_test(&core, draft))
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        checkpoints.try_iter().collect::<Vec<_>>(),
+        ["index write", "clock probe"]
+    );
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .iter()
+            .any(|id| id == &created["task_id"])
+    );
+}
+
 /// A create and an attach that arrive while another writer holds the seat's
 /// admission boundary (as a keeper tick does between its scan and its
 /// publication) wait for it, then see the mandate it published and are
@@ -2564,6 +2617,7 @@ fn an_operator_press_on_a_headless_dashboard_is_recorded_as_the_operator() {
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
+    seated_creation_releases_admission_before_search_and_clock_probe,
     competing_seat_writes_wait_for_admission_and_admit_one_live_mandate,
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
     due_empty_seat_reports_keeper_tick_and_future_start,

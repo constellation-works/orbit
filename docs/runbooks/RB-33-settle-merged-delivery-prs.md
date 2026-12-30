@@ -207,7 +207,7 @@ Everything under [What a task needs before it settles](#what-a-task-needs-before
 
 - The linked pull request merged in the linked repository, from the linked head branch, at exactly the linked head, into the linked base. A merge of any other head does not settle the task, even after a clean base refresh. Review the merged head, then link it.
 - The link still stands. It goes stale when the task's description or acceptance criteria change, a run is bound to the task afterwards, the task leaves `blocked`, `in-progress` and `review`, the task's delivery branch changes, or the workspace's repository changes. The refusal names the reason. Link the delivered head again.
-- No open operator decision stands. The linked delivery follows the same verified merge rule, with outstanding criteria moved to a follow-up.
+- No open operator decision stands. An automatic triage question for a blocked task is answered by its verified delivery. Outstanding criteria move to a follow-up.
 
 The landing note names who linked which head, how they were admitted and the run it followed.
 
@@ -292,10 +292,9 @@ orbit task settle-merged <task-id>
 
 `settle-merged` reconciles work after the pull request has merged; it does not provide the pre-merge check that the required checks covered the current target tip.
 
-- For an unclaimed `review` task with no `unmet_criteria_held` on its current report, whose newest delivery run never carried `--complete`, your merge releases the unmet-criteria hold. Independent holds such as outstanding post-deploy criteria or unreadable task history still apply.
-- Where an unmet-criteria hold still applies, ordinary settlement discharges only `merged`-owed partials and `required_checks`- or `bubblewrap_tests`-owed partials with recorded proof bound to this merge. It leaves the task in its current status on any remaining criterion or unreadable report.
-  - Examples: a prior authorized completion recorded `unmet_criteria_held`, the task is not in `review`, or a stopped or revoked `handed_off` claim protects it.
-  - A stopped claim reads its evidence fresh from the merged head and accepts no recorded check proof. A revoked claim observes nothing.
+- For a legacy branch- or author-matched, unclaimed `review` task with no `unmet_criteria_held` on its current report, whose newest delivery run never carried `--complete`, your merge releases the unmet-criteria hold. Independent holds such as outstanding post-deploy criteria or unreadable task history still apply.
+- For a legacy delivery identified only by branch or author, ordinary settlement discharges only `merged`-owed partials and `required_checks`- or `bubblewrap_tests`-owed partials with recorded proof bound to this merge. It leaves the task in its current status on any remaining criterion or unreadable report.
+  - A verified delivery with criteria still owed closes with a follow-up as described above.
 - Approving an unclaimed `review` task after reading the reasons completes it directly, with no further settlement step. A `blocked` task cannot be approved; move it back to work first.
 - A later handoff that reports every criterion met also releases the hold. A `handed_off` claim keeps the write lock, so follow its settlement refusal and recover it instead; see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff).
 - Settle again only after the report clears or the named blocking state is resolved.

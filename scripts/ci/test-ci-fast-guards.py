@@ -1213,10 +1213,8 @@ log("end {name}")
         # then itself, so the member exits without writing its completion
         # signal, as an OOM kill of the member would.
         self.write_executable(self.scripts / script_path(name), """#!/usr/bin/env python3
-import os, signal, subprocess
+import os, signal
 inner = os.getppid()
-member = subprocess.check_output(["ps", "-o", "ppid=", "-p", str(inner)], text=True).strip()
-os.kill(int(member), signal.SIGKILL)
 os.kill(inner, signal.SIGKILL)
 os.kill(os.getpid(), signal.SIGKILL)
 """)

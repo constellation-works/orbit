@@ -265,6 +265,7 @@ impl TaskCoordination {
             let accepted = self.accepted_handoff(&auth.claim_id)?;
             let candidate = &accepted.handoff.candidate;
             if !auth.operator
+                || !close.evidence.is_valid()
                 || state.claim.phase != ExecutionClaimPhase::HandedOff
                 || auth
                     .handoff_observation
@@ -282,18 +283,26 @@ impl TaskCoordination {
         } else {
             self.check_handoff_landing(auth, state)?;
         }
-        let (old, mut attempt) = self.live_attempt(auth, handoff_id)?;
-        let completion_run = attempt
-            .job_run_id
-            .clone()
-            .unwrap_or_else(|| handoff_id.to_string());
-        attempt.state = LandingAttemptState::Merged;
-        attempt.evidence = Some(evidence.into());
-        attempt.updated_at = Utc::now();
-        effects
-            .replacements
-            .push((old, row(ATTEMPT, handoff_id, &attempt)?));
-        self.settle_landing_request(handoff_id, LandingStartState::Completed, effects)?;
+        let completion_run = if auth.verified_merge_close.is_some()
+            && (state.landing_invalidated || self.handoff_authority_revoked(handoff_id)?)
+        {
+            self.revoke_handoff_authority(auth, evidence, params, effects)?;
+            None
+        } else {
+            let (old, mut attempt) = self.live_attempt(auth, handoff_id)?;
+            let completion_run = attempt
+                .job_run_id
+                .clone()
+                .unwrap_or_else(|| handoff_id.to_string());
+            attempt.state = LandingAttemptState::Merged;
+            attempt.evidence = Some(evidence.into());
+            attempt.updated_at = Utc::now();
+            effects
+                .replacements
+                .push((old, row(ATTEMPT, handoff_id, &attempt)?));
+            self.settle_landing_request(handoff_id, LandingStartState::Completed, effects)?;
+            Some(completion_run)
+        };
         if let Some(close) = &auth.verified_merge_close {
             params.status = Some(TaskStatus::Done);
             params.status_note = Some(evidence.into());
@@ -304,6 +313,7 @@ impl TaskCoordination {
             params.append_history.extend(close.history.clone());
             return Ok(None);
         }
+        let completion_run = completion_run.ok_or_else(|| invalid("no active landing"))?;
         let owes =
             PostDeployRecord::read(history)?.is_some_and(|record| !record.outstanding().is_empty());
         // An owed post-deploy criterion and an unmet acceptance criterion are

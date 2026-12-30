@@ -452,6 +452,14 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
             fixture.dispatch(due).is_empty(),
             "unchanged pending gate consumes no attempt"
         );
+        if gate == LandingWaitGate::BaseChecksPending {
+            fixture.phase("candidate_green_base_red");
+            assert!(
+                fixture.dispatch(due).is_empty(),
+                "candidate success does not clear a hold on a red base"
+            );
+            assert_eq!(fixture.attempt(), stopped);
+        }
         if pending_phase == "transient_merge_capabilities" {
             assert!(
                 fixture.dispatch(due + TimeDelta::hours(1)).is_empty(),
@@ -526,6 +534,61 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
             "{note}"
         );
     }
+}
+
+fn a_candidate_rerun_wakes_the_sweep_while_the_base_is_red() {
+    use orbit_engine::{HandoffLandingStep, HandoffLandingUpdate, ReviewGate};
+
+    let fixture = WaitingOwner::new();
+    let run = fixture.attempt().job_run_id.expect("dispatched landing");
+    fixture.owner.own_landing_worker(&run);
+    // The engine timeout scenario covers producing this typed stop. Feed it
+    // through the durable stop recorder so this scenario exercises the owner sweep.
+    ReviewGate::record_handoff_landing(
+        &orbit_core::test_support::EngineHost::new(&fixture.owner.pair.wire.owner)
+            .with_run_id(&run),
+        &HandoffLandingUpdate {
+            handoff_id: fixture.handoff.clone(),
+            step: HandoffLandingStep::Stop { repairable: false },
+            observed: None,
+            evidence: json!({
+                "schema_version": 1,
+                "kind": "owner_landing_refusal",
+                "reason": {"value": "Waiting for a requested CI rerun"},
+                "waiting_gate": "candidate_rerun_pending",
+            })
+            .to_string(),
+        },
+    )
+    .unwrap();
+    let stopped = fixture.attempt();
+    assert_eq!(stopped.state, LandingAttemptState::Stopped);
+    assert_eq!(
+        stopped.waiting_gate(),
+        Some(LandingWaitGate::CandidateRerunPending)
+    );
+    fixture
+        .owner
+        .finish_landing_worker(&run, JobRunState::Cancelled);
+    let due = stopped.updated_at + TimeDelta::seconds(60);
+
+    for phase in ["base_pending", "candidate_pending_base_red"] {
+        fixture.phase(phase);
+        assert!(fixture.dispatch(due).is_empty(), "{phase}");
+        assert_eq!(fixture.attempt(), stopped);
+    }
+    fixture.phase("candidate_green_base_red");
+    let retried = fixture.dispatch(due);
+    assert_eq!(retried.len(), 1);
+    assert_eq!(retried[0].handoff_id, fixture.handoff);
+    assert_eq!(retried[0].attempt, 2);
+    assert!(!fixture.forge.join("merged").exists());
+    assert!(fixture.dispatch(due).is_empty());
+    assert_eq!(
+        fixture.owner.land(&fixture.task).unwrap()["phase"],
+        "landed"
+    );
+    assert_eq!(fixture.owner.pair.owner_status(&fixture.task), "done");
 }
 
 fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
@@ -1284,11 +1347,14 @@ elif p.startswith('final_') and final.exists() and final.read_text() == 'armed':
         sys.exit(0)
 head = c['candidate']['commit']
 base = c['base']['commit']
-check = {'__typename':'CheckRun','name':'Test','status':'COMPLETED' if p in ['green','base_green','transient_merge_capabilities'] or p.startswith('final_') else 'IN_PROGRESS','conclusion':'SUCCESS','isRequired':True,'checkSuite':{'workflowRun':{'workflow':{'name':'CI'}}}}
+base_red = p == 'base_pending' or p.endswith('_base_red')
+base_green = p in ['base_green', 'candidate_failed']
+candidate_green = p in ['green', 'transient_merge_capabilities', 'candidate_green_base_red'] or p.startswith('final_')
+check = {'__typename':'CheckRun','name':'Test','status':'COMPLETED' if candidate_green or base_green else 'IN_PROGRESS','conclusion':'SUCCESS','isRequired':True,'checkSuite':{'workflowRun':{'workflow':{'name':'CI'}}}}
 if p.startswith('base_') or p == 'candidate_failed':
     check['status'] = 'COMPLETED'
     check['conclusion'] = 'FAILURE'
-pr = {'number':42,'state':'MERGED' if (f / 'merged').exists() else 'OPEN','isDraft':False,'mergedAt':'2026-11-08T00:00:00Z' if (f / 'merged').exists() else None,'mergeStateStatus':'CLEAN' if p in ['green','transient_merge_capabilities'] or p.startswith('final_') else 'BLOCKED','reviewDecision':'APPROVED','headRefName':c['source_branch'],'headRefOid':head,'baseRefName':c['base_branch'],'mergeCommit':{'oid':head} if (f / 'merged').exists() else None,'url':'https://github.com/owner/repository/pull/42','statusCheckRollup':[check]}
+pr = {'number':42,'state':'MERGED' if (f / 'merged').exists() else 'OPEN','isDraft':False,'mergedAt':'2026-11-08T00:00:00Z' if (f / 'merged').exists() else None,'mergeStateStatus':'CLEAN' if candidate_green else 'BLOCKED','reviewDecision':'APPROVED','headRefName':c['source_branch'],'headRefOid':head,'baseRefName':c['base_branch'],'mergeCommit':{'oid':head} if (f / 'merged').exists() else None,'url':'https://github.com/owner/repository/pull/42','statusCheckRollup':[check]}
 pr['author'] = {'login':'worker'}
 if p == 'review':
     pr['reviewDecision'] = 'REVIEW_REQUIRED'
@@ -1351,15 +1417,11 @@ elif any('/check-runs' in x for x in a):
         conc = check['conclusion'].lower() if st == 'completed' else None
         out = {'total_count':1,'check_runs':[{'id':100,'name':'Test','head_sha':head,'status':st,'conclusion':conc}]}
     else:
-        red = p == 'base_pending'
-        green = p in ['base_green', 'candidate_failed']
-        out = {'total_count':1,'check_runs':[{'id':2,'name':'Test','head_sha':base,'status':'completed' if green or red else 'in_progress','conclusion':'success' if green else ('failure' if red else None)}]}
+        out = {'total_count':1,'check_runs':[{'id':2,'name':'Test','head_sha':base,'status':'completed' if base_green or base_red else 'in_progress','conclusion':'success' if base_green else ('failure' if base_red else None)}]}
 elif any('/actions/runs/10/jobs' in x for x in a):
     out = {'total_count':1,'jobs':[{'id':100,'name':'Test','status':'completed','conclusion':'failure','steps':[{'name':'Run tests','number':1,'status':'completed','conclusion':'failure'}]}]}
 elif any('/actions/runs/1/jobs' in x for x in a):
-    red = p == 'base_pending'
-    green = p in ['base_green', 'candidate_failed']
-    out = {'total_count':1,'jobs':[{'id':2,'name':'Test','status':'completed' if green or red else 'in_progress','conclusion':'success' if green else ('failure' if red else None),'steps':[{'name':'Run tests','number':1,'status':'completed','conclusion':'failure'}] if red else []}]}
+    out = {'total_count':1,'jobs':[{'id':2,'name':'Test','status':'completed' if base_green or base_red else 'in_progress','conclusion':'success' if base_green else ('failure' if base_red else None),'steps':[{'name':'Run tests','number':1,'status':'completed','conclusion':'failure'}] if base_red else []}]}
 elif any('/actions/runs' in x for x in a):
     # The candidate's own pull-request run answers a head_sha query for the
     # candidate; every other run listing is the base's push run.
@@ -1367,9 +1429,7 @@ elif any('/actions/runs' in x for x in a):
     if p in ['base_pending', 'candidate_failed'] and params.get('head_sha') == head and 'event' not in params:
         out = {'total_count':1,'workflow_runs':[{'id':10,'workflow_id':3,'name':'CI','head_sha':head,'head_branch':c['source_branch'],'event':'pull_request','status':'completed','conclusion':'failure','run_attempt':1}]}
     else:
-        red = p == 'base_pending'
-        green = p in ['base_green', 'candidate_failed']
-        out = {'total_count':1,'workflow_runs':[{'id':1,'workflow_id':3,'name':'CI','head_sha':base,'head_branch':c['base_branch'],'event':'push','status':'completed' if green or red else 'in_progress','conclusion':'success' if green else ('failure' if red else None)}]}
+        out = {'total_count':1,'workflow_runs':[{'id':1,'workflow_id':3,'name':'CI','head_sha':base,'head_branch':c['base_branch'],'event':'push','status':'completed' if base_green or base_red else 'in_progress','conclusion':'success' if base_green else ('failure' if base_red else None)}]}
 else:
     raise RuntimeError(a)
 print(json.dumps(out))
@@ -1722,6 +1782,7 @@ fn prior_pr_observation_hold_waits_for_earlier_pr_before_retrying() {
 crate::scenario_table!(
     automatic_waiting_landing_scenarios,
     waiting_gates_resume_and_land_the_same_handoff,
+    a_candidate_rerun_wakes_the_sweep_while_the_base_is_red,
     waiting_retries_are_bounded_and_candidate_stops_stay_parked,
     the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not,
     a_long_hold_spends_no_landing_retry_and_opens_no_attempt,

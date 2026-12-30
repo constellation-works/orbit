@@ -495,26 +495,28 @@ review reconciliation that is already waiting for a baseline disposition —
 for a recovered follower delivery whose pull request merged, first run
 `inspect` and `submit`, then read the outcome (see
 [Attention](/how-to/attention/), which names the same steps for an
-unverified merged head). `status` returns the reconciliation record. Its
-`record.outcome.commands` lists the baseline failures originally awaiting
-disposition, while `record.dispositions[].command` lists failures already
-disposed. After one of several failures is accepted, subtract those disposed
-command values from the original list to see what remains; the status record
-keeps the original list intact.
+unverified merged head). Request JSON to see both lists, even when filtering
+to a single reconciliation.
 
 ```bash
 TASK_ID='task-id-from-the-reconciliation'
 RECONCILIATION_ID='reconciliation-id-from-status'
-orbit task reconcile-review status "$TASK_ID" --reconciliation "$RECONCILIATION_ID"
+orbit task reconcile-review status \
+  "$TASK_ID" --json \
+  --reconciliation "$RECONCILIATION_ID"
 ```
 
-Choose a command from `record.outcome.commands` that is not already in
-`record.dispositions[].command`:
+`reconciliations[].record.outcome.commands` keeps the original list of
+commands awaiting disposition. Subtract the commands listed at
+`reconciliations[].record.dispositions[].command` to see what remains.
+The record omits `dispositions` when it is empty.
+
+Choose one of the remaining commands and record its remediation.
 
 ```bash
 TASK_ID='task-id-from-the-reconciliation'
 RECONCILIATION_ID='reconciliation-id-from-status'
-COMMAND='exact command from record.outcome.commands'
+COMMAND='exact remaining command from the status JSON'
 REMEDIATION_COMMIT='full-remediation-commit'
 REASON='Why this pre-existing failure is accepted'
 orbit task reconcile-review accept-baseline "$TASK_ID" \
@@ -812,8 +814,10 @@ The task settles only when all of these hold:
   task open.
 - Any review Orbit requires covers the merged head. A comment that says the
   head was reviewed does not count.
-- No completion hold or open decision request stands. Unmet acceptance criteria
-  and post-deploy criteria still hold the task, as they do for any task.
+- Completion holds keep the task open. So do open decision requests, except a
+  blocked task's triage question (`block_triage`). This exception applies to
+  both operator and agent-session links. Unmet acceptance criteria and
+  post-deploy criteria still hold the task.
 
 An agent session's link is narrower than an operator's — it does not approve
 the head — and leaves the task open with a recorded `merge_settlement_refused`
@@ -825,9 +829,10 @@ when:
 - a [`completion.hold`](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md#completionhold--keep-risky-completions-in-review)
   rule matches the linked diff (`approval_insufficient` — the operator must
   read and link the merged head);
-- a hold is recorded on the task, a decision request is open, or a required
-  review does not cover the head (`approval_insufficient` — those apply to an
-  operator's link too).
+- a hold is recorded on the task, a decision request other than a blocked task's
+  triage question (`block_triage`) is open, or a required review does not cover
+  the head. These refusals use `approval_insufficient` and apply to an
+  operator's link too.
 
 If Orbit cannot read what a session's link is held to (such as the pull
 request's diff), it records nothing and retries on a later pass. See

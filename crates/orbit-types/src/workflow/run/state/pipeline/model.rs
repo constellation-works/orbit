@@ -102,11 +102,11 @@ impl CrewEnvUnset {
 ///
 /// Stored on the run's persisted state so drain holds are decided from a typed
 /// fact rather than error-message text and lift automatically when the
-/// effective configuration changes.
+/// configuration files change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkerStartupConfigFailure {
-    /// SHA-256 digest of the effective configuration inputs that failed
-    /// admission when the worker exited.
+    /// SHA-256 digest of the configuration file layers checked after the
+    /// worker exited.
     pub config_fingerprint: String,
     /// Concise configuration admission error observed for that snapshot.
     pub error: String,
