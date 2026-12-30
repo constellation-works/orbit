@@ -26,7 +26,7 @@ use crate::unit::sweep_filing::ci_failure::cancellation::{
 };
 use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
 use crate::unit::sweep_filing::ci_failure::dependency_fold::{
-    IncompleteWaiter, split_waiters_of_deferred_leaves,
+    HeldWaiter, split_waiters_of_deferred_leaves, split_waiters_of_no_diagnostic_leaves,
 };
 use crate::unit::sweep_filing::ci_failure::escalation::file_landing_evidence_incomplete;
 use crate::unit::sweep_filing::ci_failure::evidence::{
@@ -57,7 +57,8 @@ pub(super) struct FilingSnapshot {
     pub(super) audit: Value,
     pub(super) complete: Vec<CapturedFailure>,
     pub(super) deferred: Vec<DeferredFailure>,
-    pub(super) incomplete_waiters: Vec<IncompleteWaiter>,
+    pub(super) incomplete_waiters: Vec<HeldWaiter>,
+    pub(super) no_diagnostic_waiters: Vec<HeldWaiter>,
     pub(super) evidence_incomplete: Vec<Value>,
     pub(super) inconclusive: Vec<CiFailureRow>,
     pub(super) infrastructure: Vec<Value>,
@@ -299,6 +300,9 @@ where
     );
     let audit = infrastructure_audit(audit, &infrastructure);
     let (complete, no_diagnostic) = split_no_diagnostic(complete);
+    let (no_diagnostic_rows, no_diagnostic): (Vec<_>, Vec<_>) = no_diagnostic.into_iter().unzip();
+    let (complete, no_diagnostic_waiters) =
+        split_waiters_of_no_diagnostic_leaves(complete, &no_diagnostic_rows);
     let audit = no_diagnostic_audit(audit, &no_diagnostic);
     // Recheck old/replayed snapshots too: ref_kind and the PR/event head alone
     // do not prove the failing checkout belongs to a landing branch.
@@ -360,6 +364,7 @@ where
         complete,
         deferred,
         incomplete_waiters,
+        no_diagnostic_waiters,
         evidence_incomplete,
         inconclusive,
         infrastructure,
