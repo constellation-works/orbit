@@ -245,8 +245,8 @@ pub(crate) use external_merge::{
 };
 pub(crate) use external_merge::{
     ObservedManualDelivery, ensure_link_update_keeps_its_terms, is_operator_link,
-    linked_delivery_head, links_a_delivery, manual_delivery_link_entry, observe_manual_delivery,
-    operator_approved,
+    linked_delivery_head, links_a_delivery, managed_delivery, manual_delivery_link_entry,
+    observe_manual_delivery, operator_approved,
 };
 pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
