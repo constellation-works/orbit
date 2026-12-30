@@ -137,7 +137,8 @@ impl ReviewHold {
     /// handed-off claim. A delivery hold that waits for the task's hold releases
     /// it. A resumable one uses the resume tool only for an operator reader
     /// (`orbit.workflow.run.resume` is operator-only); non-operator readers omit
-    /// `tool` and `input`. Other delivery holds show their runs.
+    /// `tool` and `input`. Other delivery holds show their runs only to operator
+    /// readers as well.
     #[must_use]
     pub fn next_tool(&self, operator: bool) -> Option<&'static str> {
         match self.kind {
@@ -150,7 +151,7 @@ impl ReviewHold {
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 operator.then_some("orbit.workflow.run.resume")
             }
-            ReviewHoldKind::DeliveryHold => Some("orbit.workflow.run.show"),
+            ReviewHoldKind::DeliveryHold => operator.then_some("orbit.workflow.run.show"),
         }
     }
 
@@ -183,7 +184,7 @@ impl ReviewHold {
                 "workspace": workspace_id,
                 "hold": {},
             })),
-            ReviewHoldKind::DeliveryHold if self.resumes_completion() && !operator => None,
+            ReviewHoldKind::DeliveryHold if !operator => None,
             ReviewHoldKind::DeliveryHold => Some(serde_json::json!({
                 "id": self.run_id,
                 "workspace": workspace_id,

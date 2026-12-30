@@ -446,6 +446,7 @@ fn complete_recovery_run(
 
     let pushed = f.action("git_push", pr_input.clone());
     assert_eq!(pushed["force_with_lease"], true);
+    checkpoint(f, recovery_run_id, PUSH_INDEX, "push", pushed);
     let repaired_head = git(&checkout, &["rev-parse", "HEAD"]);
     assert_ne!(repaired_head, f.head);
 

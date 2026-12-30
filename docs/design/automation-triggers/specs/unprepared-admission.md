@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "When no task pilot is enabled, automatic admission waives missing context files and unassessed complexity for backlog work. An unreadable or invalid preparation catalog does not."
-last_validated: 2026-12-12
+last_validated: 2026-12-29
 title: Spec — Unprepared admission when the task pilot is off
 owner: claude
 status: Draft
@@ -82,7 +82,8 @@ A pause is host-local and is how an operator stops the pilot for a while. It mus
 the collision guard, so only the versioned `enabled: false` counts.
 
 A catalog failure is not off. An unreadable file, a file that does not parse as a routine
-definition, and a routines directory that cannot be listed used to be treated as absence.
+definition, and a routines directory that cannot be listed used to be treated as absence
+([ORB-36173]).
 That granted the pilot-off waiver after an accidental configuration error, so a multi-slot
 drain could admit selector-free editing work beside other editing work with neither a file
 lock nor an exclusive tree hold. Automatic admission now keeps both readiness guards. A
@@ -252,6 +253,9 @@ Two slices. The second depends on the first.
 ## Task References
 
 - [ORB-30077] — wrote this proposal.
+- [ORB-30082] — implemented the pilot-off waiver, task warnings and admission history.
+- [ORB-30083] — added the drain readiness readout, routine notices and dashboard cards for the pilot-off state.
+- [ORB-36173] — kept readiness guards and reported catalog failures when the pilot catalog cannot load.
 - [ORB-15191] — made a multi-slot drain wait for the task pilot and then run a task with no
   footprint only alone.
 - [ORB-25084] — added the operator's `readiness-waived` waiver of backlog readiness gaps.

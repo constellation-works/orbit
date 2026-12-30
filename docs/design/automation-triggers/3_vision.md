@@ -2,8 +2,8 @@
 title: Automation Triggers — Vision
 owner: codex
 created_date: 2026-09-05
-updated_date: 2026-12-13
-last_validated: 2026-11-16
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: automation-triggers
 doc_role: vision

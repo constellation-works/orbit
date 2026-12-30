@@ -29,7 +29,8 @@ fn throttled_until(reset: u64) -> String {
 }
 
 /// A pushed candidate whose provider answers the pull request's current state,
-/// except that read `n` fails with the text of `refusal-<n>` when it exists.
+/// except that read `n` fails with the text of `refusal-<n>` when it exists,
+/// and answers `answer-<n>` when that exists.
 fn pushed() -> Publication {
     let mut p = Publication::new();
     std::fs::write(&p.f.answer, p.current.to_string()).unwrap();
@@ -43,7 +44,8 @@ fn pushed() -> Publication {
              'api rate_limit') exit 1;;\n 'auth token') echo fixture-token; exit 0;;\nesac\n\
              echo read >> '{0}/quota-reads'\n\
              n=$(($(wc -l < '{0}/quota-reads')))\n\
-             if [ -f \"{0}/refusal-$n\" ]; then cat \"{0}/refusal-$n\" >&2; exit 1; fi\n",
+             if [ -f \"{0}/refusal-$n\" ]; then cat \"{0}/refusal-$n\" >&2; exit 1; fi\n\
+             if [ -f \"{0}/answer-$n\" ]; then cat \"{0}/answer-$n\"; exit 0; fi\n",
             root.display()
         ),
         1,
@@ -171,15 +173,15 @@ fn throttled_answer_waits_and_rechecks_before_publishing() {
         assert_wait_near(waits[0], 1800);
         assert_held_comment(&p, Some(reset));
         let records = p.evidence();
-        assert_eq!(records.len(), 2, "read {refused}");
-        assert_eq!(
-            records[1]["settling"]["decision"], "settled",
-            "read {refused}"
-        );
-        if refused == 1 {
-            assert_eq!(records[0]["settling"]["decision"], "waiting");
-            assert_eq!(records[0]["settling"]["reserved_delay_seconds"], 0);
-            assert_eq!(records[0]["quota_hold"]["reset_epoch_seconds"], reset);
+        assert_eq!(records.len(), 3, "read {refused}");
+        for (index, record) in records.iter().enumerate() {
+            let held = index + 1 == refused;
+            let decision = if held { "waiting" } else { "settled" };
+            assert_eq!(record["settling"]["decision"], decision, "read {refused}");
+            if held {
+                assert_eq!(record["settling"]["reserved_delay_seconds"], 0);
+                assert_eq!(record["quota_hold"]["reset_epoch_seconds"], reset);
+            }
         }
         p.unchanged(&p.state);
     }
@@ -203,6 +205,37 @@ fn identity_changed_during_the_hold_is_refused() {
         assert_eq!(waits.len(), 1);
         assert_eq!(p.last_evidence()["settling"]["decision"], "refused");
         p.unchanged(&p.state);
+    }
+}
+
+/// The last read before the reuse decides it: a pull request that changed after
+/// the first check is refused there, straight away or after a hold.
+fn last_answer_before_the_reuse_is_checked() {
+    for (field, value) in [
+        ("headRefOid", json!("a".repeat(40))),
+        ("number", json!(4819)),
+    ] {
+        for held in [false, true] {
+            let p = pushed();
+            let mut changed = p.current.clone();
+            changed[field] = value.clone();
+            // A draft would be edited, so a refusal must come before that.
+            changed["isDraft"] = json!(true);
+            if held {
+                refuse_read(&p, 2, &throttled_until(now() + 1800));
+            }
+            let last = if held { 3 } else { 2 };
+            let path = p.f._root.path().join(format!("answer-{last}"));
+            std::fs::write(path, changed.to_string()).unwrap();
+            let (result, waits) = open(&p, || {});
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("identity changed ({field})")),
+                "held {held}: {error}"
+            );
+            assert_eq!(waits.len(), usize::from(held));
+            p.unchanged(&p.state);
+        }
     }
 }
 
@@ -395,6 +428,7 @@ crate::scenario_table!(
     local_guard_refusal_waits_for_the_reset_and_publishes,
     throttled_answer_waits_and_rechecks_before_publishing,
     identity_changed_during_the_hold_is_refused,
+    last_answer_before_the_reuse_is_checked,
     repeated_refusals_back_off,
     reset_past_the_bound_holds_the_run,
     unreadable_answer_without_a_rate_limit_does_not_wait,

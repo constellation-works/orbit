@@ -285,6 +285,21 @@ impl_test_host! {
             Ok(locked(&self.run_states).get(run_id).cloned())
         }
 
+        fn recorded_push(&self, run_id: &str) -> Res<Option<(u32, Value)>> {
+            let states = locked(&self.run_states);
+            let Some(state) = states.get(run_id).filter(|state| state.run_id == run_id) else {
+                return Ok(None);
+            };
+            let Some(push) = state.pipeline.get("push") else {
+                return Ok(None);
+            };
+            Ok(state
+                .step_outputs
+                .iter()
+                .find(|(_, output)| *output == push)
+                .map(|(index, output)| (*index, output.clone())))
+        }
+
         fn widen_task_context_files(
             &self,
             task_id: &str,

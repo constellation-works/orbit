@@ -106,6 +106,10 @@ pub trait RunLifecycle: Send + Sync {
         }
     }
     fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError>;
+    /// This run's successful checkpoint of the `git_push` step its own PR
+    /// pipeline names `push`, with that step's index. Another step's output,
+    /// or a checkpoint its pipeline entry disagrees with, is `None`.
+    fn recorded_push(&self, run_id: &str) -> Result<Option<(u32, serde_json::Value)>, OrbitError>;
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError>;
     /// Retrieve only one named, complete inline evidence payload. Implementations

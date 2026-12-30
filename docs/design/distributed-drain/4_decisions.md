@@ -2,15 +2,15 @@
 title: Distributed Drain — Decisions
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-11-16
-last_validated: 2026-10-28
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: distributed-drain
 doc_role: decisions
 type: design
 summary: Pull-based admission, durable request and attempt identity, machine-scoped run lookups, record-owned settlement, owner ordering, explicit landing authority, the epic and triage retirements, retained ship sweep, before-PR review on claimed leaves, non-pruning footprints, and scarcity-aware admission order.
 tags: [distributed-drain, multi-host, decisions]
-paths: ["crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml", "crates/orbit-core/src/runtime/task/locks/"]
+paths: ["crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml", "crates/orbit-runtime/src/stored/locks/"]
 related_features: [distributed-drain, federated-mcp, host-registry]
 related_artifacts: [ORB-12488, ORB-13992, ORB-13908, ORB-14247, ORB-14938, ORB-17304]
 ---
@@ -185,7 +185,7 @@ claims to be. Fields are additive and nullable; absent means unknown.
 ## Epic is a tag, not a pipeline
 
 **Recorded:** 2026-09 · [ORB-12488]
-**Code anchors:** `crates/orbit-core/src/runtime/task/locks/index.rs::lock_context_files_for_task`, `crates/orbit-types/src/task/epic.rs::EPIC_TAG`, `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`
+**Code anchors:** `crates/orbit-runtime/src/stored/locks/index.rs::lock_context_files_for_task`, `crates/orbit-types/src/task/epic.rs::EPIC_TAG`, `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`
 
 ### Context
 
@@ -215,7 +215,7 @@ top-tier crew*, read by crew selection and ignored by admission.
 ## Blocked tasks wait for a reader, not a classifier
 
 **Recorded:** 2026-09 · [ORB-12488]
-**Code anchors:** `crates/orbit-core/src/app/automation/incidents.rs`, `crates/orbit-core/src/application/task/final_recovery.rs::apply_final_recovery`, `crates/orbit-core/assets/jobs/blocked_task_recovery_pipeline.yaml`
+**Code anchors:** `crates/orbit-core/src/app/automation/incidents.rs`, `crates/orbit-core/src/app/task/final_recovery/apply.rs::apply_final_recovery`, `crates/orbit-core/assets/jobs/blocked_task_recovery_pipeline.yaml`
 
 ### Context
 
@@ -248,7 +248,7 @@ uncertain still parks the task in `blocked`, now with a diagnosis and a named hu
 ## Requests identify admissions and claims identify attempts
 
 **Recorded:** 2026-09 · design-review revision of the contract authored by [ORB-12488].
-**Code anchors:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-engine/src/executor/automation/vcs/commit/handoff.rs::load_handoff_context`
+**Code anchors:** `crates/orbit-runtime/src/stored/locks/`, `crates/orbit-engine/src/executor/automation/vcs/commit/handoff.rs::load_handoff_context`
 
 ### Context
 
@@ -297,7 +297,7 @@ filters may remain owner-evaluated without transferring priority authority to ca
 ## Landing consumes durable evidence and explicit completion authority
 
 **Recorded:** 2026-09 · design-review revision of the contract authored by [ORB-12488].
-**Code anchors:** `crates/orbit-core/assets/jobs/workspace_ship_pipeline.yaml`, `crates/orbit-engine/src/executor/automation/vcs/pr/complete/`
+**Code anchors:** `crates/orbit-core/assets/jobs/task_landing_pipeline.yaml`, `crates/orbit-engine/src/executor/automation/vcs/pr/merge.rs`, `crates/orbit-core/src/unit/landing/mod.rs`
 
 ### Context
 
@@ -352,7 +352,7 @@ The generic scheduler and unrelated routines remain.
 ## Ship sweep remains an admission entry point
 
 **Recorded:** 2026-09 · the owner reversed ship-sweep retirement after review of [ORB-12488].
-**Code anchors:** `crates/orbit-core/assets/routines/ship_sweep.yaml`, `crates/orbit-core/assets/jobs/workspace_ship_pipeline.yaml`, `crates/orbit-cli/src/command/run/sweep.rs`
+**Code anchors:** `crates/orbit-core/assets/routines/retired/ship_sweep.yaml`, `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`, `crates/orbit-cli/src/command/run/ship.rs`
 
 ### Context
 
@@ -470,7 +470,7 @@ a PR that is already open.
 ## Declared context survives missing filesystem targets
 
 **Recorded:** 2026-09 · the owner requested removal of context-file pruning after review of [ORB-12488].
-**Code anchors:** `crates/orbit-core/src/runtime/task/mod.rs::declared_context_files`, `crates/orbit-core/src/runtime/task/locks/index.rs::TaskLockIndex::declared_lock_surface`, `crates/orbit-core/src/application/task/context_repair.rs` (landed in [ORB-12490], replacing `locks.rs::existing_envelope_context_files_at_root`)
+**Code anchors:** `crates/orbit-runtime/src/base/path/declared_context.rs::declared_context_files`, `crates/orbit-runtime/src/stored/locks/index.rs::TaskLockIndex::declared_lock_surface`, `crates/orbit-core/src/app/task/context_repair.rs` (landed in [ORB-12490], replacing the former envelope-context existence pruning in the locks module)
 
 ### Context
 
@@ -540,7 +540,7 @@ ACL: an owner operator retains cross-attempt receipt inspection and deliberate r
 **Recorded:** 2026-09-27 · [ORB-13637], after the first live follower drain [ORB-13625].
 **Code anchors:** `crates/orbit-store/src/claim/handoff/accept.rs::accept_typed_handoff`,
 `crates/orbit-core/src/unit/distributed/contract.rs::owner_completion_authority`,
-`crates/orbit-config/src/registry/settings/table.rs` (`workflow.distributed_completion`)
+`crates/orbit-config/src/registry/settings/table/workflow_key.rs` (`workflow.distributed_completion`)
 
 ### Context
 
@@ -592,9 +592,9 @@ claim-scoped handoff approval instead of the refused status write.
 
 **Recorded:** 2026-09-28 · [ORB-13649], after the owner's drain and a follower leaf both minted
 `jrun-20260928-0230-c1` and both commit steps failed.
-**Code anchors:** `crates/orbit-core/src/application/task/query.rs::list_run_tasks`,
+**Code anchors:** `crates/orbit-core/src/app/task/query.rs::list_run_tasks`,
 `crates/orbit-core/src/adapter/tool_host/worker_tools.rs` (`filtered` owner read),
-`crates/orbit-engine/src/context/hosts/runtime_host.rs::RuntimeHost::list_run_tasks`
+`crates/orbit-engine/src/context/hosts/runtime_host/lifecycle.rs::RuntimeHost::list_run_tasks`
 
 ### Context
 
@@ -643,8 +643,8 @@ undelivered, two failures recorded nowhere, and every owner claim left `running`
 **Code anchors:** `crates/orbit-core/src/unit/pull_drain/settle.rs`
 (`best_effort_settle_terminal_claimed_leaf`, `settle_pending_pulls`),
 `crates/orbit-core/src/unit/pull_drain/drain/settlement.rs::PullDrain::carry_settlement`,
-`crates/orbit-core/src/runtime/task/reservation_cleanup.rs::finalize_job_run_with_cleanup_after_prior_read`,
-`crates/orbit-core/src/application/job/run/actions.rs::cancel_job_run_with_reason`
+`crates/orbit-core/src/app/run/record/conflict.rs::finalize_job_run_with_reservation_cleanup` (and `crates/orbit-runtime/src/run/task_coupling/reservation_cleanup.rs`),
+`crates/orbit-core/src/app/run/record/action/cancel.rs::cancel_job_run_with_reason`
 
 ### Context
 
@@ -709,7 +709,7 @@ is off on the Mac by design.
 ## No-diff-expected work does not hold context locks
 
 **Recorded:** 2026-10-06 · [ORB-14247]
-**Paths:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-core/src/unit/admission/backlog_exclusion/`, `crates/orbit-engine/src/executor/automation/vcs/candidate/commit_action.rs`
+**Paths:** `crates/orbit-runtime/src/stored/locks/`, `crates/orbit-core/src/unit/admission/backlog_exclusion/`, `crates/orbit-engine/src/executor/automation/vcs/candidate/commit_action.rs`
 
 ### Context
 

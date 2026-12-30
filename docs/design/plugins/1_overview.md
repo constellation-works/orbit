@@ -3,11 +3,11 @@ title: Plugins — Overview
 id: DS-26
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-23
-last_validated: 2026-12-09
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Accepted
 stage: shipped
-next: "Run-binding tool ceiling, no checkout [ORB-35938]"
+next: "—"
 feature: plugins
 doc_role: overview
 type: design
@@ -19,7 +19,7 @@ tags: [plugins, tools, routines, auto-tasks, dashboard, cli]
 
 The plugin standard lets one manifest declare everything an add-on contributes to Orbit (tools, CLI, dashboard panels and links, sandboxed dashboard pages, routines, auto-tasks, activities, jobs, skills and config) and record what it is allowed to do, under one lifecycle and one execution protocol. A plugin is data plus one backend executable. A page it declares is a static bundle that runs in a sandboxed frame, never with the dashboard's authority.
 
-Status: phases 1–4 shipped; provider plugins (phase 5) remain deferred vision. A run-binding tool ceiling with no checkout is filed as [ORB-35938] and [ORB-35940] and is outside those phases.
+Status: phases 1–4 shipped; provider plugins (phase 5) remain deferred vision. The run-binding tool ceiling without a checkout shipped as follow-up work in [ORB-35938] and [ORB-35940], outside those phases.
 
 ## 1. Motivation
 
@@ -83,6 +83,7 @@ The full specification and contracts are in [2_design.md](./2_design.md); record
 | Sandboxed dashboard pages (`spec.web.pages`) | [plugin pages](../plugin-pages/1_overview.md); manifest in [plugin-pages 2_design.md §1](../plugin-pages/2_design.md#1-the-manifest), frame and serving in [§2](../plugin-pages/2_design.md#2-serving) | [ORB-29534], [ORB-29536], [ORB-29537] |
 | Install-time build | [specs/install-time-build.md](./specs/install-time-build.md) | [ORB-13887] |
 | Agent call broker | [specs/agent-call-broker.md](./specs/agent-call-broker.md) | [ORB-13236] |
+| Run-binding tool ceiling without checkout (done) | [2_design.md §4.2](./2_design.md#42-execution-protocol) | [ORB-35938], [ORB-35940] |
 | Phases | [2_design.md §7](./2_design.md#7-phases-each-its-own-pr-into-agent-main) | [ORB-12735], [ORB-12736], [ORB-12737], [ORB-12738] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 

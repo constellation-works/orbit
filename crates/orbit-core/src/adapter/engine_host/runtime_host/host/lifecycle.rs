@@ -19,7 +19,7 @@ use crate::app::automation::{
 };
 use crate::app::resident::ResidentCycleEvent::ModelLaunched;
 use crate::app::resident::record_resident_cycle_event_for_run;
-use crate::app::task;
+use crate::app::{run, task};
 
 impl EngineHost<'_> {
     fn with_task_run_provenance<T>(&self, write: impl FnOnce() -> T) -> T {
@@ -156,6 +156,10 @@ impl RunLifecycle for EngineHost<'_> {
         run_id: &str,
     ) -> Result<Option<orbit_types::workflow::PipelineState>, OrbitError> {
         claims::read_run_state(self.runtime.stored(), run_id)
+    }
+
+    fn recorded_push(&self, run_id: &str) -> Result<Option<(u32, serde_json::Value)>, OrbitError> {
+        run::recorded_push(self.runtime.host(), run_id)
     }
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {

@@ -22,7 +22,7 @@ A delivery hold names `detail.code`, the PR (`detail.pr_number`/`refs.pr_number`
 
 For `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent` on a run without explicit source-repair admission (`__source_repair`), an operator reader gets `next.tool` `orbit.run` `resume` with `input` `{action: "resume", id: <run>, workspace: <ws>}`.
 
-A reader without the operator capability omits `next.tool` and `next.input`, keeping `next.summary` and `next.command` (`orbit --workspace '<ws>' job resume <run>`). Otherwise `next` is `orbit.run` `show` (`orbit --workspace '<ws>' run show <run>`) with `input` `{id: <run>, workspace: <ws>}`.
+For other delivery holds, an operator reader gets `next.tool` `orbit.run` `show` (`orbit --workspace '<ws>' run show <run>`) with `input` `{action: "show", id: <run>, workspace: <ws>}`. A reader without the operator capability omits `next.tool` and `next.input` for every delivery hold; the summary asks an operator to inspect the run, and the command remains available to the operator.
 
 An explicit source-repair run, which generic resume refuses, gets one-attempt recovery guidance in `next.summary` only when held on one of those two codes. Every other hold, on any run, keeps its refusal's own next step.
 

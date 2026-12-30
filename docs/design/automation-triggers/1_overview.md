@@ -3,8 +3,8 @@ title: Automation Triggers — Overview
 id: DS-23
 owner: codex
 created_date: 2026-09-05
-updated_date: 2026-12-23
-last_validated: 2026-11-28
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 stage: shipped
 next: "—"

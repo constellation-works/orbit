@@ -286,6 +286,16 @@ stands. A settled worktree holding the file is kept as
 edits, or `git merge --quit` to move them to the stash list; the next sweep can
 then collect it.
 
+### Kept worktrees
+
+Another reason can keep a settled worktree before or after these cases: a Git
+lock, a parked task's live claim, or a sweep that rescues no dirty candidate.
+A deleting sweep still saves the commit of any put-aside edits under
+`refs/orbit/autostash/<commit>` and reports it in `recovery`. The action, its
+reason and the lock do not change. A state file that cannot be proven saved is
+named in `detail`. Restore with `git worktree add --detach <directory>
+'<ref>^1'` and `git -C <directory> stash apply --index '<ref>'`.
+
 ### Checkouts deleted by hand
 
 Any `git worktree prune` drops the entry of a deleted checkout, with the edits

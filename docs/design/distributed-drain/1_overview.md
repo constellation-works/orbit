@@ -3,8 +3,8 @@ title: Distributed Drain — Overview
 id: DS-25
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-12-23
-last_validated: 2026-11-16
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 stage: shipped
 next: "—"

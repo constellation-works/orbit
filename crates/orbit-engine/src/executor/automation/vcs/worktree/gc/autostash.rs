@@ -141,6 +141,43 @@ pub(super) fn pin(
     })
 }
 
+/// For a worktree that stays: pin, on a deleting sweep, each commit holding
+/// edits that a merge or a rebase put aside, and report the first. One that
+/// cannot be proven saved is named in the detail.
+pub(super) fn retain(
+    env: &dyn VcsEnvironment,
+    repo: &Path,
+    path: &Path,
+    delete: bool,
+    report: &mut WorktreeGcReport,
+) {
+    let mut unsaved = None;
+    match admin_dir(env, path) {
+        Ok(admin) => {
+            for name in REBASE_FILES.into_iter().chain([MERGE_FILE]) {
+                let pinned = proven(env, path, &admin, name).and_then(|commit| match commit {
+                    Some(commit) if delete => pin(env, repo, &commit).map(Some),
+                    _ => Ok(None),
+                });
+                match pinned {
+                    Ok(recovery) => report.recovery = report.recovery.take().or(recovery),
+                    Err(reason) => unsaved = Some(reason),
+                }
+            }
+        }
+        Err(error) => unsaved = Some(format!("cannot look for put-aside edits: {error}")),
+    }
+    // That action's detail already says why the edits are not safe.
+    if report.action != UNSAVED_ACTION
+        && let Some(unsaved) = unsaved
+    {
+        report.detail = Some(match report.detail.take() {
+            Some(detail) => format!("{detail}; {unsaved}"),
+            None => unsaved,
+        });
+    }
+}
+
 /// Keep a worktree holding edits a merge put aside; a deleting sweep also pins
 /// them.
 pub(super) fn keep_merge(
