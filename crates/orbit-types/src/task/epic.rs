@@ -8,9 +8,9 @@
 //! its own, while a descendant declared context, was relying on the union — so
 //! it would now be dispatched holding no reservation at all, beside the very
 //! children whose files that union covered. [`inherited_only_epic_roots`] is
-//! the single definition of that population, applied by the migration report,
-//! by backlog admission, and by task-lock reservation. It lives here, in the
-//! lowest layer, so those three cannot each decide what a "descendant" is.
+//! the single definition of that population, applied by backlog admission
+//! and by task-lock reservation. It lives here, in the lowest layer, so
+//! those callers cannot each decide what a "descendant" is.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -65,7 +65,7 @@ pub fn has_epic_tag(tags: &[String]) -> bool {
 /// attributed to its *nearest* `epic`-tagged ancestor, so a nested root owns
 /// its own subtree rather than the outer one owning it twice.
 ///
-/// Every caller uses this as both the rule and the diagnostic: the keys are
+/// Callers use this as both the rule and the diagnostic: the keys are
 /// what admission withholds and reservation refuses, and the values are the
 /// material an operator writes the root's own `context_files` from.
 pub fn inherited_only_epic_roots<'a>(
