@@ -135,23 +135,16 @@ fn candidate_carry<H: HostEnvironment + ?Sized>(
         partial: partial.then_some(true),
         ..CandidateCarryOutput::new(CandidateCarry::None)
     };
-    match carry_to_durable_ref(host, workspace_path, &branch, &head_sha, task_id, run_id) {
-        Ok(durable_ref) => {
-            output.carry = CandidateCarry::Durable;
-            output.durable_ref = Some(durable_ref);
-        }
-        Err(reason) => {
-            tracing::warn!(
-                run_id,
-                task_id,
-                head_sha,
-                error = %reason,
-                "claimed candidate could not be carried to a durable ref"
-            );
-            output.carry = CandidateCarry::Failed;
-            output.reason = Some(reason);
-        }
-    }
+    let carry = carry_to_durable_ref(host, workspace_path, &branch, &head_sha, task_id, run_id);
+    apply_durable_ref_result(&mut output, carry, |reason| {
+        tracing::warn!(
+            run_id,
+            task_id,
+            head_sha,
+            error = %reason,
+            "claimed candidate could not be carried to a durable ref"
+        );
+    });
     Ok(output)
 }
 
@@ -190,25 +183,36 @@ fn carry_published<H: HostEnvironment + ?Sized>(
     };
     output.head_sha = Some(local_sha.clone());
     output.published_sha = Some(published_sha.into());
-    match carry_to_durable_ref(host, workspace_path, branch, &local_sha, task_id, run_id) {
+    let carry = carry_to_durable_ref(host, workspace_path, branch, &local_sha, task_id, run_id);
+    apply_durable_ref_result(&mut output, carry, |reason| {
+        tracing::warn!(
+            run_id,
+            task_id,
+            published_sha,
+            local_sha,
+            error = %reason,
+            "commits past the claimed leaf's published head could not be carried"
+        );
+    });
+    output
+}
+
+fn apply_durable_ref_result(
+    output: &mut CandidateCarryOutput,
+    result: Result<String, String>,
+    warn: impl FnOnce(&str),
+) {
+    match result {
         Ok(durable_ref) => {
             output.carry = CandidateCarry::Durable;
             output.durable_ref = Some(durable_ref);
         }
         Err(reason) => {
-            tracing::warn!(
-                run_id,
-                task_id,
-                published_sha,
-                local_sha,
-                error = %reason,
-                "commits past the claimed leaf's published head could not be carried"
-            );
+            warn(&reason);
             output.carry = CandidateCarry::Failed;
             output.reason = Some(reason);
         }
     }
-    output
 }
 
 /// The commit `refs/heads/<branch>` names in `workspace_path`, if any.
