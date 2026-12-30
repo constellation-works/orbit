@@ -44,9 +44,12 @@ orbit run task-pilot <id> --json                # machine-readable dispatch outp
 
 The first pilot runs automatically once per eligible task. Creators may add
 `no-pilot` when footprint, complexity, testable criteria and deduplication are
-settled; readiness still applies. An explicit pilot of a task tagged `no-pilot`
-is refused unless forced with `orbit task repilot <id> --force`, or
-`orbit.task.recover` action `repilot` with `force: true`.
+settled; readiness still applies.
+
+An explicit pilot of a task tagged `no-pilot`
+is refused unless forced with `orbit.task.recover` action `repilot`
+with `force: true` (agent session, via `orbit.decision` action `raise`), or
+`orbit task repilot <id> --force` (operator shell).
 
 Tasks tagged `no-diff-expected` or its alias `no-diff-needed` are skipped
 automatically only by the `task_pilot` routine; explicit CLI, dashboard, MCP,
@@ -64,11 +67,13 @@ Comments, plan and execution-summary updates, the pilot's own selector writes
 and a run's `context_files_widened` records queue nothing.
 
 Other material edits (title, plan, other selector edits) and policy edits never
-queue one through the routine; request it with `orbit task repilot <id>`,
-`orbit.task.recover` action `repilot` with `id` and the owning `workspace`, or
-`orbit task update <id> --repilot` / `orbit.task.update` with `repilot: true`. The
-update flag needs operator capability, and the task must stay in `proposed` or
-`backlog` through the update.
+queue one through the routine; request it with `orbit.task.recover` action
+`repilot` (with `id` and owning `workspace`), raised as an `orbit` act via
+`orbit.decision` action `raise` (agent session), or `orbit task repilot <id>`
+or the update flag (operator shell).
+
+The update flag needs operator capability, and the task must stay in `proposed`
+or `backlog` through the update.
 
 An `--approve-proposed` drain queues a fresh pilot when a stale explicit/routine
 assessment's certified description/criteria or other material drifted; scheduled
@@ -97,9 +102,8 @@ Use a task hold to record a deliberate wait. `reason` explains why; `until`
 lists every release condition, including any open decision and its required
 outcome.
 
-Before release, reread the plan and latest comments. Keep the hold while a
-decision is open or any `until` condition is unmet. Release it only after all
-conditions are satisfied.
+Before release, reread the plan and comments; release once no decision is
+open and every `until` condition is met.
 
 ### Skip a stale pilot
 
