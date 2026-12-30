@@ -72,6 +72,18 @@ impl TaskLanding {
     }
 }
 
+/// Whether the latest close into done recorded that it landed nothing.
+pub(super) fn last_close_without_landing(history: &[TaskHistoryEntry]) -> bool {
+    // The close's history entries are written before its status transition.
+    history
+        .iter()
+        .rev()
+        .skip_while(|entry| entry.to_status != Some(TaskStatus::Done))
+        .skip(1)
+        .take_while(|entry| entry.to_status.is_none())
+        .any(|entry| entry.event == CLOSED_WITHOUT_LANDING_EVENT)
+}
+
 /// The verified landing receipt in task history, without touching delivery runs
 /// or Git. Its timestamp also excludes old receipts from unavailable counts.
 ///

@@ -475,8 +475,9 @@ pub(super) fn open_delivery_pull_request(
 
 /// Refuse a merge of `head` into `base` that would land a task a hold keeps:
 /// `id`, or another task its newest delivery run carried. Siblings already
-/// `done` are skipped. `approved_head` is the head the operator's own link of
-/// `id` approves. It answers the rules for `id` alone.
+/// `done` are skipped unless they were closed without a landing.
+/// `approved_head` is the head the operator's own link of `id` approves.
+/// It answers the rules for `id` alone.
 pub(super) fn refuse_held_delivery(
     rt: &Run,
     id: &str,
@@ -488,11 +489,14 @@ pub(super) fn refuse_held_delivery(
     delivered.insert(id.to_string());
     for task_id in &delivered {
         let task = task::get_task(rt.stored(), task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
         let own = task_id == id;
-        if !own && task.status == TaskStatus::Done {
+        if !own
+            && task.status == TaskStatus::Done
+            && !task::what_landed::last_close_without_landing(&history)
+        {
             continue;
         }
-        let history = task::get_task_history(rt.stored(), task_id)?;
         let refuse = |hold: String| match own {
             true => landing_refused(id, hold),
             false => landing_refused(id, format_args!("it also delivers {task_id}: {hold}")),

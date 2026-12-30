@@ -23,7 +23,7 @@ use super::*;
 crate::scenario_table!(
     auto_landing,
     the_land_tool_sends_no_merge_for_a_held_task,
-    landing_skips_only_done_carried_siblings_matching_a_hold_rule,
+    landing_skips_done_siblings_unless_closed_without_landing,
     auto_landing_sends_no_merge_for_a_held_carried_task,
     a_held_authorised_run_whose_checks_went_green_is_merged_by_the_owner_tick,
     a_held_absent_runs_delivery_is_not_merged_until_a_required_check_passes,
@@ -128,19 +128,18 @@ fn the_land_tool_sends_no_merge_for_a_held_task() {
     }
 }
 
-fn landing_skips_only_done_carried_siblings_matching_a_hold_rule() {
+fn landing_skips_done_siblings_unless_closed_without_landing() {
     const RULE: &str = "[[completion.hold]]\nname = \"owner sign-off\"\n\
         tags = [\"owner-hold\"]\n";
     for (sibling_status, transition) in [
         (TaskStatus::Done, None),
         (TaskStatus::Review, Some(TaskStatus::Archived)),
         (TaskStatus::Review, Some(TaskStatus::Rejected)),
+        (TaskStatus::Review, Some(TaskStatus::Done)),
     ] {
         for direct in [true, false] {
-            let case = format!(
-                "{} sibling (direct={direct})",
-                transition.unwrap_or(sibling_status)
-            );
+            let case =
+                format!("sibling {sibling_status}, transition={transition:?} (direct={direct})");
             let fx = Fixture::with_config(RULE);
             let task = fx.add_task("Unheld land", TaskStatus::Review, &[LAND_PR]);
             let sibling = task::add_task(
@@ -179,18 +178,37 @@ fn landing_skips_only_done_carried_siblings_matching_a_hold_rule() {
                 now + chrono::Duration::seconds(1),
             );
             if let Some(status) = transition {
-                task::update_task_as_human(
+                let closes_without_landing = status == TaskStatus::Done;
+                if closes_without_landing {
+                    let repo = &fx.runtime.base().paths().repo_root;
+                    settlement_git(repo, &["init", "-q", "-b", &fx.base]);
+                    settlement_git(repo, &["add", "shared.txt"]);
+                    settlement_git(repo, &["commit", "-qm", "Unrelated base"]);
+                }
+                task::update_task_with_identity(
                     &fx.runtime,
                     &sibling,
                     task::TaskUpdateParams {
                         status: Some(status),
                         comment: Some("Terminal decision after review.".into()),
+                        execution_summary: closes_without_landing.then(|| "Reviewed.".into()),
+                        lands_nothing: closes_without_landing.then(|| "Superseded.".into()),
                         ..Default::default()
                     },
-                    "human:fixture".into(),
+                    None,
+                    None,
                 )
                 .expect(&case);
                 fx.assert_status(&sibling, status, &case);
+                if closes_without_landing {
+                    let history = task::get_task_history(fx.runtime.stored(), &sibling).unwrap();
+                    assert!(
+                        history
+                            .iter()
+                            .any(|entry| entry.event == "closed_without_landing"),
+                        "{case}: reason recorded"
+                    );
+                }
             }
             if sibling_status == TaskStatus::Done {
                 if direct {
