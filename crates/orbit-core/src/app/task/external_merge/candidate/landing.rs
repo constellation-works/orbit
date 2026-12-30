@@ -183,10 +183,25 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
         if merged.base_branch != proof.base_branch {
             return Err(wrong_target_refusal(&task.id, merged, &proof.base_branch));
         }
+        let Some(revision) = owner_publication_revision(rt, task, Some(&proof.publisher))? else {
+            return Err(unverified_head(
+                task,
+                merged,
+                &proof.head,
+                "the publication run is no longer current",
+            ));
+        };
+        if !orbit_types::plugin::is_sha1_commit_id(&merged.merge_commit) {
+            return Err(unverified_head(
+                task,
+                merged,
+                &proof.head,
+                "invalid merge commit",
+            ));
+        }
         let mut landing = DeliveryLanding::exact(merged.clone());
-        let revision = owner_publication_revision(rt, task, Some(&proof.publisher))?;
+        landing.owner_revision = Some(revision);
         if merged.head_sha == proof.head && proof.replaced_head.is_none() {
-            landing.owner_revision = revision;
             return Ok(Some(landing));
         }
         let verify = |head: &str| {
@@ -227,15 +242,6 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
             }
         }
         if review.is_some() || proof.replaced_head.is_some() {
-            let Some(revision) = revision else {
-                return Err(unverified_head(
-                    task,
-                    merged,
-                    &proof.head,
-                    "the publication run is no longer current",
-                ));
-            };
-            landing.owner_revision = Some(revision);
             landing.replacement = Some(Replacement {
                 recorded: if review.is_some() {
                     proof.head
@@ -246,8 +252,6 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
                 base_sha: proof.base_sha,
                 review,
             });
-        } else {
-            landing.owner_revision = revision;
         }
         return Ok(Some(landing));
     }
@@ -351,6 +355,22 @@ fn failure_handoff_merge<'a>(
     let (number, author) = (merged.pull.number, &merged.pull.author);
     if !delivers_candidate(rt.stored(), candidate, number, author, &base, authors) {
         return Ok(None);
+    }
+    let origin = task::origin_repository(&rt.base().paths().repo_root);
+    let repository = super::super::manual_link::pull_request_repository(&merged.url, number);
+    if !orbit_types::plugin::is_sha1_commit_id(&merged.merge_commit)
+        || !merged.url.starts_with("https://github.com/")
+        || origin
+            .as_deref()
+            .zip(repository.as_deref())
+            .is_none_or(|(origin, repo)| !origin.eq_ignore_ascii_case(repo))
+    {
+        return Err(unverified_head(
+            task,
+            merged,
+            &receipt.head_sha,
+            "invalid merge commit or pull request repository",
+        ));
     }
     let mut landing = DeliveryLanding::exact(merged.clone());
     if merged.head_sha != receipt.head_sha {

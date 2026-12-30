@@ -293,9 +293,8 @@ orbit task settle-merged <task-id>
 `settle-merged` reconciles work after the pull request has merged; it does not provide the pre-merge check that the required checks covered the current target tip.
 
 - For an unclaimed `review` task with no `unmet_criteria_held` on its current report, whose newest delivery run never carried `--complete`, your merge releases the unmet-criteria hold. Independent holds such as outstanding post-deploy criteria or unreadable task history still apply.
-- Where an unmet-criteria hold still applies, ordinary settlement discharges only `merged`-owed partials and `required_checks`- or `bubblewrap_tests`-owed partials with recorded proof bound to this merge. It leaves the task in its current status on any remaining criterion or unreadable report.
-  - Examples: a prior authorized completion recorded `unmet_criteria_held`, the task is not in `review`, or a stopped or revoked `handed_off` claim protects it.
-  - A stopped claim reads its evidence fresh from the merged head and accepts no recorded check proof. A revoked claim observes nothing.
+- For a legacy delivery identified only by branch or author, ordinary settlement discharges only `merged`-owed partials and `required_checks`- or `bubblewrap_tests`-owed partials with recorded proof bound to this merge. It leaves the task in its current status on any remaining criterion or unreadable report.
+  - A verified delivery with criteria still owed closes with a follow-up as described above.
 - Approving an unclaimed `review` task after reading the reasons completes it directly, with no further settlement step. A `blocked` task cannot be approved; move it back to work first.
 - A later handoff that reports every criterion met also releases the hold. A `handed_off` claim keeps the write lock, so follow its settlement refusal and recover it instead; see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff).
 - Settle again only after the report clears or the named blocking state is resolved.

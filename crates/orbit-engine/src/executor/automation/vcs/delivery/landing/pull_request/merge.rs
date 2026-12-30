@@ -19,7 +19,8 @@ use crate::executor::automation::vcs::delivery::landing::observe::{
     ensure_no_earlier_merged_pr, observe_candidate,
 };
 use crate::executor::automation::vcs::delivery::landing::record::{
-    behind_base, complete, hold_pr, record, refuse_pr, standing_hold_stop,
+    behind_base, complete, delivered_elsewhere_decision_stop, hold_pr, record, refuse_pr,
+    standing_hold_stop,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
     completion_budget_expired, hold_forge_unavailable, quota_failure, transport_failure,
@@ -311,6 +312,11 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             // handoff's delivery, whatever it merged.
             Err(error) => return Err(self.stop(false, &error.to_string())?),
         };
+        if self.intent.is_none()
+            && let Some(held) = delivered_elsewhere_decision_stop(host, context)?
+        {
+            return Err(held);
+        }
         let mut evidence = json!({
             "delivery": delivered.as_json(),
             "pull_request": self.number,

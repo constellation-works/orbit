@@ -86,6 +86,21 @@ pub(crate) mod unit;
 /// `test-support` feature. Enable it only from `[dev-dependencies]`.
 #[cfg(feature = "test-support")]
 pub mod test_support {
+    thread_local! {
+        static MERGE_CLOSE_PREFLIGHT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Run a single fixture mutation between verified merge preflight and admission.
+    pub fn on_merge_close_preflight(action: impl FnOnce() + 'static) {
+        MERGE_CLOSE_PREFLIGHT.with(|slot| *slot.borrow_mut() = Some(Box::new(action)));
+    }
+
+    pub(crate) fn after_merge_close_preflight() {
+        if let Some(action) = MERGE_CLOSE_PREFLIGHT.with(|slot| slot.borrow_mut().take()) {
+            action();
+        }
+    }
+
     /// Review ledger operations for delivery fixtures that drive a reviewer directly.
     pub mod review_ledger {
         pub use crate::app::review::ledger::{

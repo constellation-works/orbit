@@ -381,7 +381,7 @@ pub(super) fn standing_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
     when: &str,
 ) -> Result<Option<OrbitError>, OrbitError> {
     let task = host.get_task(&context.task_id)?;
-    task_hold_stop(host, context, &task, when)
+    task_hold_stop(host, context, &task, when, true)
 }
 
 /// [`standing_hold_stop`] on a `task` already read.
@@ -390,6 +390,7 @@ fn task_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
     context: &LandingPass,
     task: &Task,
     when: &str,
+    include_recorded_hold: bool,
 ) -> Result<Option<OrbitError>, OrbitError> {
     let history = host.get_task_history(&context.task_id)?;
     let open = decision_requests_from_history(task, &history, None, chrono::Utc::now())
@@ -397,7 +398,7 @@ fn task_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
         .any(|request| request.state == DecisionRequestState::Open);
     let held = if open {
         Some("an operator decision is still open".to_string())
-    } else if context.operator_approved {
+    } else if context.operator_approved || !include_recorded_hold {
         None
     } else {
         current_completion_hold(task.status, &history).map(CompletionHold::summary)
@@ -407,6 +408,21 @@ fn task_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
     };
     let reason = format!("the owner's landing stopped {when}: {held}");
     stop_held(host, context, &reason).map(Some)
+}
+
+/// A verified PR merged elsewhere answers a hold, while a decision is still open.
+pub(super) fn delivered_elsewhere_decision_stop<H: RunLifecycle + ReviewGate + ?Sized>(
+    host: &H,
+    context: &LandingPass,
+) -> Result<Option<OrbitError>, OrbitError> {
+    let task = host.get_task(&context.task_id)?;
+    task_hold_stop(
+        host,
+        context,
+        &task,
+        "before completing a delivery it did not merge",
+        false,
+    )
 }
 
 /// The standing holds and then the `completion.hold` rules on the accepted
@@ -422,7 +438,7 @@ pub(super) fn delivered_elsewhere_hold<H: RunLifecycle + ReviewGate + HostEnviro
         return Ok(None);
     }
     let task = host.get_task(&context.task_id)?;
-    if let Some(held) = task_hold_stop(host, context, &task, WHEN)? {
+    if let Some(held) = task_hold_stop(host, context, &task, WHEN, true)? {
         return Ok(Some(held));
     }
     if !rules_apply(host, context) {
