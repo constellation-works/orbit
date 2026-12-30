@@ -27,7 +27,7 @@ const OPEN_MARKERS: [&str; 9] = [
     "decision required",
 ];
 
-/// Same-sentence phrases that cancel an ownership or policy reading.
+/// Phrases that cancel an ownership or policy reading in their clause.
 /// "ordinary implementation" keeps a naming policy that the spec already
 /// classifies as an implementer choice from holding.
 const OWNERSHIP_NEGATIONS: [&str; 7] = [
@@ -234,26 +234,34 @@ fn ownership_name(description: &str) -> Option<&'static str> {
     let mut open = Vec::new();
     for sentence in sentences(description) {
         let lower = sentence.to_ascii_lowercase();
-        if OWNERSHIP_NEGATIONS.iter().any(|cue| lower.contains(cue)) {
-            continue;
-        }
-        let Some(name) = ownership_choice_name(&lower) else {
-            continue;
-        };
-        let identity = ownership_choice_identity(&lower, name);
-        if sentence_has_open_marker(&lower) {
-            if !open.contains(&(name, identity.clone())) {
-                open.push((name, identity));
+        // Split only to scope a negation. An ordinary comma can separate
+        // a choice from its open marker ("the retry policy, still unsettled").
+        let has_negation = ownership_negated(&lower);
+        let clauses = lower
+            .split(|character| has_negation && matches!(character, ',' | ';' | '—'))
+            .filter(|clause| !has_negation || !ownership_negated(clause));
+        let sentence_is_open = clauses.clone().any(sentence_has_open_marker);
+        for clause in clauses {
+            let Some(name) = ownership_choice_name(clause) else {
+                continue;
+            };
+            let choice = (name, ownership_choice_identity(clause, name));
+            if sentence_has_open_marker(clause) {
+                if !open.contains(&choice) {
+                    open.push(choice);
+                }
+            } else if !sentence_is_open && ownership_resolution(clause) {
+                open.retain(|current| *current != choice);
             }
-            continue;
-        }
-        if ownership_resolution(&lower) {
-            open.retain(|current| *current != (name, identity.clone()));
         }
     }
     open.into_iter()
         .max_by_key(|(name, _)| rank(name))
         .map(|(name, _)| name)
+}
+
+fn ownership_negated(lower: &str) -> bool {
+    OWNERSHIP_NEGATIONS.iter().any(|cue| lower.contains(cue))
 }
 
 /// Match open markers on word boundaries. Wording that leaves the marker's
