@@ -352,7 +352,15 @@ The generic scheduler and unrelated routines remain.
 ## Ship sweep remains an admission entry point
 
 **Recorded:** 2026-09 · the owner reversed ship-sweep retirement after review of [ORB-12488].
-**Code anchors:** `crates/orbit-core/assets/routines/retired/ship_sweep.yaml`, `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`, `crates/orbit-cli/src/command/run/ship.rs`
+**Superseded by:** [7.3 Ship sweep](./2_design.md#73-ship-sweep). The original decision below is
+retained as history.
+**Principles:** CP-3 over CP-4: every retained entry point uses the same claim admission and
+serialization semantics, at the cost of claim-aware admission and capacity coverage on each.
+CP-9: the owner reversed retirement after review found the independent CLI dispatch path the
+original proposal missed.
+**Code anchors:** retired seeded-copy provenance: `crates/orbit-core/assets/routines/retired/ship_sweep.yaml`;
+current owner dispatch: `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml` and
+`crates/orbit-cli/src/command/run/ship.rs`.
 
 ### Context
 
@@ -592,9 +600,24 @@ claim-scoped handoff approval instead of the refused status write.
 
 **Recorded:** 2026-09-28 · [ORB-13649], after the owner's drain and a follower leaf both minted
 `jrun-20260928-0230-c1` and both commit steps failed.
+**Principles:** CP-1 and CP-2 decided it. CP-1 over CP-4: a shared run id resolves to each
+machine's own task instead of refusing the claim or matching a machine-marked string, at the
+cost of one local run-record read per lookup. Before [ORB-13649] (`39d4898d12e9`)
+scoped the owner's projection to the follower's trusted execution machine, an
+older owner's projection could answer a follower's run-keyed read using the run
+id alone. [ORB-13958] (`3cf41ef36339`) added the integer protocol revision
+check: its `protocol_mismatch` compared the probe's integer `protocol_schema`.
+[ORB-14264] (`bd9a8fcd5417`) later added type-derived fingerprint negotiation
+(`distributed_drain_protocol_fingerprint` and `caller_fingerprint`). Current
+pull admission checks the protocol schema and fingerprint before a fresh claim
+sends its pull request, refusing an incompatible owner. CP-2: run ids stay unchanged because
+worktree paths, branch names, role parsing and stored runs already depend on the format.
 **Code anchors:** `crates/orbit-core/src/app/task/query.rs::list_run_tasks`,
-`crates/orbit-core/src/adapter/tool_host/worker_tools.rs` (`filtered` owner read),
-`crates/orbit-engine/src/context/hosts/runtime_host/lifecycle.rs::RuntimeHost::list_run_tasks`
+`crates/orbit-runtime/src/stored/task_access/observe.rs::run_task_scope` (local read, owner
+scoped), `crates/orbit-core/src/adapter/tool_host/worker_tools.rs` (`filtered` owner read),
+`crates/orbit-engine/src/context/hosts/runtime_host/lifecycle.rs::RunLifecycle::list_run_tasks`,
+and the direct core callers `crates/orbit-core/src/app/run/record/block_on_run_failure.rs` and
+`crates/orbit-core/src/app/run/resume/plan.rs` (`task::list_run_tasks`)
 
 ### Context
 
@@ -614,9 +637,10 @@ task. Run ids stay as they are.
   records it.
 - A claimed leaf's lookup goes to the owner, which keeps only bindings made by the leaf's trusted
   execution machine (`WorkerInvocation.execution`). The follower cannot name another machine.
-- Automation reaches this through `RuntimeHost::list_run_tasks`: `git_commit` (all three scopes),
-  `git_merge`, `merge_batch_pr`, blocking tasks when a run fails, and resume reclaiming a lineage's
-  tasks.
+- Automation in the engine reaches this through the `RunLifecycle::list_run_tasks` adapter:
+  `git_commit` (all three scopes), `git_merge` and `merge_batch_pr`. Blocking tasks when a run
+  fails and resume reclaiming a lineage's tasks call the core helper `task::list_run_tasks`
+  directly instead.
 - Checks that already hold a task id and compare its `job_run_id` with a run are not lookups. A
   colliding run could only pass them for a task it was handed, and a claimed task accepts only
   claim-scoped mutations. They are unchanged.
@@ -632,8 +656,11 @@ removing it, and it cannot stop the owner's own drain binding an id a follower a
   machine's own task.
 - A runtime host that records no execution locations keeps the id-only lookup, which is correct for
   a single store.
-- Cost: every run-keyed lookup reads the run record once more, and an owner running an older build
-  still answers a follower's run-keyed read without the scope.
+- Cost: a local run-keyed lookup reads the run record once more to name `executed_on`; a claimed
+  leaf's lookup goes through the owner's filtered projection scoped to its trusted execution
+  machine and reads no run record to determine scope. The older owner's run-id-only response
+  belongs to behavior before [ORB-13649] scoped projections by machine; current admission
+  refuses a protocol mismatch before requesting a new leaf.
 
 ## Settlement belongs to the admission record, not to the drain that admitted it
 
@@ -865,6 +892,8 @@ the ceiling.
 - [ORB-13637] — added the owner completion policy ([An owner completion policy lands accepted handoffs without per-task approval](#an-owner-completion-policy-lands-accepted-handoffs-without-per-task-approval)).
 - [ORB-13649] — scoped run-keyed task lookups to the executing machine ([A run is its id plus the machine that executes it](#a-run-is-its-id-plus-the-machine-that-executes-it)).
 - [ORB-13663] — moved settlement from the admitting drain to the admission record ([Settlement belongs to the admission record, not to the drain that admitted it](#settlement-belongs-to-the-admission-record-not-to-the-drain-that-admitted-it)).
+- [ORB-13958] — added the integer protocol revision check (`protocol_mismatch` on the probe's `protocol_schema`).
+- [ORB-14264] — added type-derived owner/follower protocol fingerprint negotiation (`distributed_drain_protocol_fingerprint` and `caller_fingerprint`).
 - [ORB-13992] — narrowed [V1 review policy is none](#v1-review-policy-is-none) to the `review.before_pr` switch.
 - [ORB-13895] — prepared [V1 review policy is none](#v1-review-policy-is-none) for before-PR review on claims and handoffs.
 - [ORB-13908] — superseded it ([A claimed leaf runs the before-PR review its claim captured](#a-claimed-leaf-runs-the-before-pr-review-its-claim-captured)).

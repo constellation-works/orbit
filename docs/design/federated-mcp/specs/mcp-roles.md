@@ -1,10 +1,10 @@
 ---
 type: design
 summary: "Spec: MCP roles — every tool in one toolset, roles as named toolset sets, --role and machine.mcp.role, refusal, remote and federated forwarding, size budgets"
-last_validated: 2026-12-12
+last_validated: 2026-12-30
 title: Spec — MCP roles and toolsets
 owner: claude
-status: Implemented
+status: Accepted
 feature: federated-mcp
 tags: [federated-mcp, mcp, spec, resident-orchestrator]
 related_features: [federated-mcp, mcp-bridge, resident-orchestrator, fleet-notices]
@@ -75,9 +75,10 @@ The roles, not another add-on toolset, are how those surfaces are served.
 4. A managed run uses the default profile plus explicitly allowed activity tools and its admitted required and granted tools, ignoring the host selection.
 
 With no role the server advertises the core profile, recorded in
-`crates/orbit-cli/tests/snapshots/mcp_tools_list.json`. An Orbit SSH route (`--remote-caller-machine-id`) that names
-neither `--role` nor `--toolset` serves every toolset, because its caller
-filters. `orbit mcp listen` takes the same `--role` and `--toolset`.
+`crates/orbit-cli/tests/snapshots/mcp_tools_list.json`. An Orbit SSH route
+(`--remote-caller-machine-id`) that names none of `--remote-surface`,
+`--role`, or `--toolset` serves every toolset, because its caller filters.
+`orbit mcp listen` takes the same `--role` and `--toolset`.
 
 ## Enforcement
 
@@ -96,8 +97,8 @@ filters. `orbit mcp listen` takes the same `--role` and `--toolset`.
 - `--mode remote` asks the destination for the same surface:
   `--role <role>` when a role is set, and `--toolset <extra>` for the
   toolsets beyond the role (or beyond the default tier without one). A hidden
-  routing flag tells the destination the selection is complete, so its host
-  defaults do not fill omitted components. Older destinations that lack the
+  routing flag (`--remote-surface`) tells the destination the selection is
+  complete, so its host defaults do not fill omitted components [ORB-36174]. Older destinations that lack the
   flag reject the connection; upgrade the destination before using remote mode.
 - `--mode federated` applies the selection at the mux, so every destination
   row, local and remote, is filtered by the same role; each destination's
@@ -122,5 +123,6 @@ filters. `orbit mcp listen` takes the same `--role` and `--toolset`.
 - [ORB-21245] — the resident toolset that joins the manager and resident roles
 - [ORB-21211] — the `notice` toolset
 - [ORB-34191] — the operator role serves `orbit.resident.control` alone
+- [ORB-36174] — preserved the caller's complete remote selection across differing host defaults via `--remote-surface`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

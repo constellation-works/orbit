@@ -2,8 +2,8 @@
 title: Orbit MCP — Decisions
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-12-28
-last_validated: 2026-12-28
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Draft
 feature: mcp-bridge
 doc_role: decisions
