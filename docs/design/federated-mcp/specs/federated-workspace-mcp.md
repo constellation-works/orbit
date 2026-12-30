@@ -67,7 +67,7 @@ results retain `migrated: []`; no mutation reports action `migrated`.
 `orbit.decision.raise` is the second named exception to the host-qualified selector rule. Without a `workspace` selector the mux routes it by what the call names, first match wins:
 
 1. **Task IDs.** The raise's `task_id` and the task IDs its acts name route by task-ID prefix to the host that holds them. They must all sit on one host; a `host` naming another host is refused as `invalid_input`.
-2. **`host`.** Otherwise `host` routes the call to that one destination. It takes a host name, a display name or a `machine_id`, resolved against the configured destinations; the mux rewrites `host` to the destination's `machine_id` before delivery. An unmatched value is refused as `unknown_host`.
+2. **`host`.** Otherwise `host` routes the call to that one destination. It takes a case-insensitive host or display name, or an exact `machine_id`. A selector matching multiple destinations returns `ambiguous_destination` before delivery. An unmatched value returns `unknown_host`. The mux rewrites the resolved `host` to the destination's `machine_id` before delivery.
 3. **Neither.** A session bound to a workspace routes by that workspace. Otherwise a raise with `acts` runs on the accepting machine, and a raise without `acts` must carry a task ID. A taskless act raise from a session bound to a replica workspace still routes to that host, but the mux omits the ambient workspace argument so the destination resolves `acts.host_workspace` instead of the replica checkout [ORB-35761].
 
 A `workspace` selector routes the call by its `machine_id`; a `host` naming another machine is refused as `invalid_input`.

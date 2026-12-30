@@ -575,7 +575,7 @@ impl FederatedMcpHost {
             .as_ref()
             .and_then(|root| orbit_registry::hosts::load_host_registry(root).ok());
         let matches_destination = |destination: &Destination| -> bool {
-            if destination.machine_id.eq_ignore_ascii_case(wanted)
+            if destination.machine_id == wanted
                 || destination
                     .machine_name_display()
                     .eq_ignore_ascii_case(wanted)
@@ -606,15 +606,22 @@ impl FederatedMcpHost {
             }
             false
         };
-        self.destinations
+        let mut matches = self
+            .destinations
             .iter()
-            .find(|destination| matches_destination(destination))
-            .ok_or_else(|| {
-                OrbitError::host_registry(
-                    HostRegistryCode::UnknownHost,
-                    format!("'{wanted}' is not a registered host; run `orbit host list`"),
-                )
-            })
+            .filter(|destination| matches_destination(destination));
+        match (matches.next(), matches.next()) {
+            (Some(first), Some(second)) => Err(orbit_registry::hosts::ambiguous_host_selector(
+                wanted,
+                &first.machine_id,
+                &second.machine_id,
+            )),
+            (Some(destination), None) => Ok(destination),
+            (None, _) => Err(OrbitError::host_registry(
+                HostRegistryCode::UnknownHost,
+                format!("'{wanted}' is not a registered host; run `orbit host list`"),
+            )),
+        }
     }
 
     /// Open and classify the route for an id-only call: identity, then the

@@ -157,9 +157,11 @@ Rules:
 
 ## Commands
 
-Every command takes `--json`, an alias of `--format json`. `<host>` resolves by exact host name (case-insensitive) or
-exact `machine_id`. Anything else is `unknown_host`, and there is no prefix or fuzzy
-matching.
+Every command takes `--json`, an alias of `--format json`. `<host>` resolves by exact host
+name (case-insensitive) or exact `machine_id`. If these keys identify different machines,
+including the local host, the command returns `ambiguous_destination` before probing or
+writing. A selector matching both keys on the same machine resolves to that machine.
+An unmatched selector is `unknown_host`.
 
 ### `orbit host add <ssh-target> [--name <name>]`
 
