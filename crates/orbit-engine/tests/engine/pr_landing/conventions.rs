@@ -670,15 +670,14 @@ fn pr_open_recovers_only_section_gap_drafts_on_resume() {
                     );
                     let now = u64::try_from(chrono::Utc::now().timestamp()).unwrap();
                     let (core_reset, graphql_reset) = (now + 600, now + 1_800);
+                    let bucket = |remaining: u64, reset: u64| json!({"limit": 5000, "remaining": remaining, "reset": reset});
                     for (core_left, known) in [(4_000, None), (0, Some(core_reset))] {
-                        fx.write_forge(
-                            "merge-quota-limit",
-                            json!({"resources": {
-                                "core": {"limit": 5000, "remaining": core_left, "reset": core_reset},
-                                "graphql": {"limit": 5000, "remaining": 0, "reset": graphql_reset},
-                            }})
-                            .to_string(),
-                        );
+                        let resources = json!({
+                            "core": bucket(core_left, core_reset),
+                            "graphql": bucket(0, graphql_reset),
+                        });
+                        let limits = json!({"resources": resources}).to_string();
+                        fx.write_forge("merge-quota-limit", limits);
                         let error = action_err(
                             &host,
                             "pr_open",
