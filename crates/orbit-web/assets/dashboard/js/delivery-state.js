@@ -85,7 +85,7 @@ export function claimActions(claim, hold) {
     approve: Boolean(claim.handoff && claim.phase === "handed_off" && !claim.landing_invalidated &&
       (authorityState(claim) === "not_authorized" || claim.held_pull_request)),
     retry: landingRetryOffered(claim, hold),
-    withdraw: authorityState(claim) === "authorized" && !uncertain,
+    withdraw: !claim.held_pull_request && authorityState(claim) === "authorized" && !uncertain,
     // Only the owner can prove currency: a failed claim can survive a later
     // attempt, and its creation time does not make it the current one.
     end: claim.current === true && (claim.unsettled === true || claim.phase === "failed") && !uncertain,
@@ -267,9 +267,8 @@ export function deliverySteps(claim, state) {
   else if (state.kind === "ended") built = step("Ended", "cancelled");
   let approved = step("Approved", "pending");
   if (state.kind === "withdrawn" || authority === "revoked") approved = step("Withdrawn", "failed");
-  else if (claim.held_pull_request) approved = step("Approved", "awaiting");
+  else if (claim.held_pull_request || state.kind === "approval") approved = step("Approval", "awaiting");
   else if (authority === "authorized" || landed) approved = step("Approved", "done");
-  else if (state.kind === "approval") approved = step("Approval", "awaiting");
   const landing = {
     done: step("Landing", "done"),
     active: step("Landing", "active"),
