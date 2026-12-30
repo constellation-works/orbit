@@ -55,10 +55,18 @@ export function currentClaim(claims) {
 const authorityState = (claim) => claim.handoff?.authority?.state || null;
 const landingState = (claim) => claim.handoff?.landing?.state || null;
 
+// The task can still hold a new landing after a later attempt stopped for a
+// different reason. An unresolved send can be retried to find its outcome.
+function standingHoldBlocksRetry(claim, hold) {
+  return Boolean(hold?.rule && claim.handoff?.authority?.operator_approved !== true &&
+    !claim.unresolved_merge_intent);
+}
+
 /// Whether this claim's stopped (or uncertain) landing may be retried.
-export function landingRetryOffered(claim) {
+export function landingRetryOffered(claim, hold) {
   return Boolean(claim.handoff && claim.phase === "handed_off" && authorityState(claim) === "authorized" &&
-    !claim.landing_invalidated && (landingState(claim) === "stopped" || claim.unresolved_merge_intent));
+    !claim.landing_invalidated && !standingHoldBlocksRetry(claim, hold) &&
+    (landingState(claim) === "stopped" || claim.unresolved_merge_intent));
 }
 
 /// The statuses the owner says this claim's task may be moved to. An owner that
@@ -71,12 +79,12 @@ export function recoverTargets(claim) {
 
 /// The owner actions that apply to a claim now. While a merge is unconfirmed
 /// the owner refuses to withdraw or to end, so neither applies.
-export function claimActions(claim) {
+export function claimActions(claim, hold) {
   const uncertain = Boolean(claim.unresolved_merge_intent);
   return {
     approve: Boolean(claim.handoff && claim.phase === "handed_off" && !claim.landing_invalidated &&
       authorityState(claim) === "not_authorized"),
-    retry: landingRetryOffered(claim),
+    retry: landingRetryOffered(claim, hold),
     withdraw: authorityState(claim) === "authorized" && !uncertain,
     // Only the owner can prove currency: a failed claim can survive a later
     // attempt, and its creation time does not make it the current one.
@@ -107,15 +115,14 @@ function firstLine(text) {
 
 /// Whether a completion rule holds this stopped landing for a person: the only
 /// place that decides it. `hold` is the task's record. It can be about an
-/// earlier try, so use a matching run or the owner's explicit `hold`
-/// observation. Without a record the landing reads as stopped. An absent or null
+/// earlier try, so it counts only for the run that stopped. An absent
 /// `awaiting_approval` does not prove that a matching hold ended (approval
 /// evidence may be missing, unreadable, stale, or not yet green); only an
 /// explicit `way === "review"` observation clears it.
 export function heldForPerson(claim, hold) {
   const run = claim.handoff.landing.job_run_id;
-  if (!hold?.rule || claim.awaiting_approval?.way === "review") return false;
-  return claim.awaiting_approval?.way === "hold" || Boolean(run && hold.run_id === run);
+  return Boolean(hold?.rule && run && hold.run_id === run &&
+    claim.awaiting_approval?.way !== "review");
 }
 
 export const REVIEW_AND_MERGE = "Review it, then merge it on GitHub.";
@@ -158,23 +165,29 @@ function stoppedLanding(claim, evidence, hold) {
       why: holdReason(hold), landing: "held",
     };
   }
-  const stopped = { kind: "stopped", tone: "danger", needs: "retry", title: ["Landing of ", SUBJECT, " stopped"], landing: "failed" };
+  const retryHeld = standingHoldBlocksRetry(claim, hold);
+  const stopped = { kind: "stopped", tone: "danger", needs: retryHeld ? null : "retry", title: ["Landing of ", SUBJECT, " stopped"], landing: "failed" };
+  const why = (...parts) => {
+    const reason = parts.filter(Boolean);
+    if (!retryHeld) return reason;
+    return [...reason, ...(reason.length ? [" "] : []), "Rule ", { mono: hold.rule }, " still holds this delivery."];
+  };
   if (evidence?.waitingGate) {
     const wait = WAITS[evidence.waitingGate];
     // Only the owner can promise another try; an older one does not say.
-    if (landing.automatic_retries_spent === false && landingRetryOffered(claim)) {
+    if (landing.automatic_retries_spent === false && landingRetryOffered(claim, hold)) {
       return { kind: "waiting", tone: "active", title: ["Landing of ", SUBJECT, " waits"], next: "Orbit looks again by itself.", ...wait, landing: "active" };
     }
-    return { ...stopped, next: landing.automatic_retries_spent ? "Orbit has stopped trying by itself." : null, why: [firstLine(evidence.reason)] };
+    return { ...stopped, next: landing.automatic_retries_spent ? "Orbit has stopped trying by itself." : null, why: why(firstLine(evidence.reason)) };
   }
   if (evidence?.check) {
     const failure = evidence.test
       ? [{ mono: evidence.check }, " fails on ", { mono: evidence.test }, "."]
       : [{ mono: evidence.check }, " failed."];
     return { ...stopped, next: "A required check failed.", failedCheck: true,
-      why: [...failure, " Try again if the check was at fault; otherwise the work needs a fix."] };
+      why: why(...failure, retryHeld ? null : " Try again if the check was at fault; otherwise the work needs a fix.") };
   }
-  return { ...stopped, why: [firstLine(evidence?.reason) || "Try the same version again, or submit a fix."] };
+  return { ...stopped, why: why(firstLine(evidence?.reason) || (retryHeld ? null : "Try the same version again, or submit a fix.")) };
 }
 
 /// The state of one claim. `kind` names it, `tone` colours it, `title` and
