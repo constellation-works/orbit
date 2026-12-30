@@ -1,0 +1,84 @@
+name: Windows check
+
+# [ORB-43938] Compiles the workspace for native Windows and keeps the
+# compiler's output, so the errors can be repaired from a list. Started by
+# hand only. It is no gate: nothing requires it or waits for it by name.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The output is read as text, so it carries no color codes.
+  CARGO_TERM_COLOR: never
+  # Same ephemeral-runner profile as msrv.yml.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  # The wrapper in .cargo/config.toml is a bash script Windows cannot execute.
+  CARGO_BUILD_RUSTC_WRAPPER: ""
+  TARGET: x86_64-pc-windows-msvc
+
+jobs:
+  windows-check:
+    name: Windows check (informational)
+    runs-on: windows-latest
+    timeout-minutes: 60 # The compile step ends itself at 45, so its output is kept.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
+        with:
+          toolchain: "1.98.1"
+          targets: ${{ env.TARGET }}
+
+      # A failed compile is the expected result and must not turn the run red:
+      # settlement of a merged delivery that owes base CI reads every run of a
+      # workflow that can be started by hand on its merge commit
+      # (docs/design/review-gate/specs/base-ci-evidence.md).
+      - name: Compile the workspace for Windows
+        id: compile
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          mkdir -p windows-check
+          { rustc -vV; git rev-parse HEAD; } | tee windows-check/toolchain.txt
+          # --keep-going still skips a crate whose dependency failed.
+          cargo check --workspace --locked --keep-going --target "$TARGET" 2>&1 \
+            | tee windows-check/cargo-check.log
+
+      - name: Summarize the result
+        if: always()
+        env:
+          OUTCOME: ${{ steps.compile.outcome }}
+        run: |
+          set -euo pipefail
+          log=windows-check/cargo-check.log
+          {
+            echo "## Windows check: compile step ended with \`${OUTCOME:-skipped}\`"
+            if [ -f "$log" ]; then
+              echo
+              echo '```text'
+              grep -E '^error: (could not compile|failed)' "$log" || echo "No failed crate named; read the log."
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "::warning::Orbit does not compile for ${TARGET}; see the run summary and artifact"
+          fi
+
+      - name: Upload the compiler output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-check-${{ github.run_id }}-${{ github.run_attempt }}
+          path: windows-check
+          if-no-files-found: error
+          retention-days: 14
