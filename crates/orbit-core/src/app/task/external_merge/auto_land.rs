@@ -417,7 +417,23 @@ fn auto_land_one(
             task_id: Some(&id),
         },
         // The checks above asked for this task; a run may have carried more.
-        |head| super::land::refuse_held_delivery(rt, &id, &expected_base, head, None),
+        |head| {
+            super::land::refuse_held_delivery(rt, &id, &expected_base, head, None)?;
+            // A manual resume can start while the forge reads are in flight.
+            // Do not send on behalf of a superseded or newly live delivery.
+            let current = TaskJob(rt).delivery_completion(&id)?;
+            let live = TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+            if !matches!(current, DeliveryCompletion::Authorized { run_id: ref latest, .. } if latest == &run_id)
+                || live.contains(&id)
+                || !live.is_disjoint(&TaskJob(rt).delivery_run_task_ids(&id)?)
+            {
+                return Err(merge_not_sent(
+                    number,
+                    "the delivery changed or is running again",
+                ));
+            }
+            Ok(())
+        },
     )? {
         DeliveryMergeOutcome::Merged {
             head_sha,
