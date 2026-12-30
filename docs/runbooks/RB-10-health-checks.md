@@ -479,7 +479,7 @@ Ownership is always resolved through the task registry. A catalog checkout suppl
   ORBIT_OPERATOR=1 orbit workspace remove <workspace-name-or-id-or-absolute-checkout-path>
   ```
 
-`workspace remove` updates only the catalog without deleting `.orbit` or bundles. It retains the task-registry binding and copies the catalog checkout into it. That keeps the leftover classifiable rather than flipping to a claimed imported archive, and `orbit doctor` keeps warning (never `ok`). Skipping the repair after `workspace remove` leaves bundles on disk and unreachable by workspace selector.
+`workspace remove` deregisters the workspace and preserves `.orbit` and the task bundles. If its task-store partition exists, the command prints its full path, even when the partition is empty. It retains the task-registry binding and copies the catalog checkout into it so `orbit doctor` can still classify the partition. The bundles stay on disk and become unreachable by the removed workspace selector.
 
 Warning: `--fix-orphan-task-stores --confirm` permanently deletes task bundles in confirmed-stale partitions. Do not run it for unknown or unreachable populated partitions. Remount removable or network-mounted volumes first, because an unmounted mount point exposing other entries looks like a populated parent directory:
 
