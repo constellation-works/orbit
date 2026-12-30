@@ -2754,6 +2754,12 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
             "orbit.decision.raise",
         ),
         (
+            "Coordinated verb opens a decision request",
+            "Check the state or open a decision request for the owner.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
             "Direct-object family action raise",
             "Call the tool `orbit.decision` action `raise`.",
             json!({}),
@@ -2810,6 +2816,26 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
     //    doc/subject mention, expected refusal, read-only list action, and
     //    reachable claimed-owner bridge tool.
     for (title, description, criterion) in [
+        (
+            "Snake case variable",
+            "Evaluate `if open_decision` and update the result.",
+            "The result reflects the condition.",
+        ),
+        (
+            "Snake case functions",
+            "Compare `decision_raise_route` and `decision_raise_preflight` in one sentence.",
+            "Both functions are checked.",
+        ),
+        (
+            "Other open request",
+            "Check the task state.",
+            "Any other open decision request is listed.",
+        ),
+        (
+            "Coordinated open request",
+            "Check the task state.",
+            "A completion hold or open decision request is listed.",
+        ),
         (
             "Already raised and linked",
             "The owner decision has already been raised in dr-33633f5bf46b99e8; \

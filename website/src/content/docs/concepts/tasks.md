@@ -100,23 +100,23 @@ Four rules sit on top of the table:
   unapplied mutation proposals, and a `resolves` target in another workspace
   refuse it.
 - **Closing from `review` checks what landed.** The check applies to an
-  ordinary move, **Approve**, `--force` and a human-crew close. The close
-  proceeds only when something landed: a landing record in the task's
+  ordinary move, **Approve**, `--force` and a human-crew close when a task
+  is expected to land a change. Orbit accepts a landing record in task
   history, a linked pull request merged into its landing branch, or a commit
-  on that branch, as last fetched, that names the task. Otherwise the CLI and
-  `orbit.task.update` refuse
-  it and say whether nothing landed or the landing is not known because the
-  forge or the branch could not be read. Land the change first. If the task
-  lands nothing, state why with `--lands-nothing <reason>` on
-  `orbit task update` (with `--status done`, `--approve` or `--force`) or
-  with `lands_nothing` on `orbit.task.update`. Task history keeps the reason,
-  and the field is refused when a landing is found. The dashboard does not
-  take that field: its close dialog shows the question and records the
-  confirmation. A task is not asked when it delivers no change (tagged
-  `no-diff-expected`, `orchestration`, `resident` or `act-request`), when it
-  is a human crew's decision or act request or a plugin request, when the
-  workspace checkout is not a git repository, or when Orbit completes the
-  task itself or records an answered decision.
+  on that branch, as last fetched, that names the task. Without that evidence,
+  Orbit reports whether nothing landed or the landing is unknown because the
+  forge or the branch could not be read. To close anyway, give a reason with
+  `--lands-nothing <reason>` on `orbit task update` (with `--status done`,
+  `--approve` or `--force`) or `lands_nothing` on `orbit.task.update`.
+  Task history keeps the reason, and the field is refused when a landing
+  is found. The dashboard asks for landing confirmation only when its close
+  preview reports that nothing landed or the landing is unknown. Orbit records
+  the confirmation in task history.
+
+  Tasks tagged `no-diff-expected`, `orchestration`, `resident` or `act-request`,
+  a human crew's decision or act request, plugin requests, and tasks in a
+  workspace without a Git repository can close without landing evidence or a
+  reason. Orbit's own completions and answered decisions also skip this check.
 - **`done` and `archived` are terminal.** A regression in delivered work gets
   a new task with a `regression_from` relation. The old task stays closed.
 - **Starting work needs a plan.** Moving to `in-progress` from any status
@@ -140,20 +140,19 @@ A task assigned to a [human crew](/reference/config/#human-crews) is work an
 operator does outside the pipeline. On the CLI, an operator's move to any
 status skips the table and its plan, review, completion-evidence and verdict
 gates, so `--status done` from `proposed` works without `--force`. Closing
-from `review` still checks what landed, as in
-[Transition rules](#transition-rules): the close needs a landing or
-`--lands-nothing <reason>` (`lands_nothing` on `orbit.task.update`).
+from `review` follows the shared landing rules and exceptions in
+[Transition rules](#transition-rules).
 
 In the dashboard, **Done** on a human-crew task still runs the completion
 gates: an open approval decision, owed post-deploy criteria, unapplied
 mutation proposals, or a `resolves` target in another workspace refuses it.
 A task with no active run of its own then skips the review-only rule and the
 completion-evidence check, so it can go from `proposed` to `done` with an
-empty execution summary. A close from `review` still asks the landing
-question in the close dialog and records the confirmation. When the task has
-active runs of its own, the ordinary transition and evidence rules apply. One
-confirmation lists those runs and lets you cancel them; Orbit applies the
-closure after they settle. Closing a task does not merge a pull request.
+empty execution summary. A close from `review` prompts for landing confirmation
+when the preview has a landing question. When the task has active runs of its
+own, the ordinary transition and evidence rules apply. The close dialog lists
+those runs for confirmation, and Orbit applies the closure after they settle.
+Closing a task does not merge a pull request.
 
 Two limits stay in force:
 

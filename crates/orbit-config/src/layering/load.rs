@@ -12,6 +12,7 @@ use super::{EffectiveConfig, WORKSPACE_REPLACE_ONLY_KEYS};
 use crate::ConfigRoots;
 use crate::alias::translate_deprecated_keys;
 use crate::config_document;
+use crate::config_io::read_config_file;
 use crate::crew_pools::{TYPE_COMPLEXITY_CREWS_KEY, reject_unpoolable_crew_names_in_document};
 use crate::operation::{OperationLayer, OperationLayerSource, OperationPolicy};
 use crate::persistence::PersistenceConfig;
@@ -71,6 +72,119 @@ pub fn load_effective_config(
         snapshot: loaded.resolved.snapshot,
         values,
     })
+}
+
+/// Deterministic SHA-256 fingerprint of the effective configuration inputs for
+/// `roots` and `env`.
+///
+/// Covers the raw global and (when distinct) workspace `config.toml` documents
+/// — including absent files and unreadable/rejected leaves — plus the two
+/// environment defaults that [`ResolvedConfig::load`] admits (`ORBIT_BACKEND`
+/// and `CONSTELLATION_DEFAULT_PROVIDER`). Never requires the documents to parse
+/// cleanly, so an invalid configuration still has a stable digest that changes
+/// as soon as either layer or admission input changes.
+pub fn effective_config_fingerprint(env: &orbit_common::Env, roots: &ConfigRoots) -> String {
+    let global_path = roots.global().join("config.toml");
+    let global_raw = read_config_file(&global_path);
+    let workspace_raw = roots
+        .has_workspace_layer()
+        .then(|| read_config_file(&roots.workspace().join("config.toml")));
+    fingerprint_raw_layers(env, &global_raw, workspace_raw.as_ref())
+}
+
+/// Fingerprint the effective configuration inputs and validate that exact
+/// snapshot through [`ResolvedConfig::load`]'s admission rules.
+///
+/// Reading both layers once ensures the returned fingerprint matches the exact
+/// document bytes that produced the validation result.
+pub(crate) fn validate_effective_config_with_fingerprint(
+    env: &orbit_common::Env,
+    roots: &ConfigRoots,
+) -> (String, Result<(), OrbitError>) {
+    let global_path = roots.global().join("config.toml");
+    let global_raw = read_config_file(&global_path);
+    let workspace_path = roots.workspace().join("config.toml");
+    let workspace_raw = roots
+        .has_workspace_layer()
+        .then(|| read_config_file(&workspace_path));
+    let fingerprint = fingerprint_raw_layers(env, &global_raw, workspace_raw.as_ref());
+    let validation = (|| -> Result<(), OrbitError> {
+        let global = match global_raw {
+            Ok(Some(raw)) => Some(parse_config_document(&global_path, &raw)?),
+            Ok(None) => None,
+            Err(error) => return Err(error),
+        };
+        let workspace = match workspace_raw {
+            Some(Ok(Some(raw))) => Some(parse_config_document(&workspace_path, &raw)?),
+            Some(Ok(None)) | None => None,
+            Some(Err(error)) => return Err(error),
+        };
+        load_layered_resolved_from_documents(env, roots, global, workspace)?;
+        Ok(())
+    })();
+    (fingerprint, validation)
+}
+
+fn fingerprint_raw_layers(
+    env: &orbit_common::Env,
+    global_raw: &Result<Option<String>, OrbitError>,
+    workspace_raw: Option<&Result<Option<String>, OrbitError>>,
+) -> String {
+    let mut encoded = Vec::new();
+    encoded.extend_from_slice(b"orbit-effective-config-v1\0");
+    encoded.extend_from_slice(if workspace_raw.is_some() {
+        b"ws=1\0"
+    } else {
+        b"ws=0\0"
+    });
+    encode_layer_state(&mut encoded, global_raw);
+    if let Some(workspace_raw) = workspace_raw {
+        encode_layer_state(&mut encoded, workspace_raw);
+    }
+    encode_optional_os_str(&mut encoded, b"backend", env.orbit_backend());
+    encode_optional_os_str(
+        &mut encoded,
+        b"default_provider",
+        env.constellation_default_provider(),
+    );
+    orbit_types::identity::sha256_hex(&encoded)
+}
+
+fn encode_layer_state(out: &mut Vec<u8>, layer: &Result<Option<String>, OrbitError>) {
+    match layer {
+        Ok(Some(raw)) => {
+            out.extend_from_slice(b"present:");
+            out.extend_from_slice(raw.len().to_string().as_bytes());
+            out.push(b':');
+            out.extend_from_slice(raw.as_bytes());
+            out.push(0);
+        }
+        Ok(None) => out.extend_from_slice(b"absent\0"),
+        Err(error) => {
+            let text = error.to_string();
+            out.extend_from_slice(b"error:");
+            out.extend_from_slice(text.len().to_string().as_bytes());
+            out.push(b':');
+            out.extend_from_slice(text.as_bytes());
+            out.push(0);
+        }
+    }
+}
+
+fn encode_optional_os_str(out: &mut Vec<u8>, label: &[u8], value: Option<&std::ffi::OsStr>) {
+    out.extend_from_slice(label);
+    out.push(b'=');
+    match value {
+        Some(value) => {
+            let text = value.to_string_lossy();
+            out.extend_from_slice(b"some:");
+            out.extend_from_slice(text.len().to_string().as_bytes());
+            out.push(b':');
+            out.extend_from_slice(text.as_bytes());
+            out.push(0);
+        }
+        None => out.extend_from_slice(b"none\0"),
+    }
 }
 
 fn load_layered_resolved(
@@ -177,10 +291,7 @@ fn load_layered_resolved_with_staged(
     } else {
         read_config_document(&roots.global().join("config.toml"))?
     };
-    if let Some(global_document) = &global {
-        reject_global_plugin_enablement(&global_document.value, &global_document.path)?;
-    }
-    let mut workspace = if roots.has_workspace_layer() {
+    let workspace = if roots.has_workspace_layer() {
         if let Some((path, raw)) = staged_workspace {
             Some(parse_config_document(path, raw)?)
         } else {
@@ -189,6 +300,18 @@ fn load_layered_resolved_with_staged(
     } else {
         None
     };
+    load_layered_resolved_from_documents(env, roots, global, workspace)
+}
+
+fn load_layered_resolved_from_documents(
+    env: &orbit_common::Env,
+    roots: &ConfigRoots,
+    global: Option<ConfigDocument>,
+    mut workspace: Option<ConfigDocument>,
+) -> Result<LoadedResolvedConfig, OrbitError> {
+    if let Some(global_document) = &global {
+        reject_global_plugin_enablement(&global_document.value, &global_document.path)?;
+    }
     // The plugin toggles are read off the workspace file before it layers:
     // they are not a config setting, and a file that holds only them is not a
     // policy layer — it must not switch the replace-only security keys away

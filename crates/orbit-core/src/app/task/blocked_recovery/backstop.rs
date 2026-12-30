@@ -635,7 +635,7 @@ pub(crate) fn remove_recovery_checkout(rt: &Base, recovery_run_id: &str) -> Resu
     std::fs::remove_dir_all(&path).map_err(|error| {
         OrbitError::Execution(format!("remove recovery checkout {target}: {error}"))
     })?;
-    let _ = run_git(rt.env(), &rt.paths().repo_root, &["worktree", "prune"]);
+    let _ = orbit_engine::prune_worktrees(rt.env(), &rt.paths().repo_root);
     Ok(())
 }
 

@@ -72,6 +72,14 @@ impl SupervisedRuns for ReadFaultStore {
         self.inner
             .complete_job_run_step_with_cause(run_id, params, held_cause)
     }
+
+    fn record_startup_config_failure(
+        &self,
+        run: &JobRun,
+        failure: &orbit_types::workflow::WorkerStartupConfigFailure,
+    ) -> Result<(), OrbitError> {
+        SupervisedRuns::record_startup_config_failure(self.inner.as_ref(), run, failure)
+    }
 }
 
 struct StoreHost(Arc<JobRuns>);

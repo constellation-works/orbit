@@ -157,9 +157,11 @@ Rules:
 
 ## Commands
 
-Every command takes `--json`, an alias of `--format json`. `<host>` resolves by exact host name (case-insensitive) or
-exact `machine_id`. Anything else is `unknown_host`, and there is no prefix or fuzzy
-matching.
+Every command takes `--json`, an alias of `--format json`. `<host>` resolves by exact host
+name (case-insensitive) or exact `machine_id`. If these keys identify different machines,
+including the local host, the command returns `ambiguous_destination` before probing or
+writing. A selector matching both keys on the same machine resolves to that machine.
+An unmatched selector is `unknown_host`.
 
 ### `orbit host add <ssh-target> [--name <name>]`
 
@@ -344,7 +346,7 @@ operation `orbit workspace init --role replica` runs, as the governed dashboard 
 |---|---|
 | `root` | The checkout: absolute, or `~/…` under this host's home directory |
 | `owner` | The owner's `machine_id` |
-| `workspace` | `{id, name, base_branch, ship_mode, git_remote}` as the owner records them |
+| `workspace` | `{id, name, base_branch, ship_mode, git_remote}` and optional `retired_names` as the owner records them |
 | `owner_ssh` | Optional SSH target for a host entry for the owner |
 | `dry_run` | Validate and report; write nothing |
 | `role` | Optional; anything but `replica` is `role_not_replica` |
@@ -361,6 +363,9 @@ operation `orbit workspace init --role replica` runs, as the governed dashboard 
   whose seeded routine names another workspace on this host already defines, so a dry run
   refuses both before the host entry is written. A request that fails after adding the entry
   still records `host_entry_added: true` in its row.
+- For an existing replica, the dry run checks the owner's new name and retired names against the
+  local registry. Sync checks them again under the registry lock before moving routine breakers
+  and fires. A name reserved as another workspace's retired forward is refused as `invalid_input`.
 - The answer names the `outcome` (`would_register`, `registered`, 201, or
   `already_registered` for a request identical to the existing registration, which writes
   nothing), the absolute `root`, `gitignore_entry_added`, `host_entry` (`present`, `added`,

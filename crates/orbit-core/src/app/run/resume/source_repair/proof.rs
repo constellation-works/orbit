@@ -420,6 +420,7 @@ pub(super) fn authenticate_publication_chain_with(
         branch,
     }
     .implementation_head(job, state, &checkpoint, (synced, pushed))?;
+    let history = task::given_or_read_history(rt.stored(), task_id, history)?;
     let head = publication::published_head(
         job,
         state,
@@ -430,6 +431,7 @@ pub(super) fn authenticate_publication_chain_with(
             branch,
             base_sha,
             &host_validation_gates(rt).gates.required_validation_commands,
+            &history,
         ),
         &rt.base().paths().repo_root,
     )?;
@@ -447,7 +449,6 @@ pub(super) fn authenticate_publication_chain_with(
     // recorded; any other move of the branch is still refused below.
     let single_source = [source_id.to_string()];
     let push_lineage = held_retry_lineage.unwrap_or(&single_source);
-    let history = task::given_or_read_history(rt.stored(), task_id, history)?;
     let chain = pr_auto_fix_head_chain(&history, number, head, |run_id| {
         push_lineage.iter().any(|id| id == run_id)
     })?;

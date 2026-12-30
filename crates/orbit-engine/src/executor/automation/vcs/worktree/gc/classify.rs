@@ -112,7 +112,7 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
     )?;
     // Git's expiry does not count a state file as a use of its commit, so a
     // checkout that stays for whatever reason has its put-aside edits pinned.
-    if registered_here && report.recovery.is_none() && path.exists() {
+    if registered_here && path.exists() {
         autostash::retain(process_env, repo_root, path, options.delete, &mut report);
     }
     Ok(report)

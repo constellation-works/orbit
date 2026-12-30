@@ -115,11 +115,6 @@ impl RunBindings {
             .and_then(|entry| entry.definition.as_ref())
     }
 
-    /// Whether any binding names `plugin`.
-    pub fn names_plugin(&self, plugin: &str) -> bool {
-        self.entries.values().any(|entry| entry.plugin == plugin)
-    }
-
     /// Whether no binding is declared.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()

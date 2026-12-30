@@ -1,5 +1,3 @@
-#![allow(missing_docs)]
-
 use orbit_types::desktop::*;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 

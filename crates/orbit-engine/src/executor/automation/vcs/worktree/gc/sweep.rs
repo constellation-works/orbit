@@ -8,10 +8,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
+use super::autostash;
 use super::classify::{SweepTaskLookups, classify_known};
 use super::host_targets::collect_host_targets;
 use super::leftovers::{parse_trash_directory, reclaim_trash_directory, worker_may_be_alive};
-use super::missing_checkout::keep_put_aside_edits;
+use super::missing_checkout::{keep_put_aside_edits, prune_worktrees};
 use super::paths::{
     WorktreeRootListing, attributed_task_ids, on_disk_worktrees, retained_bytes,
     run_worktree_paths, unresolvable_run_report,
@@ -19,7 +20,7 @@ use super::paths::{
 use super::reclaim::reclaim_patterns;
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
 use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::git::{git_success, rebase_in_progress};
+use crate::executor::automation::vcs::git::rebase_in_progress;
 use crate::executor::automation::vcs::worktree::reclaim::WorktreeReclaimReport;
 use crate::executor::automation::vcs::worktree::rescue::WorktreeGcRecovery;
 use crate::executor::automation::vcs::worktree::{
@@ -346,7 +347,7 @@ pub(super) fn collect<H: HostEnvironment + ?Sized>(
 
     // Estimates (including doctor's probe) are read-only.
     if options.delete {
-        git_success(process_env, repo_root, &["worktree", "prune"])?;
+        prune_worktrees(process_env, repo_root)?;
         // A patch the operator removed no longer needs its base commit.
         rescue::release_orphan_rescue_bases(process_env, repo_root)?;
     }
@@ -437,6 +438,9 @@ fn classify_candidate<H: HostEnvironment + ?Sized>(
                 report.run_id = Some(run.run_id.clone());
                 report.run_state = Some(run.state);
                 report.action = "skipped:ambiguous_run_path".to_string();
+                if path_is_registered(registered, path) && path.exists() {
+                    autostash::retain(process_env, repo_root, path, options.delete, &mut report);
+                }
                 return Ok(report);
             }
         }

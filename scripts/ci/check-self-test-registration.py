@@ -55,7 +55,7 @@ def declaration_errors(candidates: set[str], inputs: dict) -> list[str]:
 
 
 def main() -> int:
-    """Fail when a guarded `scripts/test-*.{py,sh}` is not invoked or declares no inputs."""
+    """Fail when a guarded `scripts/**/test-*.{py,sh}` is not invoked or declares no inputs."""
     guardrails = SCRIPTS / "ci-guardrails.sh"
     invoked = invoked_self_tests(guardrails.read_text())
     non_guard = self_test_inventory.NON_GUARD_TEST_FILES

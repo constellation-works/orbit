@@ -573,6 +573,8 @@ Each entry must be unique:
 
 An unknown key, a malformed entry, an unsupported `schema_version`, or a duplicate name, ID or prefix fails the load. Orbit leaves the file untouched.
 
+If a host name also matches a different host's machine ID, the file still loads. A command that accepts either key refuses a selector matching both hosts, including when one of them is this machine. Run `orbit host list --no-probe` to see the names and IDs, and use a selector unique to the intended host. To resolve a collision, rename the alias by its own unambiguous ID or update its `name` in `hosts.toml`. Change this machine's name with `orbit config set --global machine.name <value>`.
+
 ### Replace a legacy `mcp-destinations.toml`
 
 `~/.orbit/mcp-destinations.toml` is no longer read. While it exists, every host-registry load fails with `host_file_conflict`, and `orbit doctor` reports an error.

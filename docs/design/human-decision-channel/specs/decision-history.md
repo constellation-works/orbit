@@ -204,7 +204,7 @@ answered on their task, and showing them here would put the same card in two pla
 
 **Row.** The question as the title, the chosen answer's label, the topic when present, the
 gate's label, the task id and the answer date. A row whose `off_recommendation` is true
-says "Not the recommended option". The list uses the Frictions list's card, page size and
+says "Not the suggested option". The list uses the Frictions list's card, page size and
 pager.
 
 **Detail pane.** Laid out as the friction detail is, with no control other than links and
@@ -214,8 +214,9 @@ copy buttons:
   tier.
 - Metadata: the task as a link, who raised it and when, who answered, through which
   surface (`dashboard`, `cli`, or the channel's name) and when.
-- Options: every offered answer with its label and consequence. The chosen one and the
-  recommended one are each marked, so a difference between them is visible.
+- Options: every offered answer with its label and consequence. Mark the chosen answer.
+  Closed requests retain the suggestion but omit its check status. Label the suggestion
+  “Agent pick” for `raised_by: agent_request` and “Suggested” otherwise.
 - Note: the resolution's note text, when there is one.
 - Same topic: when the request has a topic, the other closed requests with exactly that
   topic, newest first, each with its chosen answer. The read follows `offset` until no

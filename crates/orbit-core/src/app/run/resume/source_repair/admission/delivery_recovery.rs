@@ -109,12 +109,11 @@ pub(crate) fn submit_delivery_recovery(
                         }
                         match observe_source_repair(rt, source_id, task_id, false, false, false) {
                             Ok((source, _, binding)) => {
-                                // The operator's explicit call is the consent a
-                                // successful publication needs to be reworked: its
-                                // diagnosis is the evidence and the policy digest is
-                                // the one inspected now. Observation refused claimed
-                                // and foreign runs above.
-                                let rework = if source.state == JobRunState::Success {
+                                // The operator's diagnosis supplies rework evidence
+                                // under the same policy as explicit inspection.
+                                let state = read_run_state(rt.stored(), source_id)?
+                                    .ok_or_else(|| refuse("source checkpoints missing"))?;
+                                let rework = if requires_fresh_rework_authority(&source, &state) {
                                     (
                                         Some(operator_rework_evidence(diagnosis)),
                                         Some(source_rework_policy(rt, actor, provenance)?),
@@ -136,8 +135,7 @@ pub(crate) fn submit_delivery_recovery(
         };
         let (unmet_acceptance, policy_digest) = rework;
         // A resident never mints the consent needed to rework an already
-        // successful publication or a kept inline handoff; an operator's call
-        // on a successful publication carries it above.
+        // successful publication or a kept inline handoff; the operator supplies it above.
         let request = Request {
             action: "submit".into(),
             task_id: task_id.into(),

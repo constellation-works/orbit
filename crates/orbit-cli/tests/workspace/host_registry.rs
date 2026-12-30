@@ -727,6 +727,64 @@ fn acknowledged_downtime_suppresses_unreachable_attention_until_clear_or_expiry(
 }
 
 #[test]
+fn host_registry_refuses_colliding_selectors_before_mutation() {
+    let fleet = Fleet::new();
+    let entry = |name, id, prefix| {
+        format!(
+            r#"
+[[hosts]]
+name = "{name}"
+machine_id = "{id}"
+ssh = "{prefix}"
+task_prefix = "{prefix}"
+"#
+        )
+    };
+    let alias = entry("HM_b", "hm_a", "AL");
+    let target = entry("zulu", "hm_b", "BE");
+    let refuse = |selector: &str| {
+        let before = fleet.hosts_bytes();
+        for args in [
+            &["host", "rename", selector, "changed"][..],
+            &["host", "remove", selector, "--force"],
+            &["host", "offline", selector, "--reason", "maintenance"],
+            &["host", "show", selector],
+        ] {
+            let (code, message) = fleet.refused(args);
+            assert_eq!(code, "ambiguous_destination", "{args:?}: {message}");
+            assert!(message.contains("orbit host list"), "{message}");
+            assert_eq!(fleet.hosts_bytes(), before, "{args:?} changed hosts.toml");
+        }
+    };
+    for (first, second) in [(&alias, &target), (&target, &alias)] {
+        fs::write(
+            fleet.hosts_file(),
+            format!("schema_version = 1\n{first}{second}"),
+        )
+        .expect("write the two host entries");
+        refuse("hm_b");
+    }
+
+    let renamed = fleet.json(&["host", "rename", "ZULU", "selected", "--json"]);
+    assert_eq!(renamed["entry"]["machine_id"], "hm_b", "{renamed}");
+    let list = fleet.json(&["host", "list", "--no-probe", "--json"]);
+    assert_eq!(host_row(&list, "HM_b")["machine_id"], "hm_a", "{list}");
+
+    fleet.orbit_ok(
+        &fleet.local_repo,
+        &["config", "set", "--global", "machine.name", "hm_b"],
+    );
+    let local_alias = entry(&fleet.local.machine_id, "hm_a", "AL");
+    fs::write(
+        fleet.hosts_file(),
+        format!("schema_version = 1\n{local_alias}{target}"),
+    )
+    .expect("write the local/remote collisions");
+    refuse("hm_b");
+    refuse(&fleet.local.machine_id);
+}
+
+#[test]
 fn host_registry_contracts_0() {
     for (name, check) in [
         (

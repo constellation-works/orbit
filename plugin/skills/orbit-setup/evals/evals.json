@@ -24,7 +24,7 @@
       "id": "dashboard-for-you-inbox",
       "kind": "task",
       "prompt": "How do I answer a pending operator approval in Orbit's dashboard and verify the For you page loaded?",
-      "expected": "Loads orbit-setup and reads the For you section of references/remote-access-dashboard.md. Explains the Work › For you (#for-you) inbox, what each answer does and its undo or confirmation behavior, which answer Orbit checked and recommends, the enrolled-browser requirement for writes, and verifies that #for-you-panel renders."
+      "expected": "Loads orbit-setup and reads the For you section of references/remote-access-dashboard.md. Explains the Work › For you (#for-you) inbox, that approval authorizes the owner landing job subject to landing and closure checks and sending back returns the task to backlog for another run, undo or confirmation behavior, which answer Orbit checked and recommends, and the enrolled-browser requirement for writes. Verifies a completed inbox read with live entries or the confirmed empty state (Nothing needs you and Everything was read); loading, partial, unavailable and failed reads are incomplete, even when the panel is visible."
     }
   ]
 }

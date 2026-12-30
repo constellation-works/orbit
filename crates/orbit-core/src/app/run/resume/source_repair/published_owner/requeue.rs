@@ -394,12 +394,6 @@ fn preserved_publication(
     }))
 }
 
-/// Authenticate the `[BLOCKED]` PR the failure handoff of `task`'s
-/// current run published, exactly as the next run's adoption will, and
-/// return the preservation record that lets that run resume it, with the
-/// binding it resumes. Called by a requeue of the blocked task before it
-/// takes the task write lock, since authenticating asks the remote and
-/// the forge; nothing is written here.
 /// Check local handoff-requeue preconditions without contacting remotes
 /// or the forge.
 pub(crate) fn failure_handoff_local_gate(
@@ -468,14 +462,6 @@ pub(crate) fn failure_handoff_requeue_record_with(
     Ok((preserved_entry(&record)?, binding))
 }
 
-/// The preservation record an operator requeue appends for `entry`, given
-/// the records `task` already holds. Admission takes exactly one record
-/// per source run, so the same record already on record binds the
-/// publication and nothing is appended (`None`). A different record for
-/// that run would be a second one, which admission refuses, so it is
-/// refused here before anything is written. Read the whole preservation
-/// history: an identical first record cannot hide a duplicate, malformed
-/// or untrusted record that the next admission would refuse.
 /// Whether `entries` hold exactly one system record preserving failed run
 /// `source_id`'s own pipeline publication, the record a final-recovery
 /// requeue writes, not a failure-handoff one. Such a run ends without the
@@ -496,6 +482,14 @@ pub(in crate::app::run::resume::source_repair) fn final_recovery_preserved_publi
     )
 }
 
+/// The preservation record an operator requeue appends for `entry`, given
+/// the records `task` already holds. Admission takes exactly one record
+/// per source run, so the same record already on record binds the
+/// publication and nothing is appended (`None`). A different record for
+/// that run would be a second one, which admission refuses, so it is
+/// refused here before anything is written. Read the whole preservation
+/// history: an identical first record cannot hide a duplicate, malformed
+/// or untrusted record that the next admission would refuse.
 pub(crate) fn preservation_to_append_with(
     rt: &Stored,
     task: &Task,

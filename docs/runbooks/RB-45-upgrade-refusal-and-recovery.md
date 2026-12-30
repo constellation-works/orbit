@@ -289,7 +289,8 @@ read-compatible or breaking migration beyond them) does not fail at once:
      automatically at most once from that checkpoint (`orbit job resume <run_id>`
      remains available for manual continuation).
 
-The clock resumes only runs the current upgrade interrupted — within the last 30 minutes. It skips a run
+The clock looks back 30 minutes for runs the current upgrade interrupted. If the configured
+quiesce wait (`ORBIT_UPGRADE_QUIESCE_SECS`) plus one minute is longer, it uses that window instead. It skips a run
      interrupted by an earlier upgrade, a drain whose window has elapsed or whose
      admissions were stopped, and a run
      superseded by a newer run of the same drain or routine. Each resume and skip

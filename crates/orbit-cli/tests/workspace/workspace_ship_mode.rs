@@ -13,12 +13,14 @@ use std::process::Command as StdCommand;
 use std::time::{Duration, Instant};
 use tempfile::{TempDir, tempdir};
 
+use crate::git_repo::SeededRepo;
+
 const LOCAL_TAG: &str = "delivery:task_local_pipeline";
 
 const REBIND: &str = "orbit workspace ship-mode local";
 
 struct Fixture {
-    _root: TempDir,
+    root: TempDir,
     home: PathBuf,
     repo: PathBuf,
     bare: PathBuf,
@@ -46,7 +48,7 @@ impl Fixture {
         git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
         git(&repo, &["push", "origin", "main"]);
         let fixture = Self {
-            _root: root,
+            root,
             home,
             repo,
             bare,
@@ -353,13 +355,34 @@ fn pr_workspace_without_a_forge_remote_refuses_ship_before_any_worktree_or_crew(
 #[test]
 fn ship_mode_rebinds_only_the_registry_and_lifts_the_forge_refusal() {
     let fixture = Fixture::new();
+    let other = fixture.root.path().join("other");
+    SeededRepo::new(&other).build();
+    fixture
+        .orbit()
+        .current_dir(other)
+        .args([
+            "workspace",
+            "init",
+            "--name",
+            "ws_forgeless",
+            "--ship-mode",
+            "pr",
+        ])
+        .assert()
+        .success();
+
     let plain = fixture.task("Plain forgeless task", &[]);
     assert_eq!(fixture.success(&["workspace", "ship-mode"]).trim(), "pr");
+    let shown = fixture.json(&["workspace", "ship-mode", "--json"]);
+    assert_eq!(shown["workspace_id"], "ws_forgeless");
+    assert_eq!(shown["ship_mode"], "pr");
     let registry = fixture.registry();
+    assert_eq!(registry["workspaces"][1]["name"], "ws_forgeless");
     let managed = fixture.managed_files();
 
     let rebound = fixture.json(&["workspace", "ship-mode", "local", "--json"]);
     assert_eq!(rebound["action"], "rebound", "{rebound}");
+    assert_eq!(rebound["workspace_id"], "ws_forgeless");
     assert_eq!(rebound["previous"], "pr", "{rebound}");
     assert_eq!(rebound["ship_mode"], "local", "{rebound}");
 

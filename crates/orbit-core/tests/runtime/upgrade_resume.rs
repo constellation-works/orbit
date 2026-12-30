@@ -603,8 +603,15 @@ fn clock_sweep_resumes_only_the_current_upgrades_interruptions_and_audits_each_d
     assert!(ctx.runtime.base().operation_policy().review_before_pr.value);
 
     // An earlier upgrade's interruption, and the current upgrade's.
+    let env = orbit_common::Env::from_vars(
+        orbit_common::Env::capture()
+            .utf8_vars()
+            .filter(|(k, _)| *k != "ORBIT_UPGRADE_QUIESCE_SECS")
+            .chain([("ORBIT_UPGRADE_QUIESCE_SECS", "7200")]),
+    );
+    ctx.runtime = orbit_core::test_support::with_runtime_env(ctx.runtime.clone(), env);
     let historical = upgrade_interrupted_run(&ctx, "test_pipeline", weeks_ago, |_| {});
-    let current = upgrade_interrupted_run(&ctx, "test_pipeline", now, |_| {});
+    let current = upgrade_interrupted_run(&ctx, "test_pipeline", now - Duration::hours(1), |_| {});
 
     // Drains the current upgrade interrupted: one whose window has elapsed,
     // and one an operator stopped while its window was still open.
@@ -1030,7 +1037,13 @@ fn clock_sweep_defers_an_upgrade_interrupted_run_while_its_claim_is_unreadable()
     // This test binary cannot be re-executed as a worker; a resumed run's
     // substitute exits at once, so submission itself succeeds.
     orbit_core::test_support::install_substitute_pipeline_worker(["true".to_string()]);
-    let ctx = setup_context();
+    let mut ctx = setup_context();
+    ctx.jobs = ctx
+        .jobs
+        .with_execution_location(Some(orbit_types::task::ExecutionLocation {
+            machine_id: "owner".into(),
+            machine_name: None,
+        }));
     let run_id = upgrade_interrupted_run(&ctx, "test_pipeline", Utc::now(), |_| {});
 
     let provider = SingleWorkspace(ctx.runtime.clone());
@@ -1086,6 +1099,13 @@ fn clock_sweep_defers_an_upgrade_interrupted_run_while_its_claim_is_unreadable()
     // Once the claim store reads again, the next tick decides the run.
     coordination_row(
         "DELETE FROM task_coordination_rows WHERE workspace_id = ?1 AND row_id = 'corrupt-claim'",
+    );
+    super::attention_observation::seed_bound_claim(
+        &ctx.runtime,
+        "OTHER-1",
+        &run_id,
+        orbit_store::contract::ExecutionClaimPhase::Running,
+        "other-machine",
     );
     tick();
     let decided = decisions(&ctx, &run_id);

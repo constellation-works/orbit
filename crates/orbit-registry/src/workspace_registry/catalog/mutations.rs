@@ -203,6 +203,7 @@ pub fn rename_workspace(
 
 /// Reconcile a local replica's workspace name and retired forwards with its
 /// owner's logical workspace record, keeping `workspace_id` unchanged.
+/// All conflicts are checked before changing the in-memory record.
 pub fn sync_replica_workspace_name(
     registry: &mut WorkspaceRegistry,
     workspace_id: &str,
@@ -238,7 +239,22 @@ pub fn sync_replica_workspace_name(
             conflict.name, conflict.id
         )));
     }
+    if let Some(conflict) = registry
+        .workspaces
+        .iter()
+        .find(|w| w.id != workspace_id && w.retired_names.contains(&new_name))
+    {
+        return Err(OrbitError::InvalidInput(format!(
+            "cannot sync renamed workspace '{workspace_id}' to '{new_name}': '{new_name}' is a retired forward for '{}' ({})",
+            conflict.name, conflict.id
+        )));
+    }
     for retired in &merged_retired {
+        if retired.is_empty() || retired.trim() != retired {
+            return Err(OrbitError::InvalidInput(format!(
+                "cannot sync workspace '{workspace_id}': previous name '{retired}' cannot be kept as a retired forward"
+            )));
+        }
         if let Some(conflict) = registry.workspaces.iter().find(|w| {
             w.id != workspace_id
                 && (w.id == *retired
@@ -333,7 +349,7 @@ pub fn reconcile_workspace_source_remote(
             return Ok(());
         }
         return Err(OrbitError::WorkspaceError(format!(
-            "workspace '{workspace_id}' already has a different registered source remote; inspect it with `orbit --workspace {workspace_id} workspace source-remote show --json`, then use `orbit --workspace {workspace_id} workspace source-remote rebind --remote <URL>` on the declared owner machine"
+            "workspace '{workspace_id}' already has a different registered source remote; from the declared owner's checkout, inspect it with `orbit workspace source-remote show --json`, then use `orbit workspace source-remote rebind --remote <URL>`"
         )));
     }
     validate_source_repository_fingerprint(remote)
@@ -349,23 +365,18 @@ pub fn reconcile_workspace_source_remote(
     Ok(())
 }
 
-/// Set a workspace's registered ship mode, touching nothing else on the
-/// record but `updated_at`. Managed defaults and config files are not this
-/// registry's, so they are never read or written here.
-pub fn rebind_workspace_ship_mode(
+/// Set the registered ship mode for a resolved workspace ID.
+/// Updates only the mode and timestamp on that workspace record.
+pub fn rebind_workspace_ship_mode_by_id(
     registry: &mut WorkspaceRegistry,
-    id_or_name: &str,
+    workspace_id: &str,
     ship_mode: ShipMode,
 ) -> Result<WorkspaceShipModeRebind, OrbitError> {
-    let workspace_id = find_workspace(registry, id_or_name)?
-        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, id_or_name.to_string()))?
-        .id
-        .clone();
     let workspace = registry
         .workspaces
         .iter_mut()
         .find(|workspace| workspace.id == workspace_id)
-        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, workspace_id.clone()))?;
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, workspace_id.to_string()))?;
     let previous = resolved_ship_mode(workspace);
     let previous_stored = workspace.ship_mode.clone();
     let stored = ship_mode.as_input_value();
@@ -375,7 +386,7 @@ pub fn rebind_workspace_ship_mode(
         workspace.updated_at = Utc::now();
     }
     Ok(WorkspaceShipModeRebind {
-        workspace_id,
+        workspace_id: workspace_id.to_string(),
         previous,
         previous_stored,
         ship_mode,
@@ -383,15 +394,16 @@ pub fn rebind_workspace_ship_mode(
     })
 }
 
-/// Rebind an owned workspace's portable source-repository identity.
+/// Rebind an owned workspace's portable source-repository identity by its
+/// resolved workspace ID.
 ///
 /// Every refusal happens before the registry is mutated. Publication bindings
 /// deliberately fail closed because their source fingerprint is part of the
 /// published lineage; the operator must remove and recreate that binding
 /// explicitly around a repository move.
-pub fn rebind_workspace_source_remote(
+pub fn rebind_workspace_source_remote_by_id(
     registry: &mut WorkspaceRegistry,
-    id_or_name: &str,
+    workspace_id: &str,
     new_remote: &str,
     local_machine_id: Option<&str>,
     dry_run: bool,
@@ -401,9 +413,8 @@ pub fn rebind_workspace_source_remote(
     let new_repository_identity = git_remote_identity(new_remote)
         .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
 
-    let workspace = find_workspace(registry, id_or_name)?
-        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, id_or_name.to_string()))?;
-    let workspace_id = workspace.id.clone();
+    let workspace = super::find_workspace_by_id(registry, workspace_id)
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, workspace_id.to_string()))?;
     let old_remote = workspace.git_remote.clone().ok_or_else(|| {
         OrbitError::WorkspaceError(format!(
             "workspace '{workspace_id}' has no registered source remote; set a portable Git origin on the declared owner's checkout, then run `orbit workspace init --name {} --force` there to bind its first source identity",
@@ -418,7 +429,7 @@ pub fn rebind_workspace_source_remote(
     let changed = !old_remote_is_portable
         || old_repository_identity.as_deref() != Some(&new_repository_identity);
     let outcome = WorkspaceSourceRemoteRebind {
-        workspace_id: workspace_id.clone(),
+        workspace_id: workspace_id.to_string(),
         old_remote,
         old_repository_identity,
         new_remote: new_remote.to_string(),
@@ -436,7 +447,7 @@ pub fn rebind_workspace_source_remote(
         .find(|binding| binding.workspace_id == workspace_id)
     {
         return Err(OrbitError::WorkspaceError(format!(
-            "workspace '{workspace_id}' has publication binding '{}' tied to source '{}'; refusing to rewrite publication lineage. Inspect it with `orbit --workspace {workspace_id} workspace publication show --json`, record its settings, remove it with `orbit --workspace {workspace_id} workspace publication remove --confirm`, perform the source-remote rebind, then restore it with `orbit --workspace {workspace_id} workspace publication bind --remote <reviewed-publication-remote> --publication-id <new-publication-id> --branch <unused-publication-branch>`. Choose a fresh publication ID and a branch absent from that publication repository; `publication rebind` requires an existing binding and is for replacing its lineage",
+            "workspace '{workspace_id}' has publication binding '{}' tied to source '{}'; refusing to rewrite publication lineage. From the declared owner's checkout, inspect it with `orbit workspace publication show --json`, record its settings, remove it with `orbit workspace publication remove --confirm`, perform the source-remote rebind, then restore it with `orbit workspace publication bind --remote <reviewed-publication-remote> --publication-id <new-publication-id> --branch <unused-publication-branch>`. Choose a fresh publication ID and a branch absent from that publication repository; `publication rebind` requires an existing binding and is for replacing its lineage",
             binding.publication_id,
             redact_git_remote(&binding.source_repository_fingerprint),
         )));
@@ -449,7 +460,7 @@ pub fn rebind_workspace_source_remote(
         .workspaces
         .iter_mut()
         .find(|workspace| workspace.id == workspace_id)
-        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, workspace_id.clone()))?;
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, workspace_id.to_string()))?;
     workspace.git_remote = Some(new_remote.to_string());
     workspace.updated_at = Utc::now();
 

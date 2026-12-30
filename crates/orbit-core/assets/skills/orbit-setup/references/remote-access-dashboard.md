@@ -88,11 +88,14 @@ For a decision that can run actions, open **See exactly what would run** to
 inspect them before answering.
 
 Read the effect and undo status shown under each answer before choosing it.
-For example, **Approve for landing** merges the handed-over pull request and
-closes its task; you can withdraw that approval until the merge. **Send it
-back** asks what should change and starts another run. Orbit asks for a second
-confirmation in the card before an irreversible answer or one whose undo status
-is unstated.
+For example, **Approve for landing** authorizes the owner landing job for the
+handed-over candidate; landing and task closure remain subject to their checks.
+You can withdraw that approval until the merge.
+
+**Send it back** asks what
+should change and returns the task to backlog for another run; scheduling that
+run is separate. Orbit asks for a second confirmation in the card before an
+irreversible answer or one whose undo status is unstated.
 
 Treat only the answer marked **Recommended** as Orbit's checked recommendation;
 read its reason and any check time shown with it. Treat an unmarked suggestion
@@ -104,7 +107,11 @@ To verify the page in the dashboard:
 
 1. Open the dashboard.
 2. Navigate to **Work › For you** (`#for-you`).
-3. Confirm that `#for-you-panel` renders.
+3. Wait for the inbox read to complete and confirm it shows live entries or
+   **Nothing needs you** with **Everything was read**. A visible panel alone
+   does not verify the read: loading, partial results (including **Nothing for
+   you in what was read**), unavailable or failed reads are incomplete. Read
+   again and resolve any reported gaps before considering verification complete.
 
 Global search sits in the top bar on every
 destination; press `/` or choose the field. It finds tasks across all statuses.

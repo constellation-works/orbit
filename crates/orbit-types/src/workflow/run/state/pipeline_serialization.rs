@@ -46,6 +46,7 @@ impl Serialize for PipelineState {
 
         let compressed = self.terminal_pipeline_compressed;
         let pr_open_quota_hold = &self.pull_drain.pr_open_graphql_quota_hold;
+        let startup_config_failure = &self.startup_config_failure;
         fields! {
             run_id: &self.run_id => false,
             job_id: &self.job_id => false,
@@ -98,6 +99,7 @@ impl Serialize for PipelineState {
             steering_rounds: &self.steering_rounds => self.steering_rounds.is_empty(),
             auto_task: &self.auto_task => self.auto_task.is_none(),
             resident_checkpoint_refusal: &self.resident_checkpoint_refusal => self.resident_checkpoint_refusal.is_none(),
+            startup_config_failure: startup_config_failure => startup_config_failure.is_none(),
             updated_at: &self.updated_at => false,
         }
     }

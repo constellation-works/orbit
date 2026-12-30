@@ -2309,6 +2309,200 @@ fn ci_failure_predating_a_landed_repair_is_held_not_refiled() {
     );
 }
 
+/// An unmerged local delivery run only falls back to an owner `landing_completed`
+/// note recorded after it finished; older notes and unreadable delivery evidence
+/// still let the sweep re-file the failure.
+#[test]
+fn ci_failure_repaired_by_owner_landing_after_unmerged_local_run_is_held_not_refiled() {
+    if !isolated(
+        "ci_failure_repaired_by_owner_landing_after_unmerged_local_run_is_held_not_refiled",
+    ) {
+        return;
+    }
+    use orbit_types::workflow::{LandingObservationStatus, RunDeliveryStatus};
+    let pr_step = "    - id: complete_pr\n      target: activity:pr_complete\n";
+    let write_delivery_assets = |rt: &Run, landing_step: &str| {
+        let res = rt.base().paths().global_dir.join("resources");
+        std::fs::create_dir_all(res.join("activities")).unwrap();
+        std::fs::create_dir_all(res.join("jobs")).unwrap();
+        for act in ["git_commit", "pr_complete"] {
+            let src =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/activities/{act}.yaml"));
+            std::fs::copy(src, res.join(format!("activities/{act}.yaml"))).unwrap();
+        }
+        let job_yaml = "\
+schemaVersion: 2
+kind: Job
+metadata:
+  name: fixture_delivery
+spec:
+  state: enabled
+  task_delivery: {}
+  steps:
+    - id: commit
+      target: activity:git_commit
+";
+        std::fs::write(
+            res.join("jobs/fixture_delivery.yaml"),
+            [job_yaml, landing_step].concat(),
+        )
+        .unwrap();
+    };
+    let record_unmerged_local = |rt: &Run,
+                                 task_id: &str,
+                                 finished_at: chrono::DateTime<chrono::Utc>,
+                                 with_state: bool,
+                                 landing_step: &str| {
+        write_delivery_assets(rt, landing_step);
+        let mut run = orbit_core::test_support::EngineHost::new(rt)
+            .insert_job_run(
+                "fixture_delivery",
+                1,
+                finished_at - Duration::minutes(10),
+                Some(json!({"task_ids": [task_id]})),
+                None,
+            )
+            .unwrap();
+        run.state = JobRunState::Failed;
+        run.finished_at = Some(finished_at);
+        rt.stored()
+            .sqlite_store()
+            .unwrap()
+            .write(|tx| {
+                tx.job_run()
+                    .put(&rt.base().workspace_id().unwrap(), &run, None)
+            })
+            .unwrap();
+        if with_state {
+            let state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
+            orbit_core::app::run::write_run_state(rt.stored(), &run.run_id, &state).unwrap();
+        } else {
+            let ws = rt.base().workspace_id().unwrap();
+            open_db(rt)
+                .execute(
+                    "DELETE FROM job_run_states WHERE workspace_id = ?1 AND run_id = ?2",
+                    rusqlite::params![ws, run.run_id],
+                )
+                .unwrap();
+        }
+        if landing_step.is_empty() {
+            let observed = orbit_core::app::run::observe_task_delivery(rt, task_id, None).unwrap();
+            assert_eq!(
+                observed.landing.status,
+                LandingObservationStatus::NotApplicable
+            );
+            let expected = if with_state {
+                RunDeliveryStatus::NotDelivered
+            } else {
+                RunDeliveryStatus::Unavailable
+            };
+            assert_eq!(observed.delivery_status, expected);
+        }
+    };
+    let record_owner_landing_at =
+        |rt: &Run, task_id: &str, landed: &str, at: chrono::DateTime<chrono::Utc>| {
+            let note = json!({
+                "delivery": {
+                    "pr_number": 16998,
+                    "merged_at": at.to_rfc3339(),
+                    "head_sha": sha('a'),
+                    "merge_commit": landed,
+                },
+                "pull_request": 16998,
+                "candidate": sha('b'),
+            })
+            .to_string();
+            let entry = TaskHistoryEntry {
+                actor: None,
+                at,
+                by: "owner-landing".into(),
+                event: "landing_completed".into(),
+                note: Some(note),
+                from_status: None,
+                to_status: Some(TaskStatus::Done),
+                operation_id: None,
+                decision: None,
+                surface: None,
+                caller: None,
+            };
+            let u = TaskAutomationUpdate {
+                status: Some(TaskStatus::Done),
+                append_history: vec![entry],
+                ..Default::default()
+            };
+            orbit_core::test_support::EngineHost::new(rt)
+                .apply_task_automation_update(task_id, u)
+                .unwrap();
+        };
+
+    let t0 = chrono::Utc::now() - Duration::hours(2);
+    let log = compiler_log(
+        "E0425",
+        "cannot find value `probe_timeout` in this scope",
+        "crates/orbit-cli/tests/workspace/init_human_crew.rs",
+        207,
+        9,
+    );
+
+    // A readable terminal run allows a later owner landing, even for a commit-only job.
+    for landing_step in [pr_step, ""] {
+        let (_root, rt, c) = operator_commits("", 4);
+        let (first, late, landed, after) = (&c[0], &c[1], &c[2], &c[3]);
+        let original = file_one(&rt, &log, 0, first);
+        assert_filed(&original, 1, "later_owner_landing");
+        let repair = filed_id(&original, 0).to_string();
+        record_unmerged_local(&rt, &repair, t0, true, landing_step);
+        record_owner_landing_at(&rt, &repair, landed, t0 + Duration::hours(1));
+        assert_eq!(task_status(&rt, &repair), TaskStatus::Done);
+
+        let held = file(
+            &rt,
+            vec![with_job(failure(&log, 1, late), "macOS Platform")],
+        );
+        assert_filed(&held, 0, "later_owner_landing");
+        assert_pending(&held, &repair, landed, late, "later_owner_landing");
+
+        let reproduced = file(
+            &rt,
+            vec![with_job(failure(&log, 2, after), "macOS Platform")],
+        );
+        assert_filed(&reproduced, 1, "later_owner_landing_reproduced");
+        assert_empty(
+            &reproduced,
+            "pending_supersession",
+            "later_owner_landing_reproduced",
+        );
+    }
+
+    // Negative cases: older owner note, and unreadable delivery evidence (missing state).
+    for (label, note_offset_hours, with_state, landing_step) in [
+        ("older_owner_note", -1, true, pr_step),
+        ("unreadable_missing_state", 1, false, pr_step),
+        ("commit_only_missing_state", 1, false, ""),
+    ] {
+        let (_root, rt, c) = operator_commits("", 3);
+        let (first, late, landed) = (&c[0], &c[1], &c[2]);
+        let original = file_one(&rt, &log, 0, first);
+        assert_filed(&original, 1, label);
+        let repair = filed_id(&original, 0).to_string();
+        record_unmerged_local(&rt, &repair, t0, with_state, landing_step);
+        record_owner_landing_at(
+            &rt,
+            &repair,
+            landed,
+            t0 + Duration::hours(note_offset_hours),
+        );
+        assert_eq!(task_status(&rt, &repair), TaskStatus::Done, "{label}");
+
+        let refiled = file(
+            &rt,
+            vec![with_job(failure(&log, 1, late), "macOS Platform")],
+        );
+        assert_filed(&refiled, 1, label);
+        assert_empty(&refiled, "pending_supersession", label);
+    }
+}
+
 /// Collection releases a red run from `pending_supersession` [ORB-14610].
 #[test]
 fn ci_failure_released_from_pending_supersession_is_filed_naming_the_pending_run() {

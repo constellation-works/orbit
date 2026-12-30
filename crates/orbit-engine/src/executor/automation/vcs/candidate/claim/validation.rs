@@ -6,7 +6,7 @@ use orbit_types::workflow::handoff::{
 };
 use orbit_types::workflow::{BaselineRedFailures, FlakyValidation, KnownRedValidation};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::Path;
 
 use super::input::{refused, required_workspace};
@@ -216,22 +216,14 @@ pub(in crate::executor::automation) fn claim_validate<
     // Publish them only after the whole suite has kept the candidate intact.
     require_clean_candidate(host, &workspace_path, &candidate)?;
     if pending {
-        let summary = summary(&context, &candidate, &results);
-        let known_red = known_red_records(&summary, &results);
-        let mut output = json!({
-            "decision": summary.decision(),
-            "publication": "pending",
-            "candidate": null,
-            "validation": [],
-            "commands": passed_commands(&results),
-            "known_red": known_red,
-            "flaky": results.iter().filter_map(|result| result.flaky.as_ref()).collect::<Vec<_>>(),
-            "results": results,
-            "tested_head": summary.revision(),
-            "validated_base": summary.base(),
-            "validation_env": validation_env,
-            "replayed": replays,
-        });
+        let mut fields = validation_fields(&context, &candidate, &results, validation_env);
+        fields.shift_insert(1, "publication".into(), json!("pending"));
+        fields.shift_insert(2, "candidate".into(), Value::Null);
+        fields.shift_insert(3, "validation".into(), json!([]));
+        // Raw results sit between the verdict records and the tested commits.
+        fields.shift_insert(7, "results".into(), json!(results));
+        fields.insert("replayed".into(), json!(replays));
+        let mut output = Value::Object(fields);
         if commands.is_empty() {
             output["note"] = json!(NO_REQUIRED_COMMANDS_NOTE);
         }
@@ -507,27 +499,52 @@ pub(super) fn passed_output(
     results: Vec<ClaimedResult>,
     validation_env: Value,
 ) -> Result<Value, OrbitError> {
-    let skipped = results.is_empty();
-    let summary = summary(context, candidate, &results);
-    let known_red = known_red_records(&summary, &results);
-    let mut output = json!({
-        "decision": summary.decision(),
-        "candidate": serde_json::to_value(candidate)
-            .map_err(|error| OrbitError::Execution(error.to_string()))?,
-        "validation": serde_json::to_value(references)
-            .map_err(|error| OrbitError::Execution(error.to_string()))?,
-        "commands": passed_commands(&results),
-        "known_red": known_red,
-        "flaky": results.iter().filter_map(|result| result.flaky.as_ref()).collect::<Vec<_>>(),
-        "tested_head": summary.revision(),
-        "validated_base": summary.base(),
-        "validation_env": validation_env,
-        "no_diff_evidence": null,
-    });
-    if skipped {
+    let candidate_value = serde_json::to_value(candidate)
+        .map_err(|error| OrbitError::Execution(error.to_string()))?;
+    let validation = serde_json::to_value(references)
+        .map_err(|error| OrbitError::Execution(error.to_string()))?;
+    let mut fields = validation_fields(context, candidate, &results, validation_env);
+    fields.shift_insert(1, "candidate".into(), candidate_value);
+    fields.shift_insert(2, "validation".into(), validation);
+    fields.insert("no_diff_evidence".into(), Value::Null);
+    let mut output = Value::Object(fields);
+    if results.is_empty() {
         output["note"] = json!(NO_REQUIRED_COMMANDS_NOTE);
     }
     Ok(output)
+}
+
+/// The verdict and ordered command records shared by pending and passed output.
+/// Each caller inserts its stage-specific fields in their original wire order.
+fn validation_fields(
+    context: &ClaimExecutionContext,
+    candidate: &HandoffCandidate,
+    results: &[ClaimedResult],
+    validation_env: Value,
+) -> Map<String, Value> {
+    let decision = if results.is_empty() {
+        SKIPPED_NO_REQUIRED_COMMANDS
+    } else {
+        validation_decision(
+            results.iter().any(|result| result.known_red.is_some()),
+            results.iter().any(|result| result.flaky.is_some()),
+        )
+    };
+    let summary = Identity::claimed(context, candidate).judged(decision);
+    let known_red = known_red_records(&summary, results);
+    let flaky = results
+        .iter()
+        .filter_map(|result| result.flaky.as_ref())
+        .collect::<Vec<_>>();
+    Map::from_iter([
+        ("decision".into(), json!(summary.decision())),
+        ("commands".into(), json!(passed_commands(results))),
+        ("known_red".into(), json!(known_red)),
+        ("flaky".into(), json!(flaky)),
+        ("tested_head".into(), json!(summary.revision())),
+        ("validated_base".into(), json!(summary.base())),
+        ("validation_env".into(), validation_env),
+    ])
 }
 
 /// The commands that passed outright.
@@ -555,23 +572,6 @@ fn known_red_records(summary: &Summary<'_>, results: &[ClaimedResult]) -> Vec<Kn
             })
         })
         .collect()
-}
-
-/// A pass, with known-red or flaky-test evidence when applicable.
-fn summary<'a>(
-    context: &'a ClaimExecutionContext,
-    candidate: &'a HandoffCandidate,
-    results: &[ClaimedResult],
-) -> Summary<'a> {
-    let decision = if results.is_empty() {
-        SKIPPED_NO_REQUIRED_COMMANDS
-    } else {
-        validation_decision(
-            results.iter().any(|result| result.known_red.is_some()),
-            results.iter().any(|result| result.flaky.is_some()),
-        )
-    };
-    Identity::claimed(context, candidate).judged(decision)
 }
 
 /// Judge a claimed command that did not pass. A failure whose failing tests

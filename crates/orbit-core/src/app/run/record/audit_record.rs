@@ -21,7 +21,9 @@ use orbit_runtime::JobRuns;
 use orbit_store::Store;
 use orbit_store::contract::{AuditEventInsertParams, JobRunStepParams};
 use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::workflow::{JobRun, JobRunState, JobTargetType, PipelineState};
+use orbit_types::workflow::{
+    JobRun, JobRunState, JobTargetType, PipelineState, WorkerStartupConfigFailure,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -40,6 +42,11 @@ pub(crate) trait SupervisedRuns: Send + Sync {
         params: &JobRunStepParams,
         held_cause: Option<orbit_types::workflow::HeldStepCause>,
     ) -> Result<bool, OrbitError>;
+    fn record_startup_config_failure(
+        &self,
+        run: &JobRun,
+        failure: &WorkerStartupConfigFailure,
+    ) -> Result<(), OrbitError>;
 }
 
 impl SupervisedRuns for JobRuns {
@@ -58,6 +65,27 @@ impl SupervisedRuns for JobRuns {
         held_cause: Option<orbit_types::workflow::HeldStepCause>,
     ) -> Result<bool, OrbitError> {
         JobRuns::complete_job_run_step_with_cause(self, run_id, params, held_cause)
+    }
+
+    fn record_startup_config_failure(
+        &self,
+        run: &JobRun,
+        failure: &WorkerStartupConfigFailure,
+    ) -> Result<(), OrbitError> {
+        let initial = PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            run.input
+                .clone()
+                .unwrap_or_else(|| Value::Object(Default::default())),
+        );
+        let _ = self.update_or_initialize_run_state(&run.run_id, &initial, &mut |state, ps| {
+            if state == JobRunState::Pending && ps.startup_config_failure.is_none() {
+                ps.startup_config_failure = Some(failure.clone());
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 }
 
@@ -83,6 +111,14 @@ impl SupervisedRuns for LiveRunSteps<'_> {
     ) -> Result<bool, OrbitError> {
         self.0
             .complete_live_job_run_step(run_id, params, held_cause)
+    }
+
+    fn record_startup_config_failure(
+        &self,
+        run: &JobRun,
+        failure: &WorkerStartupConfigFailure,
+    ) -> Result<(), OrbitError> {
+        SupervisedRuns::record_startup_config_failure(self.0, run, failure)
     }
 }
 

@@ -125,7 +125,7 @@ pub(super) fn rebind_source_remote(
     let registry_path = workspace_registry::registry_path_for(&global_root);
     workspace_registry::with_registry_lock(&registry_path, || {
         let mut registry = workspace_registry::load_registry_from(&registry_path)?;
-        let outcome = workspace_registry::rebind_workspace_source_remote(
+        let outcome = workspace_registry::rebind_workspace_source_remote_by_id(
             &mut registry,
             &workspace_id,
             remote,
@@ -172,8 +172,11 @@ pub(super) fn rebind_ship_mode(
     let registry_path = workspace_registry::registry_path_for(&core.base().global_root());
     workspace_registry::with_registry_lock(&registry_path, || {
         let mut registry = workspace_registry::load_registry_from(&registry_path)?;
-        let outcome =
-            workspace_registry::rebind_workspace_ship_mode(&mut registry, &workspace_id, mode)?;
+        let outcome = workspace_registry::rebind_workspace_ship_mode_by_id(
+            &mut registry,
+            &workspace_id,
+            mode,
+        )?;
         if outcome.changed {
             workspace_registry::save_registry_to(&registry, &registry_path)?;
         }

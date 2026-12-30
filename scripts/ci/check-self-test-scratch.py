@@ -28,7 +28,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
 HINT = "build it under SCRATCH_ROOT from scripts/ci/guard_scratch.py"
 LAUNCHED_RE = re.compile(
-    r'^[ \t]*(?:\w+="[^"\n]*"[ \t]+)?(?:run_guard|run_exclusive_guard|start_waiting_guard)[ \t]+'
+    r'^[ \t]*(?:\w+="[^"\n]*"[ \t]+)?'
+    r'(?:run_guard|run_exclusive_guard|start_waiting_guard|run_phase[ \t]+\S+(?:[ \t]+run_lowered)?)[ \t]+'
     r'"\$repo_root/scripts/((?:[\w-]+/)*(?:test|check)-[\w.-]+\.(?:py|sh))"', re.MULTILINE)
 # Python in a shell heredoc loads modules too, so both languages share these.
 LOADED_RE = re.compile(r'^[ \t]*(?:from|import)[ \t]+([a-z][\w.]*)|with_name\("(\w+)\.py"\)', re.MULTILINE)
@@ -51,12 +52,18 @@ def called_name(call):
 
 
 def names_scratch(expression):
-    """Whether a literal in a `/` chain names `.orbit/tmp`."""
-    parts = []
-    while isinstance(expression, ast.BinOp) and isinstance(expression.op, ast.Div):
-        parts.insert(0, expression.right.value if isinstance(expression.right, ast.Constant) else "*")
-        expression = expression.left
-    return re.search(r"(^|/)\.orbit/tmp(/|$)", "/".join(map(str, parts))) is not None
+    """Whether literal path components name `.orbit/tmp`, including inside Path()."""
+    def parts(node):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            yield from parts(node.left)
+            yield from parts(node.right)
+        elif isinstance(node, ast.Call) and called_name(node) == "Path":
+            for argument in node.args:
+                yield from parts(argument)
+        else:
+            yield str(node.value) if isinstance(node, ast.Constant) else "*"
+
+    return re.search(r"(^|/)\.orbit/tmp(/|$)", "/".join(parts(expression))) is not None
 
 
 class PythonScan:
@@ -114,13 +121,14 @@ class PythonScan:
             self.scopes[0].update(names)
         else:
             self.scopes.append(names)
-        assignments = [node for node in own if isinstance(node, ast.Assign)]
+        assignments = [node for node in own if isinstance(node, (ast.Assign, ast.AnnAssign))]
         changed = True
         while changed:
             changed = False
             for node in assignments:
                 if self.in_checkout(node.value):
-                    for target in node.targets:
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    for target in targets:
                         if isinstance(target, ast.Name) and not self.scopes[-1][target.id]:
                             self.scopes[-1][target.id] = changed = True
         for node in own:

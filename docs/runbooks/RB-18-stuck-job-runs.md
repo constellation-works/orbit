@@ -148,7 +148,7 @@ The auto-fix base-tip comparison and repair-admission recheck of required checks
 
 ### Resume eligibility across holds
 
-Resolve the decision before a new delivery attempt. Apart from `delivery_forge_observation_unavailable`, which `orbit job resume` continues once the forge answers, these holds do not add a generic checkpoint-resume path.
+Resolve outstanding decisions before a new delivery attempt. Use `orbit job resume` for a refused push, an unavailable forge, inconclusive check evidence, an unsent merge after quota returns, an exhausted base chase, a reset review budget or a host-manager stop. See [which holds allow resume](./RB-26-resume-and-replay-runs.md#check-that-the-runs-state-allows-a-resume) for conditions and exceptions.
 
 ## Read `orbit run show` output
 

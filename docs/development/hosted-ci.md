@@ -155,7 +155,7 @@ After any change to this job layout, re-measure the 400-second budget over the l
 
 Because `CI guardrails` builds no workspace target, it carries the `sccache` and Bubblewrap setup needed by the compiler-cache namespace regression. Its shared Bubblewrap step calls `scripts/ci/ci-probe-bubblewrap.sh` from the workflow revision, keeping repeated setup out of workflow YAML without changing its probes or bounds.
 
-On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/*/test-*` self-tests only when their inputs changed since the merge base of the PR head and its base. Commits that landed on the base after the PR forked do not count. A push runs every self-test.
+On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/**/test-*` self-tests only when their inputs changed since the merge base of the PR head and its base. Commits that landed on the base after the PR forked do not count. A push runs every self-test.
 
 `CI guardrails` then selects per self-test. Each suite declares the repository paths it reads in `SELF_TEST_INPUTS` (`scripts/ci/self_test_inventory.py`). A changed input runs only the suites whose declarations match it, and the job log prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Repository guards always run. The Markdown reader declaration check scans Rust source and test files against `FILE_READERS` on every pull request: `CI guardrails` runs it for code changes and `Docs guards` runs it for docs-only changes. Local `make ci-guards` runs the same check.
 
@@ -171,6 +171,7 @@ Self-test trigger inputs are:
 
 - `scripts/*`, `.github/*`, `Makefile`, `.gitignore`, `.cargo/*`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, and `.config/nextest.toml`;
 - `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml`, and `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`;
+- `crates/orbit-core/assets/skills/orbit/references/task-authoring-new-files-rust.md`, read by `test-parent-declaration-check.py`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-engine/src/executor/automation/vcs/*`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
 
 In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without the other self-tests; `--guards-qa` and unsplit modes still run all self-tests for it.
@@ -226,7 +227,7 @@ A run qualifies as `docs` only when every changed path is Markdown outside `crat
 
 - Markdown under `crates/` is compiled in as assets, and `plugin/` is the generated skill mirror.
 - Every Markdown path declared in `FILE_READERS` in `scripts/ci/ci-test-affected.py` leaves the docs-only lane (derived automatically by `ci-change-scope.sh`), including `docs/design/auto-tasks/1_overview.md` and `website/src/content/docs/reference/config.md`.
-- Non-`FILE_READERS` Markdown inputs to `scripts/*/test-*` self-tests also leave the docs-only lane: `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/*`, `docs/design/task-pilot/specs/instruction-core.md`, `docs/standards/*`, `AGENTS.md`, and `CLAUDE.md`.
+- Non-`FILE_READERS` Markdown inputs to `scripts/**/test-*` self-tests also leave the docs-only lane: `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/*`, `docs/design/task-pilot/specs/instruction-core.md`, `docs/standards/*`, `AGENTS.md`, and `CLAUDE.md`.
 
 `docs/runbooks/RB-15-release.md` alone selects `full` because no crate changed. Alongside an eligible crate change, it reads as plain Markdown in `ci-test-affected.py` and narrows to `affected:<crate>,...` for those crates (see [Choose tests on a pull request](#choose-tests-on-a-pull-request)).
 
