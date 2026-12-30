@@ -145,6 +145,24 @@ function awaitedText(read) {
 export function mergeCard(item, redraw) {
   const { pr_number: number } = item.refs;
   const url = pullRequestPage(item);
+  if (number && item.refs.claim_id) {
+    const read = readDelivery(item, redraw);
+    if (read.busy) return { pending: "Reading the held version…", choices: [] };
+    const claim = currentClaim(read.value?.claims);
+    if (claim?.claim_id === item.refs.claim_id && claim.held_pull_request?.number === number &&
+        claim.held_pull_request.hold.run_id === item.refs.run_id) {
+      const card = approvalCard(item, redraw);
+      card.why = [ruleParts({ detail: claim.held_pull_request.hold }), [checkedText(claim.handoff)]];
+      if (url) card.choices.splice(1, 0, { id: "open", label: `Open #${number}`, href: url, does: "Review this version." });
+      return card;
+    }
+    if (claim?.claim_id === item.refs.claim_id && claim.hold_approved) {
+      const status = deliveryState(claim);
+      const reason = status.kind === "landing" ? "Orbit is merging this version." : status.next || "Check the landing in Delivery.";
+      return { why: [[reason]], choices: [] };
+    }
+    return { why: [[read.failure || "Check the current landing in Delivery."]], choices: [] };
+  }
   const checked = number
     ? awaitedText(readOnce(item, itemEndpoint(item, `/api/tasks/${encodeURIComponent(item.refs.task_id)}/awaited-approval`), redraw))
     : "";
@@ -207,18 +225,18 @@ export function approvalCard(item, redraw) {
   const checked = checkedText(claim.handoff);
   const approve = {
     id: "approve",
-    label: "Approve for landing",
+    label: claim.held_pull_request ? "Approve and merge" : "Approve for landing",
     does: ["Orbit merges ", pullRequestLink(item, delivered.number), " and closes the task."],
     undo: { state: "yes", sentence: "You can withdraw the approval until it is merged." },
     refusal: may?.authorized === true ? "" : may?.reason || "Approving requires the operator session.",
-    done: `${item.refs.task_id} is approved. Orbit lands it.`,
+    done: claim.held_pull_request ? "Orbit is merging this version." : `${item.refs.task_id} is approved. Orbit lands it.`,
     run: () => {
       const request = handoffApprovalRequest(claim, newRequestId());
       return send(itemEndpoint(item, request.path), (url) => postJson(url, request.body));
     },
   };
   return {
-    why: [[[...(state.why || []), checked].filter(Boolean).join(" ")]],
+    why: claim.held_pull_request ? [] : [[[...(state.why || []), checked].filter(Boolean).join(" ")]],
     choices: [approve, sendBackChoice(item)],
   };
 }

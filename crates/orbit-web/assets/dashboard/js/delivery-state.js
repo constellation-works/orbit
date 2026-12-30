@@ -75,7 +75,7 @@ export function claimActions(claim) {
   const uncertain = Boolean(claim.unresolved_merge_intent);
   return {
     approve: Boolean(claim.handoff && claim.phase === "handed_off" && !claim.landing_invalidated &&
-      authorityState(claim) === "not_authorized"),
+      (authorityState(claim) === "not_authorized" || claim.held_pull_request)),
     retry: landingRetryOffered(claim),
     withdraw: authorityState(claim) === "authorized" && !uncertain,
     // Only the owner can prove currency: a failed claim can survive a later
@@ -150,7 +150,14 @@ function stoppedLanding(claim, evidence, hold) {
   if (claim.phase === "repair_pending") {
     return { kind: "repairing", tone: "active", title: ["Landing of ", SUBJECT, " stopped"], next: "Orbit is repairing it.", landing: "failed" };
   }
-  if (heldForPerson(claim, hold)) {
+  if (claim.held_pull_request) {
+    return {
+      kind: "held", tone: "warn", needs: "approve", title: [SUBJECT, " needs your approval"],
+      next: "Orbit merges this version, then closes the task.",
+      why: holdReason(claim.held_pull_request.hold),
+    };
+  }
+  if (!claim.hold_approved && heldForPerson(claim, hold)) {
     return {
       kind: "held", tone: "warn", needs: "person", title: [SUBJECT, " is held for a person"],
       next: claim.handoff.candidate?.delivery?.kind === "pull_request"
@@ -225,6 +232,7 @@ export function deliveryState(claim, { completion = null, hold = null } = {}) {
       why: [completion === "review" ? "This workspace asks a person to approve every landing." : "This work was submitted without an approval to land it."],
     };
   }
+  if (claim.hold_approved) return { kind: "landing", tone: "active", title: ["Orbit is merging ", SUBJECT], landing: "active" };
   return { kind: "landing", tone: "active", title: ["Landing ", SUBJECT], landing: "active" };
 }
 
@@ -246,6 +254,7 @@ export function deliverySteps(claim, state) {
   else if (state.kind === "ended") built = step("Ended", "cancelled");
   let approved = step("Approved", "pending");
   if (state.kind === "withdrawn" || authority === "revoked") approved = step("Withdrawn", "failed");
+  else if (claim.held_pull_request) approved = step("Approved", "awaiting");
   else if (authority === "authorized" || landed) approved = step("Approved", "done");
   else if (state.kind === "approval") approved = step("Approval", "awaiting");
   const landing = {

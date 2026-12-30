@@ -293,9 +293,38 @@ fn distributed_claim_console_filtered_at(
                 task::get_task(rt.stored(), &claim.claim.task_id),
                 task::get_task_history(rt.stored(), &claim.claim.task_id),
             )
-            && let Some(awaiting) = cache.get_json(rt, &task, &history)
         {
-            row["awaiting_approval"] = awaiting;
+            if let Some(awaiting) = cache.get_json(rt, &task, &history) {
+                row["awaiting_approval"] = awaiting;
+            }
+            if current
+                && !claim.landing_invalidated
+                && claim.unresolved_merge_intent.is_none()
+                && task.hold.is_none()
+                && let Some(hold) =
+                    orbit_types::workflow::current_completion_hold(task.status, &history)
+                && let Some(accepted) = accepted_by_claim.get(claim.claim.claim_id.as_str())
+                && let Some(attempt) = attempts_by_handoff.get(accepted.handoff_id.as_str())
+                && let orbit_types::workflow::handoff::HandoffDelivery::PullRequest { number } =
+                    accepted.handoff.candidate.delivery
+                && let Ok(owner) = JobDrain(rt).owner_task_coordination()
+                && let Ok(auth) = owner.current_landing_authorization(accepted)
+                && let orbit_types::workflow::handoff::HandoffAuthorizationSource::OwnerPolicy {
+                    reference,
+                } = &auth.source
+                && JobDrain(rt).handoff_completion_authority().as_ref() == Some(reference)
+                && let Ok(approval) = owner.approved_completion_hold(&auth)
+            {
+                if approval.as_ref() == Some(hold) {
+                    row["hold_approved"] = serde_json::json!(true);
+                } else if approval.is_none()
+                    && attempt.state == orbit_types::workflow::handoff::LandingAttemptState::Stopped
+                    && attempt.job_run_id.as_ref() == Some(&hold.run_id)
+                {
+                    row["held_pull_request"] =
+                        serde_json::json!({"number":number,"attempt":attempt.attempt,"hold":hold});
+                }
+            }
         }
         rows.push(row);
     }
@@ -345,10 +374,11 @@ pub(in crate::app::review) fn approve_dashboard_handoff(
     if let Some(shown) = held_pull_request.as_deref() {
         let candidate = &accepted.handoff.candidate;
         let stale = || OrbitError::claim_refused(ClaimRefusalKind::StaleClaim);
-        if candidate.delivery
-            != (orbit_types::workflow::handoff::HandoffDelivery::PullRequest {
-                number: shown.number,
-            })
+        if !claim_is_current_on_task(rt.stored(), &claim)
+            || candidate.delivery
+                != (orbit_types::workflow::handoff::HandoffDelivery::PullRequest {
+                    number: shown.number,
+                })
         {
             return Err(stale());
         }

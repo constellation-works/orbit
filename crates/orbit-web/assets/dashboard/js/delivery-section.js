@@ -294,6 +294,13 @@ function dialogFor(key, claim, run) {
       confirm: "Withdraw approval", problem: "Withdraw approval needs a reason.", tone: "revoke", submit,
     });
   }
+  if (claim.held_pull_request && recoverTargets(claim).includes("backlog")) {
+    return openActionDialog({
+      title: `Send ${subject} back?`, body: [el("p", { text: "This ends the attempt and returns the task to the backlog." })],
+      confirm: "Send back", problem: "Describe what should change.",
+      submit: (reason, _status, onAnswer) => submit(reason, "backlog", onAnswer),
+    });
+  }
   const targets = recoverTargets(claim);
   if (claim.phase === "failed") {
     return openActionDialog({
@@ -345,7 +352,11 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
     }
     buttons.push(retry);
   } else {
-    if (needs === "approve") offered("approve", "Approve for landing", "go");
+    if (claim.held_pull_request) {
+      offered("approve", "Approve and merge", "go");
+      if (url) buttons.push(externalLink(`Open ${subjectText(claim)}`, url, "delivery-button link"));
+      if (recoverTargets(claim).includes("backlog")) offered("end", "Send back…");
+    } else if (needs === "approve") offered("approve", "Approve for landing", "go");
     if (state.kind === "stopped" || state.kind === "uncertain") offered("retry", "Try landing again…");
     if (state.kind === "withdrawn") offered("end", "End this attempt…", "recover");
     if (state.kind === "failed") offered("end", "Move the task…");
@@ -511,6 +522,7 @@ function factLines(claim) {
 /// the end, apart, the ones that cannot be undone.
 function buildFoot(claim, state, offers, press, told) {
   const inBox = new Set(["withdrawn", "failed"].includes(state.kind) ? ["end"] : []);
+  if (claim.held_pull_request && recoverTargets(claim).includes("backlog")) inBox.add("end");
   if (["stopped", "uncertain"].includes(state.kind)) inBox.add("retry");
   // The current attempt's approval is always in its box.
   if (state.kind !== "earlier") inBox.add("approve");

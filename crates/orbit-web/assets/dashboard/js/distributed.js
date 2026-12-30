@@ -184,7 +184,7 @@ export function approveHandoff(claim, requestId) {
 export function handoffApprovalRequest(claim, requestId) {
   return {
     path: `/api/distributed/handoffs/${encodeURIComponent(claim.handoff.handoff_id)}/approve`,
-    body: { ...expectedCandidate(claim), request_id: requestId || newRequestId() },
+    body: { ...expectedCandidate(claim), held_pull_request: claim.held_pull_request, request_id: requestId || newRequestId() },
   };
 }
 

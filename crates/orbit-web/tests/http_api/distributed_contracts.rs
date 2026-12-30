@@ -825,6 +825,15 @@ fn handoff_approval_respects_open_revision_decisions() {
                         }
                         let dashboard = fixture.server_with_path(true, bin.path());
                         if !has_decision {
+                            let console = body_json(get(
+                                &dashboard,
+                                "/distributed/claims?workspace=ws_http_fixture&state=all&detail=true",
+                            ));
+                            assert_eq!(
+                                console["claims"][0]["held_pull_request"],
+                                body["held_pull_request"],
+                                "{console}"
+                            );
                             for (key, value) in [
                                 ("state", "MERGED"),
                                 ("headRefOid", "moved"),
@@ -926,6 +935,12 @@ fn handoff_approval_respects_open_revision_decisions() {
                         read("distributed-handoff-authorization-v1")["source"]["kind"],
                         "owner_policy"
                     );
+                    let console = body_json(get(
+                        &server,
+                        "/distributed/claims?workspace=ws_http_fixture&state=all&detail=true",
+                    ));
+                    assert_eq!(console["claims"][0]["hold_approved"], true, "{console}");
+                    assert!(console["claims"][0]["held_pull_request"].is_null());
                     let next = read("distributed-landing-attempt-v1");
                     assert_eq!(next["attempt"], 2);
                     assert!(next["job_run_id"].is_string(), "{next}");
