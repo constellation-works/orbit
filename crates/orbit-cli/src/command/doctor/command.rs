@@ -13,7 +13,7 @@ use crate::command::CommandOut;
     about = "Diagnose workspace health, provider CLIs, and filesystem access",
     long_about = "Diagnose workspace health, provider CLIs, and filesystem access\n\n\
         With no subcommand, checks the workspace: config, database, disk, indexes, locks, and \
-        runs. Default database checks read the header and schema; --deep also scans every \
+        runs. The default report prints findings. Use --all for the full table. --deep scans every \
         database page with SQLite quick_check. The subcommands run focused diagnostics for provider CLIs, filesystem access, and admission receipt storage.",
     args_conflicts_with_subcommands = true
 )]
@@ -22,16 +22,19 @@ pub struct DoctorCommand {
     #[command(subcommand)]
     pub command: Option<DoctorSubcommand>,
 
-    /// Also scan every database page (SQLite quick_check)
+    /// Run deferred checks and scan every database page (SQLite quick_check)
     #[arg(long)]
     pub deep: bool,
 
-    /// Print only failures and warnings.
+    /// Print the full table, including checks that passed
     #[arg(long)]
+    pub all: bool,
+
+    #[arg(long, hide = true)]
     pub problems: bool,
 
     /// Print one check's full message and fix, by its exact CHECK name
-    #[arg(long, value_name = "NAME", conflicts_with_all = ["problems", "doctor_repairs", "confirm"])]
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["all", "doctor_repairs", "confirm"])]
     pub check: Option<String>,
 
     #[command(flatten)]

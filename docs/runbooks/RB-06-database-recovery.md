@@ -14,15 +14,15 @@ created_date: 2026-07-16
 
 # Recover a Corrupted Database
 
-Run `orbit doctor --deep` to start restoring a working Orbit database from a backup, a salvage or a rebuild. Use it when the integrity check fails or Orbit cannot open one of its databases.
+Run `orbit doctor --deep --check database` to start restoring a working Orbit database from a backup, a salvage or a rebuild. Use it when the integrity check fails or Orbit cannot open one of its databases.
 
 ```sh
-orbit doctor --deep
+orbit doctor --deep --check database
 ```
 
 ## Recognize the failure
 
-`orbit doctor --deep` runs `PRAGMA quick_check` on the store database, `~/.orbit/orbit.db`. Both common failure shapes exit 1.
+`orbit doctor --deep --check database` runs `PRAGMA quick_check` on the store database, `~/.orbit/orbit.db`. Both common failure shapes exit 1.
 
 Page-level corruption, where the store still opens:
 
@@ -59,7 +59,7 @@ Work through these in order and stop at the first one that works.
 Prefer a consistent backup of `~/.orbit/orbit.db`. Audit and run history are authoritative and cannot be regenerated.
 
 1. Follow [Inventory and protect Orbit state](./RB-17-state-and-backup.md).
-2. Run `orbit doctor --deep`.
+2. Run `orbit doctor --deep --check database`.
 
 ### 2. Salvage with `sqlite3`
 
@@ -85,7 +85,7 @@ Use salvage only when no suitable backup exists. Rows on corrupted pages are los
    # The next commands replace the active store. Keep the damaged backup made above.
    mv ~/.orbit/orbit.recovered.db ~/.orbit/orbit.db
    rm -f ~/.orbit/orbit.db-wal ~/.orbit/orbit.db-shm
-   orbit doctor --deep
+   orbit doctor --deep --check database
    ```
 
 ### 3. Regenerate a derivable database
@@ -110,7 +110,7 @@ Task symbol selectors keep working from their workspace-contained file anchors a
 
 ## Verify the recovery
 
-1. Run `orbit doctor --deep` and require the `database` check to report `ok`.
+1. Run `orbit doctor --deep --check database` and require the `database` check to report `ok`.
 2. Inspect a known task, and a recent run or audit record, to see which authoritative history survived.
 
 Related: [Check Orbit health](./RB-10-health-checks.md) ·

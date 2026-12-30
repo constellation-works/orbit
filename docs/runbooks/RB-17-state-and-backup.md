@@ -134,7 +134,7 @@ For cross-machine moves, prefer `orbit task export` / `orbit task import --on-co
 
 ## Verify the restore
 
-1. Run `orbit doctor --deep` and confirm that the `database` row reports `ok`. [Check Orbit health](./RB-10-health-checks.md) gives the exit-code semantics.
+1. Run `orbit doctor --deep --check database` and confirm that the check reports `ok`. [Check Orbit health](./RB-10-health-checks.md) gives the exit-code semantics.
 2. Show or search a known task to confirm that task bundles were reindexed.
 
 <a id="state-inventory"></a>

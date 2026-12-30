@@ -135,6 +135,8 @@ pub enum Command<'a> {
         confirm: bool,
         /// Scan every database page with SQLite quick_check.
         deep: bool,
+        /// Omit explicitly deferred probes from a short human report.
+        quick: bool,
         /// The caller's environment, which the checks judge.
         env: Env,
         /// The host reads above this crate.
@@ -250,8 +252,10 @@ pub enum Outcome {
     Report {
         /// Where the resource throttle reads the CPU budget from.
         cpu_source: String,
-        /// Every check's rows, in report order.
+        /// The checks that ran, in report order.
         rows: Vec<WorkspaceDoctorResult>,
+        /// Number of deferred probes that did not run.
+        not_run: usize,
     },
     /// The admission receipt storage.
     AdmissionReceipts {
@@ -346,6 +350,7 @@ impl<'a> App for DoctorApp<'a> {
                 repairs,
                 confirm,
                 deep,
+                quick,
                 env,
                 host,
                 repaired,
@@ -355,6 +360,7 @@ impl<'a> App for DoctorApp<'a> {
                     repairs,
                     confirm,
                     deep,
+                    quick,
                     env: &env,
                     host: host.as_ref(),
                     repaired,

@@ -365,7 +365,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 
 | Command | Purpose |
 |---|---|
-| `orbit doctor` | Check workspace health: config, database, disk, indexes, locks, and runs. `--problems` prints failures and warnings only; `--fix-*` flags run opt-in repairs. |
+| `orbit doctor` | List workspace findings in one line each. Use `--all` for the full table, `--check <name>` for details, or `--deep` for deferred checks and a SQLite page scan. |
 | `orbit doctor providers` | Show each executor's provider CLI, sandbox readiness, and usage limits. |
 | `orbit doctor fs-access <profile> <path>` | Dry-run a path against a [filesystem profile's](/reference/policy-format/) read and modify rules. |
 | `orbit doctor admission-receipts [--compact]` | Show owner admission receipt counts and sizes. `--compact` replaces idle and settled receipts with tombstones. |

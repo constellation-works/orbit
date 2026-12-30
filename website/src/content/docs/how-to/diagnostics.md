@@ -19,15 +19,16 @@ not move the investigation to another host; for that, see
 
 ```bash
 orbit workspace list --json
-orbit --workspace my-project doctor --problems
+orbit --workspace my-project doctor
 ```
 
-Note the workspace's `ws_*` ID for audit filtering. `--problems` prints only
-warnings and failures.
+Note the workspace's `ws_*` ID for audit filtering. Doctor lists findings and counts checks deferred to `--deep`.
 
 | Command | Use it for |
 |---|---|
-| `orbit doctor --deep` | A full SQLite page scan of the databases. |
+| `orbit doctor --all` | Run all regular checks and print the full table. |
+| `orbit doctor --deep` | Run deferred checks and scan every SQLite page. |
+| `orbit doctor --json` | Run all regular checks and emit the complete rows for scripts. |
 | `orbit doctor providers` | Provider CLI and sandbox readiness. |
 | `orbit doctor --check <name>` | One check with its full message and remediation. |
 

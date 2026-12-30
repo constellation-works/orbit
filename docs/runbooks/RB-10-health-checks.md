@@ -57,13 +57,15 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 
 Only the `--fix-*` repairs, `--remove-graph`, and `doctor admission-receipts --compact` open the writable runtime.
 
-An `info` row states a fact about the setup, neither a pass nor a problem. Like `ok`, it is left out of the findings section after the table. Individual probes normally report a row on failure, though runtime or store startup errors can prevent a report.
+The default report shows one line per finding and counts checks deferred to `--deep`. A warning with no next step stays out of the short report. Run `orbit doctor --check <name>` for the full finding and its remedy, or `orbit doctor --all` to run all regular checks and print their table.
 
 ### Deep database checks and structured output
 
-Default database checks read only the header and schema ledger, without scanning data pages. Run `orbit doctor --deep` after a restore or when you suspect corruption. It adds SQLite `PRAGMA quick_check`, which reads the entire store and takes much longer on a cold cache.
+Default database checks read only the header and schema ledger, without scanning data pages. Run `orbit doctor --deep` after a restore or when you suspect corruption. It runs deferred probes and adds SQLite `PRAGMA quick_check`, which reads the entire store and takes much longer on a cold cache.
 
-For machine-readable checks, `orbit doctor --json` and `--format json` emit a top-level JSON array of check rows. Count rows with `status: "error"` as failures and `status: "warning"` as warnings.
+The short report defers `github-auth`, `review`, `routine-freshness`, `state-directory-permissions`, `store-retention`, `task-relations`, `workspace-convergence` and `worktree-reclaim`. Use `--deep` to include them in the short report or `--all` for their full rows.
+
+For machine-readable checks, `orbit doctor --json` and `--format json` run all regular checks and emit a top-level JSON array of check rows. Count rows with `status: "error"` as failures and `status: "warning"` as warnings.
 
 `--format ndjson` emits those check rows followed by a summary record with numeric `failures` and `warnings` fields. On a healthy or warning-only run with no repair flag, doctor's own output writes nothing to stderr in all three structured modes; the default `warn` log level still prints logged warnings, such as unknown config keys, to stderr. When any check fails, they write the one-line count to stderr. Each repair flag passed (`--fix-*` or `--remove-graph`) writes one prose line to stderr when it completes, in every output mode, so a repairing run can write to stderr even when it is otherwise healthy (for example, `Removed 0 retired graph location(s).`). Those lines are not check rows. The repair's outcome is its own row in the JSON or NDJSON output, such as `remove-graph`.
 
@@ -343,7 +345,7 @@ To clear an after-landing refusal:
 Example table excerpt (other checks omitted; counts vary by workspace):
 
 ```text
-$ orbit doctor --format table
+$ orbit doctor --all --format table
 │ CHECK         STATUS    DETAILS                                           │
 │ database      ok        database readable (integrity scan: orbit doctor --deep); schema version 37 matches this binary │
 │ search-index  ok        26430 chunks, 3707 indexed tasks / 3707 stored tasks │
@@ -351,7 +353,7 @@ $ orbit doctor --format table
 …
 ```
 
-`orbit doctor` exits nonzero only when at least one check is `ERROR`; `warning` and `skipped` exit zero. Human output sorts rows by severity (`ERROR`, `warning`, `ok`, `info`, `skipped`), keeping report order within each severity. It prints guidance as an `Action:` line and appends elapsed seconds when a row exceeds one second.
+`orbit doctor` exits nonzero only when at least one check is `ERROR`; `warning` and `skipped` exit zero. The `--all` table sorts rows by severity (`ERROR`, `warning`, `ok`, `info`, `skipped`), keeping report order within each severity. It prints guidance as an `Action:` line and appends elapsed seconds when a row exceeds one second.
 
 In `--json`, each object carries `check`, `status` (lowercase), `message`, `remediation`, and `duration_ms`. `remediation` is a string when guidance exists and `null` otherwise (skipped rows such as `pull-protocol` and `pull-gates` without `orbit init` can carry a string). A row whose remediation is one Orbit write with complete input also carries `call`: its `command` as the remediation spells it, and the `tool` and `input` that make it. The dashboard's Doctor page runs it with a Run button, as the operator, after showing its card; every other remediation stays text.
 

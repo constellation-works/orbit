@@ -568,7 +568,7 @@ fn doctor_warns_about_selected_root_skill_links_without_changing_discovery_entri
     for (lp, tg) in &pairs {
         link(tg, lp);
     }
-    let plain = utf8(invoke("doctor --format plain").stdout);
+    let plain = utf8(invoke("doctor --all --format plain").stdout);
     let is_sk = |ln: &&str| ln.starts_with("artifacts-skills\t");
     let line = plain.lines().find(is_sk).unwrap();
     assert_eq!(line.split('\t').nth(1), Some("warning"), "{line}");
@@ -601,7 +601,7 @@ fn doctor_warns_about_selected_root_skill_links_without_changing_discovery_entri
         fs::remove_file(lp).expect("remove dangling link");
     }
     expect_status(&rows(&invoke("doctor --json")), "artifacts-skills", "ok");
-    let healthy = utf8(invoke("doctor --format plain").stdout);
+    let healthy = utf8(invoke("doctor --all --format plain").stdout);
     let ok_ln = healthy
         .lines()
         .any(|ln| ln.starts_with("artifacts-skills\tok\t"));
@@ -820,7 +820,7 @@ fn default_doctor_checks_schema_and_deep_detects_corrupt_data() {
         "audit: {audit}"
     );
     let settled = fx.rows("--deep");
-    let table = fx.run("doctor --deep --format table");
+    let table = fx.run("doctor --all --deep --format table");
     fail_code(&table);
     let tout = utf8(table.stdout);
     let (_, findings) = tout.split_once("Findings:").expect("CLI findings");
@@ -841,8 +841,8 @@ fn default_doctor_checks_schema_and_deep_detects_corrupt_data() {
             .to_string()
     };
     let (piped, plain) = (
-        db_line("doctor --deep"),
-        db_line("doctor --deep --format plain"),
+        db_line("doctor --all --deep"),
+        db_line("doctor --all --deep --format plain"),
     );
     assert_eq!(piped, plain);
 }
@@ -1670,10 +1670,10 @@ fn doctor_checks_executor_host_os_and_missing_cli() {
     }
 }
 
-/// ORB-16960: counts, severity order, `--problems` filters human rows, JSON stays full.
+/// The short human report has a compatible `--problems` spelling and full reports stay available.
 #[test]
-fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
-    child_guard!(doctor_prints_summary_count_orders_by_severity_and_filters_problems);
+fn doctor_shows_findings_by_default_and_keeps_full_reports() {
+    child_guard!(doctor_shows_findings_by_default_and_keeps_full_reports);
     let is_summary = |ln: &str| ln.contains(" failure(s), ") && ln.ends_with(" warning(s).");
     // An advisory lock warning from the stderr subscriber may precede the summary on a slow
     // runner. The summary must still lead every line that is not a tracing record.
@@ -1733,18 +1733,18 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     };
     let fx = Fx::new();
     fx.ok("workspace init --name doctor-summary-fixture --ship-mode local");
-    let stdout = check_plain(&fx.run("doctor --format plain"), "initial plain");
+    let stdout = check_plain(&fx.run("doctor --all --format plain"), "initial plain");
     assert!(stdout.lines().any(|ln| ln.contains('\t')), "empty output");
     let base = fx.ws().join("skills");
     mkdir(&base);
     #[cfg(unix)]
     link(&base.join("nonexistent"), &base.join("dangling-probe"));
-    let table = fx.run("doctor --format table");
+    let table = fx.run("doctor --all --format table");
     let tstr = utf8(table.stdout.clone());
     let first = tstr.lines().next().unwrap_or("");
     assert!(first.starts_with("CHECK") && !is_summary(first), "{first}");
     check_se(&table, "table");
-    let pstr = check_plain(&fx.run("doctor --format plain"), "warning plain");
+    let pstr = check_plain(&fx.run("doctor --all --format plain"), "warning plain");
     let (mut max_rank, mut seen_warn, mut seen_ok_after) = (0, false, false);
     let ranks = ["error", "warning", "ok", "info", "skipped"];
     for line in pstr.lines().filter(|ln| ln.contains('\t')) {
@@ -1761,14 +1761,24 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     }
     #[cfg(unix)]
     assert!(seen_warn && seen_ok_after, "warn then ok: {pstr}");
-    let probs = fx.run("doctor --problems --format plain");
-    for line in utf8(probs.stdout).lines().filter(|ln| ln.contains('\t')) {
-        let parts: Vec<&str> = line.split('\t').collect();
-        if let Some(&st) = parts.get(1) {
-            let ok = matches!(st, "ERROR" | "warning" | "error");
-            assert!(ok, "--problems: {line}");
-        }
+    let short = fx.run("doctor");
+    let problems = fx.run("doctor --problems");
+    assert_eq!(short.status, problems.status);
+    assert_eq!(short.stdout, problems.stdout);
+    let short = utf8(short.stdout);
+    assert!(short.starts_with("orbit doctor: "), "{short}");
+    has(&short, "8 checks not run (--deep)");
+    assert!(!short.contains("resource-throttle"), "{short}");
+    #[cfg(unix)]
+    {
+        has(&short, "artifacts-skills");
+        has(&short, "orbit doctor --check <name>");
     }
+    for line in short.lines().filter(|line| line.starts_with("  ")) {
+        assert!(line.chars().count() <= 100, "{line}");
+    }
+    let help = fx.ok("doctor --help");
+    assert!(!utf8(help.stdout).contains("--problems"));
     let mut normal = Vec::new();
     for cmd in ["doctor --json", "doctor --format json"] {
         let out = fx.run(cmd);
@@ -1868,7 +1878,7 @@ fn stdout_trailers_go_to_stderr_for_doctors_and_migrate() {
             has(&utf8(nout.stderr), trailer);
         }
     }
-    let dplain = fx.run("doctor --format plain");
+    let dplain = fx.run("doctor --all --format plain");
     check_plain(&dplain, "doctor plain", "Workspace healthy.");
     has(&utf8(dplain.stderr), "0 failure(s), 0 warning(s).");
     let djson = fx.run("doctor --format json");

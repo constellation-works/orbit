@@ -10,7 +10,7 @@
 
 These keys still load, warn on every load, and are refused by `orbit config get`
 and `set` (except `machine.worker_containment`, which stays settable; only its
-boolean form is deprecated). `orbit doctor --problems` names each with the file
+boolean form is deprecated). `orbit doctor --all` names each with the file
 that sets it; `orbit doctor --fix-retired-config-keys` acts as the tables say.
 Past its recognized date a key becomes an unknown setting, reported by the same
 `retired-config-keys` check. A row with no date means the load warning gives none.
@@ -76,10 +76,10 @@ Two groups outside the tables need their own step:
 
    ```bash
    orbit doctor --check retired-config-keys
-   orbit doctor --problems      # lists every retired, deprecated and unknown key
+   orbit doctor --all           # lists every retired, deprecated and unknown key
    ```
 
-   `--check` prints only the first key found; use `--problems` when several are set.
+   `--check` prints only the first key found; use `--all` when several are set.
 
 2. Remove leftover keys in one pass. The repair backs up each edited
    `config.toml`, writes each translated replacement before removing the old key,
@@ -96,7 +96,7 @@ Two groups outside the tables need their own step:
 3. Confirm the load is clean and the removed commands are gone:
 
    ```bash
-   orbit doctor --problems      # no retired-config-keys warning should appear
+   orbit doctor                 # no retired-config-keys finding should appear
    orbit config show --all      # loads with no deprecation or unknown-key warning
    orbit agent --help          # `ladder` is not listed
    orbit visual                 # reports an unrecognized subcommand

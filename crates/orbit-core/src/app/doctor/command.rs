@@ -60,7 +60,8 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("task-relations", |probe| {
         doctor_check_task_relations(probe.runtime.base())
     })
-    .slow(),
+    .slow()
+    .deep_only(),
     DoctorProbe::one("infra-blocked-tasks", |probe| {
         doctor_check_infra_blocked_tasks(probe.runtime.stored())
     }),
@@ -73,8 +74,9 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("routine-freshness", |probe| {
         doctor_check_routine_freshness(probe.runtime.base(), probe.host)
     })
-    .slow(),
-    DoctorProbe::one("review", |probe| doctor_check_review(probe.runtime)),
+    .slow()
+    .deep_only(),
+    DoctorProbe::one("review", |probe| doctor_check_review(probe.runtime)).deep_only(),
     DoctorProbe::one("council", |probe| doctor_check_council(probe.runtime)),
     DoctorProbe::one("forge-remote", |probe| {
         doctor_check_forge_remote(probe.runtime.base())
@@ -180,11 +182,13 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("store-retention", |probe| {
         doctor_check_store_retention(probe.runtime.stored())
     })
-    .slow(),
+    .slow()
+    .deep_only(),
     DoctorProbe::one("worktree-reclaim", |probe| {
         doctor_check_worktree_reclaim(probe.runtime)
     })
-    .slow(),
+    .slow()
+    .deep_only(),
     DoctorProbe::many("task-bundles", |probe| {
         doctor_check_unpublished_bundle_dirs(probe.runtime.base()).into()
     })
@@ -301,6 +305,8 @@ pub struct DoctorProbe {
     /// Walks a large tree or reads every task, so `run_doctor_report` starts it
     /// before cheap probes and the `orbit attention` doctor read excludes it.
     slow: bool,
+    /// Deferred by a short human report after measuring this probe on a real host.
+    pub(super) deep_only: bool,
     /// The operator's `orbit doctor` runs it, so its check may make GitHub
     /// requests.
     operator_run: bool,
@@ -315,6 +321,7 @@ impl DoctorProbe {
             name,
             check: ProbeCheck::One(check),
             slow: false,
+            deep_only: false,
             operator_run: false,
         }
     }
@@ -327,6 +334,7 @@ impl DoctorProbe {
             name,
             check: ProbeCheck::Many(check),
             slow: false,
+            deep_only: false,
             operator_run: false,
         }
     }
@@ -336,6 +344,13 @@ impl DoctorProbe {
     /// attention` excludes it from its doctor read.
     pub(crate) const fn slow(self) -> Self {
         Self { slow: true, ..self }
+    }
+
+    pub(super) const fn deep_only(self) -> Self {
+        Self {
+            deep_only: true,
+            ..self
+        }
     }
 
     /// Whether `run_doctor_report` starts this probe early and `orbit attention`
