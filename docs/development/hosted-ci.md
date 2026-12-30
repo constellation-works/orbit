@@ -404,8 +404,9 @@ git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-re
 `release.yml` runs in three modes, chosen by its `plan` job: a tag push publishes, a manual start with `candidate_version` and `candidate_commit` builds a [release candidate](../../RELEASING.md#9c-build-the-release-candidate), and a manual start with `tag` backfills desktop bundles. A workflow edit must keep these true; `scripts/release/test-release-candidate.py` checks them offline:
 
 - A candidate run reaches no job that names a `secrets.` value or asks for write access. That is why its desktop legs are a job of their own, with the same steps as `build-desktop`'s Linux legs.
+- One source choice holds for the whole tag run. `plan` picks the candidate or a new build, `desktop-preflight` refuses a candidate the run could not publish whole, and both `prepare-release` and the desktop jobs wait for it.
 - A job downstream of one that a mode skips needs `!cancelled()` in its `if`, with each result it needs spelled out. Without it GitHub skips the job too, and a candidate would never be published.
-- `scripts/release/release_candidate.py` holds the asset list and every check on a candidate. The list matches `prepare-release`'s.
+- `scripts/release/release_candidate.py` holds the asset list and every check on a candidate. The list matches `prepare-release`'s. A candidate fits only a commit with the same `release.yml` and recorder.
 - The `orbit-release-candidate` artifact name stays outside every `pattern:` the workflow downloads.
 
 ## How builds, lints, and profiles behave in CI

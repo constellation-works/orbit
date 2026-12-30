@@ -137,6 +137,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.bindings = {
             "${{ github.event_name }}": "push",
             "${{ inputs.tag }}": "",
+            "${{ needs.plan.outputs.source }}": "build",
             "${{ vars.ORBIT_DESKTOP_RELEASE }}": "",
             "${{ needs.desktop-preflight.outputs.tag }}": "v1.2.3",
             "${{ needs.desktop-preflight.outputs.macos }}": "true",

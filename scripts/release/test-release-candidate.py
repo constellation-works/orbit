@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests of release_candidate.py and of the workflow that calls it."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -26,7 +27,12 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/release/release_candidate.py"
 WORKFLOW = ROOT / ".github/workflows/release.yml"
 REPOSITORY = "offline/orbit"
-SOURCES = ("bubblewrap-1.tar.xz", "libcap-1.tar.xz")
+RECIPE = "scripts/build/build-bundled-bwrap.sh"
+SOURCES = ("bubblewrap-1.0.tar.xz", "libcap-2.0.tar.xz")
+PINS = "".join(f"{prefix}_VERSION={version}\n{prefix}_SHA256="
+               f"{hashlib.sha256(f'built {name}{chr(10)}'.encode()).hexdigest()}\n"
+               for prefix, version, name in (("BWRAP", "1.0", SOURCES[0]),
+                                             ("LIBCAP", "2.0", SOURCES[1])))
 
 
 class Fixture(unittest.TestCase):
@@ -51,6 +57,9 @@ class PlanTests(Fixture):
         self.git("init", "--quiet", "--initial-branch=agent-main")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
+        for name in candidate.RECIPE_FILES:
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text("first\n")
         self.commit = self.commit_version("1.2.3")
         self.head = self.commit_version("1.2.3", "later")
         self.git("update-ref", "refs/remotes/origin/agent-main", self.head)
@@ -70,10 +79,12 @@ class PlanTests(Fixture):
 
             assert sys.argv[1:4] == ["api", "--paginate", "--slurp"], sys.argv
             answers = json.load(open(os.environ["FAKE_API"]))
-            path = sys.argv[4].split("?")[0].removeprefix("repos/offline/orbit/actions/")
-            if path not in answers:
+            path, query = sys.argv[4].split("?")
+            path = path.removeprefix("repos/offline/orbit/actions/")
+            if path not in answers or query != "per_page=100":
                 sys.exit("HTTP 502")
-            print(json.dumps([answers[path]]))
+            pages = answers[path]
+            print(json.dumps(pages if isinstance(pages, list) else [pages]))
             '''))
         gh.chmod(0o755)
         self.env.update(PATH=f"{tools}{os.pathsep}{self.env['PATH']}", FAKE_API=str(self.api))
@@ -96,21 +107,25 @@ class PlanTests(Fixture):
                    head_branch="agent-main", path=".github/workflows/release.yml",
                    event="workflow_dispatch", repository={"full_name": REPOSITORY},
                    head_repository={"full_name": REPOSITORY}, status="completed",
-                   conclusion="success", head_sha=self.head)
+                   conclusion="success", head_sha=self.head, run_attempt=1)
         run.update(changes)
         return run
 
     def good_artifact(self, number=7, **changes):
         artifact = dict(id=70, name="orbit-release-candidate", expired=False,
-                        workflow_run={"id": number})
+                        digest=f"sha256:{'d' * 64}", workflow_run={"id": number})
         artifact.update(changes)
         return artifact
 
+    @staticmethod
+    def page(key, items, total=None):
+        return {key: items, "total_count": len(items) if total is None else total}
+
     def answer(self, runs, artifacts=None, number=7):
+        artifacts = [self.good_artifact(number)] if artifacts is None else artifacts
         self.api.write_text(json.dumps({
-            "workflows/release.yml/runs": {"workflow_runs": runs},
-            f"runs/{number}/artifacts": {
-                "artifacts": [self.good_artifact(number)] if artifacts is None else artifacts},
+            "workflows/release.yml/runs": self.page("workflow_runs", runs),
+            f"runs/{number}/artifacts": self.page("artifacts", artifacts),
         }))
 
     def plan(self, event="push", **env):
@@ -138,7 +153,7 @@ class PlanTests(Fixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outputs, dict(mode="publish", build_cli="false", source="candidate",
                                        commit=self.commit, version="1.2.3", run_id="7",
-                                       artifact_id="70"))
+                                       artifact_id="70", revision=self.head))
 
     def test_a_tag_builds_when_the_commit_has_no_candidate(self):
         other = self.good_run(display_title=f"release candidate 1.2.3 {self.head}")
@@ -160,6 +175,8 @@ class PlanTests(Fixture):
             ("its head repository", dict(head_repository=other)),
             ("its status", dict(status="in_progress")),
             ("its conclusion", dict(conclusion="failure")),
+            ("its attempt", dict(run_attempt=2)),
+            ("its attempt", dict(run_attempt=None)),
             ("is not on agent-main", dict(head_sha=self.stray)),
             ("its head commit", dict(head_sha="agent-main")),
         ):
@@ -180,6 +197,7 @@ class PlanTests(Fixture):
             ("holds 2", [self.good_artifact(), self.good_artifact(id=71)]),
             ("expiry", [self.good_artifact(expired=True)]),
             ("artifact's run", [self.good_artifact(workflow_run={"id": 8})]),
+            ("no sha256 digest", [self.good_artifact(digest=None)]),
         ):
             with self.subTest(words=words, artifacts=artifacts):
                 self.answer([self.good_run()], artifacts)
@@ -194,6 +212,48 @@ class PlanTests(Fixture):
         result, outputs = self.plan()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outputs["run_id"], "7")
+
+    def test_a_run_from_another_recipe_is_refused(self):
+        for name in candidate.RECIPE_FILES:
+            with self.subTest(name=name):
+                (self.repo / name).write_text(f"changed {name}\n")
+                later = self.commit_version("1.2.3", name)
+                self.git("update-ref", "refs/remotes/origin/agent-main", later)
+                self.answer([self.good_run(head_sha=later)])
+                self.assert_refused(f"another {name}")
+                self.assert_refused(
+                    f"another {name}", "workflow_dispatch", GITHUB_SHA=later,
+                    INPUT_CANDIDATE_VERSION="1.2.3", INPUT_CANDIDATE_COMMIT=self.commit)
+                (self.repo / name).write_text("first\n")
+
+    def test_the_candidate_is_found_on_a_later_page(self):
+        other = self.good_run(8, display_title="release")
+        self.api.write_text(json.dumps({
+            "workflows/release.yml/runs": [self.page("workflow_runs", [other], 2),
+                                           self.page("workflow_runs", [self.good_run()], 2)],
+            "runs/7/artifacts": self.page("artifacts", [self.good_artifact()]),
+        }))
+        result, outputs = self.plan()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(outputs["run_id"], "7")
+
+    def test_a_list_that_may_be_cut_short_is_no_proof_of_none(self):
+        other = self.good_run(8, display_title="release")
+        for pages in ([self.page("workflow_runs", [other], 1001)],
+                      [self.page("workflow_runs", [], 1)],
+                      [self.page("workflow_runs", [other], 2),
+                       self.page("workflow_runs", [other], 2)],
+                      [self.page("workflow_runs", [other], 2),
+                       self.page("workflow_runs", [], 1)],
+                      [{"workflow_runs": []}], []):
+            with self.subTest(pages=pages):
+                self.api.write_text(json.dumps({"workflows/release.yml/runs": pages}))
+                self.assert_refused("not certain to be complete")
+        self.api.write_text(json.dumps({
+            "workflows/release.yml/runs": self.page("workflow_runs", [self.good_run()]),
+            "runs/7/artifacts": self.page("artifacts", [self.good_artifact()], 2),
+        }))
+        self.assert_refused("list of artifacts")
 
     def test_an_unanswered_question_stops_the_run(self):
         self.api.write_text("{}")
@@ -232,6 +292,8 @@ class PlanTests(Fixture):
 class FileTests(Fixture):
     def setUp(self):
         super().setUp()
+        self.recipe = self.root / "build.sh"
+        self.recipe.write_text(PINS)
         self.dir = self.build()
 
     def build(self, desktop=True):
@@ -247,7 +309,10 @@ class FileTests(Fixture):
         return root
 
     def call(self, command, root=None, desktop=True, **changes):
-        values = dict(repository=REPOSITORY, commit="a" * 40, version="1.2.3", run_id="7")
+        values = dict(repository=REPOSITORY, commit="a" * 40, version="1.2.3", run_id="7",
+                      revision="c" * 40, recipe=str(self.recipe))
+        if command == "record":
+            values["run_attempt"] = "1"
         values.update(changes)
         argv = [sys.executable, str(SCRIPT), command, "--dir", str(root or self.dir),
                 *(["--desktop"] if desktop else [])]
@@ -274,10 +339,35 @@ class FileTests(Fixture):
     def test_each_wrong_identity_is_refused(self):
         root = self.recorded()
         for name, value in (("repository", "fork/orbit"), ("commit", "b" * 40),
-                            ("version", "1.2.4"), ("run_id", "8")):
+                            ("version", "1.2.4"), ("run_id", "8"), ("revision", "b" * 40)):
             with self.subTest(name=name):
                 self.assert_refused(self.call("verify", root, **{name: value}),
                                     f"record's {name} is")
+        document = json.loads((root / "candidate.json").read_text())
+        for name, value in (("run_attempt", 2), ("run_attempt", None), ("desktop", None)):
+            with self.subTest(name=name, value=value):
+                (root / "candidate.json").write_text(json.dumps(dict(document, **{name: value})))
+                self.assert_refused(self.call("verify", root), f"record's {name} is")
+
+    def test_only_a_first_attempt_is_recorded(self):
+        self.assert_refused(self.call("record", run_attempt="2"), "is not re-run")
+        self.assertFalse((self.dir / "candidate.json").exists())
+
+    def test_the_tag_must_agree_on_desktop_bundles(self):
+        for recorded in (True, False):
+            with self.subTest(recorded=recorded):
+                root = self.recorded(desktop=recorded)
+                self.assert_refused(self.call("verify", root, desktop=not recorded),
+                                    "record's desktop is")
+
+    def test_the_sources_are_the_ones_the_build_script_pins(self):
+        pins = candidate.pinned_sources(ROOT / RECIPE)
+        self.assertEqual([name.split("-")[0] for name in pins], ["cli/bubblewrap", "cli/libcap"])
+        for words, recipe in (("does not pin one bubblewrap", PINS.replace("BWRAP_V", "OLD_V")),
+                              ("does not pin one libcap", PINS + "LIBCAP_VERSION=3.0\n")):
+            with self.subTest(words=words):
+                self.recipe.write_text(recipe)
+                self.assert_refused(self.call("record"), words)
 
     def test_each_wrong_file_is_refused(self):
         asset = "cli/orbit-aarch64-apple-darwin.tar.gz"
@@ -300,7 +390,14 @@ class FileTests(Fixture):
     def test_the_asset_list_must_be_complete_and_closed(self):
         for words, damage in (
             ("lacks cli/install.sh", lambda root: (root / "cli/install.sh").unlink()),
-            ("lacks cli/libcap-*", lambda root: (root / "cli" / SOURCES[1]).unlink()),
+            ("lacks cli/libcap-2.0", lambda root: (root / "cli" / SOURCES[1]).unlink()),
+            ("no asset: cli/libcap-2.1",
+             lambda root: (root / "cli/libcap-2.1.tar.xz").write_text("another\n")),
+            ("lacks cli/bubblewrap-1.0",
+             lambda root: (root / "cli" / SOURCES[0]).rename(
+                 root / "cli/bubblewrap-1.1.tar.xz")),
+            ("not the source the build script pins",
+             lambda root: (root / "cli" / SOURCES[0]).write_text("another source\n")),
             ("lacks desktop/", lambda root: (root / "desktop" / candidate.DESKTOP_ASSETS[0]).unlink()),
             ("no asset: cli/extra", lambda root: (root / "cli/extra").write_text("extra\n")),
             ("does not name version",
@@ -311,8 +408,8 @@ class FileTests(Fixture):
                 damage(root)
                 self.assert_refused(self.call("record", root), words)
                 self.assertFalse((root / "candidate.json").exists())
-        # A tag run that ships desktop bundles takes none from a candidate without them.
-        self.assert_refused(self.call("verify", self.recorded(desktop=False)), "lacks desktop/")
+        # Bundles a run does not ship are no assets of it.
+        self.assert_refused(self.call("record", desktop=False), "no asset: desktop/")
 
 
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
@@ -335,7 +432,7 @@ class WorkflowTests(Fixture):
                       "vars.ORBIT_DESKTOP_RELEASE": desktop_release}
             for need in needs:
                 values[f"needs.{need}.result"] = results[need]
-                if results[need] != "skipped":
+                if results[need] == "success":
                     for key, value in outputs.get(need, {}).items():
                         values[f"needs.{need}.outputs.{key}"] = value
 
@@ -367,8 +464,7 @@ class WorkflowTests(Fixture):
         common = {"plan"} | self.PUBLISHED | self.DESKTOP
         self.assertEqual(self.ran(self.outputs()), common | self.BUILD | {"build-desktop"})
         self.assertEqual(self.ran(self.outputs(source="candidate")), common)
-        self.assertEqual(self.ran(self.outputs(source="candidate", macos="true")),
-                         common | {"build-desktop"})
+        self.assertEqual(self.ran(self.outputs(source="candidate", macos="true")), common)
         candidate_jobs = {"plan", "build-candidate-desktop", "candidate-install",
                           "record-candidate"} | self.BUILD
         self.assertEqual(self.ran(self.outputs("candidate"), "workflow_dispatch"), candidate_jobs)
@@ -379,6 +475,14 @@ class WorkflowTests(Fixture):
 
     def test_a_refusal_stops_everything_after_it(self):
         self.assertEqual(self.ran(self.outputs(), failing=("plan",)), {"plan"})
+        # A candidate the desktop plan refuses reaches no signing job; a run that
+        # builds does not depend on that plan.
+        ran = self.ran(self.outputs(source="candidate", macos="true"),
+                       failing=("desktop-preflight",))
+        self.assertEqual(ran, {"plan", "desktop-preflight"})
+        ran = self.ran(self.outputs(), failing=("desktop-preflight",))
+        self.assertLessEqual({"prepare-release", "publish-release"}, ran)
+        self.assertFalse(ran & {"build-desktop", "publish-desktop"})
         ran = self.ran(self.outputs(source="candidate"), failing=("prepare-release",))
         self.assertEqual(ran, {"plan", "desktop-preflight", "prepare-release"})
         ran = self.ran(self.outputs("candidate"), "workflow_dispatch",
@@ -390,6 +494,30 @@ class WorkflowTests(Fixture):
             text = json.dumps(self.jobs[name])
             self.assertNotIn("secrets.", text, name)
             self.assertNotIn('"write"', json.dumps(self.jobs[name].get("permissions", {})), name)
+
+    def test_a_tag_run_that_would_build_macos_refuses_a_candidate(self):
+        script = self.jobs["desktop-preflight"]["steps"][0]["run"]
+        apple = {name: "set" for name in re.findall(r"APPLE_[A-Z_]+", script)}
+        self.assertEqual(len(apple), 6)
+        for refused, source, desktop_release, secrets in (
+            (True, "candidate", "", apple),
+            (False, "candidate", "", {}),
+            (False, "candidate", "", dict(list(apple.items())[1:])),
+            (False, "candidate", "false", apple),
+            (False, "build", "", apple),
+        ):
+            with self.subTest(source=source, desktop_release=desktop_release,
+                              secrets=len(secrets)):
+                output = self.root / "output"
+                output.write_text("")
+                result = self.run_in(
+                    ["bash", "-c", script], self.root, "preflight", SOURCE=source,
+                    EVENT_NAME="push", GITHUB_REF_NAME="v1.2.3", GITHUB_OUTPUT=str(output),
+                    DESKTOP_RELEASE=desktop_release, **secrets)
+                self.assertEqual(result.returncode, 1 if refused else 0, result.stderr)
+                if refused:
+                    self.assertIn("no signed macOS bundle", result.stderr)
+                    self.assertEqual(output.read_text(), "")
 
     def test_candidate_desktop_builds_as_the_release_does(self):
         release, own = self.jobs["build-desktop"], self.jobs["build-candidate-desktop"]
@@ -427,6 +555,9 @@ class WorkflowTests(Fixture):
                 (work / "source").mkdir()
                 (work / "source/install.sh").write_text("installer\n")
                 (work / "install.sh").write_text("installer\n")
+                for recipe in (work / RECIPE, work / "source" / RECIPE):
+                    recipe.parent.mkdir(parents=True, exist_ok=True)
+                    recipe.write_text(PINS)
                 (work / "candidate/cli").mkdir(parents=True)
                 for name in (*candidate.CLI_ASSETS, *SOURCES):
                     if name not in ("install.sh", "orbit-version.txt"):
@@ -436,7 +567,9 @@ class WorkflowTests(Fixture):
                     for name in candidate.DESKTOP_ASSETS:
                         (work / "candidate/desktop" / name).write_text(f"built {name}\n")
                 env = dict(COMMIT="a" * 40, VERSION="1.2.3", RUN_ID="7", GITHUB_RUN_ID="7",
-                           GITHUB_REPOSITORY=REPOSITORY, DESKTOP_RELEASE=desktop_release)
+                           GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="c" * 40, REVISION="c" * 40,
+                           GITHUB_REPOSITORY=REPOSITORY, DESKTOP_RELEASE=desktop_release,
+                           DESKTOP="false" if desktop_release else "true")
                 for job, name in (("record-candidate", "Record the candidate"),
                                   ("prepare-release", "Check the release candidate")):
                     script = self.step(job, name)["run"]

@@ -4,7 +4,8 @@
 A candidate is a run of the release workflow started by hand on agent-main for
 one commit and version. It builds every file and records their digests, unsigned.
 A tag push takes those files when everything about the run fits, builds as usual
-when the commit has no candidate, and stops when a candidate only half fits.
+when the commit is proven to have no candidate, and stops when a candidate only
+half fits or the list of runs may be cut short.
 
 Every value the GitHub API or a dispatch input supplies is data: it is compared
 exactly and never reaches a shell.
@@ -15,7 +16,6 @@ exactly and never reaches a shell.
 """
 
 import argparse
-import fnmatch
 import hashlib
 import json
 import os
@@ -26,6 +26,8 @@ import sys
 
 WORKFLOW = ".github/workflows/release.yml"
 BRANCH = "agent-main"
+# What a candidate run executes besides the commit it builds.
+RECIPE_FILES = (WORKFLOW, "scripts/release/release_candidate.py")
 # Outside every `pattern:` the workflow downloads.
 ARTIFACT = "orbit-release-candidate"
 RECORD = "candidate.json"
@@ -46,8 +48,8 @@ CLI_ASSETS = (
     "orbit-bwrap-build.sh",
     "orbit-version.txt",
 )
-# The Bubblewrap sources carry their versions in their names.
-SOURCE_PATTERNS = ("bubblewrap-*.tar.xz", "libcap-*.tar.xz")
+# The Bubblewrap sources, and the variables of the build script that pin each.
+SOURCES = (("bubblewrap", "BWRAP"), ("libcap", "LIBCAP"))
 # The macOS bundle is signed and notarized, so no candidate can hold it.
 DESKTOP_ASSETS = (
     "orbit-desktop-x86_64-unknown-linux-gnu.deb",
@@ -58,6 +60,7 @@ DESKTOP_ASSETS = (
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?")
 COMMIT = re.compile(r"[0-9a-f]{40}")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class Refusal(Exception):
@@ -84,8 +87,19 @@ def is_ancestor(commit, of):
     return result.returncode == 0
 
 
-def api_pages(path):
-    return json.loads(command("gh", "api", "--paginate", "--slurp", path))
+def listing(path, key):
+    """Every item of a paged GitHub list, or a refusal when some may be missing.
+
+    No filter is passed: GitHub cuts a filtered list of runs off at 1,000.
+    """
+    pages = json.loads(command("gh", "api", "--paginate", "--slurp", f"{path}?per_page=100"))
+    items = [item for page in pages for item in page[key]]
+    totals = [page.get("total_count") for page in pages]
+    require(totals and all(total == len(items) for total in totals)
+            and len({item["id"] for item in items}) == len(items),
+            f"GitHub's list of {key} is not certain to be complete: it counts {totals} "
+            f"and lists {len(items)}; re-run all jobs")
+    return items
 
 
 def workspace_version(commit):
@@ -96,16 +110,24 @@ def workspace_version(commit):
     return found[1]
 
 
+def changed_recipe(revision, commit):
+    """The first file a candidate run executes that differs between the two commits."""
+    for path in RECIPE_FILES:
+        if command("git", "rev-parse", f"{revision}:{path}") != command(
+                "git", "rev-parse", f"{commit}:{path}"):
+            return path
+    return None
+
+
 def candidate_title(version, commit):
     """The run-name release.yml gives a candidate run."""
     return f"release candidate {version} {commit}"
 
 
 def find_candidate(repository, commit, version):
-    """The (run id, artifact id) to publish, or None when the commit has none."""
-    pages = api_pages(f"repos/{repository}/actions/workflows/release.yml/runs"
-                      "?event=workflow_dispatch&per_page=100")
-    runs = [run for page in pages for run in page["workflow_runs"]
+    """(run id, artifact id, revision) to publish, or None when the commit has none."""
+    runs = [run for run in listing(f"repos/{repository}/actions/workflows/release.yml/runs",
+                                   "workflow_runs")
             if str(run.get("display_title", "")).startswith("release candidate ")
             and run["display_title"].endswith(f" {commit}")]
     if not runs:
@@ -127,28 +149,35 @@ def find_candidate(repository, commit, version):
     check("its head repository", (run.get("head_repository") or {}).get("full_name"), repository)
     check("its status", run.get("status"), "completed")
     check("its conclusion", run.get("conclusion"), "success")
+    # A re-run keeps the run id, so only a first attempt says which jobs made
+    # and checked the files.
+    check("its attempt", run.get("run_attempt"), 1)
     # A branch name alone proves little: the workflow that ran must be one that
     # agent-main holds, started at or after the commit it built.
     head = str(run.get("head_sha"))
     require(COMMIT.fullmatch(head), f"{refuse}its head commit is {head!r}")
     require(is_ancestor(head, f"origin/{BRANCH}"), f"{refuse}{head} is not on {BRANCH}")
     require(is_ancestor(commit, head), f"{refuse}{commit} is not on the branch it ran from")
+    changed = changed_recipe(head, commit)
+    require(not changed, f"{refuse}it ran with another {changed} than {commit} holds")
 
-    pages = api_pages(f"repos/{repository}/actions/runs/{int(run['id'])}/artifacts?per_page=100")
-    artifacts = [artifact for page in pages for artifact in page["artifacts"]
+    artifacts = [artifact for artifact in
+                 listing(f"repos/{repository}/actions/runs/{int(run['id'])}/artifacts", "artifacts")
                  if artifact.get("name") == ARTIFACT]
     require(len(artifacts) == 1,
             f"{refuse}it holds {len(artifacts)} {ARTIFACT} artifacts, expected 1")
     check("its artifact's expiry", artifacts[0].get("expired"), False)
     check("its artifact's run", (artifacts[0].get("workflow_run") or {}).get("id"), run["id"])
-    return int(run["id"]), int(artifacts[0]["id"])
+    require(DIGEST.fullmatch(str(artifacts[0].get("digest"))),
+            f"{refuse}its artifact carries no sha256 digest")
+    return int(run["id"]), int(artifacts[0]["id"]), head
 
 
 def plan(env):
-    """Outputs for the workflow: mode, build_cli, source, commit, version, run_id, artifact_id."""
+    """Outputs: mode, build_cli, source, commit, version, run_id, artifact_id, revision."""
     event = env["GITHUB_EVENT_NAME"]
     outputs = dict(mode="publish", build_cli="true", source="build", commit=env["GITHUB_SHA"],
-                   version="", run_id="", artifact_id="")
+                   version="", run_id="", artifact_id="", revision="")
     if event == "push":
         name = env["GITHUB_REF_NAME"]
         require(name.startswith("v") and VERSION.fullmatch(name[1:]),
@@ -157,7 +186,7 @@ def plan(env):
         found = find_candidate(env["GITHUB_REPOSITORY"], env["GITHUB_SHA"], name[1:])
         if found:
             outputs.update(build_cli="false", source="candidate",
-                           run_id=str(found[0]), artifact_id=str(found[1]))
+                           run_id=str(found[0]), artifact_id=str(found[1]), revision=found[2])
         return outputs
 
     require(event == "workflow_dispatch", f"release.yml does not run on {event}")
@@ -178,6 +207,9 @@ def plan(env):
     require(is_ancestor(commit, env["GITHUB_SHA"]), f"{commit} is not on {BRANCH}")
     built = workspace_version(commit)
     require(built == version, f"{commit} is version {built}, not {version}")
+    changed = changed_recipe(env["GITHUB_SHA"], commit)
+    require(not changed, f"{BRANCH} holds another {changed} than {commit}, so no tag run "
+                         "would take this candidate")
     outputs.update(mode="candidate", source="build", commit=commit, version=version)
     return outputs
 
@@ -205,25 +237,40 @@ def files_under(root):
     return found
 
 
-def require_assets(names, desktop):
-    """Refuse a set of candidate paths that lacks an asset or holds another."""
-    left = set(names)
-    wanted = [f"cli/{name}" for name in CLI_ASSETS]
-    if desktop or any(name.startswith("desktop/") for name in left):
+def pinned_sources(recipe):
+    """The source archives the build script names, by candidate path, with their digests."""
+    try:
+        text = recipe.read_text()
+    except OSError as error:
+        raise Refusal(f"the build script cannot be read: {error}") from error
+    pins = {}
+    for name, prefix in SOURCES:
+        versions = re.findall(rf"^{prefix}_VERSION=([0-9]+(?:\.[0-9]+)*)$", text, re.M)
+        digests = re.findall(rf"^{prefix}_SHA256=([0-9a-f]{{64}})$", text, re.M)
+        require(len(versions) == 1 and len(digests) == 1,
+                f"{recipe} does not pin one {name} source")
+        pins[f"cli/{name}-{versions[0]}.tar.xz"] = digests[0]
+    return pins
+
+
+def require_assets(files, desktop, pins):
+    """Refuse candidate files that lack an asset, hold another or carry a wrong source."""
+    wanted = [f"cli/{name}" for name in CLI_ASSETS] + list(pins)
+    if desktop:
         wanted += [f"desktop/{name}" for name in DESKTOP_ASSETS]
     for name in wanted:
-        require(name in left, f"the candidate lacks {name}")
-        left.remove(name)
-    for pattern in SOURCE_PATTERNS:
-        sources = {name for name in left if fnmatch.fnmatchcase(name, f"cli/{pattern}")}
-        require(sources, f"the candidate lacks cli/{pattern}")
-        left -= sources
-    require(not left, f"the candidate holds files that are no asset: {', '.join(sorted(left))}")
+        require(name in files, f"the candidate lacks {name}")
+    extra = set(files) - set(wanted)
+    require(not extra, f"the candidate holds files that are no asset: {', '.join(sorted(extra))}")
+    for name, pinned in pins.items():
+        require(digest(files[name]) == pinned, f"{name} is not the source the build script pins")
 
 
 def identity(arguments):
+    # A candidate is always a first attempt.
     return dict(schema=SCHEMA, repository=arguments.repository, commit=arguments.commit,
-                version=arguments.version, run_id=arguments.run_id)
+                version=arguments.version, run_id=arguments.run_id, run_attempt=1,
+                revision=arguments.revision, desktop=arguments.desktop)
 
 
 def require_version_file(root, version):
@@ -234,8 +281,10 @@ def require_version_file(root, version):
 def record(arguments):
     root = arguments.dir
     require(not (root / RECORD).exists(), f"{RECORD} already exists")
+    require(arguments.run_attempt == 1,
+            "a candidate is not re-run; start a new one with the same inputs")
     files = files_under(root)
-    require_assets(files, arguments.desktop)
+    require_assets(files, arguments.desktop, pinned_sources(arguments.recipe))
     require_version_file(root, arguments.version)
     document = identity(arguments)
     document["files"] = {name: digest(path) for name, path in files.items()}
@@ -256,7 +305,7 @@ def verify(arguments):
     require(set(files) == set(recorded),
             "the candidate's files are not the recorded ones: "
             f"{', '.join(sorted(set(files) ^ set(recorded)))}")
-    require_assets(files, arguments.desktop)
+    require_assets(files, arguments.desktop, pinned_sources(arguments.recipe))
     for name, path in files.items():
         require(digest(path) == recorded[name], f"{name} does not match its recorded digest")
     require_version_file(root, arguments.version)
@@ -273,7 +322,12 @@ def main(argv):
         sub.add_argument("--commit", required=True)
         sub.add_argument("--version", required=True)
         sub.add_argument("--run-id", type=int, required=True)
-        sub.add_argument("--desktop", action="store_true", help="require the desktop bundles")
+        sub.add_argument("--revision", required=True, help="the commit the candidate run ran from")
+        sub.add_argument("--recipe", type=Path, required=True,
+                         help="the commit's build-bundled-bwrap.sh")
+        sub.add_argument("--desktop", action="store_true", help="the run ships desktop bundles")
+        if name == "record":
+            sub.add_argument("--run-attempt", type=int, required=True)
     arguments = parser.parse_args(argv)
     try:
         if arguments.command == "plan":

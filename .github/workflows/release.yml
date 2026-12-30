@@ -58,6 +58,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       run_id: ${{ steps.plan.outputs.run_id }}
       artifact_id: ${{ steps.plan.outputs.artifact_id }}
+      revision: ${{ steps.plan.outputs.revision }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -235,6 +236,9 @@ jobs:
     # every secret is present, so a release never ships an unsigned or
     # unnotarized macOS app and never holds back Linux for want of one.
     # ORBIT_DESKTOP_RELEASE = false turns the desktop jobs off for tag pushes.
+    # A candidate holds no signed macOS bundle and its files are never mixed
+    # with new ones, so a tag run that would build macOS refuses a candidate
+    # here, before prepare-release signs anything.
     name: Plan desktop bundles
     # A candidate run never reaches the job that reads the Apple secrets.
     needs: plan
@@ -255,6 +259,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_TAG: ${{ inputs.tag }}
           DESKTOP_RELEASE: ${{ vars.ORBIT_DESKTOP_RELEASE }}
+          SOURCE: ${{ needs.plan.outputs.source }}
           GH_TOKEN: ${{ github.token }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -310,6 +315,11 @@ jobs:
               echo "$message" >> "$summary"
             fi
           fi
+          if [ "$SOURCE" = candidate ] && [ "$enabled" = true ] && [ "$macos" = true ]; then
+            echo "release candidate: a candidate holds no signed macOS bundle, and the Apple" \
+              "secrets are set; delete the candidate runs for this commit and re-run all jobs" >&2
+            exit 1
+          fi
           {
             echo "enabled=$enabled"
             echo "tag=$tag"
@@ -323,15 +333,13 @@ jobs:
     # release never waits on these jobs; publish-desktop attaches the bundles
     # to the release afterwards.
     name: Build desktop ${{ matrix.slug }}
-    # With a candidate and no macOS leg, the candidate already holds the set.
-    # With one, the whole set is built here: the macOS bundle is signed, so no
-    # candidate holds it, and one set never mixes two builds.
+    # A run that publishes a candidate builds nothing: the candidate already
+    # holds the set.
     needs: [plan, desktop-preflight]
     if: >-
       ${{ !cancelled()
         && needs.desktop-preflight.outputs.enabled == 'true'
-        && (needs.plan.outputs.source != 'candidate'
-          || needs.desktop-preflight.outputs.macos == 'true') }}
+        && needs.plan.outputs.source != 'candidate' }}
     runs-on: ${{ matrix.runs_on }}
     # First-time notarization of a new app can take hours on Apple's side.
     timeout-minutes: 180
@@ -699,7 +707,9 @@ jobs:
           if [ "${DESKTOP_RELEASE:-}" = false ]; then desktop=(); fi
           python3 scripts/release/release_candidate.py record --dir candidate \
             --repository "$GITHUB_REPOSITORY" --commit "$COMMIT" --version "$VERSION" \
-            --run-id "$GITHUB_RUN_ID" ${desktop[@]+"${desktop[@]}"}
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --revision "$GITHUB_SHA" --recipe source/scripts/build/build-bundled-bwrap.sh \
+            ${desktop[@]+"${desktop[@]}"}
           cat candidate/candidate.json
 
       - name: Keep the candidate
@@ -712,12 +722,16 @@ jobs:
 
   prepare-release:
     name: Prepare signed candidate
-    needs: [plan, build-release, build-bundled-bwrap]
+    # A candidate run is published only once the desktop plan accepted it. A
+    # run that builds does not depend on that plan.
+    needs: [plan, desktop-preflight, build-release, build-bundled-bwrap]
     if: >-
       ${{ !cancelled()
         && needs.plan.outputs.mode == 'publish'
-        && (needs.plan.outputs.source == 'candidate'
-          || (needs.build-release.result == 'success' && needs.build-bundled-bwrap.result == 'success')) }}
+        && ((needs.plan.outputs.source == 'candidate' && needs.desktop-preflight.result == 'success')
+          || (needs.plan.outputs.source == 'build'
+            && needs.build-release.result == 'success'
+            && needs.build-bundled-bwrap.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -746,6 +760,7 @@ jobs:
           run-id: ${{ needs.plan.outputs.run_id }}
           github-token: ${{ github.token }}
           path: candidate
+          digest-mismatch: error
 
       - name: Check the release candidate
         if: ${{ needs.plan.outputs.source == 'candidate' }}
@@ -754,14 +769,16 @@ jobs:
           COMMIT: ${{ needs.plan.outputs.commit }}
           VERSION: ${{ needs.plan.outputs.version }}
           RUN_ID: ${{ needs.plan.outputs.run_id }}
-          DESKTOP_RELEASE: ${{ vars.ORBIT_DESKTOP_RELEASE }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+          DESKTOP: ${{ needs.desktop-preflight.outputs.enabled }}
         run: |
           set -euo pipefail
-          desktop=(--desktop)
-          if [ "${DESKTOP_RELEASE:-}" = false ]; then desktop=(); fi
+          desktop=()
+          if [ "$DESKTOP" = true ]; then desktop=(--desktop); fi
           python3 scripts/release/release_candidate.py verify --dir candidate \
             --repository "$GITHUB_REPOSITORY" --commit "$COMMIT" --version "$VERSION" \
-            --run-id "$RUN_ID" ${desktop[@]+"${desktop[@]}"}
+            --run-id "$RUN_ID" --revision "$REVISION" \
+            --recipe scripts/build/build-bundled-bwrap.sh ${desktop[@]+"${desktop[@]}"}
           # The candidate's installer must be this commit's, byte for byte.
           cmp install.sh candidate/cli/install.sh
           mkdir -p dist
@@ -851,7 +868,7 @@ jobs:
       # publish-desktop takes these when build-desktop built nothing. The name
       # stays outside that job's `desktop-*` pattern.
       - name: Stage the candidate's desktop bundles
-        if: ${{ needs.plan.outputs.source == 'candidate' && vars.ORBIT_DESKTOP_RELEASE != 'false' }}
+        if: ${{ needs.plan.outputs.source == 'candidate' && needs.desktop-preflight.outputs.enabled == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate-desktop
@@ -1013,10 +1030,9 @@ jobs:
     if: >-
       ${{ !cancelled()
         && needs.desktop-preflight.outputs.enabled == 'true'
-        && (needs.build-desktop.result == 'success'
-          || (needs.build-desktop.result == 'skipped' && needs.plan.outputs.source == 'candidate'
-            && needs.desktop-preflight.outputs.macos == 'false'))
-        && (needs.publish-release.result == 'success' || needs.plan.outputs.mode == 'backfill') }}
+        && ((needs.plan.outputs.source == 'candidate' && needs.publish-release.result == 'success')
+          || (needs.build-desktop.result == 'success'
+            && (needs.publish-release.result == 'success' || needs.plan.outputs.mode == 'backfill'))) }}
     concurrency:
       group: ${{ github.workflow }}-publish-desktop-${{ needs.desktop-preflight.outputs.tag }}
       cancel-in-progress: false
@@ -1033,7 +1049,7 @@ jobs:
       - name: Download desktop artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ needs.build-desktop.result == 'success' && 'desktop-*' || 'candidate-desktop' }}
+          pattern: ${{ needs.plan.outputs.source == 'candidate' && 'candidate-desktop' || 'desktop-*' }}
           path: dist
           merge-multiple: true
 

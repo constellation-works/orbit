@@ -366,20 +366,38 @@ gh run watch <run-id> --exit-status
 
 The run is titled `release candidate <X.Y.Z> <commit>`. `agent-main` may have moved past the release commit; the commit only has to be on it. The run builds the four CLI archives, the bundled Bubblewrap and the Linux desktop bundles, runs each archive on its own platform, and keeps every file with its digest in the `orbit-release-candidate` artifact. It holds no signing or publishing secret and publishes nothing. `install.sh` requires a signature, so it first runs on these files in the tag run.
 
-GitHub keeps the artifact for 14 days, or less where the repository's retention limit is shorter. Starting the candidate again is a retry: the newest run started on `agent-main` for the commit is the only one the tag run reads, and re-running a run's failed jobs keeps that run.
+GitHub keeps the artifact for 14 days, or less where the repository's retention limit is shorter.
+
+**Never re-run a candidate run, and never re-run its failed jobs.** A candidate counts only from its first attempt. To retry, start a new one with the same inputs; the tag run reads only the newest run started on `agent-main` for the commit.
+
+Do not build a candidate when:
+
+- `agent-main` holds another `release.yml` or `scripts/release/release_candidate.py` than the release commit. The candidate run refuses at its start, and the release builds in the tag run.
+- Desktop releases are on and all six Apple secrets are set. A candidate holds no signed macOS bundle, so the tag run would refuse it.
 
 ### 10. Tag and publish
 
 With a candidate, do these in order: confirm that the newest candidate run for the release commit is green, tag, then watch the tag run. Its `Plan release` job logs `source=candidate` when it takes those files and `source=build` when the commit has no candidate.
 
-The tag run takes a candidate only when all of these hold: the same commit and version as the tag, a `release.yml` run started by hand on `agent-main`, completed and successful, its artifact present and unexpired, every required asset there and every digest as recorded. It then writes and signs the checksum manifest over exactly those files, runs `verify-install` on every target and publishes. A candidate for the commit that only half fits stops the run before anything is signed, and the message names what does not fit. Files of a candidate and of a new build are never mixed.
+The tag run takes a candidate only when all of these hold:
 
-The macOS desktop bundle is signed and notarized, so no candidate holds it. While the Apple secrets are set, the tag run builds the whole desktop set itself and leaves the candidate's Linux bundles unused.
+- the same commit and version as the tag;
+- a `release.yml` run started by hand on `agent-main`, on its first attempt, completed and successful;
+- the run used the same `release.yml` and `release_candidate.py` as the tagged commit holds;
+- its artifact is present and unexpired, and every file has its recorded digest;
+- it holds exactly the release assets, with the Bubblewrap and libcap sources the tagged build script pins by name and hash;
+- it recorded the same desktop choice (`ORBIT_DESKTOP_RELEASE`) as the tag run sees.
+
+It then writes and signs the checksum manifest over exactly those files, runs `verify-install` on every target and publishes. A candidate for the commit that only half fits stops the run before anything is signed, and the message names what does not fit. The run also stops when it cannot list every release run, because only a complete list shows that the commit has no candidate. Files of a candidate and of a new build are never mixed.
+
+The macOS desktop bundle is signed and notarized, so no candidate holds it. A tag run that has a candidate and would build macOS therefore stops in `Plan desktop bundles`, before anything is signed. A desktop backfill is not affected.
 
 If the tag run stops at a candidate:
 
 - **Still running:** wait for it, then **Re-run all jobs** on the tag run.
+- **List of runs not certain to be complete:** **Re-run all jobs**.
 - **Failed, expired or otherwise unfit:** either start a new candidate, wait for it and re-run all jobs, or delete every candidate run for the commit (`gh run delete <run-id>`) and re-run all jobs, which builds as a release without a candidate does.
+- **Apple secrets set:** delete every candidate run for the commit and re-run all jobs.
 
 After the PR merges, tag its merge commit on `agent-main`. This keeps the tag
 on the preparation commit even if later development commits reach the branch:
