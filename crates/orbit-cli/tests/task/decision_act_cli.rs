@@ -757,6 +757,9 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
     // DEL, C1, bidi and invisible characters in question, act input and target
     // title renders safely with visible escapes and intact Orbit call account,
     // while `--json` preserves the stored text byte-exact.
+    let second = add_task("Other design", None);
+    let why_prefix = "a".repeat(160);
+    let long_reason = format!("{why_prefix} details kept in the original reasons");
     let question = format!("Withdraw {TERMINAL_ATTACK_PAYLOAD}?");
     let input_note = format!("Withdrawn {TERMINAL_ATTACK_PAYLOAD}");
     let raise_input = serde_json::json!({
@@ -768,6 +771,9 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
             {"label": LABEL, "consequence": "Nothing is lost.", "recommended": true, "acts": [
                 {"kind": "orbit", "tool": "orbit.task.update",
                  "input": {"id": target, "status": "rejected", "note": input_note},
+                 "reason": long_reason},
+                {"kind": "orbit", "tool": "orbit.task.update",
+                 "input": {"id": second, "status": "rejected"},
                  "reason": "The expectations proposal replaced it."},
             ]},
             {"label": "Leave it", "consequence": "The task stays queued."},
@@ -790,6 +796,11 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
     assert_card_terminal_safe(&card);
     let escaped_payload = orbit_types::plugin::escape_terminal_control(TERMINAL_ATTACK_PAYLOAD);
     let expected_parts = [
+        "Approve these calls?".to_string(),
+        format!("What happens: Rejects {target}"),
+        format!("Why: “{why_prefix}…” (codex’s words, not checked by Orbit)"),
+        format!("What happens: Rejects {second}"),
+        "Exact call and instructions".to_string(),
         "tool: orbit.task.update".to_string(),
         "command: orbit task update".to_string(),
         format!("id: \"{target}\""),
@@ -804,8 +815,10 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
         format!("preview: Rejects {target}"),
         "dry run: would be admitted".to_string(),
         "approval: operator — ".to_string(),
+        format!("id: \"{second}\""),
         "The raiser's words (raised by codex). Orbit did not write or check these:".to_string(),
         format!("question: Withdraw {escaped_payload}?"),
+        format!("reason for call 1: {long_reason}"),
     ];
     let mut from = 0;
     for part in &expected_parts {
@@ -815,8 +828,15 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
         from += at + part.len();
     }
 
+    let detail = card.find("Exact call and instructions").unwrap();
+    assert!(!card[..detail].contains("details kept in the original reasons"));
+
     let shown_json = fixture.json(&["decision", "show", &request_id, "--json"]);
     assert_eq!(shown_json["summary"], question, "{shown_json}");
+    let calls = shown_json["answers"][0]["acts"].as_array().unwrap();
+    assert_eq!(calls[0]["summary"]["why"], format!("{why_prefix}…"));
+    assert_eq!(calls[0]["reason"], long_reason);
+    assert_eq!(calls[1]["summary"]["task"]["id"], second);
     assert_eq!(
         shown_json["answers"][0]["acts"][0]["input"]["note"], input_note,
         "{shown_json}"

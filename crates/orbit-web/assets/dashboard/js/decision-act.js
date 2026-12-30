@@ -523,19 +523,20 @@ function summaryTask(task, linkTask) {
 
 function summaryRows(act, answer, asker, linkTask) {
   const list = el("dl", { class: "act-summary-rows" });
-  list.append(...row("What happens", actEffect(act)));
+  const append = (label, value) => list.append(el("div", {}, row(label, value)));
+  append("What happens", actEffect(act));
   const target = summaryTask(act.summary?.task, linkTask);
-  if (target) list.append(...row("Task", target));
+  if (target) append("Task", target);
   const command = act.summary?.command;
-  if (command?.where) list.append(...row("Where", command.where));
-  if (command?.time_limit) list.append(...row("Time limit", command.time_limit));
-  list.append(...row("Undo", answer.undo?.sentence || "Orbit can’t tell."));
+  if (command?.where) append("Where", command.where);
+  if (command?.time_limit) append("Time limit", command.time_limit);
+  append("Undo", answer.undo?.sentence || "Orbit can’t tell.");
   const why = act.summary?.why;
   if (why) {
-    list.append(...row("Why", el("div", { class: "act-summary-why" }, [
+    append("Why", el("div", { class: "act-summary-why" }, [
       el("q", { text: why }),
       el("small", { text: `${asker}’s words, not checked by Orbit` }),
-    ])));
+    ]));
   }
   return list;
 }

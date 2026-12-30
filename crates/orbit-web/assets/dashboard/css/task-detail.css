@@ -2258,16 +2258,19 @@ input.field-editor-input {
 .act-summary-option { display: grid; gap: var(--space-8); min-width: 0; }
 .act-summary-rows {
   display: grid;
-  grid-template-columns: minmax(76px, 22%) minmax(0, 1fr);
-  align-items: baseline;
+  grid-template-columns: max-content minmax(0, 1fr);
   column-gap: var(--space-12);
   margin: 0;
 }
-.act-summary-rows > :is(dt, dd) {
+.act-summary-rows > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
   padding-block: var(--space-10);
   border-top: 1px solid var(--border);
 }
-.act-summary-rows > dd { line-height: 1.45; }
+.act-summary-rows dd { line-height: 1.45; }
 .act-summary-task, .act-summary-why { display: grid; gap: var(--space-4); }
 .act-summary-task > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-6); }
 .act-summary-task-link { color: var(--accent); }
