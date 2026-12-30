@@ -137,6 +137,9 @@ an operator approval or release path above applies. An exact native retry
 settles from the recorded passing proof alone, without operator approval, even
 if later forge results differ.
 
-Only interrupted completion and replacement settlement verify the merged head's
-live checks; there, missing or inconclusive proof refuses settlement until
-passing proof exists on that exact head.
+On external-merge settlement, four unclaimed routes verify the merged head's
+live checks — interrupted completion, a pull request preserved by a requeue
+for a `backlog` task, replacement settlement, and a linked delivery — plus a
+stopped `handed_off` claim with completion authority intact when its report
+owes `required_checks` or `bubblewrap_tests`. There, missing or inconclusive
+proof refuses settlement until passing proof exists on that exact head.
