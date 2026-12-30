@@ -11,6 +11,7 @@ use super::clean_tree::Verifier;
 use super::no_diff::{self, NoDiff};
 use super::retry_lineage::retry_chain_to;
 use super::tagged_no_diff;
+use super::with_context;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
@@ -127,7 +128,7 @@ pub(in crate::executor::automation::vcs) fn verify_clean_tree<
                 base_sha,
                 &supplied,
             )
-            .map_err(|error| OrbitError::Execution(format!("{no_diff_error}; {error}")))
+            .map_err(|error| with_context(&no_diff_error, error))
         }
         Err(error @ OrbitError::InvalidInput(_)) => {
             Err(OrbitError::Execution(format!("{no_diff_error}; {error}")))

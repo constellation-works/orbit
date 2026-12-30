@@ -25,7 +25,8 @@ use crate::executor::automation::vcs::git;
 #[derive(Clone, Copy)]
 pub(super) enum ScopeChange {
     /// The implement-side commit step: the agent's evidence is wrong, so the
-    /// step fails.
+    /// step fails. Comments appended after capture are the exception: they
+    /// make the evidence stale, see [`comments_appended_since`].
     Fails,
     /// The owner's recheck at acceptance or landing: the evidence went stale,
     /// a refusal that parks the run.
@@ -97,6 +98,30 @@ pub(super) fn scope_mismatch_after_run_widening<H: RunLifecycle + ?Sized>(
         return Ok(None);
     }
     Ok(Some(restored))
+}
+
+/// Whether `reported` is the scope `task` had when only comments were appended
+/// after it was captured: every other key matches, and the reported comments
+/// are exactly the first comments of `comments`, with at least one more. A
+/// changed, summarized or reordered comment is not an append.
+pub(super) fn comments_appended_since(
+    reported: &Value,
+    task: &Task,
+    comments: &[orbit_types::task::TaskComment],
+    supplied_regression_from: &[String],
+) -> bool {
+    let Some(recorded) = reported.get("comments").and_then(Value::as_array) else {
+        return false;
+    };
+    if recorded.len() >= comments.len() {
+        return false;
+    }
+    already_landed_scope_matches(
+        reported,
+        task,
+        &comments[..recorded.len()],
+        supplied_regression_from,
+    )
 }
 
 /// The task with this run's `git_commit` widening selectors removed.
