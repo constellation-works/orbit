@@ -241,7 +241,16 @@ pub(crate) fn check_verified_close(rt: &Run, observed: &Task) -> Result<(), Orbi
     if let Some(reason) = open_settlement_decision(&task, &history) {
         return Err(refusal::refused(&task.id, &reason));
     }
-    if task.updated_at != observed.updated_at || task.status != observed.status {
+    if task.status != observed.status {
+        return Err(refusal::refused(
+            &task.id,
+            &format!(
+                "its status changed to '{}' after the merge was matched",
+                task.status
+            ),
+        ));
+    }
+    if task.updated_at != observed.updated_at {
         return Err(refusal::refused(
             &task.id,
             "its delivery changed after the merge was matched",
