@@ -1415,6 +1415,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
             automatic_repair_spent: false,
             automatic_retries_spent: false,
             operator_approved: false,
+            approved_hold: None,
             owner_distributed_completion_done: false,
             earlier_recorded_pull_requests: Vec::new(),
         },

@@ -6,7 +6,7 @@ use orbit_store::contract::{
 };
 #[cfg(feature = "test-support")]
 use orbit_types::workflow::handoff::LandingStartRequest;
-use orbit_types::workflow::handoff::{HandoffCandidate, TaskHandoff};
+use orbit_types::workflow::handoff::TaskHandoff;
 
 use crate::app::port::JobDrain;
 use crate::app::port::ReviewLandingDispatch;
@@ -118,8 +118,7 @@ pub(crate) fn approve_task_handoff(
     rt: &Run,
     context: &ClaimInvocation,
     request_id: &str,
-    handoff_id: String,
-    candidate: HandoffCandidate,
+    approval: &ClaimMutation,
     observation: HandoffObservation,
 ) -> Result<ClaimMutationResult, OrbitError> {
     let context = context.clone().with_handoff_observation(observation);
@@ -127,15 +126,13 @@ pub(crate) fn approve_task_handoff(
         rt.host(),
         Some(&context),
         request_id,
-        &ClaimMutation::ApproveHandoff {
-            handoff_id,
-            candidate,
-        },
+        approval,
         || task::guard_open_approval_decision(rt, &task::get_task(rt.stored(), context.task_id())?),
-    )?
-    .result;
-    ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
-    Ok(result)
+    )?;
+    if result.committed || !matches!(approval, ClaimMutation::ApproveHeldPullRequest { .. }) {
+        ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
+    }
+    Ok(result.result)
 }
 
 pub(crate) fn revoke_task_handoff(

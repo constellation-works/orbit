@@ -27,6 +27,7 @@ enum PreparedWrite {
     Approve {
         handoff_id: String,
         expected: super::ExpectedCandidate,
+        held_pull_request: Option<Box<orbit_types::workflow::handoff::HeldPullRequest>>,
         request_id: String,
     },
     Retry {
@@ -69,13 +70,15 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
             PreparedWrite::Approve {
                 handoff_id,
                 expected,
+                held_pull_request,
                 request_id,
-            } => super::handoff::approve_handoff_as_operator(
+            } => super::handoff::approve_dashboard_handoff(
                 runtime,
                 &handoff_id,
                 &expected,
                 OPERATOR_ACTOR,
                 &format!("dashboard-approve:{handoff_id}:{request_id}"),
+                held_pull_request,
             ),
             PreparedWrite::Retry { request } => ReviewLandingDispatch(runtime)
                 .retry_handoff_as_operator(
@@ -153,13 +156,18 @@ fn prepare(write: DashboardWrite) -> (&'static GovernedOperation, String, Value,
         DashboardWrite::ApproveHandoff {
             handoff_id,
             expected,
+            held_pull_request,
             request_id,
         } => {
-            let arguments = json!({
+            let mut arguments = json!({
                 "handoff_id": handoff_id,
                 "candidate": expected.candidate_commit,
                 "base": expected.base_commit,
             });
+            if let Some(shown) = &held_pull_request {
+                arguments["pull_request"] = json!(shown.number);
+                arguments["held_attempt"] = json!(shown.attempt);
+            }
             let target = handoff_id.clone();
             (
                 &DASHBOARD_HANDOFF_APPROVE,
@@ -167,6 +175,7 @@ fn prepare(write: DashboardWrite) -> (&'static GovernedOperation, String, Value,
                 arguments,
                 PreparedWrite::Approve {
                     handoff_id,
+                    held_pull_request,
                     expected,
                     request_id,
                 },

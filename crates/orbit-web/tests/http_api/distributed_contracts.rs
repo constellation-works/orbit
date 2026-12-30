@@ -553,9 +553,16 @@ fn handoff_approval_respects_open_revision_decisions() {
     isolated(
         "distributed_contracts::handoff_approval_respects_open_revision_decisions",
         || {
-            for has_decision in [true, false] {
-                let fixture = Fixture::new();
+            for (has_decision, held) in [(true, false), (false, false), (true, true), (false, true)]
+            {
+                let fixture = if held {
+                    Fixture::new()
+                        .with_workspace_config("[workflow]\ndistributed_completion = 'done'\n")
+                } else {
+                    Fixture::new()
+                };
                 let runtime = &fixture.runtime;
+                let hold = json!({"rule":"security", "field":"tags", "pattern":"security", "matched":"security", "run_id":"held-1"});
                 let task = task::add_task(
                     runtime,
                     TaskAddParams {
@@ -606,6 +613,27 @@ fn handoff_approval_respects_open_revision_decisions() {
                     "agent_request".into(),
                     Utc::now(),
                 );
+                if held {
+                    let event = TaskHistoryEntry::new(
+                        Utc::now(),
+                        "system",
+                        orbit_types::workflow::COMPLETION_HELD_EVENT,
+                    )
+                    .with_decision(Some(
+                        orbit_types::task::TaskDecision::CompletionHeld(
+                            serde_json::from_value(hold.clone()).unwrap(),
+                        ),
+                    ));
+                    orbit_core::test_support::EngineHost::new(runtime)
+                        .apply_task_automation_update(
+                            &task.id,
+                            TaskAutomationUpdate {
+                                append_history: vec![event],
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                }
                 if has_decision {
                     orbit_core::test_support::EngineHost::new(runtime)
                         .apply_task_automation_update(
@@ -694,6 +722,30 @@ fn handoff_approval_respects_open_revision_decisions() {
                     );
                     let accepted = json!({"handoff_id":"handoff-fixture", "handoff":handoff,
                         "required_commands":[], "accepted_at":now});
+                    if held {
+                        for (kind, payload) in [
+                            (
+                                "distributed-handoff-authorization-v1",
+                                json!({
+                                "authorization_id":"prior","handoff_id":"handoff-fixture","claim_id":"claim-fixture",
+                                "workspace_id":workspace,"task_id":task.id,"candidate":candidate,
+                                "approver":"workspace","created_at":now,"source":{"kind":"owner_policy",
+                                    "reference":"workspace-config:workflow.distributed_completion"}}),
+                            ),
+                            (
+                                "distributed-landing-start-v1",
+                                json!({"authorization_id":"prior","handoff_id":"handoff-fixture","state":"pending","created_at":now}),
+                            ),
+                            (
+                                "distributed-landing-attempt-v1",
+                                json!({"authorization_id":"prior","handoff_id":"handoff-fixture",
+                                "claim_id":"claim-fixture","task_id":task.id,"attempt":1,"state":"stopped","job_run_id":"held-1","created_at":now,"updated_at":now}),
+                            ),
+                        ] {
+                            conn.execute("INSERT INTO task_coordination_rows (workspace_id,kind,row_id,payload_json,journal_id,created_at) VALUES (?1,?2,'handoff-fixture',?3,'fixture',?4)",
+                                (&workspace,kind,payload.to_string(),&now)).unwrap();
+                        }
+                    }
                     for (kind, id, payload) in [
                         (
                             "distributed-handoff-v1",
@@ -726,11 +778,85 @@ fn handoff_approval_respects_open_revision_decisions() {
                     task::get_task_comments(runtime.stored(), &task.id).unwrap(),
                 )
                 .unwrap();
-                let server = fixture.server(true);
                 let uri =
                     "/api/distributed/handoffs/handoff-fixture/approve?workspace=ws_http_fixture";
-                let body = json!({"expected_candidate_commit":"a".repeat(40),
+                let mut body = json!({"expected_candidate_commit":"a".repeat(40),
                     "expected_base_commit":"c".repeat(40), "request_id":"approve-1"});
+                #[cfg(unix)]
+                let bin = super::support::executable_stub_dir();
+                let server = if held {
+                    use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
+                    init_workspace_at_root(
+                        &orbit_common::Env::capture(),
+                        &fixture.global,
+                        InitOptions {
+                            global_only: true,
+                            refresh_defaults: true,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                    body["held_pull_request"] = json!({"number":42,"attempt":1,"hold":hold});
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let gh = bin.path().join("gh");
+                        let pull = json!({"number":42,"state":"OPEN","author":{"login":"worker"},"url":"https://github.com/owner/repo/pull/42","headRefOid":"a".repeat(40),"headRefName":"orbit/task","baseRefName":"agent-main",
+                            "isDraft":false,"mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"oid":"a".repeat(40),"statusCheckRollup":null}}]}});
+                        let answer = json!({"data":{"repository":{"pullRequest":pull}}});
+                        std::fs::write(&gh, format!("#!/bin/sh\necho '{answer}'\n")).unwrap();
+                        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700))
+                            .unwrap();
+                        // Ambient agent, resident and managed-run identities confer
+                        // no operator capability on a dashboard session.
+                        use std::ffi::OsStr;
+                        let agent = ("ORBIT_AGENT_NAME", OsStr::new("worker"));
+                        let run = ("ORBIT_RUN_ID", OsStr::new("run-fixture"));
+                        let managed = ("ORBIT_MANAGED_RUN_CONTEXT", OsStr::new("1"));
+                        for env in [
+                            vec![],
+                            vec![agent],
+                            vec![agent, run],
+                            vec![agent, run, managed],
+                        ] {
+                            let viewer = fixture.server_with_path_envs(false, bin.path(), &env);
+                            let refusal = viewer.send("POST", uri, body.clone());
+                            assert_eq!(refusal.status(), StatusCode::FORBIDDEN, "{env:?}");
+                        }
+                        let dashboard = fixture.server_with_path(true, bin.path());
+                        if !has_decision {
+                            for (key, value) in [
+                                ("state", "MERGED"),
+                                ("headRefOid", "moved"),
+                                ("baseRefName", "elsewhere"),
+                            ] {
+                                let mut stale = answer.clone();
+                                stale["data"]["repository"]["pullRequest"][key] = json!(value);
+                                std::fs::write(&gh, format!("#!/bin/sh\necho '{stale}'\n"))
+                                    .unwrap();
+                                assert!(
+                                    !dashboard
+                                        .send("POST", uri, body.clone())
+                                        .status()
+                                        .is_success(),
+                                    "{key}"
+                                );
+                            }
+                            std::fs::write(&gh, format!("#!/bin/sh\necho '{answer}'\n")).unwrap();
+                            let mut wrong = body.clone();
+                            wrong["expected_base_commit"] = json!("e".repeat(40));
+                            assert!(!dashboard.send("POST", uri, wrong).status().is_success());
+                            let mut wrong = body.clone();
+                            wrong["held_pull_request"]["hold"]["rule"] = json!("another rule");
+                            assert!(!dashboard.send("POST", uri, wrong).status().is_success());
+                        }
+                        dashboard
+                    }
+                    #[cfg(not(unix))]
+                    continue;
+                } else {
+                    fixture.server(true)
+                };
                 let count_authorizations = || {
                     let conn = store.connection();
                     let conn = conn.lock().unwrap();
@@ -770,7 +896,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                         )
                         .unwrap()
                     );
-                    assert_eq!(count_authorizations(), 0);
+                    assert_eq!(count_authorizations(), i64::from(held));
                     continue;
                 }
                 let response = server.send("POST", uri, body.clone());
@@ -778,9 +904,46 @@ fn handoff_approval_respects_open_revision_decisions() {
                 let approved: Value = response.json().unwrap();
                 assert!(status.is_success(), "{status}: {approved}");
                 assert_eq!(count_authorizations(), 1);
-                let replay = server.send("POST", uri, body);
+                let replay = server.send("POST", uri, body.clone());
                 assert!(replay.status().is_success());
                 assert_eq!(count_authorizations(), 1);
+                if held {
+                    body["request_id"] = json!("approve-2");
+                    assert!(!server.send("POST", uri, body.clone()).status().is_success());
+                    let read = |kind: &str| -> Value {
+                        let row:String=store.connection().lock().unwrap().query_row(
+                            "SELECT payload_json FROM task_coordination_rows WHERE workspace_id=?1 AND kind=?2 AND row_id='handoff-fixture'",
+                            (&workspace,kind),|row|row.get(0)).unwrap();
+                        serde_json::from_str(&row).unwrap()
+                    };
+                    let record = read("distributed-held-pr-approval-v1");
+                    assert_eq!(record["shown"]["hold"], hold);
+                    assert_eq!(record["previous_authorization_id"], "prior");
+                    assert_eq!(record["authorization"]["approver"], "human");
+                    assert_eq!(record["authorization"]["candidate"], candidate);
+                    assert_eq!(record["authorization"]["source"]["kind"], "operator");
+                    assert_eq!(
+                        read("distributed-handoff-authorization-v1")["source"]["kind"],
+                        "owner_policy"
+                    );
+                    let next = read("distributed-landing-attempt-v1");
+                    assert_eq!(next["attempt"], 2);
+                    assert!(next["job_run_id"].is_string(), "{next}");
+                    let withdraw = json!({"expected_candidate_commit":"a".repeat(40),
+                        "expected_base_commit":"c".repeat(40), "request_id":"withdraw-1",
+                        "reason":"Stop this landing"});
+                    let response =
+                        server.send("POST", &uri.replace("/approve", "/revoke"), withdraw);
+                    assert!(response.status().is_success(), "{:?}", response.text());
+                    assert_eq!(read("distributed-landing-start-v1")["state"], "revoked");
+                    body["request_id"] = json!("approve-after-withdraw");
+                    assert!(!server.send("POST", uri, body).status().is_success());
+                    assert_eq!(
+                        read("distributed-landing-attempt-v1")["job_run_id"],
+                        next["job_run_id"]
+                    );
+                    continue;
+                }
                 let console = body_json(get(
                     &server,
                     "/distributed/claims?workspace=ws_http_fixture&state=all&detail=true",

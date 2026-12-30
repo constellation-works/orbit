@@ -885,6 +885,20 @@ the ceiling.
 - Cost: a pass reads the forge for each held candidate past its backoff, including a spent one,
   because the ceiling is per head and only the forge names the head.
 
+## Approve one held pull request version
+
+### Context
+
+On 2026-12-30 the operator was asked, “Should ‘Approve and merge’ on a held pull request let Orbit merge that exact version?” The operator answered, “Yes, build it”.
+
+### Decision
+
+On an accepted follower handoff, a dashboard operator can answer the displayed completion hold. Keep the workspace authorization unchanged. Record the operator, handoff, pull request, candidate, base, stopped attempt and hold together with the reservation for its successor. Replaying the request cannot reserve another attempt. Withdrawing the workspace authorization also invalidates this approval.
+
+### Consequences
+
+An older owner that cannot read the additional record still enforces the hold. The landing checks the approved head and base, open decisions, required checks, review and other rules. It never updates the approved branch. After a verified merge, normal task settlement applies. A pull request already merged elsewhere follows external settlement.
+
 ## Task References
 
 - [ORB-12488] — authored this design folder for the pull-based multi-host drain.

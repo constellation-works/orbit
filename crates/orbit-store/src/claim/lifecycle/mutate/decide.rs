@@ -90,6 +90,26 @@ impl TaskCoordination {
                 state.last_event = "handoff_approved".into();
                 Ok(())
             }
+            ClaimMutation::ApproveHeldPullRequest {
+                handoff_id,
+                candidate,
+                shown,
+            } => {
+                let accepted =
+                    self.validate_operator_approval(auth, &decision.state, handoff_id, candidate)?;
+                self.approve_held_pull_request(
+                    auth,
+                    &decision.state,
+                    &accepted,
+                    shown,
+                    crate::claim::landing::LandingCommit {
+                        params: &mut decision.params,
+                        effects: &mut decision.handoff_effects,
+                    },
+                )?;
+                decision.state.last_event = "held_pull_request_approved".into();
+                Ok(())
+            }
             ClaimMutation::RevokeHandoff { handoff_id, reason } => {
                 self.decide_revoke_handoff(auth, handoff_id, reason, decision)
             }

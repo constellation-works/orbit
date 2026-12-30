@@ -84,7 +84,43 @@ pub(crate) fn evaluate_completion_hold(
     changed: &ChangedPaths,
     run_id: &str,
 ) -> Result<Option<CompletionHold>, OrbitError> {
-    for (index, rule) in rules.iter().enumerate() {
+    evaluate_rules(rules.iter().enumerate(), tasks, changed, run_id)
+}
+
+/// Re-evaluate every rule in its configured position. Only the exact match
+/// recorded on this task may be consumed, once, by the successor run.
+pub(super) fn remaining_hold(
+    rules: &[CompletionHoldRule],
+    task: &Task,
+    changed: &ChangedPaths,
+    run_id: &str,
+    mut approved: Option<&CompletionHold>,
+) -> Result<Option<CompletionHold>, OrbitError> {
+    let mut remaining = rules.iter().enumerate();
+    while let Some(hold) =
+        evaluate_rules(&mut remaining, std::slice::from_ref(task), changed, run_id)?
+    {
+        if !approved.take().is_some_and(|prior| {
+            let mut recorded = hold.clone();
+            recorded.run_id.clone_from(&prior.run_id);
+            if recorded.matched_task_id.as_deref() == Some(&task.id) {
+                recorded.matched_task_id = None;
+            }
+            &recorded == prior
+        }) {
+            return Ok(Some(hold));
+        }
+    }
+    Ok(None)
+}
+
+fn evaluate_rules<'a>(
+    rules: impl Iterator<Item = (usize, &'a CompletionHoldRule)>,
+    tasks: &[Task],
+    changed: &ChangedPaths,
+    run_id: &str,
+) -> Result<Option<CompletionHold>, OrbitError> {
+    for (index, rule) in rules {
         let label = rule.label(index);
         let hold = |field, pattern: String, matched: String, task: Option<&Task>| CompletionHold {
             rule: label.clone(),

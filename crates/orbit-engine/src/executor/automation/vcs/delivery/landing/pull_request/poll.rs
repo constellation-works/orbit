@@ -571,6 +571,17 @@ pub(in crate::executor::automation::vcs::delivery::landing) fn land_pull_request
         }
         let status = poll.read_status()?;
         let state = poll.observe_status(&status)?;
+        if context.approved_hold.is_some()
+            && (status.number != Some(poll.number)
+                || status.head_sha.as_deref() != Some(context.candidate.candidate.commit.as_str())
+                || status.base_branch.as_deref() != Some(context.candidate.landing_branch.as_str()))
+        {
+            return Err(poll.hold(
+                false,
+                DeliveryRefusal::EvidenceStale,
+                "the pull request no longer matches the approved version",
+            )?);
+        }
         if context.security_state_review_required
             && status
                 .head_sha

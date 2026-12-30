@@ -161,22 +161,7 @@ impl TaskCoordination {
                         if attempt.state != LandingAttemptState::Dispatched
                             || attempt.job_run_id.is_some()
                         {
-                            params.rows.push(row(
-                                HISTORY,
-                                &format!("{handoff_id}:{}", attempt.attempt),
-                                &attempt,
-                            )?);
-                            if attempt.waiting_gate() == Some(LandingWaitGate::TaskHeld) {
-                                attempt.held_attempts = attempt.held_attempts.saturating_add(1);
-                            }
-                            attempt.attempt = attempt
-                                .attempt
-                                .checked_add(1)
-                                .ok_or_else(|| invalid("landing attempt exhausted"))?;
-                            attempt.state = LandingAttemptState::Dispatched;
-                            attempt.job_run_id = None;
-                            attempt.evidence = None;
-                            attempt.created_at = now;
+                            advance_attempt(&mut attempt, params, now)?;
                         }
                     }
                     Some(run_id) => {
@@ -201,6 +186,38 @@ impl TaskCoordination {
             }
         }
         params.status_event = Some("landing_dispatched".into());
+        Ok(())
+    }
+
+    /// The held approval and its jobless successor are one journal commit.
+    /// Dispatch attaches a job by handoff and attempt number, also after a crash.
+    pub(in crate::claim) fn reserve_approved_landing(
+        &self,
+        prior: &HandoffAuthorization,
+        shown: &HeldPullRequest,
+        commit: LandingCommit<'_>,
+    ) -> Result<(), OrbitError> {
+        let id = &prior.handoff_id;
+        let stale = || OrbitError::claim_refused(ClaimRefusalKind::StaleClaim);
+        let old = self.attempt_row(id)?.ok_or_else(stale)?;
+        let mut attempt: LandingAttempt = decode(&old.payload_json)?;
+        if attempt.state != LandingAttemptState::Stopped
+            || attempt.handoff_id != *id
+            || attempt.task_id != prior.task_id
+            || attempt.claim_id != prior.claim_id
+            || attempt.authorization_id != prior.authorization_id
+            || attempt.attempt != shown.attempt
+            || attempt.job_run_id.as_deref() != Some(shown.hold.run_id.as_str())
+        {
+            return Err(stale());
+        }
+        let now = Utc::now();
+        advance_attempt(&mut attempt, commit.params, now)?;
+        attempt.updated_at = now;
+        commit
+            .effects
+            .replacements
+            .push((old, row(ATTEMPT, id, &attempt)?));
         Ok(())
     }
 
@@ -359,4 +376,28 @@ impl TaskCoordination {
             }
         })
     }
+}
+
+fn advance_attempt(
+    attempt: &mut LandingAttempt,
+    params: &mut TaskCoordinationCommitParams,
+    now: chrono::DateTime<Utc>,
+) -> Result<(), OrbitError> {
+    params.rows.push(row(
+        HISTORY,
+        &format!("{}:{}", attempt.handoff_id, attempt.attempt),
+        attempt,
+    )?);
+    if attempt.waiting_gate() == Some(LandingWaitGate::TaskHeld) {
+        attempt.held_attempts = attempt.held_attempts.saturating_add(1);
+    }
+    attempt.attempt = attempt
+        .attempt
+        .checked_add(1)
+        .ok_or_else(|| invalid("landing attempt exhausted"))?;
+    attempt.state = LandingAttemptState::Dispatched;
+    attempt.job_run_id = None;
+    attempt.evidence = None;
+    attempt.created_at = now;
+    Ok(())
 }

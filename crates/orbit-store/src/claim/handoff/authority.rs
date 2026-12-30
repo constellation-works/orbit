@@ -52,6 +52,23 @@ impl TaskCoordination {
         candidate: &HandoffCandidate,
         params: &mut TaskCoordinationCommitParams,
     ) -> Result<(), OrbitError> {
+        let accepted = self.validate_operator_approval(auth, state, handoff_id, candidate)?;
+        self.add_handoff_authorization(
+            &accepted,
+            &auth.machine_id,
+            HandoffAuthorizationSource::Operator,
+            params,
+        )?;
+        self.note_unreadable_report(&accepted, params)
+    }
+
+    pub(in crate::claim) fn validate_operator_approval(
+        &self,
+        auth: &ClaimInvocation,
+        state: &ClaimInspection,
+        handoff_id: &str,
+        candidate: &HandoffCandidate,
+    ) -> Result<AcceptedHandoff, OrbitError> {
         if !auth.operator
             || state.claim.phase != ExecutionClaimPhase::HandedOff
             || state.landing_invalidated
@@ -83,12 +100,14 @@ impl TaskCoordination {
             None,
             &observed.light_delivery,
         )?;
-        self.add_handoff_authorization(
-            &accepted,
-            &auth.machine_id,
-            HandoffAuthorizationSource::Operator,
-            params,
-        )?;
+        Ok(accepted)
+    }
+
+    pub(super) fn note_unreadable_report(
+        &self,
+        accepted: &AcceptedHandoff,
+        params: &mut TaskCoordinationCommitParams,
+    ) -> Result<(), OrbitError> {
         // Approval accepts a shortfall that can be read. An unreadable newest
         // report is named on the approval itself: the change may still land,
         // but the landing then leaves the task in `review` held on that

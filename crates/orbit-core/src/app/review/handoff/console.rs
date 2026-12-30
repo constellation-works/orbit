@@ -313,6 +313,7 @@ fn distributed_claim_console_filtered_at(
     }))
 }
 
+#[cfg(feature = "test-support")]
 /// Approve one named handoff as the owner operator.
 ///
 /// `expected` pins what the operator was looking at. It is compared against
@@ -328,8 +329,45 @@ pub fn approve_handoff_as_operator(
     approver: &str,
     request_id: &str,
 ) -> Result<serde_json::Value, OrbitError> {
+    approve_dashboard_handoff(rt, handoff_id, expected, approver, request_id, None)
+}
+
+pub(in crate::app::review) fn approve_dashboard_handoff(
+    rt: &Run,
+    handoff_id: &str,
+    expected: &ExpectedCandidate,
+    approver: &str,
+    request_id: &str,
+    held_pull_request: Option<Box<orbit_types::workflow::handoff::HeldPullRequest>>,
+) -> Result<serde_json::Value, OrbitError> {
     let (claim, accepted) = console_handoff(rt.stored(), handoff_id)?;
     expected.check(&accepted.handoff.candidate)?;
+    if let Some(shown) = held_pull_request.as_deref() {
+        let candidate = &accepted.handoff.candidate;
+        let stale = || OrbitError::claim_refused(ClaimRefusalKind::StaleClaim);
+        if candidate.delivery
+            != (orbit_types::workflow::handoff::HandoffDelivery::PullRequest {
+                number: shown.number,
+            })
+        {
+            return Err(stale());
+        }
+        // A press cannot settle a merge that already happened. Observe outside
+        // admission; the normal landing job pins the live version again.
+        let pull = rt
+            .host()
+            .task_pr_forge()
+            .handoff_landing_pull_request(&rt.base().paths().repo_root, shown.number)?
+            .ok_or_else(stale)?;
+        if pull.draft
+            || pull.blockers.pull.number != shown.number
+            || pull.blockers.head_sha != candidate.candidate.commit
+            || pull.blockers.pull.head_branch != candidate.source_branch
+            || pull.base_branch != candidate.landing_branch
+        {
+            return Err(stale());
+        }
+    }
     let observation = HandoffObservation {
         footprint_widening: accepted.handoff.footprint_widening.clone(),
         candidate: accepted.handoff.candidate.clone(),
@@ -351,14 +389,21 @@ pub fn approve_handoff_as_operator(
         claim.claim.claim_id.clone(),
         approver.to_string(),
     );
-    let result = super::accept::approve_task_handoff(
-        rt,
-        &context,
-        request_id,
-        accepted.handoff_id.clone(),
-        accepted.handoff.candidate.clone(),
-        observation,
-    )?;
+    let candidate = accepted.handoff.candidate.clone();
+    let handoff_id = accepted.handoff_id.clone();
+    let approval = match held_pull_request {
+        Some(shown) => ClaimMutation::ApproveHeldPullRequest {
+            handoff_id,
+            candidate,
+            shown,
+        },
+        None => ClaimMutation::ApproveHandoff {
+            handoff_id,
+            candidate,
+        },
+    };
+    let result =
+        super::accept::approve_task_handoff(rt, &context, request_id, &approval, observation)?;
     Ok(mutation_json(&accepted.handoff_id, &result))
 }
 

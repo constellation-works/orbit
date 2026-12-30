@@ -14,10 +14,13 @@ mod resident_recovery;
 pub(crate) use accept::accept_task_handoff_outcome;
 pub use accept::accepted_task_handoff;
 pub use candidate::ExpectedCandidate;
+pub(super) use console::approve_dashboard_handoff;
+#[cfg(feature = "test-support")]
+pub use console::approve_handoff_as_operator;
 pub use console::{DistributedClaimState, HandoffConsoleRefusal};
 pub use console::{
-    ObservedClaim, approve_handoff_as_operator, distributed_claim_console_filtered,
-    handoff_console_refusal, recover_claim_as_operator, revoke_handoff_as_operator,
+    ObservedClaim, distributed_claim_console_filtered, handoff_console_refusal,
+    recover_claim_as_operator, revoke_handoff_as_operator,
 };
 pub(crate) use inspection::{
     ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims, raw_claim_json,

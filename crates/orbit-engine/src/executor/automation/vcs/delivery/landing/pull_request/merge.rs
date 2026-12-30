@@ -45,6 +45,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         diagnose: bool,
     ) -> Result<RefreshStep, OrbitError> {
         let context = self.context;
+        // Updating the branch would create an unapproved version.
+        if context.approved_hold.is_some() {
+            return Ok(RefreshStep::None);
+        }
         let record_update = |answered: bool| {
             if answered {
                 context.record_answered_write();
@@ -470,6 +474,17 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         // only the head sha: a retarget, advance or policy change in the
         // seconds between this read and the merge request below is not
         // detected, and that window is accepted.
+        if context.approved_hold.is_some()
+            && !self.unreported.merge_base().is_some_and(|base| {
+                base.matches_base(&candidate.landing_branch, &candidate.base.commit)
+            })
+        {
+            return Err(self.hold(
+                false,
+                DeliveryRefusal::EvidenceStale,
+                "the pull request base no longer matches the approved version",
+            )?);
+        }
         if let Err(refusal) = confirm_merge_base(
             &read_view(host),
             &self.workspace,
