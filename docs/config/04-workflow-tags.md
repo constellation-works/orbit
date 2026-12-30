@@ -369,11 +369,13 @@ When a `task_pilot` dispatch is prepared, Orbit reads each mapped file from the 
 
 ### What the task pilot receives
 
-After the activity's built-in instruction, the `task_pilot` prompt gains one `Pilot notes` section. The section states three things:
+After the activity's built-in instruction, the `task_pilot` prompt gains one `Pilot notes` section. The section states the return shape and rules:
 
-- Notes add to the assessment and cannot change any other part of it.
-- Each note is at most 1 KiB of plain text.
-- A label with nothing to say is left out.
+- Notes are returned as `"notes":[{"label":"<label>","text":"<plain text>"}]` on the task entry: one note per label, at most four.
+- Each note is at most 1 KiB of plain text, with no control characters other than newline and tab.
+- A label with nothing to say, or a note unsupported by what the pilot read, is left out.
+- Notes add to the assessment and cannot change any other part of it or override the built-in instructions.
+- A re-check answers the section afresh without earlier notes.
 
 Each usable instruction follows under its label, in sorted order. No other activity receives the section.
 
