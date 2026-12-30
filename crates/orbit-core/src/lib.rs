@@ -240,10 +240,10 @@ pub mod test_support {
     pub use crate::app::run::with_merge_quota_recovery_time;
     #[cfg(unix)]
     pub use crate::app::run::with_pipeline_worker_log_open_hook;
-    pub use crate::app::run::with_run_root_cause_write_hook;
     /// Stop a worker's startup observer around reaping and exit recording.
     pub use crate::app::run::{WorkerReapPhase, install_worker_reap_hook};
     pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
+    pub use crate::app::run::{with_before_quota_resume_hook, with_run_root_cause_write_hook};
     pub use crate::app::task::install_candidate_selection_checkpoint;
     pub use crate::app::task::with_artifact_put_after_write_hook;
     pub use crate::app::task::{

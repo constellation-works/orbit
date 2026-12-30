@@ -108,6 +108,8 @@ pub(crate) use upgrade_resume::{
 };
 
 #[cfg(feature = "test-support")]
+pub use forge_hold_resume::with_before_quota_resume_hook;
+#[cfg(feature = "test-support")]
 pub use plan::observe_job_run_resumable_for_test;
 #[cfg(feature = "test-support")]
 pub use submit::with_merge_quota_recovery_time;

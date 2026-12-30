@@ -15,6 +15,8 @@ pub(crate) struct ResumePlan {
     pub(crate) source: JobRun,
     pub(crate) input: Value,
     pub(crate) attempt: u32,
+    /// The quota clock only admits the source's first retry.
+    pub(crate) first_retry_only: bool,
     /// Source checkpoints to seed the resumed run with, when the source has at
     /// least one successful top-level step. `None` degrades to a full replay.
     pub(crate) resume_state: Option<PipelineState>,

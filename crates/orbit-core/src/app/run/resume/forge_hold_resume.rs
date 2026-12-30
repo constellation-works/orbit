@@ -34,6 +34,7 @@ use orbit_types::workflow::{
     PrOpenGraphqlQuotaHold, SOURCE_REPAIR_KEY, is_claimed_run,
 };
 
+use super::submit::submit_first_resume;
 use crate::app::run::held_refusal;
 use crate::app::run::is_claimed_execution;
 use crate::app::run::read_run_state;
@@ -49,6 +50,16 @@ use crate::runtime::run::task_coupling::resumed_task_run_id;
 pub(crate) const FORGE_HOLD_RETRY_WINDOW: TimeDelta = TimeDelta::hours(2);
 
 const CLOCK_ACTOR: &str = "clock";
+
+#[cfg(feature = "test-support")]
+type QuotaResumeHook = Box<dyn FnOnce(&str)>;
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static BEFORE_QUOTA_RESUME: std::cell::Cell<Option<QuotaResumeHook>> = const {
+        std::cell::Cell::new(None)
+    };
+}
 
 /// What one clock pass did with forge-held runs.
 #[derive(Debug, Default)]
@@ -182,7 +193,11 @@ pub(crate) fn auto_resume_forge_held_runs(
                 continue;
             }
         }
-        match submit_resume_run(rt, &run.run_id, Some(CLOCK_ACTOR), None) {
+        #[cfg(feature = "test-support")]
+        if let Some(hook) = BEFORE_QUOTA_RESUME.take() {
+            hook(&run.run_id);
+        }
+        match submit_first_resume(rt, &run.run_id, CLOCK_ACTOR) {
             Ok(invoke) => {
                 tracing::info!(
                     target: "orbit.core.sweep",
@@ -203,6 +218,22 @@ pub(crate) fn auto_resume_forge_held_runs(
         }
     }
     Ok(tick)
+}
+
+/// Interleave a retry after the quota clock's eligibility checks on this thread.
+#[cfg(feature = "test-support")]
+pub fn with_before_quota_resume_hook<T>(
+    hook: impl FnOnce(&str) + 'static,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<QuotaResumeHook>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BEFORE_QUOTA_RESUME.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(BEFORE_QUOTA_RESUME.replace(Some(Box::new(hook))));
+    operation()
 }
 
 /// Shared liveness, single-resume and claim checks before the clock resumes a

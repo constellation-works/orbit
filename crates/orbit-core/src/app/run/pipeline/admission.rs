@@ -21,6 +21,7 @@ use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHo
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::refuse_resolved_repair;
 use crate::runtime::Base;
+use crate::runtime::ResumeAdmission;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::singular_task_id_from_input;
@@ -443,7 +444,13 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                         submitted_at,
                         Some(input.clone()),
                         &plan.source.run_id,
-                        !(source_repair && plan.resume_state.is_none()),
+                        if source_repair && plan.resume_state.is_none() {
+                            ResumeAdmission::NewDelivery
+                        } else if plan.first_retry_only {
+                            ResumeAdmission::FirstRetry
+                        } else {
+                            ResumeAdmission::ReuseDelivery
+                        },
                     )?,
                     None => jobs.insert_job_run(
                         job_name,
