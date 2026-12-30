@@ -271,3 +271,16 @@ pub(super) fn operation_tool_schema<V: 'static>(spec: &OperationSpec<V>) -> Tool
         additional_properties: Some(spec.additional_properties),
     }
 }
+
+/// Accept a logical identifier as a name in an approval preview.
+pub(super) fn preview_identifier(value: &str) -> Option<&str> {
+    (value.len() <= 96
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+    .then_some(value)
+}

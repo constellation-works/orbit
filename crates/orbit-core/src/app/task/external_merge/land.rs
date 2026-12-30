@@ -201,6 +201,27 @@ pub(crate) fn open_recorded_pull_requests(rt: &Host, task: &Task) -> Result<Vec<
     Ok(open)
 }
 
+/// The open delivery this tool can describe before the operator approves.
+pub(crate) fn observe_open_task_landing_pr(rt: &Run, task: Task) -> Option<u64> {
+    if task.status != TaskStatus::Review {
+        return None;
+    }
+    let carried = TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids().ok()?;
+    let anticipated =
+        anticipated_landing_evidence(&task::get_task_history(rt.stored(), &task.id).ok()?);
+    let candidate =
+        settlement_candidate(rt, task, &carried, &anticipated, SettlementStage::PreMerge).ok()?;
+    if candidate.revoked.is_some()
+        || super::waiting::manual_merge_pending(rt, &candidate.task).ok()?
+    {
+        return None;
+    }
+    match open_delivery_pull_request(rt.host(), &candidate).ok()? {
+        OpenDelivery::One { number, .. } => Some(number),
+        OpenDelivery::None | OpenDelivery::Several(_) => None,
+    }
+}
+
 /// Merge the delivery PR of the `review` task `id` and settle the task. A
 /// refusal, by Orbit or the forge, is a [`OrbitError::PolicyDenied`] starting
 /// with `TASK_LANDING_REFUSED`; any other error leaves the outcome unknown.

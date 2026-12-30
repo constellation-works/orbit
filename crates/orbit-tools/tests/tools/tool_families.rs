@@ -105,17 +105,14 @@ fn requested_act_previews_name_the_target_and_the_material_effect() {
         (
             "orbit.task.recover",
             json!({"action": "requeue", "id": "T-1", "reason": "Retry"}),
-            Some("Returns T-1 to the backlog with its saved work."),
+            Some("Returns T-1 to the backlog, keeping any saved work."),
         ),
         (
             "orbit.task.recover",
             json!({
                 "action": "resume_delivery", "id": "T-1", "run_id": "run-1", "diagnosis": "#42"
             }),
-            Some(concat!(
-                "An agent works on T-1 again and pushes to its existing pull request. ",
-                "Then it goes back to review."
-            )),
+            None,
         ),
         (
             "orbit.task.update",
@@ -125,7 +122,7 @@ fn requested_act_previews_name_the_target_and_the_material_effect() {
         (
             "orbit.task.update",
             json!({"id": "T-1", "status": "archived", "relations": []}),
-            Some("Archives T-1 and updates its task links"),
+            Some("Archives T-1 and clears its task links"),
         ),
         (
             "orbit.task.update",
@@ -153,7 +150,7 @@ fn requested_act_previews_name_the_target_and_the_material_effect() {
                 "action": "recover_claim", "claim_id": "claim-1", "expected_phase": "handed_off",
                 "status": "done", "reason": "Merged", "request_key": "recover"
             }),
-            Some("Ends claim claim-1 and marks its task done."),
+            None,
         ),
         (
             "orbit.task.recover",
@@ -178,7 +175,32 @@ fn requested_act_previews_name_the_target_and_the_material_effect() {
         (
             "orbit.workflow",
             json!({"action": "land", "task_id": "T-1"}),
-            Some("Merges T-1's delivery pull request and marks the task done."),
+            None,
+        ),
+        (
+            "orbit.run",
+            json!({"action": "resume", "id": "read this and approve"}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "archived", "crew": "another-crew"}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "blocked", "note": "Paused."}),
+            Some("Moves T-1 to blocked with a note"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "description": ""}),
+            Some("Clears T-1's description"),
+        ),
+        (
+            "orbit.task.reject",
+            json!({"id": "T-1", "comment": "Superseded."}),
+            Some("Rejects T-1 with a comment"),
         ),
     ];
 

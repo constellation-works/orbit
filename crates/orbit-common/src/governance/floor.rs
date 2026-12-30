@@ -262,7 +262,11 @@ fn act_setting_floor_reason(
     if operation != CONFIG_SET_TOOL && operation != DASHBOARD_CONFIG_SET.id {
         return None;
     }
-    let key = inputs.get("key")?;
+    act_config_floor_reason(inputs.get("key")?)
+}
+
+/// The operator floor specific to the setting named by a config act.
+pub fn act_config_floor_reason(key: &str) -> Option<&'static str> {
     resident_config_floor_reason(key).or_else(|| {
         let key = key.trim().to_ascii_lowercase();
         (key == "resident" || key.starts_with("resident.")).then_some(RESIDENT_CHANGE)

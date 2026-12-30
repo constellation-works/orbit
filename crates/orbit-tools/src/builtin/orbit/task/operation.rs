@@ -27,7 +27,7 @@ use serde_json::Value;
 use super::guarded;
 use crate::builtin::orbit;
 use crate::builtin::orbit::domain_control::{bounded, bounded_read, mode_field_error};
-use crate::builtin::orbit::operation::GuardedModes;
+use crate::builtin::orbit::operation::{GuardedModes, preview_identifier};
 use crate::builtin::orbit::{apply_session_orchestrator_default, resolve_workspace_argument};
 use crate::{OrbitBuiltinAction, ToolContext};
 
@@ -427,10 +427,19 @@ impl GuardedModes for TaskVerb {
     }
 
     fn preview(self, input: &Value) -> Option<String> {
-        let task_id = || orbit_common::governance::task::task_id_alias_str(input);
+        let task_id =
+            || preview_identifier(orbit_common::governance::task::task_id_alias_str(input)?);
         match self {
             TaskVerb::Update => task_update_preview(task_id()?, input),
-            TaskVerb::Reject => Some(format!("Rejects {}", task_id()?)),
+            TaskVerb::Reject => {
+                let id = task_id()?;
+                let comment = if input.get("comment").is_some() {
+                    " with a comment"
+                } else {
+                    ""
+                };
+                Some(format!("Rejects {id}{comment}"))
+            }
             TaskVerb::Requeue => {
                 let id = task_id()?;
                 if input.get("discard_candidate").and_then(Value::as_bool) == Some(true) {
@@ -439,26 +448,13 @@ impl GuardedModes for TaskVerb {
                         and returns the task to the backlog."
                     ))
                 } else {
-                    Some(format!("Returns {id} to the backlog with its saved work."))
+                    Some(format!(
+                        "Returns {id} to the backlog, keeping any saved work."
+                    ))
                 }
             }
-            TaskVerb::ResumeDelivery => Some(format!(
-                "An agent works on {} again and pushes to its existing pull request. \
-                Then it goes back to review.",
-                task_id()?
-            )),
             TaskVerb::Repilot if input["force"] != true && input["full"] != true => {
                 Some(format!("Requests a new assessment of {}.", task_id()?))
-            }
-            TaskVerb::RecoverClaim => {
-                let claim = input.get("claim_id")?.as_str()?;
-                match input.get("status")?.as_str()? {
-                    "backlog" => Some(format!(
-                        "Ends claim {claim} and returns its task to the backlog."
-                    )),
-                    "done" => Some(format!("Ends claim {claim} and marks its task done.")),
-                    _ => None,
-                }
             }
             TaskVerb::Add
             | TaskVerb::Show
@@ -472,6 +468,8 @@ impl GuardedModes for TaskVerb {
             | TaskVerb::LocksRelease
             | TaskVerb::ReviewReset
             | TaskVerb::Repilot
+            | TaskVerb::ResumeDelivery
+            | TaskVerb::RecoverClaim
             | TaskVerb::BlockTriage
             | TaskVerb::ReconcileReview
             | TaskVerb::RetryHandoff
@@ -502,7 +500,8 @@ fn validate_add_input(input: &Value) -> Result<(), OrbitError> {
 /// unrecognized field leaves the whole call visible for the operator to read.
 fn task_update_preview(id: &str, input: &Value) -> Option<String> {
     let mut actions = Vec::new();
-    let mut fields = Vec::new();
+    let mut edits = Vec::new();
+    let mut clears = Vec::new();
     if let Some(status) = input.get("status") {
         let status = status.as_str()?.trim().to_ascii_lowercase();
         let status = status.parse::<TaskStatus>().ok()?;
@@ -514,40 +513,56 @@ fn task_update_preview(id: &str, input: &Value) -> Option<String> {
             status => format!("Moves {id} to {}", status.cli_name()),
         });
     }
-    for field in input.as_object()?.keys().map(String::as_str) {
-        match field {
+    for (key, value) in input.as_object()? {
+        let key = key.as_str();
+        let field = match key {
             "id" | "task_id" | "workspace" | "host" | "status" | "note" | "request_id"
             | "expected_revision" => continue,
-            "comment" => actions.push(if actions.is_empty() {
-                format!("Adds a comment to {id}")
-            } else {
-                "adds a comment".into()
-            }),
-            "acceptance_criteria" => fields.push("acceptance criteria"),
-            "context_files" => fields.push("context files"),
-            "execution_summary" => fields.push("execution summary"),
-            "pr_status" => fields.push("recorded pull request status"),
-            "relations" => fields.push("task links"),
-            "description" | "plan" | "priority" | "complexity" | "title" | "type" | "crew" => {
-                fields.push(field);
+            "comment" => {
+                actions.push(if actions.is_empty() {
+                    format!("Adds a comment to {id}")
+                } else {
+                    "adds a comment".into()
+                });
+                continue;
             }
+            "acceptance_criteria" => "acceptance criteria",
+            "context_files" => "context files",
+            "execution_summary" => "execution summary",
+            "pr_status" => "recorded pull request status",
+            "relations" => "task links",
+            "description" | "plan" | "priority" | "complexity" | "title" | "type" => key,
             _ => return None,
+        };
+        if value.as_str().is_some_and(|value| value.trim().is_empty())
+            || value.as_array().is_some_and(Vec::is_empty)
+            || value.is_null()
+        {
+            clears.push(field);
+        } else {
+            edits.push(field);
         }
     }
-    if !fields.is_empty() {
-        let fields = fields.join(", ");
-        actions.push(if actions.is_empty() {
-            format!("Updates {id}'s {fields}")
-        } else {
-            format!("updates its {fields}")
-        });
+    for (verb, first_verb, fields) in [("updates", "Updates", edits), ("clears", "Clears", clears)]
+    {
+        if !fields.is_empty() {
+            let fields = fields.join(", ");
+            actions.push(if actions.is_empty() {
+                format!("{first_verb} {id}'s {fields}")
+            } else {
+                format!("{verb} its {fields}")
+            });
+        }
     }
-    match actions.as_slice() {
-        [] => None,
-        [action] => Some(action.clone()),
-        [first, second] => Some(format!("{first} and {second}")),
-        [first, second, third] => Some(format!("{first}, {second}, and {third}")),
-        _ => None,
+    let first = actions.first_mut()?;
+    if input.get("note").is_some() {
+        first.push_str(" with a note");
+    }
+    let last = actions.pop()?;
+    match actions.len() {
+        0 => Some(last),
+        1 => Some(format!("{} and {last}", actions[0])),
+        _ => Some(format!("{}, and {last}", actions.join(", "))),
     }
 }
 
