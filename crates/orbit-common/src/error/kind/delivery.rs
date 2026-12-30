@@ -193,14 +193,6 @@ impl ProviderReadThrottle {
     }
 }
 
-/// Whether `reset` lies after `now` and is an instant the host can represent.
-#[must_use]
-pub fn is_usable_reset(reset: u64, now: u64) -> bool {
-    reset > now
-        && i64::try_from(reset)
-            .is_ok_and(|seconds| chrono::DateTime::from_timestamp(seconds, 0).is_some())
-}
-
 /// The credential binding and reset of a delivery request refused by the local
 /// GitHub core quota guard. Provider diagnostics cannot construct this evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,4 +205,12 @@ pub struct GithubCoreQuotaHold {
     /// The hold to preserve when the current delivery cannot reuse its prefix.
     #[serde(skip)]
     pub fallback: Option<orbit_types::workflow::DeliveryRefusal>,
+}
+
+/// Whether `reset` lies after `now` and is an instant the host can represent.
+#[must_use]
+pub fn is_usable_reset(reset: u64, now: u64) -> bool {
+    reset > now
+        && i64::try_from(reset)
+            .is_ok_and(|seconds| chrono::DateTime::from_timestamp(seconds, 0).is_some())
 }
