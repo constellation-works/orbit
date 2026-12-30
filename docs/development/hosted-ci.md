@@ -45,7 +45,9 @@ On open pull requests, `.github/workflows/ci.yml` splits the full `make ci` gate
 
 ### Live PR state gate
 
-Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
+Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`, with the two macOS exceptions below. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
+
+`ci-macos.yml` and `desktop-macos.yml` omit `Live PR state` (`MAC_WORKFLOWS` in [test-pr-state-workflows.py](../../scripts/ci/test-pr-state-workflows.py) exempts them): their jobs run only on a pull request labeled `mac-ci` or on manual dispatch, so they need no live state read on every pull request.
 
 In `ci.yml`, `desktop.yml`, `website-check.yml`, and `security-review-record.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
 
@@ -367,26 +369,28 @@ gh workflow run windows-check.yml --ref agent-main
 
 ## Get a completed result for a chosen agent-main SHA
 
-The release runbook ([RB-15](../runbooks/RB-15-release.md)) deploys only an exact `agent-main` SHA with a completed successful `CI` result, plus a completed successful `macOS Platform` result for macOS.
+The release runbook ([RB-15](../runbooks/RB-15-release.md)) deploys only an exact `agent-main` SHA with a completed successful `CI` result, plus completed successful `macOS Platform` (`ci-macos.yml`) and `Desktop App (macOS)` (`desktop-macos.yml`) results for macOS, as [RELEASING.md](../../RELEASING.md) requires.
 
-On a busy day, a push to `agent-main` may never finish. Each workflow keeps one running and one pending push run per branch, so a later merge replaces the waiting run and leaves that SHA `cancelled` with no jobs started. Running `gh run rerun` re-enters the same push group and can be replaced again.
+On a busy day, a push to `agent-main` may never finish. `ci.yml`'s push runs share one group per branch (one running, one pending), so a later merge replaces the waiting run and leaves that SHA `cancelled` with no jobs started. Running `gh run rerun` re-enters the same push group and can be replaced again.
 
-Use a manual `workflow_dispatch` instead. Both `ci.yml` and `ci-macos.yml` give each dispatch run a concurrency group of its own (`run-<run_id>`), so later `agent-main` pushes never queue behind, replace, or cancel them.
+Use a manual `workflow_dispatch` instead. All three workflows — `ci.yml`, `ci-macos.yml` and `desktop-macos.yml` — give each dispatch run a concurrency group of its own (`run-<run_id>`), so later `agent-main` pushes never queue behind, replace, or cancel them.
 
-A dispatch run always takes the `full` change scope (covering every crate in `ci.yml`) and runs all macOS and CodeQL jobs rather than skipping for `docs`. No push starts a macOS job, so this dispatch is the only way an `agent-main` SHA gets a [macOS result](validation-and-ci.md#run-the-mac-checks).
+A dispatch run always takes the `full` change scope (covering every crate in `ci.yml`) and runs all macOS and CodeQL jobs rather than skipping for `docs`. No push starts either macOS workflow, so this dispatch is the only way an `agent-main` SHA gets a [macOS Platform and Desktop App (macOS) result](validation-and-ci.md#run-the-mac-checks).
 
 Workflow helpers still run from the dispatched ref's `github.sha`, as on push and PR runs.
 
 ### When the SHA is still the agent-main head
 
-Dispatch both workflows on `agent-main` and confirm both runs report your exact `$SHA` (a merge landing between choosing and dispatching moves the branch head):
+Dispatch all three workflows on `agent-main` and confirm all three runs report your exact `$SHA` (a merge landing between choosing and dispatching moves the branch head):
 
 ```bash
 SHA=<full agent-main commit>
 gh workflow run ci.yml --ref agent-main
 gh workflow run ci-macos.yml --ref agent-main
+gh workflow run desktop-macos.yml --ref agent-main
 gh run list --workflow ci.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
 gh run list --workflow ci-macos.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
+gh run list --workflow desktop-macos.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
 ```
 
 ### When the SHA is no longer the head
@@ -398,18 +402,21 @@ SHA=<full agent-main commit>
 git push origin "$SHA:refs/heads/deploy-candidate/${SHA:0:12}"
 gh workflow run ci.yml --ref "deploy-candidate/${SHA:0:12}"
 gh workflow run ci-macos.yml --ref "deploy-candidate/${SHA:0:12}"
+gh workflow run desktop-macos.yml --ref "deploy-candidate/${SHA:0:12}"
 ```
 
 ### Wait, verify, and clean up
 
-Wait for both runs, then verify each run's `headSha` equals `$SHA` and its `conclusion` is `success` before treating the SHA as deployable under RB-15. If a dispatch on `agent-main` reports a different `headSha`, redo it through a `deploy-candidate/*` ref. Delete the temporary ref only after both runs complete:
+Wait for all three runs, then verify each run's `headSha` equals `$SHA` and its `conclusion` is `success` before treating the SHA as deployable under RB-15. If a dispatch on `agent-main` reports a different `headSha`, redo it through a `deploy-candidate/*` ref. Delete the temporary ref only after all three runs complete:
 
 ```bash
 gh run watch <ci-run-id> --exit-status
 gh run watch <macos-run-id> --exit-status
+gh run watch <desktop-macos-run-id> --exit-status
 gh run view <ci-run-id> --json headSha,conclusion,event
 gh run view <macos-run-id> --json headSha,conclusion,event
-git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-ref route, after both runs complete
+gh run view <desktop-macos-run-id> --json headSha,conclusion,event
+git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-ref route, after all three runs complete
 ```
 
 ## Change the release workflow's candidate run
