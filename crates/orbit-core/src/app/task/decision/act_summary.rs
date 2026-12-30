@@ -1,7 +1,7 @@
 //! Read-only presentation for an approval card. The stored call is still the
 //! source of the digest and the only input to execution.
 
-use orbit_types::task::{DecisionAct, OrbitAct, Task};
+use orbit_types::task::{DecisionAct, DecisionRequest, OrbitAct, Task};
 use serde_json::{Value, json};
 
 use crate::runtime::Host;
@@ -10,7 +10,7 @@ const UNKNOWN_EFFECT: &str = "Orbit can’t say what this call does. Read the ex
 
 const COMMAND_EFFECT: &str = "Orbit can’t say what this command does. Read the line.";
 
-const WHY_CHARS: usize = 160;
+const SUMMARY_LINE_CHARS: usize = 160;
 
 struct Words {
     question: String,
@@ -26,6 +26,14 @@ impl From<(&str, &'static str, &'static str)> for Words {
             decline,
         }
     }
+}
+
+pub(super) fn asker(request: &DecisionRequest) -> Option<String> {
+    let claimed = request
+        .filer
+        .as_deref()
+        .or_else(|| request.actor.as_deref().map(|actor| actor.label.as_str()))?;
+    short_line(claimed)
 }
 
 pub(super) fn call(rt: &Host, act: &DecisionAct, task: Option<&Task>, card: &Value) -> Value {
@@ -72,12 +80,12 @@ pub(super) fn call(rt: &Host, act: &DecisionAct, task: Option<&Task>, card: &Val
         "label": words.approve,
         "decline": words.decline,
         "effect": effect,
-        "why": short_reason(reason),
+        "why": short_line(reason),
         "repair_instructions": card["repair_pull_request"].is_u64(),
         "command": command_details,
         "task": task.map(|task| json!({
             "id": task.id,
-            "title": task.title,
+            "title": short_line(&task.title),
             "status": task.status.cli_name(),
         })),
     })
@@ -116,7 +124,6 @@ fn orbit_words(rt: &Host, act: &OrbitAct, card: &Value, effect: &str) -> Words {
         }
         "orbit.task.update" => ("Update this task?", "Update task", "Don’t update"),
         "orbit.task.recover_claim" => ("End this claim?", "End claim", "Keep claim"),
-        "orbit.workflow.land" => ("Merge this delivery?", "Merge delivery", "Don’t merge"),
         "orbit.workflow.run.resume" => ("Resume this run?", "Resume run", "Don’t resume"),
         "orbit.pipeline.cancel" => ("Cancel this run?", "Cancel run", "Keep run"),
         "orbit.config.set" => ("Change this setting?", "Change setting", "Leave it"),
@@ -152,13 +159,13 @@ fn command_time_limit(seconds: u64) -> String {
     }
 }
 
-fn short_reason(text: &str) -> Option<String> {
+fn short_line(text: &str) -> Option<String> {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let line = lines.next()?;
     let mut chars = line.chars();
     let mut summary: String = chars
         .by_ref()
-        .take(WHY_CHARS)
+        .take(SUMMARY_LINE_CHARS)
         .map(|ch| {
             if orbit_types::plugin::is_unsafe_terminal_char(ch) {
                 '�'

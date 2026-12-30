@@ -211,8 +211,11 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
         format!("What happens: Rejects {target}"),
         format!("Task: {target} (backlog) Design part one"),
         "Undo: Orbit cannot say whether this can be undone.".to_string(),
-        "Why: “The expectations proposal replaced it.” (codex’s words, not checked by Orbit)"
-            .to_string(),
+        concat!(
+            "Why: “The expectations proposal replaced it.”",
+            " (codex’s words, as claimed, not checked by Orbit)",
+        )
+        .to_string(),
         "Exact call and instructions".to_string(),
         "tool: orbit.task.update".to_string(),
         "command: orbit task update".to_string(),
@@ -798,7 +801,7 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
     let expected_parts = [
         "Approve these calls?".to_string(),
         format!("What happens: Rejects {target}"),
-        format!("Why: “{why_prefix}…” (codex’s words, not checked by Orbit)"),
+        format!("Why: “{why_prefix}…” (codex’s words, as claimed, not checked by Orbit)"),
         format!("What happens: Rejects {second}"),
         "Exact call and instructions".to_string(),
         "tool: orbit.task.update".to_string(),
@@ -837,6 +840,20 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
     assert_eq!(calls[0]["summary"]["why"], format!("{why_prefix}…"));
     assert_eq!(calls[0]["reason"], long_reason);
     assert_eq!(calls[1]["summary"]["task"]["id"], second);
+    assert_eq!(calls[0]["card"]["complete"], false);
+    assert_eq!(calls[1]["card"]["complete"], true);
+    assert_eq!(shown_json["act_asker"], "codex");
+    let cleaned_title: String = target_title
+        .chars()
+        .map(|ch| {
+            if orbit_types::plugin::is_unsafe_terminal_char(ch) {
+                '�'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    assert_eq!(calls[0]["summary"]["task"]["title"], cleaned_title);
     assert_eq!(
         shown_json["answers"][0]["acts"][0]["input"]["note"], input_note,
         "{shown_json}"

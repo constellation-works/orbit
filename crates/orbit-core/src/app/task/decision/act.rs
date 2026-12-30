@@ -673,6 +673,9 @@ pub(super) fn attach_act_cards(
     }
     let rt = rt_run.host();
     let acts = super::approval::host_acts(rt.base());
+    if request.answers.iter().any(|answer| !answer.acts.is_empty()) {
+        value["act_asker"] = json!(super::act_summary::asker(request));
+    }
     for (index, answer) in request.answers.iter().enumerate() {
         let mut any_refused = false;
         for (position, act) in answer.acts.iter().enumerate() {
@@ -719,6 +722,7 @@ pub(super) fn attach_act_cards(
                     {
                         card["preview"] = json!(effect);
                         card["previewed"] = json!(true);
+                        card["complete"] = json!(super::act_preview::complete(&operation, &call));
                         target = Some(observed.target);
                         if let Some(number) = observed.repair_pull_request {
                             card["repair_pull_request"] = json!(number);
@@ -852,6 +856,7 @@ fn call_card_with_target(
         "targets": targets,
         "preview": preview.as_deref().unwrap_or(NO_PREVIEW),
         "previewed": preview.is_some(),
+        "complete": preview.is_some() && super::act_preview::complete(&operation, &call),
         "admission": admission,
     });
     (card, target)

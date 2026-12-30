@@ -2250,6 +2250,11 @@ input.field-editor-input {
 }
 .act-summary-head h3 { font-size: var(--text-lg); }
 .act-summary-option h4 { font-size: var(--text-md); }
+.act-summary-option .act-summary-call-heading {
+  margin: 0;
+  color: var(--fg-strong);
+  font: 600 var(--text-sm) / 1.4 var(--font-sans);
+}
 .act-summary-head p, .act-summary-why small {
   margin: 0;
   color: var(--fg-dim);
@@ -2275,6 +2280,7 @@ input.field-editor-input {
 .act-summary-task, .act-summary-why { display: grid; gap: var(--space-4); }
 .act-summary-task > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-6); }
 .act-summary-task-link { color: var(--accent); }
+.act-summary-task-link, .act-task-id { white-space: nowrap; }
 .act-summary-why q { unicode-bidi: isolate; }
 .act-summary-command {
   margin: 0;

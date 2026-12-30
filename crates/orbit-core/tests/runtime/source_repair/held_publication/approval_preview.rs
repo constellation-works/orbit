@@ -53,6 +53,7 @@ fn cards_read_the_recorded_repair_and_leave_landing_open_without_the_forge() {
     let shown = task::decision_request_shown(&f.runtime, &request.id, Some(&f.task)).unwrap();
     let repair = &shown["answers"][0]["acts"][0]["card"];
     assert_eq!(repair["previewed"], true, "{repair}");
+    assert_eq!(repair["complete"], true, "{repair}");
     assert_eq!(repair["repair_pull_request"], 17, "{repair}");
     assert_eq!(
         repair["preview"],
@@ -66,6 +67,7 @@ fn cards_read_the_recorded_repair_and_leave_landing_open_without_the_forge() {
     let land = &shown["answers"][1]["acts"][0]["card"];
     assert_eq!(land["admission"]["allowed"], true, "{land}");
     assert_eq!(land["previewed"], false, "{land}");
+    assert_eq!(land["complete"], false, "{land}");
     assert_eq!(std::fs::read_to_string(calls).unwrap().lines().count(), 0);
 }
 

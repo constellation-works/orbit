@@ -516,7 +516,7 @@ function councilNode(request) {
 
 // The raiser's own words, marked as theirs. A session's label is its claim.
 function raiserNode(request) {
-  const raiser = request.filer || request.actor?.label || "an unnamed raiser";
+  const raiser = actAsker(request);
   const list = el("dl", { class: "act-raiser-fields" });
   if (request.summary) list.append(...row("Question", request.summary));
   if (request.topic) list.append(...row("Topic", request.topic));
@@ -532,7 +532,9 @@ function raiserNode(request) {
   return el("div", { class: "act-raiser" }, [
     el("div", { class: "act-raiser-head" }, [
       el("span", { class: "act-raiser-title", text: "The raiser's words" }),
-      el("span", { class: "act-raiser-meta", text: `${raiser}, as claimed · Orbit did not write or check these` }),
+      el("span", { class: "act-raiser-meta" }, [
+        el("bdi", { text: raiser }), ", as claimed · Orbit did not write or check these",
+      ]),
     ]),
     list,
   ]);
@@ -555,19 +557,28 @@ export function actAnswerEffect(request, answer) {
   return actsOf(stored).map(actEffect).join(" ");
 }
 
+function actAsker(request) {
+  return request.act_asker || "an unnamed raiser";
+}
+
+function taskIdText(text) {
+  return text.split(/\b([A-Z][A-Z0-9]{0,19}-[0-9]+)\b/).map((part, index) =>
+    index % 2 ? el("span", { class: "act-task-id", text: part }) : part);
+}
+
 function summaryTask(task, linkTask) {
   if (!task?.id) return null;
   const link = el("a", { class: "act-summary-task-link", text: task.id });
   return el("div", { class: "act-summary-task" }, [
     el("div", {}, [linkTask ? linkTask(link, task.id) : bindTaskLink(link, task.id), task.status ? statusPill(task.status) : null]),
-    task.title ? el("span", { text: task.title }) : null,
+    task.title ? el("bdi", {}, taskIdText(task.title)) : null,
   ]);
 }
 
 function summaryRows(act, answer, asker, linkTask) {
   const list = el("dl", { class: "act-summary-rows" });
   const append = (label, value) => list.append(el("div", {}, row(label, value)));
-  append("What happens", actEffect(act));
+  append("What happens", el("span", {}, taskIdText(actEffect(act))));
   const target = summaryTask(act.summary?.task, linkTask);
   if (target) append("Task", target);
   const command = act.summary?.command;
@@ -578,8 +589,8 @@ function summaryRows(act, answer, asker, linkTask) {
   const instructions = act.summary?.repair_instructions === true;
   if (why || instructions) {
     append("Why", el("div", { class: "act-summary-why" }, [
-      why ? el("q", { text: why }) : null,
-      why ? el("small", { text: `${asker}’s words, not checked by Orbit` }) : null,
+      why ? el("q", {}, taskIdText(why)) : null,
+      why ? el("small", {}, [el("bdi", { text: asker }), "’s words, as claimed, not checked by Orbit"]) : null,
       instructions ? el("small", { text: "Includes repair instructions." }) : null,
     ]));
   }
@@ -588,7 +599,7 @@ function summaryRows(act, answer, asker, linkTask) {
 
 /// Orbit's summary and the exact account used by the dashboard decision views.
 export function buildActAccount(request, { linkTask } = {}) {
-  const asker = request.filer || request.actor?.label || "an unnamed raiser";
+  const asker = actAsker(request);
   const single = oneAct(request);
   const commandAbove = isFreeForm(single) ? single : null;
   const entries = answers(request).filter((answer) => actsOf(answer).length);
@@ -611,8 +622,7 @@ export function buildActAccount(request, { linkTask } = {}) {
   // effect unaccounted for. Keep every call visible in those requests.
   const foldable = entries.length > 0 && entries.every((answer) =>
     !answerIsRefused(answer) && actsOf(answer).every((act) =>
-      act.kind === "orbit" && act.card?.previewed === true &&
-      act.card.admission?.allowed === true && Boolean(act.summary?.effect)));
+      act.kind === "orbit" && act.card?.complete === true && act.card.admission?.allowed === true));
   const instructions = entries.some((answer) => actsOf(answer).some((act) => act.summary?.repair_instructions === true));
   const account = foldable
     ? buildActDetails(request, exact, instructions)
@@ -622,10 +632,18 @@ export function buildActAccount(request, { linkTask } = {}) {
       el("h3", { text: question }), el("p", {}, meta),
     ]),
     commandAbove ? el("pre", { class: "act-summary-command mono", text: commandAbove.command || "" }) : null,
-    ...entries.map((answer) => el("div", { class: "act-summary-option" }, [
-      entries.length > 1 ? el("h4", { text: actAnswerLabel(request, answer) }) : null,
-      ...actsOf(answer).map((act) => summaryRows(act, answer, asker, linkTask)),
-    ])),
+    ...entries.map((answer) => {
+      const calls = actsOf(answer);
+      return el("div", { class: "act-summary-option" }, [
+        entries.length > 1 ? el("h4", { text: actAnswerLabel(request, answer) }) : null,
+        ...calls.flatMap((act, index) => [
+          calls.length > 1 ? el(entries.length > 1 ? "h5" : "h4", {
+            class: "act-summary-call-heading", text: "Call " + (index + 1),
+          }) : null,
+          summaryRows(act, answer, asker, linkTask),
+        ]),
+      ]);
+    }),
     account,
     council,
   ]);

@@ -31,6 +31,27 @@ pub(super) fn observed(
     }
 }
 
+/// Which normalized inputs the current effect and its card fully describe.
+/// Keep new or free-form fields visible in the exact account by default.
+pub(super) fn complete(operation: &str, call: &Value) -> bool {
+    let covered: &[&str] = match operation {
+        "orbit.task.update" => &["id", "task_id", "status"],
+        "orbit.task.reject" | "orbit.task.repilot" => &["id", "task_id"],
+        "orbit.task.requeue" => &["id", "task_id", "discard_candidate"],
+        "orbit.task.recover_claim" => &["claim_id", "expected_phase", "status"],
+        // The repair card visibly calls out its instructions and names the
+        // published delivery authenticated for that bound run.
+        "orbit.task.resume_delivery" => &["id", "task_id", "run_id", "diagnosis", "workspace"],
+        "orbit.workflow.run.resume" => &["id"],
+        "orbit.pipeline.cancel" => &["run_id", "confirm"],
+        "orbit.config.set" => &["key", "old_value", "value"],
+        _ => return false,
+    };
+    call.as_object().is_some_and(|fields| {
+        !fields.is_empty() && fields.keys().all(|key| covered.contains(&key.as_str()))
+    })
+}
+
 fn recover_claim(rt: &Run, call: &Value) -> Option<ObservedPreview> {
     let status: TaskStatus = call["status"].as_str()?.parse().ok()?;
     if status == TaskStatus::Done {

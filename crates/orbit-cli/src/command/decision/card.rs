@@ -22,8 +22,9 @@ pub(super) fn summary_section(out: &mut String, request: &Value) -> bool {
     let question = single
         .and_then(|act| act["summary"]["question"].as_str())
         .unwrap_or("Approve these calls?");
-    let asker = request["filer"]
+    let asker = request["act_asker"]
         .as_str()
+        .or_else(|| request["filer"].as_str())
         .or_else(|| request["actor"]["label"].as_str())
         .unwrap_or("an unnamed raiser");
     let _ = write!(
@@ -86,7 +87,7 @@ fn summary_rows(out: &mut String, act: &Value, answer: &Value, asker: &str) {
     if let Some(why) = summary["why"].as_str() {
         let _ = write!(
             out,
-            "\nWhy: “{}” ({}’s words, not checked by Orbit)",
+            "\nWhy: “{}” ({}’s words, as claimed, not checked by Orbit)",
             safe_str(why),
             safe_str(asker)
         );

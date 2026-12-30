@@ -125,8 +125,9 @@ Landing has no preview because the approval names the task only. Tag, crew
 and dependency edits keep the full call open.
 
 The dashboard may put the **Exact call and instructions** in a closed fold
-when Orbit supplied a complete preview for every call and the current checks
-admit them. The full account includes the tool, each input, its digest, the
+when Orbit marks every call complete and the current checks admit them. A
+status change that names its new value can fold. Edits with text or lists
+stay open so the approver can read their full values. The full account includes the tool, each input, its digest, the
 registry’s declarations, the current targets, the dry run, and the raiser’s
 complete instructions. The account stays open for a call without a complete
 preview or a current refusal. For a delivery repair, **Why** identifies the

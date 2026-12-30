@@ -1045,7 +1045,7 @@ fn a_card_shows_only_effects_supported_by_current_records() {
     let claim_preview = format!(
         "Ends the failed claim claim-preview-run for {claimed} and moves the task to backlog."
     );
-    for (name, tool, input, expected) in [
+    for (name, tool, input, expected, complete) in [
         (
             "missing claim",
             "orbit.task.recover",
@@ -1058,6 +1058,7 @@ fn a_card_shows_only_effects_supported_by_current_records() {
                 "request_key": "recover",
             }),
             None,
+            false,
         ),
         (
             "recover a recorded claim",
@@ -1071,6 +1072,7 @@ fn a_card_shows_only_effects_supported_by_current_records() {
                 "request_key": "recover",
             }),
             Some(claim_preview.as_str()),
+            false,
         ),
         (
             "claim completion",
@@ -1084,12 +1086,14 @@ fn a_card_shows_only_effects_supported_by_current_records() {
                 "request_key": "complete",
             }),
             None,
+            false,
         ),
         (
             "crew change",
             "orbit.task.update",
             json!({"id": target, "status": "rejected", "crew": "dk"}),
             None,
+            false,
         ),
         (
             "resume without a bound publication",
@@ -1101,18 +1105,21 @@ fn a_card_shows_only_effects_supported_by_current_records() {
                 "diagnosis": "Recheck the changes.",
             }),
             None,
+            false,
         ),
         (
             "land without a verified open delivery",
             "orbit.workflow",
             json!({"action": "land", "task_id": target}),
             None,
+            false,
         ),
         (
             "credential-like key",
             "orbit.config.set",
             json!({"key": "x.webhook", "value": "true", "old_value": "null"}),
             None,
+            false,
         ),
         (
             "valid boolean",
@@ -1123,6 +1130,80 @@ fn a_card_shows_only_effects_supported_by_current_records() {
                 "old_value": " false ",
             }),
             Some("Changes pr.publish_held_task_text from false to true."),
+            true,
+        ),
+        (
+            "status value",
+            "orbit.task.update",
+            json!({"id": target, "status": "rejected"}),
+            Some(format!("Rejects {target}")).as_deref(),
+            true,
+        ),
+        (
+            "status with a note",
+            "orbit.task.update",
+            json!({"id": target, "status": "rejected", "note": "Keep these details visible"}),
+            Some(format!("Rejects {target} with a note")).as_deref(),
+            false,
+        ),
+        (
+            "context files",
+            "orbit.task.update",
+            json!({"id": target, "context_files": ["file:src/lib.rs"]}),
+            Some(format!("Updates {target}'s context files")).as_deref(),
+            false,
+        ),
+        (
+            "priority category without the value",
+            "orbit.task.update",
+            json!({"id": target, "priority": "high"}),
+            Some(format!("Updates {target}'s priority")).as_deref(),
+            false,
+        ),
+        (
+            "reject with a comment",
+            "orbit.task.reject",
+            json!({"id": target, "note": "Replaced", "comment": "See the new task"}),
+            Some(format!("Rejects {target} with a comment")).as_deref(),
+            false,
+        ),
+        (
+            "requeue with a reason",
+            "orbit.task.recover",
+            json!({"action": "requeue", "id": target, "reason": "The fix is ready"}),
+            Some(format!(
+                "Returns {target} to the backlog, keeping any saved work."
+            ))
+            .as_deref(),
+            false,
+        ),
+        (
+            "repilot",
+            "orbit.task.recover",
+            json!({"action": "repilot", "id": target}),
+            Some(format!("Requests a new assessment of {target}.")).as_deref(),
+            true,
+        ),
+        (
+            "cancel",
+            "orbit.pipeline.cancel",
+            json!({"run_id": "run-1", "confirm": true}),
+            Some("Cancels pipeline run run-1."),
+            true,
+        ),
+        (
+            "resume a run",
+            "orbit.run",
+            json!({"action": "resume", "id": "run-1"}),
+            Some("Starts a new run linked to run-1."),
+            true,
+        ),
+        (
+            "cancel with an explicit workspace",
+            "orbit.pipeline.cancel",
+            json!({"run_id": "run-1", "confirm": true, "workspace": "another-workspace"}),
+            Some("Cancels pipeline run run-1."),
+            false,
         ),
     ] {
         // Older requests can survive a preview change. Read the stored call
@@ -1144,7 +1225,8 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             DecisionBinding::for_task(&task, None),
             "agent_request".into(),
             chrono::Utc::now(),
-        );
+        )
+        .with_topic_and_filer(None, "codex\u{202e}".into());
         EngineHost::new(&fx.runtime)
             .apply_task_automation_update(
                 &holder,
@@ -1156,7 +1238,9 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             .unwrap();
         let shown = task::decision_request_shown(&fx.runtime, &request.id, None).unwrap();
         let card = &shown["answers"][0]["acts"][0]["card"];
+        assert_eq!(shown["act_asker"], "codex�", "{name}");
         assert_eq!(card["previewed"], expected.is_some(), "{name}: {card}");
+        assert_eq!(card["complete"], complete, "{name}: {card}");
         if let Some(effect) = expected {
             assert_eq!(card["preview"], effect, "{name}: {card}");
         }
@@ -1164,6 +1248,20 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             assert_eq!(card["targets"], json!([]), "{name}: {card}");
         }
     }
+
+    let holder = fx.task("A new request needs a readable filer", "dk");
+    let refused = task::raise_agent_decision_request(
+        &fx.runtime,
+        task::AgentDecisionRaise {
+            task_id: holder,
+            question: "Which price do we ship?".into(),
+            options: serde_json::from_value(super::options()).unwrap(),
+            topic: None,
+            filer: "codex\u{202e}".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("filer"), "{refused}");
 }
 
 crate::scenario_table!(
