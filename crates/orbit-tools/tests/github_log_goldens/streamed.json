@@ -3707,5 +3707,138 @@
     ],
     "max_bytes": 8192,
     "max_evidence_lines": 40
+  },
+  {
+    "name": "passing_nextest_block_panics_are_dropped_while_failure_stays",
+    "parts": [
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[group]Run cargo nextest run\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[endgroup]\n",
+      {
+        "text": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\n",
+        "repeat": 3000
+      },
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:11Z ^[[32;1m        PASS^[[0m [   0.035s] ( 43/314) orbit-web::http_api host_forward::released_port\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:11Z ^[[32;1m ^[[0m ^[[32;1mstdout^[[0m ^[[32;1m───^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:11Z     test host_forward::released_port ... ok\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:11Z ^[[32;1m ^[[0m ^[[32;1mstderr^[[0m ^[[32;1m───^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:11Z     thread 'host_forward::released_port' (43810) panicked at crates/orbit-web/tests/http_api/host_forward.rs:2029:9:\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:11Z     assertion `left != right` failed: expected collision\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m        FAIL^[[0m [   2.277s] ( 47/314) orbit-cli::task decision_cli::stale_script\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     test decision_cli::stale_script ... FAILED\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     thread 'decision_cli::stale_script' panicked at crates/orbit-cli/tests/task/decision_cli.rs:88:5:\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ────────────\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ^[[31;1m     Summary^[[0m [ 129.028s] ^[[1m314^[[0m tests run: ^[[1m313^[[0m ^[[32;1mpassed^[[0m, ^[[1m1^[[0m ^[[31;1mfailed^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ##[error]Process completed with exit code 100.\n"
+    ],
+    "max_bytes": 1024,
+    "max_evidence_lines": 40,
+    "chunks": [
+      7,
+      4096
+    ]
+  },
+  {
+    "name": "passing_nextest_block_after_fail_is_not_reopened",
+    "parts": [
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[group]Run cargo nextest run\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[endgroup]\n",
+      {
+        "text": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\n",
+        "repeat": 3000
+      },
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m        FAIL^[[0m [   2.277s] ( 47/314) orbit-cli::task decision_cli::stale_script\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     test decision_cli::stale_script ... FAILED\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     thread 'decision_cli::stale_script' panicked at crates/orbit-cli/tests/task/decision_cli.rs:88:5:\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:15Z ^[[32;1m        PASS^[[0m [   0.012s] ( 48/314) orbit-cli::tool expected_panic_after_fail\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:15Z ^[[32;1m ^[[0m ^[[32;1mstdout^[[0m ^[[32;1m───^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:15Z     test expected_panic_after_fail ... ok\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:15Z ^[[32;1m ^[[0m ^[[32;1mstderr^[[0m ^[[32;1m───^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:15Z     thread 'expected_panic_after_fail' panicked at tests/expected.rs:10:5:\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:15Z     assertion failed: intentional panic after failure\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ────────────\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ^[[31;1m     Summary^[[0m [ 129.028s] ^[[1m314^[[0m tests run: ^[[1m313^[[0m ^[[32;1mpassed^[[0m, ^[[1m1^[[0m ^[[31;1mfailed^[[0m\n",
+      "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ##[error]Process completed with exit code 100.\n"
+    ],
+    "max_bytes": 1024,
+    "max_evidence_lines": 40,
+    "chunks": [
+      7,
+      4096
+    ]
+  },
+  {
+    "name": "timeout_signal_libtest_compiler_retry_and_unreadable_status_stay_selected",
+    "parts": [
+      "##[group]Run cargo test\n",
+      "##[endgroup]\n",
+      {
+        "text": "ordinary output line\n",
+        "repeat": 20000
+      },
+      "PASS [ 0.010s] (1/7) suite ok_panic\n",
+      "  stderr ───\n",
+      "    thread 'ok_panic' panicked at tests/ok.rs:1:1:\n",
+      "    assertion failed: ignored_ok\n",
+      "TIMEOUT [ 60.001s] (2/7) suite hung_test\n",
+      "  stderr ───\n",
+      "    thread 'hung_test' panicked at tests/hung.rs:2:2:\n",
+      "    deadline exceeded\n",
+      "SIGABRT [ 0.250s] (3/7) suite aborted_test\n",
+      "  stderr ───\n",
+      "    thread 'aborted_test' panicked at tests/aborted.rs:3:3:\n",
+      "    abort triggered\n",
+      "test libtest_case ... FAILED\n",
+      "  stdout ───\n",
+      "    boom\n",
+      "PASS [ 0.010s] (4/7) suite ok_before_standalone\n",
+      "────────────\n",
+      "thread 'standalone_libtest' panicked at tests/libtest.rs:9:1:\n",
+      "libtest panic outside pass block\n",
+      "PASS [ 0.010s] (5/7) suite ok_before_compiler\n",
+      "error[E0433]: cannot find module `missing` matching ^[[:space:]]*foo\n",
+      "error: aborting due to 1 previous error\n",
+      "TRY 1 FAIL [ 0.100s] (6/7) suite flaky_test\n",
+      "  stderr ───\n",
+      "    thread 'flaky_test_try1' panicked at tests/flaky.rs:4:1:\n",
+      "TRY 2 PASS [ 0.100s] (6/7) suite flaky_test\n",
+      "  stderr ───\n",
+      "    thread 'flaky_test_try2' panicked at tests/flaky.rs:4:1:\n",
+      "PASS [garbled] (7/7) suite unreadable_status\n",
+      "  stderr ───\n",
+      "    thread 'unreadable_status' panicked at tests/unreadable.rs:5:1:\n",
+      "##[error]Process completed with exit code 101.\n"
+    ],
+    "max_bytes": 1024,
+    "max_evidence_lines": 40,
+    "chunks": [
+      7,
+      4096
+    ]
+  },
+  {
+    "name": "truncated_prefix_without_status_keeps_panic",
+    "parts": [
+      "##[group]Run cargo nextest run\n",
+      "##[endgroup]\n",
+      {
+        "text": "x\n",
+        "repeat": 150000
+      },
+      "    thread 'cut_without_status' panicked at tests/cut.rs:12:5:\n",
+      "    assertion failed: kept when status missing\n",
+      "##[error]Process completed with exit code 100.\n"
+    ],
+    "max_bytes": 1024,
+    "max_evidence_lines": 40,
+    "chunks": [
+      7,
+      4096
+    ]
   }
 ]
