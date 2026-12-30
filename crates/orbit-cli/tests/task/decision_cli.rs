@@ -1723,9 +1723,7 @@ fn decision_cli_shows_script_act_output_caps() {
     }
 }
 
-/// `orbit decision show` on a stale `script` act explains that pressing
-/// refuses with `request_superseded` and leaves the request open, while a
-/// change after preflight records `grant_stale` on the failed row.
+/// A stale script warns before the press and leaves the request open.
 #[test]
 fn decision_cli_warns_stale_script_refuses_press_and_keeps_request_open() {
     if crate::isolated_test::run_in_child(
@@ -1840,19 +1838,13 @@ fn decision_cli_warns_stale_script_refuses_press_and_keeps_request_open() {
     )
     .unwrap();
     assert!(
-        plain.contains(
-            "approving refuses the press (request_superseded) and leaves the request open"
-        ),
-        "expected immediate press refusal warning: {plain}"
+        plain.contains(concat!(
+            "Changed since the act was raised. ",
+            "Approving is refused: nothing runs and the request stays open."
+        )),
+        "expected immediate refusal warning: {plain}"
     );
-    assert!(
-        plain.contains("after preflight, the failed row records grant_stale"),
-        "expected post-preflight failure code: {plain}"
-    );
-    assert!(
-        !plain.contains("approving it fails as grant_stale"),
-        "stale warning must not predict late row failure for preflight refusal: {plain}"
-    );
+    assert!(!plain.contains("grant_stale"), "{plain}");
 
     if defer_confined_answer(
         "decision_cli::decision_cli_warns_stale_script_refuses_press_and_keeps_request_open",

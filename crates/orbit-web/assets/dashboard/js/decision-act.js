@@ -93,7 +93,16 @@ export function recommendationMark(request, answer) {
   const answerId = String(answer?.id ?? "");
   if (!answerId) return null;
   const found = request?.recommendation;
-  const selected = typeof request?.recommended === "string" && request.recommended === answerId;
+  const selected = request?.recommended != null
+    ? String(request.recommended) === answerId
+    : answer.recommended === true;
+  // Closed records preserve the pick but omit its check at the time.
+  if (request?.state && request.state !== "open") {
+    if (!selected) return null;
+    return request.raised_by === "agent_request"
+      ? { checked: false, label: "Agent pick", raiserLabel: " · agent pick" }
+      : { checked: false, label: "Suggested", raiserLabel: " · suggested" };
+  }
   if (found && typeof found === "object") {
     if (String(found.answer ?? "") !== answerId) return null;
     if (found.source === "orbit_checked") {
@@ -327,7 +336,7 @@ function scriptFields(list, act, card) {
   if (card.grant_and_run) grant[1].classList.add("act-refused");
   list.append(...grant);
   if (card.bytes_changed) {
-    const changed = row("Script bytes", "Changed since the act was raised: approving refuses the press (request_superseded) and leaves the request open. If it changes after preflight, the failed row records grant_stale");
+    const changed = row("Script bytes", "Changed since the act was raised. Approving is refused: nothing runs and the request stays open.");
     changed[1].classList.add("act-refused");
     list.append(...changed);
   }
@@ -392,7 +401,7 @@ function freeFormFields(list, act, card) {
   if (act.at_head) {
     list.append(...fixedRow("Runs only at", act.at_head));
     if (card?.at_head_matches === false) {
-      list.append(...refusedRow("Head moved", "The directory is not at that commit now: approving refuses the press (request_superseded) and leaves the request open. If the head moves after preflight, the failed row records script_act_head_moved"));
+      list.append(...refusedRow("Head moved", "The directory is not at that commit now. Approving is refused: nothing runs and the request stays open."));
     }
   }
   list.append(...fixedRow("Environment", nameList(act.env)));

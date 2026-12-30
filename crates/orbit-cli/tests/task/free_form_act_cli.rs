@@ -390,19 +390,13 @@ fn a_moved_head_warns_press_refusal_and_keeps_request_open() {
 
     let card = card_of(&fixture, &request_id);
     assert!(
-        card.contains(
-            "approving refuses the press (request_superseded) and leaves the request open"
-        ),
-        "expected immediate press refusal warning:\n{card}"
+        card.contains(concat!(
+            "The directory is not at that commit now. ",
+            "Approving is refused: nothing runs and the request stays open."
+        )),
+        "expected immediate refusal warning: {card}"
     );
-    assert!(
-        card.contains("after preflight, the failed row records script_act_head_moved"),
-        "expected post-preflight failure code:\n{card}"
-    );
-    assert!(
-        !card.contains("approving it fails as script_act_head_moved"),
-        "stale warning must not predict late row failure for preflight refusal:\n{card}"
-    );
+    assert!(!card.contains("script_act_head_moved"), "{card}");
 
     if defer_confined_answer(
         "free_form_act_cli::a_moved_head_warns_press_refusal_and_keeps_request_open",

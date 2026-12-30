@@ -379,7 +379,7 @@ function renderRow(row, expanded, accordion) {
     el("div", { class: "meta" }, [
       chosen,
       ...(row.off_recommendation ? [
-        el("span", { class: "badge", "data-tone": "warning", text: "Not the recommended option" }),
+        el("span", { class: "badge", "data-tone": "warning", text: "Not the suggested option" }),
       ] : []),
       ...(row.topic ? [el("span", { class: "badge mono", text: row.topic, title: row.topic })] : []),
       el("span", { class: "decision-gate", text: gateLabel(row.gate) }),
@@ -721,7 +721,7 @@ function buildSameTopic(detail) {
         el("span", { text: truncate(questionOf(row), 140) }),
         el("span", {
           class: "decision-topic-meta",
-          text: `${answeredLine(row)}${row.off_recommendation ? " · not the recommended option" : ""} · ${formatDateTime(row.answered_at || row.raised_at)}`,
+          text: `${answeredLine(row)}${row.off_recommendation ? " · not the suggested option" : ""} · ${formatDateTime(row.answered_at || row.raised_at)}`,
         }),
       ]);
       open.addEventListener("click", () => ctx.openRoute?.(`knowledge/decisions/${encodeURIComponent(row.id)}`));

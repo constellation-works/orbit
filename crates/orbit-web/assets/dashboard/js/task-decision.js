@@ -15,7 +15,6 @@ import {
   buildDecisionResumeHint,
   closedDecisionLine,
   decisionDetailText,
-  effectiveRecommended,
   isStaleDecisionRefusal,
   recommendationMark,
   requestHasActs,
@@ -157,9 +156,8 @@ function loadDecisionDetail(task, requestId, context) {
 // The card's options from the full request read: each answer's id, label,
 // consequence and risk tier, the checked recommendation marked and any
 // unchecked selection attributed.
-function detailOptions(request) {
-  const answers = Array.isArray(request.answers) ? request.answers : [];
-  const recommendedId = effectiveRecommended(request);
+function detailOptions(request, answers = request.answers) {
+  if (!Array.isArray(answers)) return [];
   return answers.map((answer) => {
     const mark = recommendationMark(request, answer);
     return {
@@ -167,7 +165,7 @@ function detailOptions(request) {
       label: answer.label,
       consequence: answer.consequence,
       risk_tier: answer.risk_tier,
-      recommended: recommendedId === String(answer.id),
+      recommended: mark?.checked === true,
       recommendationNote: mark && !mark.checked ? mark.label : "",
     };
   });
@@ -372,7 +370,7 @@ export function buildDecisionCard(task, request, detail, context) {
     "aria-label": "Note recorded with the answer",
   });
   note.placeholder = "note / evidence (optional)";
-  let listed = request.options;
+  let listed;
   let actRequest = null;
   let readOnly = "";
   if (readsDetail(request)) {
@@ -396,6 +394,8 @@ export function buildDecisionCard(task, request, detail, context) {
       actRequest = load.request;
       card.appendChild(buildActAccount(actRequest));
     }
+  } else {
+    listed = detailOptions(request, request.options);
   }
   // Recommended first, stable for the rest (server order otherwise). An act
   // card keeps the raiser's order: the recommendation is the raiser's claim.
