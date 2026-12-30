@@ -844,8 +844,13 @@ spec:
       a task and attaches `surface-parity.json`. Apply tags such a task
       `no-diff-expected` itself, so do not return `context_files_after` to
       satisfy the readiness gap. When `partition.agent_corpus_mappings`
-      includes this task, treat it as authoritative per the input schema
-      (do not rediscover it from config or warn on it).
+      includes this task, it is the effective `[workflow.agent_corpus]`
+      mapping read from workspace configuration outside the pinned tree.
+      `set: false` means no mapping is set. `set: true` names the shared
+      `index` and the mapped activities under `activities`. Do not read
+      `.orbit/config.toml` or a home config to rediscover the mapping. Do not
+      return a `utility_warnings` finding that the mapping is not established,
+      unreadable, or outside the pinned tree.
       A pilot-block-patterns task (tag `pilot-block-patterns` or
       `auto-task:pilot-block-patterns`) with `set: true` may edit the mapped
       corpus, so it is not a `verified_no_diff` deliverable: return selectors
