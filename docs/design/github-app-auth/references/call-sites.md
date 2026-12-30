@@ -162,7 +162,7 @@ above.
 
 **Template and bound environment.** The `Inherit` column is the baseline at `397e90c18d`; it no longer describes the code. `gh_exec_request` (`crates/orbit-tools/src/gh_request.rs:21-35`) builds a request template whose environment is `ClearAndSet(Vec::new())` (`gh_request.rs:32`): cleared and empty, never the parent environment. At spawn, `run_gh_request` (`crates/orbit-tools/src/github_quota/admission.rs:308`) calls `bind_gh_environment_by_deadline` (`admission.rs:318`; `crates/orbit-tools/src/github_auth/mod.rs:115`), which replaces the template with the bound `gh_env` (`gh_environment_by_deadline`, `github_auth/mod.rs:85`): the baseline plus the `gh` allowlist outside App mode; in App mode the allowlist is dropped and `GH_HOST` and the installation's `GH_TOKEN` are set. An empty `ClearAndSet` template counts as unbound (`needs_gh_environment`, `github_auth/mod.rs:268-273`), so the forge calls in this table bind the same way whether they reach `run_gh_request` through `task_forge_gh_request` (`crates/orbit-runtime/src/host/forge/gh.rs:449-469`) or directly.
 
-### orbit-tools (L4 `github.*` tools; registered `crates/orbit-tools/src/builtin/github/common.rs:145-151`; brokered from sandboxes `crates/orbit-runtime/src/host/plugin/broker/mod.rs:41-47`)
+### orbit-tools (L4 `github.*` tools; registered `crates/orbit-tools/src/builtin/github/common/registration.rs:13-23`; brokered from sandboxes `crates/orbit-runtime/src/host/plugin/broker/mod.rs:41-47`)
 
 | file:line | what runs | helper | token path | feature |
 |---|---|---|---|---|
@@ -170,7 +170,7 @@ above.
 | crates/orbit-tools/src/builtin/github/pr_list.rs:41 | `gh pr list ...` | gh_tool! -> run_gh_request [Agent or Background] | Inherit | `github.pr.list` |
 | crates/orbit-tools/src/builtin/github/run/list.rs:132 | `gh run list ...` | gh_tool! -> run_gh_request | Inherit | `github.run.list` (attention provider/read.rs:592,673) |
 | crates/orbit-tools/src/builtin/github/run/view.rs:30 | `gh run view <id> --json ...` | gh_tool! -> run_gh_request | Inherit | `github.run.view` |
-| crates/orbit-tools/src/builtin/github/run/logs.rs:115; logs/selection.rs:285-296 (run log), :161-185 (job log / api); spawns logs/stream.rs:87, :262; logs/fallback.rs:240 | `gh run view --log*`, `gh api --method GET repos/{r}/actions/jobs/{id}/logs`, `.../actions/jobs/{id}`, `.../actions/runs/{id}` | `read_run_log_guarded` + `quota_admission` (common.rs:45) -> `admit_gh_request_within_budget`; spawn by `run_process_streaming_stdout` / `run_process_kill_at_once` | Inherit | `github.run.logs` |
+| crates/orbit-tools/src/builtin/github/run/logs.rs:115; logs/selection.rs:285-296 (run log), :161-185 (job log / api); spawns logs/stream.rs:87, :262; logs/fallback.rs:240 | `gh run view --log*`, `gh api --method GET repos/{r}/actions/jobs/{id}/logs`, `.../actions/jobs/{id}`, `.../actions/runs/{id}` | `read_run_log_guarded` + `quota_admission` (common/request.rs:48) -> `admit_gh_request_within_budget`; spawn by `run_process_streaming_stdout` / `run_process_kill_at_once` | Inherit | `github.run.logs` |
 | crates/orbit-tools/src/github_quota/request.rs:178-185 | **`gh auth token --hostname github.com`** | `authenticated_core_request` -> `run_process` | env of the guarded request (gh_env for L1) | quota record keying (pins token into probe env, :190-194) |
 | crates/orbit-tools/src/github_quota/request.rs:203-265 | `gh api rate_limit` | `read_rate_limit` -> `run_process` | same env as guarded request | quota guard refresh (all lanes) |
 
