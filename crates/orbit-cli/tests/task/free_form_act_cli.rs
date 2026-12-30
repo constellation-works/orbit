@@ -166,6 +166,8 @@ fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
         "Run this command?".to_string(),
         format!("line: {command}"),
         "What happens: Orbit can’t say what this command does. Read the line.".to_string(),
+        "Where: audit-qa, as ".to_string(),
+        "Time limit: 15 min".to_string(),
         "Undo: Orbit cannot say whether this can be undone.".to_string(),
         "Why: “Settle the design from the host.” (codex’s words, not checked by Orbit)".to_string(),
         "Exact call and instructions".to_string(),

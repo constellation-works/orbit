@@ -66,12 +66,21 @@ pub(super) fn call(
             act.reason.as_str(),
         ),
     };
+    let command_details = if let DecisionAct::FreeForm(act) = act {
+        Some(json!({
+            "where": command_location(card),
+            "time_limit": command_time_limit(act.timeout_seconds),
+        }))
+    } else {
+        None
+    };
     json!({
         "question": words.question,
         "label": words.approve,
         "decline": words.decline,
         "effect": effect,
         "why": short_reason(reason),
+        "command": command_details,
         "task": task.map(|task| json!({
             "id": task.id,
             "title": task.title,
@@ -145,6 +154,29 @@ fn orbit_words(
         return (words, effect);
     }
     (words, effect.to_string())
+}
+
+fn command_location(card: &Value) -> String {
+    let host = card["host"].as_str().unwrap_or("This host");
+    let mut location = host.to_string();
+    if let Some(user) = card["user"].as_str() {
+        location.push_str(&format!(", as {user}"));
+    }
+    if let Some(workspace) = card["workspace"].as_str() {
+        location.push_str(&format!("\nIn {workspace}"));
+        if let Some(branch) = card["branch"].as_str() {
+            location.push_str(&format!(", branch {branch}"));
+        }
+    }
+    location
+}
+
+fn command_time_limit(seconds: u64) -> String {
+    if seconds >= 60 && seconds.is_multiple_of(60) {
+        format!("{} min", seconds / 60)
+    } else {
+        format!("{seconds} sec")
+    }
 }
 
 fn short_reason(text: &str) -> Option<String> {

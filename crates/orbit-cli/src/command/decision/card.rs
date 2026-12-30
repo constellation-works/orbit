@@ -72,6 +72,12 @@ fn summary_rows(out: &mut String, act: &Value, answer: &Value, asker: &str) {
             text(&task["title"]),
         );
     }
+    if let Some(location) = summary["command"]["where"].as_str() {
+        let _ = write!(out, "\nWhere: {}", safe_str(location));
+    }
+    if let Some(limit) = summary["command"]["time_limit"].as_str() {
+        let _ = write!(out, "\nTime limit: {}", safe_str(limit));
+    }
     let undo = answer["undo"]["sentence"]
         .as_str()
         .unwrap_or("Orbit can’t tell.");

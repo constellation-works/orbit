@@ -526,6 +526,9 @@ function summaryRows(act, answer, asker, linkTask) {
   list.append(...row("What happens", actEffect(act)));
   const target = summaryTask(act.summary?.task, linkTask);
   if (target) list.append(...row("Task", target));
+  const command = act.summary?.command;
+  if (command?.where) list.append(...row("Where", command.where));
+  if (command?.time_limit) list.append(...row("Time limit", command.time_limit));
   list.append(...row("Undo", answer.undo?.sentence || "Orbit can’t tell."));
   const why = act.summary?.why;
   if (why) {
