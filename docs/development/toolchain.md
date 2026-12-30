@@ -23,7 +23,7 @@ Orbit pins its Rust channel in `rust-toolchain.toml`, enforces an MSRV in `Cargo
 
 ## Use workspace-local Rust toolchains
 
-`proc.spawn` (Orbit's governed subprocess runner) refuses, before the child starts, a `rustup` install whose effective root is inside the workspace and whose profile or components would write `rust-docs`. The `default` and `complete` profiles install `rust-docs`, whose `share/doc/rust/html/core/macro.env.html` matches `denyModify` `**/*.env.*` even under `.orbit/tmp/`.
+When the active policy still denies `share/doc/rust/html/core/macro.env.html` through a custom `**/*.env.*` rule, `proc.spawn` refuses a workspace-local `rustup` install that would write `rust-docs`. The `default` and `complete` rustup profiles include those docs. Under the [shipped policy](../config/09-sandbox.md#default-environment-file-denials), the rustdoc page is outside that deny.
 
 The effective root is the child's `RUSTUP_HOME` when set, otherwise the child's `HOME` (or `USERPROFILE`) `/.rustup` fallback. A relative `RUSTUP_HOME` or relative home resolves against the workspace root. The guard sees the child's environment, not the worker's ambient one.
 
@@ -33,7 +33,7 @@ A validation command that needs a workspace-local toolchain uses an absolute pre
 rustup toolchain install <version> --profile minimal --component rust-src --no-self-update
 ```
 
-Letting `cargo` or a rustup proxy auto-install into a workspace effective root is refused unless the guard predicts the install will not write `rust-docs`. The guard resolves the profile as follows:
+For policies that deny the page, the guard also checks whether `cargo` or a rustup proxy would auto-install `rust-docs` into a workspace effective root. It resolves the rustup profile as follows:
 
 | Selection path | How the guard resolves the profile |
 |---|---|
@@ -43,7 +43,7 @@ Letting `cargo` or a rustup proxy auto-install into a workspace effective root i
 
 A configured `profile = "minimal"` without a `rust-docs` component is allowed. Existing toolchains and roots outside the workspace (`~/.rustup`) are untouched.
 
-A managed Linux run that still creates `macro.env.html`, `.env`, `.env.local` or `secrets.env` on a committable path fails the post-run guard. Under `.orbit/tmp/` scratch (which commit never includes), the guard removes the match, logs a warning and records a denied modify in the run audit. A test fixture there must not depend on the file surviving the step.
+A managed Linux run that creates a denied file, such as `.env`, `.env.local` or `secrets.env`, on a committable path fails the post-run guard. Under `.orbit/tmp/` scratch (which commit never includes), the guard removes the match, logs a warning and records a denied modify in the run audit. A test fixture there must not depend on the file surviving the step.
 
 <a id="toolchain-msrv"></a>
 

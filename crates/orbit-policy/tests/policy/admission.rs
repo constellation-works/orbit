@@ -35,6 +35,7 @@ fn make_def(
         description: None,
         deny_read: deny_read.into_iter().map(String::from).collect(),
         deny_modify: deny_modify.into_iter().map(String::from).collect(),
+        deny_env_sidecars: false,
         fs_profiles,
         created_at: Some(
             PolicyTimestamp::try_from(std::time::SystemTime::now()).expect("policy timestamp"),
@@ -64,6 +65,7 @@ fn engine(
         description: None,
         deny_read: deny_read.iter().map(|s| (*s).to_string()).collect(),
         deny_modify: deny_modify.iter().map(|s| (*s).to_string()).collect(),
+        deny_env_sidecars: false,
         fs_profiles,
         created_at: Some(
             PolicyTimestamp::try_from(std::time::SystemTime::now()).expect("policy timestamp"),

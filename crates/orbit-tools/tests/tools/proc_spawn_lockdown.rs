@@ -389,6 +389,7 @@ fn policy_with_profile(name: &str, read: Vec<String>) -> PolicyDef {
         description: None,
         deny_read: Vec::new(),
         deny_modify: Vec::new(),
+        deny_env_sidecars: false,
         fs_profiles,
         created_at: Some(
             PolicyTimestamp::try_from(std::time::SystemTime::now()).expect("policy timestamp"),
@@ -921,6 +922,45 @@ fn default_profile_rustup_install_inside_workspace_is_refused_before_rust_docs()
         !home.join("invoked-args").exists(),
         "the rustup child must not start"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_rustup_docs_follow_the_stock_or_custom_deny() {
+    let fixture = tempdir().expect("workspace");
+    let workspace = fixture.path().canonicalize().expect("canonical workspace");
+    let bin = workspace.join("bin");
+    let rustup = install_fake_rustup(&bin);
+    let home = workspace.join(".orbit/tmp/rustup");
+    fs::create_dir_all(&home).expect("rustup home");
+    let mut ctx = rustup_context(&workspace, &rustup, rustup_env(&home, &bin));
+    let yaml = include_str!("../../../orbit-core/assets/policies/default.yaml");
+    let resource = orbit_common::protocol::yaml::parse_policy_resource(yaml, "shipped default")
+        .expect("shipped resource");
+    let mut policy = PolicyDef::from_resource(resource, true);
+    let input = json!({
+        "program": rustup.display().to_string(),
+        "args": ["toolchain", "install", "1.96.0"],
+        "timeout_ms": 5000,
+    });
+    policy.deny_modify.push("**/*.env.*".to_string());
+    ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&policy).expect("custom policy"),
+    ));
+    let refusal = registry()
+        .execute("proc.spawn", &ctx, input.clone())
+        .expect_err("custom broad deny still refuses before spawn");
+    assert_install_refused(refusal);
+    assert!(!docs_marker(&home).exists());
+
+    policy.deny_modify.pop();
+    ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&policy).expect("stock policy"),
+    ));
+    registry()
+        .execute("proc.spawn", &ctx, input)
+        .expect("stock policy allows rust-docs");
+    assert!(docs_marker(&home).is_file());
 }
 
 /// The CodeQL scratch install stays allowed: absolute `RUSTUP_HOME` under the

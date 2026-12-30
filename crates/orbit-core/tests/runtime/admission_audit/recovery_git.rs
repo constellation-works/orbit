@@ -116,6 +116,7 @@ fn recovery_tool_context(workspace_root: &Path, programs: Vec<String>) -> ToolCo
         description: None,
         deny_read: Vec::new(),
         deny_modify: Vec::new(),
+        deny_env_sidecars: false,
         fs_profiles,
         created_at: None,
         updated_at: None,

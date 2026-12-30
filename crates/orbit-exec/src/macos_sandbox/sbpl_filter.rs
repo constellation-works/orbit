@@ -1,5 +1,7 @@
 use orbit_common::OrbitError;
-use orbit_types::policy::WorkspaceWriteScope;
+use orbit_types::policy::{
+    RUSTDOC_ENV_PAGES, WorkspaceWriteScope, dotenv_sidecar_glob, is_rustdoc_env_page,
+};
 use regex::{Regex, RegexBuilder};
 use std::path::{Path, PathBuf};
 
@@ -118,12 +120,42 @@ impl<'a> SplitRule<'a> {
     }
 }
 
+pub(super) struct GlobDenyMatcher {
+    regex: Regex,
+    dotenv_sidecars: bool,
+}
+
+impl GlobDenyMatcher {
+    pub(super) fn is_match(&self, path: &str) -> bool {
+        self.regex.is_match(path)
+            && !(self.dotenv_sidecars
+                && is_rustdoc_env_page(path.rsplit('/').next().unwrap_or(path)))
+    }
+}
+
 pub(crate) fn sbpl_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 pub(super) fn sbpl_filter_for_deny_rule(rule: &str) -> Result<String, OrbitError> {
-    Ok(SplitRule::physical(rule)?.filter())
+    let Some(glob) = dotenv_sidecar_glob(rule) else {
+        return Ok(SplitRule::physical(rule)?.filter());
+    };
+    let deny = SplitRule::physical(glob)?.filter();
+    let mut pages = String::from("/(");
+    for (index, name) in RUSTDOC_ENV_PAGES.iter().enumerate() {
+        if index != 0 {
+            pages.push('|');
+        }
+        for c in name.chars() {
+            push_regex_literal_case_insensitive(&mut pages, c);
+        }
+    }
+    pages.push_str(")$");
+    Ok(format!(
+        "(require-all {deny} (require-not (regex \"{}\")))",
+        sbpl_escape(&pages)
+    ))
 }
 
 pub(super) fn sbpl_filter_for_allow_rule(
@@ -150,7 +182,7 @@ pub(super) fn sbpl_filter_for_allow_rule(
 /// trailing-`**` rule compiles to `(subpath ROOT)`, which matches `ROOT`; a
 /// glob rule's regex matches only entries strictly below its literal prefix.
 pub(super) fn rule_anchor(rule: &str) -> Result<(PathBuf, bool), OrbitError> {
-    let split = SplitRule::physical(rule)?;
+    let split = SplitRule::physical(dotenv_sidecar_glob(rule).unwrap_or(rule))?;
     Ok((PathBuf::from(split.anchor()), split.is_subpath()))
 }
 
@@ -158,8 +190,9 @@ pub(super) fn rule_anchor(rule: &str) -> Result<(PathBuf, bool), OrbitError> {
 /// compiled for matching paths on disk, or `None` when the rule compiles to a
 /// `(subpath ...)` clause instead. Matching here and in Seatbelt uses the same
 /// pattern text, so both agree on which existing paths the deny reaches.
-pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<Regex>, OrbitError> {
-    let split = SplitRule::physical(rule)?;
+pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<GlobDenyMatcher>, OrbitError> {
+    let stock_glob = dotenv_sidecar_glob(rule);
+    let split = SplitRule::physical(stock_glob.unwrap_or(rule))?;
     if split.is_subpath() {
         return Ok(None);
     }
@@ -171,7 +204,12 @@ pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<Regex>, OrbitError>
         .case_insensitive(true)
         .dot_matches_new_line(true)
         .build()
-        .map(Some)
+        .map(|regex| {
+            Some(GlobDenyMatcher {
+                regex,
+                dotenv_sidecars: stock_glob.is_some(),
+            })
+        })
         .map_err(|error| {
             OrbitError::InvalidInput(format!(
                 "macOS sandbox glob `{rule}` compiled to an invalid regex `{pattern}`: {error}"

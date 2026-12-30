@@ -2,14 +2,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use crate::policy::dotenv::{LEGACY_DOTENV_SIDECAR_GLOB, STOCK_DOTENV_SIDECAR_DENY};
 use crate::policy::fs_rules::CompiledFsRules;
 use crate::policy::glob::validate_glob_rule;
 use crate::policy::{PolicyError, PolicyTimestamp, glob};
-use crate::resource::validate_resource_name;
+use crate::resource::{
+    POLICY_RESOURCE_SCHEMA_VERSION, PolicyResource, PolicyResourceSpec, ResourceKind,
+    validate_resource_name,
+};
 
 pub const DEFAULT_POLICY_NAME: &str = "default";
 
 pub const UNRESTRICTED_FS_PROFILE: &str = "unrestricted";
+
+const STOCK_DOTENV_SIDECAR_ANNOTATION: &str = "orbit.stock-dotenv-sidecars";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +27,8 @@ pub struct PolicyDef {
     pub deny_read: Vec<String>,
     #[serde(rename = "denyModify", default, skip_serializing_if = "Vec::is_empty")]
     pub deny_modify: Vec<String>,
+    #[serde(skip)]
+    pub deny_env_sidecars: bool,
     #[serde(
         rename = "fsProfiles",
         default,
@@ -34,6 +42,70 @@ pub struct PolicyDef {
 }
 
 impl PolicyDef {
+    /// Interpret the stock sidecar rule only in the host default. The broad
+    /// fallback in each persisted list still protects older Orbit readers.
+    pub fn from_resource(mut resource: PolicyResource, host_policy: bool) -> Self {
+        let spec = &mut resource.spec;
+        let deny_env_sidecars = host_policy
+            && resource.metadata.name == DEFAULT_POLICY_NAME
+            && resource
+                .metadata
+                .annotations
+                .get(STOCK_DOTENV_SIDECAR_ANNOTATION)
+                .map(String::as_str)
+                == Some("1")
+            && spec.deny_read.last().map(String::as_str) == Some(LEGACY_DOTENV_SIDECAR_GLOB)
+            && spec.deny_modify.last().map(String::as_str) == Some(LEGACY_DOTENV_SIDECAR_GLOB);
+        if deny_env_sidecars {
+            spec.deny_read.pop();
+            spec.deny_modify.pop();
+        }
+        Self {
+            name: resource.metadata.name,
+            description: resource.spec.description,
+            deny_read: resource.spec.deny_read,
+            deny_modify: resource.spec.deny_modify,
+            deny_env_sidecars,
+            fs_profiles: resource.spec.fs_profiles,
+            created_at: resource.spec.created_at,
+            updated_at: resource.spec.updated_at,
+        }
+    }
+
+    /// Keep a plain broad deny in the resource for older Orbit releases.
+    pub fn to_resource(&self, host_policy: bool) -> PolicyResource {
+        let mut resource = PolicyResource::new(
+            POLICY_RESOURCE_SCHEMA_VERSION,
+            ResourceKind::Policy,
+            self.name.clone(),
+            PolicyResourceSpec {
+                description: self.description.clone(),
+                deny_read: self.deny_read.clone(),
+                deny_modify: self.deny_modify.clone(),
+                fs_profiles: self.fs_profiles.clone(),
+                created_at: self.created_at,
+                updated_at: self.updated_at,
+            },
+        );
+        if self.deny_env_sidecars {
+            resource
+                .spec
+                .deny_read
+                .push(LEGACY_DOTENV_SIDECAR_GLOB.to_string());
+            resource
+                .spec
+                .deny_modify
+                .push(LEGACY_DOTENV_SIDECAR_GLOB.to_string());
+            if host_policy && self.name == DEFAULT_POLICY_NAME {
+                resource
+                    .metadata
+                    .annotations
+                    .insert(STOCK_DOTENV_SIDECAR_ANNOTATION.to_string(), "1".to_string());
+            }
+        }
+        resource
+    }
+
     pub fn validate(&self) -> Result<(), PolicyError> {
         validate_resource_name(&self.name)
             .map_err(|error| PolicyError::Invalid(error.to_string()))?;
@@ -126,6 +198,7 @@ impl PolicyDef {
                 .or_else(|| global.description.clone()),
             deny_read,
             deny_modify,
+            deny_env_sidecars: global.deny_env_sidecars || workspace.deny_env_sidecars,
             fs_profiles,
             created_at: global.created_at.or(workspace.created_at),
             updated_at: workspace.updated_at.max(global.updated_at),
@@ -163,6 +236,11 @@ impl PolicyDef {
             } else {
                 modify.push(negate_rule(rule));
             }
+        }
+
+        if self.deny_env_sidecars {
+            read.push(STOCK_DOTENV_SIDECAR_DENY.to_string());
+            modify.push(STOCK_DOTENV_SIDECAR_DENY.to_string());
         }
 
         Ok(ResolvedFsProfile {

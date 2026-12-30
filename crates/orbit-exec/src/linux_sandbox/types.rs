@@ -1,6 +1,6 @@
 use cw_sandbox::rule::{Match, Matches};
 use orbit_common::OrbitError;
-use orbit_types::policy::ResolvedFsProfile;
+use orbit_types::policy::{ResolvedFsProfile, dotenv_sidecar_glob};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -243,7 +243,7 @@ impl LinuxBwrapPostRunGuard {
                 remove_scratch_match(&path.entry)?;
                 Ok(LinuxBwrapScratchRemoval {
                     path: path.entry,
-                    rule: rule.to_string(),
+                    rule: dotenv_sidecar_glob(rule).unwrap_or(rule).to_string(),
                 })
             })
             .collect()

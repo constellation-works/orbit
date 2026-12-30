@@ -1,25 +1,16 @@
-//! Refuse a default-profile rustup install whose root is inside the workspace.
-//!
-//! The default and complete profiles write rust-docs, including
-//! `share/doc/rust/html/core/macro.env.html`. `denyModify` `**/*.env.*` matches
-//! that path even under `.orbit/tmp/` — the earlier `!.orbit/tmp/**` exception
-//! does not win — and the Linux post-run guard then fails the run only after
-//! the file exists. This check runs before the child is spawned.
-//!
-//! `--profile minimal` without a `rust-docs` component does not write those
-//! files. `scripts/codeql-rust-local.sh` installs that way into an absolute
-//! scratch `RUSTUP_HOME` and must keep working. An install whose resolved root
-//! is outside the workspace (the usual `~/.rustup`) is unchanged.
+//! Refuse a workspace-local rustup install that would write rust-docs under
+//! a policy that still denies their macro.env.html page.
 
 use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use orbit_common::fs::path::find_in_colon_path;
 use orbit_common::security::child_env::env_pair;
 use orbit_common::tracing;
+use orbit_types::policy::{FsOperation, LEGACY_DOTENV_SIDECAR_GLOB, UNRESTRICTED_FS_PROFILE};
+
+use crate::ToolContext;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-const DENY_MODIFY_RULE: &str = "**/*.env.*";
 
 const DOCS_RELATIVE: &str = "share/doc/rust/html/core/macro.env.html";
 
@@ -126,13 +117,16 @@ enum DirFile {
 
 /// Refuse a rustup install that would write rust-docs inside the workspace.
 pub(super) fn enforce_no_workspace_default_rustup_install(
-    tool_name: &str,
+    ctx: &ToolContext,
     program: &str,
     args: &[String],
     env: &[(String, String)],
-    workspace_root: Option<&Path>,
 ) -> Result<(), OrbitError> {
-    let Some(workspace) = workspace_root.filter(|path| !path.as_os_str().is_empty()) else {
+    let Some(workspace) = ctx
+        .workspace_root
+        .as_deref()
+        .filter(|path| !path.as_os_str().is_empty())
+    else {
         return Ok(());
     };
     let Some(install) = classify(program, args, env) else {
@@ -146,18 +140,31 @@ pub(super) fn enforce_no_workspace_default_rustup_install(
         return Ok(());
     }
 
+    if let Some(policy) = &ctx.policy_engine {
+        let profile = ctx.fs_profile.as_deref().unwrap_or(UNRESTRICTED_FS_PROFILE);
+        let decision = policy.check_resolved(
+            workspace,
+            profile,
+            FsOperation::Modify,
+            &home.join(DOCS_RELATIVE),
+        )?;
+        if decision.allowed || decision.matched_rule != LEGACY_DOTENV_SIDECAR_GLOB {
+            return Ok(());
+        }
+    }
+
     tracing::warn!(
         target: "orbit.policy.deny",
-        tool = tool_name,
+        tool = "proc.spawn",
         path = program,
         profile = "denyModify",
-        matched_rule = DENY_MODIFY_RULE,
+        matched_rule = LEGACY_DOTENV_SIDECAR_GLOB,
         rustup_home = %home.display(),
         "refusing default-profile rustup toolchain install rooted inside the workspace",
     );
     Err(OrbitError::PolicyDenied(format!(
         "refusing default-profile rustup toolchain install rooted inside the workspace at {}: \
-         it would write {DOCS_RELATIVE}, which denyModify rule {DENY_MODIFY_RULE} forbids",
+         it would write {DOCS_RELATIVE}, which denyModify rule {LEGACY_DOTENV_SIDECAR_GLOB} forbids",
         home.display()
     )))
 }

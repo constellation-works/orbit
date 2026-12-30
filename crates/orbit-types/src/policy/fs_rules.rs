@@ -6,9 +6,9 @@
 
 use regex::Regex;
 
-use crate::policy::PolicyError;
 use crate::policy::glob::{compile_glob_regex, normalize_glob_path};
 use crate::policy::policy_def::FsCheckResult;
+use crate::policy::{PolicyError, dotenv_sidecar_glob, is_rustdoc_env_page};
 
 /// `matched_rule` reported when rules exist but none matched the path.
 const NO_MATCHING_RULE: &str = "<no matching rule>";
@@ -74,7 +74,7 @@ impl CompiledFsRules {
     fn evaluate_normalized(&self, normalized: &str) -> FsCheckResult {
         let mut decision = None;
         for rule in &self.rules {
-            if rule.matcher.is_match(normalized) {
+            if rule.matches(normalized) {
                 decision = Some(rule.decision());
             }
         }
@@ -97,6 +97,7 @@ struct CompiledFsRule {
     /// bare pattern while the allow form reports the rule itself.
     pattern: String,
     matcher: Regex,
+    dotenv_sidecars: bool,
 }
 
 impl CompiledFsRule {
@@ -113,6 +114,11 @@ impl CompiledFsRule {
             pattern = ".".to_string();
         }
 
+        let stock_glob = negated.then(|| dotenv_sidecar_glob(&pattern)).flatten();
+        let dotenv_sidecars = stock_glob.is_some();
+        if let Some(glob) = stock_glob {
+            pattern.truncate(glob.len());
+        }
         let matcher = compile_glob_regex(&pattern).map_err(|error| {
             PolicyError::Invalid(format!(
                 "{label} rule `{rule}` is not a valid filesystem glob: {error}"
@@ -122,7 +128,14 @@ impl CompiledFsRule {
             negated,
             pattern,
             matcher,
+            dotenv_sidecars,
         })
+    }
+
+    fn matches(&self, path: &str) -> bool {
+        self.matcher.is_match(path)
+            && !(self.dotenv_sidecars
+                && is_rustdoc_env_page(path.rsplit('/').next().unwrap_or(path)))
     }
 
     fn decision(&self) -> FsCheckResult {

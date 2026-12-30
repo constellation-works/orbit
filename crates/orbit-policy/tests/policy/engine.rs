@@ -8,6 +8,7 @@ fn policy(modify: &[&str], deny_modify: &[&str]) -> PolicyDef {
         description: None,
         deny_read: vec![],
         deny_modify: deny_modify.iter().map(|rule| (*rule).into()).collect(),
+        deny_env_sidecars: false,
         fs_profiles: HashMap::from([(
             "implementer".into(),
             FsProfile {
@@ -279,6 +280,7 @@ fn shipped_env_denies_reject_dotenv_files_and_rust_docs_under_tmp() {
             } else {
                 vec![]
             },
+            deny_env_sidecars: false,
             fs_profiles: HashMap::from([(
                 "implementer".into(),
                 FsProfile {
@@ -316,6 +318,7 @@ fn shipped_env_denies_reject_dotenv_files_and_rust_docs_under_tmp() {
         description: None,
         deny_read: deny_read.into_iter().map(str::to_string).collect(),
         deny_modify: deny_modify.into_iter().map(str::to_string).collect(),
+        deny_env_sidecars: false,
         fs_profiles: profiles,
         created_at: None,
         updated_at: None,

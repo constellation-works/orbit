@@ -41,26 +41,22 @@ pub struct GithubApp {
     pub global_dir: std::path::PathBuf,
 }
 
-// Two names on purpose. rustdoc names a type's page after the type, and the
-// sandbox denies a worker writes to `*.env.*`, which `struct.Env.html` matches.
-// Hidden, this name gets no page. Code goes on writing `Env`; do not rename its
-// uses.
-#[doc(hidden)]
-pub type Env = EnvSnapshot;
+/// Former name of the immutable environment snapshot.
+pub type EnvSnapshot = Env;
 
 /// An immutable snapshot of the process environment.
 ///
 /// Cloning shares the snapshot. Nothing changes it after construction, so a
 /// variable set after capture is not seen.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct EnvSnapshot {
+pub struct Env {
     app: Option<Arc<GithubApp>>,
     app_selected: bool,
     github_source: Option<&'static str>,
     vars: Arc<BTreeMap<OsString, OsString>>,
 }
 
-impl EnvSnapshot {
+impl Env {
     /// Capture the process environment. Call this once, in `main`.
     #[must_use]
     pub fn capture() -> Self {
@@ -175,7 +171,7 @@ impl EnvSnapshot {
 }
 
 /// Lists names only: captured values can hold credentials.
-impl fmt::Debug for EnvSnapshot {
+impl fmt::Debug for Env {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Env")

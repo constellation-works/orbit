@@ -16,6 +16,7 @@ For the weekly host-health auto-task, see [Host-health configuration](29-host-he
 
 - [Share Cargo caches between workers](#share-cargo-caches-between-workers)
 - [Share the host cache between workers](#share-the-host-cache-between-workers)
+- [Default environment file denials](#default-environment-file-denials)
 - [Use pseudo-ttys on macOS](#use-pseudo-ttys-on-macos)
 - [Where the other questions went](#where-the-other-questions-went)
 
@@ -56,6 +57,16 @@ Treat everything a worker may write as the worker's:
 - Do not let a build outside the sandbox reuse compiled output from there.
 
 Orbit creates `~/.orbit/cache/bin` before the worker starts. If `bin` is a link or a file, the worker gets no write access to `~/.orbit/cache` at all, and Orbit logs a warning.
+
+## Default environment file denials
+
+The shipped policy denies reads and writes to paths named `**/.env`, `**/.env.*`, `**/*.env` and `**/*.env.*`. On macOS these names are compared case-insensitively. On Linux, Orbit enforces the glob denials for policy-aware access and worker writes. Bubblewrap does not enforce general read globs for child processes.
+
+The shipped `**/*.env.*` rule skips these exact rustdoc basenames wherever the selected profile already permits the operation:
+
+`attr.Env.html`, `derive.Env.html`, `enum.Env.html`, `fn.Env.html`, `macro.Env.html`, `macro.env.html`, `struct.Env.html`, `trait.Env.html`, `type.Env.html` and `union.Env.html`.
+
+A file named `struct.Env.html.bak` is still covered. A workspace-authored deny can also cover a listed basename.
 
 ## Use pseudo-ttys on macOS
 

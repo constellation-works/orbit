@@ -1,10 +1,10 @@
 use cw_sandbox::rule::Glob;
 use orbit_common::OrbitError;
-use orbit_types::policy::ResolvedFsProfile;
+use orbit_types::policy::{ResolvedFsProfile, dotenv_sidecar_glob};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
-use super::rules::{exact_or_subtree_root, is_narrow_reallow};
+use super::rules::{exact_or_subtree_root, is_narrow_reallow, rustdoc_env_page};
 
 /// The filesystem shape a granted write anchor must have for Bubblewrap to
 /// bind it. Derived from the granting rule, never from a table of known paths.
@@ -58,7 +58,7 @@ pub struct PreparedWriteGrants {
 /// last-match-wins lookup a compile makes shares these globs instead of
 /// compiling one per rule per lookup.
 pub(super) struct CompiledModifyRules<'a> {
-    rules: Vec<(&'a str, Glob)>,
+    rules: Vec<(&'a str, Glob, bool)>,
 }
 
 impl<'a> CompiledModifyRules<'a> {
@@ -66,7 +66,11 @@ impl<'a> CompiledModifyRules<'a> {
         let rules = profile
             .modify
             .iter()
-            .map(|rule| Glob::new(rule).map(|glob| (rule.as_str(), glob)))
+            .map(|rule| {
+                let stock_glob = rule.strip_prefix('!').and_then(dotenv_sidecar_glob);
+                Glob::new(stock_glob.unwrap_or(rule))
+                    .map(|glob| (rule.as_str(), glob, stock_glob.is_some()))
+            })
             .collect::<Result<_, _>>()
             .map_err(crate::sandbox_error::sandbox_error)?;
         Ok(Self { rules })
@@ -77,8 +81,8 @@ impl<'a> CompiledModifyRules<'a> {
         self.rules
             .iter()
             .rev()
-            .find(|(_, glob)| glob.matches(path))
-            .map(|(rule, _)| *rule)
+            .find(|(_, glob, stock)| glob.matches(path) && !(*stock && rustdoc_env_page(path)))
+            .map(|(rule, _, _)| *rule)
     }
 
     pub(super) fn grants_write(&self, path: &Path) -> bool {

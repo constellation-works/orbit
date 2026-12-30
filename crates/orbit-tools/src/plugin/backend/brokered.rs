@@ -197,6 +197,14 @@ impl CallerRules {
                 } else {
                     format!("{worktree}/{body}")
                 };
+                // The explicit plugin boundary also compiles these rules
+                // with Landlock. Give it the conservative broad deny it can
+                // represent, even when the caller's worker gets the stock
+                // rustdoc exemption.
+                let mut pattern = pattern;
+                if negated && let Some(glob) = orbit_types::policy::dotenv_sidecar_glob(&pattern) {
+                    pattern.truncate(glob.len());
+                }
                 let matcher = orbit_types::policy::compile_glob_regex(&pattern).map_err(|error| {
                     OrbitError::PolicyDenied(format!(
                         "the calling agent's filesystem rule `{rule}` is not a valid glob: {error}"

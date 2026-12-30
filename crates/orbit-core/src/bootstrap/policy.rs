@@ -1,7 +1,9 @@
 use orbit_common::OrbitError;
 use orbit_common::protocol::yaml::parse_policy_resource;
 use orbit_store::{FileStore, PolicyDefDirs};
-use orbit_types::policy::{DEFAULT_POLICY_NAME, PolicyDef, PolicyTimestamp};
+use orbit_types::policy::{
+    DEFAULT_POLICY_NAME, LEGACY_DOTENV_SIDECAR_GLOB, PolicyDef, PolicyTimestamp,
+};
 use orbit_types::resource::ResourceKind;
 use std::time::SystemTime;
 
@@ -55,8 +57,31 @@ fn merge_shipped_policy_defaults(
     shipped: &PolicyDef,
     now: PolicyTimestamp,
 ) -> Option<PolicyDef> {
-    let deny_read_changed = insert_missing_rules(&mut existing.deny_read, &shipped.deny_read);
-    let deny_modify_changed = insert_missing_rules(&mut existing.deny_modify, &shipped.deny_modify);
+    let mut legacy_read = shipped.deny_read.clone();
+    let mut legacy_modify = shipped.deny_modify.clone();
+    let (read, modify) = if shipped.deny_env_sidecars && !existing.deny_env_sidecars {
+        legacy_read.push(LEGACY_DOTENV_SIDECAR_GLOB.to_string());
+        legacy_modify.push(LEGACY_DOTENV_SIDECAR_GLOB.to_string());
+        if existing.deny_read == legacy_read
+            && existing.deny_modify == legacy_modify
+            && existing.fs_profiles == shipped.fs_profiles
+            && existing.description == shipped.description
+        {
+            existing.deny_read.clone_from(&shipped.deny_read);
+            existing.deny_modify.clone_from(&shipped.deny_modify);
+            existing.deny_env_sidecars = true;
+            existing.updated_at = Some(now);
+            existing.validate().ok()?;
+            return Some(existing);
+        }
+        // A customized installation may have deliberately written the old
+        // glob or an exception ordered after it. Preserve that rule set.
+        (&legacy_read, &legacy_modify)
+    } else {
+        (&shipped.deny_read, &shipped.deny_modify)
+    };
+    let deny_read_changed = insert_missing_rules(&mut existing.deny_read, read);
+    let deny_modify_changed = insert_missing_rules(&mut existing.deny_modify, modify);
     if !deny_read_changed && !deny_modify_changed {
         return None;
     }
@@ -99,15 +124,9 @@ fn parse_default_policy(
         )));
     }
 
-    let def = PolicyDef {
-        name: resource.metadata.name,
-        description: resource.spec.description,
-        deny_read: resource.spec.deny_read,
-        deny_modify: resource.spec.deny_modify,
-        fs_profiles: resource.spec.fs_profiles,
-        created_at: resource.spec.created_at.or(Some(now)),
-        updated_at: resource.spec.updated_at.or(Some(now)),
-    };
+    let mut def = PolicyDef::from_resource(resource, true);
+    def.created_at.get_or_insert(now);
+    def.updated_at.get_or_insert(now);
     def.validate()?;
     Ok(def)
 }
