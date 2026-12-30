@@ -502,6 +502,141 @@ fn isolate_native_clock_manager(_fx: &Fixture) {
 }
 
 #[test]
+fn a_released_batch_waits_for_every_member_and_resumes_once() {
+    if run_isolated_test(
+        "forge_hold_resume::a_released_batch_waits_for_every_member_and_resumes_once",
+    ) {
+        return;
+    }
+    let steps = [
+        ("worktree", "worktree_setup"),
+        ("push", "git_push"),
+        ("pr_open", "pr_open"),
+        ("merge", "git_merge"),
+    ].map(|(id, action)| {
+        json!({"id": id, "spec": {"type": "deterministic", "action": action, "config": {}}})
+    });
+    let fx = Fixture::with_job("test_pipeline", json!(steps));
+    let (peer, _) = fx.held_delivery(None);
+    let (first, run) = fx.held_pr_open_quota_delivery(
+        serde_json::Map::from_iter([("task_id".into(), json!(peer))]),
+        None,
+        DeliveryRefusal::TaskHeld,
+    );
+    for id in [&first, &peer] {
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                id,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Review),
+                    job_run_id: Some(run.clone()),
+                    execution_summary: Some("Candidate published and reviewed.".into()),
+                    external_refs: vec![orbit_types::task::ExternalRef {
+                        system: orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM.into(),
+                        id: "42".into(),
+                        url: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let mut state = fx.jobs.read_run_state(&run).unwrap().unwrap();
+    for (index, (name, output)) in (0u32..).zip([
+        (
+            "worktree",
+            json!({"job_run_id": run, "workspace_path": fx._root.path().join("repo")}),
+        ),
+        ("push", json!({"local_sha": "a".repeat(40)})),
+        ("pr_open", json!({"pr_number": "42", "base": "main"})),
+    ]) {
+        state.record_step(
+            index,
+            JobRunState::Success,
+            Some(output.clone()),
+            Some(json!({(name): output})),
+        );
+    }
+    fx.jobs.write_run_state(&run, &state).unwrap();
+    crate::task_hold_fixture::set(&fx.runtime, &peer);
+    fx.tick();
+    assert_eq!(fx.retries(&run), 0);
+    crate::task_hold_fixture::release(&fx.runtime, &peer);
+    fx.tick();
+    fx.tick();
+    assert_eq!(fx.retries(&run), 1);
+}
+
+#[test]
+fn a_released_local_delivery_has_one_clock_continuation() {
+    if run_isolated_test("forge_hold_resume::a_released_local_delivery_has_one_clock_continuation")
+    {
+        return;
+    }
+    let step = |id: &str, action: &str| {
+        json!({
+            "id": id, "spec": {"type": "deterministic", "action": action, "config": {}}
+        })
+    };
+    let fx = Fixture::with_job(
+        "test_pipeline",
+        json!([
+            step("worktree", "worktree_setup"),
+            step("commit", "git_commit"),
+            step("merge", "git_merge")
+        ]),
+    );
+    let held = || {
+        let (task, id) =
+            fx.held_pr_open_quota_delivery(Default::default(), None, DeliveryRefusal::TaskHeld);
+        let mut state = fx.jobs.read_run_state(&id).unwrap().unwrap();
+        let worktree = json!({"job_run_id": id, "workspace_path": fx._root.path().join("repo")});
+        let commit = json!({"commit_sha": "a".repeat(40)});
+        state.record_step(0, JobRunState::Success, Some(worktree.clone()), None);
+        state.record_step(1, JobRunState::Success, Some(commit.clone()), None);
+        state.pipeline = json!({"worktree": worktree, "commit": commit});
+        fx.jobs.write_run_state(&id, &state).unwrap();
+        (task, id)
+    };
+    let manual =
+        |id: &str| orbit_core::app::run::submit_resume_run(&fx.runtime, id, Some("operator"), None);
+    let (task, source) = held();
+    crate::task_hold_fixture::set(&fx.runtime, &task);
+    fx.tick();
+    assert_eq!(fx.retries(&source), 0);
+    crate::task_hold_fixture::release(&fx.runtime, &task);
+    fx.tick();
+    assert_eq!(fx.retries(&source), 1);
+    assert!(matches!(
+        manual(&source),
+        Err(OrbitError::ResumeRunInFlight { .. })
+    ));
+    fx.tick();
+    assert_eq!(fx.retries(&source), 1);
+
+    let (_, second) = held();
+    let child = manual(&second).unwrap();
+    fx.jobs
+        .finalize_job_run(&child.run_id, JobRunState::Cancelled, Utc::now(), None)
+        .unwrap();
+    fx.tick();
+    assert_eq!(
+        fx.retries(&second),
+        1,
+        "even a terminal child consumes the clock continuation"
+    );
+    // Simulate a tick whose earlier observation preceded the manual child.
+    assert!(
+        fx.jobs
+            .insert_resume_job_run("test_pipeline", 2, Utc::now(), None, &second, true)
+            .is_err()
+    );
+    assert_eq!(fx.retries(&second), 1);
+    manual(&second).expect("a person may retry after the child ended");
+    assert_eq!(fx.retries(&second), 2);
+}
+
+#[test]
 fn the_clock_resumes_a_forge_held_run_once_per_hold_inside_the_window() {
     if run_isolated_test(
         "forge_hold_resume::the_clock_resumes_a_forge_held_run_once_per_hold_inside_the_window",

@@ -27,21 +27,27 @@ use chrono::{DateTime, TimeDelta, Utc};
 use orbit_common::OrbitError;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
-use orbit_store::contract::JobRunQuery;
+use orbit_store::contract::{DrainIntentState, JobRunQuery};
+use orbit_types::task::{DecisionRequestState, decision_requests_from_history};
 use orbit_types::task::{TaskDecision, TaskStatus};
 use orbit_types::workflow::{
     DeliveryRefusal, FORGE_UNAVAILABLE_EXPIRED_EVENT, ForgeUnavailableHold, JobRun, JobRunState,
     PrOpenGraphqlQuotaHold, SOURCE_REPAIR_KEY, is_claimed_run,
 };
+use orbit_types::workflow::{
+    JobV2, PipelineState, RunCompletion, current_completion_hold, run_completion,
+};
 
+use crate::app::port::TaskReview;
 use crate::app::run::held_refusal;
 use crate::app::run::is_claimed_execution;
 use crate::app::run::read_run_state;
 use crate::app::run::submit_resume_run;
 use crate::app::run::task_ids_from_input;
+use crate::app::run::workspace_drain_intent;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
-use crate::app::task::EngineHostPort;
+use crate::app::task::{EngineHostPort, TaskReviewPort};
 use crate::runtime::Run;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
 
@@ -96,6 +102,16 @@ pub(crate) fn auto_resume_forge_held_runs(
                 continue;
             }
         };
+        if held_refusal(&run) == Some(DeliveryRefusal::TaskHeld) {
+            if run_ready_for_clock_resume(rt, &run, &defer) {
+                match continue_delivery(rt, &run, &state) {
+                    Ok(Some(id)) => tick.resumed.push(id),
+                    Ok(None) => {}
+                    Err(error) => defer("delivery continuation", &error),
+                }
+            }
+            continue;
+        }
         if let Some(hold) = state.pull_drain.forge_hold {
             if state.pull_drain.forge_hold_expired_at.is_some() {
                 continue;
@@ -197,6 +213,144 @@ pub(crate) fn auto_resume_forge_held_runs(
         }
     }
     Ok(tick)
+}
+
+/// Only resume a delivery tail. A missing checkpoint must never turn an
+/// automatic continuation into a fresh implementation or agent invocation.
+pub(super) fn at_delivery_step(job: &JobV2, state: Option<&PipelineState>, run: &JobRun) -> bool {
+    let Some(state) = state else { return false };
+    if state.run_id != run.run_id || state.job_id != run.job_id {
+        return false;
+    }
+    let Some(ids) = run.input.as_ref().and_then(task_ids_from_input) else {
+        return false;
+    };
+    let mut committed = false;
+    let mut pushed = false;
+    let mut opened = false;
+    let mut worktree = false;
+    for (index, step) in job.steps.iter().enumerate() {
+        let Ok(index) = u32::try_from(index) else {
+            return false;
+        };
+        let action = step.deterministic_action();
+        if !matches!(state.step_states.get(&index), Some(JobRunState::Success)) {
+            return worktree
+                && match action {
+                    Some("git_merge") => {
+                        if opened {
+                            pushed
+                        } else {
+                            committed
+                        }
+                    }
+                    Some("pr_complete") => {
+                        ids.len() > 1
+                            && opened
+                            && pushed
+                            && run.input.as_ref().and_then(run_completion)
+                                == Some(RunCompletion::Done)
+                    }
+                    _ => false,
+                };
+        }
+        let Some(output) = state
+            .step_outputs
+            .get(&index)
+            .filter(|value| !value.is_null())
+        else {
+            continue;
+        };
+        if state.pipeline.get(&step.id) != Some(output) {
+            return false;
+        }
+        let has = |key: &str| output[key].as_str().is_some_and(|value| !value.is_empty());
+        match action {
+            Some("worktree_setup") => worktree = has("job_run_id") && has("workspace_path"),
+            Some("git_commit") if step.id == "commit" => committed = has("commit_sha"),
+            Some("git_push") if step.id == "push" => pushed = has("local_sha"),
+            Some("pr_open") if step.id == "pr_open" => opened = has("pr_number"),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The task remains bound to the original worktree. Its latest resume event
+/// identifies the attempt that owns that binding after a second hold.
+fn continue_delivery(
+    rt: &Run,
+    run: &JobRun,
+    state: &PipelineState,
+) -> Result<Option<String>, OrbitError> {
+    let Some(input) = run.input.as_ref() else {
+        return Ok(None);
+    };
+    if rt.base().role().is_replica()
+        || is_claimed_run(input)
+        || input.get(SOURCE_REPAIR_KEY).is_some()
+        || workspace_drain_intent(rt.stored())?
+            .is_some_and(|record| record.intent == DrainIntentState::Paused)
+    {
+        return Ok(None);
+    }
+    let Some(ids) = task_ids_from_input(input) else {
+        return Ok(None);
+    };
+    let Some(batch) = super::binding::checkpoint_ownership_id(state) else {
+        return Ok(None);
+    };
+    let members = task::list_run_tasks(rt.stored(), &batch)?;
+    if ids.is_empty() || members.len() != ids.len() {
+        return Ok(None);
+    }
+    let pr = state.pipeline["pr_open"]["pr_number"].as_str();
+    // The owner landing pass already watches single-task PR completions.
+    if ids.len() == 1 && pr.is_some() && run.job_id == orbit_types::workflow::TASK_PR_PIPELINE_JOB {
+        return Ok(None);
+    }
+    let head = if pr.is_some() {
+        ["re_push_2", "re_push", "landing_push", "push"]
+            .into_iter()
+            .find_map(|step| state.pipeline[step]["local_sha"].as_str())
+    } else {
+        state.pipeline["commit"]["commit_sha"].as_str()
+    };
+    let Some(head) = head.filter(|head| !head.is_empty()) else {
+        return Ok(None);
+    };
+    for member in members {
+        if !ids.contains(&member.id)
+            || member.hold.is_some()
+            || member.job_run_id.as_deref() != Some(batch.as_str())
+            || member.job_run_machine.as_ref().is_some_and(|bound| {
+                run.executed_on
+                    .as_ref()
+                    .is_none_or(|local| local.machine_id != bound.machine_id)
+            })
+            || !(member.status == TaskStatus::Review
+                || (pr.is_none() && member.status == TaskStatus::InProgress))
+            || pr.is_some_and(|number| member.github_pr_number() != Some(number))
+        {
+            return Ok(None);
+        }
+        let history = task::get_task_history(rt.stored(), &member.id)?;
+        if resumed_task_run_id(&history, &batch).unwrap_or(&batch) != run.run_id
+            || !TaskReview(rt).handoff_landing_review_ready(&member, Some(head), None)?
+            || current_completion_hold(member.status, &history).is_some()
+            || decision_requests_from_history(&member, &history, None, Utc::now())
+                .iter()
+                .any(|decision| decision.state == DecisionRequestState::Open)
+        {
+            return Ok(None);
+        }
+    }
+    rt.stored()
+        .require_workspace_claim("orbit.workflow.run.resume", None)?;
+    let plan = super::plan::plan_delivery_continuation(rt, &run.run_id)?;
+    let plan = super::submit::prepare_checkpoint_resume(plan, None)?;
+    let invoke = super::submit::submit_planned_resume(rt, &plan, Some(CLOCK_ACTOR))?;
+    Ok(Some(invoke.run_id))
 }
 
 /// Shared liveness, single-resume and claim checks before the clock resumes a

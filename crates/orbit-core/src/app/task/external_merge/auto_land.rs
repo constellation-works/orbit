@@ -423,7 +423,11 @@ fn auto_land_one(
             // Do not send on behalf of a superseded or newly live delivery.
             let current = TaskJob(rt).delivery_completion(&id)?;
             let live = TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
-            if !matches!(current, DeliveryCompletion::Authorized { run_id: ref latest, .. } if latest == &run_id)
+            let same_delivery = matches!(
+                current,
+                DeliveryCompletion::Authorized { run_id: ref latest, .. } if latest == &run_id
+            );
+            if !same_delivery
                 || live.contains(&id)
                 || !live.is_disjoint(&TaskJob(rt).delivery_run_task_ids(&id)?)
             {

@@ -38,6 +38,22 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
 ) -> Result<Value, OrbitError> {
     let _timeout_budget = integration_time_budget(input)?;
     let run_id = require_run_id(input, "merge_batch_worktree_into_base")?;
+    let held = super::merge::held_delivery_state(host, input, run_id, batch_tasks)?;
+    if held.is_some() {
+        super::merge::check_standing_holds(host, batch_tasks)?;
+    }
+    let pin = held
+        .as_ref()
+        .map(|state| {
+            state.pipeline["commit"]["commit_sha"]
+                .as_str()
+                .ok_or_else(|| OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal: orbit_types::workflow::DeliveryRefusal::EvidenceStale,
+                    message: "the held local delivery has no commit checkpoint".into(),
+                })
+        })
+        .transpose()?;
     let settings = host.run_settings();
     let repo_root = canonicalize_existing_dir(settings.repo_root()?, "repo_root")?;
     let env = &settings.execution.delivery;
@@ -69,6 +85,7 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
         batch.integrate(
             &integration,
             &MergeGate {
+                pin,
                 record_intent: &|before, after| {
                     host.record_direct_landing_intent(&request(before, after))
                 },

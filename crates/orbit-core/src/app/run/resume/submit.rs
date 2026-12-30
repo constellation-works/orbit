@@ -244,7 +244,7 @@ pub(crate) fn submit_drain_resume(
     submit_planned_resume(rt, &plan, actor)
 }
 
-fn prepare_checkpoint_resume(
+pub(super) fn prepare_checkpoint_resume(
     mut plan: ResumePlan,
     recovery: Option<MergeQuotaRecovery>,
 ) -> Result<ResumePlan, OrbitError> {

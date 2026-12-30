@@ -44,6 +44,8 @@ pub(super) const RESUME_LINEAGE_MAX_HOPS: usize = 64;
 pub(super) const RESUME_LINEAGE_SCAN_LIMIT: usize = 500;
 
 pub(crate) struct ResumePlan {
+    /// The owner clock may only create the first child of this hold.
+    pub(crate) first_child_only: bool,
     pub(crate) source: JobRun,
     pub(crate) input: Value,
     pub(crate) attempt: u32,
@@ -179,6 +181,7 @@ pub(crate) struct PinnedRunDefinition {
 enum ResumePlanMode {
     /// Real submission path: reconciles stale runs and settles pending claims.
     Admit,
+    ContinueDelivery,
     /// Strict no-mutation read on an already-stopped run.
     Observe,
     /// Strict no-mutation read from `final_recovery` while the run itself may
@@ -188,7 +191,7 @@ enum ResumePlanMode {
 
 impl ResumePlanMode {
     fn is_observational(self) -> bool {
-        !matches!(self, Self::Admit)
+        !matches!(self, Self::Admit | Self::ContinueDelivery)
     }
 }
 
@@ -206,6 +209,10 @@ struct ReclaimTarget {
 /// fixtures, so admission and checkpoint rules stay aligned.
 pub(crate) fn plan_job_run_resume(rt: &Run, source_run_id: &str) -> Result<ResumePlan, OrbitError> {
     plan_resume(rt, source_run_id, None, ResumePlanMode::Admit)
+}
+
+pub(super) fn plan_delivery_continuation(rt: &Run, id: &str) -> Result<ResumePlan, OrbitError> {
+    plan_resume(rt, id, None, ResumePlanMode::ContinueDelivery)
 }
 
 /// Check without side effects whether `orbit job resume <source_run_id>` would
@@ -589,7 +596,21 @@ fn plan_resume(
         mode.is_observational(),
     )?;
 
+    let first_child_only = mode == ResumePlanMode::ContinueDelivery;
+    if first_child_only
+        && (!task_held
+            || !super::forge_hold_resume::at_delivery_step(
+                &definition,
+                resume_state.as_ref(),
+                &source,
+            ))
+    {
+        return Err(OrbitError::JobValidation(format!(
+            "run '{source_run_id}' has no held merge checkpoint"
+        )));
+    }
     Ok(ResumePlan {
+        first_child_only,
         source,
         input,
         attempt,
@@ -954,7 +975,11 @@ fn reclaim_target_for_task(
         .to_string();
     // The batch binding is needed by handoff checks; the history entry couples
     // cleanup to this attempt without changing that binding.
-    let recouple = task.status == TaskStatus::InProgress
+    // A continued batch can meet a second hold while still in review.
+    // Couple that wait to the child without changing the worktree owner.
+    let recouple = (task.status == TaskStatus::InProgress
+        || (task.status == TaskStatus::Review
+            && held_refusal(&plan.source) == Some(DeliveryRefusal::TaskHeld)))
         && resumed_run_id
             .is_some_and(|resumed| resumed_task_run_id(history, &owner) != Some(resumed));
     if restored.is_none() && restamp.is_none() && !recouple {

@@ -79,6 +79,7 @@ impl JobRuns {
         scheduled_at: DateTime<Utc>,
         input: Option<Value>,
         retry_source_run_id: &str,
+        first_child_only: bool,
     ) -> Result<JobRun, OrbitError> {
         orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         let created_at = Utc::now();
@@ -91,6 +92,18 @@ impl JobRuns {
                     source_run_id: retry_source_run_id.to_string(),
                     run_id,
                 });
+            }
+            // A manual retry may already have finished between the clock's
+            // observation and this write. Only the clock consumes a hold once.
+            if first_child_only {
+                let source = runs.get(&self.workspace_id, retry_source_run_id)?;
+                if !source.is_some_and(|run| run.state == JobRunState::Held)
+                    || !runs.list_retries(&self.workspace_id, retry_source_run_id, 1)?.is_empty()
+                {
+                    return Err(OrbitError::JobValidation(format!(
+                        "run '{retry_source_run_id}' is no longer waiting for its first continuation"
+                    )));
+                }
             }
             let run = self.pending_run(NewRun {
                 run_id: runs.next_id(RunIdRole::TopLevel, created_at)?,

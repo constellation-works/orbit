@@ -24,6 +24,7 @@ use crate::executor::automation::vcs::delivery::completion_hold::{
     ChangedPaths, CompletionHoldCheck, evaluate_completion_hold, pull_request_changed_paths,
     record_completion_hold,
 };
+use crate::executor::automation::vcs::delivery::merge;
 use crate::executor::automation::vcs::delivery::unmet_criteria::{
     completion_preflight_bubblewrap, landed_pull_request_evidence,
 };
@@ -125,6 +126,31 @@ where
         }
         let workspace_path = context.workspace_path.to_string_lossy().into_owned();
         let pr_number = resolve_pr_number(input, &context.tasks)?;
+        if context.tasks.len() > 1
+            && let Some(state) =
+                merge::held_delivery_state(host, input, &context.batch_id, &context.tasks)?
+        {
+            merge::check_standing_holds(host, &context.tasks)?;
+            let published = input["published_head_sha"].as_str();
+            if published.is_none()
+                || ["re_push_2", "re_push", "landing_push", "push"]
+                    .into_iter()
+                    .find_map(|step| state.pipeline[step]["local_sha"].as_str())
+                    != published
+                || state.pipeline["pr_open"]["base"].as_str() != input["base"].as_str()
+                || state.pipeline["pr_open"]["pr_number"].as_str() != Some(pr_number.as_str())
+                || context
+                    .tasks
+                    .iter()
+                    .any(|task| task.github_pr_number() != Some(pr_number.as_str()))
+            {
+                return Err(OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal: DeliveryRefusal::EvidenceStale,
+                    message: "the held batch no longer matches its published pull request".into(),
+                });
+            }
+        }
         let process_env = host.run_settings().execution.delivery.clone();
         let observation = Observation::for_run(host, &process_env, &context.workspace_path);
         // [ORB-23322] Decide a hold on the files the pull request changes

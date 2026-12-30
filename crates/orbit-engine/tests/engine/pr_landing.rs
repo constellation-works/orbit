@@ -1666,6 +1666,62 @@ fn a_pr_merge_batch_waits_for_a_completion_rule(fx: &Fixture, host: &DeliveryHos
     assert!(fx.merge_requests().is_empty());
 }
 
+fn a_continued_batch_rechecks_the_published_head_and_each_hold(fx: &Fixture, host: &DeliveryHost) {
+    use orbit_types::workflow::{JobRunState, JobTargetType};
+    let child = "jrun-continued";
+    let peer_id = "second-task";
+    let mut peer = host.task(TASK_ID);
+    peer.id = peer_id.into();
+    locked(&host.tasks).insert(peer.id.clone(), peer);
+    host.record_run_state(RUN_ID, JobRunState::Held);
+    host.record_run_state(child, JobRunState::Running);
+    let input = json!({"task_ids": [TASK_ID, peer_id]});
+    {
+        let mut runs = locked(&host.runs);
+        runs.get_mut(child).unwrap().retry_source_run_id = Some(RUN_ID.into());
+        let source = runs.get_mut(RUN_ID).unwrap();
+        source.input = Some(input.clone());
+        source.steps.push(
+            serde_json::from_value(json!({
+                "target_id": "merge", "target_type": JobTargetType::Activity,
+                "step_index": 3, "state": JobRunState::Held,
+                "error_code": DeliveryRefusal::TaskHeld.error_code()
+            }))
+            .unwrap(),
+        );
+    }
+    let mut state = PipelineState::new(RUN_ID.into(), "task_pr_pipeline".into(), input);
+    state.pipeline = json!({
+        "worktree": {"job_run_id": RUN_ID},
+        "push": {"local_sha": fx.base_sha},
+        "pr_open": {"pr_number": host.task(TASK_ID).github_pr_number(), "base": BASE}
+    });
+    locked(&host.run_states).insert(RUN_ID.into(), state.clone());
+    let mut request = batch_merge_input(fx);
+    request["run_id"] = json!(child);
+    assert!(matches!(
+        action_err(host, "git_merge", &request),
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::EvidenceStale,
+            ..
+        }
+    ));
+    state.pipeline["push"]["local_sha"] = json!(fx.candidate);
+    locked(&host.run_states).insert(RUN_ID.into(), state);
+    locked(&host.tasks).get_mut(peer_id).unwrap().hold = Some(crate::held_fixture::hold());
+    assert!(matches!(
+        action_err(host, "git_merge", &request),
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::TaskHeld,
+            ..
+        }
+    ));
+    assert!(fx.merge_requests().is_empty());
+    locked(&host.tasks).get_mut(peer_id).unwrap().hold = None;
+    action_ok(host, "git_merge", &request);
+    assert_eq!(fx.merge_requests(), squash(&fx.candidate));
+}
+
 fn a_pr_merge_batch_lands_the_checked_head_at_its_pin(fx: &Fixture, host: &DeliveryHost) {
     let merged = merge_ok(fx, host);
     assert_eq!(merged, json!({"merged": true, "strategy": "squash"}));
@@ -5638,6 +5694,7 @@ test_groups! {
         @batch active_linear_history_blocks_merge_only_repositories,
         @fx private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers,
         @batch a_pr_merge_batch_waits_for_a_completion_rule,
+        @batch a_continued_batch_rechecks_the_published_head_and_each_hold,
         @batch a_pr_merge_batch_lands_the_checked_head_at_its_pin,
         @batch a_pr_merge_batch_waits_for_the_required_check_gate,
         @batch a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check,

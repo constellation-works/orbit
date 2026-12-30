@@ -90,6 +90,92 @@ pub(in crate::executor::automation) fn git_merge<
     }
 }
 
+pub(super) fn check_standing_holds<H: RunLifecycle + ?Sized>(
+    host: &H,
+    batch_tasks: &[orbit_types::task::Task],
+) -> Result<(), OrbitError> {
+    for task in batch_tasks {
+        let history = host.get_task_history(&task.id)?;
+        let open = decision_requests_from_history(task, &history, None, chrono::Utc::now())
+            .iter()
+            .any(|request| request.state == DecisionRequestState::Open);
+        if open || current_completion_hold(task.status, &history).is_some() {
+            return Err(OrbitError::DeliveryRefused {
+                cause: None,
+                refusal: DeliveryRefusal::CompletionHeld,
+                message: format!(
+                    "task {} still needs an operator decision before merging",
+                    task.id
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn changed_delivery() -> OrbitError {
+    OrbitError::DeliveryRefused {
+        cause: None,
+        refusal: DeliveryRefusal::EvidenceStale,
+        message: "the held delivery no longer matches its recorded tasks or candidate".into(),
+    }
+}
+
+/// Inspect the host's retry relation, never a flag supplied by the job.
+pub(super) fn held_delivery_state<H: RunLifecycle + ?Sized>(
+    host: &H,
+    input: &Value,
+    batch: &str,
+    tasks: &[orbit_types::task::Task],
+) -> Result<Option<orbit_types::workflow::PipelineState>, OrbitError> {
+    let Some(id) = input_string_field(input, "run_id").filter(|id| id != batch) else {
+        return Ok(None);
+    };
+    let Some(run) = host.get_job_run(&id)? else {
+        return Ok(None);
+    };
+    let Some(parent) = run.retry_source_run_id else {
+        return Ok(None);
+    };
+    let source = host.get_job_run(&parent)?.ok_or_else(changed_delivery)?;
+    if source.state != orbit_types::workflow::JobRunState::Held
+        || source
+            .steps
+            .last()
+            .and_then(|step| step.error_code.as_deref())
+            != Some(DeliveryRefusal::TaskHeld.error_code())
+    {
+        return Ok(None);
+    }
+    let state = host.read_run_state(&parent)?.ok_or_else(changed_delivery)?;
+    if state.run_id != parent
+        || state.job_id != source.job_id
+        || source.job_id != run.job_id
+        || state.pipeline["worktree"]["job_run_id"].as_str() != Some(batch)
+    {
+        return Err(changed_delivery());
+    }
+    let original = source.input.as_ref().ok_or_else(changed_delivery)?;
+    let ids = original["task_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(original.get("task_id"))
+        .filter_map(Value::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    if ids.is_empty()
+        || ids.len() != tasks.len()
+        || tasks.iter().any(|task| {
+            !ids.contains(task.id.as_str())
+                || task.job_run_id.as_deref() != Some(batch)
+                || !matches!(task.status, TaskStatus::InProgress | TaskStatus::Review)
+        })
+    {
+        return Err(changed_delivery());
+    }
+    Ok(Some(state))
+}
+
 pub(super) fn tagged_candidate_requires_pr_review() -> OrbitError {
     OrbitError::DeliveryRefused {
         cause: None,
@@ -241,21 +327,16 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     };
     // This strategy completes the whole batch even without a completion
     // input. A recorded hold outlives a later configuration change.
-    for task in &batch_tasks {
-        let history = host.get_task_history(&task.id)?;
-        let open = decision_requests_from_history(task, &history, None, chrono::Utc::now())
-            .iter()
-            .any(|request| request.state == DecisionRequestState::Open);
-        if open || current_completion_hold(task.status, &history).is_some() {
-            return Err(OrbitError::DeliveryRefused {
-                cause: None,
-                refusal: DeliveryRefusal::CompletionHeld,
-                message: format!(
-                    "task {} still needs an operator decision before merging",
-                    task.id
-                ),
-            });
-        }
+    check_standing_holds(host, &batch_tasks)?;
+    if let Some(state) = held_delivery_state(host, input, batch_id, &batch_tasks)?
+        && (state.pipeline["push"]["local_sha"].as_str() != Some(reviewed_head_sha.as_str())
+            || state.pipeline["pr_open"]["pr_number"].as_str() != Some(pr_number.as_str())
+            || state.pipeline["pr_open"]["base"].as_str() != Some(base.as_str())
+            || batch_tasks
+                .iter()
+                .any(|task| task.github_pr_number() != Some(pr_number.as_str())))
+    {
+        return Err(changed_delivery());
     }
     let settings = host.run_settings();
     let rules = &settings.completion_hold_rules;

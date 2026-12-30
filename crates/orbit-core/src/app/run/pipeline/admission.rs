@@ -440,6 +440,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                         submitted_at,
                         Some(input.clone()),
                         &plan.source.run_id,
+                        plan.first_child_only,
                     )?,
                     None => jobs.insert_job_run(
                         job_name,

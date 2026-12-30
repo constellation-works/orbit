@@ -28,6 +28,7 @@ pub(in crate::executor::automation::vcs) struct BatchResult {
 /// clearance is the last read before the move, and a refusal withdraws the
 /// intent.
 pub(in crate::executor::automation::vcs) struct MergeGate<'a> {
+    pub(in crate::executor::automation::vcs) pin: Option<&'a str>,
     pub(in crate::executor::automation::vcs) record_intent:
         &'a dyn Fn(String, String) -> Result<(), OrbitError>,
     pub(in crate::executor::automation::vcs) clear:
@@ -116,6 +117,13 @@ impl Batch {
         let env = integration.environment();
         for attempt in 0..=MAX_REBASE_RETRY_ATTEMPTS {
             let (before, candidate) = self.prepare_heads(integration)?;
+            if gate.pin.is_some_and(|pin| pin != candidate) {
+                return Err(OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal: orbit_types::workflow::DeliveryRefusal::HeadChanged,
+                    message: "the local candidate changed while the delivery was held".into(),
+                });
+            }
             // A hold cannot keep back what the base already contains.
             if is_ancestor(env, &self.repo_root, &candidate, &before)? {
                 ensure_base_checkout_ready(env, &self.base_checkout, Some(&candidate))?;
@@ -152,6 +160,13 @@ impl Batch {
                     ));
                 }
                 return Ok(BatchResult { before, after });
+            }
+            if gate.pin.is_some() {
+                return Err(OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal: orbit_types::workflow::DeliveryRefusal::EvidenceStale,
+                    message: "the held candidate needs validation on the new base".into(),
+                });
             }
             if attempt == MAX_REBASE_RETRY_ATTEMPTS {
                 break;

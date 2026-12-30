@@ -513,7 +513,7 @@ A recorded hold, one with a reason and a release condition, also stops the merge
 
 - **The work goes on until its merge.** Orbit prepares the merge, then reads the hold one last time, directly before it sends the merge or moves the base branch. This holds for a run's own completion, the owner's landing, `orbit.workflow` land, a landing answer to a decision request, and local delivery. A batch waits when any of its tasks is held.
 - **Nobody is exempt.** A person who lands the task is refused too. The refusal names the reason, the release condition, who set the hold and the command that releases it.
-- **The wait has no end of its own.** The run or landing stops as [`delivery_task_held`](30-validation-holds.md#delivery_task_held) and spends no retry.
+- **The wait has no end of its own.** The run or landing stops as [`delivery_task_held`](30-validation-holds.md#delivery_task_held) and spends no retry. When all holds clear, the owner resumes eligible batch and local deliveries at the merge step. A paused drain defers that automatic resume.
 - **The answer tells you what still moves.** Setting a hold on a task with a live run, an open claim or a delivery in review returns a warning that names it.
 - **Under an execution claim, only the operator can set or release the hold.** No agent and no MCP call can, so an agent asks the operator. Change nothing else in the same command, because a claimed or handed-off task refuses every other write. The claim, its handoff and its review stay as they are. A bare `no-drain` tag cannot be released there, because it is no hold.
 - **A release is not an approval.** It ends this hold only. A `completion.hold` rule, an open decision or an unmet criterion still stops the merge.

@@ -457,6 +457,7 @@ impl SourceRepairSubmission<'_> {
         // would bypass provider holds and turn a pool/default into operator intent.
         let attempt = source.attempt.saturating_add(1);
         let plan = ResumePlan {
+            first_child_only: false,
             source,
             input: input.clone(),
             attempt,
