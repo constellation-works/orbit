@@ -123,9 +123,11 @@ everything the registry declares about it. The card shows, in this order:
    discards work says that it throws away saved work and closes any open delivery
    pull request. A comment preview names the target task and leaves the comment
    text in the call. A setting preview shows a non-sensitive boolean, number, or
-   declared choice when the observed old value matches. A delivery repair or
-   landing preview requires an open pull request read for the task. Requests
-   without a complete preview show the exact call.'
+   declared choice when the observed old value matches. A repair preview
+   describes the published delivery recorded on the source run. The repair
+   checks whether the pull request is still open when approved.
+   Landing has no preview because the approval names the task only.
+   Requests without a complete preview show the exact call.
 5. **Whether it would be admitted.** The existing dry run reports policy and missing inputs
    without running the tool (`run_tool_dry_run_with_session_context`,
    `crates/orbit-core/src/adapter/command/dispatch/dry_run.rs`). A call that would be refused

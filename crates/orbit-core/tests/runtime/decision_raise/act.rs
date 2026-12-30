@@ -1025,11 +1025,32 @@ fn a_card_shows_only_effects_supported_by_current_records() {
     let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
     let fx = Fixture::new();
     let target = fx.task("Target without a recorded delivery", "sol");
+    let claimed = fx.task("Target with a failed claim", "sol");
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &claimed,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Blocked),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    crate::attention_observation::seed_bound_claim(
+        &fx.runtime,
+        &claimed,
+        "preview-run",
+        orbit_store::contract::ExecutionClaimPhase::Failed,
+        "fixture-executor",
+    );
+    let claim_preview = format!(
+        "Ends the failed claim claim-preview-run for {claimed} and moves the task to backlog."
+    );
     for (name, tool, input, expected) in [
         (
             "missing claim",
-            "orbit.task.recover_claim",
+            "orbit.task.recover",
             json!({
+                "action": "recover_claim",
                 "claim_id": "claim-missing",
                 "expected_phase": "running",
                 "status": "backlog",
@@ -1039,11 +1060,25 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             None,
         ),
         (
-            "claim completion",
-            "orbit.task.recover_claim",
+            "recover a recorded claim",
+            "orbit.task.recover",
             json!({
-                "claim_id": "claim-missing",
-                "expected_phase": "handed_off",
+                "action": "recover_claim",
+                "claim_id": "claim-preview-run",
+                "expected_phase": "failed",
+                "status": "backlog",
+                "reason": "Paused",
+                "request_key": "recover",
+            }),
+            Some(claim_preview.as_str()),
+        ),
+        (
+            "claim completion",
+            "orbit.task.recover",
+            json!({
+                "action": "recover_claim",
+                "claim_id": "claim-preview-run",
+                "expected_phase": "failed",
                 "status": "done",
                 "reason": "Paused",
                 "request_key": "complete",
@@ -1058,14 +1093,19 @@ fn a_card_shows_only_effects_supported_by_current_records() {
         ),
         (
             "resume without a bound publication",
-            "orbit.task.resume_delivery",
-            json!({"id": target, "run_id": "run-missing", "diagnosis": "Recheck the changes."}),
+            "orbit.task.recover",
+            json!({
+                "action": "resume_delivery",
+                "id": target,
+                "run_id": "run-missing",
+                "diagnosis": "Recheck the changes.",
+            }),
             None,
         ),
         (
             "land without a verified open delivery",
-            "orbit.workflow.land",
-            json!({"task_id": target}),
+            "orbit.workflow",
+            json!({"action": "land", "task_id": target}),
             None,
         ),
         (
@@ -1077,7 +1117,11 @@ fn a_card_shows_only_effects_supported_by_current_records() {
         (
             "valid boolean",
             "orbit.config.set",
-            json!({"key": "pr.publish_held_task_text", "value": "true", "old_value": "false"}),
+            json!({
+                "key": "pr.publish_held_task_text",
+                "value": "  true  ",
+                "old_value": " false ",
+            }),
             Some("Changes pr.publish_held_task_text from false to true."),
         ),
     ] {
