@@ -2125,14 +2125,14 @@ fn an_already_landed_landing_holds_when_its_evidence_went_stale() {
     assert_eq!(host.stops.lock().unwrap().len(), 1);
 }
 
-fn a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts() {
+fn a_mismatched_merged_pr_keeps_the_intent_open() {
     let secret = format!("ghp_{}", "a".repeat(36));
     let rows = [
-        ("headRefName", "another-branch", "head_branch"),
-        ("baseRefName", "another-base", "base_branch"),
-        ("headRefOid", "another-commit", "head"),
+        ("headRefName", "another-branch"),
+        ("baseRefName", "another-base"),
+        ("headRefOid", "another-commit"),
     ];
-    for (field, repl, obs_field) in rows {
+    for (field, repl) in rows {
         let sandbox = tempdir().unwrap();
         let mut ctx = pr_context(sandbox.path());
         let id = "handoff-1:42".to_string();
@@ -2145,48 +2145,16 @@ fn a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts() {
             status,
         };
 
-        let err = land(&host).expect_err("a foreign merged identity cannot complete the handoff");
-        let updates = host.updates.lock().unwrap().clone();
-        assert_eq!(updates.len(), 2, "{field}: resolved intent and Stop");
-        assert_eq!(
-            updates[0].step,
-            ResolveIntent {
-                intent_id: id,
-                merged: true
-            },
-            "{field}"
-        );
-        assert_eq!(updates[1].step, STOP, "{field}: stale evidence");
-        let stopped: Value = serde_json::from_str(&updates[1].evidence).unwrap();
-        let obs = &stopped["observation"];
-        assert_eq!(stopped["kind"], "owner_landing_refusal");
-        assert_eq!(obs["required_checks"]["state"], "not_collected");
-        assert!(updates[1].observed.is_none());
-        let reason = stopped["reason"]["value"].as_str().unwrap();
-        assert_contains(reason, &["delivery_evidence_stale", field, repl], field);
-        let exp_msg = format!("handoff_land: {reason}");
-        assert!(matches!(err, OrbitError::Execution(ref m) if m == &exp_msg));
-        let rec: Value = serde_json::from_str(&updates[0].evidence).unwrap();
-        assert_eq!(rec["reconciled"], "pull_request_merged");
-        assert_eq!(rec["pull_request"], 42);
-        assert_eq!(rec["delivery_error"]["value"], reason);
-        assert_eq!(rec["provider_state"][obs_field]["value"], repl, "{field}");
-        assert_eq!(obs["pr"][obs_field]["value"], repl);
-        for u in &updates {
-            assert!(!u.evidence.contains("futureField") && !u.evidence.contains(&secret));
+        for _ in 0..2 {
+            let error = land(&host)
+                .expect_err("a foreign merged identity cannot complete the handoff")
+                .to_string();
+            assert_contains(&error, &["delivery_evidence_stale", field, repl], field);
+            assert!(!error.contains(&secret));
+            assert!(host.updates.lock().unwrap().is_empty());
+            let current = ReviewGate::handoff_landing_context(&host, "handoff-1").unwrap();
+            assert_eq!(current.unresolved_merge_intent.as_ref(), Some(&id));
         }
-        let ctx_now = ReviewGate::handoff_landing_context(&host, "handoff-1").unwrap();
-        assert!(ctx_now.unresolved_merge_intent.is_none());
-
-        let retry = land(&host).expect_err("a later attempt sees the settled Stop");
-        assert!(
-            matches!(retry, OrbitError::InvalidInput(ref m) if m == "landing attempt is already settled")
-        );
-        assert_eq!(
-            *host.updates.lock().unwrap(),
-            updates,
-            "retry retains Stop evidence"
-        );
     }
 }
 
@@ -4151,7 +4119,7 @@ scenario_family! {
         a_local_candidate_landing_names_its_task_before_the_branch_moves,
         owner_local_landing_refuses_and_preserves_cache_shaped_work,
         a_candidate_that_cannot_fast_forward_records_no_landing_intent,
-        a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts,
+        a_mismatched_merged_pr_keeps_the_intent_open,
         an_already_landed_landing_holds_when_its_evidence_went_stale,
 }
 

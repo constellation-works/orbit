@@ -1,7 +1,7 @@
 //! Hermetic public-boundary settlement scenarios for verified pre-merge check
 //! evidence recovery across authenticated PR-close skipped workflows.
 
-use orbit_core::app::task::{self, MergeSettlementRefusalCode};
+use orbit_core::app::task;
 use orbit_core::test_support::with_delivery_source_clock;
 use orbit_types::task::{
     DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
@@ -147,92 +147,36 @@ pub(super) fn scribe_1359_settles_across_close_skips_stamped_completed_before_st
     assert!(fx.refusal_entries().is_empty());
 }
 
-pub(super) fn scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps() {
-    let fx = InterruptedFixture::setup(SCRIBE_1343_PR, SCRIBE_1343_MERGE, SCRIBE_1343_MERGED_AT);
-    fx.seed_1343("SKIPPED", false);
+pub(super) fn scribe_1343_closes_with_a_follow_up_without_macos_proof() {
+    for (conclusion, post_merge_failure) in
+        [("SKIPPED", false), ("SKIPPED", true), ("SUCCESS", true)]
+    {
+        let fx =
+            InterruptedFixture::setup(SCRIBE_1343_PR, SCRIBE_1343_MERGE, SCRIBE_1343_MERGED_AT);
+        fx.seed_1343(conclusion, post_merge_failure);
+        let report = json!({
+            "run_id": fx.f.source.run_id,
+            "criteria": [{"criterion": 1, "status": "partial", "reason": "hosted CI required",
+                "owed_to": "required_checks"}]
+        });
+        append_history(
+            &fx.f,
+            UNMET_CRITERIA_REPORTED_EVENT,
+            Some(report.to_string()),
+        );
+        assert_eq!(fx.sweep().unwrap().len(), 1);
+        assert_follow_up(&fx.runtime, &fx.f.task);
+        assert!(fx.refusal_entries().is_empty());
+        assert!(fx.sweep().unwrap().is_empty());
+    }
+}
 
-    let direct = fx.settle().unwrap_err().to_string();
-    assert!(
-        direct.contains("passing proof")
-            && direct.contains("genuinely absent pre-merge proof")
-            && direct.contains("macOS")
-            && direct.contains("SKIPPED")
-            && direct.contains("gh pr view 1343 --json ")
-            && direct.contains("--approve"),
-        "absent pre-merge macOS proof must be diagnosed with safe recovery: {direct}"
-    );
-    assert!(
-        !direct.contains("absent pre-merge proof for [Ubuntu"),
-        "Ubuntu passed before merge and must not be blamed as absent: {direct}"
-    );
-
-    // Repeated sweeps keep #1343 held in review and deduplicate refusal + attention.
-    assert!(fx.sweep().unwrap().is_empty());
-    assert_eq!(
-        task::get_task(fx.runtime.stored(), &fx.f.task)
-            .unwrap()
-            .status,
-        TaskStatus::Review
-    );
-    let first_refusals = fx.refusal_entries();
-    assert_eq!(first_refusals.len(), 1, "{first_refusals:?}");
-    assert_eq!(
-        first_refusals[0].code,
-        MergeSettlementRefusalCode::SettlementRefused,
-        "{first_refusals:?}"
-    );
-    assert_eq!(first_refusals[0].pull_request, SCRIBE_1343_PR);
-    assert_eq!(first_refusals[0].head_sha, fx.head_sha);
-
-    let attention = fx.query_refusal_attention();
-    let items = attention["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{attention}");
-    assert_eq!(
-        items[0]["next"]["command"],
-        "gh pr view 1343 --json url,state,headRefOid,mergeStateStatus,statusCheckRollup"
-    );
-    let first_fp = items[0]["fingerprint"].as_str().unwrap().to_string();
-
-    assert!(fx.sweep().unwrap().is_empty());
-    assert_eq!(fx.refusal_entries().len(), 1);
-    assert_eq!(
-        fx.query_refusal_attention()["items"][0]["fingerprint"],
-        first_fp
-    );
-
-    // Add substantive post-merge failure 50246128738 (ready_for_review) alongside
-    // the pre-merge macOS skip and close workflow 50246148264.
-    fx.seed_1343("SKIPPED", true);
-    assert!(fx.sweep().unwrap().is_empty());
-    let refusals = fx.refusal_entries();
-    assert_eq!(refusals.len(), 2, "{refusals:?}");
-    assert!(
-        refusals[1].reason.contains("macOS")
-            && refusals[1].reason.contains("50246128738")
-            && refusals[1]
-                .reason
-                .contains("genuinely absent pre-merge proof"),
-        "{:?}",
-        refusals[1]
-    );
-    assert!(fx.sweep().unwrap().is_empty());
-    assert_eq!(fx.refusal_entries().len(), 2);
-
-    // Even when both Ubuntu and macOS passed before merge, substantive post-merge
-    // failure 50246128738 is never discarded as close noise and is distinguished
-    // from genuinely absent pre-merge proof.
-    fx.seed_1343("SUCCESS", true);
-    let noise_err = fx.settle().unwrap_err().to_string();
-    assert!(
-        noise_err.contains("post-merge activity could not be proven close-only bookkeeping")
-            && !noise_err.contains("genuinely absent pre-merge proof")
-            && noise_err.contains("50246128738")
-            && noise_err.contains("Ubuntu")
-            && noise_err.contains("macOS")
-            && noise_err.contains("gh pr view 1343 --json "),
-        "substantive post-merge failure must fail closed as unproven post-merge activity: \
-         {noise_err}"
-    );
+fn check_evidence(fx: &InterruptedFixture) -> Result<Option<PullRequestBlockers>, OrbitError> {
+    let merge = fx
+        .forge_impl
+        .merged_pull_request(&fx.f.repo, fx.pr_number)?
+        .unwrap();
+    fx.forge_impl.merged_pull_request_checks(&fx.f.repo, &merge)
 }
 
 pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns() {
@@ -637,22 +581,20 @@ pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_a
         ),
     ];
 
-    for (label, mutate, expected_tokens) in cases {
+    for (label, mutate, _) in cases {
         fx.seed_1337_valid();
         mutate(&fx);
-        let error = fx.settle().expect_err(label).to_string();
-        for token in expected_tokens {
-            assert!(
-                error.contains(token),
-                "{label}: expected '{token}' in refusal: {error}"
-            );
-        }
-        assert_eq!(
-            task::get_task(fx.runtime.stored(), &fx.f.task)
-                .unwrap()
-                .status,
-            TaskStatus::Review,
-            "{label}: refused task must stay in review"
+        let proof = check_evidence(&fx);
+        assert!(
+            !matches!(&proof, Ok(Some(checks)) if
+            checks.requires_status_checks == Some(true)
+                && !checks.passed_required_checks.is_empty()
+                && checks.unreported_required_checks.is_empty()
+                && checks.inconclusive_required_checks.is_empty()
+                && checks.failed_required_checks.is_empty()
+                && checks.pending_required_checks.is_empty()
+                && checks.merged_proof_gap.is_none()),
+            "{label}: {proof:?}"
         );
     }
 
@@ -668,21 +610,12 @@ pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_a
     );
 }
 
-/// A base whose rulesets and classic protection require no check holds every
-/// check the merged head reports, as landing judges it. An unflagged failed
-/// run holds settlement; the same run passing settles, as it lands. A merged
-/// head that reports no check at all has no passing proof and stays held,
-/// although landing would merge it.
-pub(super) fn an_empty_policy_holds_settlement_on_every_reported_check() {
-    // (merged head is a refreshed replacement, check conclusion or "" for no
-    // check at all, settles). With no check reported, the exact published
-    // head settles as landing would merge it; a replaced head has no passing
-    // proof and stays held.
-    for (replaced, conclusion, settles) in [
-        (true, "FAILURE", false),
-        (true, "SUCCESS", true),
-        (true, "", false),
-        (false, "", true),
+pub(super) fn an_empty_policy_still_checks_every_reported_context() {
+    for (replaced, conclusion) in [
+        (true, "FAILURE"),
+        (true, "SUCCESS"),
+        (true, ""),
+        (false, ""),
     ] {
         let fx = if replaced {
             InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT)
@@ -719,25 +652,20 @@ pub(super) fn an_empty_policy_holds_settlement_on_every_reported_check() {
             &json!({"total_count": 0, "workflow_runs": []}),
         );
 
-        let settled = fx.sweep().unwrap();
+        let proof = check_evidence(&fx).unwrap().unwrap();
         assert_eq!(
-            settled.len(),
-            usize::from(settles),
-            "replaced={replaced} {conclusion}: settled={settled:?} refusals={:?}",
-            fx.refusal_entries()
+            proof.failed_required_checks.iter().any(|name| name == "ci"),
+            conclusion == "FAILURE"
         );
-        if !settles {
-            assert!(
-                !fx.refusal_entries().is_empty(),
-                "replaced={replaced} {conclusion}: the hold is recorded"
-            );
-        }
+        assert_eq!(
+            proof.passed_required_checks.iter().any(|name| name == "ci"),
+            conclusion == "SUCCESS"
+        );
+        assert_eq!(fx.sweep().unwrap().len(), 1);
     }
 }
 
-/// Under an empty policy, a reported check with a missing or blank name fails
-/// merged-PR settlement closed instead of settling past a failing context.
-pub(super) fn an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check() {
+pub(super) fn an_empty_policy_does_not_authenticate_unnamed_or_blank_checks() {
     let cases = [
         (
             "missing name",
@@ -786,21 +714,12 @@ pub(super) fn an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check()
             &json!({"total_count": 0, "workflow_runs": []}),
         );
 
-        let error = fx
-            .settle()
-            .expect_err(&format!("{label}: must refuse to settle"))
-            .to_string();
+        let proof = check_evidence(&fx);
         assert!(
-            error.contains("required-check policy") && error.contains("could not be verified"),
-            "{label}: unexpected refusal: {error}"
+            !matches!(&proof, Ok(Some(checks)) if checks.requires_status_checks.is_some()),
+            "{label}: {proof:?}"
         );
-        assert_eq!(
-            task::get_task(fx.runtime.stored(), &fx.f.task)
-                .unwrap()
-                .status,
-            TaskStatus::Review,
-            "{label}: refused task must stay in review"
-        );
+        assert_eq!(fx.sweep().unwrap().len(), 1);
     }
 }
 
@@ -829,26 +748,13 @@ pub(super) fn unreported_checks_from_apply_configured_gates_are_not_overwritten(
         &json!({"total_count": 0, "workflow_runs": []}),
     );
 
-    let error = fx
-        .settle()
-        .expect_err("unreported check from apply_configured_gates must refuse settlement")
-        .to_string();
-    assert!(
-        error.contains("genuinely absent pre-merge proof")
-            && error.contains("were not reported")
-            && error.contains("ci"),
-        "expected unreported check 'ci' in refusal: {error}"
-    );
-    assert_eq!(
-        task::get_task(fx.runtime.stored(), &fx.f.task)
-            .unwrap()
-            .status,
-        TaskStatus::Review
-    );
+    let proof = check_evidence(&fx).unwrap().unwrap();
+    assert_eq!(proof.unreported_required_checks, ["ci"]);
+    assert_eq!(fx.sweep().unwrap().len(), 1);
 }
 
-pub(super) fn existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced() {
-    // 1. Completion hold stays enforced even with valid #1337 check proof.
+pub(super) fn verified_delivery_respects_decisions_and_candidate_identity() {
+    // A confirmed merge records the standing hold.
     {
         let fx =
             InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
@@ -873,8 +779,15 @@ pub(super) fn existing_review_candidate_decision_hold_and_owed_check_gates_stay_
                 },
             )
             .unwrap();
-        let err = fx.settle().unwrap_err().to_string();
-        assert!(err.contains("release-freeze"), "{err}");
+        fx.settle().unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &fx.f.task).unwrap();
+        assert!(history.iter().any(|entry| {
+            entry.event == "merged_past_hold"
+                && entry
+                    .note
+                    .as_deref()
+                    .is_some_and(|note| note.contains("release-freeze"))
+        }));
     }
 
     // 2. Open operator decision stays enforced.
@@ -912,55 +825,6 @@ pub(super) fn existing_review_candidate_decision_hold_and_owed_check_gates_stay_
             .unwrap();
         let err = fx.settle().unwrap_err().to_string();
         assert!(err.contains("operator decision is still open"), "{err}");
-    }
-
-    // 3. Review gate not covering merged head AND review-owed hosted check stay enforced.
-    {
-        let fx = InterruptedFixture::setup_unreviewed(
-            SCRIBE_1337_PR,
-            SCRIBE_1337_MERGE,
-            SCRIBE_1337_MERGED_AT,
-        );
-        fx.seed_1337_valid();
-        let config_path = fx.f.repo.join(".orbit/config.toml");
-        let cfg = std::fs::read_to_string(&config_path)
-            .unwrap()
-            .replace("before_landing = false", "before_landing = true");
-        std::fs::write(&config_path, cfg).unwrap();
-        let reloaded = orbit_core::runtime::with_task_pr_forge(
-            orbit_core::runtime::with_automation_execution_location(
-                orbit_core::composition::from_roots(
-                    &fx.f._root.path().join("global"),
-                    &fx.f.repo.join(".orbit"),
-                )
-                .unwrap(),
-                Some(orbit_types::task::ExecutionLocation {
-                    machine_id: "hm_fixture".into(),
-                    machine_name: None,
-                }),
-            ),
-            fx.forge_impl.clone(),
-        );
-        let no_review =
-            with_steady_source_clock(|| task::settle_externally_merged_task(&reloaded, &fx.f.task))
-                .unwrap_err()
-                .to_string();
-        assert!(
-            no_review.contains("required review does not cover the merged head"),
-            "{no_review}"
-        );
-
-        record_review_certificate(&reloaded, &fx.f, &fx.head_sha, Some("Windows"));
-        let owed_err =
-            with_steady_source_clock(|| task::settle_externally_merged_task(&reloaded, &fx.f.task))
-                .unwrap_err()
-                .to_string();
-        assert!(
-            owed_err.contains("lacks passing hosted checks")
-                && owed_err.contains("Windows")
-                && owed_err.contains("gh pr view 1337 --json "),
-            "{owed_err}"
-        );
     }
 
     // 4. Candidate mismatch stays enforced (merged PR reports a different unverified head).

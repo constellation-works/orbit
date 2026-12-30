@@ -527,13 +527,13 @@ Landing, `orbit.task.recover` action `retry_handoff`, and auto-fix base-update a
 
 Every extra commit must have exactly two parents: the previous head first, and a commit contained in the freshly fetched landing branch second. Its tree must also equal the clean merge tree of those two; a head with any other change is foreign and needs `reconcile_review`.
 
-A waiting landing sees an operator merge on its next poll and completes from it, carrying `"external_merge": true` in its `landing_completed` history note.
+A waiting landing sees an operator merge on its next poll and completes from it, carrying `"external_merge": true` in its `landing_completed` history note. It verifies the accepted head and target, records any standing hold, and files one follow-up for still-owed criteria. An open operator decision keeps the task open. A different or unverified merge leaves an existing merge intent unresolved.
 
 The external-merge settlement pass (clock tick or `orbit task settle-merged`) also settles a stopped handoff that still holds completion authority, with no revoke or recover step:
 
 - It verifies the accepted candidate and base, the whole update chain, and the merged tree against the fetched landing branch, fetching `refs/pull/<number>/head` when the provider deleted the source branch.
 - One claim-journal commit marks the attempt merged, completes its landing request, ends the claim as landed, and moves the task to `done`, recording `external_merge_settled` with the PR, merge commit, and verified head.
-- Live owner jobs, unresolved merge intents, unapproved handoffs, and changed heads keep their existing fences, and operator-revoked handoffs keep their existing settlement route.
+- An active owner job handles its own merge readback. An unresolved intent or changed head keeps the claim open. A match can also close a handoff awaiting approval or one whose completion authority was revoked.
 
 ## External merges of stopped native deliveries
 

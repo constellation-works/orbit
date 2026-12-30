@@ -109,6 +109,7 @@ pub(super) const DISCARDED_SUFFIX: &str = " (candidate discarded)";
 pub(crate) struct HandoffReceipt {
     pub(crate) run_id: String,
     pub(crate) pull_request: String,
+    pub(crate) pull_request_url: Option<String>,
     pub(crate) branch: String,
     pub(crate) head_sha: String,
     pub(crate) task_spec_digest: String,

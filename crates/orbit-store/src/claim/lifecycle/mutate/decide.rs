@@ -398,6 +398,17 @@ impl TaskCoordination {
         if !auth.operator {
             return Err(invalid("operator recovery capability required"));
         }
+        if let Some(close) = &auth.verified_merge_close
+            && (status != TaskStatus::Done
+                || !expected_phase.is_unsettled()
+                || expected_phase == ExecutionClaimPhase::HandedOff
+                || observed_updated_at.is_none()
+                || !close.evidence.is_valid())
+        {
+            return Err(invalid(
+                "verified merge recovery requires an observed leftover claim",
+            ));
+        }
         // The phase precondition is checked here, inside the
         // transaction, rather than by the caller before the
         // mutation: an identical request whose receipt is
@@ -427,7 +438,9 @@ impl TaskCoordination {
         // the task in progress or proposed, and `done` follows
         // only the review the claim pinned.
         if matches!(status, TaskStatus::InProgress | TaskStatus::Proposed)
-            || (status == TaskStatus::Done && *expected_status != TaskStatus::Review)
+            || (status == TaskStatus::Done
+                && *expected_status != TaskStatus::Review
+                && auth.verified_merge_close.is_none())
         {
             return Err(invalid(&format!(
                 "recovery cannot move a '{expected_status}' task to '{status}'"
@@ -440,6 +453,13 @@ impl TaskCoordination {
         params.status_note = Some(reason.to_string());
         *release = true;
         state.last_event = "claim_revoked".into();
+        if let Some(close) = &auth.verified_merge_close {
+            state.last_event = orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT.into();
+            params.status_decision = Some(orbit_types::task::TaskDecision::ExternalMergeSettled(
+                close.evidence.clone(),
+            ));
+            params.append_history.extend(close.history.clone());
+        }
         Ok(())
     }
 }

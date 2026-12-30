@@ -156,16 +156,8 @@ fn a_claimed_handoff_owing_a_typed_criterion_lands_in_review() {
     let (settled, delivered, _) = hand_off_owing(&pair);
     assert!(settled["error"].is_null(), "{settled}");
     let owner = &pair.wire.owner;
-    let (handoff_id, _) = authorize_landing(&pair, &delivered);
-    ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner),
-        &orbit_engine::HandoffLandingUpdate {
-        handoff_id,
-        step: orbit_engine::HandoffLandingStep::Complete,
-        observed: Some(delivered.candidate.clone()),
-        evidence: json!({"delivery": {"merge_commit": "e".repeat(40), "pr_number": "42"}, "pull_request": 42}).to_string(),
-    })
-    .unwrap();
+    let (handoff_id, context) = authorize_landing(&pair, &delivered);
+    record_legacy_pr_completion(owner, &context, handoff_id);
 
     let task = pair.owner_task(&delivered.task_id);
     assert_eq!(task["status"], "review", "the landed task owes criterion 1");
@@ -281,7 +273,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
         let (settled, first, drain) = hand_off_owing(&pair);
         assert!(settled["error"].is_null(), "{settled}");
         let owner = &pair.wire.owner;
-        let (first_id, _) = authorize_landing(&pair, &first);
+        let (first_id, first_context) = authorize_landing(&pair, &first);
         if outcome == "owed" {
             ReviewGate::record_handoff_landing(
                 &orbit_core::test_support::EngineHost::new(owner),
@@ -295,14 +287,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
             .unwrap();
             assert_eq!(pair.owner_status(&first.task_id), "in-progress");
         } else {
-            ReviewGate::record_handoff_landing(
-                &orbit_core::test_support::EngineHost::new(owner),
-                &orbit_engine::HandoffLandingUpdate {
-                handoff_id: first_id,
-                step: orbit_engine::HandoffLandingStep::Complete,
-                observed: Some(first.candidate.clone()),
-                evidence: json!({"delivery": {"merge_commit": "e".repeat(40), "pr_number": "42"}, "pull_request": 42}).to_string(),
-            }).unwrap();
+            record_legacy_pr_completion(owner, &first_context, first_id);
             assert_eq!(pair.owner_status(&first.task_id), "review");
             record_measurement(&pair, &first.task_id, outcome);
             task::update_task_as_human(
@@ -346,15 +331,8 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
             .unwrap();
         let settled = pair.pass(&drain);
         assert!(settled["error"].is_null(), "{settled}");
-        let (handoff_id, _) = authorize_landing(&pair, &replacement);
-        ReviewGate::record_handoff_landing(
-            &orbit_core::test_support::EngineHost::new(owner),
-            &orbit_engine::HandoffLandingUpdate {
-            handoff_id,
-            step: orbit_engine::HandoffLandingStep::Complete,
-            observed: Some(replacement.candidate.clone()),
-            evidence: json!({"delivery": {"merge_commit": "e".repeat(40), "pr_number": "42"}, "pull_request": 42}).to_string(),
-        }).unwrap();
+        let (handoff_id, replacement_context) = authorize_landing(&pair, &replacement);
+        record_legacy_pr_completion(owner, &replacement_context, handoff_id);
         let shown = pair.owner_task(&first.task_id);
         assert_eq!(
             shown["status"],

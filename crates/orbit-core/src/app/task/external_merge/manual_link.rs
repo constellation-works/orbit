@@ -944,6 +944,12 @@ pub(super) fn linked_delivery_merge<'a>(
             ),
         );
     }
+    if !orbit_types::plugin::is_sha1_commit_id(&merged.merge_commit) {
+        return refuse(
+            MergeSettlementRefusalCode::UnverifiedMergedHead,
+            "invalid merge commit".into(),
+        );
+    }
     if !merged.head_sha.eq_ignore_ascii_case(&link.head_sha) {
         return refuse(
             MergeSettlementRefusalCode::UnverifiedMergedHead,
@@ -951,6 +957,18 @@ pub(super) fn linked_delivery_merge<'a>(
                 "merged head {} (linked head {})",
                 merged.head_sha, link.head_sha
             ),
+        );
+    }
+    // A session's first link after the merge cannot establish which version
+    // it delivered. A link already recorded for the open PR can.
+    if link
+        .session
+        .as_ref()
+        .is_some_and(|session| !session.open_at_link || merged.merged_at <= linked.at)
+    {
+        return refuse(
+            MergeSettlementRefusalCode::NotApproved,
+            "the session's link was not written while the pull request was open".into(),
         );
     }
     Ok(Some(DeliveryLanding {

@@ -1,11 +1,7 @@
-//! A handoff whose owner landing stopped, with its completion authority intact,
-//! settles from its pull request merged by hand once the evidence its report
-//! owes is observed on that merge, or once an operator's approval accepted the
-//! shortfall. Every other fence still holds it, and revoked authority observes
-//! nothing.
+//! Exact-head settlement of handoffs whose owner landing stopped.
 
 use orbit_core::app::review::{ExpectedCandidate, revoke_handoff_as_operator};
-use orbit_core::runtime::task_pr_forge::PullRequestBlockers;
+use orbit_core::runtime::task_pr_forge::{MergedPullRequest, PullRequestBlockers};
 use orbit_types::task::{
     DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
     TaskEventRowV2,
@@ -25,22 +21,26 @@ const TEST: &str = "orbit-core::runtime boundary::first";
 
 crate::scenario_table!(
     stopped_evidence,
+    a_security_held_follower_settles_by_tick_and_fences_late_results,
+    an_active_landing_resolves_only_the_accepted_merge,
     each_owed_kind_settles_a_stopped_handoff_once_observed,
-    a_stopped_handoff_holds_and_names_the_check_it_lacks,
+    a_stopped_handoff_follows_up_on_missing_check_evidence,
     a_stopped_handoff_without_a_shortfall_reads_no_checks,
-    a_hold_keeps_a_handoff_that_owes_nothing,
+    a_verified_handoff_records_a_completion_hold_when_it_closes,
+    a_merge_with_an_unreadable_diff_still_records_the_hold,
+    a_retried_settlement_reuses_its_existing_follow_up,
     an_open_decision_keeps_a_handoff_that_owes_nothing,
-    revoked_authority_observes_nothing,
-    the_claims_own_review_contract_still_refuses
+    revoked_authority_cannot_submit_evidence_through_the_store,
+    a_verified_merge_closes_under_the_claims_own_review_contract
 );
 
 crate::scenario_table!(
     stopped_approval,
     an_approved_stopped_handoff_settles_with_its_shortfall,
-    an_approval_does_not_accept_an_unreadable_report,
+    an_unreadable_report_gets_a_follow_up_after_a_verified_merge,
     a_fence_still_holds_an_approved_shortfall,
-    a_withdrawn_approval_accepts_nothing,
-    an_approval_withdrawn_before_the_write_releases_no_hold,
+    a_verified_merge_settles_even_after_approval_is_withdrawn,
+    a_merge_is_retried_after_concurrent_withdrawal,
     a_report_that_changes_before_the_write_is_weighed_in_it
 );
 
@@ -81,6 +81,9 @@ fn checks(fx: &Fixture, change: impl FnOnce(&mut PullRequestBlockers)) {
     let merge = state.recent[0].clone();
     let mut answer = FakeForge::blockers(merge.pull, false);
     answer.head_sha = merge.head_sha;
+    if let Some(base) = &mut answer.merge_base {
+        base.base_branch = merge.base_branch;
+    }
     change(&mut answer);
     state.merged_checks.insert(LAND_PR, answer);
 }
@@ -190,6 +193,184 @@ fn settle_through_store(
     )
 }
 
+fn a_security_held_follower_settles_by_tick_and_fences_late_results() {
+    use orbit_store::contract::{ClaimEvidence, ClaimRun};
+
+    let config = format!(
+        "{LANDS_ON_BASE}[[completion.hold]]\nname = \"security-tag\"\ntags = [\"security-review\"]\n"
+    );
+    let fx = Fixture::with_config(&config);
+    *fx.tags_before_claim.borrow_mut() = vec!["security-review".into()];
+    *fx.handoff_unmet_criteria.borrow_mut() = Some(
+        serde_json::from_value(
+            json!([{"criterion": 1, "status": "unmet", "reason": "follow-up needed"}]),
+        )
+        .unwrap(),
+    );
+    let handoff = fx.handed_off(LAND_PR, Authority::Stopped);
+    merge_outside_at(&fx, &handoff, Authority::Stopped, LAND_PR, false);
+    let report = tick(&fx, false, false);
+    assert_eq!(report.external_merge_settlements.len(), 1);
+    assert_landed(
+        &fx,
+        &handoff,
+        "the stopped security handoff closes from the tick",
+    );
+
+    let history = || task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+    let first = history();
+    let holds: Vec<Value> = first
+        .iter()
+        .filter(|entry| entry.event == "merged_past_hold")
+        .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap()).unwrap())
+        .collect();
+    let merge = &fx.forge.0.lock().unwrap().recent[0].clone();
+    assert_eq!(holds.len(), 1);
+    assert_eq!(holds[0]["pull_request"], LAND_PR);
+    assert_eq!(holds[0]["head"], merge.head_sha);
+    assert_eq!(holds[0]["merge_commit"], merge.merge_commit);
+    assert!(holds[0]["hold"].as_str().unwrap().contains("security-tag"));
+    let follow_up = first
+        .iter()
+        .find(|entry| entry.event == "merged_delivery_follow_up")
+        .unwrap();
+    let follow_up =
+        task::get_task(fx.runtime.stored(), follow_up.note.as_deref().unwrap()).unwrap();
+    assert_eq!(follow_up.acceptance_criteria.len(), 1);
+    assert!(
+        tick(&fx, false, false)
+            .external_merge_settlements
+            .is_empty()
+    );
+    assert_eq!(history(), first);
+
+    let worker = ClaimInvocation::trusted_worker(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "hm_follower".into(),
+        Some(ClaimRun {
+            machine_id: "hm_follower".into(),
+            run_id: format!("leaf-{LAND_PR}"),
+        }),
+    );
+    assert!(
+        mutate(
+            &fx,
+            &worker,
+            "late-result",
+            ClaimMutation::Fail(ClaimEvidence::default())
+        )
+        .is_err()
+    );
+    assert_landed(&fx, &handoff, "a late result cannot undo the close");
+}
+
+fn an_active_landing_resolves_only_the_accepted_merge() {
+    use orbit_engine::{HandoffLandingStep, HandoffLandingUpdate, ReviewGate};
+
+    let fx = Fixture::with_config(LANDS_ON_BASE);
+    let handoff = fx.handed_off(LAND_PR, Authority::Dispatched);
+    let accepted = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id).unwrap();
+    let candidate = accepted.handoff.candidate;
+    let host = EngineHost::new(&fx.runtime);
+    let intent_id = "owner-merge".to_string();
+    let record = |step, observed, evidence: Value| {
+        host.record_handoff_landing(&HandoffLandingUpdate {
+            handoff_id: handoff.handoff_id.clone(),
+            step,
+            observed,
+            evidence: evidence.to_string(),
+        })
+    };
+    record(
+        HandoffLandingStep::PublishIntent {
+            intent_id: intent_id.clone(),
+        },
+        Some(candidate.clone()),
+        json!({"pull_request": LAND_PR}),
+    )
+    .unwrap();
+    record_hold(&fx, &handoff);
+    merge_outside_at(&fx, &handoff, Authority::Dispatched, LAND_PR, false);
+    let exact = fx.forge.0.lock().unwrap().recent[0].clone();
+
+    let resolve = |merge: &MergedPullRequest| {
+        record(
+            HandoffLandingStep::ResolveIntent {
+                intent_id: intent_id.clone(),
+                merged: true,
+            },
+            None,
+            json!({"delivery": {"head_sha": merge.head_sha, "merge_commit": merge.merge_commit}}),
+        )
+    };
+    fx.forge.0.lock().unwrap().recent[0].head_sha = candidate.base.commit.clone();
+    let different = fx.forge.0.lock().unwrap().recent[0].clone();
+    assert!(resolve(&different).is_err());
+    let claims = task::inspect_task_execution_claims(fx.runtime.stored(), &handoff.task).unwrap();
+    assert!(claims[0].unresolved_merge_intent.is_some());
+    review_handed_off(
+        &fx,
+        &handoff,
+        "the intent and claim survive a different merge",
+    );
+
+    let mut wrong_repository = exact.clone();
+    wrong_repository.url = format!("https://github.com/other/repo/pull/{LAND_PR}");
+    fx.forge.0.lock().unwrap().recent[0] = wrong_repository.clone();
+    assert!(resolve(&wrong_repository).is_err());
+    let claims = task::inspect_task_execution_claims(fx.runtime.stored(), &handoff.task).unwrap();
+    assert!(claims[0].unresolved_merge_intent.is_some());
+
+    fx.forge.0.lock().unwrap().recent[0] = exact.clone();
+    resolve(&exact).unwrap();
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    )
+    .with_handoff_observation(obs(&candidate, vec![], Some(COMPLETION_POLICY)))
+    .with_verified_merge_close(orbit_store::contract::VerifiedMergeClose {
+        evidence: orbit_types::workflow::handoff::ExternalMergeSettlementEvidence {
+            pr_number: LAND_PR,
+            base_branch: LANDING.into(),
+            merge_commit: "unverified".into(),
+        },
+        history: Vec::new(),
+    });
+    let error = mutate(
+        &fx,
+        &operator,
+        "incomplete-merge-proof",
+        ClaimMutation::CompleteLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            evidence: "reported completion".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("verified merge"), "{error}");
+    review_handed_off(
+        &fx,
+        &handoff,
+        "invalid merge evidence leaves the claim open",
+    );
+    record(
+        HandoffLandingStep::Complete,
+        Some(candidate),
+        json!({"delivery": {"head_sha": exact.head_sha, "merge_commit": exact.merge_commit}}),
+    )
+    .unwrap();
+    assert_landed(&fx, &handoff, "active owner completion");
+    let history = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "merged_past_hold")
+            .count(),
+        1
+    );
+}
+
 fn each_owed_kind_settles_a_stopped_handoff_once_observed() {
     for (kind, reads) in [
         ("merged", 0),
@@ -213,7 +394,7 @@ fn each_owed_kind_settles_a_stopped_handoff_once_observed() {
     }
 }
 
-fn a_stopped_handoff_holds_and_names_the_check_it_lacks() {
+fn a_stopped_handoff_follows_up_on_missing_check_evidence() {
     type Change = fn(&mut PullRequestBlockers);
     let cases: [(&str, Change, &str); 4] = [
         (
@@ -240,24 +421,20 @@ fn a_stopped_handoff_holds_and_names_the_check_it_lacks() {
             "no passing required check",
         ),
     ];
-    for (case, change, why) in cases {
+    for (case, change, _) in cases {
         let (fx, handoff) = merged(Authority::Stopped, "", json!([owing("required_checks")]));
         checks(&fx, change);
-        let recover = format!("orbit task recover-claim {}", handoff.claim_id);
-        assert_held(&fx, &handoff, &["criterion 1 partial", why, &recover], case);
-        let refusal = fx.settle_err(&handoff.task, case);
-        // A claimed task refuses ordinary approval.
-        has_none(&refusal, &["--approve"], case);
-        // The same handoff settles once the check passes.
-        checks(&fx, |_| {});
         fx.settle_one(&handoff.task);
         assert_landed(&fx, &handoff, case);
+        assert!(met(&fx, &handoff.task).is_empty(), "{case}");
+        assert_follow_up(&fx, &handoff);
     }
 
     let (fx, handoff) = merged(Authority::Stopped, "", json!([owing("bubblewrap_tests")]));
     fx.forge.0.lock().unwrap().coverage = None;
-    let why = ["criterion 1 partial", "deferred Bubblewrap tests must pass"];
-    assert_held(&fx, &handoff, &why, "uncovered test");
+    fx.settle_one(&handoff.task);
+    assert_landed(&fx, &handoff, "uncovered test");
+    assert_follow_up(&fx, &handoff);
 
     let mut second = owing("merged");
     second["criterion"] = json!(2);
@@ -267,18 +444,31 @@ fn a_stopped_handoff_holds_and_names_the_check_it_lacks() {
         "",
         json!([owing("required_checks"), second]),
     );
-    assert_held(&fx, &handoff, &["criterion 2 partial"], "manual sibling");
-    assert_eq!(check_reads(&fx), 0, "a hold no check can clear reads none");
+    fx.settle_one(&handoff.task);
+    assert_landed(&fx, &handoff, "manual sibling criterion");
+    assert_eq!(check_reads(&fx), 1);
+    assert_eq!(met(&fx, &handoff.task).len(), 1);
+    assert_follow_up(&fx, &handoff);
+}
+
+fn assert_follow_up(fx: &Fixture, handoff: &Handoff) {
+    let history = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+    let followups: Vec<_> = history
+        .iter()
+        .filter(|entry| entry.event == "merged_delivery_follow_up")
+        .collect();
+    assert_eq!(followups.len(), 1, "{history:?}");
+    assert!(task::get_task(fx.runtime.stored(), followups[0].note.as_deref().unwrap()).is_ok());
 }
 
 fn a_stopped_handoff_without_a_shortfall_reads_no_checks() {
-    // Its checks never held a merge already made; a matching rule does.
     let rule = "[[completion.hold]]\npaths = [\"delivery.txt\"]\n";
     let (fx, handoff) = merged(Authority::Stopped, rule, json!([]));
     checks(&fx, |checks| {
         checks.failed_required_checks = vec!["Lint".into()];
     });
-    assert_held(&fx, &handoff, &["paths delivery.txt"], "no shortfall");
+    fx.settle_one(&handoff.task);
+    assert_landed(&fx, &handoff, "no shortfall");
     assert_eq!(check_reads(&fx), 0);
     assert!(met(&fx, &handoff.task).is_empty());
 }
@@ -301,26 +491,85 @@ fn record_hold(fx: &Fixture, handoff: &Handoff) {
     );
 }
 
-fn a_hold_keeps_a_handoff_that_owes_nothing() {
+fn a_verified_handoff_records_a_completion_hold_when_it_closes() {
     for authority in [Authority::Stopped, Authority::Revoked] {
-        let case = format!("recorded hold, {authority:?}");
-        let (fx, handoff) = merged(authority, "", json!([]));
-        record_hold(&fx, &handoff);
-        assert_held(&fx, &handoff, &["release-freeze", "recover-claim"], &case);
-
-        let case = format!("matching rule, {authority:?}");
-        let (fx, handoff) = merged(authority, GUARDED, json!([]));
-        assert_held(&fx, &handoff, &["guarded", "recover-claim"], &case);
+        for (config, rule) in [("", "release-freeze"), (GUARDED, "guarded")] {
+            let (fx, handoff) = merged(authority, config, json!([]));
+            if config.is_empty() {
+                record_hold(&fx, &handoff);
+            }
+            assert_eq!(fx.settle_all().len(), 1);
+            fx.assert_done(&handoff.task, rule);
+            let history = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+            assert!(
+                history.iter().any(|entry| entry.event == "merged_past_hold"
+                    && entry
+                        .note
+                        .as_deref()
+                        .is_some_and(|note| note.contains(rule))),
+                "{history:?}"
+            );
+        }
     }
+}
 
-    let (fx, handoff) = merged(Authority::Stopped, "", json!([]));
-    fx.settle_one(&handoff.task);
-    assert_landed(&fx, &handoff, "no hold");
+fn a_merge_with_an_unreadable_diff_still_records_the_hold() {
+    const RULE: &str =
+        "[[completion.hold]]\nname = \"security-tag\"\ntags = [\"security-review\"]\n";
+    for tagged in [false, true] {
+        let extra_rule = if tagged { RULE } else { "" };
+        let fx = Fixture::with_config(&format!("{LANDS_ON_BASE}{GUARDED}{extra_rule}"));
+        *fx.tags_before_claim.borrow_mut() = vec!["security-review".into()];
+        let handoff = fx.handed_off(LAND_PR, Authority::Stopped);
+        merge_outside_at(&fx, &handoff, Authority::Stopped, LAND_PR, false);
+        let head = fx.forge.0.lock().unwrap().recent[0].head_sha.clone();
+        update_ref(
+            &fx._root.path().join("remote.git"),
+            &format!("refs/heads/{LANDING}"),
+            &head,
+        );
+        fx.forge.0.lock().unwrap().recent[0].merge_commit = head;
+        fx.settle_one(&handoff.task);
+        let history = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+        let notes: Vec<_> = history
+            .iter()
+            .filter(|entry| entry.event == "merged_past_hold")
+            .collect();
+        assert_eq!(notes.len(), 1);
+        let hold: Value = serde_json::from_str(notes[0].note.as_deref().unwrap()).unwrap();
+        let hold = hold["hold"].as_str().unwrap();
+        let expected = if tagged { "security-tag" } else { "unreadable" };
+        assert!(hold.contains(expected), "{hold}");
+    }
+}
 
-    let (fx, handoff) = merged(Authority::ApprovedStopped, GUARDED, json!([]));
-    record_hold(&fx, &handoff);
+fn a_retried_settlement_reuses_its_existing_follow_up() {
+    let (fx, handoff) = merged(Authority::Stopped, "", json!([owing("required_checks")]));
+    let merge = fx.forge.0.lock().unwrap().recent[0].clone();
+    let key = format!("merge-close:{}:{}", handoff.task, merge.merge_commit);
+    let (existing, _) = task::add_task_with_options(
+        &fx.runtime,
+        task::TaskAddParams {
+            title: "A follow-up filed before checks turned green".into(),
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+        task::TaskAddOptions {
+            action_key: Some(&key),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     fx.settle_one(&handoff.task);
-    assert_landed(&fx, &handoff, "the operator's approval");
+    assert_landed(&fx, &handoff, "retry reused the existing follow-up");
+    let notes = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+    let linked: Vec<_> = notes
+        .iter()
+        .filter(|entry| entry.event == "merged_delivery_follow_up")
+        .collect();
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0].note.as_deref(), Some(existing.id.as_str()));
+    assert_eq!(existing.status, TaskStatus::Proposed);
 }
 
 fn an_open_decision_keeps_a_handoff_that_owes_nothing() {
@@ -359,11 +608,7 @@ fn ask_decision(fx: &Fixture, handoff: &Handoff) {
     );
 }
 
-fn revoked_authority_observes_nothing() {
-    let (fx, handoff) = merged(Authority::Revoked, "", json!([owing("merged")]));
-    assert_held(&fx, &handoff, &["criterion 1 partial"], "revoked");
-    assert_eq!(check_reads(&fx), 0);
-
+fn revoked_authority_cannot_submit_evidence_through_the_store() {
     let (fx, handoff) = merged(Authority::Revoked, "", json!([]));
     let evidence = vec![ObservedEvidence::new(PostHandoffEvidence::Merged, "merged")];
     let error = settle_through_store(&fx, &handoff, "observed", evidence)
@@ -380,7 +625,7 @@ fn revoked_authority_observes_nothing() {
 
 /// The follower's run is unknown here, so only the claim's captured contract
 /// says that a review was required.
-fn the_claims_own_review_contract_still_refuses() {
+fn a_verified_merge_closes_under_the_claims_own_review_contract() {
     for authority in [Authority::Stopped, Authority::ApprovedStopped] {
         let case = format!("{authority:?}");
         let (fx, handoff) = merged(authority, "", json!([owing("required_checks")]));
@@ -396,15 +641,23 @@ fn the_claims_own_review_contract_still_refuses() {
             )
             .unwrap();
         assert!(changed > 0, "{case}: the claim's contract is stored");
-        assert_held(&fx, &handoff, &["review_evidence_missing"], &case);
+        fx.settle_one(&handoff.task);
+        assert_landed(&fx, &handoff, &case);
     }
 }
 
 fn an_approved_stopped_handoff_settles_with_its_shortfall() {
     let unmet = json!([{"criterion": 1, "status": "unmet", "reason": "not delivered"}]);
     let (fx, handoff) = merged(Authority::ApprovedStopped, "", unmet);
+    record_hold(&fx, &handoff);
     fx.settle_one(&handoff.task);
     assert_landed(&fx, &handoff, "approved shortfall");
+    let history = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+    assert!(
+        history
+            .iter()
+            .all(|entry| entry.event != "merged_past_hold")
+    );
     assert_eq!(check_reads(&fx), 0, "the approval needs no evidence");
     assert!(
         met(&fx, &handoff.task).is_empty(),
@@ -412,7 +665,7 @@ fn an_approved_stopped_handoff_settles_with_its_shortfall() {
     );
 }
 
-fn an_approval_does_not_accept_an_unreadable_report() {
+fn an_unreadable_report_gets_a_follow_up_after_a_verified_merge() {
     let unmet = json!([{"criterion": 1, "status": "unmet", "reason": "not delivered"}]);
     let (fx, handoff) = merged(Authority::ApprovedStopped, "", unmet);
     append_event(
@@ -421,17 +674,14 @@ fn an_approval_does_not_accept_an_unreadable_report() {
         TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT)
             .with_note(Some("not json".into())),
     );
-    assert_held(
-        &fx,
-        &handoff,
-        &["held for review", "unreadable"],
-        "unreadable",
-    );
     let error = settle_through_store(&fx, &handoff, "unreadable", Vec::new())
         .expect_err("an unreadable report was accepted")
         .to_string();
     assert!(error.contains("unreadable"), "{error}");
-    review_handed_off(&fx, &handoff, "unreadable");
+    review_handed_off(&fx, &handoff, "unreadable store request");
+    fx.settle_one(&handoff.task);
+    assert_landed(&fx, &handoff, "verified merge with unreadable criteria");
+    assert_follow_up(&fx, &handoff);
 }
 
 fn a_fence_still_holds_an_approved_shortfall() {
@@ -441,6 +691,10 @@ fn a_fence_still_holds_an_approved_shortfall() {
     let (fx, handoff) = merged_at(approved, "", shortfall(), true);
     let why = ["does not verify the accepted handoff"];
     assert_held(&fx, &handoff, &why, "merged code differs");
+    assert!(fx.settle_all().is_empty());
+    let refusals = super::manual_link::refusals(&fx, &handoff.task);
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0]["code"], "unverified_merged_head");
 
     let (fx, handoff) = merged(approved, "", shortfall());
     let bound = task::get_task(fx.runtime.stored(), &handoff.task).unwrap();
@@ -463,42 +717,22 @@ fn a_fence_still_holds_an_approved_shortfall() {
     );
     let why = ["an operator decision is still open"];
     assert_held(&fx, &handoff, &why, "open decision");
+    assert!(fx.settle_all().is_empty());
+    let refusals = super::manual_link::refusals(&fx, &handoff.task);
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0]["code"], "open_operator_decision");
 
     let fx = Fixture::with_config(LANDS_ON_BASE);
     *fx.handoff_unmet_criteria.borrow_mut() = Some(serde_json::from_value(shortfall()).unwrap());
     *fx.handoff_owed_criteria.borrow_mut() = vec![owed_measurement()];
     let handoff = fx.handed_off(LAND_PR, approved);
     merge_outside_at(&fx, &handoff, approved, LAND_PR, false);
-    assert_held(&fx, &handoff, &["post-deploy"], "post-deploy check");
-
-    let rule = "[[completion.hold]]\nname = \"guarded\"\npaths = [\"delivery.txt\"]\n";
-    let (fx, handoff) = merged(approved, rule, shortfall());
-    assert_held(
-        &fx,
-        &handoff,
-        &["guarded", "recover-claim"],
-        "protected path",
-    );
-
-    let (fx, handoff) = merged(approved, "", shortfall());
-    let hold = CompletionHold {
-        rule: "release-freeze".into(),
-        field: CompletionHoldField::Paths,
-        pattern: "delivery.txt".into(),
-        matched: "delivery.txt".into(),
-        matched_task_id: None,
-        run_id: "jrun-held".into(),
-    };
-    append_event(
-        &fx,
-        &handoff.task,
-        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
-            .with_decision(Some(TaskDecision::CompletionHeld(hold))),
-    );
-    assert_held(&fx, &handoff, &["release-freeze"], "recorded hold");
+    fx.settle_one(&handoff.task);
+    assert_landed(&fx, &handoff, "post-deploy proof moves to follow-up");
+    assert_follow_up(&fx, &handoff);
 }
 
-fn a_withdrawn_approval_accepts_nothing() {
+fn a_verified_merge_settles_even_after_approval_is_withdrawn() {
     let shortfall = json!([owing("merged")]);
     let (fx, handoff) = merged(Authority::ApprovedStopped, "", shortfall);
     let candidate = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
@@ -518,8 +752,14 @@ fn a_withdrawn_approval_accepts_nothing() {
         "revoke",
     )
     .unwrap();
-    let why = ["criterion 1 partial"];
-    assert_held(&fx, &handoff, &why, "withdrawn approval");
+    fx.settle_one(&handoff.task);
+    fx.assert_done(&handoff.task, "verified merge after withdrawal");
+    fx.assert_phase(
+        &handoff.claim_id,
+        PhaseRevoked,
+        "withdrawn authority remains revoked",
+    );
+    assert_eq!(met(&fx, &handoff.task).len(), 1);
 }
 
 /// The read found every criterion provable; the report in the write is not.
@@ -535,9 +775,11 @@ fn a_report_that_changes_before_the_write_is_weighed_in_it() {
         {"criterion": 2, "status": "unmet", "reason": "found missing"}
     ]));
     fx.forge.0.lock().unwrap().during_checks_read = Some(Box::new(move || append_raw(&log, later)));
-    let error = fx.settle_err(&handoff.task, "changed report");
-    assert!(error.contains("criterion 2 unmet"), "{error}");
-    review_handed_off(&fx, &handoff, "changed report");
+    fx.settle_one(&handoff.task);
+    assert_landed(&fx, &handoff, "changed report");
+    assert_follow_up(&fx, &handoff);
+    assert!(met(&fx, &handoff.task).is_empty());
+    let (fx, handoff) = merged(Authority::Stopped, "", json!([owing("required_checks")]));
 
     // The store alone decides: evidence for the old report meets nothing new,
     // and evidence for the new one settles.
@@ -554,7 +796,7 @@ fn a_report_that_changes_before_the_write_is_weighed_in_it() {
 }
 
 /// The approval is read before the merge is, and revoked before the write.
-fn an_approval_withdrawn_before_the_write_releases_no_hold() {
+fn a_merge_is_retried_after_concurrent_withdrawal() {
     for (config, hold) in [("", "recorded hold"), (GUARDED, "matching rule")] {
         let (fx, handoff) = merged(Authority::ApprovedStopped, config, json!([]));
         if config.is_empty() {
@@ -585,7 +827,9 @@ fn an_approval_withdrawn_before_the_write_releases_no_hold() {
         let error = task::settle_externally_merged_task(&fx.runtime, &handoff.task)
             .expect_err(hold)
             .to_string();
-        assert!(error.contains("approval changed"), "{hold}: {error}");
+        assert!(error.contains("changed"), "{hold}: {error}");
         review_handed_off(&fx, &handoff, hold);
+        fx.settle_one(&handoff.task);
+        fx.assert_done(&handoff.task, hold);
     }
 }

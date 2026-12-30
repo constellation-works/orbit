@@ -115,6 +115,7 @@ mod base_ci_scope;
 mod candidate;
 mod close_refusal;
 mod entry;
+mod follow_up;
 mod handoff;
 mod interrupted;
 mod land;
@@ -161,6 +162,9 @@ pub(crate) use merge_audit::{
 pub(crate) use merge_base::confirm_forge_merge_base;
 pub use model::ExternalMergeSettlement;
 pub use model::ExternalMergeSettlementProfile;
+pub(crate) use persistence::{
+    check_verified_close, close_owner_merged_handoff, verify_owner_handoff_merge,
+};
 pub use refresh::refresh_task_pull_request;
 pub(crate) use refresh::{
     audited_delivery_refreshes, refresh_held_delivery_pull_request,

@@ -69,6 +69,7 @@ impl From<NativePublicationProof> for NativePublicationIdentity {
 pub(crate) fn stopped_native_settlement_proof(
     rt: &Run,
     task: &Task,
+    check_hold: bool,
 ) -> Result<Option<NativePublicationProof>, OrbitError> {
     let Some(machine) = task.job_run_machine.as_ref().filter(|machine| {
         rt.stored().automation_machine_identity() == Some(machine.machine_id.as_str())
@@ -108,9 +109,11 @@ pub(crate) fn stopped_native_settlement_proof(
     // footprint published nothing of its own; authenticate the preserved
     // owner publication it adopted [ORB-24993].
     let (run_id, source, adopted_through_footprint) = if backlog
-        && let Some(adopted_id) =
+        && let Some(adopted_id) = if check_hold {
             published_owner::footprint_held_adopted_source(rt.host(), &source)?
-    {
+        } else {
+            published_owner::footprint_held_settlement_source(rt.host(), &source)?
+        } {
         let Some(adopted) = get_job_run_backend(rt.stored(), &adopted_id)? else {
             return Ok(None);
         };
@@ -214,7 +217,8 @@ pub(crate) fn stopped_native_settlement_proof(
         .ok_or_else(|| refuse("publication PR URL missing"))?;
     task_pr_association(task, &proof.number, url)?;
     let rules = rt.base().completion_hold_rules();
-    if !rules.is_empty()
+    if check_hold
+        && !rules.is_empty()
         && let Some(hold) = orbit_engine::candidate_commit_completion_hold(
             rt.base().env(),
             rules,
