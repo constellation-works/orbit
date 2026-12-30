@@ -381,22 +381,23 @@ fn unprefixed_markdown_table_rows_do_not_share_resolution_cues() {
     );
 }
 
-fn unrelated_undecided_subject_does_not_hold_ownership() {
+fn ambiguous_open_markers_hold_ownership() {
     let workspace = Workspace::new();
 
-    // F2026-12-648 / ORB-43509: "undecided" modifies "fork evidence" before
-    // a finite clause verb, not the candidate ownership decision.
+    // Give up the fork-evidence exception. A following verb can also follow
+    // the parameter of an open policy, so ambiguity must keep the hold.
     let quoted = filed(
         &workspace,
         "The replacement list at \
          `crates/orbit-core/assets/skills/orbit-orchestrate/references/run-debugging-no-edit-rerun.md:13\u{2013}37` \
          gives the walk bounds and says undecided fork evidence does not establish candidate ownership.",
     );
-    assert_no_consequential_hold(
+    assert_holds(
         &assess(&workspace, &quoted, json!([])),
-        "F2026-12-648: undecided modifying fork evidence must not hold ownership",
+        "the ownership choice",
+        "a following verb alone cannot clear an open-marker hold",
     );
-    assert_public_clear(&workspace, &quoted);
+    assert_public_hold(&workspace, &quoted, "the ownership choice");
 
     let mixed = filed(
         &workspace,
@@ -468,6 +469,53 @@ fn predicative_and_plural_open_policy_phrasing_holds() {
         "plural policies before a clause verb must still hold",
     );
     assert_public_hold(&workspace, &plural, "the ownership policy");
+}
+
+fn open_ownership_and_policy_choices_hold_when_a_verb_follows() {
+    let workspace = Workspace::new();
+    for (description, decision) in [
+        (
+            "The undecided retry limit is the last open question in the retry policy.",
+            "the policy choice",
+        ),
+        (
+            "We left ownership of retries unsettled pending a vote that will decide it.",
+            "the ownership choice",
+        ),
+        (
+            "The retention policy has two undecided parameters that must be set before launch.",
+            "the policy choice",
+        ),
+        (
+            "We left ownership of retries unsettled today until the team can agree.",
+            "the ownership choice",
+        ),
+        (
+            "The retention policy has two undecided parameters before launch that must be set.",
+            "the policy choice",
+        ),
+        (
+            "The retry policy, still unsettled pending a vote that will decide it.",
+            "the policy choice",
+        ),
+        (
+            "The retry policy: only unsettled parameters will block launch.",
+            "the policy choice",
+        ),
+        (
+            "The retry and timeout policies remain undecided.",
+            "the policy choice",
+        ),
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(&assess(&workspace, &task, json!([])), decision, description);
+        assert_public_hold(&workspace, &task, decision);
+    }
+
+    let negated = "No policies are undecided.";
+    let task = filed(&workspace, negated);
+    assert_no_consequential_hold(&assess(&workspace, &task, json!([])), negated);
+    assert_public_clear(&workspace, &task);
 }
 
 fn filed(workspace: &Workspace, description: &str) -> Task {
@@ -607,6 +655,7 @@ crate::scenario_table!(
     wrapped_stop_and_report_convention_does_not_hold,
     omitted_subject_stops_at_table_cell_separator,
     unprefixed_markdown_table_rows_do_not_share_resolution_cues,
-    unrelated_undecided_subject_does_not_hold_ownership,
+    ambiguous_open_markers_hold_ownership,
     predicative_and_plural_open_policy_phrasing_holds,
+    open_ownership_and_policy_choices_hold_when_a_verb_follows,
 );
