@@ -152,7 +152,7 @@ pub use human_crew_seed::{
 };
 pub use layering::{
     ConfigFallback, ConfigValueSourceKind, ConfigValueState, EffectiveConfigValue, ShadowReason,
-    load_effective_config,
+    effective_config_fingerprint, load_effective_config,
 };
 pub use memory_limit::{MemoryLimit, MemoryUnit};
 pub use operation::{

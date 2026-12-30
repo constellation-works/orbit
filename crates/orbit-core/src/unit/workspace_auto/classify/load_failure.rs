@@ -1,12 +1,15 @@
-//! Tasks this drain must not re-admit after its own leaf failed at job load.
+//! Tasks this drain must not re-admit after its own leaf failed at job load
+//! or exited before claiming its run because the effective configuration is
+//! invalid.
 
 use chrono::{DateTime, Utc};
+use orbit_config::ConfigRoots;
 use orbit_store::V2AuditEventFilter;
 use orbit_types::task::Task;
 use orbit_types::workflow::{ChildDispatchPhase, JobRunState, JobTargetType};
 use std::collections::BTreeMap;
 
-use crate::app::run::read_run_state;
+use crate::app::run::{WORKER_STARTUP_CONFIG_INVALID_ERROR_CODE, read_run_state};
 use crate::runtime::Stored;
 use crate::unit::admission::PassError;
 use crate::unit::workspace_auto::drains::LEAF_JOB_NAME;
@@ -18,11 +21,24 @@ const STARTED_STEP_EVENT_TYPE: &str = "step.started";
 
 const STARTED_STEP_BODY_KIND: &str = "step_started";
 
-/// One task held for the rest of this drain after its leaf failed at load.
+/// Why this drain is holding a task's leaf until the underlying condition
+/// changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LeafLoadFailureKind {
+    /// The leaf ended `failed` before any activity step started.
+    JobLoad,
+    /// The leaf's worker exited before claiming its run because the effective
+    /// configuration failed admission (`worker_startup_config_invalid`).
+    StartupConfig,
+}
+
+/// One task held for the rest of this drain after its leaf failed at load or
+/// at worker startup on an invalid effective configuration.
 #[derive(Debug, Clone)]
 pub(in crate::unit::workspace_auto) struct LeafLoadFailureHold {
     pub(super) task_id: String,
     pub(super) leaf_run_id: String,
+    pub(super) kind: LeafLoadFailureKind,
     pub(super) error: String,
     pub(super) finished_at: DateTime<Utc>,
 }
@@ -30,10 +46,16 @@ pub(in crate::unit::workspace_auto) struct LeafLoadFailureHold {
 impl LeafLoadFailureHold {
     /// Detail the pass records and readiness projects for this hold.
     pub(in crate::unit::workspace_auto) fn leaf_load_failure_detail(&self) -> String {
-        format!(
-            "leaf {} failed at job load: {}",
-            self.leaf_run_id, self.error
-        )
+        match self.kind {
+            LeafLoadFailureKind::JobLoad => format!(
+                "leaf {} failed at job load: {}",
+                self.leaf_run_id, self.error
+            ),
+            LeafLoadFailureKind::StartupConfig => format!(
+                "leaf {} failed at worker startup: {}",
+                self.leaf_run_id, self.error
+            ),
+        }
     }
 }
 
@@ -55,7 +77,10 @@ pub(in crate::unit::workspace_auto) fn retain_leaf_load_failure_holds(
     });
 }
 
-/// This drain's leaves that ended `failed` before any activity step started.
+/// This drain's leaves that ended deterministically before any activity step
+/// started: either `failed` at job load, or `interrupted` before claiming
+/// their run with a typed startup configuration failure whose effective
+/// configuration is still unchanged.
 ///
 /// A load failure (a bad job or activity definition, an invalid catalog
 /// entry, a retired declaration, a script manifest that does not resolve)
@@ -64,6 +89,14 @@ pub(in crate::unit::workspace_auto) fn retain_leaf_load_failure_holds(
 /// keeps that same job record: activity rows are persisted only on success.
 /// A started activity is an audit `step_started` event. When that event is
 /// present the leaf is not held, so ordinary handling re-admits its task.
+///
+/// An `interrupted` leaf is held only when the run carries the typed
+/// `worker_startup_config_invalid` step code and `PipelineState`
+/// `startup_config_failure` record for the workspace's current effective
+/// configuration fingerprint — never by matching error-message text. Lost
+/// workers and upgrade pauses (`upgrade_quiesce`) carry no such fact and keep
+/// ordinary re-admission, and changing the effective configuration lifts the
+/// hold without editing the task.
 pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
     runtime: &Stored,
     action: &str,
@@ -79,22 +112,27 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
     };
     let jobs = runtime.stores().jobs();
     let mut holds: BTreeMap<String, LeafLoadFailureHold> = BTreeMap::new();
+    let mut current_config_fingerprint: Option<String> = None;
     for dispatch in &state.child_dispatches {
         if dispatch.job_name != LEAF_JOB_NAME {
             continue;
         }
         // The settlement step already recorded this leaf's final status on
-        // the dispatch. A terminal non-failed status can never produce a
-        // hold, so skip the store read. Open dispatches, missing statuses,
-        // and recorded failures are still read, so a settlement the store
-        // could not record is retried here.
+        // the dispatch. Only `failed` (job load) and `interrupted` (typed
+        // pre-claim startup config failure) can produce a hold, so skip any
+        // other terminal status without reading the store. Open dispatches,
+        // missing statuses, and those two terminal states are still read, so
+        // a settlement the store could not record is retried here.
         if dispatch.phase == ChildDispatchPhase::Terminal {
             match dispatch
                 .child_status
                 .as_deref()
                 .map(str::parse::<JobRunState>)
             {
-                Some(Ok(recorded)) if recorded.is_terminal() && recorded != JobRunState::Failed => {
+                Some(Ok(recorded))
+                    if recorded.is_terminal()
+                        && !matches!(recorded, JobRunState::Failed | JobRunState::Interrupted) =>
+                {
                     continue;
                 }
                 _ => {}
@@ -106,20 +144,39 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
         else {
             continue;
         };
-        if run.state != JobRunState::Failed || !failed_at_load(runtime, action, &run)? {
-            continue;
-        }
-        let error = run
-            .steps
-            .first()
-            .and_then(|step| step.error_message.clone())
-            .or_else(|| dispatch.error.clone())
-            .unwrap_or_else(|| format!("leaf {} failed at job load", run.run_id));
+        let (kind, error) = match run.state {
+            JobRunState::Failed => {
+                if !failed_at_load(runtime, action, &run)? {
+                    continue;
+                }
+                let error = run
+                    .steps
+                    .first()
+                    .and_then(|step| step.error_message.clone())
+                    .or_else(|| dispatch.error.clone())
+                    .unwrap_or_else(|| format!("leaf {} failed at job load", run.run_id));
+                (LeafLoadFailureKind::JobLoad, error)
+            }
+            JobRunState::Interrupted => {
+                let Some(error) = startup_config_failure_hold(
+                    runtime,
+                    action,
+                    &run,
+                    &mut current_config_fingerprint,
+                )?
+                else {
+                    continue;
+                };
+                (LeafLoadFailureKind::StartupConfig, error)
+            }
+            _ => continue,
+        };
         let finished_at = run.finished_at.unwrap_or_else(|| run.recency_at());
         for task_id in leaf_task_ids(&run) {
             let hold = LeafLoadFailureHold {
                 task_id: task_id.clone(),
                 leaf_run_id: run.run_id.to_string(),
+                kind,
                 error: truncate_error(&error),
                 finished_at,
             };
@@ -132,6 +189,54 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
         }
     }
     Ok(holds)
+}
+
+/// Whether an `interrupted` leaf holds its task on an unchanged invalid
+/// effective configuration, returning the recorded startup configuration error.
+///
+/// Decided strictly from the typed step error code and persisted
+/// `PipelineState.startup_config_failure` record — never from diagnostic
+/// message text. A lost worker, an upgrade pause (`upgrade_quiesce`), a leaf
+/// that claimed its run or started a step, and a failure whose recorded
+/// effective configuration fingerprint no longer matches the current
+/// configuration all return `Ok(None)`.
+fn startup_config_failure_hold(
+    runtime: &Stored,
+    action: &str,
+    run: &orbit_types::workflow::JobRun,
+    current_config_fingerprint: &mut Option<String>,
+) -> Result<Option<String>, PassError> {
+    if run.pid.is_some()
+        || !job_record_shows_only_load_diagnostic(run)
+        || !run.steps.iter().any(|step| {
+            step.error_code.as_deref() == Some(WORKER_STARTUP_CONFIG_INVALID_ERROR_CODE)
+        })
+    {
+        return Ok(None);
+    }
+    if audit_records_started_step(runtime, action, &run.run_id)? {
+        return Ok(None);
+    }
+    let Some(failure) = read_run_state(runtime, &run.run_id)
+        .map_err(|error| {
+            PassError::store(action, "read leaf state for startup config hold", error)
+        })?
+        .and_then(|state| state.startup_config_failure)
+    else {
+        return Ok(None);
+    };
+    let current = current_config_fingerprint.get_or_insert_with(|| {
+        let roots = ConfigRoots::new(runtime.base().global_root(), runtime.base().shared_root());
+        runtime
+            .base()
+            .environment()
+            .config()
+            .effective_config_fingerprint(&roots)
+    });
+    if failure.config_fingerprint != *current {
+        return Ok(None);
+    }
+    Ok(Some(failure.error))
 }
 
 /// Whether `run` failed before any activity step started.
