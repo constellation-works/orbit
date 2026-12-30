@@ -323,8 +323,11 @@ def extract(zstd, sources, destination):
     try:
         stream = TarPipeStream(decoder.stdout, EXTRACT_BUFFER_BYTES)
         try:
-            with tarfile.TarFile(fileobj=stream, mode="r", stream=True) as archive:
-                for member in archive:
+            with tarfile.TarFile(fileobj=stream, mode="r") as archive:
+                # Python 3.11 and 3.12 lack stream=True. Advance explicitly so
+                # we can discard each cached header without indexing the cache.
+                while (member := archive.next()) is not None:
+                    archive.members.clear()
                     parts = PurePosixPath(member.name).parts
                     if (not parts or parts[0] != "target" or ".." in parts
                             or not (member.isfile() or member.isdir())):

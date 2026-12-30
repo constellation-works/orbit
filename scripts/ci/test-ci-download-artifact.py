@@ -180,6 +180,7 @@ class DownloadArtifactTests(unittest.TestCase):
                 self.ranges.clear()
                 self.replies = replies
                 self.assert_published(self.download())
+                self.assertEqual(self.ranges, ranges)
                 (self.destination / FILE).unlink()
 
     def test_the_newest_artifact_of_the_name_is_used(self):
