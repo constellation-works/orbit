@@ -950,8 +950,9 @@ esac
         self.assertEqual(release["env"].get("PRERELEASE"),
                          "${{ steps.metadata.outputs.prerelease }}",
                          "prerelease tags must create a GitHub Release flagged prerelease")
-        self.assertEqual(self.tap.get("if"),
-                         "${{ needs.publish-release.outputs.prerelease == 'false' }}",
+        self.assertEqual(" ".join(self.tap.get("if", "").split()),
+                         "${{ !cancelled() && needs.publish-release.result == 'success' "
+                         "&& needs.publish-release.outputs.prerelease == 'false' }}",
                          "Homebrew formula must not be rewritten for prerelease tags")
 
     def test_metadata_rejects_hostile_and_nonrelease_tags_before_outputs(self):

@@ -187,7 +187,7 @@ make release-check
 - If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/release/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
 - Before publication, the local package check packs and inspects the candidate without lifecycle scripts; the local binary check exercises isolated init, credential-origin rejection, explicit `ORBIT_ROOT` discovery and agent authority refusals against `make build`'s output. Neither proves the published download/signature chain. Run the default smoke after npm publication for that proof.
 - If `install.sh` changed, test it locally. The release smoke fetches it from the tag.
-- If this cycle changed `desktop/` or the desktop jobs, prove the Linux desktop legs before tagging: Actions → `Desktop App` → **Run workflow** on the branch you will tag. Its `Release bundle` jobs run `build-desktop`'s Linux legs (`ubuntu-22.04` x86_64 and `ubuntu-22.04-arm` arm64, the same `cargo tauri build --ci --target … -- --locked` command) and check for exactly one `.deb` and one `.AppImage` each. They upload unsigned workflow artifacts and publish nothing.
+- If this cycle changed `desktop/` or the desktop jobs, prove the Linux desktop legs before tagging: Actions → `Desktop App` → **Run workflow** on the branch you will tag. Its `Release bundle` jobs run `build-desktop`'s Linux legs (`ubuntu-22.04` x86_64 and `ubuntu-22.04-arm` arm64, the same `cargo tauri build --ci --target … -- --locked` command) and check for exactly one `.deb` and one `.AppImage` each. They upload unsigned workflow artifacts and publish nothing. The [release candidate](#9c-build-the-release-candidate) in step 9c builds the same legs from the release commit.
 
 ### 6. Create the Orbit task
 
@@ -344,7 +344,42 @@ Every job whose name starts with `Test` (`Test build`, the three `Test shard` jo
 
 Record the run link and the `Test` results in the candidate row of the step 9a record. Do not start step 10 while any `Test` job is skipped.
 
+### 9c. Build the release candidate
+
+A tag push used to build for 50 to 90 minutes before it could publish. A release candidate does that work first, so the tag run only checks, signs and publishes. It is optional: a commit without a candidate builds in the tag run.
+
+Once 9b holds, start the candidate on `agent-main` for the release commit and its version, then wait for it:
+
+```sh
+release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
+test -n "$release" &&
+gh workflow run release.yml --ref agent-main -f candidate_version=<X.Y.Z> -f candidate_commit="$release"
+```
+
+```sh
+gh run list --workflow release.yml --branch agent-main --event workflow_dispatch --limit 5 --json databaseId,displayTitle,status,conclusion
+```
+
+```sh
+gh run watch <run-id> --exit-status
+```
+
+The run is titled `release candidate <X.Y.Z> <commit>`. `agent-main` may have moved past the release commit; the commit only has to be on it. The run builds the four CLI archives, the bundled Bubblewrap and the Linux desktop bundles, runs each archive on its own platform, and keeps every file with its digest in the `orbit-release-candidate` artifact. It holds no signing or publishing secret and publishes nothing. `install.sh` requires a signature, so it first runs on these files in the tag run.
+
+GitHub keeps the artifact for 14 days, or less where the repository's retention limit is shorter. Starting the candidate again is a retry: the newest run started on `agent-main` for the commit is the only one the tag run reads, and re-running a run's failed jobs keeps that run.
+
 ### 10. Tag and publish
+
+With a candidate, do these in order: confirm that the newest candidate run for the release commit is green, tag, then watch the tag run. Its `Plan release` job logs `source=candidate` when it takes those files and `source=build` when the commit has no candidate.
+
+The tag run takes a candidate only when all of these hold: the same commit and version as the tag, a `release.yml` run started by hand on `agent-main`, completed and successful, its artifact present and unexpired, every required asset there and every digest as recorded. It then writes and signs the checksum manifest over exactly those files, runs `verify-install` on every target and publishes. A candidate for the commit that only half fits stops the run before anything is signed, and the message names what does not fit. Files of a candidate and of a new build are never mixed.
+
+The macOS desktop bundle is signed and notarized, so no candidate holds it. While the Apple secrets are set, the tag run builds the whole desktop set itself and leaves the candidate's Linux bundles unused.
+
+If the tag run stops at a candidate:
+
+- **Still running:** wait for it, then **Re-run all jobs** on the tag run.
+- **Failed, expired or otherwise unfit:** either start a new candidate, wait for it and re-run all jobs, or delete every candidate run for the commit (`gh run delete <run-id>`) and re-run all jobs, which builds as a release without a candidate does.
 
 After the PR merges, tag its merge commit on `agent-main`. This keeps the tag
 on the preparation commit even if later development commits reach the branch:
@@ -551,6 +586,8 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`:
 
 | Job | What it does |
 |---|---|
+| `plan` | Says whether the run publishes, builds a [release candidate](#9c-build-the-release-candidate) or backfills desktop bundles. For a tag push it takes a fitting candidate, builds when the commit has none, and stops on one that only half fits (`scripts/release/release_candidate.py`) |
+| `build-candidate-desktop` / `candidate-install` / `record-candidate` | Candidate runs only: the Linux desktop legs without signing secrets, each CLI archive run on its platform, and the record of every file's digest |
 | `build-release` | `cargo build -p orbit-cli --release --locked` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu`; the x86_64 macOS binary is cross-compiled on `macos-15` and checked with `lipo` |
 | `build-bundled-bwrap` | Builds the static bundled Bubblewrap per architecture in a digest-pinned Alpine image and uploads it with its sources and recipe |
 | `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release), then signs the checksum manifest. [Every installer checks that entry](docs/runbooks/RB-15-release.md#signed-release-version) |

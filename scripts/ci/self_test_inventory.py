@@ -153,6 +153,9 @@ SELF_TEST_INPUTS = {
         *SCRIPTS, *TOOLCHAIN, *STANDARDS, *PLUGIN_PACKAGE, "Makefile", ".github/workflows/*",
         "install.sh", "RELEASING.md", RELEASE_READINESS, RELEASE_PREP, *TASK_PILOT,
     ),
+    "release/test-release-candidate.py": (
+        *SCRIPTS, *TOOLCHAIN, ".github/workflows/release.yml",
+    ),
     "release/test-release-workflow.py": (
         *SCRIPTS, *TOOLCHAIN, "Makefile", ".github/workflows/release.yml",
         ".github/workflows/smoke-npm-install.yml", "install.sh", "npm/*", "server.json",

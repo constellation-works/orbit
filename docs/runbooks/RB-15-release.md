@@ -91,6 +91,8 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
    git push origin "v$version"
    ```
 
+   To have the long build done before the tag, first start a release candidate for `release` ([RELEASING.md §9c](../../RELEASING.md#9c-build-the-release-candidate)) and wait for it to succeed. If the tag run then stops at the candidate, follow [§10](../../RELEASING.md#10-tag-and-publish).
+
 8. **Watch [`.github/workflows/release.yml`](../../.github/workflows/release.yml).** Review every job in [Release workflow jobs](#release-workflow-jobs). Verify an open repair task covers any failed job, or file one. Desktop failures never block steps 9, 10 or promotion. Promotion waits for all applicable CLI checks; prereleases skip `bump-homebrew-tap` by design.
 
 9. **Publish npm manually** from the merged commit, once step 8's `publish-release` job creates the GitHub Release. The signed candidate must already have passed all four native installer checks. The tap update and public download checks can finish later. Keep the gap short: plugin MCP configs pin `@orbit-tools/cli@<version>` and fail before npm publish. Manual publication cannot use GitHub OIDC provenance.
@@ -144,7 +146,9 @@ Homebrew formula inputs pass through environment variables and are validated bef
 
 | Job | What it does |
 |---|---|
-| `build-release` | Builds four platform CLI tarballs. |
+| `plan` | Decides what the run does and, for a tag push, whether a [release candidate](../../RELEASING.md#9c-build-the-release-candidate) fits. |
+| `build-candidate-desktop`, `candidate-install`, `record-candidate` | Candidate runs only. They name no signing or publishing secret. |
+| `build-release` | Builds four platform CLI tarballs. Skipped when a candidate is published. |
 | `prepare-release` | Checks required assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release) and signs the combined checksum manifest. |
 | `verify-install` | Installs the signed candidate and matches its version and the signed `orbit-version.txt` entry to the tag on each supported CLI target. |
 | `publish-release` | Rechecks the signed assets and tag commit before creating the GitHub Release. An existing release stops publication. |
@@ -153,6 +157,8 @@ Homebrew formula inputs pass through environment variables and are validated bef
 | `smoke-install-macos` / `smoke-install-ubuntu` | Smokes the tagged shell installer and `orbit search --help` on macOS and Ubuntu. |
 | `smoke-install-ubuntu-2204-bundled-bwrap` | Smokes the bundled-Bubblewrap fallback on Ubuntu 22.04. |
 | `desktop-preflight`, `build-desktop`, `publish-desktop` | Builds Linux `.deb`/`.AppImage` (x86_64, arm64) and, with all six Apple secrets, signed notarized macOS `.dmg`, attaching built bundles, `orbit-desktop-version.txt` and signed `orbit-desktop-checksums.txt`. |
+
+With a candidate, the signed part of a tag run is `prepare-release` and the four `verify-install` jobs; keep it to those short jobs. A hosted machine can still be slow to arrive: in v0.63.0 the `macos-15` check waited 28 minutes for one and then ran for under a minute.
 
 `desktop-preflight` skips all desktop jobs when `ORBIT_DESKTOP_RELEASE` is `false`. A missing Apple secret skips only macOS and names it in a warning. A failed Linux leg holds back desktop assets until fixed and re-run. Desktop jobs run beside the CLI release and never block it.
 
@@ -176,11 +182,11 @@ The main-first exception applies only when `agent-main` is red or a fix cannot w
 
 A release whose desktop jobs were skipped or never ran—such as `v0.29.0`—can gain its desktop bundles later without a new tag. Running a backfill against a real release is an operator decision.
 
-In GitHub Actions, open the `release` workflow and choose **Run workflow** on a branch carrying the current workflow. Set `tag` to the existing release tag.
+In GitHub Actions, open the `release` workflow and choose **Run workflow** on a branch carrying the current workflow. Set `tag` to the existing release tag and leave `candidate_version` and `candidate_commit` empty; those start a [release candidate](../../RELEASING.md#9c-build-the-release-candidate), and a run given both kinds of input is refused.
 
 The manual run:
 
-- runs only `desktop-preflight`, `build-desktop` and `publish-desktop`, never a CLI build, the Homebrew tap or installer smokes;
+- runs only `plan`, `desktop-preflight`, `build-desktop` and `publish-desktop`, never a CLI build, the Homebrew tap or installer smokes;
 - refuses a tag that is not `vMAJOR.MINOR.PATCH` (with an optional prerelease suffix) or has no GitHub Release;
 - checks out the tag's source and builds it with the current workflow, so the tag's `desktop/Cargo.toml` version must still match the tag;
 - ignores `ORBIT_DESKTOP_RELEASE`, because the run is itself the request;

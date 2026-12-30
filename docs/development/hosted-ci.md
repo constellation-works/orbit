@@ -19,6 +19,7 @@ This page covers how those jobs run, what narrows or skips them, how caches and 
 - [Choose tests on a pull request](#choose-tests-on-a-pull-request)
 - [Keep workflow helpers separate from candidate code](#keep-workflow-helpers-separate-from-candidate-code)
 - [Get a completed result for a chosen agent-main SHA](#get-a-completed-result-for-a-chosen-agent-main-sha)
+- [Change the release workflow's candidate run](#change-the-release-workflows-candidate-run)
 - [How builds, lints, and profiles behave in CI](#how-builds-lints-and-profiles-behave-in-ci)
 - [How hosted CI caches dependencies and workspace outputs](#how-hosted-ci-caches-dependencies-and-workspace-outputs)
 - [Measure the 400-second CI budget after a merge](#measure-the-400-second-ci-budget-after-a-merge)
@@ -397,6 +398,15 @@ gh run view <ci-run-id> --json headSha,conclusion,event
 gh run view <macos-run-id> --json headSha,conclusion,event
 git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-ref route, after both runs complete
 ```
+
+## Change the release workflow's candidate run
+
+`release.yml` runs in three modes, chosen by its `plan` job: a tag push publishes, a manual start with `candidate_version` and `candidate_commit` builds a [release candidate](../../RELEASING.md#9c-build-the-release-candidate), and a manual start with `tag` backfills desktop bundles. A workflow edit must keep these true; `scripts/release/test-release-candidate.py` checks them offline:
+
+- A candidate run reaches no job that names a `secrets.` value or asks for write access. That is why its desktop legs are a job of their own, with the same steps as `build-desktop`'s Linux legs.
+- A job downstream of one that a mode skips needs `!cancelled()` in its `if`, with each result it needs spelled out. Without it GitHub skips the job too, and a candidate would never be published.
+- `scripts/release/release_candidate.py` holds the asset list and every check on a candidate. The list matches `prepare-release`'s.
+- The `orbit-release-candidate` artifact name stays outside every `pattern:` the workflow downloads.
 
 ## How builds, lints, and profiles behave in CI
 
