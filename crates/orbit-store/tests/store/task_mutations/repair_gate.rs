@@ -408,3 +408,162 @@ fn reindex_reaps_verified_residue_and_retains_lock_bearing_bundles() {
         .expect("count healthy index rows");
     assert_eq!(healthy_rows, 1, "the healthy neighbor stays indexed");
 }
+
+fn minimal_envelope(id: &str) -> orbit_types::task::TaskEnvelopeV2 {
+    let now = chrono::Utc::now();
+    orbit_types::task::TaskEnvelopeV2 {
+        schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
+        id: id.to_string(),
+        title: "t".to_string(),
+        status: orbit_types::task::TaskStatus::Backlog,
+        task_type: orbit_types::task::TaskType::Bug,
+        priority: orbit_types::task::TaskPriority::Medium,
+        complexity: None,
+        pr_status: None,
+        job_run_id: None,
+        job_run_machine: None,
+        crew: None,
+        crew_source: None,
+        orchestrator: None,
+        orchestrator_model: None,
+        orchestrator_model_source: None,
+        origin: None,
+        rule_fingerprint: None,
+        relations: Vec::new(),
+        tags: Vec::new(),
+        required_tools: Vec::new(),
+        granted_tools: Vec::new(),
+        requires_labels: Vec::new(),
+        not_before: None,
+        context_files: Vec::new(),
+        external_refs: Vec::new(),
+        created_by: Some("test".to_string()),
+        created_by_model: None,
+        planned_by: None,
+        implemented_by: None,
+        created_at: now,
+        updated_at: now,
+        context_creation_sealed_at: None,
+    }
+}
+
+fn seed_bindings(root: &std::path::Path, ids: &[String]) {
+    let mut connection =
+        rusqlite::Connection::open(task_registry_path(&std::env::current_dir().unwrap()))
+            .expect("open registry");
+    let tx = connection.transaction().expect("begin tx");
+    let mut insert = tx
+        .prepare(
+            "INSERT INTO task_bundle_bindings
+             (task_id, workspace_id, canonical_path, created_at, updated_at)
+             VALUES (?1, ?2, ?3, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        )
+        .expect("prepare insert");
+    for id in ids {
+        let path = root.join(id).to_string_lossy().into_owned();
+        insert
+            .execute(rusqlite::params![id, WORKSPACE, path])
+            .expect("insert binding");
+    }
+    drop(insert);
+    tx.commit().expect("commit bindings");
+}
+
+#[test]
+fn replace_workspace_task_indexes_with_40000_registered_and_three_missing_stays_under_2kb() {
+    if !support::isolated(
+        "repair_gate::replace_workspace_task_indexes_with_40000_registered_and_three_missing_stays_under_2kb",
+    ) {
+        return;
+    }
+    let temp = TempDir::new().expect("tempdir");
+    let registry = TaskRegistryStore::open(&task_registry_path(&std::env::current_dir().unwrap()))
+        .expect("open registry");
+    let _store = bound_store(&registry, &temp, WORKSPACE, "repo");
+
+    let registered: Vec<String> = (0..40_000).map(|i| format!("ORB-{i:05}")).collect();
+    seed_bindings(temp.path(), &registered);
+    let missing = ["ORB-00007", "ORB-12345", "ORB-39999"];
+    let template = minimal_envelope("ORB-00000");
+    let envelopes: Vec<_> = registered
+        .iter()
+        .filter(|id| !missing.contains(&id.as_str()))
+        .map(|id| {
+            let mut env = template.clone();
+            env.id = id.clone();
+            env
+        })
+        .collect();
+
+    let message = registry
+        .replace_workspace_task_indexes(WORKSPACE, &envelopes)
+        .expect_err("missing ids must fail rebuild")
+        .to_string();
+    assert!(
+        message.len() < 2048,
+        "error must stay under 2 KB, got {} bytes: {message}",
+        message.len()
+    );
+    assert!(
+        message.contains("expected 40000 registered, got 39997"),
+        "{message}"
+    );
+    assert!(message.contains("missing 3 ["), "{message}");
+    assert!(message.contains("unexpected 0 [none]"), "{message}");
+    for id in missing {
+        assert!(message.contains(id), "missing {id} in {message}");
+    }
+    assert!(
+        !message.contains("ORB-00000"),
+        "must not dump matching IDs: {message}"
+    );
+}
+
+#[test]
+fn replace_workspace_task_indexes_caps_missing_and_unexpected_at_ten() {
+    if !support::isolated(
+        "repair_gate::replace_workspace_task_indexes_caps_missing_and_unexpected_at_ten",
+    ) {
+        return;
+    }
+    let temp = TempDir::new().expect("tempdir");
+    let registry = TaskRegistryStore::open(&task_registry_path(&std::env::current_dir().unwrap()))
+        .expect("open registry");
+    let _store = bound_store(&registry, &temp, WORKSPACE, "repo");
+
+    let mut registered: Vec<String> = (0..15).map(|i| format!("MISS-{i:02}")).collect();
+    registered.push("KEEP-00".to_string());
+    seed_bindings(temp.path(), &registered);
+
+    let mut envelopes: Vec<_> = (0..12)
+        .map(|i| minimal_envelope(&format!("EXTRA-{i:02}")))
+        .collect();
+    envelopes.push(minimal_envelope("KEEP-00"));
+
+    let message = registry
+        .replace_workspace_task_indexes(WORKSPACE, &envelopes)
+        .expect_err("mismatched ids must fail rebuild")
+        .to_string();
+    assert!(
+        message.len() < 2048,
+        "len={} message={message}",
+        message.len()
+    );
+    assert!(
+        message.contains("expected 16 registered, got 13"),
+        "{message}"
+    );
+    assert!(message.contains("missing 15 ["), "{message}");
+    assert!(message.contains("(+5 more)"), "{message}");
+    assert!(message.contains("unexpected 12 ["), "{message}");
+    assert!(message.contains("(+2 more)"), "{message}");
+    for i in 0..10 {
+        assert!(message.contains(&format!("MISS-{i:02}")), "{message}");
+        assert!(message.contains(&format!("EXTRA-{i:02}")), "{message}");
+    }
+    assert!(!message.contains("MISS-10"), "{message}");
+    assert!(!message.contains("MISS-14"), "{message}");
+    assert!(!message.contains("EXTRA-10"), "{message}");
+    assert!(!message.contains("EXTRA-11"), "{message}");
+    assert!(!message.contains("KEEP-00"), "{message}");
+}

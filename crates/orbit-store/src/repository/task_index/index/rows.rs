@@ -34,6 +34,10 @@ const REBUILD_BATCH_TASKS: usize = 64;
 /// pause would let no further waiter in.
 const MAX_REBUILD_PAUSE: Duration = Duration::from_millis(100);
 
+/// Maximum number of missing or unexpected task IDs included in a rebuild
+/// mismatch error.
+const MAX_REPORTED_ID_DIFFS: usize = 10;
+
 /// Snapshot of a workspace's stored SQLite index, tag and relation rows taken
 /// before a read-triggered bundle scan, used inside each rebuild write
 /// transaction to leave concurrently updated tasks untouched without probing
@@ -190,9 +194,10 @@ impl TaskRegistryStore {
                 .map(|envelope| envelope.id.clone())
                 .collect::<BTreeSet<_>>();
             if registered != requested {
-                return Err(OrbitError::Store(format!(
-                    "task index rebuild for workspace '{}' expected registered ids {:?}, got {:?}",
-                    partition_id, registered, requested
+                return Err(OrbitError::Store(format_id_set_mismatch(
+                    &partition_id,
+                    &registered,
+                    &requested,
                 )));
             }
 
@@ -660,9 +665,10 @@ impl TaskRegistryStore {
             .map(|envelope| envelope.id.clone())
             .collect::<BTreeSet<_>>();
         if registered != requested {
-            return Err(OrbitError::Store(format!(
-                "task index rebuild for workspace '{}' expected registered ids {:?}, got {:?}",
-                partition_id, registered, requested
+            return Err(OrbitError::Store(format_id_set_mismatch(
+                partition_id,
+                &registered,
+                &requested,
             )));
         }
 
@@ -892,4 +898,45 @@ fn read_workspace_index_snapshot(
         }
     }
     Ok(WorkspaceIndexSnapshot { tasks })
+}
+
+fn format_id_set_mismatch(
+    partition_id: &str,
+    registered: &BTreeSet<String>,
+    requested: &BTreeSet<String>,
+) -> String {
+    let (missing_count, missing) = format_id_difference(registered.difference(requested));
+    let (unexpected_count, unexpected) = format_id_difference(requested.difference(registered));
+    format!(
+        "task index rebuild for workspace '{partition_id}' ID mismatch: \
+         expected {} registered, got {}; missing {missing_count} [{missing}]; \
+         unexpected {unexpected_count} [{unexpected}]",
+        registered.len(),
+        requested.len(),
+    )
+}
+
+fn format_id_difference<'a>(diff: impl Iterator<Item = &'a String>) -> (usize, String) {
+    let mut count = 0usize;
+    let mut sample = Vec::with_capacity(MAX_REPORTED_ID_DIFFS);
+    for id in diff {
+        if sample.len() < MAX_REPORTED_ID_DIFFS {
+            sample.push(id.as_str());
+        }
+        count += 1;
+    }
+    if count == 0 {
+        (0, "none".to_string())
+    } else if count > MAX_REPORTED_ID_DIFFS {
+        (
+            count,
+            format!(
+                "{} (+{} more)",
+                sample.join(", "),
+                count - MAX_REPORTED_ID_DIFFS
+            ),
+        )
+    } else {
+        (count, sample.join(", "))
+    }
 }

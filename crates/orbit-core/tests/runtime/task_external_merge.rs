@@ -149,6 +149,19 @@ crate::scenario_table!(
     land_refuses_a_pull_request_retargeted_before_merge,
 );
 
+crate::scenario_table!(
+    settlement_refusal_logging,
+    repeated_sweep_refusals_log_once_summarize_hourly_and_reset_on_restart,
+);
+
+#[derive(Clone, Debug)]
+struct CapturedWarning {
+    task_id: Option<String>,
+    message: String,
+    suppressed_repeats: Option<u64>,
+    reasons: Option<String>,
+}
+
 /// An open delivery whose base is green, so attention offers the landing retry.
 struct RetryableDelivery;
 
@@ -3138,4 +3151,190 @@ fn land_refuses_a_pull_request_retargeted_before_merge() {
     assert_eq!(landed.status, Done);
     assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
     fx.assert_done(&task, "restored target lands and settles");
+}
+
+fn capture_external_merge_warnings<T>(run: impl FnOnce() -> T) -> (T, Vec<CapturedWarning>) {
+    use std::sync::{Arc, Mutex};
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::layer::{Context, Layer};
+    use tracing_subscriber::prelude::*;
+
+    #[derive(Default)]
+    struct Fields {
+        task_id: Option<String>,
+        message: Option<String>,
+        suppressed_repeats: Option<u64>,
+        reasons: Option<String>,
+    }
+
+    impl Visit for Fields {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            match field.name() {
+                "task_id" => self.task_id = Some(value.to_string()),
+                "message" => self.message = Some(value.to_string()),
+                "reasons" => self.reasons = Some(value.to_string()),
+                _ => {}
+            }
+        }
+
+        fn record_u64(&mut self, field: &Field, value: u64) {
+            if field.name() == "suppressed_repeats" {
+                self.suppressed_repeats = Some(value);
+            }
+        }
+
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            let rendered = format!("{value:?}");
+            let trimmed = rendered.trim_matches('"');
+            match field.name() {
+                "task_id" if self.task_id.is_none() => self.task_id = Some(trimmed.to_string()),
+                "message" if self.message.is_none() => self.message = Some(trimmed.to_string()),
+                "reasons" if self.reasons.is_none() => self.reasons = Some(trimmed.to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    struct Capture(Arc<Mutex<Vec<CapturedWarning>>>);
+
+    impl<S: tracing::Subscriber> Layer<S> for Capture {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            if event.metadata().target() != "orbit.core.external_merge" {
+                return;
+            }
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            if let Some(message) = fields.message {
+                self.0.lock().unwrap().push(CapturedWarning {
+                    task_id: fields.task_id,
+                    message,
+                    suppressed_repeats: fields.suppressed_repeats,
+                    reasons: fields.reasons,
+                });
+            }
+        }
+    }
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Capture(Arc::clone(&captured)));
+    let result = tracing::subscriber::with_default(subscriber, run);
+    let events = captured.lock().unwrap().clone();
+    (result, events)
+}
+
+fn repeated_sweep_refusals_log_once_summarize_hourly_and_reset_on_restart() {
+    const CFG: &str =
+        "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
+
+    let fx = Fixture::with_config(CFG);
+    let repo = fx.runtime.base().paths().repo_root.clone();
+    let handoff = fx.handed_off(4940, Authority::Stopped);
+    let acc = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id).unwrap();
+    let cand = &acc.handoff.candidate;
+    let (head, base) = (&cand.candidate.commit, &cand.base.commit);
+    let merge = commit_tree(&repo, &tree_of(&repo, head), &[base], "external merge");
+    update_ref(&repo, &format!("refs/heads/{LANDING}"), &merge);
+    fx.merge(4940, &handoff.task, "alice", LANDING);
+    {
+        let mut st = fx.forge.0.lock().unwrap();
+        let pull = &mut st.recent[0];
+        (pull.head_sha, pull.merge_commit) = (head.clone(), merge);
+        pull.pull.head_branch = format!("orbit/{}-00000000", handoff.task);
+    }
+
+    let (_, events) = capture_external_merge_warnings(|| {
+        for _ in 0..100 {
+            let settled = fx.settle_all();
+            assert!(settled.is_empty());
+            task::advance_refusal_log_clock(std::time::Duration::from_secs(40));
+        }
+    });
+    let per_task: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.task_id.as_deref() == Some(handoff.task.as_str())
+                && event.message == "could not settle a task from its merged delivery pull request"
+        })
+        .collect();
+    assert_eq!(
+        per_task.len(),
+        1,
+        "100 identical refusals must leave one line: {events:?}"
+    );
+    let record_warnings: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.task_id.as_deref() == Some(handoff.task.as_str())
+                && event.message == "could not record external-merge settlement refusal"
+        })
+        .collect();
+    assert_eq!(
+        record_warnings.len(),
+        1,
+        "100 identical record-refusal errors must leave one line: {events:?}"
+    );
+    let summaries: Vec<_> = events
+        .iter()
+        .filter(|event| event.message == "settlement pass refusals still waiting")
+        .collect();
+    assert_eq!(
+        summaries.len(),
+        1,
+        "~66 minutes of repeats must emit one hourly summary: {events:?}"
+    );
+    assert_eq!(
+        summaries[0].suppressed_repeats,
+        Some(180),
+        "90 repeats each for record-refusal and settle-merged: {summaries:?}"
+    );
+    assert!(
+        summaries[0].reasons.as_deref().is_some_and(|reasons| {
+            reasons.contains("unverified_merged_head")
+                && reasons.contains("could not record external-merge settlement refusal")
+        }),
+        "summary must name both waiting refusal reasons: {summaries:?}"
+    );
+
+    // Changing the head branch changes the reason and logs at once.
+    {
+        let mut st = fx.forge.0.lock().unwrap();
+        st.recent[0].pull.head_branch = format!("orbit/{}-11111111", handoff.task);
+    }
+    let (_, changed_events) = capture_external_merge_warnings(|| {
+        let settled = fx.settle_all();
+        assert!(settled.is_empty());
+    });
+    assert_eq!(
+        changed_events
+            .iter()
+            .filter(|event| {
+                event.task_id.as_deref() == Some(handoff.task.as_str())
+                    && event.message
+                        == "could not settle a task from its merged delivery pull request"
+            })
+            .count(),
+        1,
+        "changed refusal reason must log at once: {changed_events:?}"
+    );
+
+    // Clearing in-memory state simulates a process restart: current refusals log once each.
+    task::reset_refusal_log(&repo);
+    let (_, restart_events) = capture_external_merge_warnings(|| {
+        let settled = fx.settle_all();
+        assert!(settled.is_empty());
+        let settled = fx.settle_all();
+        assert!(settled.is_empty());
+    });
+    assert_eq!(
+        restart_events
+            .iter()
+            .filter(|event| {
+                event.task_id.as_deref() == Some(handoff.task.as_str())
+                    && event.message
+                        == "could not settle a task from its merged delivery pull request"
+            })
+            .count(),
+        1,
+        "after restart, the current refusal must log once: {restart_events:?}"
+    );
 }

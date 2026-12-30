@@ -195,6 +195,12 @@ const PULL: OperationSpec<DrainVerb> = OperationSpec {
             "Whether the executor's host has a verified headless browser kit. A task tagged `ui` is admitted only to an executor that declares one, and is otherwise skipped and stays in the backlog. Omitted: `false`.",
             Redaction::None,
         ),
+        mcp_only(
+            "admissible",
+            ParamType::Object,
+            "Optional. Work classes, complexities and templates the executor's host load forecast has room for under `machine.auto_concurrency.mode = \"enforce\"`. Omitted otherwise: every work class and complexity is admissible.",
+            Redaction::None,
+        ),
     ]],
     at_least_one_of: &[],
     retired_fields: &[],

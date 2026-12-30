@@ -110,6 +110,12 @@ Two skip events intentionally log below `WARN` after their first notice:
 - Plugin-inactive auto-task skips warn once per workspace, definition, plugin and seeded plugin version. Warned keys persist in the workspace's `state/auto-tasks.json`, so later scheduler passes (including each new clock-tick process) log the skip at `DEBUG`.
 - A job step skipped because its `when:` guard was false logs `orbit.job.step_skipped` at `INFO`. Other skips, such as a step a resumed run already completed, stay at `WARN`.
 
+Repeated refusals from the external-merge settlement and owner auto-landing passes (`could not record external-merge settlement refusal`, `could not settle a task from its merged delivery pull request` and `could not land a task's delivered pull request`) are summarised instead of repeated per pass:
+
+- The first refusal for a task and refusal kind, and any change in its reason, logs at `WARN` with its full original fields.
+- While the same refusal stands for that task, repeats are suppressed. At most once per hour per pass with waiting tasks, one `WARN` line (`settlement pass refusals still waiting`) reports the `pass`, `waiting_tasks`, `suppressed_repeats` since the previous summary, and `reasons` counts.
+- Once a task stops failing in a pass it is cleared, so a later recurrence logs immediately. State is kept only in memory (no file, table or setting), so a process restart logs each current refusal once again.
+
 ## Read logs in the dashboard and Errors tab
 
 ### Snapshot and Errors tab scanning

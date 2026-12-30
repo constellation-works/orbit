@@ -188,6 +188,56 @@ fn reservations(follower: &Run) -> Vec<AdmissionReservation> {
         .unwrap()
 }
 
+/// Capture any tracing warning that reports `admissible` as an unknown field.
+fn capture_admissible_warnings<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::layer::{Context, Layer};
+    use tracing_subscriber::prelude::*;
+
+    #[derive(Default)]
+    struct Fields {
+        message: Option<String>,
+        field: Option<String>,
+    }
+
+    impl Visit for Fields {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            match field.name() {
+                "message" => self.message = Some(value.to_string()),
+                "field" => self.field = Some(value.to_string()),
+                _ => {}
+            }
+        }
+
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" && self.message.is_none() {
+                self.message = Some(format!("{value:?}"));
+            }
+        }
+    }
+
+    struct Capture(Arc<Mutex<Vec<String>>>);
+
+    impl<S: tracing::Subscriber> Layer<S> for Capture {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            let message = fields.message.unwrap_or_default();
+            if message.contains("ignored unknown input field")
+                && (message.contains("admissible") || fields.field.as_deref() == Some("admissible"))
+            {
+                self.0.lock().unwrap().push(message);
+            }
+        }
+    }
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Capture(Arc::clone(&captured)));
+    let result = tracing::subscriber::with_default(subscriber, run);
+    let warnings = captured.lock().unwrap().clone();
+    (result, warnings)
+}
+
 /// Forecast records on the follower, in request order.
 fn forecasts(pair: &Pair) -> Vec<AdmissionForecastRecord> {
     pair.follower
@@ -244,7 +294,11 @@ fn an_enforcing_follower_requests_only_work_its_forecast_has_room_for() {
     );
 
     host_using(&proc_root, 4 * GIB);
-    let pass = pair.pass(&drain);
+    let (pass, warnings) = capture_admissible_warnings(|| pair.pass(&drain));
+    assert!(
+        warnings.is_empty(),
+        "orbit.task.pull must not warn about admissible: {warnings:?}"
+    );
 
     let pulls = pair.wire.calls("orbit.task.pull");
     assert_eq!(pulls.len(), 1, "{pass}");
@@ -346,7 +400,11 @@ fn an_enforcing_follower_claims_a_template_it_has_no_profile_of() {
     );
 
     host_using(&proc_root, 4 * GIB);
-    let pass = pair.pass(&drain);
+    let (pass, warnings) = capture_admissible_warnings(|| pair.pass(&drain));
+    assert!(
+        warnings.is_empty(),
+        "orbit.task.pull must not warn about admissible: {warnings:?}"
+    );
 
     let pulls = pair.wire.calls("orbit.task.pull");
     assert_eq!(pulls.len(), 1, "{pass}");

@@ -126,6 +126,7 @@ mod model;
 mod persistence;
 mod refresh;
 mod refusal;
+mod refusal_log;
 mod rescued;
 mod session_link;
 mod waiting;
@@ -180,3 +181,5 @@ pub use landing_stop::{LANDING_STOP_ASKED_EVENT, LANDING_STOP_DECISION_TAG, Land
 pub use refusal::{
     MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
 };
+#[cfg(feature = "test-support")]
+pub use refusal_log::{advance_refusal_log_clock, reset_refusal_log};

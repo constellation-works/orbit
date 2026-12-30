@@ -649,9 +649,9 @@ pub use escalation_triage_step::{
 pub use external_merge::{
     LANDING_FOLLOW_UP_EVENT, LANDING_STOP_ASKED_EVENT, LANDING_STOP_DECISION_TAG, LandingFollowUp,
     LandingStopAsked, MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal,
-    MergeSettlementRefusalCode, land_completion_authorized_tasks, land_task_pull_request,
-    refresh_task_pull_request, settle_externally_merged_task, settle_externally_merged_tasks,
-    settle_recovered_claim_merge,
+    MergeSettlementRefusalCode, advance_refusal_log_clock, land_completion_authorized_tasks,
+    land_task_pull_request, refresh_task_pull_request, reset_refusal_log,
+    settle_externally_merged_task, settle_externally_merged_tasks, settle_recovered_claim_merge,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

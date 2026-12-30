@@ -12,6 +12,7 @@ use super::model::{
 };
 use super::persistence::{record_sweep_refusal, write_settlement_as, write_settlement_checked};
 use super::refusal::SweepMergeError;
+use super::refusal_log::{PassKind, PassRefusalLog, RefusalKind, compact_reason};
 use super::{candidate, refusal};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskWorkspaceAuto;
@@ -58,11 +59,13 @@ pub fn settle_externally_merged_tasks(
             }
         }
     }
+    let repo_root = rt.base().paths().repo_root.clone();
+    let mut refusal_log = PassRefusalLog::new(&repo_root, PassKind::SettleMerged);
     if candidates.is_empty() {
+        refusal_log.finish();
         return Ok(Vec::new());
     }
 
-    let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.host().task_pr_forge();
     let merged = forge.merged_pull_requests(&repo_root)?;
     let authors = OnceCell::new();
@@ -81,31 +84,63 @@ pub fn settle_externally_merged_tasks(
                 if let Err(record_error) =
                     record_sweep_refusal(rt.stored(), &candidate.task, &refusal)
                 {
+                    let reason = record_error.to_string();
+                    if refusal_log.should_log(
+                        RefusalKind::RecordSettlementRefusal,
+                        &candidate.task.id,
+                        reason.clone(),
+                        compact_reason(&reason),
+                    ) {
+                        tracing::warn!(
+                            target: "orbit.core.external_merge",
+                            task_id = %candidate.task.id,
+                            error = %record_error,
+                            "could not record external-merge settlement refusal"
+                        );
+                    }
+                }
+                let reason = format!(
+                    "code={} pr={} head_sha={}: {error}",
+                    refusal.code.as_str(),
+                    refusal.pull_request,
+                    refusal.head_sha
+                );
+                if refusal_log.should_log(
+                    RefusalKind::SettleMerged,
+                    &candidate.task.id,
+                    reason,
+                    refusal.code.as_str().to_string(),
+                ) {
                     tracing::warn!(
                         target: "orbit.core.external_merge",
                         task_id = %candidate.task.id,
-                        error = %record_error,
-                        "could not record external-merge settlement refusal"
+                        pr = refusal.pull_request,
+                        head_sha = %refusal.head_sha,
+                        code = refusal.code.as_str(),
+                        error = %error,
+                        "could not settle a task from its merged delivery pull request"
                     );
                 }
-                tracing::warn!(
-                    target: "orbit.core.external_merge",
-                    task_id = %candidate.task.id,
-                    pr = refusal.pull_request,
-                    head_sha = %refusal.head_sha,
-                    code = refusal.code.as_str(),
-                    error = %error,
-                    "could not settle a task from its merged delivery pull request"
-                );
             }
-            Err(SweepMergeError::Other(error)) => tracing::warn!(
-                target: "orbit.core.external_merge",
-                task_id = %candidate.task.id,
-                error = %error,
-                "could not settle a task from its merged delivery pull request"
-            ),
+            Err(SweepMergeError::Other(error)) => {
+                let reason = error.to_string();
+                if refusal_log.should_log(
+                    RefusalKind::SettleMerged,
+                    &candidate.task.id,
+                    reason.clone(),
+                    compact_reason(&reason),
+                ) {
+                    tracing::warn!(
+                        target: "orbit.core.external_merge",
+                        task_id = %candidate.task.id,
+                        error = %error,
+                        "could not settle a task from its merged delivery pull request"
+                    );
+                }
+            }
         }
     }
+    refusal_log.finish();
     Ok(settled)
 }
 
