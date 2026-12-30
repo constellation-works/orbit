@@ -247,7 +247,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 DeliveryRefusal::CandidateRerunPending,
                 &format!(
                     "pull request #{number} is waiting for a requested CI rerun after \
-                     {max_wait_seconds}s: {reason}; the candidate stays in review"
+                     {max_wait_seconds}s: {reason}; the candidate stays in review; inspect the workflow run on GitHub, start the failed jobs again if needed, then retry the landing"
                 ),
             );
         }

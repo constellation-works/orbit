@@ -28,6 +28,9 @@ pub const CI_CHECK_RERUN_EVENT: &str = "ci_check_rerun";
 /// `ci_check_rerun_send_failed` entry carrying the bounded, redacted error.
 pub const CI_CHECK_RERUN_SEND_FAILED_EVENT: &str = "ci_check_rerun_send_failed";
 
+/// A durable claim on the one permitted retry, recorded before attempting it.
+pub const CI_CHECK_RERUN_SECOND_SEND_EVENT: &str = "ci_check_rerun_second_send";
+
 /// Evidence that a failure may be inherited from the base: the durable
 /// `ci_base_suspect` history note.
 pub const CI_BASE_SUSPECT_EVENT: &str = "ci_base_suspect";
@@ -428,6 +431,14 @@ impl CiCheckRerunSendFailedRecord {
         serde_json::to_string(self)
     }
 
+    /// Whether this record identifies a workflow attempt completely.
+    pub fn has_attempt_identity(&self) -> bool {
+        self.head.is_some()
+            && self.pr_number.is_some()
+            && self.run_id.is_some()
+            && self.run_attempt.is_some()
+    }
+
     /// Whether this failed-send record matches the reserved `plan`.
     pub fn matches_plan(&self, plan: &CiRerunPlan) -> bool {
         self.head.as_deref() == Some(plan.head_sha.as_str())
@@ -674,6 +685,66 @@ pub enum CiRerunAdmission {
     },
     Observe(Box<CiRerunPlan>),
     Refused(CiRerunRefusal),
+}
+
+/// Whether the second send can be claimed against this history. Callers must
+/// evaluate and append the marker within the same owner admission lock.
+pub fn ci_rerun_second_send_available(history: &[TaskHistoryEntry], plan: &CiRerunPlan) -> bool {
+    let mut first_failed = false;
+    for entry in history {
+        if entry.event == CI_CHECK_RERUN_SECOND_SEND_EVENT {
+            // An unreadable marker cannot safely authorize another send.
+            let Some(record) =
+                CiCheckRerunSendFailedRecord::from_history_note(entry.note.as_deref())
+            else {
+                return false;
+            };
+            if !record.has_attempt_identity() || record.matches_plan(plan) {
+                return false;
+            }
+        } else if entry.event == CI_CHECK_RERUN_SEND_FAILED_EVENT {
+            let Some(record) =
+                CiCheckRerunSendFailedRecord::from_history_note(entry.note.as_deref())
+            else {
+                return false;
+            };
+            if record.matches_plan(plan) {
+                if record.attempt.unwrap_or(1) != 1 || first_failed {
+                    return false;
+                }
+                first_failed = true;
+            }
+        } else if entry.event == CI_CHECK_RERUN_EVENT {
+            let Some(record) = CiCheckRerunRecord::from_history_note(entry.note.as_deref()) else {
+                return false;
+            };
+            if record.head.as_deref() == Some(plan.head_sha.as_str())
+                && record.pr_number == plan.pr_number.parse::<u64>().ok()
+                && record.run_id == Some(plan.run_id)
+                && (record.jobs.is_empty()
+                    || record.jobs.iter().any(|job| {
+                        job.run_attempt.is_none() || job.run_attempt == Some(plan.run_attempt)
+                    }))
+            {
+                return false;
+            }
+        }
+    }
+    first_failed
+}
+
+/// Marker identity for a second-send claim; its history timestamp starts the
+/// conservative observation period if the process exits before its outcome.
+pub fn ci_rerun_second_send_note(plan: &CiRerunPlan) -> Result<String, serde_json::Error> {
+    CiCheckRerunSendFailedRecord {
+        head: Some(plan.head_sha.clone()),
+        pr_number: plan.pr_number.parse().ok(),
+        run_id: Some(plan.run_id),
+        run_attempt: Some(plan.run_attempt),
+        attempt: Some(2),
+        ..Default::default()
+    }
+    .to_history_note()
 }
 
 fn ci_retry_backoff_field<T>(
