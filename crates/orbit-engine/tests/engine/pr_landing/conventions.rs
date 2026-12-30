@@ -661,6 +661,36 @@ fn pr_open_recovers_only_section_gap_drafts_on_resume() {
                     assert!(fx.forge_state("pr-draft").is_some());
                     assert_eq!(fx.forge_state("pr-body").unwrap(), original_body);
                     assert!(!fx.forge_calls().iter().any(|call| call == "pr ready"));
+
+                    // The REST edit spends `core`: only a fresh answer that
+                    // `core` is exhausted names its reset, never `graphql`'s.
+                    fx.write_forge(
+                        "edit-failure",
+                        "gh: API rate limit exceeded for user ID 270255973. (HTTP 403)\n",
+                    );
+                    let now = u64::try_from(chrono::Utc::now().timestamp()).unwrap();
+                    let (core_reset, graphql_reset) = (now + 600, now + 1_800);
+                    for (core_left, known) in [(4_000, None), (0, Some(core_reset))] {
+                        fx.write_forge(
+                            "merge-quota-limit",
+                            json!({"resources": {
+                                "core": {"limit": 5000, "remaining": core_left, "reset": core_reset},
+                                "graphql": {"limit": 5000, "remaining": 0, "reset": graphql_reset},
+                            }})
+                            .to_string(),
+                        );
+                        let error = action_err(
+                            &host,
+                            "pr_open",
+                            &fx.open_input(&fx.candidate, &fx.base_sha),
+                        );
+                        let throttle = error
+                            .private_vcs_failure()
+                            .and_then(|failure| failure.read_throttle.as_ref())
+                            .unwrap_or_else(|| panic!("expected a typed throttle: {error}"));
+                        assert_eq!(throttle.resource.as_deref(), Some("core"), "{error}");
+                        assert_eq!(throttle.reset_epoch_seconds, known, "{error}");
+                    }
                     continue;
                 }
                 if matches!(case, "ready_failure" | "human_after_failure") {

@@ -96,20 +96,3 @@ pub fn shared_exhausted_reset(
         &|| request::read_rate_limit(env, request, deadline),
     ))
 }
-
-/// The latest GitHub-observed exhausted reset among `resources` already
-/// recorded for `request`'s account (`remaining == 0` and `reset > now`),
-/// without falling back to an invented local hold interval. `None` when the
-/// guard is off or no resource has a current observed exhaustion.
-pub fn observed_exhausted_reset(
-    env: &orbit_common::Env,
-    request: &ExecRequest,
-    resources: &[&str],
-) -> Option<(String, u64)> {
-    let (store, _) = active_guard()?;
-    let account = request::request_account(env, request);
-    let deadline = gh_request_deadline(request, Instant::now());
-    store
-        .bounded_by(deadline)
-        .observed_exhausted_reset(&account, resources, now_epoch_seconds())
-}

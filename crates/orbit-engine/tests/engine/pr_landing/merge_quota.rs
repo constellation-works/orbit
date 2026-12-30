@@ -2127,33 +2127,53 @@ fn pr_open_quota_refusal_holds_repo_view_and_pr_create_and_resumes_cleanly() {
                 });
             }
 
-            for (label, stderr, with_guard) in [
+            // Each refusal runs with step recovery on. Under the guard, the retry
+            // is a second call that this host's own cooldown refuses locally.
+            let primary = "GraphQL: API rate limit already exceeded for user ID 270255973.\n";
+            let out_of_range = format!("{primary}X-RateLimit-Reset: {}\n", u64::MAX / 2);
+            let past = format!("{primary}X-RateLimit-Reset: {}\n", now - 60);
+            for (label, stderr, with_guard, graphql_left) in [
                 (
-                    "primary without reset or rate_limit (unguarded)",
-                    "GraphQL: API rate limit already exceeded for user ID 270255973.\n",
+                    "primary without rate_limit (unguarded)",
+                    primary,
                     false,
+                    None,
                 ),
                 (
-                    "primary without reset or rate_limit (guarded fallback)",
-                    "GraphQL: API rate limit already exceeded for user ID 270255973.\n",
+                    "primary, then the local cooldown (guarded)",
+                    primary,
                     true,
+                    None,
+                ),
+                (
+                    "primary while GitHub reports calls left",
+                    primary,
+                    false,
+                    Some(5),
+                ),
+                ("reset out of range", out_of_range.as_str(), false, None),
+                ("reset already past", past.as_str(), false, None),
+                (
+                    "primary that names no bucket",
+                    "gh: API rate limit exceeded for user ID 270255973. (HTTP 403)\n",
+                    false,
+                    Some(0),
                 ),
                 (
                     "secondary without reset or retry-after",
                     "gh: You have exceeded a secondary rate limit (HTTP 403)\n",
                     false,
+                    None,
                 ),
             ] {
                 in_fresh_row(sandbox, |row| {
                     let (fx, host) = fx_host(row);
                     seed_recovery(&host, &fx);
                     fx.write_forge("pr-create-failure", stderr);
-                    let mut job = build_job(fx.open_input(&fx.candidate, &fx.base_sha));
-                    // Omit step recovery so the initial refusal's own failure
-                    // reaches the executor directly without a second call
-                    // hitting the guard's fallback hold.
-                    job.steps[1].recovery_activity = None;
-                    job.steps[1].resolved_recovery_activity = None;
+                    if let Some(left) = graphql_left {
+                        quota_capacity(&fx, reset, 4000, left);
+                    }
+                    let job = build_job(fx.open_input(&fx.candidate, &fx.base_sha));
                     let audit = tempfile::tempdir().unwrap();
                     let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
                     let run = || {
@@ -2184,6 +2204,19 @@ fn pr_open_quota_refusal_holds_repo_view_and_pr_create_and_resumes_cleanly() {
                         result.is_err(),
                         "{label}: unknown-reset refusal must fail: {result:?}"
                     );
+                    assert!(
+                        locked(&host.scripted_inputs).contains_key("test_recovery"),
+                        "{label}: step recovery must have run"
+                    );
+                    if with_guard {
+                        let creates = fx
+                            .forge_calls()
+                            .into_iter()
+                            .filter(|call| call == "pr create");
+                        assert_eq!(creates.count(), 1, "{label}: the retry is refused locally");
+                        let error = result.unwrap_err().to_string();
+                        assert!(error.contains("refused locally"), "{label}: {error}");
+                    }
                     let events = writer.events_snapshot().expect("audit events");
                     assert!(events.iter().any(|event| matches!(
                         &event.kind,
@@ -2192,6 +2225,68 @@ fn pr_open_quota_refusal_holds_repo_view_and_pr_create_and_resumes_cleanly() {
                     )));
                 });
             }
+
+            // A later `Retry-After` outlasts the reset GitHub named with it.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = fx_host(row);
+                fx.write_forge(
+                    "pr-create-failure",
+                    format!("{primary}X-RateLimit-Reset: {reset}\nRetry-After: 1800\n"),
+                );
+                let error = action_err(
+                    &host,
+                    "pr_open",
+                    &fx.open_input(&fx.candidate, &fx.base_sha),
+                );
+                let settled = error
+                    .private_vcs_failure()
+                    .and_then(|failure| failure.read_throttle.as_ref()?.reset_epoch_seconds);
+                assert!(settled >= Some(now + 1_800), "{settled:?}");
+            });
+
+            // A source repair refused after its pull request was read, at the
+            // ready mutation: nothing resumes it, so it must not promise that.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = fx_host(row);
+                host.set_conventions(orbit_types::workflow::DeliveryConventions {
+                    agent_sections: vec!["Rollback".into()],
+                    required_sections: vec!["Rollback".into()],
+                    ..Default::default()
+                });
+                let input = fx.open_input(&fx.candidate, &fx.base_sha);
+                assert_eq!(action_ok(&host, "pr_open", &input)["draft"], true);
+                seed_recovery(&host, &fx);
+                host.put_artifact(
+                    TASK_ID,
+                    orbit_types::workflow::PR_SECTIONS_ARTIFACT,
+                    r#"{"sections":{"Rollback":"The change can be reverted."}}"#,
+                );
+                fx.write_forge(
+                    "ready-failure",
+                    format!("{primary}X-RateLimit-Reset: {reset}\n"),
+                );
+                let audit = tempfile::tempdir().unwrap();
+                let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                let result = execute_job_with_resume(
+                    &build_job(input),
+                    json!({"task_ids": [TASK_ID], orbit_types::workflow::SOURCE_REPAIR_KEY: {}}),
+                    RUN_ID,
+                    writer,
+                    &host,
+                    None,
+                );
+                let Err(DispatchError::DeliveryRefused { message, .. }) = &result else {
+                    panic!("expected held source repair, got {result:?}");
+                };
+                assert!(fx.forge_calls().iter().any(|call| call == "pr ready"));
+                assert!(message.contains(&reset_text), "{message}");
+                assert!(message.contains("covers one attempt only"), "{message}");
+                assert!(message.contains("orbit task settle-merged"), "{message}");
+                assert!(
+                    !message.contains("looks for an open pull request"),
+                    "{message}"
+                );
+            });
         },
     );
 }

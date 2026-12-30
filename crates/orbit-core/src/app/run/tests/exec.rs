@@ -1186,3 +1186,106 @@ fn a_cleanup_report_keeps_state_written_while_it_runs() {
     assert_operator_controls(&stored, "cleanup");
     assert!(stored.pipeline.get("worktree_cleanup").is_some());
 }
+
+/// The clock resumes only a stored `pr_open` quota hold, and nothing resumes an
+/// explicit source repair, so the task comment promises the clock only for a
+/// stored hold.
+#[test]
+fn pr_open_quota_comment_promises_the_clock_only_for_a_stored_hold() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &pr_open_quota_comment_promises_the_clock_only_for_a_stored_hold,
+    )) {
+        return;
+    }
+    let reset = u64::try_from(Utc::now().timestamp()).unwrap() + 3_600;
+    for (case, promised) in [
+        ("stored", "the clock resumes this run automatically"),
+        ("not stored", "the clock does not resume this run"),
+        ("source repair", "covers one attempt only"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let global = root.path().join("global");
+        let workspace = root.path().join("repo/.orbit");
+        std::fs::create_dir_all(&global).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
+        let task_id = app::task::add_task(
+            &runtime,
+            app::task::TaskAddParams {
+                title: "Held delivery".into(),
+                description: "Fixture".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        let started = Utc::now();
+        let mut input = json!({"task_ids": [task_id]});
+        if case == "source repair" {
+            input[orbit_types::workflow::SOURCE_REPAIR_KEY] = json!({});
+        }
+        let jobs = runtime.stored().stores().jobs();
+        let run = jobs
+            .insert_job_run("task_pr_pipeline", 1, started, Some(input.clone()), None)
+            .unwrap();
+        jobs.mark_job_run_running(&run.run_id, started, std::process::id())
+            .unwrap();
+        write_run_state(
+            runtime.stored(),
+            &run.run_id,
+            &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone()),
+        )
+        .unwrap();
+        if case == "not stored" {
+            runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .connection()
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER hold_not_stored BEFORE UPDATE ON job_run_states \
+                     WHEN NEW.pipeline_state_json LIKE '%pr_open_graphql_quota_hold%' \
+                     BEGIN SELECT RAISE(ABORT, 'hold not stored'); END; \
+                     CREATE TRIGGER hold_not_inserted BEFORE INSERT ON job_run_states \
+                     WHEN NEW.pipeline_state_json LIKE '%pr_open_graphql_quota_hold%' \
+                     BEGIN SELECT RAISE(ABORT, 'hold not stored'); END;",
+                )
+                .unwrap();
+        }
+        let refused = orbit_common::OrbitError::DeliveryRefused {
+            refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+            message: "held".into(),
+            cause: Some(orbit_types::workflow::HeldStepCause::PrOpenGraphqlQuota {
+                reset_epoch_seconds: reset,
+                delivery_task_ids: vec![task_id.clone()],
+            }),
+        };
+        finalize_v2_pipeline_run(
+            &runtime,
+            &run,
+            &input,
+            started,
+            Utc::now(),
+            Err(&refused),
+            V2RunFinalizationOptions::DETACHED_WORKER,
+        )
+        .unwrap();
+
+        let stored = get_job_run_backend(runtime.stored(), &run.run_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.state, JobRunState::Held, "{case}");
+        let hold = jobs
+            .read_run_state(&run.run_id)
+            .unwrap()
+            .and_then(|state| state.pull_drain.pr_open_graphql_quota_hold);
+        assert_eq!(hold.is_some(), case == "stored", "{case}");
+        let comments = app::task::get_task_comments(runtime.stored(), &task_id).unwrap();
+        let [comment] = comments.as_slice() else {
+            panic!("{case}: expected one comment: {comments:?}");
+        };
+        assert!(comment.message.contains(promised), "{case}: {comment:?}");
+    }
+}

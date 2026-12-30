@@ -54,33 +54,6 @@ impl GithubQuotaStore {
         }
     }
 
-    /// The latest GitHub-observed exhausted reset among `resources`
-    /// (`remaining == 0` and `reset > now`), ignoring any local hold whose
-    /// reset was not observed from GitHub's rate-limit endpoint.
-    pub fn observed_exhausted_reset(
-        &self,
-        account: &str,
-        resources: &[&str],
-        now: u64,
-    ) -> Option<(String, u64)> {
-        let record = match Self::load(&self.record_path(account)) {
-            Ok(record) => record,
-            Err(error) => {
-                tracing::warn!(target: "orbit_tools::github_quota", %error,
-                    "GitHub quota record unreadable; treating observed exhausted reset as unknown");
-                return None;
-            }
-        };
-        resources
-            .iter()
-            .filter_map(|name| {
-                let entry = record.resources.get(*name)?;
-                let (_, remaining, reset) = entry.current(now)?;
-                (remaining == 0).then(|| ((*name).to_string(), reset))
-            })
-            .max_by_key(|(_, reset)| *reset)
-    }
-
     /// The lock acquisition policy: the helper's default, shortened to what is
     /// left of the request's budget (none left tries the lock once).
     fn lock_options(&self) -> orbit_common::fs::io::FileLockOptions {
@@ -510,7 +483,7 @@ impl GithubQuotaStore {
     /// Record an authenticated primary rate-limit answer for `resource`:
     /// every read of it on the host is held until the reset GitHub named,
     /// else its `Retry-After`, else the recorded reset, else one refresh
-    /// interval.
+    /// interval, which later refusals report as a local cooldown.
     pub fn record_throttle(
         &self,
         policy: &GithubQuotaPolicy,
@@ -522,13 +495,15 @@ impl GithubQuotaStore {
         if let Err(error) = self.update(account, |record| {
             let entry = record.resources.entry(resource.to_string()).or_default();
             entry.roll_window(now);
-            let until = throttle
+            let provided = throttle
                 .reset_epoch_seconds
                 .filter(|reset| *reset > now)
                 .or_else(|| throttle.retry_after_seconds.map(|wait| now + wait))
-                .or_else(|| entry.reset_epoch_seconds.filter(|reset| *reset > now))
-                .unwrap_or(now + policy.refresh_seconds());
-            entry.hold_until(until);
+                .or_else(|| entry.reset_epoch_seconds.filter(|reset| *reset > now));
+            match provided {
+                Some(until) => entry.hold_until(until),
+                None => entry.cool_down_until(now + policy.refresh_seconds()),
+            }
             if entry.limit.is_some() {
                 entry.remaining = Some(0);
             }

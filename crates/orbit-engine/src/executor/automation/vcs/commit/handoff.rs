@@ -398,13 +398,13 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
                 .read_throttle
                 .as_ref()
                 .and_then(|throttle| throttle.resource.as_deref())
-                .unwrap_or("graphql");
+                .map_or_else(|| "API".to_string(), |resource| format!("`{resource}`"));
             match reset {
                 Some(reset) => format!(
-                    "Pull request handoff hit GitHub `{resource}` quota (`{resource}` resets at {reset}); inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
+                    "Pull request handoff hit GitHub {resource} quota (resets at {reset}); inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
                 ),
                 None => format!(
-                    "Pull request handoff hit GitHub `{resource}` quota; inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
+                    "Pull request handoff hit GitHub {resource} quota; inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
                 ),
             }
         }

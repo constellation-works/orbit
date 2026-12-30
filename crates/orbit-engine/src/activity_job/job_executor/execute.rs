@@ -4,7 +4,8 @@ use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
 use orbit_types::workflow::{
     HeldStepCause, JobRunState, PipelineState, RunCompletion, SOURCE_REPAIR_KEY,
     SuccessfulCheckpoint, github_quota_reset_text, is_claimed_run,
-    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance, run_completion,
+    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance,
+    pr_open_quota_source_repair_guidance, run_completion,
 };
 use std::collections::BTreeMap;
 
@@ -577,7 +578,19 @@ pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> Dis
             message,
         } if !is_claimed_run(&ctx.input) => {
             let reset = github_quota_reset_text(reset_epoch_seconds);
-            let resource = resource.as_deref().unwrap_or("graphql");
+            let calls = resource.map_or_else(
+                || "GitHub calls".to_string(),
+                |resource| format!("`{resource}` reads"),
+            );
+            let recovery = if ctx.input.get(SOURCE_REPAIR_KEY).is_some() {
+                pr_open_quota_source_repair_guidance(&ctx.run_id)
+            } else {
+                format!(
+                    "after the reset, `orbit job resume {}` looks for an open pull request \
+                     again before creating one",
+                    ctx.run_id
+                )
+            };
             DispatchError::DeliveryRefused {
                 cause: Some(HeldStepCause::PrOpenGraphqlQuota {
                     reset_epoch_seconds,
@@ -586,13 +599,10 @@ pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> Dis
                 action: "pr_open".into(),
                 refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
                 message: format!(
-                    "{}: pr_open hit GitHub quota ({message}); `{resource}` reads may \
-                     resume at {reset}; the run is held and the task stays in progress; after the \
-                     reset, `orbit job resume {}` looks for an open pull request again before \
-                     creating one",
+                    "{}: pr_open hit GitHub quota ({message}); {calls} may resume at \
+                     {reset}; the run is held and the task stays in progress; {recovery}",
                     orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
                         .error_code(),
-                    ctx.run_id,
                 ),
             }
         }

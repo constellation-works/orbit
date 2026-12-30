@@ -116,6 +116,9 @@ pub(super) struct ResourceRecord {
     /// No read of the resource leaves the host before this instant.
     #[serde(default)]
     pub(super) held_until: Option<u64>,
+    /// `held_until` is this host's own cooldown, not a time GitHub gave.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) held_by_cooldown: bool,
     #[serde(default)]
     pub(super) window_ends_at: Option<u64>,
     #[serde(default)]
@@ -190,9 +193,23 @@ impl ResourceRecord {
         }
     }
 
-    /// Hold every read until `until` and mark the window exhausted.
+    /// Hold every read until `until`, a time GitHub gave, and mark the window
+    /// exhausted.
     pub(super) fn hold_until(&mut self, until: u64) {
-        self.held_until = Some(self.held_until.map_or(until, |held| held.max(until)));
+        if self.held_until.is_none_or(|held| held <= until) {
+            self.held_until = Some(until);
+            self.held_by_cooldown = false;
+        }
+        self.window_exhausted = true;
+    }
+
+    /// [`Self::hold_until`] for a cooldown this host chose because GitHub gave
+    /// no time. A later hold already in place keeps its own source.
+    pub(super) fn cool_down_until(&mut self, until: u64) {
+        if self.held_until.is_none_or(|held| held < until) {
+            self.held_until = Some(until);
+            self.held_by_cooldown = true;
+        }
         self.window_exhausted = true;
     }
 
@@ -246,6 +263,7 @@ impl ResourceRecord {
                 resource: resource.to_string(),
                 reason: QuotaRefusalReason::Exhausted,
                 resume_epoch_seconds: until,
+                local_cooldown: self.held_by_cooldown,
                 remaining: self.remaining,
                 limit: self.limit,
                 reserve: 0,
@@ -258,6 +276,7 @@ impl ResourceRecord {
             resource: resource.to_string(),
             reason: QuotaRefusalReason::Reserve,
             resume_epoch_seconds: reset,
+            local_cooldown: false,
             remaining: Some(remaining),
             limit: Some(limit),
             reserve,

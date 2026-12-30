@@ -154,6 +154,11 @@ pub struct ProviderReadThrottle {
     /// The provider's rate-limit reset instant, in Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset_epoch_seconds: Option<u64>,
+    /// `reset_epoch_seconds` is the end of the host guard's own cooldown,
+    /// chosen because the provider gave no time. It says when a call may leave
+    /// the host again, never when the provider's quota resets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_cooldown: bool,
     /// The rate-limit resource the provider named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<String>,
