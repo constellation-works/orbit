@@ -182,6 +182,7 @@ fn delivery_refusal(refusal: DeliveryRefusal) -> AttentionAwaits {
         R::RepairDispatched
         | R::LandingConflict
         | R::BaseChecksPending
+        | R::CandidateRerunPending
         | R::BaseChaseExhausted
         | R::CheckEvidenceInconclusive
         | R::RunnerOrNetwork
