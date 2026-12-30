@@ -3,6 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{create_private_dir_all, with_exclusive_file_lock};
 use orbit_common::security::redaction::redact_home_dir;
+use orbit_store::TaskCommitBoundary;
 use orbit_types::task::TaskArtifact;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -94,8 +95,12 @@ impl ResidentSeats<'_> {
                 probe(acquired.is_none());
             }
         }
-        let _held = HeldSeatLock::enter(path.clone());
-        with_exclusive_file_lock(&path, "resident seats", op)
+        // A seat operation can span several task commits. Release both the
+        // file lock and the thread's admission marker before indexing them.
+        TaskCommitBoundary::defer_boundary_actions(|| {
+            let _held = HeldSeatLock::enter(path.clone());
+            with_exclusive_file_lock(&path, "resident seats", op)
+        })
     }
 
     /// Runs the test's callback between a live seat control's two effects, the
