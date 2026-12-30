@@ -135,6 +135,20 @@ class Scoring(unittest.TestCase):
 
 
 class OperatorRunner(unittest.TestCase):
+    def test_corpus_origin_prepared_input_matches_host_mapping(self):
+        cases, _ = load_cases()
+        case = cases["ORB-30104"]
+        inputs = run.job_input(case, {"task": "task", "revision": "commit"}, ROOT, "pilot@high")
+        self.assertEqual(inputs["partition"]["agent_corpus_mappings"], {
+            "task": {"set": True, "index": "corpus/INDEX.md",
+                     "activities": {"task_pilot": "corpus/INDEX.md"}},
+        })
+        self.assertIn("[pilot.md](pilot.md)", case["tree"]["corpus/INDEX.md"])
+        self.assertIn("corpus/pilot.md", case["tree"])
+        self.assertFalse(case["expect"]["holds"])
+        self.assertEqual(case["expect"]["contains"]["context_files_after"],
+                         ["file:corpus/INDEX.md", "file:corpus/pilot.md"])
+
     def test_crew_pool_includes_each_reference_only_once(self):
         settings = {"workflow.purpose_crews.task_pilot": ["a@high:200", "b@auto:1", "a@high:1"],
                     "workflow.low_complexity_crews": ["c:10"], "workflow.default_crew": "d"}
