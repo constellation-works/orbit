@@ -394,11 +394,8 @@ fn plan_resume(
     let merge_quota_held = held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
     // What else may have stopped the delivery during the wait, the merge step
     // a resume goes back to does not ask. A person finishes it instead.
-    if held_refusal(&source) == Some(DeliveryRefusal::TaskHeld) {
-        return Err(OrbitError::JobValidation(format!(
-            "job run '{source_run_id}' stopped at a task's hold and cannot be resumed. {}",
-            DeliveryRefusal::TaskHeld.operator_next_step(source_run_id)
-        )));
+    if stopped_at_task_hold(&source) {
+        return Err(task_hold_resume_refusal(source_run_id, source_run_id));
     }
     // A moving-base yield is resumable through the same certified
     // checkpoints; recovery attempts are scoped to the new run.
@@ -550,6 +547,9 @@ fn plan_resume(
         .map(|state| review_checkpoints(&definition, state))
         .unwrap_or_default();
     let (ancestors, lineage) = resume_lineage_run_ids(rt.stored(), &source)?;
+    if let Some(held) = lineage_run_stopped_at_task_hold(rt.stored(), &source)? {
+        return Err(task_hold_resume_refusal(source_run_id, &held));
+    }
     if mode.is_observational() {
         for member in &lineage {
             if in_final_recovery && member == &source.run_id {
@@ -648,6 +648,77 @@ pub(crate) fn resume_lineage_run_ids(
     }
 
     Ok((ancestors, lineage))
+}
+
+fn stopped_at_task_hold(run: &JobRun) -> bool {
+    held_refusal(run) == Some(DeliveryRefusal::TaskHeld)
+}
+
+/// The run of `source`'s retry lineage that stopped at a task's hold: an
+/// ancestor, or a run descended from one. Each run of a lineage goes back to
+/// the same delivery, so resuming another one would pass that stop by.
+///
+/// The answer needs the whole lineage. Both walks are therefore exact and
+/// unbounded, and a run that is missing or a list of children that may be cut
+/// off refuses the resume.
+fn lineage_run_stopped_at_task_hold(
+    rt: &Stored,
+    source: &JobRun,
+) -> Result<Option<String>, OrbitError> {
+    let incomplete = |missing: String| {
+        OrbitError::JobValidation(format!(
+            "job run '{}' cannot be resumed: {missing}, so a stop at a task's hold cannot be \
+             ruled out for this delivery",
+            source.run_id
+        ))
+    };
+    let mut seen = BTreeSet::from([source.run_id.clone()]);
+    let mut parent = source.retry_source_run_id.clone();
+    while let Some(run_id) = parent.take().filter(|run_id| seen.insert(run_id.clone())) {
+        let run = get_job_run_backend(rt, &run_id)?.ok_or_else(|| {
+            incomplete(format!("run '{run_id}' of its retry lineage has no record"))
+        })?;
+        if stopped_at_task_hold(&run) {
+            return Ok(Some(run_id));
+        }
+        parent = run.retry_source_run_id;
+    }
+    let mut unread: Vec<String> = seen.iter().cloned().collect();
+    while let Some(run_id) = unread.pop() {
+        let children = rt
+            .stores()
+            .jobs()
+            .job_run_retries(&run_id, RESUME_LINEAGE_SCAN_LIMIT)?;
+        if children.len() >= RESUME_LINEAGE_SCAN_LIMIT {
+            return Err(incomplete(format!("run '{run_id}' has too many retries")));
+        }
+        for child in children {
+            if stopped_at_task_hold(&child) {
+                return Ok(Some(child.run_id));
+            }
+            if seen.insert(child.run_id.clone()) {
+                unread.push(child.run_id);
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// `held` is the run that stopped at the hold: the source or another run of
+/// its lineage.
+fn task_hold_resume_refusal(source_run_id: &str, held: &str) -> OrbitError {
+    let stop = if held == source_run_id {
+        format!("job run '{source_run_id}' stopped at a task's hold and cannot be resumed.")
+    } else {
+        format!(
+            "job run '{source_run_id}' cannot be resumed: run '{held}' of the same delivery \
+             stopped at a task's hold."
+        )
+    };
+    OrbitError::JobValidation(format!(
+        "{stop} {}",
+        DeliveryRefusal::TaskHeld.operator_next_step(source_run_id)
+    ))
 }
 
 /// [ORB-29000] The refusal for a run an implementer's blocker held. Resume

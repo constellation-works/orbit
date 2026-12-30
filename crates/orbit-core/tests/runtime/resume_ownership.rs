@@ -20,7 +20,7 @@ use orbit_types::task::{
     TASK_ARTIFACT_SCHEMA_VERSION, TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus,
     TaskType,
 };
-use orbit_types::workflow::{JobRunState, PipelineState};
+use orbit_types::workflow::{DeliveryRefusal, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::process::Command;
 use std::sync::Arc;
@@ -151,6 +151,11 @@ impl Fixture {
 
     /// Settle a running run as held on the `pr_open` quota.
     fn hold_run(&self, run: &str) {
+        self.hold_run_for(run, DeliveryRefusal::ForgeObservationUnavailable);
+    }
+
+    /// Settle a running run as held on `refusal`.
+    fn hold_run_for(&self, run: &str, refusal: DeliveryRefusal) {
         let now = Utc::now();
         self.jobs
             .complete_job_run_step(
@@ -166,12 +171,8 @@ impl Fixture {
                     exit_code: None,
                     agent_response_json: None,
                     state: JobRunState::Held,
-                    error_code: Some(
-                        orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
-                            .error_code()
-                            .into(),
-                    ),
-                    error_message: Some("held on graphql quota".into()),
+                    error_code: Some(refusal.error_code().into()),
+                    error_message: Some("held by the fixture".into()),
                 },
             )
             .unwrap();
@@ -238,6 +239,32 @@ impl Fixture {
 
     /// A failed run whose reused worktree checkpoint and stored input name `batch`.
     fn failed_run(&self, jobs: &JobRuns, task: &str, batch: &str, parent: Option<&str>) -> String {
+        let run = self.running_run(jobs, task, batch, parent);
+        jobs.finalize_job_run(&run, JobRunState::Failed, Utc::now(), Some(1u64))
+            .unwrap();
+        run
+    }
+
+    /// Every run id, and the task with its history.
+    fn runs_and_task(&self, task: &str) -> (Vec<String>, String) {
+        let runs = orbit_core::app::run::list_job_runs(&self.runtime, Default::default())
+            .unwrap()
+            .into_iter()
+            .map(|run| run.run_id)
+            .collect();
+        let stored = self.runtime.stored();
+        (
+            runs,
+            format!(
+                "{:?} {:?}",
+                task::get_task(stored, task).unwrap(),
+                task::get_task_history(stored, task).unwrap()
+            ),
+        )
+    }
+
+    /// The same run before it stops.
+    fn running_run(&self, jobs: &JobRuns, task: &str, batch: &str, parent: Option<&str>) -> String {
         let input = json!({
             "task_ids": [task],
             "job_run_id": batch,
@@ -268,8 +295,6 @@ impl Fixture {
         state.record_pipeline_output("worktree", worktree);
         jobs.write_run_state(&run.run_id, &state).unwrap();
         jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
-            .unwrap();
-        jobs.finalize_job_run(&run.run_id, JobRunState::Failed, Utc::now(), Some(1u64))
             .unwrap();
         run.run_id
     }
@@ -1735,6 +1760,79 @@ fn resume_after_checkpointed_pr_open_ignores_the_resolved_quota_hold() {
         return;
     }
     split_set_quota_hold_resume(SplitSetResume::DescendantHoldResolved);
+}
+
+/// Every run of a lineage goes back to the same delivery. So once one of them
+/// stopped at a task's hold, no other is resumed: not an earlier one, not a
+/// later one, not one beside it. A replay of the held run is a retry child
+/// too: it may run from the start, but it is not resumed either. A lineage
+/// that stopped for another reason is resumed as before.
+#[test]
+fn a_stop_at_a_task_hold_ends_the_resume_of_its_whole_lineage() {
+    if run_isolated_test(
+        "resume_ownership::a_stop_at_a_task_hold_ends_the_resume_of_its_whole_lineage",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    for refusal in [
+        DeliveryRefusal::TaskHeld,
+        DeliveryRefusal::ForgeObservationUnavailable,
+    ] {
+        let task = fx.task();
+        let first = fx.failed_run(&fx.jobs, &task, "batch", None);
+        let second = fx.failed_run(&fx.jobs, &task, "batch", Some(&first));
+        let held = fx.running_run(&fx.jobs, &task, "batch", Some(&second));
+        fx.hold_run_for(&held, refusal);
+        let after = fx.failed_run(&fx.jobs, &task, "batch", Some(&held));
+        let beside = fx.failed_run(&fx.jobs, &task, "batch", Some(&first));
+        fx.bind(&task, &after);
+        for source in [&first, &second, &held, &after, &beside] {
+            let observed =
+                orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, source);
+            if refusal == DeliveryRefusal::TaskHeld {
+                let before = fx.runs_and_task(&task);
+                let submitted = orbit_core::app::run::submit_resume_run(
+                    &fx.runtime,
+                    source,
+                    Some("operator"),
+                    None,
+                )
+                .expect_err("a run of a lineage that met a hold is not resumed")
+                .to_string();
+                assert_eq!(fx.runs_and_task(&task), before, "a refusal writes nothing");
+                for message in [observed.expect_err("the check says so too"), submitted] {
+                    assert!(
+                        message.contains(&held)
+                            && message.contains("cannot be resumed")
+                            && message.contains("--approve"),
+                        "{source}: {message}"
+                    );
+                }
+            } else {
+                observed.unwrap_or_else(|error| panic!("{source} stays resumable: {error}"));
+            }
+        }
+        if refusal != DeliveryRefusal::TaskHeld {
+            orbit_core::app::run::submit_resume_run(&fx.runtime, &first, Some("operator"), None)
+                .expect("a lineage that never met a hold is resumed");
+        }
+    }
+
+    // A run that is gone may have been the one that stopped at the hold.
+    let task = fx.task();
+    let gone = fx.failed_run(&fx.jobs, &task, "batch", None);
+    let left = fx.failed_run(&fx.jobs, &task, "batch", Some(&gone));
+    fx.bind(&task, &left);
+    fx.jobs.delete_job_run(&gone).unwrap();
+    let refused =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &left, Some("operator"), None)
+            .expect_err("an incomplete lineage cannot rule out a hold")
+            .to_string();
+    assert!(
+        refused.contains(&gone) && refused.contains("has no record"),
+        "{refused}"
+    );
 }
 
 #[test]
