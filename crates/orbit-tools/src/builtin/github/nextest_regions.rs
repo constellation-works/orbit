@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::MAX_CHECKOUT_LOG_SCAN_BYTES;
 use super::diagnostic::{is_nextest_status_line, is_section_rule, runner_payload};
-use super::terminal::strip_ansi_sequences;
+use super::terminal::strip_runner_escapes;
 
 const MAX_LINE_BYTES: usize = 16_384;
 
@@ -83,7 +83,7 @@ impl NextestRegions {
             return;
         }
         let (columns, payload) = runner_payload(&line);
-        let plain = strip_ansi_sequences(payload);
+        let plain = strip_runner_escapes(payload);
         let payload = plain.trim();
         let lower = payload.to_ascii_lowercase();
         if !self.in_command_display

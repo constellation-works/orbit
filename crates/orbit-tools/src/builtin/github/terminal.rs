@@ -135,3 +135,39 @@ pub(super) fn without_terminal_controls(log: &[u8]) -> Cow<'_, [u8]> {
 pub fn strip_ansi_sequences(input: &str) -> String {
     String::from_utf8_lossy(&without_terminal_controls(input.as_bytes())).into_owned()
 }
+
+/// Normalize actual and caret-escaped terminal formatting for runner log parsing.
+pub(super) fn strip_runner_escapes(input: &str) -> String {
+    let plain = strip_ansi_sequences(input);
+    strip_caret_sgr(&plain).unwrap_or(plain)
+}
+
+/// Strip caret-escaped ANSI SGR sequences (`^[[[0-9;]*m`) emitted by
+/// `gh run view --log`, leaving regexes like `^[[:space:]]*` untouched.
+fn strip_caret_sgr(input: &str) -> Option<String> {
+    let start = input.find("^[[")?;
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = start;
+    let mut copied = 0;
+    while i + 3 < bytes.len() {
+        if bytes[i] == b'^' && bytes[i + 1] == b'[' && bytes[i + 2] == b'[' {
+            let mut j = i + 3;
+            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b';') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'm' {
+                out.push_str(&input[copied..i]);
+                i = j + 1;
+                copied = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if copied == 0 {
+        return None;
+    }
+    out.push_str(&input[copied..]);
+    Some(out)
+}
