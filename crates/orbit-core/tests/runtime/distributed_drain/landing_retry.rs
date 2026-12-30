@@ -729,10 +729,20 @@ fn a_standing_completion_hold_refuses_retry_before_reservation() {
         matched_task_id: None,
         run_id: "jrun-held".into(),
     };
+    task::mutate_execution_claim(
+        runtime.host(),
+        Some(&operator),
+        "attach-held-run",
+        &ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: Some(hold.run_id.clone()),
+        },
+    )
+    .unwrap();
     let reason = hold.summary();
     let history = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
         .with_note(Some(reason.clone()))
-        .with_decision(Some(TaskDecision::CompletionHeld(hold)));
+        .with_decision(Some(TaskDecision::CompletionHeld(hold.clone())));
     let engine = orbit_core::test_support::EngineHost::new(runtime);
     engine
         .record_handoff_landing_completion_hold(&handoff.handoff_id, &history, &reason)
@@ -792,6 +802,55 @@ fn a_standing_completion_hold_refuses_retry_before_reservation() {
             .source,
         orbit_types::workflow::handoff::HandoffAuthorizationSource::OwnerPolicy { .. }
     ));
+
+    // An approved landing that waits for checks can retry the same version.
+    let mutate = |key, mutation| {
+        task::mutate_execution_claim(runtime.host(), Some(&operator), key, &mutation)
+    };
+    mutate(
+        "approve-held",
+        ClaimMutation::ApproveHeldPullRequest {
+            handoff_id: request.handoff_id.clone(),
+            candidate: candidate.clone(),
+            shown: Box::new(orbit_types::workflow::handoff::HeldPullRequest {
+                number: LAND_PR,
+                attempt: prior.attempt,
+                hold: hold.clone(),
+            }),
+        },
+    )
+    .unwrap();
+    let stop = || {
+        engine
+            .record_handoff_landing(&orbit_engine::HandoffLandingUpdate {
+                handoff_id: request.handoff_id.clone(),
+                step: orbit_engine::HandoffLandingStep::Stop { repairable: false },
+                observed: None,
+                evidence: "waiting for checks".into(),
+            })
+            .unwrap()
+    };
+    stop();
+    let retry = |offset, key: &str| {
+        ClaimMutation::RetryLanding(LandingRetryRequest {
+            expected_latest_attempt: prior.attempt + offset,
+            request_key: key.into(),
+            ..request.clone()
+        })
+    };
+    mutate("same-hold", retry(1, "same-hold")).unwrap();
+    let changed = CompletionHold {
+        run_id: "another-run".into(),
+        ..hold
+    };
+    let history = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+        .with_decision(Some(TaskDecision::CompletionHeld(changed.clone())));
+    engine
+        .record_handoff_landing_completion_hold(&request.handoff_id, &history, &changed.summary())
+        .unwrap();
+    stop();
+    let error = mutate("new-hold", retry(2, "new-hold")).unwrap_err();
+    assert!(error.to_string().contains("security-tag"), "{error}");
 }
 
 #[cfg(unix)]
