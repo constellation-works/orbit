@@ -28,6 +28,11 @@ crate::scenario_table!(
     a_held_absent_runs_delivery_is_not_merged_until_a_required_check_passes,
     a_held_inconclusive_evidence_delivery_is_not_merged_without_a_passed_check_and_its_merge_is_audited,
     a_succeeded_authorised_run_with_a_passed_observation_is_merged,
+    a_held_task_is_merged_once_after_its_hold_is_released,
+    a_released_hold_leaves_the_completion_rule_in_force,
+    a_hold_on_another_task_of_the_delivery_holds_the_merge,
+    setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold,
+    a_bare_no_drain_tag_does_not_hold_the_merge,
     a_delivery_without_completion_authority_records_who_merges_it,
     a_stopped_authorised_run_is_not_reported_as_unauthorised,
     an_authorised_conflicting_pull_request_records_its_follow_up_once,
@@ -722,6 +727,222 @@ fn a_succeeded_authorised_run_with_a_passed_observation_is_merged() {
     );
     assert_eq!(forge.merges().len(), 1);
     fx.assert_done(&task, "landed and settled");
+}
+
+fn a_held_task_is_merged_once_after_its_hold_is_released() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(
+        &fx,
+        &task,
+        "done",
+        JobRunState::Held,
+        Some("delivery_task_held"),
+    );
+    // Set, and set again right after a release.
+    for _ in 0..2 {
+        crate::task_hold_fixture::set(&fx.runtime, &task);
+        assert_not_landed(&fx, &forge, &task, "held");
+        let refused = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect_err("a person's landing waits too")
+            .to_string();
+        for part in [
+            "Wait for the vendor",
+            "Release is confirmed",
+            "human:fixture",
+            "--release-hold",
+        ] {
+            assert!(refused.contains(part), "{part}: {refused}");
+        }
+        assert!(forge.merges().is_empty());
+        crate::task_hold_fixture::release(&fx.runtime, &task);
+    }
+    assert!(
+        follow_ups(&fx, &task).is_empty(),
+        "a wait that ends by itself asks nobody for anything"
+    );
+    tick(&fx, false, false);
+    tick(&fx, false, false);
+    assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+    fx.assert_done(&task, "landed after the release");
+}
+
+fn a_released_hold_leaves_the_completion_rule_in_force() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(
+        &fx,
+        &task,
+        "done",
+        JobRunState::Held,
+        Some("delivery_task_held"),
+    );
+    let rule = CompletionHold {
+        rule: "sensitive paths".into(),
+        field: CompletionHoldField::Tags,
+        pattern: "sensitive".into(),
+        matched: "sensitive".into(),
+        matched_task_id: None,
+        run_id: "jrun-fixture".into(),
+    };
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                        .with_decision(Some(TaskDecision::CompletionHeld(rule))),
+                ],
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
+    crate::task_hold_fixture::set(&fx.runtime, &task);
+    assert_not_landed(&fx, &forge, &task, "both");
+    crate::task_hold_fixture::release(&fx.runtime, &task);
+    assert_not_landed(&fx, &forge, &task, "the rule alone");
+}
+
+/// Whoever sets a hold learns what of the task still moves, and the review
+/// wait then shows the hold's own words and how to end it.
+fn setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold() {
+    use orbit_core::app::task::{TaskUpdateAuthority, TaskUpdateParams, TaskWriteScreen};
+    use orbit_types::task::{TaskHoldInput, TaskHoldText};
+
+    let (fx, _forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    let hold = |id: &str| {
+        let params = TaskUpdateParams {
+            hold: Some(TaskHoldInput::Set(TaskHoldText {
+                reason: "Wait for the vendor".into(),
+                until: "Release is confirmed".into(),
+            })),
+            ..Default::default()
+        };
+        task::update_task_screened(
+            &fx.runtime,
+            id,
+            params,
+            &TaskWriteScreen::default(),
+            TaskUpdateAuthority::default(),
+            None,
+            None,
+        )
+        .unwrap()
+        .warnings
+        .join("\n")
+    };
+    let idle = fx.add_task("nothing runs yet", TaskStatus::Backlog, &[]);
+    assert!(!hold(&idle).contains("is held"));
+    let running = fx.add_task("a run works on it", TaskStatus::InProgress, &[]);
+    fx.bind_live_run(&running);
+    let run = task::get_task(fx.runtime.stored(), &running)
+        .unwrap()
+        .job_run_id
+        .unwrap();
+    let notice = hold(&running);
+    assert!(
+        notice.contains(&format!("run {run} goes on until its merge")),
+        "{notice}"
+    );
+    assert!(notice.contains("comes too late"), "{notice}");
+
+    delivery_run(
+        &fx,
+        &task,
+        "done",
+        JobRunState::Held,
+        Some("delivery_task_held"),
+    );
+    assert!(hold(&task).contains("not merged while the hold stands"));
+    let next = |case: &str| -> (String, String) {
+        let answer = dispatch_tool(
+            &fx.runtime,
+            "orbit.attention",
+            json!({"kind": "review_waiting", "task": task}),
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            ToolSessionContext {
+                effective_capabilities: [McpCapability::Operator].into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .value;
+        let item = &answer["items"][0];
+        let text = |value: &Value| -> String {
+            value
+                .as_str()
+                .unwrap_or_else(|| panic!("{case}: {answer}"))
+                .to_string()
+        };
+        (text(&item["reason"]), text(&item["next"]["command"]))
+    };
+    let (reason, command) = next("held");
+    assert!(reason.contains("Wait for the vendor"), "{reason}");
+    assert!(command.ends_with("--release-hold"), "{command}");
+    crate::task_hold_fixture::release(&fx.runtime, &task);
+    let (reason, command) = next("released");
+    assert!(!reason.contains("Wait for the vendor"), "{reason}");
+    assert!(!command.contains("--release-hold"), "{command}");
+}
+
+/// Two tasks of one run share its pull request. Landing one of them by name
+/// waits for the other's hold too.
+fn a_hold_on_another_task_of_the_delivery_holds_the_merge() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    let other = fx.add_task(
+        "another task of the delivery",
+        TaskStatus::Review,
+        &[LAND_PR],
+    );
+    let run = delivery_run_for_tasks_at(
+        &fx,
+        &[&task, &other],
+        "done",
+        JobRunState::Held,
+        Some("delivery_task_held"),
+        Utc::now(),
+    );
+    for id in [&task, &other] {
+        EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                id,
+                TaskAutomationUpdate {
+                    job_run_id: Some(run.clone()),
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .unwrap();
+    }
+    crate::task_hold_fixture::set(&fx.runtime, &other);
+    let refused = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        .expect_err("the other task is held")
+        .to_string();
+    assert!(
+        refused.contains(&format!("task {other} is held")),
+        "{refused}"
+    );
+    assert!(forge.merges().is_empty());
+    crate::task_hold_fixture::release(&fx.runtime, &other);
+    task::land_task_pull_request(&fx.runtime, &task, Some("operator")).expect("released");
+    assert_eq!(forge.merges().len(), 1);
+}
+
+fn a_bare_no_drain_tag_does_not_hold_the_merge() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    observe_passed(&fx, &task);
+    task::update_task_as_human(
+        &fx.runtime,
+        &task,
+        task::TaskUpdateParams {
+            tags: Some(vec!["no-drain".into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
+    task::land_task_pull_request(&fx.runtime, &task, Some("operator")).expect("the tag is no hold");
+    assert_eq!(forge.merges().len(), 1);
 }
 
 fn a_delivery_without_completion_authority_records_who_merges_it() {

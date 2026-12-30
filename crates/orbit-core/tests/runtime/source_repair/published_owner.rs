@@ -19,6 +19,7 @@ use orbit_types::workflow::{
     PR_AUTO_FIX_PUSHED_EVENT, PUBLISHED_OWNER_REQUEUED_EVENT, PipelineState, PreservedPublication,
 };
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -1879,6 +1880,28 @@ fn resumed_adopted_pr_setup() -> (Fixture, JobRun, Value, String, String) {
     (f, owner, setup, resumed_id, pushed_head)
 }
 
+/// Wait until the supervisor of `run_id`'s exited substitute worker is done
+/// with the task. It blocks the task only after it has written the run's
+/// terminal state, so a fixture that revives the run on that state alone can
+/// have its own task status overwritten.
+fn wait_for_dead_worker_cleanup(f: &Fixture, run_id: &str) {
+    f.wait(run_id);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = get_task(f, &f.task).status;
+        if status == TaskStatus::Blocked {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "run {run_id} ended, but its supervisor did not block task {} within 10 s: \
+             the task is still {status}",
+            f.task
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Stop `owner` and resume it, returning the id of the live resumed run.
 fn resume_stopped_owner(f: &Fixture, owner: &mut JobRun) -> String {
     stop_run(f, owner, JobRunState::Failed);
@@ -1888,7 +1911,7 @@ fn resume_stopped_owner(f: &Fixture, owner: &mut JobRun) -> String {
     let resumed_id = submit_resume_run(&f.runtime, &owner.run_id, Some("operator"), None)
         .unwrap()
         .run_id;
-    f.wait(&resumed_id);
+    wait_for_dead_worker_cleanup(f, &resumed_id);
     let mut resumed = show_run(f, &resumed_id);
     assert_eq!(
         resumed.retry_source_run_id.as_deref(),
@@ -1983,7 +2006,7 @@ pub(super) fn resumed_adopted_pr_passes_pr_open_and_reuses_pr() {
     let second_id = submit_resume_run(&f.runtime, &resumed_id, Some("operator"), None)
         .unwrap()
         .run_id;
-    f.wait(&second_id);
+    wait_for_dead_worker_cleanup(&f, &second_id);
     let mut second = show_run(&f, &second_id);
     second.state = JobRunState::Running;
     second.finished_at = None;

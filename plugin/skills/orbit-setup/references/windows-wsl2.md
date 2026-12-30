@@ -2,8 +2,12 @@
 
 For a Windows machine. Orbit has no native Windows build; the Linux build runs
 inside one WSL2 distribution as one Linux user, and every other reference here
-applies inside it. Native Windows is not built or checked in CI. Full procedure,
-Microsoft sources and verification matrix:
+applies inside it.
+
+Native Windows is unsupported and no required CI check builds it; the manually
+started `windows-check.yml` workflow compiles the workspace for
+`x86_64-pc-windows-msvc` but is not a gate. Full procedure, Microsoft sources
+and verification matrix:
 [Windows WSL2 runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-23-windows-wsl2.md).
 
 **NOT VERIFIED ON WINDOWS.** No one has run this path on a Windows host; Orbit

@@ -51,6 +51,13 @@ macro_rules! __orbit_test_host_lifecycle {
                 Ok(())
             }
 
+            fn withdraw_direct_landing_intent(
+                &self,
+                _request: &fixture::orbit_types::workflow::automation::DirectLandingRequest,
+            ) -> Result<(), fixture::OrbitError> {
+                Ok(())
+            }
+
             fn record_direct_landing(
                 &self,
                 _request: &fixture::orbit_types::workflow::automation::DirectLandingRequest,

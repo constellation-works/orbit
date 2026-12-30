@@ -26,6 +26,8 @@ For other delivery holds, an operator reader gets `next.tool` `orbit.run` `show`
 
 An explicit source-repair run, which generic resume refuses, gets one-attempt recovery guidance in `next.summary` only when held on one of those two codes. Every other hold, on any run, keeps its refusal's own next step.
 
+For `delivery_task_held`, `reason` carries the hold and `next` releases it. That is for whoever set the hold or the operator, never a way to get a merge.
+
 A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task when no claim is open. On one task, delivery holds precede completion holds, which precede unmet-criteria holds.
 
 While an open `handed_off` claim blocks approval (for `completion_hold`, `unmet_criteria_held`, or `approval`), `next` names `orbit --workspace '<ws>' task settle-merged <id>` with `orbit.task.recover` `recover_claim` (`--phase handed_off --status done`) in `also`, or names `recover_claim` directly for a non-PR/local candidate.

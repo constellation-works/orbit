@@ -42,6 +42,7 @@ Resume accepts the states below. Any other state errors with `resume requires an
 | `held`, push refused by the forge | Resume accepts it. See [A delivery held for the forge](./RB-30-environment-and-provider-holds.md#a-delivery-held-for-the-forge). |
 | `held` as `delivery_forge_observation_unavailable` | The completion or publication could not read the forge. Resume accepts it, except for a run an [explicit source repair](../config/30-validation-holds.md#delivery_forge_observation_unavailable) admitted (before `pr_open` succeeded or at completion). See [An unchanged published completion observation](#an-unchanged-published-completion-observation). |
 | `held` as `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge request before sending it. An owner drain with `--complete` resumes eligible runs after the reset. You can also resume the run manually once quota returns. |
+| `held` as `delivery_task_held` | A task of the delivery is held. Resume refuses it until the hold is released. See [a held task](../config/30-validation-holds.md#delivery_task_held). |
 | `held` as `operator_stopped` | The host manager stopped the run. Resume accepts it. |
 | `held`, stopped by an implementer's blocker | Resume refuses it, with salvage steps in [a task blocked by an implementer's blocker](./RB-31-operator-decision-holds.md#a-task-blocked-by-an-implementers-blocker). |
 

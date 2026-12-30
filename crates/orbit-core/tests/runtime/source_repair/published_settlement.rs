@@ -44,6 +44,7 @@ use close_skip_evidence::{
 };
 use completion_wait::{
     a_base_moved_before_the_operator_merge_leaves_it_retryable,
+    a_held_operator_merge_is_unsent_and_retryable_after_the_release,
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     a_quota_refused_operator_merge_is_unsent_and_retryable,
     an_unsent_operator_merge_can_be_retried,
@@ -1419,6 +1420,7 @@ crate::scenario_table!(
     operator_landing_fails_closed_on_unproven_mutation_history,
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     an_unsent_operator_merge_can_be_retried,
+    a_held_operator_merge_is_unsent_and_retryable_after_the_release,
     a_quota_refused_operator_merge_is_unsent_and_retryable,
     a_base_moved_before_the_operator_merge_leaves_it_retryable,
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,

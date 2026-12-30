@@ -357,7 +357,7 @@ Both claimed pipelines gate `commit` too. They read the comment log and the clai
 - An owner the leaf cannot read fails the run before `commit` with `[steering_gate_unreadable]`.
 - A replica never certifies delivery.
 - A claim's watermark outlives its settlement, so the task's next claim or owner run never delivers the same comments again.
-- While an execution claim protects a task, the owner allows human operator comment-only writes. Other unscoped writes stay refused. The live leaf reads those comments and records delivery through its owner.
+- While an execution claim protects a task, the owner allows human operator comment-only writes, and human operator writes that only set or release the [hold](04-workflow-tags.md#what-a-hold-does-to-a-delivery-that-already-runs). Other unscoped writes stay refused. The live leaf reads those comments and records delivery through its owner.
 
 ### Change the setting while runs are in flight
 

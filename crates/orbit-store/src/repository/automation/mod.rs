@@ -354,8 +354,23 @@ impl AutomationRepository<'_, Tx<'_>> {
 
         Ok(())
     }
+
+    /// Remove the intent retained under `key` for the landing of `after`.
+    pub fn delete_delivery_intent(&self, key: &str, after: &str) -> Result<(), OrbitError> {
+        let id = intent_id(key, after);
+        for table in ["automation_delivery_members", "automation_delivery_intents"] {
+            self.conn
+                .execute(&format!("DELETE FROM {table} WHERE record_id=?1"), [&id])
+                .map_err(sqlite_store_error)?;
+        }
+        Ok(())
+    }
 }
 
 fn record_id(delivery: &Delivery) -> String {
-    format!("{}:{}", delivery.key, delivery.after.commit)
+    intent_id(&delivery.key, &delivery.after.commit)
+}
+
+fn intent_id(key: &str, after: &str) -> String {
+    format!("{key}:{after}")
 }

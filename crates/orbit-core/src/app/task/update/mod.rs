@@ -2,6 +2,7 @@ mod artifacts;
 mod entry;
 mod field;
 mod grant_window;
+mod hold_notice;
 mod locked;
 
 pub(crate) use artifacts::{admit_agent_artifact, admit_task_artifact};
@@ -22,6 +23,7 @@ pub use entry::{update_task_as_human, update_task_from_activity};
 pub(crate) use field::{
     refuse_unauthorized_stable_tier_breaking_release, validate_and_normalize_task_field_edits,
 };
+pub(super) use hold_notice::task_hold_notice;
 pub(in crate::app::task) use locked::human_crew_close_refusal;
 pub(crate) use locked::{
     DeferredTaskUpdateEffects, ensure_seat_admitted, may_publish_live_mandate,

@@ -715,11 +715,15 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
   has the namespace identity §6 compares, so every other host keeps its holder rows
   whatever their PIDs do. The first version accepts that growth; whether macOS can
   establish a shared namespace was not traced. Native
-  Windows is not compiled in CI. Windows is supported through WSL2
-  ([toolchain](../../development/toolchain.md#windows)). Its only Windows check is the lexical
-  [`check-windows-portability.py`](../../../scripts/portability/check-windows-portability.py) guard,
-  which rejects Unix-only std APIs. A native `cargo check --target x86_64-pc-windows-msvc`
-  is a manual step in [RB-05](../../runbooks/RB-05-compiler-cache.md#windows), outside CI.
+  Windows is unsupported and no required CI check compiles it. Windows is
+  supported through WSL2 ([toolchain](../../development/toolchain.md#windows)).
+  The lexical [`check-windows-portability.py`](../../../scripts/portability/check-windows-portability.py)
+  guard rejects Unix-only std APIs on every worker. The manually started
+  [`windows-check.yml`](../../../.github/workflows/windows-check.yml) workflow
+  compiles the workspace for `x86_64-pc-windows-msvc` and keeps the compiler
+  log, but it is not a required check. A native
+  `cargo check --target x86_64-pc-windows-msvc` is also a manual step in
+  [RB-05](../../runbooks/RB-05-compiler-cache.md#windows).
 - **Runs captured before the mark stay unjoined.** A `job_runs` token written before
   `pid_start_capture` exists has no evidence, and the procfs view it was read through is
   gone, so no later check can supply it. Those runs are never joined by identity. The
