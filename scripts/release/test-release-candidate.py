@@ -399,11 +399,33 @@ class FileTests(Fixture):
         self.assert_refused(self.call("record", desktop=False), "no asset: desktop/")
 
 
+class _CIStr(str):
+    """String matching GitHub Actions' case-insensitive == and != operators."""
+
+    def __eq__(self, other):
+        return (str.__eq__(self.casefold(), other.casefold())
+                if isinstance(other, str) else NotImplemented)
+
+    def __ne__(self, other):
+        return (str.__ne__(self.casefold(), other.casefold())
+                if isinstance(other, str) else NotImplemented)
+
+
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
 class WorkflowTests(Fixture):
     def setUp(self):
         super().setUp()
         self.jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+
+    def desktop_setting(self, desktop_release):
+        output = self.root / "desktop-output"
+        output.write_text("")
+        script = self.step("plan", "Check desktop setting")["run"]
+        result = self.run_in(["bash", "-c", script], self.root, "desktop setting",
+                             DESKTOP_RELEASE=desktop_release, GITHUB_OUTPUT=str(output))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        return outputs["enabled"]
 
     def ran(self, outputs, event="push", desktop_release="", failing=()):
         """The jobs GitHub would run: a skipped ancestor skips a job with no status function."""
@@ -427,17 +449,18 @@ class WorkflowTests(Fixture):
             condition = condition.replace("startsWith(github.ref, 'refs/tags/v')",
                                           str(event == "push"))
             condition = re.sub(r"\b(?:needs|github|vars)\.[\w.-]+",
-                               lambda found: repr(values.get(found[0], "")), condition)
+                               lambda found: f"_ci({values.get(found[0], '')!r})", condition)
             condition = condition.replace("&&", " and ").replace("||", " or ")
-            run = eval(condition, {"__builtins__": {}})
+            run = eval(condition, {"__builtins__": {}, "_ci": _CIStr})
             if not guarded:
                 run = run and all(results[above] == "success" for above in ancestors[name])
             results[name] = ("failure" if name in failing else "success") if run else "skipped"
         return {name for name, result in results.items() if result != "skipped"}
 
-    def outputs(self, mode="publish", source="build", macos="false"):
+    def outputs(self, mode="publish", source="build", macos="false", desktop_release=""):
         build = "true" if source == "build" and mode != "backfill" else "false"
-        return {"plan": dict(mode=mode, source=source, build_cli=build),
+        desktop = self.desktop_setting(desktop_release)
+        return {"plan": dict(mode=mode, source=source, build_cli=build, desktop=desktop),
                 "desktop-preflight": dict(enabled="true", macos=macos),
                 "publish-release": dict(prerelease="false")}
 
@@ -454,9 +477,16 @@ class WorkflowTests(Fixture):
         self.assertEqual(self.ran(self.outputs(source="candidate", macos="true")), common)
         candidate_jobs = {"plan", "build-candidate-desktop", "candidate-install",
                           "record-candidate"} | self.BUILD
-        self.assertEqual(self.ran(self.outputs("candidate"), "workflow_dispatch"), candidate_jobs)
-        self.assertEqual(self.ran(self.outputs("candidate"), "workflow_dispatch", "false"),
-                         candidate_jobs - {"build-candidate-desktop"})
+        for desktop_release in ("", "true", "False"):
+            with self.subTest(ORBIT_DESKTOP_RELEASE=desktop_release):
+                self.assertEqual(
+                    self.ran(self.outputs("candidate", desktop_release=desktop_release),
+                             "workflow_dispatch", desktop_release),
+                    candidate_jobs)
+        self.assertEqual(
+            self.ran(self.outputs("candidate", desktop_release="false"),
+                     "workflow_dispatch", "false"),
+            candidate_jobs - {"build-candidate-desktop"})
         self.assertEqual(self.ran(self.outputs("backfill", "none"), "workflow_dispatch"),
                          {"plan", "build-desktop"} | self.DESKTOP)
 
@@ -491,6 +521,8 @@ class WorkflowTests(Fixture):
             (False, "candidate", "", {}),
             (False, "candidate", "", dict(list(apple.items())[1:])),
             (False, "candidate", "false", apple),
+            (True, "candidate", "False", apple),
+            (False, "candidate", "False", {}),
             (False, "build", "", apple),
         ):
             with self.subTest(source=source, desktop_release=desktop_release,
@@ -505,6 +537,10 @@ class WorkflowTests(Fixture):
                 if refused:
                     self.assertIn("no signed macOS bundle", result.stderr)
                     self.assertEqual(output.read_text(), "")
+                else:
+                    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                    self.assertEqual(outputs["enabled"],
+                                     "false" if desktop_release == "false" else "true")
 
     def test_candidate_desktop_builds_as_the_release_does(self):
         release, own = self.jobs["build-desktop"], self.jobs["build-candidate-desktop"]
@@ -523,13 +559,23 @@ class WorkflowTests(Fixture):
         for leg in legs:
             self.assertIn(json.dumps(leg, separators=(",", ":")), planned)
 
-    def test_only_the_backfill_desktop_build_names_a_checkout_ref(self):
-        # A run on the default branch that executes a commit named by an input
-        # can poison its caches, so every other job builds what started the run.
-        named = {name for name, job in self.jobs.items() for step in job.get("steps", [])
-                 if step.get("uses", "").startswith("actions/checkout@")
-                 and "ref" in step.get("with", {})}
-        self.assertEqual(named, {"build-desktop"})
+    def test_only_the_shared_desktop_build_names_a_checkout_ref(self):
+        # Only the shared build-desktop job checks out a tag ref, for fresh tag
+        # builds and manual backfills. Candidate jobs check out the run commit
+        # so an input cannot execute arbitrary code on the default branch.
+        named = {
+            name: [step["with"]["ref"] for step in job.get("steps", [])
+                   if step.get("uses", "").startswith("actions/checkout@")
+                   and "ref" in step.get("with", {})]
+            for name, job in self.jobs.items()
+        }
+        named = {name: refs for name, refs in named.items() if refs}
+        self.assertEqual(named, {"build-desktop": ["refs/tags/${{ needs.desktop-preflight.outputs.tag }}"]})
+        self.assertIn("build-desktop", self.ran(self.outputs()))
+        self.assertIn("build-desktop", self.ran(self.outputs("backfill", "none"), "workflow_dispatch"))
+        self.assertNotIn("build-desktop", self.ran(self.outputs(source="candidate")))
+        candidate_jobs = self.ran(self.outputs("candidate"), "workflow_dispatch")
+        self.assertFalse(candidate_jobs & set(named))
 
     def test_a_candidate_run_uses_no_cache(self):
         # On the default branch a saved cache reaches every later tag run.
@@ -549,8 +595,11 @@ class WorkflowTests(Fixture):
             self.assertIn(name, published)
 
     def test_the_workflow_steps_record_and_check_one_candidate(self):
-        for desktop_release in ("", "false"):
+        for desktop_release in ("", "false", "False", "true"):
             with self.subTest(ORBIT_DESKTOP_RELEASE=desktop_release):
+                desktop = self.desktop_setting(desktop_release)
+                expected = "false" if desktop_release == "false" else "true"
+                self.assertEqual(desktop, expected)
                 work = Path(tempfile.mkdtemp(dir=self.root))
                 shutil.copytree(ROOT / "scripts/release", work / "scripts/release")
                 (work / "install.sh").write_text("installer\n")
@@ -560,14 +609,13 @@ class WorkflowTests(Fixture):
                 for name in (*candidate.CLI_ASSETS, *SOURCES):
                     if name not in ("install.sh", "orbit-version.txt"):
                         (work / "candidate/cli" / name).write_text(f"built {name}\n")
-                if not desktop_release:
+                if desktop == "true":
                     (work / "candidate/desktop").mkdir()
                     for name in candidate.DESKTOP_ASSETS:
                         (work / "candidate/desktop" / name).write_text(f"built {name}\n")
                 env = dict(VERSION="1.2.3", RUN_ID="7", GITHUB_RUN_ID="7",
                            GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="a" * 40,
-                           GITHUB_REPOSITORY=REPOSITORY, DESKTOP_RELEASE=desktop_release,
-                           DESKTOP="false" if desktop_release else "true")
+                           GITHUB_REPOSITORY=REPOSITORY, DESKTOP=desktop)
                 for job, name in (("record-candidate", "Record the candidate"),
                                   ("prepare-release", "Check the release candidate")):
                     script = self.step(job, name)["run"]
