@@ -1819,6 +1819,43 @@ fn a_stop_at_a_task_hold_ends_the_resume_of_its_whole_lineage() {
         }
     }
 
+    // The later run stops after the resume of the first one was planned: the
+    // insert reads the lineage again and writes nothing.
+    for refusal in [
+        DeliveryRefusal::TaskHeld,
+        DeliveryRefusal::ForgeObservationUnavailable,
+    ] {
+        let task = fx.task();
+        let first = fx.failed_run(&fx.jobs, &task, "batch", None);
+        let later = fx.running_run(&fx.jobs, &task, "batch", Some(&first));
+        fx.bind(&task, &later);
+        let insert = |reuses_delivery| {
+            fx.jobs.insert_resume_job_run(
+                JOB,
+                2,
+                Utc::now(),
+                Some(json!({"task_ids": [task]})),
+                &first,
+                reuses_delivery,
+            )
+        };
+        assert!(matches!(
+            insert(true),
+            Err(OrbitError::ResumeRunInFlight { .. })
+        ));
+        fx.hold_run_for(&later, refusal);
+        let before = fx.runs_and_task(&task);
+        let planned = insert(true);
+        if refusal == DeliveryRefusal::TaskHeld {
+            let message = planned.expect_err("a stale plan is refused").to_string();
+            assert!(message.contains(&later), "{message}");
+            assert_eq!(fx.runs_and_task(&task), before, "a refusal writes nothing");
+            insert(false).expect("a source repair is a new delivery");
+        } else {
+            planned.expect("a stop for another reason stays resumable");
+        }
+    }
+
     // A run that is gone may have been the one that stopped at the hold.
     let task = fx.task();
     let gone = fx.failed_run(&fx.jobs, &task, "batch", None);

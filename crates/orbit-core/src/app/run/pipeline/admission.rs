@@ -433,6 +433,9 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 // run in the source's retry lineage is live, it is refused with
                 // `ResumeRunInFlight` in the same transaction that would have
                 // inserted, so concurrent resumes from any surface yield one run.
+                // A lineage that stopped at a task's hold is refused there too. An
+                // operator's source repair is a new delivery with its own review
+                // and starts without the old checkpoints, so it is not.
                 let run = match resume {
                     Some(plan) => jobs.insert_resume_job_run(
                         job_name,
@@ -440,6 +443,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                         submitted_at,
                         Some(input.clone()),
                         &plan.source.run_id,
+                        !(source_repair && plan.resume_state.is_none()),
                     )?,
                     None => jobs.insert_job_run(
                         job_name,
