@@ -187,6 +187,8 @@ fn workspace_remove_deregisters_deleted_checkout_by_name_id_and_path() {
     let deleted_by_name = temp.path().join("deleted-by-name");
     let deleted_by_id = temp.path().join("deleted-by-id");
     let deleted_by_path = temp.path().join("deleted-by-path");
+    let missing_parent = temp.path().join("missing-parent");
+    let empty_checkout = missing_parent.join("empty");
     fs::create_dir_all(&home).expect("home");
 
     for repo in [
@@ -194,6 +196,7 @@ fn workspace_remove_deregisters_deleted_checkout_by_name_id_and_path() {
         &deleted_by_name,
         &deleted_by_id,
         &deleted_by_path,
+        &empty_checkout,
     ] {
         SeededRepo::new(repo).build();
     }
@@ -222,6 +225,7 @@ fn workspace_remove_deregisters_deleted_checkout_by_name_id_and_path() {
         (&deleted_by_name, "deleted-by-name"),
         (&deleted_by_id, "deleted-by-id"),
         (&deleted_by_path, "deleted-by-path"),
+        (&empty_checkout, "empty"),
     ] {
         run_orbit(repo, &home, &["workspace", "init", "--name", name]).success();
     }
@@ -229,6 +233,7 @@ fn workspace_remove_deregisters_deleted_checkout_by_name_id_and_path() {
     fs::remove_dir_all(&deleted_by_name).expect("delete name-selected checkout");
     fs::remove_dir_all(&deleted_by_id).expect("delete id-selected checkout");
     fs::remove_dir_all(&deleted_by_path).expect("delete path-selected checkout");
+    fs::remove_dir_all(&missing_parent).expect("remove parent of empty-store checkout");
 
     let global_root = home.join(".orbit");
     for id in ["ws_deleted-by-name", "ws_deleted-by-id"] {
@@ -274,6 +279,19 @@ fn workspace_remove_deregisters_deleted_checkout_by_name_id_and_path() {
     assert_eq!(
         json["left_task_store"],
         serde_json::json!({"path": empty_store, "task_bundles": 0}),
+    );
+    assert!(empty_store.is_dir(), "removal must keep an empty store");
+
+    let empty_store = orbit_cmd::task_store_partition_path(&global_root, "ws_empty");
+    fs::create_dir_all(&empty_store).expect("create an empty store with a missing checkout parent");
+    let removed =
+        run_orbit_as_operator(&survivor_repo, &home, &["workspace", "remove", "empty"]).success();
+    let stdout = String::from_utf8_lossy(&removed.get_output().stdout);
+    assert!(
+        stdout.contains("`orbit doctor --fix-orphan-task-stores --confirm`")
+            && stdout.contains("can reclaim this empty partition")
+            && !stdout.contains("as unreachable"),
+        "remove must explain that doctor can reclaim the empty store despite the missing parent: {stdout}"
     );
     assert!(empty_store.is_dir(), "removal must keep an empty store");
 
