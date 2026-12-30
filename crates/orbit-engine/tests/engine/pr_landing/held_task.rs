@@ -133,3 +133,121 @@ fn the_text_of_a_hold_reaches_no_pull_request_and_no_commit() {
         },
     );
 }
+
+#[test]
+fn resumed_single_pr_checks_the_pin_holds_and_review() {
+    isolated(
+        "held_task::resumed_single_pr_checks_the_pin_holds_and_review",
+        |sandbox| {
+            for case in ["review", "standing", "pin", "clear"] {
+                let (fx, host) = fx_approved_batch(sandbox);
+                assert_eq!(host.task(TASK_ID).github_pr_number(), Some(PR_NUMBER));
+                let child = "jrun-child";
+                let mut state = held_pr_state(&fx, &host, child, json!({"task_ids": [TASK_ID]}));
+                let mut request = fx.complete_input();
+                request["run_id"] = json!(child);
+                if case != "pin" {
+                    state.pipeline["push"]["local_sha"] = json!(fx.candidate);
+                }
+                locked(&host.run_states).insert(RUN_ID.into(), state);
+                if case == "standing" {
+                    host.set_completion_hold_rules(vec![
+                        orbit_types::workflow::CompletionHoldRule {
+                            name: Some("all-files".into()),
+                            paths: vec!["**".into()],
+                            ..Default::default()
+                        },
+                    ]);
+                    complete_with_logical_clock(&host, &fx.complete_input()).unwrap();
+                    host.set_completion_hold_rules(vec![]);
+                    assert!(
+                        orbit_types::workflow::current_completion_hold(
+                            host.status(TASK_ID),
+                            &host.history(TASK_ID)
+                        )
+                        .is_some()
+                    );
+                }
+                if case == "review" {
+                    locked(&host.tasks)
+                        .get_mut(TASK_ID)
+                        .unwrap()
+                        .tags
+                        .push("change-at-intent".into());
+                }
+                let result = complete_with_logical_clock(&host, &request);
+                if case == "clear" {
+                    result.unwrap();
+                    assert_eq!(fx.merge_requests(), squash(&fx.candidate));
+                } else {
+                    let expected = if case == "standing" {
+                        DeliveryRefusal::CompletionHeld
+                    } else {
+                        DeliveryRefusal::EvidenceStale
+                    };
+                    assert!(
+                        matches!(
+                            &result,
+                            Err(OrbitError::DeliveryRefused { refusal, .. }) if *refusal == expected
+                        ),
+                        "{case}: {result:?}"
+                    );
+                    if case == "review" {
+                        assert!(
+                            host.task(TASK_ID)
+                                .tags
+                                .iter()
+                                .any(|tag| tag == "stale-review")
+                        );
+                        assert!(!pr_completion_has_merge_provenance(&host.history(TASK_ID)));
+                    }
+                    assert!(fx.merge_requests().is_empty());
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn batch_completion_rule_records_every_unfinished_member() {
+    isolated(
+        "held_task::batch_completion_rule_records_every_unfinished_member",
+        |sandbox| {
+            let (fx, host) = fx_approved_batch(sandbox);
+            for (id, status) in [
+                (PEER_TASK, TaskStatus::InProgress),
+                ("done", TaskStatus::Done),
+            ] {
+                let mut task = host.task(TASK_ID);
+                task.id = id.into();
+                task.status = status;
+                locked(&host.tasks).insert(id.into(), task);
+            }
+            host.set_completion_hold_rules(vec![orbit_types::workflow::CompletionHoldRule {
+                paths: vec!["**".into()],
+                ..Default::default()
+            }]);
+            let err = merge_err(&fx, &host);
+            assert!(
+                matches!(
+                    err,
+                    OrbitError::DeliveryRefused {
+                        refusal: DeliveryRefusal::CompletionHeld,
+                        ..
+                    }
+                ),
+                "{err}"
+            );
+            for id in [TASK_ID, PEER_TASK, "done"] {
+                assert_eq!(
+                    host.history(id)
+                        .iter()
+                        .any(|entry| entry.event == orbit_types::workflow::COMPLETION_HELD_EVENT),
+                    id != "done",
+                    "{id}"
+                );
+            }
+            assert!(fx.merge_requests().is_empty());
+        },
+    );
+}

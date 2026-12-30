@@ -92,6 +92,7 @@ use self::checkout::{
     local_landing_precheck_uses_the_normalized_base_checkout,
     local_landing_preserves_unrelated_untracked_files, local_landing_reports_the_actual_landing,
     local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge, merge,
+    resumed_local_landing,
     worktree_setup_names_a_templated_branch_stably_and_refuses_an_unsafe_render,
     worktree_setup_refuses_a_checkout_with_unreadable_status_and_keeps_its_edits,
     worktree_setup_refuses_a_stale_checkout_and_leaves_it_untouched,
@@ -3868,7 +3869,7 @@ fn isolated_in(module: &str, test: &str, body: impl FnOnce()) {
 }
 
 worktree_families! {
-    landing_identity: [local_landing_reports_the_actual_landing],
+    landing_identity: [local_landing_reports_the_actual_landing, resumed_local_landing],
     worktree_contracts_1: [
         worktree_gc_keeps_every_protected_checkout_and_reaps_settled_ones,
         replica_worktree_gc_reclaims_settled_claims_and_says_why_it_keeps_the_rest,

@@ -421,6 +421,9 @@ impl_test_host! {
                 .append_history
                 .iter()
                 .any(|entry| entry.event == PR_COMPLETION_MUTATION_STARTED_EVENT);
+            if intended && task.tags.iter().any(|tag| tag == "change-at-intent") {
+                task.tags.push("stale-review".into());
+            }
             if intended && let Some(last) = locked(&self.at_intent).take() {
                 match last {
                     LastRead::Held => task.hold = Some(crate::held_fixture::hold()),
@@ -607,6 +610,16 @@ impl_test_host! {
 
 impl_test_host! {
     impl ReviewGate for DeliveryHost {
+        fn security_state_review_ready(
+            &self,
+            task: &orbit_types::task::Task,
+            head: &str,
+        ) -> Result<bool, OrbitError> {
+            Ok(!orbit_types::task::requires_security_state_review(&task.tags)
+                && !task.tags.iter().any(|tag| tag == "stale-review")
+                && head.len() == 40)
+        }
+
         fn owner_publication_binding(
             &self,
             _run_id: &str,

@@ -117,7 +117,10 @@ pub(super) fn merge_request_failure(error: OrbitError, context: String) -> Orbit
     if matches!(
         error,
         OrbitError::DeliveryRefused {
-            refusal: REFUSAL | DeliveryRefusal::TaskHeld,
+            refusal: REFUSAL
+                | DeliveryRefusal::TaskHeld
+                | DeliveryRefusal::EvidenceStale
+                | DeliveryRefusal::CompletionHeld,
             ..
         }
     ) || error

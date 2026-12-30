@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::merge_quota::{record_refused_merge, record_unsent_merge};
 use super::poll::state::DriveScope;
-use crate::context::{HostEnvironment, RunLifecycle};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::vcs::commit::handoff::load_handoff_context;
@@ -373,7 +373,7 @@ pub(super) fn append_completion_history<H: RunLifecycle + ?Sized>(
     Ok(())
 }
 
-pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
+pub(super) fn request_merge<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     scope: &DriveScope<'_, H>,
     strategy: MergeStrategy,
     auto: bool,
@@ -445,14 +445,17 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
         mutation_note.to_string(),
     )?;
     // The last read before the send: everything the request needs is ready.
-    let clearance = match clear_merge(host, &task_ids) {
-        Ok(clearance) => clearance,
-        Err(error) => {
-            return Err(record_refused_merge(
-                host, &context, attempt_id, pr_number, error,
-            ));
-        }
-    };
+    let clearance =
+        match super::run::check_held_pr(host, input, &context, pr_number, reviewed_head_sha)
+            .and_then(|()| clear_merge(host, &task_ids))
+        {
+            Ok(clearance) => clearance,
+            Err(error) => {
+                return Err(record_refused_merge(
+                    host, &context, attempt_id, pr_number, error,
+                ));
+            }
+        };
     let response = match send_merge(request, clearance) {
         Ok(response) => response,
         Err(error) => {

@@ -138,18 +138,18 @@ impl Batch {
             }
             // Recheck on every attempt, after base synchronization and intent
             // recording: operator files can appear while the candidate is built.
-            ensure_base_checkout_ready(env, &self.base_checkout, Some(&candidate))?;
-            // The last read before the base moves, on every attempt: a rebase
-            // takes time.
-            let clearance = match (gate.clear)() {
-                Ok(clearance) => clearance,
-                Err(error) => {
-                    if intended {
-                        (gate.withdraw_intent)(before, candidate);
+            let clearance =
+                match ensure_base_checkout_ready(env, &self.base_checkout, Some(&candidate))
+                    .and_then(|()| (gate.clear)())
+                {
+                    Ok(clearance) => clearance,
+                    Err(error) => {
+                        if intended {
+                            (gate.withdraw_intent)(before, candidate);
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
-                }
-            };
+                };
             if integration.fast_forward(&self.base_checkout, &candidate, clearance)? {
                 let after = git_output(env, &self.base_checkout, &["rev-parse", "HEAD"])?;
                 if after != before && after != candidate {
@@ -162,6 +162,9 @@ impl Batch {
                 return Ok(BatchResult { before, after });
             }
             if gate.pin.is_some() {
+                if intended {
+                    (gate.withdraw_intent)(before, candidate);
+                }
                 return Err(OrbitError::DeliveryRefused {
                     cause: None,
                     refusal: orbit_types::workflow::DeliveryRefusal::EvidenceStale,

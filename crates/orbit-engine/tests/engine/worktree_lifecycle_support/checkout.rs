@@ -449,6 +449,101 @@ pub(super) fn local_landing_precheck_uses_the_normalized_base_checkout() {
     assert_eq!(read(fixture.repo.join("unrelated.txt")), "primary dirt\n");
 }
 
+pub(super) fn resumed_local_landing() {
+    use orbit_types::workflow::{
+        COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, DeliveryRefusal, JobTargetType,
+    };
+    // A retry inherits the parent checkout and executes as the child.
+    for (case, expected) in [
+        ("candidate", DeliveryRefusal::HeadChanged),
+        ("base", DeliveryRefusal::EvidenceStale),
+        ("race", DeliveryRefusal::EvidenceStale),
+        ("standing", DeliveryRefusal::CompletionHeld),
+        ("renewed", DeliveryRefusal::TaskHeld),
+        ("review", DeliveryRefusal::EvidenceStale),
+    ] {
+        let (fixture, host) = Fixture::hosted();
+        let parent = "jrun-parent";
+        let child = "jrun-child";
+        let checkout = landing_checkout(&host, BASE, parent);
+        let candidate = commit_file(&checkout.path, "candidate.txt", "candidate\n");
+        host.set_status("T-LAND", TaskStatus::Review);
+        let input = json!({"task_ids":["T-LAND"],"completion":"done"});
+        let mut source = job_run(parent, JobRunState::Held, input.clone());
+        source.job_id = "task_local_pipeline".into();
+        source.steps.push(
+            serde_json::from_value(json!({
+                "target_id":"merge","target_type":JobTargetType::Activity,
+                "step_index": 3, "state": JobRunState::Held,
+                "error_code": DeliveryRefusal::TaskHeld.error_code()
+            }))
+            .unwrap(),
+        );
+        let mut run = job_run(child, JobRunState::Running, input.clone());
+        run.job_id = source.job_id.clone();
+        run.retry_source_run_id = Some(parent.into());
+        let mut state = PipelineState::new(parent.into(), source.job_id.clone(), input);
+        state.pipeline =
+            json!({"worktree":{"job_run_id":parent},"commit":{"commit_sha":candidate}});
+        store_record(&host.run_states, parent, state);
+        host.runs.lock().unwrap().retain(|run| run.run_id != parent);
+        host.add_run(source);
+        host.add_run(run);
+        match case {
+            "candidate" => {
+                commit_file(&checkout.path, "extra.txt", "extra");
+            }
+            "race" => *host.landing_advance.lock().unwrap() = Some(fixture.repo.clone()),
+            "base" => {
+                commit_file(&fixture.repo, "base-advance.txt", "advance");
+            }
+            "standing" => {
+                let mut entry = history_entry(Utc::now(), "orbit", COMPLETION_HELD_EVENT);
+                entry.decision = Some(orbit_types::task::TaskDecision::CompletionHeld(
+                    CompletionHold {
+                        rule: "all".into(),
+                        field: CompletionHoldField::Paths,
+                        pattern: "**".into(),
+                        matched: "candidate.txt".into(),
+                        matched_task_id: None,
+                        run_id: parent.into(),
+                    },
+                ));
+                host.record_history("T-LAND", entry);
+            }
+            "renewed" => *host.landing_hold.lock().unwrap() = true,
+            "review" => host.edit_task("T-LAND", |task| task.tags.push("stale-review".into())),
+            _ => unreachable!(),
+        }
+        let before = head(&fixture.repo);
+        let pinned = head(&checkout.path);
+        let mut request = merge_input(parent, BASE, &checkout.path);
+        request["run_id"] = json!(child);
+        request["completion"] = json!("done");
+        let result = action(&host, "git_merge", &request);
+        assert!(
+            matches!(
+                &result,
+                Err(OrbitError::DeliveryRefused { refusal, .. }) if *refusal == expected
+            ),
+            "{case}: {result:?}"
+        );
+        if case == "race" {
+            assert_eq!(git(&fixture.repo, &["rev-parse", "HEAD^"]).trim(), before);
+        } else {
+            assert_eq!(head(&fixture.repo), before);
+        }
+        assert_eq!(head(&checkout.path), pinned);
+        assert!(host.landing_intents.lock().unwrap().is_empty());
+        if case == "review" {
+            host.edit_task("T-LAND", |task| task.tags.clear());
+            action(&host, "git_merge", &request).unwrap();
+            assert_eq!(head(&fixture.repo), candidate);
+            assert_eq!(host.landing_intents.lock().unwrap()[0].run_id, child);
+        }
+    }
+}
+
 pub(super) fn local_landing_reports_the_actual_landing() {
     for scenario in ["fast_forward", "rebase", "ancestor", "moving_ref"] {
         let (fixture, host) = Fixture::hosted();
@@ -567,6 +662,7 @@ pub(super) fn local_landing_names_only_untracked_paths_conflicting_with_the_cand
         let candidate = head(&checkout.path);
         let error = merge(&host, run_id, BASE, &checkout.path)
             .expect_err("a conflicting operator path must refuse before merge");
+        assert!(host.landing_intents.lock().unwrap().is_empty());
         let message = error.to_string();
         assert!(
             message.contains("untracked paths conflicting with the incoming changes"),

@@ -7,7 +7,7 @@ use orbit_types::workflow::automation::DirectLandingRequest;
 use serde_json::{Value, json};
 
 use super::merge::tagged_candidate_requires_pr_review;
-use crate::context::{HostEnvironment, RunLifecycle};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::canonicalize_existing_dir;
 use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::vcs::commit::handoff::executing_git_run;
@@ -31,14 +31,17 @@ pub(super) fn withdraw_unsent_landing<H: RunLifecycle + ?Sized>(
     }
 }
 
-pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment + ?Sized>(
+pub(super) fn merge_batch_worktree_into_base<
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
+>(
     host: &H,
     input: &Value,
+    batch_id: &str,
     batch_tasks: &[Task],
 ) -> Result<Value, OrbitError> {
     let _timeout_budget = integration_time_budget(input)?;
     let run_id = require_run_id(input, "merge_batch_worktree_into_base")?;
-    let held = super::merge::held_delivery_state(host, input, run_id, batch_tasks)?;
+    let held = super::merge::held_delivery_state(host, input, batch_id, batch_tasks)?;
     if held.is_some() {
         super::merge::check_standing_holds(host, batch_tasks)?;
     }
@@ -57,7 +60,7 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
     let settings = host.run_settings();
     let repo_root = canonicalize_existing_dir(settings.repo_root()?, "repo_root")?;
     let env = &settings.execution.delivery;
-    let batch = Batch::open(env, repo_root, run_id, input)?;
+    let batch = Batch::open(env, repo_root, batch_id, input)?;
     let executing = executing_git_run(host, input)?;
     let integration = integration_grant(
         host,
@@ -89,7 +92,12 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
                 record_intent: &|before, after| {
                     host.record_direct_landing_intent(&request(before, after))
                 },
-                clear: &|| clear_merge(host, &task_ids),
+                clear: &|| {
+                    if let Some(head) = pin {
+                        super::merge::recheck_held_delivery(host, batch_id, batch_tasks, head)?;
+                    }
+                    clear_merge(host, &task_ids)
+                },
                 withdraw_intent: &|before, after| {
                     withdraw_unsent_landing(host, &request(before, after));
                 },

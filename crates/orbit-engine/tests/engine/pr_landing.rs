@@ -1666,16 +1666,10 @@ fn a_pr_merge_batch_waits_for_a_completion_rule(fx: &Fixture, host: &DeliveryHos
     assert!(fx.merge_requests().is_empty());
 }
 
-fn a_continued_batch_rechecks_the_published_head_and_each_hold(fx: &Fixture, host: &DeliveryHost) {
+fn held_pr_state(fx: &Fixture, host: &DeliveryHost, child: &str, input: Value) -> PipelineState {
     use orbit_types::workflow::{JobRunState, JobTargetType};
-    let child = "jrun-continued";
-    let peer_id = "second-task";
-    let mut peer = host.task(TASK_ID);
-    peer.id = peer_id.into();
-    locked(&host.tasks).insert(peer.id.clone(), peer);
     host.record_run_state(RUN_ID, JobRunState::Held);
     host.record_run_state(child, JobRunState::Running);
-    let input = json!({"task_ids": [TASK_ID, peer_id]});
     {
         let mut runs = locked(&host.runs);
         runs.get_mut(child).unwrap().retry_source_run_id = Some(RUN_ID.into());
@@ -1696,6 +1690,16 @@ fn a_continued_batch_rechecks_the_published_head_and_each_hold(fx: &Fixture, hos
         "push": {"local_sha": fx.base_sha},
         "pr_open": {"pr_number": host.task(TASK_ID).github_pr_number(), "base": BASE}
     });
+    state
+}
+
+fn a_continued_batch_rechecks_the_published_head_and_each_hold(fx: &Fixture, host: &DeliveryHost) {
+    let child = "jrun-continued";
+    let peer_id = "second-task";
+    let mut peer = host.task(TASK_ID);
+    peer.id = peer_id.into();
+    locked(&host.tasks).insert(peer.id.clone(), peer);
+    let mut state = held_pr_state(fx, host, child, json!({"task_ids":[TASK_ID,peer_id]}));
     locked(&host.run_states).insert(RUN_ID.into(), state.clone());
     let mut request = batch_merge_input(fx);
     request["run_id"] = json!(child);
@@ -1718,6 +1722,20 @@ fn a_continued_batch_rechecks_the_published_head_and_each_hold(fx: &Fixture, hos
     ));
     assert!(fx.merge_requests().is_empty());
     locked(&host.tasks).get_mut(peer_id).unwrap().hold = None;
+    locked(&host.tasks)
+        .get_mut(peer_id)
+        .unwrap()
+        .tags
+        .push("stale-review".into());
+    assert!(matches!(
+        action_err(host, "git_merge", &request),
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::EvidenceStale,
+            ..
+        }
+    ));
+    assert!(fx.merge_requests().is_empty());
+    locked(&host.tasks).get_mut(peer_id).unwrap().tags.clear();
     action_ok(host, "git_merge", &request);
     assert_eq!(fx.merge_requests(), squash(&fx.candidate));
 }

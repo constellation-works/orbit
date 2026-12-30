@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::attribution::ship_done_attribution;
-use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
-use crate::executor::automation::merge_clearance::clear_merge;
+use crate::executor::automation::merge_clearance::{clear_merge, unread_task_refusal};
 use crate::executor::automation::review::normalize_review_decision;
 use crate::executor::automation::vcs::candidate::{
     base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
@@ -49,7 +49,7 @@ pub(in crate::executor::automation::vcs) fn resolve_permitted_merge<H: HostEnvir
 }
 
 pub(in crate::executor::automation) fn git_merge<
-    H: RunLifecycle + HostEnvironment + Sync + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Sync + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -74,7 +74,7 @@ pub(in crate::executor::automation) fn git_merge<
             if let Some(held) = local_completion_hold(host, input, batch_id, &batch_tasks)? {
                 return Ok(held);
             }
-            super::local::merge_batch_worktree_into_base(host, input, &batch_tasks)
+            super::local::merge_batch_worktree_into_base(host, input, batch_id, &batch_tasks)
         }
         "pr_merge"
             if batch_tasks
@@ -105,6 +105,39 @@ pub(super) fn check_standing_holds<H: RunLifecycle + ?Sized>(
                 refusal: DeliveryRefusal::CompletionHeld,
                 message: format!(
                     "task {} still needs an operator decision before merging",
+                    task.id
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Re-read task meaning and effective review policy after waiting. The
+/// authenticated host checks both captured and current policy on this head.
+pub(super) fn recheck_held_delivery<H: RunLifecycle + ReviewGate + ?Sized>(
+    host: &H,
+    batch: &str,
+    tasks: &[orbit_types::task::Task],
+    head: &str,
+) -> Result<(), OrbitError> {
+    for task in tasks {
+        let current = host
+            .get_task(&task.id)
+            .map_err(|error| unread_task_refusal(&task.id, &error))?;
+        if current.job_run_id.as_deref() != Some(batch)
+            || !matches!(current.status, TaskStatus::InProgress | TaskStatus::Review)
+            || current.github_pr_number() != task.github_pr_number()
+        {
+            return Err(changed_delivery());
+        }
+        check_standing_holds(host, std::slice::from_ref(&current))?;
+        if head.is_empty() || !host.security_state_review_ready(&current, head)? {
+            return Err(OrbitError::DeliveryRefused {
+                cause: None,
+                refusal: DeliveryRefusal::EvidenceStale,
+                message: format!(
+                    "task {} needs a current review of the held candidate before merging",
                     task.id
                 ),
             });
@@ -240,7 +273,7 @@ fn local_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
     })))
 }
 
-pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
+pub(super) fn merge_batch_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -296,16 +329,6 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         }
     }
 
-    // Check that ALL tasks are in Review or Done status
-    for task in &batch_tasks {
-        if !matches!(task.status, TaskStatus::Review | TaskStatus::Done) {
-            return Err(OrbitError::Execution(format!(
-                "task '{}' must be in Review or Done before merge_batch_pr; current status is {}",
-                task.id, task.status
-            )));
-        }
-    }
-
     ensure_branch_fresh_against_base(
         &host.run_settings().execution.delivery,
         &workspace_path,
@@ -328,7 +351,8 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     // This strategy completes the whole batch even without a completion
     // input. A recorded hold outlives a later configuration change.
     check_standing_holds(host, &batch_tasks)?;
-    if let Some(state) = held_delivery_state(host, input, batch_id, &batch_tasks)?
+    let held = held_delivery_state(host, input, batch_id, &batch_tasks)?;
+    if let Some(state) = &held
         && (state.pipeline["push"]["local_sha"].as_str() != Some(reviewed_head_sha.as_str())
             || state.pipeline["pr_open"]["pr_number"].as_str() != Some(pr_number.as_str())
             || state.pipeline["pr_open"]["base"].as_str() != Some(base.as_str())
@@ -350,7 +374,7 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         if let Some(hold) = evaluate_completion_hold(rules, &batch_tasks, &changed, batch_id)? {
             let ids = batch_tasks
                 .iter()
-                .filter(|task| task.status == TaskStatus::Review)
+                .filter(|task| matches!(task.status, TaskStatus::InProgress | TaskStatus::Review))
                 .map(|task| task.id.clone())
                 .collect::<Vec<_>>();
             record_completion_hold(host, &ids, &hold)?;
@@ -361,6 +385,17 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
             });
         }
     }
+    // Record a matching rule for every unfinished task first. A task
+    // still in progress remains ineligible for an actual PR merge.
+    for task in &batch_tasks {
+        if !matches!(task.status, TaskStatus::Review | TaskStatus::Done) {
+            return Err(OrbitError::Execution(format!(
+                "task '{}' must be in Review or Done before merge_batch_pr; current status is {}",
+                task.id, task.status
+            )));
+        }
+    }
+
     let mut unreported = UnreportedChecks::new();
     let status = batch.checked_head(&view)?;
     let state = checked_pr_state(
@@ -420,6 +455,9 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         Err(stale) => stale,
     })?;
     let send_merge = pr::merger(host)?;
+    if held.is_some() {
+        recheck_held_delivery(host, batch_id, &batch_tasks, &reviewed_head_sha)?;
+    }
     let response = send_merge(request, clear_merge(host, &task_ids)?)?;
     batch.confirm(&view, &response)?;
 

@@ -130,7 +130,7 @@ Release the hold with `orbit task update <task-id> --release-hold`. What happens
 
 - **The clock needs the original checkpoints.** It resumes a stopped merge with the recorded worktree and committed or published head. A local candidate must still fast-forward the base. If the checkpoints are missing, inspect the run before deciding whether to resume manually.
 - **A manual resume takes precedence.** The clock skips a held run once it has a retry, even if someone cancelled the retry. Two live retries cannot share the same worktree. A new hold stops the resumed merge again.
-- **Everything is read again.** The merge needs the same reviewed head, a current base, green checks and no matching `completion.hold` rule. A head that changed or a check that turned red stops it, as it would without the hold.
+- **Everything is read again.** The merge needs the same reviewed head, a current base, green checks and no matching `completion.hold` rule. Manual and automatic retries recheck the required review for every task immediately before merging. A changed candidate, a stale review or a failed check stops the merge. If the local base has diverged, Orbit leaves the candidate in its worktree for validation on the new base.
 - **A required check must have passed.** The owner's pass leaves a pull request without a passed required check to you. Merge it with the land action.
 - **The wait costs nothing.** It spends no landing retry, and a resumed run gets a new completion deadline. `orbit job resume` is refused while the hold stands.
 - **The review stays valid** for the head it covers, however long the wait lasts. Setting or releasing the hold, during the review or after it, does not change that.

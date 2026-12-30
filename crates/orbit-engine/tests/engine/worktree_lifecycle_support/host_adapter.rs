@@ -665,6 +665,16 @@ impl_test_host! {
 
 impl_test_host! {
     impl ReviewGate for LifecycleHost {
+        fn security_state_review_ready(
+            &self,
+            task: &orbit_types::task::Task,
+            head: &str,
+        ) -> Result<bool, OrbitError> {
+            Ok(!orbit_types::task::requires_security_state_review(&task.tags)
+                && !task.tags.iter().any(|tag| tag == "stale-review")
+                && head.len() == 40)
+        }
+
         fn claim_execution_context(
             &self,
         ) -> Result<orbit_engine::ClaimExecutionContext, OrbitError> {

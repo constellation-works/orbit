@@ -139,8 +139,8 @@ pub trait ReviewGate: Send + Sync {
 
     // ── Before-PR review coverage [ORB-11333] ───────────────────────────
 
-    /// Check the authenticated passing review on the exact head for a task
-    /// that requires security-state review. Hosts with no evidence refuse it.
+    /// Check the exact head against current and captured review policy,
+    /// including mandatory security review. Unsupported hosts refuse it.
     fn security_state_review_ready(
         &self,
         _task: &orbit_types::task::Task,
