@@ -470,6 +470,63 @@ fn predicative_and_plural_open_policy_phrasing_holds() {
     assert_public_hold(&workspace, &plural, "the ownership policy");
 }
 
+fn policy_holds_stay_scoped_to_the_stated_choice() {
+    let workspace = Workspace::new();
+
+    for (description, message) in [
+        (
+            "Report whether unsettled test expectations after the refactor can exercise \
+             the existing retry policy.",
+            "a temporal preposition inside the subject phrase must not hold",
+        ),
+        (
+            "Keep the retry policy; only unsettled test expectations can be edited.",
+            "a policy stated in an earlier clause must not hold",
+        ),
+        (
+            "The retry and timeout policies remain undecided. \
+             Preserve the current retry and timeout policies.",
+            "a later resolution of the same plural policies must not hold",
+        ),
+        (
+            "No policies are undecided.",
+            "a negated plural policy reading must not hold",
+        ),
+    ] {
+        let task = filed(&workspace, description);
+        assert_no_consequential_hold(&assess(&workspace, &task, json!([])), message);
+        assert_public_clear(&workspace, &task);
+    }
+
+    for (description, message) in [
+        (
+            "The retry policy remains unsettled after the refactor until callers can choose.",
+            "a predicative choice before a subordinate clause must hold",
+        ),
+        (
+            "Keep the test expectations; the retry policy is still unsettled whenever \
+             callers can choose.",
+            "a predicative choice in the marker's own clause must hold",
+        ),
+        (
+            "The retry and timeout policies remain undecided.",
+            "a plural-only open policy choice must hold",
+        ),
+        (
+            "Leave the retry policies still unsettled whenever callers can choose.",
+            "a plural policy noun before an adverb and the marker must hold",
+        ),
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            message,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+}
+
 fn filed(workspace: &Workspace, description: &str) -> Task {
     task::add_task(
         &workspace.runtime,
@@ -609,4 +666,5 @@ crate::scenario_table!(
     unprefixed_markdown_table_rows_do_not_share_resolution_cues,
     unrelated_undecided_subject_does_not_hold_ownership,
     predicative_and_plural_open_policy_phrasing_holds,
+    policy_holds_stay_scoped_to_the_stated_choice,
 );

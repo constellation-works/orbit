@@ -45,7 +45,7 @@ const CLAUSE_VERBS: [&str; 21] = [
     "could", "will", "would", "shall", "should", "may", "might", "must",
 ];
 
-const CHOICE_OR_LINK_WORDS: [&str; 29] = [
+const CHOICE_OR_LINK_WORDS: [&str; 28] = [
     "choice",
     "choices",
     "decision",
@@ -62,7 +62,6 @@ const CHOICE_OR_LINK_WORDS: [&str; 29] = [
     "settings",
     "behavior",
     "behaviour",
-    "policies",
     "of",
     "about",
     "on",
@@ -77,12 +76,14 @@ const CHOICE_OR_LINK_WORDS: [&str; 29] = [
     "with",
 ];
 
-/// Conjunctions that open a following clause ("undecided until the team can
-/// agree"). They are not the start of an attributive noun phrase, including
-/// when earlier tokens in that span were already counted.
-const SUBORDINATING_CONJUNCTIONS: [&str; 12] = [
-    "because", "until", "while", "since", "unless", "although", "though", "before", "after", "as",
-    "whereas", "once",
+/// Conjunctions that open a following clause ("undecided at present because
+/// ..."). They are not the start of an attributive noun phrase, including
+/// when earlier tokens in that span were already counted. `after`, `before`,
+/// `since` and `until` are left out: after a noun they also read as
+/// prepositions ("test expectations after the refactor"), so they count only
+/// as the first token.
+const SUBORDINATING_CONJUNCTIONS: [&str; 8] = [
+    "because", "while", "unless", "although", "though", "as", "whereas", "once",
 ];
 
 const NON_ATTRIBUTIVE_STARTS: [&str; 35] = [
@@ -95,9 +96,10 @@ const NON_ATTRIBUTIVE_STARTS: [&str; 35] = [
 /// Same-sentence phrases that cancel an ownership or policy reading.
 /// "ordinary implementation" keeps a naming policy that the spec already
 /// classifies as an implementer choice from holding.
-const OWNERSHIP_NEGATIONS: [&str; 6] = [
+const OWNERSHIP_NEGATIONS: [&str; 7] = [
     "no ownership",
     "no policy",
+    "no policies",
     "not an ownership",
     "not a policy",
     "not undecided",
@@ -377,7 +379,7 @@ fn modifies_unrelated_subject(lower: &str, at: usize, end: usize) -> bool {
             continue;
         }
         if contains_term(&token, "ownership")
-            || contains_term(&token, "policy")
+            || mentions_policy(&token)
             || token.ends_with("'s")
             || CHOICE_OR_LINK_WORDS.contains(&token.as_str())
         {
@@ -403,8 +405,13 @@ fn modifies_unrelated_subject(lower: &str, at: usize, end: usize) -> bool {
 }
 
 fn preceded_by_choice_or_copula(before: &str) -> bool {
+    // A noun or copula in an earlier clause says nothing about this marker.
+    let clause = before.rsplit(CLAUSE_PUNCT).next().unwrap_or(before);
     let mut scanned = 0;
-    for raw in before.split_whitespace().rev() {
+    for raw in clause.split_whitespace().rev() {
+        if raw.ends_with('-') {
+            break;
+        }
         let token = normalize_token(raw);
         if token.is_empty() {
             continue;
@@ -417,7 +424,7 @@ fn preceded_by_choice_or_copula(before: &str) -> bool {
         if scanned > 3 {
             break;
         }
-        if contains_term(&token, "ownership") || contains_term(&token, "policy") {
+        if contains_term(&token, "ownership") || mentions_policy(&token) {
             return true;
         }
         if OPEN_COPULAS.contains(&token.as_str()) {
@@ -451,7 +458,7 @@ fn ownership_choice_identity(lower: &str, name: &str) -> String {
     }
     let mut modifiers = Vec::new();
     for word in lower.split(|c: char| !c.is_alphanumeric() && c != '-') {
-        if word == "policy" {
+        if matches!(word, "policy" | "policies") {
             break;
         }
         if matches!(
@@ -484,7 +491,7 @@ fn ownership_choice_identity(lower: &str, name: &str) -> String {
 
 fn ownership_choice_name(lower: &str) -> Option<&'static str> {
     let ownership = contains_term(lower, "ownership");
-    let policy = contains_term(lower, "policy");
+    let policy = mentions_policy(lower);
     if !ownership && !policy {
         return None;
     }
@@ -841,6 +848,10 @@ fn push_sentence(current: &mut String, sentences: &mut Vec<String>) {
         sentences.push(sentence);
     }
     current.clear();
+}
+
+fn mentions_policy(text: &str) -> bool {
+    contains_term(text, "policy") || contains_term(text, "policies")
 }
 
 fn contains_term(haystack: &str, term: &str) -> bool {
