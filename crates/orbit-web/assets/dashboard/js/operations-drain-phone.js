@@ -207,11 +207,6 @@ function say(payload, scope) {
   return { words: sentence(payload, known), known };
 }
 
-/// The words the card leads with, for a view that says how the drain is.
-export function drainSentence(payload, scope) {
-  return say(payload, scope).words;
-}
-
 /// The section at the top of the card.
 export function drainPhoneNow(payload, scope) {
   const { words: { state, text, detail }, known } = say(payload, scope);
@@ -253,12 +248,8 @@ async function readLastEnd(read, job) {
 /// `repaint`. Only for the Drain page on screen, and no more often than the
 /// page refreshes.
 export function refreshDrainPhoneFacts(payload, scope, repaint) {
-  if (drainOnPhone() && drainPageShown()) refreshDrainSentenceFacts(payload, scope, repaint);
-}
-
-/// The same reads for a view that shows the sentence outside the card.
-export function refreshDrainSentenceFacts(payload, scope, repaint) {
-  if (document.hidden || payload?.host_unreachable || (!scope && isAggregateView())) return;
+  if (!drainOnPhone() || !drainPageShown()) return;
+  if (payload?.host_unreachable || (!scope && isAggregateView())) return;
   const read = readScope(payload, scope);
   if (facts.key !== read.key) facts = emptyFacts(read.key);
   // A second view of the same card waits for the read already under way.
@@ -297,11 +288,8 @@ export function refreshDrainSentenceFacts(payload, scope, repaint) {
 }
 
 /// What is said of a card whose readiness read did not answer.
-/// With `saidAbove`, the page has already said why: only the drain's part stays.
-export function drainUnansweredWords(error, hostName, workspaceId, { saidAbove = false } = {}) {
+function drainUnansweredWords(error, hostName, workspaceId) {
   const last = lastSaid && lastSaid.card === cardOf(hostName, workspaceId) && lastSaid.state !== "unknown" ? lastSaid : null;
-  // Said alone, the sentence has no cause before it to give "it" a subject.
-  if (saidAbove) return last ? `At ${readTime(last.at)} the drain was ${last.state}.` : "Whether a drain is running is not known.";
   const known = last ? ` At ${readTime(last.at)} it was ${last.state}.` : " Whether it is draining is not known.";
   return `${readFailureCause(error)}${known} ${error?.remedy || READ_RETRIES}`;
 }

@@ -4,9 +4,14 @@
 
 use orbit_core::app::task;
 use orbit_core::runtime::Run;
+use orbit_types::desktop::{
+    DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskFields,
+    DesktopTaskOperation, DesktopTaskRequest,
+};
 use orbit_types::task::{
-    CLAIM_REVOKED_EVENT, OPERATOR_TASK_CLOSED_EVENT, OPERATOR_TASK_REOPENED_EVENT, TaskRelation,
-    TaskRelationType, reopening_holds,
+    CLAIM_REVOKED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+    OPERATOR_TASK_CLOSED_EVENT, OPERATOR_TASK_REOPENED_EVENT, TaskRelation, TaskRelationType,
+    reopening_holds,
 };
 
 use super::*;
@@ -17,6 +22,8 @@ crate::scenario_table!(
     a_reopened_task_is_not_landed,
     only_a_standing_close_from_the_dashboard_is_taken_back,
     a_close_something_was_built_on_is_final,
+    a_close_a_task_in_another_workspace_built_on_is_final,
+    operator_reject_archive_and_desktop_end_the_hold_while_refused_writers_stay_refused,
     a_close_that_ended_a_claim_says_so,
     only_the_operator_reopens
 );
@@ -253,6 +260,329 @@ fn a_close_something_was_built_on_is_final() {
     let refused = reopen(&fx, &id).unwrap_err();
     assert!(refused.contains(&dependent), "{refused}");
     assert_eq!(fx.status(&id), Done);
+}
+
+fn a_close_a_task_in_another_workspace_built_on_is_final() {
+    let fx = Fixture::new();
+    let global_root = fx.runtime.base().global_root();
+    let other_root =
+        tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let other_orbit = other_root.path().join(".orbit");
+    std::fs::create_dir_all(&other_orbit).unwrap();
+    let other = orbit_core::composition::from_roots(&global_root, &other_orbit).unwrap();
+
+    let id = merged_in_review(&fx, 77);
+    let dependent = task::add_task(
+        &other,
+        task::TaskAddParams {
+            title: "Builds on another workspace task".into(),
+            description: "Needs the prerequisite in the first workspace.".into(),
+            plan: "Build on it.".into(),
+            status: Some(TaskStatus::Backlog),
+            relations: vec![TaskRelation {
+                relation_type: TaskRelationType::BlockedBy,
+                target: id.clone(),
+                regression: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    close(&fx, &id);
+    // Waiting in another workspace is not building on it.
+    reopen(&fx, &id).unwrap();
+    close(&fx, &id);
+
+    task::update_task_with_identity(
+        &other,
+        &dependent,
+        task::TaskUpdateParams {
+            status: Some(InProgress),
+            execution_summary: Some("Started in the other workspace.".into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let refused = reopen(&fx, &id).unwrap_err();
+    assert!(refused.contains(&dependent), "{refused}");
+    assert_eq!(fx.status(&id), Done);
+
+    // An unreadable dependent workspace bundle fails closed instead of
+    // silently permitting the reopen.
+    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+        &orbit_store::maintenance::task_registry::task_registry_path(&global_root),
+    )
+    .unwrap();
+    let envelope_path = registry
+        .find_task_binding(&dependent)
+        .unwrap()
+        .unwrap()
+        .canonical_path
+        .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
+    std::fs::write(&envelope_path, "not: [valid yaml\n").unwrap();
+    let unreadable = reopen(&fx, &id).unwrap_err();
+    assert!(
+        !unreadable.is_empty() && fx.status(&id) == Done,
+        "unreadable dependent must fail closed: {unreadable}"
+    );
+}
+
+fn reopened_in_review(fx: &Fixture, number: u64) -> String {
+    let id = merged_in_review(fx, number);
+    close(fx, &id);
+    reopen(fx, &id).unwrap();
+    assert_eq!(fx.status(&id), Review);
+    let history = task::get_task_history(fx.runtime.stored(), &id).unwrap();
+    assert!(reopening_holds(&history));
+    id
+}
+
+fn session_for(operator: bool) -> ToolSessionContext {
+    ToolSessionContext {
+        effective_capabilities: [if operator {
+            McpCapability::Operator
+        } else {
+            McpCapability::Agent
+        }]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    }
+}
+
+fn operator_reject_archive_and_desktop_end_the_hold_while_refused_writers_stay_refused() {
+    let _env = orbit_common::test_env::scoped([
+        ("ORBIT_AGENT_NAME", None::<&str>),
+        ("ORBIT_AGENT_MODEL", None::<&str>),
+        ("ORBIT_MANAGED_RUN_CONTEXT", None::<&str>),
+        ("ORBIT_TASK_ACTOR_KIND", None::<&str>),
+    ]);
+    let fx = Fixture::new();
+
+    // 1. Dashboard reject: non-operator and bare reject_task stay refused;
+    // operator succeeds and ends the hold.
+    let id = reopened_in_review(&fx, 81);
+    let refused = press(
+        &fx.runtime,
+        false,
+        "reject",
+        &id,
+        task::DashboardAction::Reject {
+            id: id.clone(),
+            note: "Non-operator reject".into(),
+            comment: None,
+        },
+    )
+    .unwrap_err();
+    assert!(refused.contains("the operator reopened"), "{refused}");
+    let refused = task::reject_task(fx.runtime.host(), &id, "Automation reject".into(), None)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("the operator reopened"), "{refused}");
+    assert_eq!(fx.status(&id), Review);
+    press(
+        &fx.runtime,
+        true,
+        "reject",
+        &id,
+        task::DashboardAction::Reject {
+            id: id.clone(),
+            note: "Operator reject".into(),
+            comment: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(fx.status(&id), TaskStatus::Rejected);
+    assert!(!reopening_holds(
+        &task::get_task_history(fx.runtime.stored(), &id).unwrap()
+    ));
+
+    // 2. Plain archive (without force): non-operator stays refused;
+    // operator succeeds and ends the hold.
+    let id = reopened_in_review(&fx, 82);
+    let refused = press(
+        &fx.runtime,
+        false,
+        "archive",
+        &id,
+        task::DashboardAction::Archive {
+            id: id.clone(),
+            force: false,
+        },
+    )
+    .unwrap_err();
+    assert!(refused.contains("the operator reopened"), "{refused}");
+    assert_eq!(fx.status(&id), Review);
+    press(
+        &fx.runtime,
+        true,
+        "archive",
+        &id,
+        task::DashboardAction::Archive {
+            id: id.clone(),
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(fx.status(&id), TaskStatus::Archived);
+    assert!(!reopening_holds(
+        &task::get_task_history(fx.runtime.stored(), &id).unwrap()
+    ));
+
+    // 3. Decision answer reject by human operator succeeds and ends the hold.
+    let id = reopened_in_review(&fx, 83);
+    let current = task::get_task(fx.runtime.stored(), &id).unwrap();
+    let request = DecisionRequest::new(
+        id.clone(),
+        DecisionGate::ReviewApproval,
+        vec![
+            DecisionAnswer::plain("approve", "Approve", "Approve the task."),
+            DecisionAnswer::plain("reject", "Reject", "Reject the task."),
+        ],
+        DecisionBinding::for_task(&current, None),
+        "dashboard".into(),
+        Utc::now(),
+    );
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![request.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.runtime,
+        &request.id,
+        "reject",
+        Some("Rejected after reopening.".into()),
+        "operator".into(),
+        Some("dashboard".into()),
+    )
+    .unwrap();
+    assert_eq!(fx.status(&id), TaskStatus::Rejected);
+    assert!(!reopening_holds(
+        &task::get_task_history(fx.runtime.stored(), &id).unwrap()
+    ));
+
+    // 4. Desktop edit to rejected: agent stays refused; operator succeeds and ends the hold.
+    let id = reopened_in_review(&fx, 84);
+    let agent = session_for(false);
+    let operator = session_for(true);
+    let revision = task::desktop_task_snapshot(&fx.runtime, &id, &operator)
+        .unwrap()
+        .revision;
+    let edit_rejected = |request_id: &str| DesktopTaskRequest {
+        request_id: request_id.into(),
+        operation: DesktopTaskOperation::Edit {
+            id: id.clone(),
+            expected_revision: revision.clone(),
+            fields: DesktopTaskFields {
+                status: Some(TaskStatus::Rejected),
+                ..Default::default()
+            },
+        },
+    };
+    let refused = task::desktop_task_write(
+        &fx.runtime,
+        edit_rejected("agent-edit-rejected"),
+        None,
+        None,
+        &agent,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("the operator reopened"), "{refused}");
+    assert_eq!(fx.status(&id), Review);
+    task::desktop_task_write(
+        &fx.runtime,
+        edit_rejected("operator-edit-rejected"),
+        None,
+        None,
+        &operator,
+    )
+    .unwrap();
+    assert_eq!(fx.status(&id), TaskStatus::Rejected);
+    assert!(!reopening_holds(
+        &task::get_task_history(fx.runtime.stored(), &id).unwrap()
+    ));
+
+    // 5. Desktop review completion: agent stays refused; operator succeeds and ends the hold.
+    let id = fx.add_task("Desktop completion after reopen", Review, &[]);
+    let jobs = fx.runtime.stored().stores().jobs();
+    let run_id = jobs
+        .insert_job_run("delivery_pipeline", 1, Utc::now(), None, None)
+        .unwrap()
+        .run_id;
+    jobs.mark_job_run_running(&run_id, Utc::now(), std::process::id())
+        .unwrap();
+    jobs.finalize_job_run(&run_id, JobRunState::Success, Utc::now(), None)
+        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &id,
+        task::TaskUpdateParams {
+            tags: Some(vec!["no-diff-expected".into()]),
+            acceptance_criteria: Some(vec!["Done.".into()]),
+            execution_summary: Some("Outcome: success".into()),
+            job_run_id: Some(Some(run_id.clone())),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    close(&fx, &id);
+    reopen(&fx, &id).unwrap();
+    assert_eq!(fx.status(&id), Review);
+    let revision = task::desktop_task_snapshot(&fx.runtime, &id, &operator)
+        .unwrap()
+        .revision;
+    let complete_req = |request_id: &str| DesktopTaskRequest {
+        request_id: request_id.into(),
+        operation: DesktopTaskOperation::Review {
+            id: id.clone(),
+            expected_revision: revision.clone(),
+            complete: true,
+            verdict: DesktopReviewVerdict {
+                decision: DesktopReviewDecision::Accept,
+                rationale: "Accepted by operator.".into(),
+                criteria: vec![DesktopCriterionOutcome {
+                    criterion: "Done.".into(),
+                    met: true,
+                    evidence: vec!["execution_summary".into()],
+                }],
+                evidence: vec!["execution_summary".into()],
+                expected_run_id: Some(run_id.clone()),
+                expected_head: None,
+            },
+        },
+    };
+    task::desktop_task_write(
+        &fx.runtime,
+        complete_req("agent-desktop-complete"),
+        None,
+        None,
+        &agent,
+    )
+    .expect_err("agent cannot complete a task via desktop");
+    assert_eq!(fx.status(&id), Review);
+    task::desktop_task_write(
+        &fx.runtime,
+        complete_req("operator-desktop-complete"),
+        None,
+        None,
+        &operator,
+    )
+    .unwrap();
+    assert_eq!(fx.status(&id), Done);
+    assert!(!reopening_holds(
+        &task::get_task_history(fx.runtime.stored(), &id).unwrap()
+    ));
 }
 
 fn a_close_that_ended_a_claim_says_so() {

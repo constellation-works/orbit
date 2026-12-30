@@ -14,6 +14,7 @@
 //! Every forge answer is the fixture's; nothing reads a live task.
 
 use orbit_core::app::task::{self, MERGE_SETTLEMENT_REFUSED_EVENT};
+use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, MergedPullRequest, PullRequestBlockers, PullRequestIdentity,
 };
@@ -235,6 +236,34 @@ pub(super) fn session_update(
     .map(|outcome| outcome.value)
 }
 
+/// `orbit.task.update` on `task` through the operator's own session: one that
+/// names no agent and writes as a person.
+pub(super) fn persons_update(
+    fx: &Fixture,
+    task: &str,
+    mut fields: Value,
+) -> Result<(), OrbitError> {
+    fields["id"] = json!(task);
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Agent, McpCapability::Operator]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    let person = ActorIdentity::human("human:operator");
+    let runtime = orbit_core::runtime::with_actor(fx.runtime.clone(), person);
+    dispatch_tool(
+        &runtime,
+        "orbit.task.update",
+        fields,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session,
+    )
+    .map(|_| ())
+}
+
 pub(super) fn link_fields(number: u64, head: &str) -> Value {
     json!({"delivery_pr": number, "delivery_head": head})
 }
@@ -275,8 +304,29 @@ fn command_with(
 
 /// The operator's own `orbit task update` with `fields`, under the recorded
 /// operator override a test process stands in for a terminal with.
-fn operator_command(fx: &Fixture, task: &str, fields: Value) -> Result<(), OrbitError> {
+pub(super) fn operator_command(fx: &Fixture, task: &str, fields: Value) -> Result<(), OrbitError> {
     command_in(fx, &[("ORBIT_OPERATOR", "1")], task, fields)
+}
+
+/// [`operator_command`] for a caller that already holds the process's one
+/// environment scope: the operator's environment is given to the runtime.
+pub(super) fn operator_command_under_a_scope(
+    fx: &Fixture,
+    task: &str,
+    mut fields: Value,
+) -> Result<(), OrbitError> {
+    let vars = orbit_common::Env::capture()
+        .utf8_vars()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .chain([("ORBIT_OPERATOR".to_string(), "1".to_string())])
+        .collect::<Vec<_>>();
+    let runtime = orbit_core::test_support::with_runtime_env(
+        fx.runtime.clone(),
+        orbit_common::Env::from_vars(vars),
+    );
+    fields["id"] = json!(task);
+    fields[TASK_CLI_OPTIONS_PARAM] = json!({});
+    cli_update_task(&runtime, fields)
 }
 
 /// The authorization decisions recorded for the link operation, oldest first.

@@ -1,10 +1,10 @@
 //! Read-only publication proof for recovery, desktop review and settlement.
 
-use orbit_types::workflow::{RunCompletion, is_claimed_run, run_completion};
-
-use super::observation::{
-    authenticated_checkpoint, auto_fix_advanced_head, republished_by_own_recovery,
+use orbit_types::workflow::{
+    RunCompletion, is_claimed_run, pr_auto_fix_head_chain, run_completion,
 };
+
+use super::observation::{authenticated_checkpoint, republished_by_own_recovery};
 use super::*;
 use crate::app::run::TaskPort;
 use crate::app::run::get_job_run_backend;
@@ -444,8 +444,10 @@ pub(super) fn authenticate_publication_chain_with(
     let single_source = [source_id.to_string()];
     let push_lineage = held_retry_lineage.unwrap_or(&single_source);
     let history = task::given_or_read_history(rt.stored(), task_id, history)?;
-    let advanced = auto_fix_advanced_head(&history, push_lineage, number, head)?;
-    let head = advanced.as_str();
+    let chain = pr_auto_fix_head_chain(&history, number, head, |run_id| {
+        push_lineage.iter().any(|id| id == run_id)
+    })?;
+    let head = chain.last().map_or(head, String::as_str);
     // An incomplete before-landing review's failure handoff may have
     // pushed the reviewer's commit onto that head [ORB-25671]. Follow
     // only the push its own receipt attests; the remote, the pull request

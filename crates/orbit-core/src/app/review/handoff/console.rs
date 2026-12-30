@@ -252,6 +252,11 @@ fn distributed_claim_console_filtered_at(
         .map(|attempt| (attempt.handoff_id.as_str(), attempt))
         .collect::<HashMap<_, _>>();
 
+    let awaiting_cache = claims
+        .iter()
+        .any(|claim| claim.claim.phase == ExecutionClaimPhase::HandedOff)
+        .then(|| task::AwaitingApprovalCache::load(rt));
+
     let mut rows = Vec::with_capacity(claims.len());
     for claim in &claims {
         let facts = ClaimFacts::of(claim, now);
@@ -279,6 +284,19 @@ fn distributed_claim_console_filtered_at(
         let current = claim_is_current_on_task(rt.stored(), claim);
         row["current"] = serde_json::json!(current);
         row["recover_targets"] = claim_recover_targets_json(rt, claim, current)?;
+        // Set `awaiting_approval` only when the cache agrees with current local
+        // records so an absent, unreadable, or stale observation is never
+        // reported as proof that a recorded completion hold ended.
+        if facts.phase == ExecutionClaimPhase::HandedOff
+            && let Some(cache) = &awaiting_cache
+            && let (Ok(task), Ok(history)) = (
+                task::get_task(rt.stored(), &claim.claim.task_id),
+                task::get_task_history(rt.stored(), &claim.claim.task_id),
+            )
+            && let Some(awaiting) = cache.get_json(rt, &task, &history)
+        {
+            row["awaiting_approval"] = awaiting;
+        }
         rows.push(row);
     }
 

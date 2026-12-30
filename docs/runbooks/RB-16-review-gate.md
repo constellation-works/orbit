@@ -8,7 +8,7 @@ tags: [operations, review-gate, delivery]
 paths: ["crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/run/resume/source_repair/**", "crates/orbit-core/assets/jobs/task_pr_pipeline.yaml", "crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml", "crates/orbit-engine/src/executor/automation/vcs/delivery/failure/handoff.rs", "crates/orbit-engine/src/executor/automation/vcs/delivery/failure/ownership.rs"]
 related_features: [review-gate]
 related_artifacts: ["ORB-13989", "ORB-13992", "ORB-14194", "ORB-14849", "ORB-22808"]
-last_validated: 2026-11-27
+last_validated: 2026-12-29
 created_date: 2026-10-04
 ---
 
@@ -588,7 +588,8 @@ A candidate set with no cause evidence (no aggregate, no changed-file citation, 
 
 Logged infrastructure/transient failures use `workflow.ci_infrastructure_retry.max_attempts` (default 3 total reruns) and `workflow.ci_infrastructure_retry.backoff_seconds` (default 60, doubled between retries).
 
-- The budget survives watcher/completion restarts and unknown replies; the same provider attempt is never resent.
+- The reservation and budget survive watcher/completion restarts and unrecorded or unknown replies. With no recorded send outcome, the request is ambiguous: later polls observe the reservation but do not resend it. A recorded first `ci_check_rerun_send_failed` is different. After 60 seconds, a later poll may reauthenticate the unchanged plan and confirm the same workflow run attempt is still completed, then retry the request once under the original reservation. That retry adds no reservation and spends no additional rerun budget. If a fresh authenticated read shows a higher run attempt, Orbit observes it without sending; a second recorded send failure exhausts the reservation. See the [owner landing rerun record](./RB-39-owner-landing.md#rerun-budgets-log-cache-rate-limits-and-refusal-diagnostics) for the history fields and evidence.
+- The send retry is recovery of one failed request for the reserved run attempt. It does not create or count as a later provider run attempt. When a later run attempt itself fails as infrastructure, `max_attempts` and `backoff_seconds` still govern whether Orbit requests another rerun.
 - Candidate siblings prevent this recovery.
 - Exhaustion appends `ci_infrastructure_retry_exhausted`. `orbit task show` history shows it as `classification=transient` and `attempts=<n>`, and the task stays in review.
 - The existing completion deadline still bounds the wait.

@@ -1,6 +1,7 @@
 //! The dashboard's task writes and read models. Each calls the runtime
 //! method the dashboard's handler called before.
 
+use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     DASHBOARD_ACT_APPROVE, DASHBOARD_DECISION_ANSWER, DASHBOARD_PLUGIN_PAGE_ACTION,
@@ -283,7 +284,8 @@ fn apply(
             unnamed(),
         )),
         DashboardAction::Reject { id, note, comment } => screened(
-            task::reject_task(runtime.host(), &id, note, comment).map(ScreenedTaskWrite::from),
+            task::reject_task_with_identity(runtime.host(), &id, note, comment, unnamed())
+                .map(ScreenedTaskWrite::from),
         ),
         DashboardAction::Requeue {
             id,
@@ -440,8 +442,10 @@ pub(super) fn read(runtime: &Run, read: Read) -> Result<Outcome, OrbitError> {
                 delivery_attention,
                 run_branches,
             } = TaskJob(runtime).task_page_run_reads(&rows)?;
+            let awaiting_approval = task::awaiting_approval_state_map(runtime, &rows);
             let projection = TaskListProjection::new(runtime.host())
                 .with_delivery_attention(delivery_attention)
+                .with_awaiting_approval(awaiting_approval)
                 .with_run_branches(run_branches)
                 .with_riskiness(riskiness);
             rows.iter()
@@ -458,6 +462,17 @@ pub(super) fn read(runtime: &Run, read: Read) -> Result<Outcome, OrbitError> {
             let next = task::blocked_next_step(runtime, &row.task, &row.history);
             task::next_step_card(runtime.host(), runtime, &row.task, next, &step)
                 .map(Outcome::Answer)
+        }
+        Read::AwaitedApproval { id } => {
+            let task = task::get_task(runtime.stored(), &id)?;
+            let awaited = task::awaited_approval(runtime, &task)?;
+            Ok(Outcome::Answer(json!({
+                "awaited": awaited.map(|awaited| json!({
+                    "pull_request": awaited.pull_request,
+                    "head": awaited.head,
+                })),
+                "checked_at": Utc::now().to_rfc3339(),
+            })))
         }
     }
 }
@@ -483,6 +498,7 @@ fn pages(
                 delivery_attention,
                 run_branches,
             } = TaskJob(runtime).task_page_run_reads(&page.items)?;
+            let awaiting_approval = task::awaiting_approval_state_map(runtime, &page.items);
             let detail_row = render
                 .detail
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));
@@ -490,6 +506,7 @@ fn pages(
                 .map(|row| task::observe_dependency_status_index(runtime.stored(), [&row.task]));
             let projection = TaskListProjection::new(runtime.host())
                 .with_delivery_attention(delivery_attention)
+                .with_awaiting_approval(awaiting_approval)
                 .with_run_branches(run_branches)
                 .with_riskiness(render.riskiness.clone());
             let items = page

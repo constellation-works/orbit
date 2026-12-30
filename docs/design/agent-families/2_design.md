@@ -4,8 +4,8 @@ type: design
 title: "Agent Families — Design"
 owner: human
 created_date: 2026-05-15
-updated_date: 2026-12-27
-last_validated: 2026-10-29
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Draft
 feature: agent-families
 doc_role: design
@@ -29,7 +29,7 @@ Adding a family is still a cross-cutting change: executor assets, sandbox behavi
 
 Workspace config defines one concrete agent assignment under each agent `[crews.<name>]`: flat `model` and `provider` fields, with optional `effort`. A table with `kind = "human"` instead names an operator and accepts only `description` and `tags` alongside `kind`; agent dispatch refuses a human crew. A rendered activity input may select a named agent `crew` or a configured pool through `crew_config_key` (a `workflow.purpose_crews.<purpose>`, `workflow.<tier>_complexity_crews`, or final-recovery pool); a named `crew` beats the pool key, and without either, dispatch uses the run's resolved crew. Activity and job schemas reject the retired `role` key.
 
-`crates/orbit-config/src/raw.rs` owns the TOML shape, and `crates/orbit-config/src/resolved/crew.rs` materializes it into `Crew` values from `orbit-types`. Runtime loading rejects incomplete crews, retired `planner`/`implementer`/`reviewer` role sub-tables ([ORB-10620]) with guidance to write flat `model` and `provider` fields, and `[workflow].default_crew` values that do not name a defined crew. A retired `backend` key is accepted only as inert `cli` or rejected with migration guidance.
+`crates/orbit-config/src/raw.rs` owns the TOML shape, and `crates/orbit-config/src/resolved/crew.rs` materializes it into `Crew` values from `orbit-types`. Runtime loading rejects incomplete crews, retired `planner`/`implementer`/`reviewer` role sub-tables ([ORB-10620]) with guidance to write flat `model` and `provider` fields, and `[workflow].default_crew` values that do not name a defined crew. An undefined crew reference resolves to the typed `UnknownCrew` error carrying candidate crew names, preserved through config validation [ORB-42615]. A retired `backend` key is accepted only as inert `cli` or rejected with migration guidance.
 
 The built-in crew registry includes model-named crews for Claude (`opus`, `sonnet`, `haiku`, and `fable`) and Codex (`astra`, `sol`, `terra`, and `luna`), plus Antigravity (`neon`, `helium`, `hydrogen`, and `carbon`; [ORB-25944] added `carbon` and seeds it into the xhard pool when `agy` is detected), Grok (`grok`), Copilot (`copilot`), and Muse (`muse-ember`, `muse-spark`, `muse-wonder`, and `muse-wonder-full`). Built-in `argon` and `gemini-flash` crews were retired: explicit user `[crews.argon]` / `[crews.gemini-flash]` tables with `provider` and `model` keep working as custom crews, while bare references fail with typed migration guidance naming `neon`/`hydrogen`/`carbon`. The legacy Gemini CLI remains a recognized executor family but has no built-in crew; an operator must define a crew for it manually. Fresh `orbit init` config writes every built-in crew (seeding began as detected-provider-only in [ORB-10315]), sets `enabled = true` on crews whose provider CLI it detected and `enabled = false` on the rest, and chooses the first enabled crew as `[workflow].default_crew` (`opus`, `astra`, `neon`, `grok`, `copilot`, or `muse-ember`); interactive init lets the operator pick any enabled seeded crew by name instead, and never writes a `custom` crew.
 
@@ -93,5 +93,6 @@ Run records keep the two facts separate. `orbit run show` projects each complete
 - [ORB-24589] — shared the model-prefix inference table without changing public behavior.
 - [ORB-24739] — corrected the current family API description after dead-helper removal.
 - [ORB-25944] — added the built-in `carbon` Antigravity crew and seeded it into the xhard pool.
+- [ORB-42615] — carried the typed unknown-crew error with candidate names through config validation.
 
 Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

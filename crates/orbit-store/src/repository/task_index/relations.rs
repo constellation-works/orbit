@@ -105,6 +105,33 @@ impl TaskRegistryStore {
             .collect()
     }
 
+    /// Task IDs across every workspace registered on this machine whose
+    /// `relation_type` edge targets `target_task_id`, in ascending order.
+    pub fn relation_sources_for_target(
+        &self,
+        relation_type: TaskRelationType,
+        target_task_id: &str,
+    ) -> Result<Vec<String>, OrbitError> {
+        validate_orb_task_id(target_task_id)?;
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT source_task_id
+                 FROM task_bundle_relations
+                 WHERE relation_type = ?1 AND target_task_id = ?2
+                 ORDER BY source_task_id ASC",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(
+                params![relation_type_name(relation_type), target_task_id],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(sqlite_store_error)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)
+    }
+
     /// Reject a known-prefix relation target that neither the registry nor
     /// `accepted_ids` resolves.
     ///

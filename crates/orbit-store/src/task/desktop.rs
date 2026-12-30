@@ -110,7 +110,7 @@ impl TaskV2Store {
             let status = StatusWrite::To {
                 stored: &b,
                 to: p.status.unwrap_or(old_status),
-                answers_reopening: false,
+                answers_reopening: p.answers_reopening,
             };
             let mut pending = self.bundle_store.begin_pending_write(id, status)?;
             if let Some(v) = &p.fields.title {

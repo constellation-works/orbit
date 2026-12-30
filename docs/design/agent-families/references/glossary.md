@@ -2,7 +2,7 @@
 type: design
 summary: "Agent Families — Glossary"
 tags: ["agent-families"]
-last_validated: 2026-12-12
+last_validated: 2026-12-30
 created_date: 2026-05-15
 ---
 

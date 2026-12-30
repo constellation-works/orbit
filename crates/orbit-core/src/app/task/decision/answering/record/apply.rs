@@ -138,6 +138,7 @@ pub(super) fn apply_decision_answer(
         act_refusals,
         inputs,
         backlog_preflight,
+        answers_reopening,
     } = admission;
     let task_id = request.task_id.as_str();
     let via = provenance.unwrap_or("operator surface");
@@ -164,6 +165,7 @@ pub(super) fn apply_decision_answer(
                 act_refusals,
                 inputs,
                 backlog_preflight,
+                answers_reopening,
             },
         );
     }
@@ -274,6 +276,7 @@ pub(super) fn apply_decision_answer(
                         reason,
                         Some(comment),
                         false,
+                        answers_reopening,
                         resolution_history,
                     )?;
                     Ok(DecisionAnswerEffects {

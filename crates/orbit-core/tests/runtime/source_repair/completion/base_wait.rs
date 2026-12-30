@@ -373,6 +373,19 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     );
     let fresh = task::decision_request_shown(&f.runtime, &request.id, None).unwrap();
     assert_eq!(fresh["state"], "open", "{fresh}");
+    // The reader sees short words, which keep the condition; the record keeps its own.
+    assert_eq!(
+        request.answers[0].label,
+        "Requeue — resume the pull request"
+    );
+    let shown = &fresh["answers"][0];
+    assert_eq!(shown["label"], "Try again", "{fresh}");
+    let sentence = shown["consequence"].as_str().unwrap();
+    assert!(sentence.contains("every required check"), "{sentence}");
+    assert_eq!(fresh["answers"][1]["label"], "Leave it stopped", "{fresh}");
+    let action = fresh["human_action"].as_str().unwrap();
+    assert!(action.contains("press \"Try again\""), "{action}");
+    assert!(!action.contains("Requeue"), "{action}");
     assert_eq!(fresh["answers"][0]["id"], "done", "{fresh}");
     assert_eq!(
         recommendation(&f.runtime),

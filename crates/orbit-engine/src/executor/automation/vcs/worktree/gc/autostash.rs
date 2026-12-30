@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use super::state_file::{self, OBJECT_ID_LIMIT};
 use super::sweep::WorktreeGcReport;
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::{git_output, git_output_with_env, git_success};
+use crate::executor::automation::vcs::git::{git_output_bytes, git_output_with_env, git_success};
 use crate::executor::automation::vcs::worktree::rescue::WorktreeGcRecovery;
 
 /// The action of a worktree kept because such edits are not proven saved.
@@ -29,7 +29,36 @@ const NO_LAZY_FETCH: [(&str, &str); 1] = [("GIT_NO_LAZY_FETCH", "1")];
 
 /// The Git directory of the worktree at `path`.
 pub(super) fn admin_dir(env: &dyn VcsEnvironment, path: &Path) -> Result<PathBuf, OrbitError> {
-    git_output(env, path, &["rev-parse", "--absolute-git-dir"]).map(PathBuf::from)
+    git_directory(env, path, "--absolute-git-dir")
+}
+
+/// The directory `git rev-parse <query>` names in `path`, byte for byte: a
+/// path need not be UTF-8 and may end in a space, and one taken as trimmed
+/// text can name a directory that is not there, which reads as holding
+/// nothing.
+pub(super) fn git_directory(
+    env: &dyn VcsEnvironment,
+    path: &Path,
+    query: &str,
+) -> Result<PathBuf, OrbitError> {
+    let mut printed = git_output_bytes(env, path, &["rev-parse", query])?;
+    if printed.last() == Some(&b'\n') {
+        printed.pop();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+
+        Ok(PathBuf::from(std::ffi::OsString::from_vec(printed)))
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(printed)
+            .map(PathBuf::from)
+            .map_err(|error| {
+                OrbitError::Execution(format!("git rev-parse {query} is not UTF-8: {error}"))
+            })
+    }
 }
 
 /// Whether `admin` holds the state file `name`. Anything but a plain absence
@@ -110,6 +139,43 @@ pub(super) fn pin(
         location: reference,
         commit: commit.into(),
     })
+}
+
+/// For a worktree that stays: pin, on a deleting sweep, each commit holding
+/// edits that a merge or a rebase put aside, and report the first. One that
+/// cannot be proven saved is named in the detail.
+pub(super) fn retain(
+    env: &dyn VcsEnvironment,
+    repo: &Path,
+    path: &Path,
+    delete: bool,
+    report: &mut WorktreeGcReport,
+) {
+    let mut unsaved = None;
+    match admin_dir(env, path) {
+        Ok(admin) => {
+            for name in REBASE_FILES.into_iter().chain([MERGE_FILE]) {
+                let pinned = proven(env, path, &admin, name).and_then(|commit| match commit {
+                    Some(commit) if delete => pin(env, repo, &commit).map(Some),
+                    _ => Ok(None),
+                });
+                match pinned {
+                    Ok(recovery) => report.recovery = report.recovery.take().or(recovery),
+                    Err(reason) => unsaved = Some(reason),
+                }
+            }
+        }
+        Err(error) => unsaved = Some(format!("cannot look for put-aside edits: {error}")),
+    }
+    // That action's detail already says why the edits are not safe.
+    if report.action != UNSAVED_ACTION
+        && let Some(unsaved) = unsaved
+    {
+        report.detail = Some(match report.detail.take() {
+            Some(detail) => format!("{detail}; {unsaved}"),
+            None => unsaved,
+        });
+    }
 }
 
 /// Keep a worktree holding edits a merge put aside; a deleting sweep also pins

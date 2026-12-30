@@ -236,6 +236,32 @@ pub(crate) fn update_task(
     super::locked::update_task_with_context(rt, id, params, TaskUpdateContext::default())
 }
 
+/// Internal status transition that preserves the caller's operator identity
+/// (for example plain archival, which bypasses the lifecycle table while
+/// letting an operator end a reopening hold).
+pub(in crate::app::task) fn update_task_internal_with_identity(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    identity: TaskUpdateIdentity,
+) -> Result<Task, OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let operator = identity.is_operator();
+    super::locked::update_task_with_context(
+        rt,
+        id,
+        params,
+        TaskUpdateContext {
+            agent: identity.agent,
+            model: identity.model,
+            status_authority: StatusAuthority::Internal,
+            operator_decision_authority: operator,
+            unproven_caller: !operator,
+            ..Default::default()
+        },
+    )
+}
+
 /// Update a task for this process's own caller, held to the lifecycle.
 pub(crate) fn update_task_for_process(
     rt: &Run,

@@ -31,6 +31,8 @@ export function taskPilotWarningsFilter() { return pilotWarningsOnly; }
 let myWorkOnly = false;
 // "Waiting on you": open human-crew tasks plus tasks with open decisions.
 let waitingOnly = false;
+// "Waiting for you": tasks whose pull request needs only the operator's yes.
+let waitingForYouOnly = false;
 let waitingDecisionTaskIds = null;
 let waitingFetchAt = 0;
 let waitingFetchPending = false;
@@ -38,8 +40,8 @@ let waitingFetchPending = false;
 // an answered decision), so a read that began before it is dropped and redone.
 let waitingGeneration = 0;
 // Whether a filter only the browser applies (Not ready, My work, Waiting on
-// you) narrows the loaded rows. The server's section totals do not count it.
-export function browserTaskFilterActive() { return notReadyOnly || myWorkOnly || waitingOnly; }
+// you, Waiting for you) narrows the loaded rows. The server's section totals do not count it.
+export function browserTaskFilterActive() { return notReadyOnly || myWorkOnly || waitingOnly || waitingForYouOnly; }
 export function taskWaitsOnYou(t) {
   if (!isOpenTask(t)) return false;
   if (Array.isArray(t.open_decisions) && t.open_decisions.length) return true;
@@ -138,6 +140,7 @@ export function filterTasks(tasks, context, { quick = true } = {}) {
     if (pilotWarningsOnly && !taskReadiness.pilotWarnings(t).length) return false;
     if (myWorkOnly && !isMyWorkTask(t)) return false;
     if (waitingOnly && !taskWaitsOnYou(t)) return false;
+    if (waitingForYouOnly && !taskReadiness.isWaitingForYou(t)) return false;
     if (quickNarrows && !quickFilterMatches(t)) return false;
     return true;
   });
@@ -544,6 +547,7 @@ function renderChips(context) {
   const allOn = activeStatuses.size === statusOrder(context).length;
   const counts = statusCounts(context);
   const myWorkCount = taskList(context).filter(isMyWorkTask).length;
+  const waitingForYouCount = taskList(context).filter(taskReadiness.isWaitingForYou).length;
   for (const chip of container.querySelectorAll(".chip[data-status], .chip[data-role]")) {
     // Not pills: each of these is painted by its own renderer (the phone
     // trigger by renderPhoneTaskFilter), so the pill state never reaches it.
@@ -554,6 +558,7 @@ function renderChips(context) {
       ? notReadyOnly
       : chip.dataset.role === "pilot-warnings" ? pilotWarningsOnly
       : chip.dataset.role === "waiting" ? waitingOnly
+      : chip.dataset.role === "waiting-for-you" ? waitingForYouOnly
       : chip.dataset.role === "my-work" ? myWorkOnly
       : isAll ? allOn : activeStatuses.has(status);
     chip.classList.toggle("active", on);
@@ -566,6 +571,8 @@ function renderChips(context) {
     if (chip.dataset.role === "waiting") {
       // Updated even while its chip is hidden, unlike a status count that clears while its chip is off.
       count.textContent = String(waitingCountNow(context));
+    } else if (chip.dataset.role === "waiting-for-you") {
+      count.textContent = String(waitingForYouCount);
     } else if (chip.dataset.role === "my-work") {
       count.textContent = String(myWorkCount);
     } else {
@@ -574,7 +581,7 @@ function renderChips(context) {
       chip.setAttribute("aria-label", count.textContent ? `${label}, ${count.textContent}` : label);
     }
   }
-  renderPhoneTaskFilter(context, { activeStatuses, allOn, counts, myWorkCount });
+  renderPhoneTaskFilter(context, { activeStatuses, allOn, counts, myWorkCount, waitingForYouCount });
   paintWorkspaceFilter();
 }
 
@@ -613,6 +620,7 @@ function filterParams(context) {
   if (pilotWarningsOnly) sp.set("pilot", "warnings");
   if (myWorkOnly) sp.set("crew", "mine");
   if (waitingOnly) sp.set("waiting", "you");
+  if (waitingForYouOnly) sp.set("approval", "waiting");
   return sp;
 }
 
@@ -643,7 +651,7 @@ function sameFilterParams(query, context) {
   } else if (statusParam !== expected.get("status")) {
     return false;
   }
-  for (const key of ["ready", "pilot", "crew", "waiting"]) {
+  for (const key of ["ready", "pilot", "crew", "waiting", "approval"]) {
     if ((query.get(key) || "") !== (expected.get(key) || "")) return false;
   }
   return true;
@@ -708,7 +716,7 @@ export function applyTasksHashQuery(query, context, page = null) {
   // A link that only names a task (`#tasks?open=ID`) opens it under whatever
   // filter the operator already has; reading it as "no filter" would reset
   // the chips to their defaults.
-  if (open && !["status", "ready", "pilot", "crew", "waiting"].some((key) => query.has(key))) return;
+  if (open && !["status", "ready", "pilot", "crew", "waiting", "approval"].some((key) => query.has(key))) return;
   // A replay names the list already shown. Back fires popstate and then
   // hashchange for the address the router just normalized; the second must
   // not send the list to its first page and top.
@@ -731,6 +739,7 @@ export function applyTasksHashQuery(query, context, page = null) {
   pilotWarningsOnly = query.get("pilot") === "warnings";
   myWorkOnly = query.get("crew") === "mine";
   waitingOnly = query.get("waiting") === "you";
+  waitingForYouOnly = query.get("approval") === "waiting";
 }
 
 // Re-sync chip states after the hash changed them, including Back/Forward.
@@ -777,7 +786,7 @@ export function buildChips(context) {
   const chip = (text, attrs, quiet, title) => {
     const node = el("button", { class: `chip${quiet ? " chip-quiet" : ""}`, type: "button", "aria-description": title }, [
       el("span", { class: "chip-label", text }),
-      ...((attrs.status || attrs.role === "waiting" || attrs.role === "my-work") ? [el("span", { class: "chip-count" })] : []),
+      ...((attrs.status || attrs.role === "waiting" || attrs.role === "waiting-for-you" || attrs.role === "my-work") ? [el("span", { class: "chip-count" })] : []),
     ]);
     Object.assign(node.dataset, attrs);
     return node;
@@ -811,6 +820,10 @@ export function buildChips(context) {
   const waiting = chip("Waiting on you", { role: "waiting" }, true, "Open human-crew tasks and tasks with an open decision");
   waiting.classList.add("waiting-filter");
   waiting.addEventListener("click", () => { waitingOnly = !waitingOnly; navigateTasksHash(context); });
+  const waitingForYou = chip("Waiting for you", { role: "waiting-for-you" }, true, "Tasks whose pull request needs only your approval or merge");
+  waitingForYou.classList.add("waiting-for-you-filter");
+  waitingForYou.addEventListener("click", () => { waitingForYouOnly = !waitingForYouOnly; navigateTasksHash(context); });
+  secondary.prepend(waitingForYou);
   secondary.prepend(waiting);
   secondary.prepend(myWork);
   const allChip = chip("All", { role: "all" }, true);
@@ -835,7 +848,7 @@ export function buildChips(context) {
     type: "button",
     "aria-controls": "task-filter-more",
     "aria-expanded": "false",
-    "aria-description": "My work, Waiting on you, closed statuses, All, Not ready and Pilot warnings",
+    "aria-description": "My work, Waiting on you, Waiting for you, closed statuses, All, Not ready and Pilot warnings",
   }, [el("span", { text: "More" })]);
   more.addEventListener("click", () => {
     const open = more.getAttribute("aria-expanded") !== "true";
@@ -1277,6 +1290,16 @@ function buildPhoneTaskFilter(context) {
       },
     }),
     buildPhoneFilterOption({
+      label: "Waiting for you",
+      attrs: { role: "waiting-for-you" },
+      withCount: true,
+      onSelect: () => {
+        waitingForYouOnly = !waitingForYouOnly;
+        navigateTasksHash(context);
+        phoneTaskFilterMenu?.recordHref();
+      },
+    }),
+    buildPhoneFilterOption({
       label: "Not ready",
       attrs: { role: "not-ready" },
       onSelect: () => {
@@ -1308,7 +1331,7 @@ function buildPhoneTaskFilter(context) {
   return wrap;
 }
 
-function renderPhoneTaskFilter(context, { activeStatuses, allOn, counts, myWorkCount }) {
+function renderPhoneTaskFilter(context, { activeStatuses, allOn, counts, myWorkCount, waitingForYouCount }) {
   const button = $("task-filter-trigger");
   const list = $("task-filter-options");
   if (!button || !list) return;
@@ -1322,6 +1345,7 @@ function renderPhoneTaskFilter(context, { activeStatuses, allOn, counts, myWorkC
   const extras = [];
   if (myWorkOnly) extras.push("My work");
   if (waitingOnly) extras.push("Waiting on you");
+  if (waitingForYouOnly) extras.push("Waiting for you");
   if (notReadyOnly) extras.push("Not ready");
   if (pilotWarningsOnly) extras.push("Pilot warnings");
 
@@ -1378,6 +1402,7 @@ function renderPhoneTaskFilter(context, { activeStatuses, allOn, counts, myWorkC
       : role === "open" ? isDefaultStatuses
       : role === "my-work" ? myWorkOnly
       : role === "waiting" ? waitingOnly
+      : role === "waiting-for-you" ? waitingForYouOnly
       : role === "not-ready" ? notReadyOnly
       : role === "pilot-warnings" ? pilotWarningsOnly
       : false;
@@ -1391,6 +1416,8 @@ function renderPhoneTaskFilter(context, { activeStatuses, allOn, counts, myWorkC
     if (!optCount) continue;
     if (role === "waiting") {
       optCount.textContent = String(waitingCountNow(context));
+    } else if (role === "waiting-for-you") {
+      optCount.textContent = String(waitingForYouCount);
     } else if (role === "my-work") {
       optCount.textContent = String(myWorkCount);
     } else if (status) {
@@ -1607,6 +1634,7 @@ export function renderFilterSummary(context) {
   if (pilotWarningsOnly) parts.push("pilot warnings");
   if (myWorkOnly) parts.push(`my work (${myWorkCrewNames().join(", ") || "human crews"})`);
   if (waitingOnly) parts.push("waiting on you");
+  if (waitingForYouOnly) parts.push("waiting for you");
   if (isAggregateView()) {
     const workspaceIds = getSelectedWorkspaces();
     const activeIds = activeWorkspaceEntries().map((workspace) => workspace.id);

@@ -10,8 +10,9 @@
 //!   `workflow.ci_infrastructure_signatures` entry failed the job (landing
 //!   class transient), the provider stopped the job (`cancelled` or
 //!   `timed_out`, also transient), a configured dependency-handoff step
-//!   failed the job (transient in the log-free single-run case; otherwise
-//!   classified from its log), or the base fails the same check
+//!   failed the job (transient under the log-free rule of
+//!   `jobs::handoff_step_set`; otherwise classified from its log), or the
+//!   base fails the same check
 //!   (inherited);
 //! - **code**: the failure cites a file the head changed (its log, or the
 //!   failure annotations of a check outside a workflow), or the same check

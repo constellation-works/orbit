@@ -1,20 +1,21 @@
-// Orbit dashboard Work › For you: what waits for the operator, in words.
+// Orbit dashboard Work › For you: what waits for the operator, as steps.
 // Pure vanilla JS, split into ES modules with no build step.
 //
 // Lists the items whose `awaits` is `operator`, from every workspace the host
 // serves, whichever one is selected. The page asks for those alone, so no list
 // of other entries pushes one out, and gets the others as a count. The selected
 // workspace is read first, the rest by a second read after it: one read of
-// everything can run out of time on a busy workspace and lose it whole. An item
-// is a sentence, a muted line and one action; its kind, host and run are behind
-// it. Presses, answers and links are Attention's own. "Nothing waits" is said
-// only over a complete read.
+// everything can run out of time on a busy workspace and lose it whole.
+//
+// The list is worked through from the top. What stops other work comes first,
+// then the rest, the longest wait first. One entry is open, the first until the
+// operator opens another; entries that ask the same are one step. "Nothing
+// needs you" is said only over a complete read.
 
 import {
   bindRunLink,
-  captureWorkspaceVisit,
   el,
-  formatAge,
+  captureWorkspaceVisit,
   formatClock,
   formatDateTime,
   getHostRevision,
@@ -24,11 +25,13 @@ import {
   isHttpUrl,
   isMultiWorkspace,
   onClockZoneChange,
+  readFailureCause,
+  refusalText,
   relativeTime,
   setBadgeDescription,
   setRailCountText,
   syncNodes,
-  workspaceDisplayName, readFailureCause, readTime
+  workspaceDisplayName,
 } from './common.js';
 import {
   acknowledgedOf,
@@ -45,91 +48,112 @@ import {
 } from './attention.js';
 import {
   bindItemNavLink,
-  buildAttentionDetailParts,
-  buildNextPressButton,
-  canDismissCardWithoutOpenRequest,
   clearDecisionCardCache,
-  dismissClosedItem,
   isDismissedClosedItem,
   isNextPressActive,
   isWriteNext,
-  itemAgeText,
   linkHostFor,
 } from './attention-actions.js';
 import {
   attentionAsksChoice,
   attentionCause,
   attentionCauseSentence,
-  attentionSentence,
   attentionSubject,
   attentionSubjectKey,
   listed,
 } from './attention-words.js';
-import { bodyCoversIncidents, closingNode } from './for-you-closing.js';
-import { onDrainRead } from './operations-drain.js';
-import { onBannerPaint } from './notices.js';
-import { PHONE_SHEET_QUERY } from './task-shared.js';
+import { answering, cardBody, forgetCards } from './for-you-cards.js';
+import { bodyCoversIncidents, restNode } from './for-you-closing.js';
+import { forgetGroup, groupBody, startingGroup, startsInAList, startStepSentence } from './for-you-group.js';
+import { forYouSentence, forYouStepSentence, plural, spanText, stopsWork, waitedSeconds } from './for-you-words.js';
 
 const $ = (id) => document.getElementById(id);
 
 // A phone lies on a table with this page open. A read this old is made again
-// on the next dashboard tick, never while an item is open.
+// on the next dashboard tick, never in the middle of an answer.
 const REREAD_AFTER_MS = 5 * 60_000;
 // The read of every workspace is the dearer one, so it is made less often, as
 // is Attention's read behind its count in the rail.
 const REREAD_ELSEWHERE_AFTER_MS = 15 * 60_000;
 
-// A group of more than GROUP_MAX lines shows the first GROUP_SHOWN of them.
-const GROUP_MAX = 6;
-const GROUP_SHOWN = 5;
-
-// The item whose detail is open, or null.
-let openItemId = null;
-// Sentences of the groups shown whole.
-const wholeGroups = new Set();
-// Raised when a press or a decision load changes what an item shows.
+// The step and the entry that are open, by key. Once painted they stay open over
+// later reads, whatever sorts above them.
+let openStepKey = null;
+let openEntryKey = null;
+// Where the open step stood, so that the one after it opens when it is gone.
+let openStepAt = 0;
+// Items answered here, by id and state, until a read no longer carries them.
+const settled = new Set();
+// Raised when a press, an answer or a read of a card changes what it shows.
 let redraws = 0;
-// One-line transient status shown when a stale decision card closes or goes away.
-let staleNotice = null;
-let staleNoticeTimer = null;
-const STALE_NOTICE_MS = 15_000;
+// What became of the last answer: one line, until the next answer or until the
+// page is left.
+let told = null;
 
-function clearForYouNotice() {
-  clearTimeout(staleNoticeTimer);
-  staleNoticeTimer = null;
-  if (staleNotice !== null) {
-    staleNotice = null;
-    renderForYou();
-  }
+const settledKey = (item) => `${item.id}:${item.fingerprint || ""}`;
+
+/// `head` says what happened, `text` what follows. `action` leads on from the
+/// answer: a `label` with a `hash` or a `run`.
+function tell({ head = "", text = "", tone = "", action = null }) {
+  told = { head, text, tone, action };
+  redraws += 1;
 }
 
-function showForYouNotice(item, line) {
-  const prefix = item?.refs?.task_id ? `${item.refs.task_id}: ` : "";
-  staleNotice = `${prefix}${line}`;
-  clearTimeout(staleNoticeTimer);
-  staleNoticeTimer = setTimeout(() => {
-    staleNoticeTimer = null;
-    staleNotice = null;
-    renderForYou();
-  }, STALE_NOTICE_MS);
-  renderForYou();
-}
-
-function staleNoticeNode(text) {
-  const dismiss = el("button", {
-    class: "doctor-copy",
-    type: "button",
-    text: "dismiss",
-    "aria-description": "Hide this notice",
-  });
-  dismiss.addEventListener("click", clearForYouNotice);
-  const node = el("div", { class: "for-you-notice", role: "status" }, [
-    el("span", { class: "for-you-notice-text", text }),
-    dismiss,
-  ]);
-  node.dataset.key = "for-you-notice";
-  node.dataset.hash = text;
+/// One line about the page or the last answer: `head` says what happened.
+function lineNode(key, { head = "", text = "", tone = "", role = "status" }, action = null) {
+  const node = el("div", { class: `for-you-told${tone ? ` ${tone}` : ""}`, role }, [
+    el("p", {}, [head ? el("b", { text: head }) : null, head && text ? " " : null, text || null].filter(Boolean)),
+    action,
+  ].filter(Boolean));
+  node.dataset.key = key;
+  node.dataset.hash = JSON.stringify([head, text, tone]);
   return node;
+}
+
+function linkButton(label, onPress) {
+  const node = el("button", { class: "for-you-link", type: "button", text: label });
+  node.addEventListener("click", onPress);
+  return node;
+}
+
+function toldNode() {
+  const { action } = told;
+  const lead = !action ? null
+    : action.hash ? el("a", { class: "for-you-link", text: action.label })
+      : linkButton(action.label, () => { void takeBack(told); });
+  if (action?.hash) bindItemNavLink(lead, action.hash, action.item);
+  const node = lineNode("for-you-told", told, lead);
+  if (lead) lead.disabled = Boolean(told.busy);
+  node.dataset.hash = JSON.stringify([told.head, told.text, told.tone, told.busy]);
+  return node;
+}
+
+/// After an answer the focus goes to the entry that is open now, or to the line
+/// about the answer when none is left.
+function focusNext() {
+  const body = $("for-you-body");
+  const next = body.querySelector(".for-you-card") || body.querySelector(".for-you-told");
+  if (!next) return;
+  next.tabIndex = -1;
+  next.focus({ preventScroll: true });
+}
+
+/// Undo the last answer, and say in its place what became of that.
+async function takeBack(last) {
+  if (last.busy) return;
+  last.busy = true;
+  redraws += 1;
+  renderForYou();
+  try {
+    await last.action.run();
+    if (told === last) tell({ head: last.action.done });
+  } catch (error) {
+    if (told === last) tell({ head: "Nothing changed.", text: refusalText(error), tone: "bad" });
+  }
+  renderForYou();
+  focusNext();
+  void readSlot("near");
+  void readSlot("far");
 }
 
 // The page's two reads: `near` of the selected workspace, or of all in the
@@ -331,6 +355,7 @@ function forYouRead() {
       incidents: bodies.flatMap((body) => othersOf(body).incidents),
     },
     receivedAt: times.length ? Math.min(...times) : null,
+    failedAt: near?.settledAt || null,
     failure: near?.failure || null,
     busy: Boolean(near?.busy || far?.busy),
   };
@@ -372,103 +397,90 @@ function actionWeight(item) {
   return isWriteNext(item.next) ? 1 : 0;
 }
 
-/// The items as lines, one per subject, in the order of each subject's first
-/// item. `lead` is the item with the most useful action and speaks for the line;
-/// the `others` stand behind it, as they may hold something else to settle.
-function linesOf(items) {
+function since(items) {
+  return Math.min(...items.map((item) => Date.parse(item.since || "")).filter(Number.isFinite), Infinity);
+}
+
+/// The items as entries, one per subject. `lead` is the item with the most
+/// useful action and heads the entry; the `others` stand behind it, as they may
+/// hold something else to settle.
+function entriesOf(items) {
   const bySubject = new Map();
   for (const item of items) {
     const key = attentionSubjectKey(item);
     if (!bySubject.has(key)) bySubject.set(key, []);
     bySubject.get(key).push(item);
   }
-  return [...bySubject.values()].map((group) => {
+  return [...bySubject].map(([key, group]) => {
     const lead = group.reduce((best, item) => (actionWeight(item) > actionWeight(best) ? item : best));
     const hosts = [...new Set(group.map((item) => item.host?.name || "A host"))].sort();
-    return {
-      lead,
-      others: group.filter((item) => item !== lead),
-      items: group,
-      severity: group[0].severity,
-      sentence: attentionSentence(lead, hosts),
-    };
+    return { key, lead, hosts, items: group, others: group.filter((item) => item !== lead), since: since(group) };
   });
 }
 
-/// The cause a line may share with others: the line holds one item, and nothing
-/// to answer or press here.
-function sharedCause(line) {
-  return line.items.length === 1 && actionWeight(line.lead) < 3 ? attentionCause(line.lead) : null;
-}
-
-/// Lines whose tasks wait for one same task become one line that opens it, where
-/// the first of them stood.
-function byCause(lines) {
-  const members = new Map();
-  for (const line of lines) {
-    const cause = sharedCause(line);
-    if (!cause) continue;
-    if (!members.has(cause.key)) members.set(cause.key, []);
-    members.get(cause.key).push(line);
+/// The entries as steps: those that ask the same are one, and so are those that
+/// wait for one same task. Work that stands still comes first, then the longest
+/// wait; what one press answers for several comes last.
+function stepsOf(entries) {
+  const startable = entries.filter((entry) => entry.items.length === 1 && startsInAList(entry.lead));
+  const byAsk = new Map();
+  for (const entry of entries) {
+    const alone = entry.items.length === 1;
+    const cause = alone && actionWeight(entry.lead) < 3 ? attentionCause(entry.lead) : null;
+    const ask = alone && startable.length > 1 && startsInAList(entry.lead) ? START_STEP : cause ? `cause:${cause.key}` : forYouSentence(entry.lead, entry.hosts);
+    if (!byAsk.has(ask)) byAsk.set(ask, { key: ask, cause, entries: [] });
+    byAsk.get(ask).entries.push(entry);
   }
-  return lines.flatMap((line) => {
-    const cause = sharedCause(line);
-    const waiting = cause ? members.get(cause.key) : [];
-    if (waiting.length < 2) return [line];
-    if (waiting[0] !== line) return [];
-    return [{
-      ...line,
-      cause,
-      waiting,
-      items: waiting.flatMap((member) => member.items),
-      sentence: attentionCauseSentence(cause, waiting.length),
-    }];
-  });
+  const order = (left, right) => (left.since === right.since ? 0 : left.since - right.since);
+  const steps = [...byAsk.values()].map((step) => ({
+    ...step,
+    entries: step.entries.sort(order),
+    since: Math.min(...step.entries.map((entry) => entry.since)),
+    stops: step.entries.some((entry) => entry.items.some(stopsWork)),
+  }));
+  const last = (step) => Number(step.key === START_STEP);
+  return steps.sort((left, right) => Number(right.stops) - Number(left.stops) || last(left) - last(right) || order(left, right));
 }
 
-// Kinds about a host, a notice or a resident. They stand below what is about
-// work, unless they are critical.
-const BESIDE_WORK = new Set(["host_unhealthy", "notice_open", "resident_stalled"]);
+/// The step whose entries one press answers.
+const START_STEP = "start";
 
-/// A failing check of the doctor stops no work, however severe it calls itself,
-/// unless it asks for a sign-in or says that work stands still.
-function stopsNoWork(item) {
-  return item.kind === "host_unhealthy" && item.detail?.cause === "doctor"
-    && item.detail.sign_in_needed !== true && item.detail.work_stopped !== true;
-}
-
-function groupRank(lines) {
-  if (lines.every((line) => line.items.every(stopsNoWork))) return 3;
-  if (lines[0].severity === "critical") return 0;
-  if (lines.some((line) => itemAction(line.lead).primary)) return 1;
-  return BESIDE_WORK.has(lines[0].lead.kind) ? 3 : 2;
-}
-
-/// The lines by their sentence, so that it is said once. A group with something
-/// critical comes first, then what is settled right here, then the rest of the
-/// work, then what is beside it; each by its most severe and then its longest
-/// waiting line, so age still lifts one.
-function groupsOf(lines) {
-  const bySentence = new Map();
-  for (const line of lines) {
-    if (!bySentence.has(line.sentence)) bySentence.set(line.sentence, []);
-    bySentence.get(line.sentence).push(line);
+/// Settles which step and entry are open: the operator's choice while it is
+/// there, else what now stands in its place.
+function placeOpen(steps) {
+  if (!steps.length) {
+    openStepKey = openEntryKey = null;
+    openStepAt = 0;
+    return;
   }
-  const groups = [...bySentence].map(([sentence, members]) => {
-    const since = members.flatMap((line) => line.items).map((item) => item.since).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
-    return { sentence, lines: members, severity: members[0].severity, since, rank: groupRank(members) };
-  });
-  return groups.sort((left, right) => left.rank - right.rank || compareItems(left, right));
+  // An entry alone in its step may be joined by others that ask the same.
+  let at = steps.findIndex((step) => step.key === openStepKey);
+  if (at < 0) at = Math.min(openStepAt, steps.length - 1);
+  const step = steps[at];
+  if (!step.entries.some((entry) => entry.key === openEntryKey)) openEntryKey = step.entries[0].key;
+  openStepKey = step.key;
+  openStepAt = at;
 }
 
-function isOpenLine(line) {
-  return line.items.some((item) => item.id === openItemId);
+function openStep(step, entry = step.entries[0]) {
+  openStepKey = step.key;
+  openEntryKey = entry.key;
+  forgetCards();
+  forgetGroup();
+  redraws += 1;
+  renderForYou();
+  const card = $("for-you-body").querySelector(".for-you-card");
+  if (!card) return;
+  card.focus({ preventScroll: true });
+  // An entry opened low on the screen would unfold out of sight.
+  const { top } = card.getBoundingClientRect();
+  if (top < 0 || top > window.innerHeight / 2) card.scrollIntoView({ block: "start" });
 }
 
 /// What a press or an answer of `item` calls back. Only the read that holds the
 /// item is made again.
 function itemHooksFor(item) {
-  const refreshItem = () => {
+  const refresh = () => {
     clearDecisionCardCache();
     const near = !hasElsewhere() || Boolean(heldRead("near")?.body?.items.some((held) => held.id === item.id));
     void readSlot(near ? "near" : "far");
@@ -476,26 +488,48 @@ function itemHooksFor(item) {
     if (near && !item.workspace?.id) void readSlot("far");
     void refreshAttention();
   };
+  const leave = (outcome) => {
+    settled.add(settledKey(item));
+    tell(outcome);
+    renderForYou();
+    focusNext();
+  };
   return {
     ...attentionActionHooks,
-    keepSelected: (id, settled) => { if (settled) openItemId = id; },
-    pressTitle,
-    pressLabel,
-    omitEmptyChoice: true,
-    onStaleDecision: (staleItem, line) => showForYouNotice(staleItem, line),
-    onDismissItem: (dismissed) => {
-      if (openItemId === dismissed.id) openItemId = null;
+    keepSelected: () => {},
+    redrawDetail: ({ focus } = {}) => {
       redraws += 1;
       renderForYou();
-      refreshItem();
+      if (focus) $("for-you-body").querySelector(focus)?.focus();
     },
-    refresh: refreshItem,
+    pressTitle,
+    answered: (_item, text, undo) => {
+      const run = undo && (() => undo.run().then(() => settled.delete(settledKey(item))));
+      leave({ head: text, action: undo && { ...undo, run } });
+      refresh();
+    },
+    onStaleDecision: (stale, line, request) => {
+      const task = stale.refs?.task_id;
+      const given = request?.resolution;
+      const label = given && request.answers?.find((one) => String(one.id) === String(given.answer_id))?.label;
+      const at = given?.answered_at ? ` at ${clockTime(given.answered_at)}` : "";
+      leave({
+        head: label ? "Somebody was faster." : "",
+        text: label
+          ? `“${label}” was answered${task ? ` for ${task}` : ""}${at}. Your answer changed nothing.`
+          : `${task ? `${task}: ` : ""}${line}`,
+        tone: "warn",
+        action: task ? { label: "Open the task", hash: `#tasks/${encodeURIComponent(task)}`, item: stale } : null,
+      });
+    },
+    onDismissItem: () => {
+      redraws += 1;
+      renderForYou();
+      refresh();
+    },
+    refresh,
+    reread: () => refreshForYou(),
   };
-}
-
-/// A step's button says what it does where Orbit's one word would not.
-function pressLabel(next) {
-  return next.tool === "orbit.task.recover" && next.input?.action === "requeue" ? "Start again" : undefined;
 }
 
 /// The question the card of a press asks: the row's own action by its label,
@@ -504,10 +538,6 @@ function pressTitle(item, alsoIndex) {
   const action = itemAction(item);
   if (alsoIndex == null && action.press) return `${`${action.label} ${item.refs?.task_id || ""}`.trim()}?`;
   return (alsoIndex == null ? item.next : item.next?.also?.[alsoIndex])?.summary || "";
-}
-
-function plural(n, word) {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 /// The one action of an item: `press` makes its next step, `open` unfolds the
@@ -567,17 +597,10 @@ function itemAction(item) {
   return task || { label: "See more", open: true };
 }
 
-function actionNode(item, action = itemAction(item)) {
-  const className = action.primary ? "action ship for-you-action" : "action for-you-action";
-  if (action.press) {
-    return buildNextPressButton(item, item.next, null, itemHooksFor(item), { label: action.label, className });
-  }
-  if (action.open) {
-    const button = el("button", { class: className, type: "button", text: action.label });
-    button.addEventListener("click", () => toggleItem(item.id));
-    return button;
-  }
-  const link = el("a", { class: className, text: action.label });
+/// The action of an item as its link, where it leads elsewhere.
+function withLink(item, action = itemAction(item)) {
+  if (action.press || action.open) return action;
+  const link = el("a", { class: "delivery-button", text: action.label });
   if (action.href) {
     link.href = action.href;
     link.target = "_blank";
@@ -587,198 +610,134 @@ function actionNode(item, action = itemAction(item)) {
   } else {
     bindItemNavLink(link, action.hash, item);
   }
-  return link;
+  return { ...action, node: link };
 }
 
-/// The muted facts of an item. A host belongs to no workspace: the one its
-/// check was read through is named only behind the line. `more` is how many
-/// other items a folded line stands for.
-function factNodes(item, prefix, more) {
-  const facts = [];
-  if (item.refs?.task_id) facts.push(el("span", { class: "mono", text: item.refs.task_id }));
-  const workspace = item.kind === "host_unhealthy" ? "" : item.workspace?.name || item.workspace?.id;
-  if (workspace) facts.push(el("span", { class: "for-you-name", text: workspace }));
-  const age = itemAgeText(item);
-  if (age) facts.push(el("span", { class: "mono", text: age, title: item.since ? `Since ${formatDateTime(item.since)}` : "" }));
-  const closes = item.expires_at && (!item.refs?.decision_id || attentionAsksChoice(item));
-  if (closes) {
-    facts.push(el("span", { text: `closes ${relativeTime(item.expires_at)}`, title: formatDateTime(item.expires_at) }));
-  }
-  if (more) facts.push(el("span", { class: "for-you-others", text: `+${more} more` }));
-  if (prefix && !closes) facts.push(el("span", { class: "for-you-name for-you-prefix", text: prefix }));
-  return facts;
+function dotted(parts) {
+  return parts.filter(Boolean).flatMap((part, index) => (index ? [" · ", part] : [part]));
 }
 
-function detailNode(item) {
-  const hooks = itemHooksFor(item);
-  const { head, facts, reason, decision, next } = buildAttentionDetailParts(item, hooks);
-  // The card of an open request asks the question itself, so the item's copy of
-  // it stands only until the card is read. Its buttons are the next step; where
-  // it has none to offer, the task's own controls are what is left.
-  const asked = decision?.querySelector(".decision-fields") && (item.kind === "decision_open" || item.kind === "act_open" || !attentionAsksChoice(item));
-  const detailActions = [];
-  if (decision && !attentionAsksChoice(item) && item.refs?.task_id) {
-    detailActions.push(actionNode(item, { label: "Open task", hash: `#tasks/${encodeURIComponent(item.refs.task_id)}` }));
-  }
-  if (canDismissCardWithoutOpenRequest(item)) {
-    const dismiss = el("button", {
-      class: "action for-you-action",
-      type: "button",
-      text: "Dismiss",
-      "aria-description": "Remove this card from the list",
-    });
-    dismiss.addEventListener("click", (event) => {
-      event.stopPropagation();
-      dismissClosedItem(item, hooks);
-    });
-    detailActions.push(dismiss);
-  }
-  return el("div", { class: "for-you-detail" }, [
-    asked ? null : reason,
-    decision,
-    decision ? null : next,
-    detailActions.length ? el("div", { class: "for-you-detail-actions" }, detailActions) : null,
-    facts,
-    head,
-  ].filter(Boolean));
+/// The muted line of an entry: its task, its place and how long it waits.
+/// An old read says how long it had waited `asOf` then.
+function metaNode({ lead }, asOf = null) {
+  const task = lead.refs?.task_id ? el("span", { class: "mono", text: lead.refs.task_id }) : null;
+  const host = lead.kind === "host_unhealthy";
+  const place = host ? lead.host?.name : lead.workspace?.name || lead.workspace?.id;
+  const waited = waitedSeconds(lead, asOf ?? Date.now());
+  const started = lead.since ? `since ${formatClock(new Date(lead.since), { seconds: false, zone: false })}` : "";
+  const time = host ? started : waited === null ? "" : `${asOf === null ? "waits" : "waited"} ${spanText(waited)}`;
+  const idle = host && lead.detail?.sign_in_needed === true && !stopsWork(lead) ? "nothing waits for it yet" : "";
+  // A deadline is said once it is near.
+  const left = lead.expires_at ? Date.parse(lead.expires_at) - Date.now() : Infinity;
+  const closes = left < 86_400_000 ? `closes ${relativeTime(lead.expires_at)}` : "";
+  return el("span", { class: "for-you-meta", title: lead.since ? `Since ${formatDateTime(lead.since)}` : null }, dotted([task, place, time, idle, closes]));
 }
 
-/// Another item of the same line: its sentence, and what it asks or offers.
-/// A line that names none of its tasks heads each with `heading` and `notes`,
-/// and sets `offerTask` so an unfolded item still links to its own task.
-function otherNode(item, heading = attentionSentence(item), notes = [], offerTask = false) {
-  const action = itemAction(item);
-  const parts = action.open ? buildAttentionDetailParts(item, itemHooksFor(item)) : null;
-  const openTask = parts && offerTask && item.refs?.task_id
-    ? actionNode(item, { label: "Open task", hash: `#tasks/${encodeURIComponent(item.refs.task_id)}` })
-    : null;
-  return el("section", { class: "for-you-other" }, [
-    el("h3", { class: "for-you-sentence", text: heading }),
-    ...notes,
-    item.kind === "host_unhealthy" && item.workspace?.name
-      ? el("span", { class: "for-you-subject", text: item.workspace.name })
-      : null,
-    ...(parts ? [parts.reason, parts.decision || parts.next, openTask] : [actionNode(item, action)]),
-  ].filter(Boolean));
+function stepMeta(step) {
+  const places = [...new Set(step.entries.map(({ lead }) => lead.workspace?.name || lead.host?.name).filter(Boolean))];
+  const waits = Number.isFinite(step.since) ? `the longest waits ${spanText((Date.now() - step.since) / 1000)}` : "";
+  return el("span", { class: "for-you-meta" }, dotted([places.join(", "), waits]));
 }
 
-/// The tasks behind a line for a shared cause, each by its title and facts.
-/// What all of them say is said once, above them.
-function waitingNodes(waiting) {
-  const sentences = waiting.map((member) => attentionSentence(member.lead));
-  const shared = sentences.every((sentence) => sentence === sentences[0]);
-  const note = (text) => el("span", { class: "for-you-subject", text });
+/// Inside a step of several the step says what they all ask, so an entry is
+/// headed by what it is about.
+function headNodes(entry, { inside = false, asOf = null } = {}) {
+  const { title } = attentionSubject(entry.lead);
+  const sentence = forYouSentence(entry.lead, entry.hosts);
   return [
-    shared ? el("p", { class: "for-you-subject", text: sentences[0] }) : null,
-    ...waiting.map(({ lead }, index) => otherNode(lead, attentionSubject(lead).title || lead.refs?.task_id, [
-      el("span", { class: "for-you-facts" }, factNodes(lead, "", 0)),
-      shared ? null : note(sentences[index]),
-    ].filter(Boolean), true)),
+    el("span", { class: "for-you-sentence", text: inside && title ? title : sentence }),
+    title && !inside ? el("span", { class: "for-you-subject", text: title }) : null,
+    metaNode(entry, asOf),
   ].filter(Boolean);
 }
 
-/// The workspace all the tasks behind a line wait in, or none where they differ.
-function sharedWorkspace(waiting) {
-  const [first, ...rest] = waiting.map((member) => member.lead.workspace);
-  return rest.every((workspace) => workspace?.id === first?.id) ? first : null;
-}
-
-/// `item` as a link to the task it waits for binds it: in that task's workspace,
-/// which the cause names where it is not the item's own.
-function awaitedIn(item, task) {
-  return task.workspace_id ? { ...item, workspace: { id: task.workspace_id } } : item;
-}
-
-/// One line. On its own it says its sentence; in a group its head has said it,
-/// and the line is a row that starts with what it is about. A line without a
-/// title keeps its action beside the sentence.
-function lineNode(line, grouped = false) {
-  const { lead, others, sentence, cause } = line;
-  const open = isOpenLine(line);
-  // A line for a shared cause is about the task waited for, not the first waiting.
-  const { title, prefix } = attentionSubject(cause ? { task: cause.task } : lead);
-  // Its sentence names that task, so the facts name none.
-  const about = cause ? { ...lead, refs: {}, expires_at: null, workspace: sharedWorkspace(line.waiting) } : lead;
-  const place = lead.workspace?.name || lead.host?.name || lead.id;
-  const facts = factNodes(about, prefix, open ? 0 : others.length);
-  const factsNode = facts.length ? el("span", { class: "for-you-facts" }, facts) : null;
-  const compact = !grouped && !title;
-  const toggle = el("button", { class: "for-you-open", type: "button", "aria-expanded": String(open) }, [
-    grouped ? null : el("span", { class: "for-you-sentence", text: sentence }),
-    title || grouped ? el("span", { class: "for-you-subject", text: title || place }) : null,
-    compact ? factsNode : null,
-  ].filter(Boolean));
-  toggle.addEventListener("click", () => toggleItem(open ? openItemId : lead.id));
-  let detail = null;
-  if (open && cause) {
-    detail = el("div", { class: "for-you-detail" }, waitingNodes(line.waiting));
-  } else if (open) {
-    detail = detailNode(lead);
-    detail.append(...others.map((item) => otherNode(item)));
-  }
-  let action = open ? null : actionNode(lead);
-  if (cause) {
-    action = actionNode(awaitedIn(lead, cause.task), { label: "Open task", hash: `#tasks/${encodeURIComponent(cause.task.task_id)}` });
-  }
-  const node = el(grouped ? "li" : "article", { class: `for-you-item severity-${line.severity || "low"}${compact ? " compact" : ""}` }, [
-    grouped ? toggle : el("h2", { class: "for-you-head" }, [toggle]),
-    compact ? action : el("div", { class: "for-you-foot" }, [factsNode, action].filter(Boolean)),
-    detail,
-  ].filter(Boolean));
-  node.dataset.key = lead.id;
-  node.dataset.hash = JSON.stringify([line.items, open, open || line.items.some(isNextPressActive) ? redraws : 0]);
-  return node;
-}
-
-/// The frame of a group: its head, its list and the control for the rest. It
-/// stays in place over redraws; `fillGroup` puts in what changes.
-function groupNode(group) {
-  const more = el("button", { class: "for-you-more", type: "button", "aria-expanded": "false" });
-  more.addEventListener("click", () => {
-    const list = more.previousElementSibling;
-    const shown = list.children.length;
-    wholeGroups.add(group.sentence);
-    renderForYou();
-    list.children[shown]?.querySelector(".for-you-open")?.focus();
-  });
-  const node = el("div", { class: "for-you-group" }, [
-    el("h2", { class: "for-you-head" }, [
-      el("span", { class: "for-you-sentence", text: group.sentence }),
-      " ",
-      el("span", { class: "for-you-group-count" }),
-    ]),
-    el("ul", { class: "for-you-rows", role: "list", "aria-label": group.sentence }),
-    more,
+/// A closed entry or step: a few words that open it.
+function rowNode(key, children, expanded, onOpen) {
+  const toggle = el("button", { class: "for-you-row", type: "button", "aria-expanded": String(expanded) }, [
+    el("span", {}, children),
+    el("span", { class: `for-you-chevron${expanded ? " down" : ""}`, "aria-hidden": "true" }),
   ]);
-  node.dataset.key = `group:${group.sentence}`;
-  node.dataset.hash = "";
+  toggle.addEventListener("click", onOpen);
+  const node = el("div", { class: "for-you-item" }, [toggle]);
+  node.dataset.key = key;
   return node;
 }
 
-function fillGroup(node, group) {
-  const [head, list, more] = node.children;
-  const whole = wholeGroups.has(group.sentence) || group.lines.length <= GROUP_MAX || group.lines.slice(GROUP_SHOWN).some(isOpenLine);
-  const shown = whole ? group.lines : group.lines.slice(0, GROUP_SHOWN);
-  node.className = `for-you-group severity-${group.severity || "low"}`;
-  head.lastElementChild.textContent = String(group.lines.length);
-  syncNodes(list, shown.map((line) => lineNode(line, true)));
-  more.hidden = whole;
-  more.textContent = `${group.lines.length - shown.length} more`;
+function closedNode(entry, step) {
+  const node = rowNode(`entry:${entry.key}`, headNodes(entry, { inside: step.entries.length > 1 }), false, () => openStep(step, entry));
+  node.dataset.hash = JSON.stringify(["closed", entry.items]);
+  return node;
 }
 
-/// Places `nodes` and fills the frames of `groups` among them.
-function syncForYou(body, nodes, groups) {
-  syncNodes(body, nodes);
-  const frames = new Map([...body.children].map((node) => [node.dataset.key, node]));
-  for (const group of groups) if (group.lines.length > 1) fillGroup(frames.get(`group:${group.sentence}`), group);
+function cardNode(entry, step) {
+  const { lead, others } = entry;
+  const nodes = [
+    el("div", { class: "for-you-head" }, headNodes(entry, { inside: step.entries.length > 1 })),
+    ...cardBody(lead, withLink(lead), itemHooksFor(lead)),
+    ...others.map((item) => el("section", { class: "for-you-also" }, [
+      el("h3", { class: "for-you-sentence", text: forYouSentence(item) }),
+      ...cardBody(item, withLink(item), itemHooksFor(item)),
+    ])),
+  ];
+  const node = el("section", { class: `for-you-card${step.stops ? " stops" : ""}`, tabindex: "-1", "aria-label": forYouSentence(lead, entry.hosts) }, nodes);
+  node.dataset.key = `entry:${entry.key}`;
+  node.dataset.hash = JSON.stringify(["open", entry.items, redraws, entry.items.some(isNextPressActive)]);
+  return node;
 }
 
-function toggleItem(id) {
-  openItemId = openItemId === id ? null : id;
-  renderForYou();
-  const node = openItemId && [...$("for-you-body").querySelectorAll(".for-you-item")].find((child) => child.dataset.key === id);
-  // An item opened low on the screen would unfold out of sight.
-  if (node && node.getBoundingClientRect().top > window.innerHeight / 2) node.scrollIntoView({ block: "start" });
+/// The entries one press can answer: closed a row, open one card for them all.
+function groupNodes(step, open) {
+  const sentence = startStepSentence(step.entries.length);
+  const head = [el("span", { class: "for-you-sentence", text: sentence }), stepMeta(step)];
+  const items = step.entries.map((entry) => entry.lead);
+  let node;
+  if (open) {
+    node = el("section", { class: "for-you-card", tabindex: "-1", "aria-label": sentence }, [
+      el("div", { class: "for-you-head" }, head),
+      ...groupBody(items, groupHooks),
+    ]);
+    node.dataset.key = `step:${step.key}`;
+  } else node = rowNode(`step:${step.key}`, head, false, () => openStep(step));
+  node.dataset.hash = JSON.stringify([open, items, open && redraws]);
+  return [node];
+}
+
+const groupHooks = {
+  redraw() {
+    redraws += 1;
+    renderForYou();
+  },
+  answered(started, refused) {
+    for (const item of started) settled.add(settledKey(item));
+    tell({
+      head: started.length ? `${plural(started.length, "task")} ${started.length === 1 ? "is" : "are"} in the queue.` : "Nothing started.",
+      text: refused.map(({ item, reason }) => `${item.refs.task_id} did not start: ${reason}`).join(" "),
+      tone: refused.length ? "warn" : "",
+    });
+    redraws += 1;
+    renderForYou();
+    focusNext();
+    clearDecisionCardCache();
+    void readSlot("near");
+    void readSlot("far");
+    void refreshAttention();
+  },
+};
+
+/// A step of several entries: its head, and once open its entries below it.
+function stepNodes(step) {
+  const open = step.key === openStepKey;
+  if (step.key === START_STEP) return groupNodes(step, open);
+  if (step.entries.length === 1) return [open ? cardNode(step.entries[0], step) : closedNode(step.entries[0], step)];
+  const sentence = step.cause
+    ? attentionCauseSentence(step.cause, step.entries.length)
+    : forYouStepSentence(step.entries[0].lead, step.entries.length);
+  const head = rowNode(`step:${step.key}`, [el("span", { class: "for-you-sentence", text: sentence }), stepMeta(step)], open, () => openStep(step));
+  head.dataset.hash = JSON.stringify([sentence, step.entries.map((entry) => entry.items), open]);
+  if (!open) return [head];
+  const inside = step.entries.map((entry) => (entry.key === openEntryKey ? cardNode(entry, step) : closedNode(entry, step)));
+  for (const node of inside) node.classList.add("inside");
+  return [head, ...inside];
 }
 
 function scopeName(scope) {
@@ -823,6 +782,13 @@ function gapsOf(read) {
   return parts;
 }
 
+/// Whether all that is missing is one host that did not answer.
+function silentOnly(read, gaps) {
+  const silent = new Set(read.bodies.flatMap((body) => [...unansweredHosts(body), ...acknowledgedOf(body)])
+    .map((host) => host.name || host.machine_id));
+  return gaps.length === 1 && silent.size === 1 && !read.pending && !read.lost;
+}
+
 /// Why, by place: each distinct cause once, however many kinds it cost.
 function gapCauses(read) {
   const causes = new Map();
@@ -834,68 +800,78 @@ function gapCauses(read) {
   return [...causes].map(([name, messages]) => [name, [...messages].join(" ")]);
 }
 
+/// What was not read, and that it may hold something for the operator. Its
+/// causes unfold behind it.
 function gapsNode(read, gaps, previous) {
-  const causes = gapCauses(read);
-  const line = el("span", { text: gaps.join(" · ") });
-  const node = causes.length
-    ? el("details", { class: "attention-degraded for-you-gaps" }, [
-      el("summary", { class: "attention-degraded-title" }, [line]),
-      el("ul", { class: "attention-degraded-list" }, causes.map(([name, text]) => el("li", { class: "attention-degraded-row" }, [
-        el("span", { class: "attention-degraded-scope", text: name }),
-        el("span", { class: "attention-degraded-message", text }),
-      ]))),
-    ])
-    : el("div", { class: "attention-degraded for-you-gaps" }, [el("div", { class: "for-you-gaps-line" }, [line])]);
-  if (causes.length) node.open = Boolean(previous?.open);
-  node.dataset.key = "for-you-gaps";
+  const causes = silentOnly(read, gaps) ? [] : gapCauses(read);
+  const key = "for-you-gaps";
+  if (read.pending && gaps.length === 1) return lineNode(key, { text: `${gaps[0]}…` });
+  const again = linkButton("Read it again", () => { void refreshForYou(); });
+  const node = lineNode(key, { head: `${gaps.join(". ")}.`, text: silentOnly(read, gaps) ? "It may hold something for you." : "Something for you may be missing.", tone: "warn" }, again);
+  if (causes.length) {
+    const details = el("details", { class: "for-you-causes" }, [
+      el("summary", { text: "Why" }),
+      el("ul", {}, causes.map(([name, text]) => el("li", { text: `${name}: ${text}` }))),
+    ]);
+    details.open = Boolean(previous?.querySelector("details")?.open);
+    node.appendChild(details);
+  }
   node.dataset.hash = JSON.stringify([gaps, causes]);
   return node;
 }
 
-function messageNode(key, className, lines, action = null) {
-  const node = el("div", { class: className }, [
-    ...lines.map(([lineClass, text]) => el("p", { class: lineClass, text })),
-    action,
-  ].filter(Boolean));
+function messageNode(key, lines) {
+  const node = el("div", { class: "for-you-state" }, lines.map(([lineClass, text]) => el("p", { class: lineClass, text })));
   node.dataset.key = key;
   node.dataset.hash = JSON.stringify(lines);
   return node;
 }
 
+/// The last read failed. What the page showed before stays below it, as text.
 function failureNode(read) {
   const cause = readFailureCause({ message: read.failure.message, networkFailure: read.failure.unanswered });
-  const retry = el("button", { class: "action for-you-action", type: "button", text: "Try again" });
-  retry.addEventListener("click", () => { void refreshForYou(); });
-  // The page does not promise a retry: with an item open it reads again only
-  // when asked, and **Try again** stands under these words.
-  const lines = [["for-you-message", cause]];
-  if (read.known) lines.push(["for-you-note", `Showing what was read at ${readTime(read.receivedAt)}.`]);
-  const node = messageNode("for-you-failure", "for-you-state for-you-failure", lines, retry);
-  node.setAttribute("role", "alert");
-  return node;
+  const old = read.known ? ` Below is what it showed at ${clockTime(read.receivedAt)}; you cannot answer until it is read again.` : "";
+  return lineNode("for-you-failure", {
+    head: `This page could not be read at ${clockTime(read.failedAt)}.`, text: `${cause}${old}`, tone: "bad", role: "alert",
+  }, linkButton("Read it again", () => { void refreshForYou(); }));
+}
+
+function clockTime(value) {
+  return formatClock(new Date(value), { seconds: false, zone: false });
 }
 
 function emptyNode(read, gaps) {
-  const at = formatClock(new Date(read.receivedAt), { seconds: false });
-  if (gaps.length || read.failure) {
-    return messageNode("for-you-empty", "for-you-state", [
-      ["for-you-message", "Nothing for you in what was read."],
-      ["for-you-note", read.pending ? "The other workspaces follow." : `Read at ${at}. The rest is not known.`],
+  if (gaps.length) {
+    return messageNode("for-you-empty", [
+      ["for-you-message", "Nothing for you in what was read"],
+      ["for-you-note", read.pending ? "The other workspaces follow." : `Read at ${clockTime(read.receivedAt)}.`],
     ]);
   }
   const hosts = new Set(read.bodies.flatMap(hostsOf).map((host) => host.machine_id || host.name)).size;
-  return messageNode("for-you-empty", "for-you-state", [
-    ["for-you-message", "Nothing waits for you."],
-    ["for-you-note", hosts > 1 ? `Read at ${at}. ${hosts === 2 ? "Both" : `All ${hosts}`} hosts answered.` : `Read at ${at}.`],
+  const where = hosts > 1 ? `, on ${hosts === 2 ? "both" : `all ${hosts}`} hosts` : "";
+  return messageNode("for-you-empty", [
+    ["for-you-message", "Nothing needs you"],
+    ["for-you-note", `Everything was read at ${clockTime(read.receivedAt)}${where}.`],
   ]);
 }
 
-function renderForYouCount(lines) {
+/// An entry of a read that is old: its words, with nothing to press.
+function oldNode(entry, asOf) {
+  const node = el("div", { class: "for-you-item for-you-old" }, headNodes(entry, { asOf }));
+  node.dataset.key = `old:${entry.key}`;
+  node.dataset.hash = JSON.stringify(entry.items);
+  return node;
+}
+
+function renderForYouCount(entries, steps = 0, { partly = false, old = false } = {}) {
+  const n = entries ? entries.length : 0;
   const count = $("for-you-count");
-  if (count) count.textContent = lines?.length ? String(lines.length) : "";
+  if (count) {
+    const things = `${plural(n, "thing")} ${n === 1 ? "needs" : "need"} you`;
+    count.textContent = n && !old ? `${things}${steps < n ? `, in ${plural(steps, "step")}` : ""}${partly ? ", maybe more" : ""}` : "";
+  }
   const rail = $("rail-count-for-you");
   if (!rail) return;
-  const n = lines ? lines.length : 0;
   if (n) setRailCountText(rail, String(n), String(n));
   else rail.textContent = "";
   rail.classList.toggle("alert", n > 0);
@@ -904,12 +880,9 @@ function renderForYouCount(lines) {
 
 function renderForYouMeta(read) {
   const meta = $("for-you-meta");
-  if (meta) {
-    meta.textContent = read.busy ? "Reading…" : read.known ? `Read ${formatAge(new Date(read.receivedAt))} ago` : "";
-    meta.title = read.known ? `Read at ${formatDateTime(new Date(read.receivedAt), { seconds: true })}` : "";
-  }
-  const refresh = $("for-you-refresh");
-  if (refresh) refresh.disabled = read.busy;
+  if (!meta) return;
+  meta.textContent = read.known && !read.failure ? `as of ${formatClock(new Date(read.receivedAt), { seconds: false, zone: false })}` : "";
+  meta.title = read.known ? `Read at ${formatDateTime(new Date(read.receivedAt), { seconds: true })}` : "";
 }
 
 export function renderForYou() {
@@ -920,46 +893,52 @@ export function renderForYou() {
   body.setAttribute("aria-busy", String(read.busy));
   if (read.failure?.unavailable && !read.known) {
     renderForYouCount(null);
-    syncNodes(body, [messageNode("for-you-unavailable", "for-you-state", [
+    syncNodes(body, [messageNode("for-you-unavailable", [
       ["for-you-message", "This host cannot say what waits for you."],
       ["for-you-note", "Its Orbit is older than this page. Upgrade Orbit there."],
     ])]);
     return;
   }
   const nodes = [];
-  // The drain's facts and its readiness land after the page does.
-  const closing = () => closingNode(read, renderForYou);
   if (read.failure) nodes.push(failureNode(read));
   if (!read.known) {
     renderForYouCount(null);
     if (!read.failure) {
-      nodes.push(messageNode("for-you-loading", "for-you-state", [
+      nodes.push(messageNode("for-you-loading", [
         ["for-you-message for-you-pending", "Reading what waits for you…"],
         ["for-you-note", "This can take a few seconds."],
       ]));
     }
-    nodes.push(closing());
     syncNodes(body, nodes);
     return;
   }
-  const mine = byCause(linesOf(read.items.filter((item) => waitsForOperator(item) && !isDismissedClosedItem(item))));
-  const groups = groupsOf(mine);
-  if (!mine.some(isOpenLine)) openItemId = null;
+  const entries = entriesOf(read.items.filter((item) => waitsForOperator(item) && !isDismissedClosedItem(item) && !settled.has(settledKey(item))));
+  const steps = stepsOf(entries);
+  if (read.failure) {
+    nodes.push(...steps.flatMap((step) => step.entries).map((entry) => oldNode(entry, read.receivedAt)), restNode(read));
+    renderForYouCount(entries, steps.length, { old: true });
+    syncNodes(body, nodes);
+    return;
+  }
+  placeOpen(steps);
   const gaps = gapsOf(read);
-  if (staleNotice) nodes.push(staleNoticeNode(staleNotice));
-  if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(":scope > .for-you-gaps")));
-  if (mine.length) nodes.push(...groups.map((group) => (group.lines.length > 1 ? groupNode(group) : lineNode(group.lines[0]))));
+  if (told) nodes.push(toldNode());
+  if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(':scope > [data-key="for-you-gaps"]')));
+  if (steps.length) nodes.push(...steps.flatMap(stepNodes));
   else nodes.push(emptyNode(read, gaps));
-  nodes.push(closing());
-  renderForYouCount(mine);
-  syncForYou(body, nodes, groups);
+  nodes.push(restNode(read));
+  renderForYouCount(entries, steps.length, { partly: gaps.length > 0 && !read.pending });
+  const onCard = Boolean(document.activeElement?.matches?.("#for-you-body .for-you-card"));
+  syncNodes(body, nodes);
+  // A card drawn again keeps the focus that a new one took on opening.
+  if (onCard) body.querySelector(".for-you-card")?.focus({ preventScroll: true });
 }
 
 /// Called when the view opens and on each dashboard tick while it is open: the
 /// selected workspace first, then the others, never both at once.
 export async function openForYou() {
   renderForYou();
-  const due = (entry, after) => !entry || (!entry.busy && (entry.expired || (!openItemId && Date.now() - entry.settledAt >= after)));
+  const due = (entry, after) => !entry || (!entry.busy && (entry.expired || (!answering() && !startingGroup() && Date.now() - entry.settledAt >= after)));
   const onScreen = () => Boolean($("for-you-body")?.offsetParent);
   const near = heldRead("near");
   if (due(near, REREAD_AFTER_MS)) await readSlot("near");
@@ -972,24 +951,27 @@ export async function openForYou() {
 
 export async function refreshForYou() {
   clearDecisionCardCache();
+  forgetCards();
+  forgetGroup();
   await readSlot("near");
   await readSlot("far");
 }
 
 export function wireForYouPanel() {
-  const repaintOnScreen = () => {
-    if ($("for-you-body")?.offsetParent) renderForYou();
-  };
-  onDrainRead(repaintOnScreen);
-  onBannerPaint(repaintOnScreen);
-  if (typeof window.matchMedia === "function") {
-    window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", repaintOnScreen);
-  }
-  $("for-you-refresh")?.addEventListener("click", () => { void refreshForYou(); });
   onAttentionRead(({ redraw }) => {
     if (redraw) redraws += 1;
     renderForYou();
   });
   onAttentionAct(expireReads);
+  // Once the page is left, the next visit starts at the top with nothing said.
+  window.addEventListener("hashchange", () => {
+    setTimeout(() => {
+      if ($("for-you-body")?.offsetParent) return;
+      told = openStepKey = openEntryKey = null;
+      openStepAt = 0;
+      forgetCards();
+      forgetGroup();
+    });
+  });
   onClockZoneChange(renderForYou);
 }

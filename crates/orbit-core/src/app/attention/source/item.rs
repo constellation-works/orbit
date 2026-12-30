@@ -1,15 +1,17 @@
 use orbit_common::governance::attention::cursor;
-use orbit_types::task::{DecisionGate, DecisionRequest, Task};
+use orbit_types::task::{DecisionGate, DecisionRequest, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task};
 use orbit_types::tool::{
     ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionDegraded, AttentionItem,
     AttentionKind, AttentionNext, AttentionSeverity, AttentionTask, AttentionWorkspace,
 };
 use serde_json::{Value, json};
+use url::Url;
 
 use super::subject::{self, Subject};
 use crate::app::attention::ATTENTION_AGE_BUMP_HOURS;
 use crate::app::attention::awaited_party::DECISION_AWAITS_OPERATOR;
 use crate::app::run::{ReviewHold, ReviewHoldKind};
+use crate::app::task;
 
 /// The task projection every attention item carries.
 pub(in crate::app::attention) fn attention_task(task: &Task) -> AttentionTask {
@@ -137,6 +139,14 @@ pub(in crate::app::attention) fn finalize_attention_item(
             state["act"] = json!(act);
         }
         state["decision_id"] = json!(request.id);
+        if item.kind == AttentionKind::DecisionOpen
+            && task::may_start_in_a_list(subject.runtime, subject.task, request)
+        {
+            item.detail["listed_start"] = json!({ "version": subject.task.updated_at });
+        }
+        if request.gate == DecisionGate::BlockTriage {
+            name_pull_request(&mut item, subject.task);
+        }
         if matches!(item.kind, AttentionKind::Blocked | AttentionKind::PilotHold) {
             item.cause.get_or_insert_default().decision_id = Some(request.id.clone());
         }
@@ -215,10 +225,39 @@ pub(super) fn decision_show_next(
     next
 }
 
+/// The recorded web address of pull request `number` on `task`, if one is
+/// stored. A task record takes any URL, and a page turns this one into a link,
+/// so only a web address on a `github-pr` ref is returned.
+pub(super) fn pull_request_url<'a>(task: &'a Task, number: &str) -> Option<&'a str> {
+    task.external_refs
+        .iter()
+        .rev()
+        .filter(|external_ref| {
+            external_ref.system == GITHUB_PR_EXTERNAL_REF_SYSTEM && external_ref.id == number
+        })
+        .filter_map(|external_ref| external_ref.url.as_deref())
+        .find(|page| Url::parse(page).is_ok_and(|page| matches!(page.scheme(), "http" | "https")))
+}
+
+/// Name the task's current pull request, and its page where that is recorded,
+/// so that a reader can open what the item asks a person to judge. A task
+/// record takes any URL, and a page turns this one into a link, so only a web
+/// address is named.
+pub(super) fn name_pull_request(item: &mut AttentionItem, task: &Task) {
+    let Some(number) = task.github_pr_number() else {
+        return;
+    };
+    item.refs["pr_number"] = json!(number);
+    if let Some(page) = pull_request_url(task, number) {
+        item.refs["pr_url"] = json!(page);
+    }
+}
+
 pub(super) fn review_hold_attention_item(
     subject: &Subject<'_>,
     kind: AttentionKind,
     hold: &ReviewHold,
+    operator: bool,
 ) -> AttentionItem {
     let mut also = Vec::new();
     if hold.kind == ReviewHoldKind::CompletionHold
@@ -233,9 +272,16 @@ pub(super) fn review_hold_attention_item(
     also.push(subject.show_next());
     // `next_tool` names the serving operation; store its family call.
     let mut hold_next = AttentionNext {
-        summary: hold.next_summary.clone(),
-        tool: hold.next_tool().map(str::to_owned),
-        input: hold.next_input(&subject.workspace.id, &subject.task.id),
+        summary: if hold.kind == ReviewHoldKind::DeliveryHold && !operator {
+            format!(
+                "An operator should inspect run {}. {}",
+                hold.run_id, hold.next_summary
+            )
+        } else {
+            hold.next_summary.clone()
+        },
+        tool: hold.next_tool(operator).map(str::to_owned),
+        input: hold.next_input(&subject.workspace.id, &subject.task.id, operator),
         command: hold.next_command(&subject.workspace.id, &subject.task.id),
         needs: hold.next_needs(),
         also,
@@ -258,9 +304,7 @@ pub(super) fn review_hold_attention_item(
         hold_next,
     );
     item.refs["run_id"] = json!(hold.run_id);
-    if let Some(number) = &hold.pr_number {
-        item.refs["pr_number"] = json!(number);
-    }
+    name_pull_request(&mut item, subject.task);
     if let Some(claim) = &hold.handed_off_claim {
         item.refs["claim_id"] = json!(claim.claim_id);
     }

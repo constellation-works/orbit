@@ -31,7 +31,9 @@ pub enum CiFailureClass {
     Flaky,
     /// A declared infrastructure signature (or the runner or network) failed,
     /// the provider stopped the job (`cancelled` or `timed_out`), a configured
-    /// dependency-handoff step failed, or the base branch fails the same check.
+    /// dependency-handoff step failed every failed check of one workflow run
+    /// (each unsuccessful job in it failed in one matching step), or the base
+    /// branch fails the same check.
     Infrastructure,
     /// None of the above could be established.
     Unknown,

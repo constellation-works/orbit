@@ -108,10 +108,15 @@ function firstLine(text) {
 /// Whether a completion rule holds this stopped landing for a person: the only
 /// place that decides it. `hold` is the task's record. It can be about an
 /// earlier try, so it counts only for the run that stopped; without it the
-/// landing reads as stopped, whatever its message says.
+/// landing reads as stopped, whatever its message says. An absent or null
+/// `awaiting_approval` does not prove that a matching hold ended (approval
+/// evidence may be missing, unreadable, stale, or not yet green); only an
+/// explicit `way === "review"` observation clears it.
 export function heldForPerson(claim, hold) {
   const run = claim.handoff.landing.job_run_id;
-  return Boolean(hold?.rule && run && hold.run_id === run);
+  if (!hold?.rule || !run || hold.run_id !== run) return false;
+  if (claim.awaiting_approval && claim.awaiting_approval.way === "review") return false;
+  return true;
 }
 
 /// Why a completion rule held the landing, in parts the view can set: strings,

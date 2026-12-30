@@ -1,7 +1,7 @@
 ---
 type: design
 summary: Spec for idempotent owner-side task admission, request receipts, execution claims, and lifecycle invariants.
-last_validated: 2026-11-16
+last_validated: 2026-12-29
 title: Spec — orbit.task.pull
 owner: claude
 status: Draft
@@ -1003,5 +1003,6 @@ see the caller-side implementation status in design §3.
 - [ORB-22808] — fixed admission-affinity reach at the band and deprecated the old setting.
 - [ORB-24115] — added the internal late effort report for settled claims.
 - [ORB-15074] — accepted a clean NoDiff handoff when the live base advanced beyond its synchronized base.
+- [ORB-40378] — added the live-leaf report for memory-stalled claims.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -58,7 +58,7 @@ const COMMAND_HELP_ALLOWLIST: &[(&str, &str)] = &[
     ),
     (
         "orbit agent ci-failures",
-        "Classes: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, a provider-stopped job (cancelled or timed_out), a dependency-handoff step failure, or a base that fails the same check) and unknown.",
+        "Classes: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, a provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the whole failed set, or a base that fails the same check) and unknown.",
     ),
     (
         "orbit codebase analytics",

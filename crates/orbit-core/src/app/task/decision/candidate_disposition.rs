@@ -17,7 +17,7 @@ use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Words the offer uses when answering the option discards the candidate.
-const CANDIDATE_DISCARDED_PHRASE: &str = "candidate is discarded";
+pub(super) const CANDIDATE_DISCARDED_PHRASE: &str = "candidate is discarded";
 
 /// Offer acceptance of open findings, and say when a rewrite discards the
 /// preserved candidate. Stored requests are unchanged.
