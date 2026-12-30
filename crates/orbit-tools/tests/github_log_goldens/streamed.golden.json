@@ -2629,10 +2629,10 @@
     "checkout_evidence_display_truncated": false
   },
   "timeout_signal_libtest_compiler_retry_and_unreadable_status_stay_selected": {
-    "log": "##[group]Run cargo test\n##[endgroup]\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary \n[... 420249 bytes omitted; raise the byte budget for more ...]\n module `missing` matching ^[[:space:]]*foo\nerror: aborting due to 1 previous error\nTRY 1 FAIL [ 0.100s] (6/7) suite flaky_test\n  stderr ───\n    thread 'flaky_test_try1' panicked at tests/flaky.rs:4:1:\nTRY 2 PASS [ 0.100s] (6/7) suite flaky_test\n  stderr ───\n    thread 'flaky_test_try2' panicked at tests/flaky.rs:4:1:\nPASS [garbled] (7/7) suite unreadable_status\n  stderr ───\n    thread 'unreadable_status' panicked at tests/unreadable.rs:5:1:\n##[error]Process completed with exit code 101.\n",
+    "log": "##[group]Run cargo test\n##[endgroup]\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary output line\nordinary \n[... 420283 bytes omitted; raise the byte budget for more ...]\n matching ^[[:space:]]*foo\nerror: aborting due to 1 previous error\nTRY 1 FAIL [ 0.100s] (6/7) suite flaky_test\n  stderr ───\n    thread 'flaky_test_try1' panicked at tests/flaky.rs:4:1:\n  TRY 2 PASS [ 0.100s] (6/7) suite flaky_test\n  stderr ───\n    thread 'flaky_test_try2' panicked at tests/flaky.rs:4:1:\n        PASS [garbled] (7/7) suite unreadable_status\n  stderr ───\n    thread 'unreadable_status' panicked at tests/unreadable.rs:5:1:\n##[error]Process completed with exit code 101.\n",
     "truncated": true,
-    "total_bytes": 421273,
-    "returned_bytes": 1083,
+    "total_bytes": 421307,
+    "returned_bytes": 1076,
     "source_complete": true,
     "diagnostic_unit": null,
     "failure_regions": {
@@ -2640,18 +2640,18 @@
       "complete": false,
       "command_complete": true,
       "selection_complete": true,
-      "text": "##[group]Run cargo test\n##[endgroup]\n[... 420199 command bytes omitted ...]\n    thread 'hung_test' panicked at tests/hung.rs:2:2:\n    deadline exceeded\nSIGABRT [ 0.250s] (3/7) suite aborted_test\n  stderr ───\n    thread 'aborted_test' panicked at tests/aborted.rs:3:3:\n    abort triggered\ntest libtest_case ... FAILED\n  stdout ───\n    boom\nPASS [ 0.010s] (4/7) suite ok_before_standalone\n[... 37 command bytes omitted ...]\nthread 'standalone_libtest' panicked at tests/libtest.rs:9:1:\nlibtest panic outside pass block\nPASS [ 0.010s] (5/7) suite ok_before_compiler\nerror[E0433]: cannot find module `missing` matching ^[[:space:]]*foo\nerror: aborting due to 1 previous error\nTRY 1 FAIL [ 0.100s] (6/7) suite flaky_test\n  stderr ───\n    thread 'flaky_test_try1' panicked at tests/flaky.rs:4:1:\nTRY 2 PASS [ 0.100s] (6/7) suite flaky_test\n[... 125 command bytes omitted ...]\n  stderr ───\n    thread 'unreadable_status' panicked at tests/unreadable.rs:5:1:\n##[error]Process completed with exit code 101.\n",
-      "returned_bytes": 1022,
-      "command_bytes": 421273,
-      "retained_source_bytes": 912,
-      "omitted_bytes": 420361,
+      "text": "##[group]Run cargo test\n##[endgroup]\n[... 420207 command bytes omitted ...]\n    thread 'hung_test' panicked at tests/hung.rs:2:2:\n    deadline exceeded\nSIGABRT [ 0.250s] (3/7) suite aborted_test\n  stderr ───\n    thread 'aborted_test' panicked at tests/aborted.rs:3:3:\n    abort triggered\ntest libtest_case ... FAILED\n  stdout ───\n    boom\n        PASS [ 0.010s] (4/7) suite ok_before_standalone\n[... 37 command bytes omitted ...]\nthread 'standalone_libtest' panicked at tests/libtest.rs:9:1:\nlibtest panic outside pass block\n        PASS [ 0.010s] (5/7) suite ok_before_compiler\nerror[E0433]: cannot find module `missing` matching ^[[:space:]]*foo\nerror: aborting due to 1 previous error\nTRY 1 FAIL [ 0.100s] (6/7) suite flaky_test\n  stderr ───\n    thread 'flaky_test_try1' panicked at tests/flaky.rs:4:1:\n  TRY 2 PASS [ 0.100s] (6/7) suite flaky_test\n[... 133 command bytes omitted ...]\n  stderr ───\n    thread 'unreadable_status' panicked at tests/unreadable.rs:5:1:\n##[error]Process completed with exit code 101.\n",
+      "returned_bytes": 1040,
+      "command_bytes": 421307,
+      "retained_source_bytes": 930,
+      "omitted_bytes": 420377,
       "assertion_payload_omitted_bytes": 0,
       "failure_anchor_count": 8
     },
     "checkout_commits": [],
     "checkout_evidence": [],
     "checkout_evidence_complete": true,
-    "checkout_evidence_scanned_bytes": 421273,
+    "checkout_evidence_scanned_bytes": 421307,
     "checkout_evidence_source_truncated": false,
     "checkout_evidence_display_truncated": false
   },

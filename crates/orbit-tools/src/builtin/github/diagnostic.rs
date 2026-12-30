@@ -27,6 +27,9 @@ const ASSERTION_PREFIX_BYTES: usize = 512;
 
 const CONTEXT_LINES: usize = 12;
 
+/// The last column of a right-aligned nextest status label.
+const NEXTEST_STATUS_COLUMN: usize = 12;
+
 /// Room for the cut marker plus the status, summary, and process-exit lines
 /// that must still be retained after a failure block stops early.
 const BLOCK_TAIL_RESERVE: usize = 1024;
@@ -143,7 +146,7 @@ impl DiagnosticCollector {
             candidate.observe(
                 line,
                 total_bytes,
-                payload,
+                &plain,
                 start || end_display || completed,
                 printed || start,
             );
@@ -197,6 +200,29 @@ impl DiagnosticCollector {
     }
 }
 
+#[derive(Clone, Copy)]
+enum CapturedSection {
+    Stdout,
+    Stderr,
+    Other,
+}
+
+#[derive(Default)]
+struct PassingSections {
+    stdout: bool,
+    stderr: bool,
+}
+
+impl PassingSections {
+    fn repeated(&mut self, section: CapturedSection) -> bool {
+        match section {
+            CapturedSection::Stdout => std::mem::replace(&mut self.stdout, true),
+            CapturedSection::Stderr => std::mem::replace(&mut self.stderr, true),
+            CapturedSection::Other => false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Command {
     full: Option<String>,
@@ -220,7 +246,7 @@ struct Command {
     seen_test_failure: bool,
     in_captured_section: bool,
     /// Inside the captured output of a test that nextest reported as `PASS`.
-    in_passing_block: bool,
+    passing_sections: Option<PassingSections>,
     /// Source bytes dropped from a cut block and not yet named by a marker.
     cut_unreported: usize,
 }
@@ -230,11 +256,12 @@ impl Command {
         &mut self,
         line: &str,
         total_bytes: usize,
-        payload: &str,
+        plain: &str,
         boundary: bool,
         printed: bool,
     ) {
         let columns = runner_payload(line).0;
+        let payload = plain.trim();
         let assertion_payload = payload.starts_with("left:") || payload.starts_with("right:");
         self.total_bytes += total_bytes;
         self.conflicting_columns |= self.columns.as_deref() != columns;
@@ -248,26 +275,29 @@ impl Command {
 
         // An unreadable nextest status gives us no reason to suppress the
         // output that follows it, even when the last readable status passed.
-        if !printed
-            && (is_nextest_status_line(payload)
-                || (self.in_passing_block
-                    && payload
-                        .split_once(" [")
-                        .is_some_and(|(status, _)| is_nextest_status_label(status))))
-        {
+        let nextest_status = !printed && is_nextest_status_line(plain);
+        let unreadable_status = !printed
+            && self.passing_sections.is_some()
+            && plain.split_once(" [").is_some_and(|(prefix, _)| {
+                let label = prefix.trim_start_matches(' ');
+                (prefix.len() == NEXTEST_STATUS_COLUMN || prefix == label)
+                    && is_nextest_status_label(label)
+            });
+        if nextest_status || unreadable_status {
             self.in_captured_section = false;
-            self.in_passing_block = is_nextest_passing_status_line(payload);
-            if self.in_passing_block {
+            self.passing_sections =
+                is_nextest_passing_status_line(plain).then(PassingSections::default);
+            if self.passing_sections.is_some() {
                 self.context_left = 0;
             }
         }
         let summary = !printed
             && (payload.starts_with("Summary ") || payload.starts_with("test result: FAILED"));
         if summary || boundary || is_section_rule(payload) {
-            self.in_passing_block = false;
+            self.passing_sections = None;
             self.in_captured_section = false;
         }
-        let suppress = self.in_passing_block
+        let suppress = self.passing_sections.is_some()
             && self.in_captured_section
             && (is_test_output_anchor(payload) || is_compiler_anchor(payload));
         // Anchored forms avoid passing tests whose names contain "failure".
@@ -278,7 +308,7 @@ impl Command {
             self.anchors += 1;
         }
         if test_anchor {
-            self.in_passing_block = false;
+            self.passing_sections = None;
             self.seen_test_failure = true;
             self.block_open = true;
             self.block_cut = false;
@@ -286,16 +316,24 @@ impl Command {
         } else if anchor && !self.block_open {
             self.context_left = CONTEXT_LINES;
         }
-        if !printed && is_captured_section_header(payload) {
+        if !printed && let Some(section) = captured_section_header(payload) {
             self.in_captured_section = true;
-            if self.in_passing_block {
+            // A duplicate section without a readable new status is ambiguous.
+            if self
+                .passing_sections
+                .as_mut()
+                .is_some_and(|passing| passing.repeated(section))
+            {
+                self.passing_sections = None;
+            }
+            if self.passing_sections.is_some() {
                 self.context_left = 0;
             } else if self.seen_test_failure && !self.block_cut {
                 self.block_open = true;
                 self.context_left = 0;
             }
         }
-        let ends_block = self.ends_open_block(payload, summary, boundary);
+        let ends_block = self.ends_open_block(payload, nextest_status, summary || boundary);
         let window = !self.block_open && self.context_left > 0;
         let retain = !suppress && (boundary || anchor || summary || self.block_open || window);
         if !self.block_open {
@@ -392,14 +430,14 @@ impl Command {
         }
     }
 
-    fn ends_open_block(&self, payload: &str, summary: bool, boundary: bool) -> bool {
+    fn ends_open_block(&self, payload: &str, nextest_status: bool, boundary: bool) -> bool {
         if !self.block_open {
             return false;
         }
-        if boundary || summary || is_section_rule(payload) {
+        if boundary || is_section_rule(payload) {
             return true;
         }
-        if is_nextest_status_line(payload) && !is_test_block_anchor(payload) {
+        if nextest_status && !is_test_block_anchor(payload) {
             return true;
         }
         is_libtest_status_line(payload)
@@ -435,15 +473,20 @@ fn is_test_output_anchor(payload: &str) -> bool {
         || payload.starts_with("assertion ")
 }
 
-pub(super) fn is_nextest_status_line(payload: &str) -> bool {
-    if let Some((status, rest)) = payload.split_once(" [")
-        && is_nextest_status_label(status)
-        && is_nextest_duration_bracket(rest)
-    {
-        return true;
+/// Classify a nextest status after removing terminal escapes and keeping padding.
+pub(super) fn is_nextest_status_line(plain: &str) -> bool {
+    if let Some((prefix, rest)) = plain.split_once(" [") {
+        let label = prefix.trim_start_matches(' ');
+        if is_nextest_status_label(label) && is_nextest_duration_bracket(rest) {
+            // Captured output adds indentation to the status of an inner run.
+            // Accept the unindented legacy form only as a block delimiter.
+            return !is_nextest_passing_label(label)
+                || prefix.len() == NEXTEST_STATUS_COLUMN
+                || prefix == label;
+        }
     }
     // Checked-in fixtures use `PASS name` without nextest's duration bracket.
-    matches!(payload.split_whitespace().next(), Some("PASS" | "SKIP"))
+    plain.starts_with("PASS ") || plain.split_whitespace().next() == Some("SKIP")
 }
 
 fn is_nextest_duration_bracket(rest: &str) -> bool {
@@ -456,21 +499,26 @@ fn is_nextest_duration_bracket(rest: &str) -> bool {
             .all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | ' ' | 's'))
 }
 
-fn is_nextest_passing_status_line(payload: &str) -> bool {
-    let Some((status, rest)) = payload.split_once(" [") else {
+fn is_nextest_passing_status_line(plain: &str) -> bool {
+    let Some((prefix, rest)) = plain.split_once(" [") else {
         return false;
     };
-    let retry_passed = status
-        .strip_prefix("TRY ")
-        .and_then(|retry| retry.strip_suffix(" PASS"))
-        .is_some_and(|attempt| {
-            !attempt.is_empty() && attempt.bytes().all(|byte| byte.is_ascii_digit())
-        });
-    (status == "PASS" || retry_passed)
+    prefix.len() == NEXTEST_STATUS_COLUMN
+        && is_nextest_passing_label(prefix.trim_start_matches(' '))
         && is_nextest_duration_bracket(rest)
         && rest
             .split_once(']')
             .is_some_and(|(_, test)| !test.trim().is_empty())
+}
+
+fn is_nextest_passing_label(label: &str) -> bool {
+    label == "PASS"
+        || label
+            .strip_prefix("TRY ")
+            .and_then(|retry| retry.strip_suffix(" PASS"))
+            .is_some_and(|attempt| {
+                !attempt.is_empty() && attempt.bytes().all(|byte| byte.is_ascii_digit())
+            })
 }
 
 /// Strip caret-escaped ANSI SGR sequences (`^[[[0-9;]*m`) emitted by
@@ -526,17 +574,23 @@ fn is_libtest_status_line(payload: &str) -> bool {
     )
 }
 
-fn is_captured_section_header(payload: &str) -> bool {
+fn captured_section_header(payload: &str) -> Option<CapturedSection> {
     let lowered = payload.to_ascii_lowercase();
-    if lowered.starts_with("---- ")
-        && (lowered.ends_with(" stdout ----") || lowered.ends_with(" stderr ----"))
-    {
-        return true;
+    if lowered.starts_with("---- ") {
+        if lowered.ends_with(" stdout ----") {
+            return Some(CapturedSection::Stdout);
+        }
+        if lowered.ends_with(" stderr ----") {
+            return Some(CapturedSection::Stderr);
+        }
     }
-    let core = payload
-        .trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{2500}' || ch == '-')
-        .to_ascii_lowercase();
-    matches!(core.as_str(), "stdout" | "stderr" | "output" | "execfail")
+    let core = lowered.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{2500}' || ch == '-');
+    match core {
+        "stdout" => Some(CapturedSection::Stdout),
+        "stderr" => Some(CapturedSection::Stderr),
+        "output" | "execfail" => Some(CapturedSection::Other),
+        _ => None,
+    }
 }
 
 /// Nextest prints a rule of box-drawing dashes before the summary.

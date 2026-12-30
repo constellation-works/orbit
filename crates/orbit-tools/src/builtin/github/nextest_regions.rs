@@ -114,7 +114,7 @@ impl NextestRegions {
             .and_then(|code| code.strip_suffix('.'))
             .and_then(|code| code.parse::<i32>().ok());
         let command_end = exit_code.is_some();
-        let status = is_nextest_status_line(payload);
+        let status = is_nextest_status_line(&plain);
         let failure = payload.starts_with("FAIL [") && status;
         if status
             || is_section_rule(payload)

@@ -366,7 +366,7 @@ fn passing_output_leaves_a_single_redacted_timeout_panic_in_failure_regions() {
          deadline exceeded with token {token}\n\
          ##[error]Process completed with exit code 100.\n"
     );
-    let passing = "TRY 2 PASS [ 0.002s] suite passing_test\n  stderr ───\n";
+    let passing = "  TRY 2 PASS [ 0.002s] suite passing_test\n  stderr ───\n";
     for (passing_output, timeout) in [
         ("expected stderr\n".to_string(), "TIMEOUT [garbled]"),
         (
@@ -396,6 +396,56 @@ fn passing_output_leaves_a_single_redacted_timeout_panic_in_failure_regions() {
         assert!(text.contains("deadline exceeded with token [REDACTED_SECRET]"));
         assert!(!text.contains(&token));
         assert!(!text.contains("expected mocked compiler error"));
+        assert!(!text.contains("thread 'passing_test' panicked"));
+    }
+}
+
+#[test]
+fn nested_nextest_pass_does_not_hide_the_outer_test_failure() {
+    let padding = "ordinary output line\n".repeat(14_000);
+    let inner_pass = "            PASS [ 0.002s] suite inner_test\n";
+    for status in ["        FAIL", "     TIMEOUT"] {
+        for (color_start, color_end) in [("", ""), ("^[[31m", "^[[0m")] {
+            let raw = format!(
+                "##[group]Run cargo nextest run\n##[endgroup]\n{padding}\
+                 {color_start}{status}{color_end} [ 0.010s] suite outer_test\n\
+                 stdout ───\n{inner_pass}\
+                 stderr ───\nthread 'outer_test' panicked at tests/outer.rs:5:1:\n\
+                 the outer failure message\n\
+                 ##[error]Process completed with exit code 100.\n"
+            );
+            let mut collector = gh::StreamedLogCollector::new(1024, 40);
+            collector.push(raw.as_bytes());
+            let regions = collector
+                .finish()
+                .failure_regions
+                .unwrap_or_else(|| panic!("missing region for {status}"));
+            let text = regions["text"].as_str().unwrap();
+            assert!(text.contains("thread 'outer_test' panicked"), "{text}");
+            assert!(text.contains("the outer failure message"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn repeated_capture_header_preserves_the_panic_after_a_missing_status() {
+    let padding = "ordinary output line\n".repeat(14_000);
+    let passing = "        PASS [ 0.002s] suite passing_test\n";
+    for section in ["stdout", "stderr"] {
+        let raw = format!(
+            "##[group]Run cargo nextest run\n##[endgroup]\n{padding}{passing}\
+             {section} ───\nthread 'passing_test' panicked at tests/expected.rs:3:1:\n\
+             {section} ───\nthread 'unknown_test' panicked at tests/unknown.rs:5:1:\n\
+             real failure after a missing status\n\
+             ##[error]Process completed with exit code 100.\n"
+        );
+        let mut collector = gh::StreamedLogCollector::new(1024, 40);
+        collector.push(raw.as_bytes());
+        let regions = collector.finish().failure_regions.unwrap();
+        assert_eq!(regions["failure_anchor_count"], 1);
+        let text = regions["text"].as_str().unwrap();
+        assert!(text.contains("thread 'unknown_test' panicked"));
+        assert!(text.contains("real failure after a missing status"));
         assert!(!text.contains("thread 'passing_test' panicked"));
     }
 }
