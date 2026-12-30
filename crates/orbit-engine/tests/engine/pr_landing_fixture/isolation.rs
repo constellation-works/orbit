@@ -97,9 +97,6 @@ pub(super) fn in_fresh_row(parent: &Path, body: impl FnOnce(&Path)) {
         ("HOME", Some(path_str(&home))),
         ("XDG_CONFIG_HOME", Some(path_str(&xdg))),
         ("PATH", Some(path.to_str().unwrap())),
-        // The capture-stop row deliberately lowers this process-global ceiling. Restore it before a
-        // truncated-but-bounded output row runs.
-        ("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", None),
     ]);
     let _cwd = RestoreCwd(std::env::current_dir().unwrap());
     std::env::set_current_dir(row.path()).unwrap();

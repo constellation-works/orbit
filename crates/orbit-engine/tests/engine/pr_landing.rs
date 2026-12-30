@@ -43,12 +43,13 @@ mod stable_build_mount;
 mod validation;
 
 use chrono::Utc;
+use orbit_common::env_vars::ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES;
 use orbit_common::process::run_bounded_capped;
-use orbit_common::{OrbitError, PrivateVcsFailureClass, RecoverableVcsConflict, test_env};
+use orbit_common::{Env, OrbitError, PrivateVcsFailureClass, RecoverableVcsConflict, test_env};
 use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
 use orbit_engine::{
-    BaseSyncMode, BaselineHoldStatus, ClaimedKnownRed, DispatchError, KnownRedUnconfirmed,
-    RebaseRecoveryAttemptScope, TaskAutomationUpdate, baseline_hold_status,
+    BaseSyncMode, BaselineHoldStatus, ClaimedKnownRed, DispatchError, ExecutionSettings,
+    KnownRedUnconfirmed, RebaseRecoveryAttemptScope, TaskAutomationUpdate, baseline_hold_status,
     execute_deterministic_action, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
     review_gate, run_private_vcs_operation, verify_claimed_known_red,
 };
@@ -3776,7 +3777,11 @@ fn supervisor_stops_are_environment_failures_and_never_poison_the_base_cache(san
         unsafe { libc::signal(libc::SIGTERM, handler) },
         libc::SIG_ERR
     );
-    unsafe { std::env::set_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", "4096") };
+    // Keep the initial diagnostic and force a supervisor stop when stderr
+    // exceeds this ceiling. The supervisor reads the host's execution settings.
+    let execution = ExecutionSettings::resolve(&Env::from_vars(
+        std::env::vars_os().chain([(ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES.into(), "4096".into())]),
+    ));
     let first_fail = "spawn /tmp/orbit-build/debug/orbit: No such file or directory";
     let cap_stop = concat!(
         "printf '%s\\n' \"thread 'spawns_orbit' (7) panicked at tests/cli.rs:4:29:\" ",
@@ -3806,7 +3811,8 @@ fn supervisor_stops_are_environment_failures_and_never_poison_the_base_cache(san
             } else {
                 fx.candidate.clone()
             };
-            let host = host_in_progress(&fx);
+            let mut host = host_in_progress(&fx);
+            host.execution = Some(execution.clone());
             host.require_commands(&["exec sh stop.sh"]);
             for attempt in 1..=2 {
                 let msg = validate_err(&fx, &host);
