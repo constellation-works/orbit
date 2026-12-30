@@ -11,7 +11,7 @@ use super::autostash::{self, MERGE_FILE, REBASE_FILES, UNSAVED_ACTION};
 use super::state_file::{self, NAME_LIMIT};
 use super::sweep::WorktreeGcReport;
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::git_success;
+use crate::executor::automation::vcs::git::{git_rev_parse_path, git_success};
 
 /// `git worktree prune`, which drops the entry of every missing checkout, run
 /// once each of those entries is saved or locked. Where that cannot be proven,
@@ -43,11 +43,7 @@ pub(super) fn keep_put_aside_edits(
     repo_root: &Path,
     delete: bool,
 ) -> Result<Vec<WorktreeGcReport>, OrbitError> {
-    let common = repo_root.join(autostash::git_directory(
-        env,
-        repo_root,
-        "--git-common-dir",
-    )?);
+    let common = repo_root.join(git_rev_parse_path(env, repo_root, &["--git-common-dir"])?);
     let directory = common.join("worktrees");
     let failed = |error: std::io::Error| {
         OrbitError::Execution(format!(
@@ -57,8 +53,9 @@ pub(super) fn keep_put_aside_edits(
     };
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
-        // Only a repository that never linked a worktree lacks the directory.
-        // Without the repository itself, nothing is known and nothing pruned.
+        // The registry can be absent before the first linked worktree or
+        // after the last is removed. A missing common Git directory makes
+        // the inventory inconclusive and prevents pruning.
         Err(error) if error.kind() == ErrorKind::NotFound && common.is_dir() => {
             return Ok(Vec::new());
         }

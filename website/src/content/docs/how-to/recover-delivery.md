@@ -354,21 +354,23 @@ not failed.
 | `delivery_origin_unavailable`, `delivery_dependency_not_delivered`, `delivery_stale_branch` | Worktree setup could not start: origin was unreachable, a `done` dependency is not in the base yet, or a retained branch does not match the base. Backlog tasks stay there and a later admission retries. |
 | `delivery_source_repair_decision`, `review_budget_exhausted` | A published candidate needs an operator decision: inspect source repair or discard the candidate, or reset the spent review budget. |
 
-Resolve the named refusal before you start a new delivery attempt. Generic
-`orbit job resume <run>` works only for `delivery_forge_observation_unavailable`
-(except for an explicit source-repair run, whose authority covers one attempt
-only), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
-`base_chase_exhausted`, and a local `review_budget_exhausted` after a
-review reset; the other holds do not enable it. For a completion hold after a
-declined local `core` quota record, the reason names the reset and stores no
-quota record: an ordinary local publication resumes with
-`orbit job resume <run>` after the reset, while an explicit source-repair run
-refuses generic resume (and replaying its `request_key` returns the stopped
-run). After the reset, inspect the held source-repair run and submit a new
-explicit request if it published a new head, review and merge the pull request
-and run `orbit task settle-merged <task-id>`, or discard it with
-`orbit task update <task-id> --status backlog --discard-candidate`. An
-`--auto-fix` drain pass or the dashboard's **Fix PR** hands several of these
+Resolve the named refusal before you start a new delivery attempt. For an
+eligible ordinary delivery, use `orbit job resume <run>` for
+`delivery_forge_observation_unavailable`, `delivery_check_evidence_inconclusive`,
+`delivery_merge_quota_unsent`, `base_chase_exhausted`, or a local
+`review_budget_exhausted` after a review reset. For an unsent merge or a
+completion hold whose local `core` quota record could not be saved, resume the
+ordinary local run after the reset named in the hold.
+
+An explicit source-repair request authorizes one attempt. Generic resume
+refuses that run for every hold listed above, including an unsent merge, and
+replaying its `request_key` returns the stopped run. Inspect the held run. If
+it published a new head, you can submit a new explicit request after any quota
+reset. You can also review and merge the pull request and run
+`orbit task settle-merged <task-id>`, or discard the candidate with
+`orbit task update <task-id> --status backlog --discard-candidate`.
+
+An `--auto-fix` drain pass or the dashboard's **Fix PR** hands several of these
 back to completion on its own once a fresh read clears them. A stopped owner
 landing follows its own rules; see
 [Stopped owner landings](#stopped-owner-landings).

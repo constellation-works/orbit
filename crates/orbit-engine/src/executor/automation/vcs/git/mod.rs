@@ -51,7 +51,9 @@ pub(in crate::executor::automation::vcs) use remote_probe::{
     remote_ref_output,
 };
 pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
-pub(in crate::executor::automation::vcs) use scratch::{merge_in_progress, rebase_in_progress};
+pub(in crate::executor::automation::vcs) use scratch::{
+    git_rev_parse_path, merge_in_progress, rebase_in_progress,
+};
 pub(crate) use status::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
 };

@@ -2,9 +2,10 @@ use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
 use orbit_common::{Env, OrbitError, env_vars};
 use std::io::Read;
 use std::path::Path;
+use std::process::Child;
 
 use crate::{
-    EnvironmentMode, ExecRequest, NoSandbox, ProcessStopCause, StdinMode, run_process,
+    EnvironmentMode, ExecRequest, NoSandbox, ProcessStopCause, Sandbox, StdinMode, run_process,
     run_process_streaming_stdout, run_process_supervised_bytes,
 };
 
@@ -34,15 +35,21 @@ impl<'a> Command<'a> {
     /// Capture text without trimming whitespace.
     pub fn run(&self, extra_env: &[(&str, &str)]) -> Result<Outcome<String>, OrbitError> {
         let request = self.request_with_env(extra_env)?;
-        let result = run_process(self.env, &request, &NoSandbox)?;
-        Ok(Outcome {
-            stdout: result.stdout,
-            stderr: result.stderr,
-            success: result.success,
-            timed_out: result.timed_out,
-            timeout_ms: self.timeout_ms,
-            exit_code: result.exit_code,
-        })
+        self.capture_text(&request, &NoSandbox)
+    }
+
+    /// Run with a caller-owned scratch index, preserving the native path in
+    /// the child's environment. Capture text without trimming whitespace.
+    pub fn run_with_index(
+        &self,
+        index: &Path,
+        stdin: Option<&[u8]>,
+    ) -> Result<Outcome<String>, OrbitError> {
+        let mut request = self.request()?;
+        if let Some(bytes) = stdin {
+            request.stdin_mode = StdinMode::Bytes(bytes.to_vec());
+        }
+        self.capture_text(&request, &GitIndex(index))
     }
 
     /// Stream exact bytes for Git paths, patches and fingerprints.
@@ -108,6 +115,22 @@ impl<'a> Command<'a> {
         }
     }
 
+    fn capture_text(
+        &self,
+        request: &ExecRequest,
+        sandbox: &dyn Sandbox,
+    ) -> Result<Outcome<String>, OrbitError> {
+        let result = run_process(self.env, request, sandbox)?;
+        Ok(Outcome {
+            stdout: result.stdout,
+            stderr: result.stderr,
+            success: result.success,
+            timed_out: result.timed_out,
+            timeout_ms: self.timeout_ms,
+            exit_code: result.exit_code,
+        })
+    }
+
     fn request_with_env(&self, extra_env: &[(&str, &str)]) -> Result<ExecRequest, OrbitError> {
         orbit_common::fs::git::require_network_auth(self.env, self.args)?;
         let mut environment = git_environment(self.env);
@@ -125,6 +148,25 @@ impl<'a> Command<'a> {
             environment_mode: EnvironmentMode::ClearAndSet(environment),
             debug: false,
         })
+    }
+}
+
+struct GitIndex<'a>(&'a Path);
+
+impl Sandbox for GitIndex<'_> {
+    fn validate(&self, req: &ExecRequest) -> Result<(), OrbitError> {
+        NoSandbox.validate(req)
+    }
+
+    fn spawn(&self, req: &ExecRequest) -> Result<Child, OrbitError> {
+        // Add the native path to the same cleared environment used by other
+        // Git children. ExecRequest's text environment cannot carry it.
+        crate::process::command(req)
+            .env("GIT_INDEX_FILE", self.0)
+            .spawn()
+            .map_err(|error| {
+                OrbitError::Execution(format!("failed to spawn `{}`: {error}", req.program))
+            })
     }
 }
 
