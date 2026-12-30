@@ -1,5 +1,3 @@
-#![allow(missing_docs)]
-
 use orbit_core::runtime::Run;
 use std::process::Command;
 use tempfile::tempdir_in;
