@@ -655,15 +655,18 @@ fn unadmitted_completion_quota(
     }
 }
 
-/// [ORB-14617] Name the step that held, and keep the lineage's first hold
-/// time when this run resumes one that held before it.
+/// [ORB-14617] Keep the original retry window only for the same push.
 fn lineage_forge_hold(
     mut hold: orbit_types::workflow::ForgeUnavailableHold,
     step_id: &str,
     resume: Option<&PipelineState>,
 ) -> orbit_types::workflow::ForgeUnavailableHold {
     step_id.clone_into(&mut hold.step_id);
-    if let Some(earlier) = resume.and_then(|state| state.pull_drain.forge_hold.as_ref()) {
+    if let Some(earlier) = resume.and_then(|state| state.pull_drain.forge_hold.as_ref())
+        && earlier.step_id == step_id
+        && earlier.target_ref == hold.target_ref
+        && earlier.head_sha == hold.head_sha
+    {
         hold.held_since = hold.held_since.min(earlier.held_since);
     }
     hold

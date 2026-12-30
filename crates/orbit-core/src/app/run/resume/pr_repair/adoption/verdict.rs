@@ -135,13 +135,13 @@ pub(in crate::app::run::resume::pr_repair) fn repair_verdict(
     if let Err(verdict) = guard_publication_identity(rt, run, task_id, authority, &leaf, &pull) {
         return verdict;
     }
-    let inherited_conflict = match route_inherited(rt, task_id, &leaf, &pull, observation, reads) {
-        Ok(conflict) => conflict,
+    let inherited_repair = match route_inherited(rt, task_id, &leaf, &pull, observation, reads) {
+        Ok(repair) => repair,
         Err(verdict) => return verdict,
     };
     let successor = leaf.successor.clone();
     let mut verdict = repair_or_hand_back(rt, run, task_id, authority, leaf, pull, observation);
-    if inherited_conflict && let Verdict::Repair(repair) = &mut verdict {
+    if inherited_repair && let Verdict::Repair(repair) = &mut verdict {
         repair.marker["reason"] = json!("inherited_base_cleared");
         repair.marker["held_successor"] = json!(successor);
     }
@@ -329,7 +329,7 @@ fn admit_local_leaf(
             "the run's worker is still alive".to_string(),
         ));
     }
-    match is_claimed_execution(rt, &run.run_id) {
+    match is_claimed_execution(rt, run) {
         Ok(false) => {}
         Ok(true) => {
             return Err(skip(
@@ -679,11 +679,10 @@ fn guard_publication_identity(
 }
 
 /// [ORB-36562] A head whose failures its delivery recorded as inherited from
-/// the base is refreshed once the base is green, and waits while it is red,
-/// without spending a repair attempt. Behind a held successor only that
-/// route, or a conflict once the base is green, is taken. `Ok(true)` routes
-/// an inherited conflict to the ledger repair; `Ok(false)` leaves `pull` to
-/// the ordinary path.
+/// the base waits while it is red. Once it clears, a clean head missing
+/// the tip gets a refresh. A conflict behind a held successor or a head
+/// already containing the tip goes to the repair ledger (`Ok(true)`).
+/// `Ok(false)` leaves `pull` to the ordinary path.
 fn route_inherited(
     rt: &Host,
     task_id: &str,
@@ -720,7 +719,7 @@ fn route_inherited(
             observation.blocker = blocker;
             Err(skip(reason, detail))
         }
-        InheritedRoute::RepairConflict => Ok(true),
+        InheritedRoute::Repair => Ok(true),
         InheritedRoute::Ordinary(why) => match successor {
             Some(successor) => {
                 observation.blocker = blocker;

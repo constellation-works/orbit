@@ -497,3 +497,55 @@ crate::scenario_table!(
     unreviewed_pushed_head_holds_the_owner_resume,
     reviewed_pushed_head_resumes_at_the_reviewed_head
 );
+
+fn light_validation_binds_the_reviewed_commit() {
+    let mut f = Fixture::with_policy("before-landing");
+    f.require_commands(
+        r#"["true"]
+light_delivery_paths = ["source.txt", "review.txt"]"#,
+    );
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        task::TaskUpdateParams {
+            tags: Some(vec!["skip-validation".into()]),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
+    let implementation = f.head.clone();
+    f.publish_review(true);
+    let output = f.action(
+        "candidate_validate",
+        json!({"job_run_id":f.source.run_id,
+        "completed_task_ids":[f.task], "workspace_path":f.repo, "base_sha":f.base,
+        "ownership_base_sha":implementation}),
+    );
+    assert_eq!(output["decision"], "skipped_light_delivery", "{output}");
+    let clean = f.state.clone();
+    for field in ["tested_head", "branch", "base_sha", "note"] {
+        f.state = clean.clone();
+        f.state.pipeline["landing_review_validate"] = output.clone();
+        f.state.pipeline["landing_review_validate"][field] = json!(implementation);
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state)
+            .unwrap();
+        assert!(
+            orbit_core::adapter::tool_execution::run_tool_as_human(
+                &f.runtime,
+                "orbit.workflow.run.resume",
+                f.request("inspect")
+            )
+            .is_err(),
+            "accepted mismatched {field}"
+        );
+    }
+    f.state.pipeline["landing_review_validate"] = output;
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state).unwrap();
+    assert_eq!(f.inspect()["head_sha"], f.head);
+}
+
+crate::scenario_table!(
+    light_reviewer_source,
+    light_validation_binds_the_reviewed_commit
+);

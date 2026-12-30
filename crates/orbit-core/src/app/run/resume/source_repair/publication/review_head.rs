@@ -7,6 +7,7 @@ pub(in crate::app::run::resume::source_repair) struct ReviewBinding<'b> {
     pub(in crate::app::run::resume::source_repair) branch: &'b str,
     pub(in crate::app::run::resume::source_repair) base: &'b str,
     pub(in crate::app::run::resume::source_repair) owes_validation: bool,
+    history: &'b [TaskHistoryEntry],
 }
 
 impl<'b> ReviewBinding<'b> {
@@ -16,11 +17,13 @@ impl<'b> ReviewBinding<'b> {
         branch: &'b str,
         base: &'b str,
         required: &[String],
+        history: &'b [TaskHistoryEntry],
     ) -> Self {
         Self {
             branch,
             base,
             owes_validation: !required.is_empty(),
+            history,
         }
     }
 }
@@ -167,7 +170,10 @@ pub(in crate::app::run::resume::source_repair) fn reviewed_head<'a>(
     })?;
     let decision = validation.get("decision").and_then(Value::as_str);
     if validation.get("phase").and_then(Value::as_str) == Some("validate")
-        && decision == Some(SKIPPED_NO_REQUIRED_COMMANDS)
+        && matches!(
+            decision,
+            Some(SKIPPED_NO_REQUIRED_COMMANDS | "skipped_light_delivery")
+        )
     {
         unvalidated_correction(validation, binding, (implementation, reviewed), repo)
             .map_err(|what| {
@@ -224,7 +230,8 @@ fn changed_paths(
 /// [ORB-35393] Accept a reviewer revalidation that ran no command only where
 /// none was owed and the host's own records bind it to the settled correction:
 ///
-/// - the workspace's current required validation is empty, and the checkpoint
+/// - the host recorded a light-delivery skip for this correction or the
+///   workspace's current required validation is empty, and the checkpoint
 ///   ran and referenced no command, so no pass is claimed;
 /// - its `owned_paths`, the attribution the host made from the settled
 ///   implementation to the head it observed, are exactly the paths
@@ -244,7 +251,32 @@ fn unvalidated_correction(
     (implementation, reviewed): (&str, &str),
     repo: &std::path::Path,
 ) -> Result<(), String> {
-    if binding.owes_validation {
+    if validation["decision"] == "skipped_light_delivery" {
+        use orbit_types::task::{
+            LIGHT_DELIVERY_APPLIED_EVENT, RecordedLightDeliveryDecision, SKIP_VALIDATION_TAG,
+        };
+
+        // The history note abbreviates the commit. Require the host checkpoint
+        // to bind its full id, branch and base in addition to that same note.
+        let applied = binding.history.iter().any(|entry| {
+            entry.by == "system"
+                && entry.event == LIGHT_DELIVERY_APPLIED_EVENT
+                && entry.note.as_deref() == validation["note"].as_str()
+                && RecordedLightDeliveryDecision::decode(entry).is_some_and(|decision| {
+                    let key = decision.replay_key();
+                    key.tag() == SKIP_VALIDATION_TAG && Some(key.candidate()) == reviewed.get(..12)
+                })
+        });
+        if !applied
+            || validation["tested_head"] != reviewed
+            || validation["branch"] != binding.branch
+            || validation["base_sha"] != binding.base
+        {
+            return Err(
+                "no matching host light-delivery decision covers this head, branch and base".into(),
+            );
+        }
+    } else if binding.owes_validation {
         return Err(
             "the workspace now requires validation commands, which never ran on this head"
                 .to_string(),

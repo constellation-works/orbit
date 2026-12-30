@@ -507,6 +507,11 @@ fn an_outage_past_the_budget_holds_the_run_and_a_resume_pushes_the_same_head() {
         still_down.actions()
     );
 
+    // A previous step's outage cannot shorten this push's window.
+    state.pull_drain.forge_hold.as_mut().unwrap().step_id = "earlier_push".into();
+    let later = execute(&job, &ForgeHost::default(), Some(&state));
+    assert!(later.forge_hold.unwrap().held_since >= before);
+
     // The forge accepts again: the resume pushes the same head and opens the
     // PR without implementing or reviewing again.
     fixture.refuse(0);

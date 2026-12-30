@@ -6,12 +6,11 @@
 //! once — but only a run the *current* upgrade interrupted, and only while
 //! resuming it still means what it meant when it was interrupted.
 //!
-//! [ORB-14320] The 30-minute interruption window prevents replaying earlier
+//! [ORB-14320] The interruption window prevents replaying earlier
 //! upgrade history, while a recency-ordered page keeps each tick's scan
 //! bounded. A run is skipped when:
 //!
-//! - it was interrupted more than [`UPGRADE_RESUME_WINDOW`] ago, which an
-//!   interruption by the upgrade that just settled never is;
+//! - it was interrupted before the configured quiesce and recovery window;
 //! - it is a claimed execution, which only the owner's claim recovery may
 //!   re-admit (a claim that cannot be read is not a decision: the run is left
 //!   for a later tick, as a live worker is). The same deferral covers one
@@ -65,10 +64,8 @@ use crate::runtime::upgrade_handover::{
 /// Audit tool name of every auto-resume decision about an interrupted run.
 pub(crate) const UPGRADE_RESUME_AUDIT: &str = "pipeline.run.upgrade_resume";
 
-/// How long after its interruption a run still belongs to the current
-/// upgrade. A worker yields within the quiesce bound and the clock resumes it
-/// on the first tick after the generation settles, so an older interruption
-/// is from an earlier upgrade; `orbit job resume` still continues it by hand.
+/// Minimum window. A worker may yield at the start of a longer configured
+/// wait, so allow the full wait plus a clock tick before ruling it out.
 const UPGRADE_RESUME_WINDOW: TimeDelta = TimeDelta::minutes(30);
 
 /// Interrupted rows (including their steps) loaded by one clock tick.
@@ -336,7 +333,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
             continue;
         }
         // An unreadable claim is not a decision: the run waits for a tick that can read it.
-        let claimed = match is_claimed_execution(rt.stored(), &run.run_id) {
+        let claimed = match is_claimed_execution(rt.stored(), &run) {
             Ok(claimed) => claimed,
             Err(error) => {
                 tracing::warn!(
@@ -426,15 +423,19 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
 }
 
 /// A claimed follower leaf or a run bound to an execution claim.
-pub(crate) fn is_claimed_execution(rt: &Stored, run_id: &str) -> Result<bool, OrbitError> {
-    if rt.stores().jobs().local_pull_for_run(run_id)?.is_some() {
+pub(crate) fn is_claimed_execution(rt: &Stored, run: &JobRun) -> Result<bool, OrbitError> {
+    if rt
+        .stores()
+        .jobs()
+        .local_pull_for_run(&run.run_id)?
+        .is_some()
+    {
         return Ok(true);
     }
     Ok(task::resolve_execution_claims(rt)?.iter().any(|claim| {
-        claim
-            .bound_run
-            .as_ref()
-            .is_some_and(|bound| bound.run_id == run_id)
+        claim.bound_run.as_ref().is_some_and(|bound| {
+            super::binding::claim_matches_run(bound, &run.run_id, run.executed_on.as_ref())
+        })
     }))
 }
 
@@ -461,8 +462,11 @@ fn upgrade_resume_skip(
     now: DateTime<Utc>,
     claimed: bool,
 ) -> Result<Option<Skip>, OrbitError> {
+    let wait = orbit_common::fs::generation::quiesce_bound(rt.base().env());
+    let window = UPGRADE_RESUME_WINDOW
+        .max(TimeDelta::seconds(wait.as_secs() as i64) + TimeDelta::minutes(1));
     match run.finished_at {
-        Some(at) if now.signed_duration_since(at) <= UPGRADE_RESUME_WINDOW => {}
+        Some(at) if now.signed_duration_since(at) <= window => {}
         at => {
             return Ok(Skip::new(
                 "interrupted_before_current_upgrade",
@@ -470,7 +474,7 @@ fn upgrade_resume_skip(
                     "interrupted at {}; only a run interrupted within the last {} minutes \
                          belongs to the upgrade that just settled",
                     at.map_or_else(|| "an unrecorded time".to_string(), |at| at.to_rfc3339()),
-                    UPGRADE_RESUME_WINDOW.num_minutes(),
+                    window.num_minutes(),
                 ),
             ));
         }

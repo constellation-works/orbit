@@ -773,3 +773,29 @@ crate::scenario_table!(
     reconciliation_refuses_missing_ambiguous_and_unreadable_run_evidence,
     reconciliation_cannot_replace_an_already_valid_plan
 );
+
+fn a_reservation_without_policy_is_not_policy_drift() {
+    let f = Fixture::new();
+    let mut input = f.submit(f.inspect());
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input.clone(),
+    )
+    .unwrap();
+    f.wait(result["run_id"].as_str().unwrap());
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let record = source_repair_reservations(&history).unwrap().remove(0);
+    assert!(record.policy_digest.is_none());
+    input["source_repair"]["action"] = json!("reconcile");
+    input["source_repair"]["reservation_digest"] = json!(
+        orbit_common::security::release::sha256_hex(serde_json::to_vec(&record).unwrap())
+    );
+    let message = refuse(&f, input, "no policy digest");
+    assert!(message.contains("no policy digest"), "{message}");
+}
+
+crate::scenario_table!(
+    missing_policy_reservation,
+    a_reservation_without_policy_is_not_policy_drift
+);

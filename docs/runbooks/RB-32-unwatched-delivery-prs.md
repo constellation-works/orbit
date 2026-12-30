@@ -87,7 +87,7 @@ A leaf is adopted only when all of these hold:
 - the drain holds the `--complete` and `--auto-fix` grants the leaf was started with;
 - checkpoint resume accepts it.
 
-A leaf held on `base_chase_exhausted` is exempt from the worker-death and original-attempt conditions. Its worker is not dead, and it is adopted again even when it is itself a resume. A resumed attempt that dies again is still left to you.
+A leaf held on `base_chase_exhausted` can be adopted again even when it is itself a resume. The drain still waits for its worker to exit. A resumed attempt interrupted by another worker death is left to you.
 
 Adopted leaves take free drain slots. A stopped drain, or a pass held by host resource pressure, adopts nothing. Each adoption, and each final refusal, is decided once and recorded in the audit log as `pipeline.run.orphan_adoption`.
 
@@ -113,17 +113,17 @@ A drain started with `orbit run auto --auto-fix` repairs it. Without `--auto-fix
 
 ### How a pass hands a pull request back
 
-After adoption, each pass takes every task in `review`, `blocked` or `backlog` that records a GitHub pull request. It also takes an `in-progress` task whose newest delivery held before it published, for the case in [Refresh a pull request the base turned red](#refresh-a-pull-request-the-base-turned-red). It does this however long ago the run ended and however many deliveries ran since. No window of recent runs bounds the pass. A task whose newest run finished is left alone.
+After adoption, each pass takes every task in `review`, `blocked` or `backlog` that records a GitHub pull request. It also takes an `in-progress` task whose newest delivery held before it published, for the case in [Refresh a pull request the base turned red](#refresh-a-pull-request-the-base-turned-red). It does this however long ago the run ended and however many deliveries ran since. No window of recent runs bounds the pass.
 
 Then, for each task, the pass looks at its newest `task_pr_pipeline` run. It hands the task back to that run's completion step (a hand-back resumes the run) when all of these hold:
 
-- the run carries only that task, ended `failed`, `timeout` or `interrupted`, and is not a claimed execution. A leaf that finished (a review-only handoff) or was cancelled is not resumed;
+- the run carries only that task and is unclaimed. It failed, timed out, was interrupted, was stopped by the host manager, or [succeeded without `--complete`](#hand-back-a-leaf-that-succeeded-without---complete). Cancelled leaves stay stopped;
 - the task is in `review`, or in `blocked` or `backlog` because that run's lineage put it there (a delivery failure handoff, an interruption, or a final recovery escalation or requeue);
 - no run of the task is live and no claim of it is unsettled;
 - the drain holds `--complete` when the run was started with it;
 - the run opened the pull request the task records, on the task's `orbit/<task>-` branch, and the forge reports it open on that branch, naming the task and authored by a delivery identity (`pr.delivery_authors`, else the authenticated `gh` login);
 - it conflicts with its base, or a required check failed on its current head;
-- the pull request's auto-fix ledger (the record of repair attempts for that pull request) would admit a repair of that head and blocker, and no earlier hand-back covered them. A blocker is the conflict or failed check that a repair must fix.
+- the pull request's auto-fix ledger (the record of repair attempts for that pull request) would admit a repair of that head and blocker, and every earlier hand-back for that head and blocker admitted an attempt. A blocker is the conflict or failed check that a repair must fix.
 
 The hand-back is a checkpoint resume of the run. A checkpoint resume restarts the run from its saved step results. This one rewinds to the first `pr_complete` round after the last publication (`git_push`) that the run checkpointed. It grants `auto_fix` and deferred footprint locks, and it records the repair under `out_of_run_auto_fix` in its input. Footprint locks keep runs from overlapping on the paths a task edits (see [footprint lock modes](../config/22-workflow-concurrency.md#footprint-lock-modes)).
 
@@ -139,12 +139,13 @@ A head can fail a required check only because the base failed it too. The leaf r
 
 - The base is green when its required checks pass on the current tip. While the tip has not finished, the newest finished commit among the 20 newest decides: it must be green and contain every base commit recorded red for the head. Cancelled, skipped and missing checks say nothing; a newer red commit or an unreadable one keeps the wait.
 - While the base is red, a clean pull request waits: the task is skipped as `base_red` and no repair is spent. The same wait applies to a conflicting pull request behind a held successor (see below). A conflicting pull request with no held successor is repaired through the ledger at once, whatever the base reports, with the ordinary repair reason.
-- Once the base is green, a clean pull request is refreshed: the pass merges the base into the branch through the audited refresh, and new checks start. No agent runs and no repair is spent. The refresh is recorded as `pr_inherited_refresh` (`reserved`, then its outcome), at most once per head and base tip. The pass's `auto_fix.started` entry has `action: "inherited_refresh"`, `green_base_sha` (the green commit that ended the wait) and `seconds_to_new_checks`, the time from the recorded failure to the new checks.
+- Once the base is green, a head that already contains the tip goes through the repair ledger. If only the forge can confirm that the tip is present, the next pass uses its recorded answer.
+- Otherwise the pass merges the green base into a clean branch through the audited refresh, and new checks start. No agent runs and no repair is spent. The refresh is recorded as `pr_inherited_refresh` (`reserved`, then its outcome), at most once per head and base tip. The pass's `auto_fix.started` entry has `action: "inherited_refresh"`, `green_base_sha` (the green commit that ended the wait) and `seconds_to_new_checks`, the time from the recorded failure to the new checks.
 - Once the base is green, a conflicting pull request behind a held successor is repaired through the ledger, as any conflict is, with `reason: "inherited_base_cleared"`. A conflict with no held successor never waits for the base, so its ledger repair keeps the ordinary reason.
 
-A failed check that the record does not name is repaired as usual.
+The pass repairs an unrelated failed check as usual. A reclassification to a candidate failure or an admitted repair on the same pull request and head supersedes earlier evidence of a base failure.
 
-If final recovery requeued the task and its newest delivery held before it published, the task stays `in-progress` with nothing running. The pass then acts through the newest delivery that opened the pull request, only for a failure the base caused, and only once the base is green. A clean pull request is refreshed. A conflicting one is resumed with `reason: "inherited_base_cleared"`. If the held delivery took the task's claim, resume refuses to take it over and the pass reports `successor_bound`. Resolve it with [source repair of the published pull request](RB-28-source-repair-published-pr.md), or discard the candidate.
+If final recovery requeued the task and its newest delivery held before it published, the task stays `in-progress` with nothing running. The pass then acts through the newest delivery that opened the pull request, only for a failure the base caused, and only once the base is green. A clean pull request missing the tip is refreshed. A conflicting one or a red one already containing the tip is resumed with `reason: "inherited_base_cleared"`. If the held delivery took the task's claim, resume refuses to take it over and the pass reports `successor_bound`. Resolve it with [source repair of the published pull request](RB-28-source-repair-published-pr.md), or discard the candidate.
 
 ### Limits on repeat repairs
 
@@ -186,7 +187,7 @@ Then read `step_output.auto_fix.skipped`. Each entry names `task_id`, `pr_number
 | `live_run`, `claimed_execution` | Another run or machine owns the delivery. |
 | `not_resumable` | Checkpoint resume refused the run, for example one that stopped before its completion step. |
 | `base_red` | The head failed only as its base did, and the base is not proven repaired yet; the detail names the commit that decided. No repair is spent. |
-| `already_refreshed`, `base_contained` | The head was already refreshed onto this base tip, or already contains it. |
+| `already_refreshed`, `base_contained` | This head already used its refresh for this base tip, or the forge reported the tip was already present. In the latter case the next pass checks the repair ledger. |
 | `refresh_conflicted`, `refresh_refused`, `refresh_failed` | The base refresh did not move the head. Only a newer base tip earns the same head another refresh. |
 | `held_successor` | The task's newest delivery held before it published, and the blocker is not a failure that a now-green base caused. |
 | `successor_bound` | The base is green, but the conflict needs a repair and the held newer delivery holds the task's claim. |

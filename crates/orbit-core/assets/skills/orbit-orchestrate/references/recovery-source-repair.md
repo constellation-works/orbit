@@ -139,11 +139,17 @@ Selecting an older head cannot bypass a live/foreign/claimed source or a newer
 attempt that may have written a candidate.
 
 `binding.superseded` binds newer owner attempts between the source and the
-task's current binding; changing any voids the binding. Each must be
-conclusively stopped and either cancelled, or failed at or before candidate
-adoption with a settled (escalated or requeued) final recovery, no failure
-handoff except one that published nothing (`no_candidate`), and a clean
-retained worktree.
+task's current binding. Changing any voids the binding. Each must be
+conclusively stopped without a new publication. A cancelled attempt may
+qualify. A held or failed attempt must have stopped before completing
+candidate adoption, with no uncommitted work and no handoff except
+`no_candidate`. A failed attempt also needs escalated or requeued final
+recovery.
+
+A verified `blocked_adoption_conflict` may retain conflict markers
+after adoption if implementation never began and the PR stayed unchanged.
+Inspect the failed repair run or the original publisher and check that the
+binding keeps any unpublished repair.
 
 A failed attempt that reached implementation or left work behind is a resume
 candidate, not a successor to set aside

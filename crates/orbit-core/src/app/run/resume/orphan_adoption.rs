@@ -138,7 +138,7 @@ struct PassReads {
     catalog: Option<Result<(), String>>,
     /// Runs bound to an execution claim, read once: resolving every claim is
     /// the costliest per-run read and the answer is the same for each run.
-    claim_bound_runs: Option<Result<BTreeSet<String>, String>>,
+    claim_bound_runs: Option<Result<Vec<orbit_store::contract::ClaimRun>, String>>,
 }
 
 /// What one pass does with one interrupted run.
@@ -371,7 +371,7 @@ fn adoption_verdict(
             ),
         ));
     }
-    match claimed_execution_in_pass(rt.stored(), &run.run_id, reads) {
+    match claimed_execution_in_pass(rt.stored(), run, reads) {
         Ok(false) => {}
         Ok(true) => {
             return skip(Skip::decided(
@@ -491,17 +491,17 @@ fn adoption_already_resolved(rt: &Stored, run: &JobRun) -> bool {
     ) || matches!(orphan_adoption_decided(rt, &run.run_id), Ok(true))
 }
 
-/// Whether `run_id` is a claimed execution: its local pull is indexed by
+/// Whether `run` is a claimed execution: its local pull is indexed by
 /// run, and the claims bound to runs are resolved once per pass.
 fn claimed_execution_in_pass(
     rt: &Stored,
-    run_id: &str,
+    run: &JobRun,
     reads: &mut PassReads,
 ) -> Result<bool, String> {
     if rt
         .stores()
         .jobs()
-        .local_pull_for_run(run_id)
+        .local_pull_for_run(&run.run_id)
         .map_err(|error| error.to_string())?
         .is_some()
     {
@@ -512,13 +512,15 @@ fn claimed_execution_in_pass(
             .map(|claims| {
                 claims
                     .into_iter()
-                    .filter_map(|claim| claim.bound_run.map(|bound| bound.run_id))
+                    .filter_map(|claim| claim.bound_run)
                     .collect()
             })
             .map_err(|error| error.to_string())
     });
     match bound {
-        Ok(bound) => Ok(bound.contains(run_id)),
+        Ok(bound) => Ok(bound.iter().any(|bound| {
+            super::binding::claim_matches_run(bound, &run.run_id, run.executed_on.as_ref())
+        })),
         Err(error) => Err(error.clone()),
     }
 }

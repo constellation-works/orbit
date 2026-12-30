@@ -314,11 +314,11 @@ fn plan_resume(
     })?;
     if claims.iter().any(|claim| {
         claim.bound_run.as_ref().is_some_and(|run| {
-            run.run_id == source_run_id
-                && recorded
-                    .as_ref()
-                    .and_then(|r| r.executed_on.as_ref())
-                    .is_none_or(|origin| origin.machine_id == run.machine_id)
+            super::binding::claim_matches_run(
+                run,
+                source_run_id,
+                recorded.as_ref().and_then(|r| r.executed_on.as_ref()),
+            )
         })
     }) {
         return Err(OrbitError::JobValidation(
@@ -382,8 +382,13 @@ fn plan_resume(
     // resumption (an evidence hold queues a fresh review on receipt).
     let forge_held = source.state == JobRunState::Held
         && (held_refusal(&source) == Some(DeliveryRefusal::ForgeObservationUnavailable)
-            || read_resume_state(rt.stored(), &source.run_id)?
-                .is_some_and(|state| state.pull_drain.forge_hold.is_some()));
+            || (source
+                .steps
+                .last()
+                .and_then(|step| step.error_code.as_deref())
+                == Some(orbit_types::workflow::FORGE_UNAVAILABLE_ERROR_CODE)
+                && read_resume_state(rt.stored(), &source.run_id)?
+                    .is_some_and(|state| state.pull_drain.forge_hold.is_some())));
     // Completion can safely re-observe the PR after a failed-job log
     // became unreadable. The typed refusal also covers throttled reads;
     // a fresh completion still enforces its head and evidence checks.

@@ -98,9 +98,8 @@ resumes that leaf from its checkpoints.
 - It resumes once. A resumed attempt that dies again is left to an operator.
 - It resumes only when the drain holds the same `--complete` and `--auto-fix` grants the
   leaf was started with.
-- A leaf held on `base_chase_exhausted` is exempt from the dead-worker and resume-once
-  rules. It resumes with a fresh chase budget, even when it is itself a resume. A resumed
-  attempt that dies again is still left to an operator.
+- Once its worker exits, a leaf held on `base_chase_exhausted` can resume with a fresh
+  chase budget even when it is itself a resume. An interrupted retry still needs an operator.
 
 The watcher then repairs the same pull request and head, under the run's retry lineage and
 attempt ledger. The resumed run's crew comes from the leaf's own input, not the adopting
@@ -152,8 +151,9 @@ whose leaf lacked `--complete`.
 ### See what was handed back
 
 - Each hand-back is recorded in task history as `pr_auto_fix_out_of_run`.
-- A head and blocker are handed back once. A pull request is handed back at most as many
-  times as its budget.
+- The same head and blocker can be handed back again while budget remains if each
+  previous hand-back admitted an attempt. One that admitted none prevents a repeat.
+  The repair budget also caps the number of blocker hand-backs per pull request.
 - `orbit run readiness` lists live repairs, and the latest drain pass's skipped
   candidates, under `out_of_run_auto_fix`. A skipped one has `state: "skipped"`, with the
   PR, reason, detail and observation time. Blockers are null when a refusal preceded the
@@ -183,7 +183,10 @@ the pull request as follows:
   behind a held successor (see below). A conflicting pull request with no held successor
   is repaired through the ledger at once, whatever the base reports, with the ordinary
   repair reason.
-- **The base is green and the pull request is clean.** The pass merges the base into
+- **The base is green and the head already contains its tip.** The failure goes through
+  the repair ledger. If the forge confirms containment during a refresh, the next pass
+  uses that answer for the same head and tip.
+- **The base is green and a clean pull request lacks the tip.** The pass merges the base into
   the branch through the same audited refresh delivery uses, so new checks start. This
   needs no agent and spends no repair. The refresh takes the current tip, and the pull
   request still owes its own required checks before a merge. Each head is refreshed at
@@ -195,13 +198,15 @@ the pull request as follows:
   A conflict with no held successor never waits for the base, so its ledger repair keeps
   the ordinary reason.
 
-A failed check that no record names is repaired as usual.
+A failed check that no record names is repaired as usual. A reclassification to a
+candidate failure or an admitted repair on this pull request and head supersedes
+earlier evidence of an inherited failure.
 
 **Behind a held successor.** Sometimes the task was requeued and its newest delivery
 held before it published, which leaves the task `in-progress` with nothing running. The
 pass then acts through the newest delivery that opened the pull request, but only for a
-failure the base caused, once the base is green. A clean pull request is refreshed. A
-conflicting one is repaired, provided the held delivery never took the task. Otherwise it
+failure the base caused, once the base is green. A clean pull request missing the tip is refreshed. A
+conflicting one or a red one already containing the tip is repaired, provided the held delivery never took the task. Otherwise it
 is skipped as `successor_bound`, because resume never takes over another run's claim.
 Every other blocker is skipped as `held_successor`.
 

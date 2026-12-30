@@ -488,14 +488,9 @@ fn authenticate_inline_retry_budget(
     Ok(json!({"record":record,"origin":origin,"marker":marker}))
 }
 
-/// Explicit adoption of the edits a kept inline publication's final recovery
-/// left uncommitted in its retained checkout. Inspection reads them without
-/// writing; the binding records their digest, and every recheck reads the same
-/// checkout again, so a changed, missing or unreadable patch refuses before any
-/// reservation or source effect. The successor applies the exact bound bytes
-/// over the candidate head; the original checkout stays untouched.
-/// Read and bind the source's retained final-recovery edits over the
-/// binding's candidate head. Returns the bound record and the exact bytes.
+/// Bind the uncommitted edits that final recovery left in a kept inline
+/// publication's checkout. Return their digest and exact bytes. Rechecks
+/// read the same checkout so a changed patch refuses before application.
 pub(super) fn observe_retained_patch(
     rt: &Host,
     source: &JobRun,
