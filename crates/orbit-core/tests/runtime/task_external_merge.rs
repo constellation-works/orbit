@@ -60,6 +60,7 @@ use std::time::{Duration, Instant};
 use crate::external_merge_fixture::MergeabilityAnswer::{Conflicting, Mergeable, Unknown};
 use crate::external_merge_fixture::*;
 
+pub(super) use self::close_refusal::{LANDS_ON_BASE, merge_outside_at};
 pub(crate) use crate::external_merge_fixture::{Fixture, Handoff};
 
 crate::scenario_table!(

@@ -469,7 +469,25 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     );
     let provider = PathBuf::from(std::env::var("HOME").unwrap()).join("bin/gh");
     let response = provider.with_extension("json");
-    std::fs::write(&response, json!({"number":42,"state":"MERGED","mergedAt":"2026-10-14T16:34:09Z","headRefName":reviewed.branch,"headRefOid":provider_head,"baseRefName":"main","mergeCommit":{"oid":merge},"url":"https://github.com/owner/repository/pull/42","mergeStateStatus":"UNKNOWN","reviewDecision":"","statusCheckRollup":[]}).to_string()).unwrap();
+    std::fs::write(
+        &response,
+        json!({
+            "number": 42,
+            "author": {"login": "fixture"},
+            "state": "MERGED",
+            "mergedAt": "2026-10-14T16:34:09Z",
+            "headRefName": reviewed.branch,
+            "headRefOid": provider_head,
+            "baseRefName": "main",
+            "mergeCommit": {"oid": merge},
+            "url": "https://github.com/owner/repository/pull/42",
+            "mergeStateStatus": "UNKNOWN",
+            "reviewDecision": "",
+            "statusCheckRollup": [],
+        })
+        .to_string(),
+    )
+    .unwrap();
     // Every command is captured; this forge refuses any mutation, including
     // pr merge, rerun, branch update or an administrative bypass.
     std::fs::write(&provider, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}.calls'\n[ \"$1 $2 $3\" = 'pr view 42' ] || exit 1\nexec cat '{}'\n", provider.display(), response.display())).unwrap();
