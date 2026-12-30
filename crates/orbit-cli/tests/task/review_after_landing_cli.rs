@@ -4,6 +4,7 @@
 //! once looked healthy for weeks.
 
 use chrono::Utc;
+use orbit_core::app::auto_task::{AutoTaskTemplatePatch, AutoTaskUpdateParams};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::{
     BatchAttempt, BatchState, CoverageBatch, Delivery, SourceRevision, UNATTRIBUTED_NO_LANDING_TASK,
@@ -170,10 +171,16 @@ pub(super) fn enable_review_crew(fixture: &Fixture) {
 }
 
 /// Toggle the shipped consumer, as an operator switching after-landing
-/// review does.
+/// review does. Off goes through the runtime: the command is operator only,
+/// and a sandboxed test process never counts as an operator.
 pub(super) fn toggle(fixture: &Fixture, state: &str) {
+    if state == "off" {
+        orbit_core::app::auto_task::auto_task_toggle(&open_runtime(fixture), CONSUMER, false)
+            .unwrap();
+        return;
+    }
     fixture
-        .command(&["auto-task", "toggle", CONSUMER, state])
+        .command(&["auto-task", "enable", CONSUMER])
         .assert()
         .success();
 }
@@ -256,14 +263,35 @@ pub(super) fn land_tasks_and_evaluate(
 
 /// Point the shipped consumer at `trigger` without touching its `enabled`.
 pub(super) fn retarget(fixture: &Fixture, trigger: &Value) {
-    fixture.json(&[
-        "auto-task",
-        "update",
-        CONSUMER,
-        "--deliveries-landed",
-        &trigger.to_string(),
-        "--json",
-    ]);
+    let schedule = serde_json::from_value(json!({"deliveries_landed": trigger})).unwrap();
+    edit_consumer(
+        fixture,
+        AutoTaskUpdateParams {
+            schedule: Some(schedule),
+            ..Default::default()
+        },
+    );
+}
+
+/// Replace the shipped consumer's task tags.
+pub(super) fn retag(fixture: &Fixture, tags: &[&str]) {
+    edit_consumer(
+        fixture,
+        AutoTaskUpdateParams {
+            template: Some(AutoTaskTemplatePatch {
+                tags: Some(tags.iter().map(ToString::to_string).collect()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+}
+
+/// Edit the shipped consumer as an operator does. It goes through the runtime:
+/// loosening a shipped review is operator only, and a sandboxed test process
+/// never counts as an operator.
+fn edit_consumer(fixture: &Fixture, params: AutoTaskUpdateParams) {
+    orbit_core::app::auto_task::auto_task_update(&open_runtime(fixture), CONSUMER, params).unwrap();
 }
 
 /// A persisted definition may still name the retired coverage. Add and schedule
@@ -652,6 +680,12 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
             .unwrap()
     );
     assert_eq!(doctor_row(&fixture).0["status"], "ok", "an open action");
+    if crate::confined_answer::defer_confined_answer(
+        "review_after_landing_cli::doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work",
+    ) {
+        return;
+    }
+
     fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "rejected", "--force", "--json",
     ]);
@@ -661,7 +695,7 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
         &fixture,
         &[
             "auto-task",
-            "delete",
+            "remove",
             CONSUMER,
             "--reason",
             "Disposable opt-out",

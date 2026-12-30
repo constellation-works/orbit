@@ -100,7 +100,7 @@ struct AcquisitionTiming(Instant);
 
 impl Drop for AcquisitionTiming {
     fn drop(&mut self) {
-        crate::fs::lock_wait::record(self.0.elapsed());
+        lock_wait::record(self.0.elapsed());
     }
 }
 

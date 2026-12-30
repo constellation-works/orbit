@@ -1,5 +1,9 @@
 # Inspect recovery after a failed no-edit rerun
 
+## Contents
+
+- [A failed no-edit rerun: refresh before hold](#a-failed-no-edit-rerun-refresh-before-hold)
+
 ## A failed no-edit rerun: refresh before hold
 
 An auto-fix check repair that made no edit gets one rerun of its failed checks
@@ -8,12 +12,29 @@ whether the failure is inherited from the base.
 
 **Refresh.** It applies only when all hold:
 
-- Each failed required check passed on a newer base commit where the head's fork
-  point conclusively failed the same job. The fork point's result is the newest
-  success or failure of that job on its first-parent history, searching at most
-  eight commits including the fork point and reading past commits whose job was
-  skipped. No decisive result within those eight, or a pending, ambiguous or
-  unreadable one, holds the refresh.
+- Base-tip and fork-point lookups choose the newest success or failure for the same job
+  along first-parent history.
+- Each lookup reads at most eight commits where the job is not running, including its
+  starting commit and a decisive result. At most seven silent commits can precede a
+  decisive result; after eight silent commits, the search stops before another commit.
+  Each lookup reads at most 20 commits total.
+- A missing job or one ended cancelled, skipped or neutral is silent. A running job is
+  passed without counting toward eight. A duplicate listing, a completed job without a
+  verdict, unreadable history or listings, or exhausted bounds yields no result.
+- Every failed required check has a decisive fork-point failure (not behind a newer
+  running job). A fork-point result behind a newer running job is rejected. A fork-point
+  success makes the check candidate-owned and skips refresh. An unavailable, undecided,
+  ambiguous or unreadable fork-point result does not establish candidate ownership, and it
+  does not satisfy the no-edit refresh requirement either: the run holds without
+  refreshing or reserving a base update.
+- A passing base result at the tip counts directly. An older passing result counts only
+  when its commit contains every red commit recorded for this head.
+- A passing result behind a still-running base job counts only as proof the base was
+  repaired: its commit must contain every recorded red commit and the fork point's red
+  commit when known, at least one of those red commits must be known, and the head must
+  not already contain the green commit.
+- A red result behind a still-running job is no evidence. A red base is inherited only
+  when its diagnostic matches the failed PR check.
 - No failed required check also fails the same way on the base.
 - No failed required job's log cites a file the candidate changed.
 - The base tip is not already in the head.

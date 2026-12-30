@@ -112,7 +112,7 @@ pub fn run_host_line(request: HostLineRequest<'_>) -> Result<HostLineRun, OrbitE
         };
         let mut log = super::supervise::BuildLog::with_cap(SCRIPT_LOG_CAP_BYTES);
         let started = std::time::Instant::now();
-        let run = super::supervise::run_phase(command, (), &phase, &mut log)?;
+        let run = super::supervise::run_phase(command, &phase, &mut log)?;
         let end = match run.end {
             super::BuildPhaseEnd::Exited(code) => HostLineEnd::Exited(code),
             super::BuildPhaseEnd::Signaled(signal) => HostLineEnd::Signaled(signal),

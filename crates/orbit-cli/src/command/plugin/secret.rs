@@ -14,6 +14,7 @@ use serde_json::json;
 use std::io::Read;
 
 use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::sink;
 
 #[derive(Args)]
 pub struct PluginSecretCommand {
@@ -171,7 +172,7 @@ impl ExecuteCore for PluginSecretRmArgs {
 /// terminal. One trailing newline is dropped: `echo token |` and a typed
 /// line both end with one that is not part of the value.
 fn read_secret_value(plugin: &str, name: &str) -> Result<PluginSecretValue, OrbitError> {
-    let mut raw = if crate::output::common::sink::stdin_is_terminal() {
+    let mut raw = if sink::stdin_is_terminal() {
         prompt_without_echo(&format!("Value for {plugin} secret '{name}': "))?
     } else {
         let mut raw = String::new();
@@ -222,7 +223,7 @@ fn prompt_without_echo(prompt: &str) -> Result<String, OrbitError> {
             std::io::Error::last_os_error()
         )));
     }
-    let mut stderr = crate::output::common::sink::stderr();
+    let mut stderr = sink::stderr();
     let _ = write!(stderr, "{prompt}");
     let _ = stderr.flush();
     let mut line = String::new();

@@ -1,16 +1,16 @@
 use orbit_common::OrbitError;
 use serde_json::json;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use super::broker::{read_frame, write_frame};
 use crate::host::plugin::broker::client::{
-    ForwardCallError, forward_call_with_status, pipeline_wait_check, require_same_uid,
+    ForwardCallError, forward_call_with_status, pipeline_wait_check,
 };
-use crate::host::plugin::broker::protocol::{MAX_REQUEST_BYTES, read_frame};
 
 const RESPONSE: &[u8] = br#"{"schema_version":1,"ok":true,"output":{"stalled":false}}"#;
 
@@ -126,7 +126,7 @@ fn spawn_closing_broker(socket: &Path) -> BrokerFixture<()> {
         "read-request",
         |listener, phase_tx, done_tx| {
             let (mut stream, _) = listener.accept().unwrap();
-            let _ = read_frame(&mut stream, MAX_REQUEST_BYTES);
+            let _ = read_frame(&mut stream);
             let _ = phase_tx.send(());
             drop(stream);
             let _ = done_tx.send(());
@@ -176,17 +176,6 @@ fn assert_a_closing_broker_is_not_budget_exhaustion(
     );
 }
 
-#[test]
-fn a_different_server_uid_is_refused() {
-    assert!(require_same_uid(1000, 1000).is_ok());
-    assert_eq!(
-        require_same_uid(1001, 1000)
-            .expect_err("foreign uid")
-            .kind(),
-        ErrorKind::PermissionDenied
-    );
-}
-
 /// A response that keeps making progress still ends at the shared review
 /// deadline. The fake broker writes its frame a byte at a time; every byte
 /// lands well inside one idle timeout, so only a deadline over the whole
@@ -208,7 +197,7 @@ fn a_response_still_arriving_at_the_deadline_is_refused() {
         |listener, phase_tx, done_tx| {
             let (mut stream, _) = listener.accept().unwrap();
             let total = 4 + RESPONSE.len();
-            if read_frame(&mut stream, MAX_REQUEST_BYTES).is_err() {
+            if read_frame(&mut stream).is_err() {
                 let _ = done_tx.send((0, total));
                 return;
             }
@@ -381,18 +370,19 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         .unwrap();
     let socket = dir.path().join("broker.sock");
     let listener = UnixListener::bind(&socket).unwrap();
+    let reply_delay = Duration::from_secs(2);
     let broker = BrokerFixture::spawn(
         &socket,
         listener,
         "read-request",
-        |listener, phase_tx, done_tx| {
+        move |listener, phase_tx, done_tx| {
             let (mut stream, _) = listener.accept().unwrap();
-            if read_frame(&mut stream, MAX_REQUEST_BYTES).is_err() {
+            if read_frame(&mut stream).is_err() {
                 let _ = done_tx.send(());
                 return;
             }
             let _ = phase_tx.send(());
-            thread::sleep(Duration::from_millis(250));
+            thread::sleep(reply_delay);
             let mut frame = u32::try_from(RESPONSE.len())
                 .unwrap()
                 .to_be_bytes()
@@ -402,7 +392,7 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
             let _ = done_tx.send(());
         },
     );
-    let deadline_ms = deadline_ms_from_now(Duration::from_millis(40));
+    let deadline_ms = deadline_ms_from_now(Duration::from_millis(500));
     let started = Instant::now();
     let result = forward_call_with_status(
         &socket,
@@ -434,7 +424,7 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         !error.to_string().contains("connect to plugin broker"),
         "{error}"
     );
-    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    assert!(elapsed < reply_delay, "{elapsed:?}");
     // `finish` first asserts the broker read the request, so the budget
     // error above cannot be a pre-connect refusal that passed by timing.
     broker.finish();
@@ -535,7 +525,7 @@ fn an_already_elapsed_deadline_releases_the_broker_fixture_without_a_connection(
         |listener, phase_tx, done_tx| {
             let (mut stream, _) = listener.accept().unwrap();
             let _ = phase_tx.send(());
-            let _ = read_frame(&mut stream, MAX_REQUEST_BYTES);
+            let _ = read_frame(&mut stream);
             let _ = done_tx.send(());
         },
     );
@@ -569,8 +559,6 @@ fn an_already_elapsed_deadline_releases_the_broker_fixture_without_a_connection(
 
 #[test]
 fn resident_drain_read_refusals_are_attributed_to_the_broker() {
-    use crate::host::plugin::broker::protocol::write_frame;
-
     let root = super::broker::short_tempdir();
     let socket = root.path().join("broker.sock");
     for (tool, input) in [
@@ -585,7 +573,7 @@ fn resident_drain_read_refusals_are_attributed_to_the_broker() {
             |listener, phase_tx, done_tx| {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream.set_read_timeout(Some(FIXTURE_TIMEOUT)).unwrap();
-                read_frame(&mut stream, MAX_REQUEST_BYTES).unwrap();
+                read_frame(&mut stream).unwrap();
                 phase_tx.send(()).unwrap();
                 let response = json!({
                     "schema_version": 1,
@@ -617,7 +605,7 @@ fn slow_broker(socket: &Path, queued: Duration, drip: Duration) -> thread::JoinH
     let listener = UnixListener::bind(socket).unwrap();
     thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        read_frame(&mut stream, MAX_REQUEST_BYTES).unwrap();
+        read_frame(&mut stream).unwrap();
         thread::sleep(queued);
         let body = format!(
             r#"{{"schema_version":1,"ok":true,"output":{{"settled":false,"pad":"{}"}}}}"#,

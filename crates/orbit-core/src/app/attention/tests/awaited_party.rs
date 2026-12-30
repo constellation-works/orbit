@@ -58,10 +58,10 @@ fn each_kind_and_detail_waits_for_one_party() {
     let held =
         |code: DeliveryRefusal| json!({"waiting_on": "delivery_hold", "code": code.error_code()});
     let hold = |code: &str| json!({"hold": code});
-    let check = |status: &str, sign_in: bool| {
+    let check = |work_stopped: bool, sign_in: bool| {
         json!({
             "cause": "doctor", "sign_in_needed": sign_in,
-            "checks": [{"status": status}],
+            "work_stopped": work_stopped,
         })
     };
     let none = || json!({});
@@ -158,6 +158,36 @@ fn each_kind_and_detail_waits_for_one_party() {
             json!({"code": "settlement_refused"}),
             A,
         ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "settlement_refused", "operator_act": "check_proof"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "settlement_refused", "operator_act": "completion_hold"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "settlement_refused", "operator_act": "open_decision"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "settlement_refused", "operator_act": "review_certificate"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "not_approved"}),
+            O,
+        ),
+        (
+            "merge_settlement_refused",
+            json!({"code": "approval_insufficient"}),
+            O,
+        ),
         ("merge_settlement_refused", none(), O),
         ("claim_stale", json!({"run_alive": true}), A),
         ("claim_stale", none(), O),
@@ -167,15 +197,10 @@ fn each_kind_and_detail_waits_for_one_party() {
             json!({"os_stranded_repair": {"task_id": "ORB-1"}}),
             O,
         ),
-        ("host_unhealthy", check("warning", false), A),
-        ("host_unhealthy", check("warning", true), O),
-        ("host_unhealthy", check("error", false), O),
-        (
-            "host_unhealthy",
-            json!({"cause": "doctor", "checks": [{"status": "warning"}]}),
-            O,
-        ),
-        ("host_unhealthy", json!({"cause": "unreachable"}), O),
+        ("host_unhealthy", check(false, false), A),
+        ("host_unhealthy", check(false, true), O),
+        ("host_unhealthy", check(true, false), O),
+        ("host_unhealthy", json!({"cause": "doctor"}), O),
         ("notice_open", json!({"notice_kind": "warn"}), O),
         ("notice_open", json!({"notice_kind": "incident"}), A),
         ("notice_open", json!({"notice_kind": "info"}), A),

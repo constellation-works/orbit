@@ -1,7 +1,7 @@
 ---
 type: design
 summary: Spec for idempotent owner-side task admission, request receipts, execution claims, and lifecycle invariants.
-last_validated: 2026-11-16
+last_validated: 2026-12-29
 title: Spec — orbit.task.pull
 owner: claude
 status: Draft
@@ -373,7 +373,7 @@ idempotent owner-side binding check and execution mutations require the current 
 
 A stopped owner landing does not invalidate a healthy native leaf binding. A trusted
 operator can retry that exact accepted handoff with `orbit.task.recover` action `retry_handoff`,
-`orbit task retry-handoff`, or the dashboard's **Retry landing** action. The operation
+`orbit task retry-handoff`, or the dashboard's **Try landing again** action. The operation
 requires an explicit owner workspace (logical ID or absolute checkout path), handoff
 identity, expected accepted candidate/base commits, expected latest attempt number and
 state, a reason, and a durable `request_key`. It accepts no saved job inputs, repair
@@ -1003,5 +1003,6 @@ see the caller-side implementation status in design §3.
 - [ORB-22808] — fixed admission-affinity reach at the band and deprecated the old setting.
 - [ORB-24115] — added the internal late effort report for settled claims.
 - [ORB-15074] — accepted a clean NoDiff handoff when the live base advanced beyond its synchronized base.
+- [ORB-40378] — added the live-leaf report for memory-stalled claims.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

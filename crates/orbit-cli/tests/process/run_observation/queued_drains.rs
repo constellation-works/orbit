@@ -5,6 +5,7 @@
 //! live drain alone.
 
 use super::*;
+use crate::child_guard::ChildGuard;
 
 const LIVE: &str = "jrun-queued-live";
 
@@ -610,7 +611,7 @@ fn queued_worker_starts_after_predecessor_exits() {
     );
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
     clear_std_authority(&mut cmd);
-    cmd.args(["job", "run", "workspace_auto_pipeline", "--wait", "--json"])
+    cmd.args(["run", "job", "workspace_auto_pipeline", "--wait", "--json"])
         .current_dir(&fixture.work)
         .env("HOME", &fixture.home)
         .env("USERPROFILE", &fixture.home)
@@ -618,7 +619,7 @@ fn queued_worker_starts_after_predecessor_exits() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut launcher = crate::child_guard::ChildGuard::spawn(&mut cmd).unwrap();
+    let mut launcher = ChildGuard::spawn(&mut cmd).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     let successor = loop {
         let row: Option<String> = fixture.db().query_row(

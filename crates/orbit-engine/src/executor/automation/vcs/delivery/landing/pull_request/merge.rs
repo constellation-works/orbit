@@ -9,17 +9,20 @@ use super::poll::{LandingPoll, Step};
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
+use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::base::refresh::{
     self as base_refresh, BaseRefreshOwner, RefreshStep,
 };
 use crate::executor::automation::vcs::delivery::landing::intent::reconcile_intent;
-use crate::executor::automation::vcs::delivery::landing::observe::observe_candidate;
+use crate::executor::automation::vcs::delivery::landing::observe::{
+    ensure_no_earlier_merged_pr, observe_candidate,
+};
 use crate::executor::automation::vcs::delivery::landing::record::{
-    behind_base, complete, record, refuse_pr,
+    behind_base, complete, delivered_elsewhere_hold, hold_pr, record, refuse_pr, standing_hold_stop,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
-    hold_forge_unavailable, quota_failure, transport_failure,
+    completion_budget_expired, hold_forge_unavailable, quota_failure, transport_failure,
 };
 use crate::executor::automation::vcs::delivery::unmet_criteria::{
     PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
@@ -65,6 +68,21 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         )
         .map_err(|error| {
             if transport_failure(&error) || quota_failure(&error).is_some() {
+                error
+            } else if completion_budget_expired(&error) {
+                if !context.intent_open.get()
+                    && !context.write_outcome_unknown()
+                    && let Ok(Some(reservation)) = base_refresh::expired_reservation(
+                        self.host,
+                        &context.task_id,
+                        &context.candidate.repository,
+                        self.number,
+                    )
+                {
+                    return self
+                        .hold_expired_base_update_reservation(&reservation)
+                        .unwrap_or(error);
+                }
                 error
             } else {
                 self.stop_on(error)
@@ -198,6 +216,51 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
     }
 
+    fn hold_expired_base_update_reservation(
+        &self,
+        reservation: &orbit_types::workflow::PrBaseUpdateReservation,
+    ) -> Result<OrbitError, OrbitError> {
+        let cause = reservation
+            .evidence
+            .get("cause")
+            .and_then(Value::as_str)
+            .unwrap_or("unspecified");
+        let no_write = if self.context.wrote() {
+            "no merge was sent"
+        } else {
+            "no merge or other external write was sent"
+        };
+        let mut observation = json!({
+            "base_update_reservation_expired": true,
+            "reservation_execution": reservation.execution,
+            "reservation_deadline_ms": reservation.deadline_ms,
+            "reservation_head_sha": reservation.head_sha,
+            "reservation_base_sha": reservation.base_sha,
+            "reservation_pr_number": reservation.pr_number,
+        });
+        if let Some(cause) = reservation.evidence.get("cause").and_then(Value::as_str) {
+            observation["reservation_cause"] = json!(cause);
+        }
+        let reason = format!(
+            "pull request #{} could not be landed: persisted base-update reservation \
+             (cause `{cause}`, execution `{}`, deadline_ms {}) is already expired; {no_write}, so \
+             the candidate stays in review; the reservation keeps its original deadline, so the \
+             owner waiting-gate sweep will not retry automatically while it remains expired \
+             (a merge past the reserved head can still settle through readback; otherwise inspect \
+             the pull request and reservation before explicit recovery with `orbit task \
+             recover-claim`)",
+            self.pr_number, reservation.execution, reservation.deadline_ms
+        );
+        hold_pr(
+            self.host,
+            self.context,
+            &observation,
+            false,
+            DeliveryRefusal::CompletionBudgetExpired,
+            &reason,
+        )
+    }
+
     /// The stop for a merge the final base read refused.
     ///
     /// A read lost to the forge (transport or quota) says nothing about the
@@ -248,6 +311,11 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             // handoff's delivery, whatever it merged.
             Err(error) => return Err(self.stop(false, &error.to_string())?),
         };
+        if self.intent.is_none()
+            && let Some(held) = delivered_elsewhere_hold(host, context, self.run_id)?
+        {
+            return Err(held);
+        }
         let mut evidence = json!({
             "delivery": delivered.as_json(),
             "pull_request": self.number,
@@ -258,6 +326,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
         if let Some(actions) = self.recovery.evidence() {
             evidence["check_recovery"] = actions;
+        }
+        if let Some((_, checks)) = self
+            .observed_checks
+            .as_ref()
+            .filter(|(head, _)| head.is_some() && head.as_deref() == delivered.head_sha())
+        {
+            evidence["checks"] = checks.clone();
         }
         // The owner records a partial owed to this evidence met when the
         // completion write lands.
@@ -381,6 +456,14 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             .as_ref()
             .map(|coverage| PreflightBubblewrap::new(&pr_number, &head, coverage.clone()));
         self.preflight_bubblewrap = preflight.clone();
+        if self.diagnostic["status_observations"].as_u64().unwrap_or(0) > 1 {
+            ensure_no_earlier_merged_pr(
+                host,
+                context,
+                &self.diagnostic,
+                (self.max_wait_seconds > 0).then_some(self.deadline_ms),
+            )?;
+        }
         // The verdict judged a base, its tip and its required-check policy.
         // Reread them now, before the intent is recorded and the merge sent,
         // and refuse with no merge if any moved. GitHub's merge conditions
@@ -406,17 +489,6 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         if let Some(coverage) = &bubblewrap {
             intent_evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!([coverage]);
         }
-        let send_merge = merger(host)?;
-        record(
-            host,
-            context,
-            HandoffLandingStep::PublishIntent {
-                intent_id: intent_id.clone(),
-            },
-            Some(observed),
-            &intent_evidence,
-        )?;
-        self.intent = Some(intent_id.clone());
         // The synchronous mutation carries the pinned head, so the
         // provider itself refuses a candidate that moved. A base-modified
         // refusal comes back as a value, so the intent is resolved below.
@@ -430,8 +502,8 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             "workspace_path": self.workspace_path,
             (PR_MERGE_ATTRIBUTION_FIELD): context.merge_attribution,
         });
-        // An unreadable task still lands: the squash takes its subject from
-        // the candidate's own commits, which were composed from the task.
+        // This read only words the squash message, which can come from the
+        // candidate's own commits. The clearance below judges the task.
         let tasks = match host.get_task(&context.task_id) {
             Ok(task) => vec![task],
             Err(error) => {
@@ -453,7 +525,39 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 &pr_number,
             )?);
         }
-        let response = match send_merge(request) {
+        // Asked here, not where the wait began: a decision can be opened while
+        // the checks run.
+        if let Some(held) = standing_hold_stop(host, context, "before merging")? {
+            return Err(held);
+        }
+        let send_merge = merger(host)?;
+        record(
+            host,
+            context,
+            HandoffLandingStep::PublishIntent {
+                intent_id: intent_id.clone(),
+            },
+            Some(observed),
+            &intent_evidence,
+        )?;
+        self.intent = Some(intent_id.clone());
+        // The last read before the send: everything the request needs is ready.
+        let clearance = match clear_merge(host, std::slice::from_ref(&context.task_id)) {
+            Ok(clearance) => clearance,
+            Err(error) => {
+                self.resolve_merge_intent(
+                    false,
+                    &json!({"reconciled": "merge_unsent", "pull_request": number}),
+                )?;
+                return Err(match error {
+                    OrbitError::DeliveryRefused {
+                        refusal, message, ..
+                    } => self.hold(false, refusal, &message)?,
+                    error => self.stop_on(error),
+                });
+            }
+        };
+        let response = match send_merge(request, clearance) {
             Ok(response) => response,
             // The host's quota guard refused the merge before starting the
             // process, so it never reached GitHub: discharge the intent as

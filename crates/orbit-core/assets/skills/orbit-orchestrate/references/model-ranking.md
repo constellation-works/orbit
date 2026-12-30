@@ -25,7 +25,7 @@ other.
 
 |  | Model ranking | Agent scorecards |
 |---|---|---|
-| Surface | Dashboard Rank view (`GET /api/agents/rank`) | `orbit agents scorecard --role <role>` |
+| Surface | Dashboard Rank view (`GET /api/agents/rank`) | `orbit agent scorecard --role <role>` |
 | One row per | Model, pooling every crew and recorded effort that ran it | Model and recorded effort, labelled `model @ effort` |
 | Population | Implementer work only | The selected role: `implementers`, `reviewers` or `pilots` |
 | Ordering | Tie bands on a qualified board, highest score first in each; cost then model name break exact ties | Ranked rows, then unranked below-support or unjudged rows |
@@ -33,7 +33,7 @@ other.
 A pooled row names its crews and, in JSON, an `effort_split` of
 completed implementation invocations by recorded effort — a description,
 not a split ranking. For one model at two efforts, or another role, use
-`orbit agents scorecard`.
+`orbit agent scorecard`.
 
 Read the ranking from the dashboard Rank view or `GET /api/agents/rank`, which
 takes the query parameters below.
@@ -146,8 +146,10 @@ descriptive.
 
 On a qualified board, a model starts a new band when any model already
 in the current band beats it in at least 95% of 1000 paired bootstrap draws
-(`paired_probabilities` in JSON), resampled within each model's tiers
-with expectations and scales fixed. Bands take dense ranks — `1`, `2`,
+(`paired_probabilities` in JSON). Each draw resamples each model's tasks
+within its tiers and the other scorecard rows, whole, behind its
+escaped-regression expectations; other expectations and scales stay fixed.
+Bands take dense ranks — `1`, `2`,
 `3` however many share one — and a shared band reads `=`, such as
 `2=`.
 

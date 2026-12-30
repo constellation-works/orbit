@@ -19,7 +19,7 @@ use std::path::Path;
 use super::invalid;
 use crate::boundary::TaskCommitIntent;
 use crate::claim::TaskCoordination;
-use crate::contract::{ClaimCommitEffects, ClaimEvidence, ClaimRun};
+use crate::contract::{ClaimCommitEffects, ClaimEvidence, ClaimRun, FinalRecoveryTaskRevision};
 use crate::driver::file::task_bundle::{jsonl_valid_prefix_len, truncate_jsonl_file};
 use crate::repository::task_bundle::{
     self, TaskBundleV2, TaskDocumentV2, normalize_v2_artifact_path, resolve_v2_artifact_file_path,
@@ -48,11 +48,11 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
             .comments
             .iter()
             .cloned()
-            .map(crate::repository::task_bundle::task_comment_from_row)
+            .map(task_bundle::task_comment_from_row)
             .collect::<Vec<_>>();
         let history = task_bundle::task_history_from_events(failed.events.clone());
         let task = task_from_bundle(failed);
-        let revision = crate::contract::FinalRecoveryTaskRevision::of(&task, &comments, &history);
+        let revision = FinalRecoveryTaskRevision::of(&task, &comments, &history);
         for row in rows
             .iter_mut()
             .filter(|row| row.kind == super::codec::RECEIPT)
@@ -157,7 +157,7 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
                 .bundle_path(&intent.task_id)?
                 .join(TASK_COMMENTS_FILE_NAME);
             intent.evidence.comments_len = Some(jsonl_valid_prefix_len(&path)?);
-            let next = crate::repository::task_bundle::next_sequence(&bundle.comments, "C-");
+            let next = task_bundle::next_sequence(&bundle.comments, "C-");
             for (offset, (by, message)) in comments.into_iter().enumerate() {
                 let comment = TaskCommentRowV2 {
                     actor: if offset == 0 && evidence.comment.is_some() {
@@ -179,8 +179,7 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
                 {
                     let entry = settlement.history_entry(comment.at, by);
                     let next_event =
-                        crate::repository::task_bundle::next_sequence(&bundle.events, "EV-")
-                            + intent.events.len();
+                        task_bundle::next_sequence(&bundle.events, "EV-") + intent.events.len();
                     intent.events.push(orbit_types::task::TaskEventRowV2 {
                         actor: None,
                         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,

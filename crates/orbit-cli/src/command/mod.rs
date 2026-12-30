@@ -119,7 +119,7 @@ pub enum Commands {
     Ps(inventory::PsCommand),
 
     // ── Analytics ──
-    Agents(agents::AgentsCommand),
+    Agent(agents::AgentsCommand),
     Codebase(codebase::CodebaseCommand),
 
     // ── Scheduler ──

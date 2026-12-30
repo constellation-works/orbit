@@ -8,8 +8,11 @@ use orbit_types::task::{
 use orbit_types::workflow::{FinalRecoveryAct, FinalRecoveryDecision, TransientInfraBlock};
 
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
-use crate::app::task::decision::option_returns_blocked_task_to_backlog;
-use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct};
+use crate::app::task::decision::{RESUME_PR_LABEL, option_returns_blocked_task_to_backlog};
+use crate::app::task::requeue::job_resume_command;
+use crate::app::task::{
+    OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct, RunResumableCheck,
+};
 
 pub(super) const REJECTED_EVENT: &str = "final_recovery_rejected";
 
@@ -26,10 +29,7 @@ pub(super) const START_OVER: &str =
     "To start over, press \"Discard and re-implement\" on this task.";
 
 /// How a reader resumes the stopped run: the task's next step, by its label.
-const RESUME_STEP: &str = "press \"Run\" next to \"Resume\" on this task";
-
-/// The answer that sends a published pull request back for its next run.
-const RESUME_PR_LABEL: &str = "Requeue — resume the pull request";
+pub(super) const RESUME_STEP: &str = "press \"Run\" next to \"Resume\" on this task";
 
 /// One planned write: the status, its history event and note, and the
 /// comment that records the decision.
@@ -202,6 +202,11 @@ impl Plan {
     /// the act that moves the task on, with its exact route.
     pub(super) fn unrequeueable_publication(&mut self, task: &Task, act: &PublicationAct) {
         self.strip_unrequeueable_backlog_options(task, act.act, &act.route);
+        if act.clear_recommendation
+            && let Some(raise) = self.raise.as_mut()
+        {
+            raise.recommended = None;
+        }
     }
 
     fn strip_unrequeueable_backlog_options(&mut self, task: &Task, act: &str, route: &str) {
@@ -320,6 +325,7 @@ impl RaisedDecision {
     /// output that a requeue cannot resume as a pipeline PR, or neither.
     pub(super) fn review_wait_decision(
         publication: Option<PipelineWaitPublication>,
+        resumable: Option<(&str, RunResumableCheck)>,
         summary: &str,
         wait_history: Vec<String>,
         task: &Task,
@@ -329,7 +335,13 @@ impl RaisedDecision {
                 Self::review_published_wait(summary, wait_history, task)
             }
             Some(PipelineWaitPublication::Unresumable(refusal)) => {
-                Self::review_unresumable_pipeline_wait(summary, wait_history, task, refusal)
+                Self::review_unresumable_pipeline_wait(
+                    summary,
+                    wait_history,
+                    task,
+                    refusal,
+                    resumable,
+                )
             }
             None => Self::review_wait(summary, wait_history),
         }
@@ -345,12 +357,38 @@ impl RaisedDecision {
         wait_history: Vec<String>,
         task: &Task,
         refusal: Option<OwnerSourceIdentityRefusal>,
+        resumable: Option<(&str, RunResumableCheck)>,
     ) -> Self {
         let run = task
             .job_run_id
             .as_deref()
             .map_or_else(|| "The task's run".to_string(), |id| format!("Run {id}"));
-        let route = match refusal {
+        let resume_prefix = match &resumable {
+            Some((run_id, RunResumableCheck::Resumable)) => Some((
+                format!(
+                    "The run can still be resumed with its change. To continue with that change, \
+                     {RESUME_STEP}."
+                ),
+                format!(
+                    "Run {run_id} can still be resumed from its checkpoints with `{}`. ",
+                    job_resume_command(run_id)
+                ),
+                false,
+            )),
+            Some((run_id, RunResumableCheck::Unavailable(why))) => Some((
+                "Orbit could not check without side effects whether this run can be resumed. \
+                 Inspect the run before discarding its change."
+                    .to_string(),
+                format!(
+                    "Orbit could not check without side effects whether `{}` can resume run \
+                     {run_id} ({why}). ",
+                    job_resume_command(run_id)
+                ),
+                true,
+            )),
+            _ => None,
+        };
+        let base_route = match refusal {
             Some(OwnerSourceIdentityRefusal::PrCheckpointMissing) => format!(
                 "{run} pushed a branch, but recorded no authenticated pull request \
                  (`pr_open` did not succeed), so there is no pipeline pull request to \
@@ -390,8 +428,23 @@ impl RaisedDecision {
             }
             Some(_) => "A new run cannot go on from the change this run published.",
         };
-        Self::keep_blocked(summary, format!("{stands} {START_OVER}"), wait_history)
-            .with_route(route)
+        let (human_action, route, clear_recommended) = match resume_prefix {
+            Some((act, prefix, clear)) => (
+                format!(
+                    "{stands} {act} Only if you want to start over, press \"Discard and \
+                     re-implement\" on this task."
+                ),
+                format!("{prefix}{base_route}"),
+                clear,
+            ),
+            None => (format!("{stands} {START_OVER}"), base_route, false),
+        };
+        let mut decision =
+            Self::keep_blocked(summary, human_action, wait_history).with_route(route);
+        if clear_recommended {
+            decision.recommended = None;
+        }
+        decision
     }
 
     pub(super) fn keep_blocked(

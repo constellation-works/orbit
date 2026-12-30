@@ -290,6 +290,7 @@ impl Fixture {
         let root = TempDir::new_in(bulk_root()).unwrap();
         let repo = root.path().join("repo");
         let global = root.path().join("global");
+        orbit_common::test_env::harden_dir_chain(root.path(), "global/state");
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         let review = match timing {
             "before-landing" => "before_landing = true",
@@ -585,6 +586,17 @@ impl Fixture {
             return host.with_run_id(id);
         }
         host
+    }
+
+    /// Require review before a pull request and reopen the runtime on that
+    /// configuration. The store is unchanged.
+    pub(super) fn require_review_before_pr(&mut self) {
+        self.reconfigure(|text| {
+            text.replace(
+                "before_pr = false\nbefore_landing = false",
+                "before_pr = true",
+            )
+        });
     }
 
     /// Admit final recovery on this fixture's runtime: give it a crew pool
@@ -930,6 +942,14 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> String {
         .unwrap();
     assert!(output.status.success(), "git {args:?}: {output:?}");
     String::from_utf8(output.stdout).unwrap().trim().into()
+}
+
+/// Run `operation` on a source clock that does not advance. Review proof reads
+/// git under a wall-clock budget that a loaded test host can overrun, and these
+/// scenarios assert verdicts, not that budget.
+pub(super) fn with_steady_source_clock<T>(operation: impl FnOnce() -> T) -> T {
+    let now = std::time::Instant::now();
+    orbit_core::test_support::with_delivery_source_clock(move || now, operation)
 }
 
 /// The commit `branch` names on the fixture's origin, read through its

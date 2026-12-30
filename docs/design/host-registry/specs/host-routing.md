@@ -133,10 +133,9 @@ It is accepted:
 - with `--workspace` on the routable task commands: `orbit task show`, `update`,
   `artifact put|get`, `review-reset`, `reconcile-review …`, `requeue` and `repilot`, and on
   `orbit tool run`;
-- with `--workspace` on `orbit task recover-claim` and `orbit task revoke-handoff`, which are not
-  id-routed: the CLI defines `--host` for them and preflight resolves it (the local host resolves
-  to its workspace id, and local dispatch then strips it), but the CLI subcommand does not deliver
-  them to another host — run them on that host with `ssh <target> orbit …`;
+- with `--workspace` on `orbit task recover-claim` and `orbit task revoke-handoff`. These commands
+  route by workspace through the registry. You can also pass a host-qualified `--workspace`
+  selector directly.
 - with `--pull` on `orbit run auto`.
 
 To resolve, Orbit reads the host's live workspace list and matches the workspace value by
@@ -177,7 +176,7 @@ JSON input, or run the task command on that host over SSH.
 
 ## Agent Signature
 
-Specified by opus during on-call ORB-14441 at Daniel's direction (2026-10-07), for
+Specified by opus during on-call ORB-14441 at the owner's direction (2026-10-07), for
 implementation in [ORB-14449].
 
 ## Task References

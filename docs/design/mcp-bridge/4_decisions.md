@@ -2,8 +2,8 @@
 title: Orbit MCP — Decisions
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-10-28
-last_validated: 2026-11-05
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Draft
 feature: mcp-bridge
 doc_role: decisions
@@ -149,8 +149,10 @@ listener into an MCP dependency.
 **Context.** Repeated schema declarations drift from actual dispatch behavior.
 
 **Decision.** Compose the advertised MCP surface from canonical builtin definitions
-and MCP-owned discovery definitions. Each definition carries only its schema and
-global-versus-workspace-required scope.
+and MCP-owned discovery definitions. Each definition carries its schema,
+global-versus-workspace-required scope, internal transport `rules`
+(`McpToolRules`), and optional `input_schema` and `annotations` — never placement
+or allowed capabilities.
 
 **Consequences.** Discovery, dispatch lookup, snapshots, and documentation describe
 one surface.

@@ -1,7 +1,7 @@
 ---
 id: RB-40-replica-cleanup
 type: runbook
-summary: Clean up after a distributed drain: reconcile leftover epic, child, review and reservation state, retire the ship-sweep routine, and garbage-collect replica worktrees and the replica store.
+summary: "Clean up after a distributed drain: reconcile leftover epic, child, review and reservation state, retire the ship-sweep routine, and garbage-collect replica worktrees and the replica store."
 reader: "an operator with leftover epic state, a retired ship-sweep routine, or a follower whose worktrees or store keep growing"
 question: "how do I reconcile leftover state and keep a replica host clean?"
 tags: [operations, distributed-drain, multi-host, cleanup]
@@ -105,9 +105,24 @@ original branch tip instead of using those ordinary recovery sources. See
 
 Full sweeps reclaim declared in-tree build output from each kept terminal
 worktree, except a kept interrupted rebase, whose output stays with its
-checkout. Output-only `orbit gc worktrees --reclaim` (`--target-only`) still
-reclaims eligible declared paths from interrupted-rebase worktrees while
-keeping the checkout; see [RB-24](RB-24-worktree-reclaim.md#interrupted-rebases).
+checkout. For output-only reclamation from one interrupted rebase, preview
+eligible declared paths for its run with `--run <id>`:
+
+```bash
+orbit gc worktrees --reclaim --run <id>
+```
+
+Without `--run`, the command considers all eligible terminal worktrees and
+eligible host validation targets in the workspace. Review the preview, then add
+`--confirm` to apply the output-only reclamation for the same run while keeping
+the checkout and rebase state (`--target-only` is an alias for `--reclaim`):
+
+```bash
+orbit gc worktrees --reclaim --run <id> --confirm
+```
+
+See [RB-24](RB-24-worktree-reclaim.md#interrupted-rebases) for the full
+interrupted-rebase GC behavior.
 `orbit run show <gc-run>` lists every kept worktree with its reason and
 `retained_bytes`.
 

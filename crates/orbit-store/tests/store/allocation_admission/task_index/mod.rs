@@ -1659,27 +1659,21 @@ fn stale_unrepairable_row_isolates_healthy_siblings_and_suppresses_retries() {
         (value, count.load(Ordering::SeqCst))
     };
 
-    const RETIRED_PARTITION: &str = "orbit-retired-123456";
+    const PEER_PARTITION: &str = "orbit-peer-123456";
+    let child_of = |target: &str| TaskRelation {
+        relation_type: TaskRelationType::ChildOf,
+        target: target.to_string(),
+        regression: None,
+    };
     let root = TempDir::new().unwrap();
     let owner = Coordinated::open(root.path());
-    let retired = Coordinated::open_bound(root.path(), RETIRED_PARTITION, None);
+    let other = Coordinated::open_bound(root.path(), PEER_PARTITION, None);
 
-    let target = retired.create_task("Retired provenance").id;
     let healthy_before = owner
         .create_task_with_status("Healthy before", &["src/lib.rs"], TaskStatus::Backlog, None)
         .id;
     let source = owner
-        .task_store()
-        .create_task(TaskCreateParams {
-            relations: vec![TaskRelation {
-                relation_type: TaskRelationType::SpawnedFrom,
-                target: target.clone(),
-                regression: None,
-            }],
-            status: TaskStatus::Done,
-            ..task_params("Spawned", &["src/lib.rs"])
-        })
-        .unwrap()
+        .create_task_with_status("Cyclic", &["src/lib.rs"], TaskStatus::Done, None)
         .id;
     let healthy_after = owner
         .create_task_with_status("Healthy after", &["src/lib.rs"], TaskStatus::Backlog, None)
@@ -1688,18 +1682,30 @@ fn stale_unrepairable_row_isolates_healthy_siblings_and_suppresses_retries() {
         .create_task_with_status("Active", &["src/lib.rs"], TaskStatus::InProgress, None)
         .id;
 
-    let target_dir = owner
+    // No write admits a relation cycle, so the source's closing edge goes into
+    // its envelope directly.
+    let peer = other
+        .task_store()
+        .create_task(TaskCreateParams {
+            relations: vec![child_of(&source)],
+            ..task_params("Cyclic peer", &["src/lib.rs"])
+        })
+        .unwrap()
+        .id;
+    let envelope_path = owner
         .registry
-        .find_task_binding(&target)
+        .find_task_binding(&source)
         .unwrap()
         .unwrap()
-        .canonical_path;
-    assert!(
-        owner
-            .registry
-            .unregister_task_bundle(&target, RETIRED_PARTITION)
-            .unwrap()
-    );
+        .canonical_path
+        .join(TASK_ENVELOPE_FILE_NAME);
+    let write_relations = |relations: Vec<TaskRelation>| {
+        let mut envelope: TaskEnvelopeV2 =
+            serde_yaml::from_slice(&std::fs::read(&envelope_path).unwrap()).unwrap();
+        envelope.relations = relations;
+        std::fs::write(&envelope_path, serde_yaml::to_string(&envelope).unwrap()).unwrap();
+    };
+    write_relations(vec![child_of(&peer)]);
 
     // Keep all rows in `task_bundle_index` so `validate_index_tolerating_stale`
     // routes all three stale rows through `usable.stale`, with `source`
@@ -1842,11 +1848,8 @@ fn stale_unrepairable_row_isolates_healthy_siblings_and_suppresses_retries() {
         assert_eq!(warnings, 0, "suppressed stale retries emit no warnings");
     }
 
-    // Restoring the missing target re-admits `source` and completes the repair.
-    owner
-        .registry
-        .register_task_bundle(&target, RETIRED_PARTITION, &target_dir)
-        .unwrap();
+    // An envelope without the edge re-admits `source` and completes the repair.
+    write_relations(Vec::new());
     let (page, reads) = bundle_reads(&|| {
         owner
             .task_store()
@@ -2122,6 +2125,80 @@ fn read_triggered_index_rebuild_preserves_concurrent_writer_row() {
             "{label}: untouched row must have complexity populated"
         );
     }
+}
+
+/// A rebuild of many stale rows used to hold the registry's write lock for one
+/// transaction over the whole workspace, so task writes in other processes gave
+/// up waiting for it. Splitting it must not refuse a relation whose direction
+/// was reversed just because the old edge is replaced in a later transaction.
+#[test]
+fn read_triggered_index_rebuild_splits_its_write_transaction() {
+    if !allocation_admission_isolated(
+        "task_index::read_triggered_index_rebuild_splits_its_write_transaction",
+    ) {
+        return;
+    }
+    use orbit_types::task::{TaskRelation, TaskRelationType};
+
+    const TASKS: usize = 130;
+    const CALL: &str = "exec-index-rebuild";
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    let ids = (0..TASKS)
+        .map(|index| owner.create_task(&format!("Stale {index}")).id)
+        .collect::<Vec<_>>();
+    let (first, last) = (&ids[0], &ids[TASKS - 1]);
+    owner
+        .backends
+        .task
+        .document
+        .update_task_document(
+            first,
+            TaskDocumentUpdateParams {
+                actor: "operator".to_string(),
+                relations: Some(vec![TaskRelation {
+                    relation_type: TaskRelationType::BlockedBy,
+                    target: last.clone(),
+                    regression: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let sql = rusqlite::Connection::open(task_registry_path(root.path())).unwrap();
+    sql.execute_batch(&format!(
+        "UPDATE task_bundle_index SET status = 'rejected';
+         UPDATE task_bundle_relations
+            SET source_task_id = '{last}', target_task_id = '{first}';"
+    ))
+    .unwrap();
+
+    {
+        let _call = orbit_store::AuditStepScope::record_for(CALL);
+        assert_eq!(owner.task_store().list_tasks().unwrap().len(), TASKS);
+    }
+
+    let stale: i64 = sql
+        .query_row(
+            "SELECT COUNT(*) FROM task_bundle_index WHERE status = 'rejected'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stale, 0, "one read repairs every stale row");
+    let relations = sql
+        .prepare("SELECT source_task_id, target_task_id FROM task_bundle_relations")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<Vec<(String, String)>, _>>()
+        .unwrap();
+    assert_eq!(relations, vec![(first.clone(), last.clone())]);
+    let transactions = owner.registry.audit_steps(CALL).unwrap().len();
+    assert!(
+        transactions > 1,
+        "the rebuild must release the write lock between batches: {transactions} transaction"
+    );
 }
 
 #[test]

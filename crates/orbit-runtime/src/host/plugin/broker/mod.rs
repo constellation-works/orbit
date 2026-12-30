@@ -10,27 +10,31 @@
 //! authority.
 
 mod client;
-mod peer;
 mod protocol;
 mod server;
 mod socket;
 
+use cw_sandbox::broker::{Anchor, Limits, Server};
 use orbit_common::OrbitError;
 use orbit_engine::PluginBrokerHandle;
 use serde_json::Value;
-use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use server::{AnchorSlot, BrokerServer};
-use socket::RunSocketDir;
+use crate::base::policy;
+use crate::base::policy::{
+    DECISION_ANSWER_OPERATION_ID, TASK_RECOVER_CLAIM_OPERATION_ID, TASK_REPILOT_OPERATION_ID,
+    TASK_REQUEUE_OPERATION_ID, TASK_RESUME_DELIVERY_OPERATION_ID, WORKFLOW_LAND_OPERATION_ID,
+    WORKFLOW_REFRESH_OPERATION_ID, WORKFLOW_SHIP_OPERATION_ID,
+};
+use server::RunHandler;
+use socket::broker_error;
 
 pub use client::{
     ForwardCallError, PipelineWaitCheck, call_state, forward_call_with_status, pipeline_wait_check,
     refuse_unbrokered_call, refuse_unbrokered_host_read, report_invocation,
 };
 pub use orbit_tools::runs_in_caller;
-pub use peer::PeerAnchor;
 pub use protocol::{
     BrokerRequest, CALL_STATE_TOOL, EntryPoint, INVOCATION_REPORT_TOOL, InvocationReport,
     RequestKind,
@@ -60,7 +64,7 @@ const HOST_CREDENTIALED_READS: [&str; 9] = [
 /// broker submits it on the host, so the leaf's worker starts beside the
 /// cycle's read-only sandbox instead of inside it, where it could neither write
 /// its worktree nor start its own agent sandbox.
-pub const BROKERED_RESIDENT_SHIP_TOOL: &str = crate::base::policy::WORKFLOW_SHIP_OPERATION_ID;
+pub const BROKERED_RESIDENT_SHIP_TOOL: &str = WORKFLOW_SHIP_OPERATION_ID;
 
 /// The built-in a sandboxed resident cycle escalates through. The broker raises
 /// it on the host, because the raise takes a workspace-wide lock in `.orbit`,
@@ -69,12 +73,12 @@ pub const BROKERED_RESIDENT_RAISE_TOOL: &str = "orbit.decision.raise";
 
 /// The built-in a sandboxed resident cycle lands a delivery through. The broker
 /// runs it on the host, because the merge needs the host's `gh` credentials.
-pub const BROKERED_RESIDENT_LAND_TOOL: &str = crate::base::policy::WORKFLOW_LAND_OPERATION_ID;
+pub const BROKERED_RESIDENT_LAND_TOOL: &str = WORKFLOW_LAND_OPERATION_ID;
 
 /// The built-in a sandboxed resident cycle refreshes a delivery pull request
 /// through. The broker runs it on the host, because updating the PR branch
 /// needs the host's git/forge credentials.
-pub const BROKERED_RESIDENT_REFRESH_TOOL: &str = crate::base::policy::WORKFLOW_REFRESH_OPERATION_ID;
+pub const BROKERED_RESIDENT_REFRESH_TOOL: &str = WORKFLOW_REFRESH_OPERATION_ID;
 
 /// The built-in a resident cycle moves a task to `done` through. Only that move
 /// is brokered ([`is_brokered_resident_completion`]): the guard asks the forge,
@@ -84,28 +88,26 @@ pub const BROKERED_RESIDENT_TASK_UPDATE_TOOL: &str = "orbit.task.update";
 /// The built-in a sandboxed resident cycle re-pilots a task through. The broker
 /// submits it on the host for the same reason as a ship: the pilot's worker
 /// must start beside the cycle's read-only sandbox, not inside it.
-pub const BROKERED_RESIDENT_REPILOT_TOOL: &str = crate::base::policy::TASK_REPILOT_OPERATION_ID;
+pub const BROKERED_RESIDENT_REPILOT_TOOL: &str = TASK_REPILOT_OPERATION_ID;
 
 /// The built-in a sandboxed resident cycle requeues a held delivery through.
 /// The broker runs it on the host beside the cycle's read-only sandbox, where
 /// the held task's preserved candidate and its run state can be written.
-pub const BROKERED_RESIDENT_REQUEUE_TOOL: &str = crate::base::policy::TASK_REQUEUE_OPERATION_ID;
+pub const BROKERED_RESIDENT_REQUEUE_TOOL: &str = TASK_REQUEUE_OPERATION_ID;
 
 /// The built-in a resident cycle starts a recovery leaf through.
-pub const BROKERED_RESIDENT_RESUME_DELIVERY_TOOL: &str =
-    crate::base::policy::TASK_RESUME_DELIVERY_OPERATION_ID;
+pub const BROKERED_RESIDENT_RESUME_DELIVERY_TOOL: &str = TASK_RESUME_DELIVERY_OPERATION_ID;
 
 /// The built-in a resident cycle holding `recover` recovers an expired claim
 /// with no live run through. The broker runs it on the host, where the
 /// owner's claim journal and the task it fences are written.
-pub const BROKERED_RESIDENT_RECOVER_CLAIM_TOOL: &str =
-    crate::base::policy::TASK_RECOVER_CLAIM_OPERATION_ID;
+pub const BROKERED_RESIDENT_RECOVER_CLAIM_TOOL: &str = TASK_RECOVER_CLAIM_OPERATION_ID;
 
 /// The built-in a resident cycle answers a qualifying final-recovery triage
 /// request through. The broker runs it on the host, where the answer's task
 /// lock and its effects are written; the tool stays inactive for every other
 /// agent.
-pub const BROKERED_RESIDENT_ANSWER_TOOL: &str = crate::base::policy::DECISION_ANSWER_OPERATION_ID;
+pub const BROKERED_RESIDENT_ANSWER_TOOL: &str = DECISION_ANSWER_OPERATION_ID;
 
 /// Executes one authenticated request for the run a broker serves.
 ///
@@ -176,69 +178,76 @@ pub trait BrokerDispatch: Send + Sync {
     }
 }
 
-/// One run's broker. Dropping it stops the listener and removes the socket
-/// and its directory.
+/// One run's broker. Dropping it stops the listener, cancels and joins the
+/// calls it admitted, and removes the socket and its directory.
 pub struct PluginBroker {
-    socket: RunSocketDir,
-    anchor: Arc<AnchorSlot>,
-    server: Option<BrokerServer>,
+    /// Taken only by [`Drop`], which reports a directory it had to leave.
+    server: Option<Server>,
+    socket: PathBuf,
     run_id: String,
 }
 
 impl PluginBroker {
     /// Bind this run's socket under `global_root` and start listening,
     /// answering requests through `dispatch`. Every connection is refused
-    /// until [`Self::bind_anchor`] names the sandbox.
+    /// until [`PluginBrokerHandle::bind_sandbox`] names the sandbox.
     pub fn start(
         global_root: &Path,
         run_id: &str,
         dispatch: Arc<dyn BrokerDispatch>,
     ) -> Result<Self, OrbitError> {
-        let socket = RunSocketDir::create(global_root)?;
-        let listener = match UnixListener::bind(socket.socket_path()) {
-            Ok(listener) => listener,
-            Err(error) => {
-                let _ = socket.remove();
-                return Err(OrbitError::Execution(format!(
-                    "bind plugin broker socket `{}`: {error}",
-                    socket.socket_path().display()
-                )));
-            }
-        };
-        let anchor = Arc::new(AnchorSlot::default());
-        let server = match BrokerServer::spawn(listener, Arc::clone(&anchor), dispatch, run_id) {
-            Ok(server) => server,
-            Err(error) => {
-                let _ = socket.remove();
-                return Err(OrbitError::Execution(format!(
-                    "start plugin broker listener: {error}"
-                )));
-            }
-        };
+        Self::start_within(global_root, run_id, dispatch, server::limits())
+    }
+
+    fn start_within(
+        global_root: &Path,
+        run_id: &str,
+        dispatch: Arc<dyn BrokerDispatch>,
+        limits: Limits,
+    ) -> Result<Self, OrbitError> {
+        let handler = Arc::new(RunHandler::new(dispatch, run_id));
+        let server =
+            Server::bind(socket::create(global_root)?, handler, limits).map_err(broker_error)?;
+        let socket = server.socket().to_path_buf();
         Ok(Self {
-            socket,
-            anchor,
             server: Some(server),
+            socket,
             run_id: run_id.to_string(),
         })
     }
 
-    /// Accept peers that belong to `anchor` from now on.
-    pub fn bind_anchor(&self, anchor: PeerAnchor) {
-        self.anchor.bind(anchor);
+    /// Accept this process and its descendants, as a test that runs the
+    /// broker without a sandbox needs. Weaker than a sandbox's anchor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bind_own_process(&self) -> Result<(), OrbitError> {
+        self.anchor(Anchor::for_ancestor(std::process::id()))
+    }
+
+    /// Accept only peers inside `anchor`, or nobody when there is none.
+    fn anchor(&self, anchor: Result<Anchor, cw_sandbox::Error>) -> Result<(), OrbitError> {
+        let Some(server) = &self.server else {
+            return Ok(());
+        };
+        match anchor {
+            Ok(anchor) => {
+                server.anchor(anchor);
+                Ok(())
+            }
+            Err(error) => {
+                server.refuse_all();
+                Err(broker_error(error))
+            }
+        }
     }
 }
 
 impl Drop for PluginBroker {
     fn drop(&mut self) {
-        self.anchor.close();
-        drop(self.server.take());
-        if let Err(error) = self.socket.remove() {
+        if let Some(Err(error)) = self.server.take().map(Server::shutdown) {
             tracing::warn!(
                 target: "orbit.plugin_broker",
                 run_id = %self.run_id,
-                dir = %self.socket.dir().display(),
-                error = %error,
+                error = %broker_error(error),
                 "could not remove the plugin broker socket directory"
             );
         }
@@ -247,20 +256,14 @@ impl Drop for PluginBroker {
 
 impl PluginBrokerHandle for PluginBroker {
     fn socket_path(&self) -> &Path {
-        self.socket.socket_path()
+        &self.socket
     }
 
     fn bind_sandbox(&self, sandbox_pid: u32) -> Result<(), OrbitError> {
-        match PeerAnchor::for_sandbox(sandbox_pid) {
-            Ok(anchor) => {
-                self.bind_anchor(anchor);
-                Ok(())
-            }
-            Err(error) => {
-                self.anchor.close();
-                Err(error)
-            }
+        if self.server.is_none() {
+            return Ok(());
         }
+        self.anchor(Anchor::for_sandbox(sandbox_pid))
     }
 }
 
@@ -289,8 +292,8 @@ pub fn is_brokered_resident_tool(tool: &str) -> bool {
         || tool == BROKERED_RESIDENT_REFRESH_TOOL
         || tool == BROKERED_RESIDENT_REPILOT_TOOL
         || tool == BROKERED_RESIDENT_REQUEUE_TOOL
-        || crate::base::policy::resident_workspace_write_right(tool).is_some()
-        || crate::base::policy::is_resident_act_route_operation(tool)
+        || policy::resident_workspace_write_right(tool).is_some()
+        || policy::is_resident_act_route_operation(tool)
         || tool == BROKERED_RESIDENT_RECOVER_CLAIM_TOOL
         || tool == BROKERED_RESIDENT_ANSWER_TOOL
 }

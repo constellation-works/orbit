@@ -24,6 +24,7 @@ use orbit_common::protocol::tool_input::{
 use serde_json::Value;
 
 use super::guarded;
+use crate::builtin::orbit;
 use crate::builtin::orbit::domain_control::{bounded, bounded_read, mode_field_error};
 use crate::builtin::orbit::operation::GuardedModes;
 use crate::builtin::orbit::{apply_session_orchestrator_default, resolve_workspace_argument};
@@ -137,6 +138,14 @@ impl GuardedModes for TaskVerb {
             if let Err(error) = reject_unknown_tool_fields(input, keys) {
                 return Some(Err(mode_field_error(error, "view: bounded")));
             }
+        }
+        if self == TaskVerb::List
+            && input.get("search").is_some()
+            && input.get("view").and_then(Value::as_str) != Some("bounded")
+        {
+            return Some(Err(OrbitError::InvalidInput(
+                "`search` requires `view: bounded` and an explicit `workspace`".into(),
+            )));
         }
         match self {
             TaskVerb::ArtifactPut => super::artifact_put::preempt(ctx, input),
@@ -533,11 +542,7 @@ fn snapshot(ctx: &ToolContext, mut input: Value) -> Result<Value, OrbitError> {
             object.remove(key);
         }
     }
-    let result = crate::builtin::orbit::execute_host_action(
-        ctx,
-        input,
-        OrbitBuiltinAction::DesktopTaskSnapshot,
-    )?;
+    let result = orbit::execute_host_action(ctx, input, OrbitBuiltinAction::DesktopTaskSnapshot)?;
     let mut result = project_response(result, projection);
     if ignored_limit {
         if !result.is_object() {

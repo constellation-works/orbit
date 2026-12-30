@@ -874,6 +874,7 @@ fn complete_on_reconciliation(del: &Delivery, request_id: &str, case: &str) {
         verdict(&shown, &del.head, &del.leaf),
         request_id,
     );
+    crate::external_merge_fixture::land_commit_naming(&del.owner, &del.task);
     let op = McpCapability::Operator;
     let done = write_op(&del.owner, req.clone(), op)
         .unwrap_or_else(|err| panic!("{case}: completion: {err}"));
@@ -908,7 +909,8 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
     });
     let owner = &pair.wire.owner;
     retain_legacy_missing_pr_ref(owner, &task);
-    let claims = task::inspect_execution_claims(owner.stored()).unwrap();
+    let claims =
+        crate::claim_read::without_age(task::inspect_execution_claims(owner.stored()).unwrap());
     let requests = review::landing_start_requests(owner.stored()).unwrap();
     assert_eq!(
         review::repair_missing_handoff_pr_refs(owner).unwrap(),
@@ -932,7 +934,7 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
             .is_empty()
     );
     assert_eq!(
-        task::inspect_execution_claims(owner.stored()).unwrap(),
+        crate::claim_read::without_age(task::inspect_execution_claims(owner.stored()).unwrap()),
         claims
     );
     assert_eq!(
@@ -2112,6 +2114,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
         write_op(owner, agent_req, McpCapability::Agent).is_err(),
         "release: an agent session cannot complete"
     );
+    crate::external_merge_fixture::land_commit_naming(owner, &task);
     let done_req = review_req(&task, &snap.revision, current, "complete-release");
     let done = write_op(owner, done_req, McpCapability::Operator)
         .expect("exact terminal release permits completion");

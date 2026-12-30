@@ -3,10 +3,10 @@ name: Desktop App
 # Builds the Tauri desktop shell in desktop/. It is its own Cargo workspace,
 # outside the main build, so shell, workflow and shared audit changes run here;
 # the main Check / Clippy / Test budget never pays for the webview
-# stacks. Manual runs also bundle unsigned packages for testing: a macOS
-# app and disk image, and the Linux .deb and .AppImage from the same runners,
-# targets and flags as release.yml's build-desktop legs, so those legs are
-# proven before a tag. Release bundles come from release.yml.
+# stacks. Manual runs also bundle the unsigned Linux .deb and .AppImage for
+# testing, from the same runners, targets and flags as release.yml's
+# build-desktop legs, so those legs are proven before a tag. Release bundles
+# come from release.yml. The macOS check runs in desktop-macos.yml.
 
 on:
   push:
@@ -159,12 +159,8 @@ jobs:
   check:
     needs: pr-state
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.pr-state.outputs.state == 'open' || needs.pr-state.outputs.state == 'unknown')) }}
-    name: Desktop check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    name: Desktop check (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
       run:
@@ -181,7 +177,6 @@ jobs:
           components: clippy, rustfmt
 
       - name: Install webview build dependencies
-        if: runner.os == 'Linux'
         working-directory: .
         run: |
           sudo apt-get update
@@ -205,23 +200,6 @@ jobs:
 
       - name: Test
         run: cargo test --locked
-
-      # The Linux bundles come from release-bundles, on the release runners.
-      - name: Install Tauri CLI
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'macOS'
-        run: cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
-
-      - name: Bundle
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'macOS'
-        run: cargo tauri build --bundles app,dmg
-
-      - name: Upload bundles
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'macOS'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: orbit-desktop-${{ runner.os }}
-          path: desktop/target/release/bundle/dmg/*.dmg
-          if-no-files-found: error
 
   release-bundles:
     # Manual runs only: builds the Linux legs of release.yml's build-desktop

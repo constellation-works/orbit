@@ -18,7 +18,9 @@ This page covers how those jobs run, what narrows or skips them, how caches and 
 - [Narrow a run with Change scope](#narrow-a-run-with-change-scope)
 - [Choose tests on a pull request](#choose-tests-on-a-pull-request)
 - [Keep workflow helpers separate from candidate code](#keep-workflow-helpers-separate-from-candidate-code)
+- [Compile for Windows by hand](#compile-for-windows-by-hand)
 - [Get a completed result for a chosen agent-main SHA](#get-a-completed-result-for-a-chosen-agent-main-sha)
+- [Change the release workflow's candidate run](#change-the-release-workflows-candidate-run)
 - [How builds, lints, and profiles behave in CI](#how-builds-lints-and-profiles-behave-in-ci)
 - [How hosted CI caches dependencies and workspace outputs](#how-hosted-ci-caches-dependencies-and-workspace-outputs)
 - [Measure the 400-second CI budget after a merge](#measure-the-400-second-ci-budget-after-a-merge)
@@ -38,11 +40,14 @@ On open pull requests, `.github/workflows/ci.yml` splits the full `make ci` gate
 | `Test extra partition`, `Test partition 2`, `6`–`13` | Count partitions 5, 2, and 6–13 on ten extra runners | Awaited by `Check / Clippy / Test` |
 | `CI guardrails` | `ci-guardrails.sh --guards-core` (guards and core self-tests) | Awaited by `Check / Clippy / Test` |
 | `CI QA guardrails` | `ci-guardrails.sh --guards-qa` (QA inventory and fixture self-test) | Awaited by `Check / Clippy / Test` |
-| `Check / Clippy / Test` | `ci-guardrails.sh --checks`, then awaits every build, test, and guard job | Required by `agent-main` ruleset; sets the 400 s budget |
+| `Apple target check` | `ci-guardrails.sh --checks-apple` (type-check for `aarch64-apple-darwin`) | Awaited by `Check / Clippy / Test` |
+| `Check / Clippy / Test` | `ci-guardrails.sh --checks-core`, then awaits every build, test, guard, and Apple target job | Required by `agent-main` ruleset; sets the 400 s budget |
 
 ### Live PR state gate
 
-Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
+Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`, with the two macOS exceptions below. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
+
+`ci-macos.yml` and `desktop-macos.yml` omit `Live PR state` (`MAC_WORKFLOWS` in [test-pr-state-workflows.py](../../scripts/ci/test-pr-state-workflows.py) exempts them): their jobs run only on a pull request labeled `mac-ci` or on manual dispatch, so they need no live state read on every pull request.
 
 In `ci.yml`, `desktop.yml`, `website-check.yml`, and `security-review-record.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
 
@@ -122,7 +127,7 @@ Shard 1 also runs seven targeted capability and permission-denial gates from the
 | Shard-1 gate | Runs when scope includes | What it enforces |
 |---|---|---|
 | `Linux sandbox/policy enforcement gate` | Full or `orbit-exec` | Non-empty `orbit-exec`/`orbit-policy`/`orbit-tools` list and ignored `linux_sandbox::` Bubblewrap tests |
-| `Linux Landlock ruleset gate` | Full or `orbit-exec` | `linux_landlock::tests::ruleset::` with `ORBIT_REQUIRE_LANDLOCK_RULESET=1` |
+| `Linux Landlock ruleset gate` | Full or `orbit-exec` | `linux_landlock::tests::ruleset::`, `the_fetch_ruleset_refuses_tcp_to_any_port_but_443`, and `inherited_descriptor::descriptors_arrive_under_landlock` with `ORBIT_REQUIRE_LANDLOCK_RULESET=1` and no skip/deferral |
 | `Linux plugin build sandbox gate` | Full or `orbit-core` | Both consented plugin-build tests with `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` and no skip/deferral |
 | `Unreadable search index gate` | Full or `orbit-cli` | Non-root search-index permission regression with no skip/deferral |
 | `Git metadata denial gate` | Full or `orbit-engine` | Non-root worktree Git metadata denial contract with no skip/deferral |
@@ -138,7 +143,7 @@ All test jobs are separate literal jobs with no matrix, gated on `Live PR state`
 - the test jobs select `count:1/N` through `count:N/N` once each, and every `Run nextest shard` step exports `TMPDIR` to a created directory under `.orbit/tmp/` at least as long as a managed full QA sweep's `TMPDIR`;
 - `Test build`'s last upload precedes the partition-proof wait;
 - each test job needs `Test build`, starts with `Require a successful test build`, and downloads every uploaded part with no archive-poll wait; and
-- Check's wait names `Test build`, every shard, every extra partition job, `CI guardrails`, and `CI QA guardrails`.
+- Check's wait names `Test build`, every shard, every extra partition job, `CI guardrails`, `CI QA guardrails`, and `Apple target check`.
 
 After any change to this job layout, re-measure the 400-second budget over the latest 20 completed PR runs with `scripts/ci/ci-p90.py`. It computes the nearest-rank p90 of executed Check jobs and reports skipped and cancelled runs as gaps.
 
@@ -164,9 +169,9 @@ The registration guard fails on a missing declaration (see [Declared self-test i
 
 Self-test trigger inputs are:
 
-- `scripts/*`, `.github/*`, `Makefile`, `.cargo/*`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, and `.config/nextest.toml`;
+- `scripts/*`, `.github/*`, `Makefile`, `.gitignore`, `.cargo/*`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, and `.config/nextest.toml`;
 - `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml`, and `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`;
-- `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
+- `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-engine/src/executor/automation/vcs/*`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
 
 In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without the other self-tests; `--guards-qa` and unsplit modes still run all self-tests for it.
 
@@ -176,11 +181,13 @@ In `--guards-core` and `--guards-qa`, changing only `scripts/test-guards/unit-te
 
 ### Check / Clippy / Test and the job wait
 
-`Check / Clippy / Test` runs `ci-guardrails.sh --checks`: formatting, production Clippy, documentation, an Apple-target type-check, and the supply-chain gate. It runs no workspace test build, guard pool, or nextest pass.
+`Check / Clippy / Test` runs `ci-guardrails.sh --checks-core`: formatting, production Clippy, documentation, and the supply-chain gate. It runs no workspace test build, guard pool, or nextest pass.
 
-The Apple-target type-check runs `cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin` on the Linux runner after installing that target. Its C compiler, `scripts/ci/ci-apple-target-cc.sh`, is a stub: build scripts run, C is not compiled, and nothing is linked. That type-checks `cfg(target_os = "macos")` code and tests; hosted macOS is ARM and no gate pairs `target_os = "macos"` with a single `target_arch`.
+`Apple target check` runs `ci-guardrails.sh --checks-apple` on its own Linux runner, beside Check's Clippy and documentation instead of after them. It installs the target, then runs `cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin`. Its C compiler, `scripts/ci/ci-apple-target-cc.sh`, is a stub: build scripts run, C is not compiled, and nothing is linked. That type-checks `cfg(target_os = "macos")` code and tests; hosted macOS is ARM and no gate pairs `target_os = "macos"` with a single `target_arch`.
 
-Next, Check waits for `Test build`, all three shards, `Test extra partition`, `Test partition 2`, `6`–`13`, `CI guardrails`, and `CI QA guardrails`. It fails as soon as any awaited job concludes without success. Its elapsed time therefore covers the whole gate, including queue wait for awaited runners, and is what the 400-second budget measures.
+Both jobs run the pull request head's own `ci-guardrails.sh`. A head cut before `--checks-core` and `--checks-apple` existed runs `--checks` in Check, type-check included, and its `Apple target check` passes with a line that says so.
+
+Next, Check waits for `Test build`, all three shards, `Test extra partition`, `Test partition 2`, `6`–`13`, `CI guardrails`, `CI QA guardrails`, and `Apple target check`. It fails as soon as any awaited job concludes without success. Its elapsed time therefore covers the whole gate, including queue wait for awaited runners, and is what the 400-second budget measures.
 
 The wait prints one `ci-await: <job> succeeded started=... completed=... elapsed_s=...` line per job and a final `ci-await-api: listings=... not_modified=... paginated=...` quota readout. Its polling, timeout, and error rules are below.
 
@@ -229,16 +236,15 @@ Only `Docs guards` runs in `docs` mode (`ci-guardrails.sh --static`: doc links a
 
 ### Branch concurrency and parent checks
 
-Push runs of `ci.yml` share one concurrency group per branch without cancelling the running workflow, as `ci-macos.yml` does. One run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in `full` unless its tree already passed full CI on the PR head, or its delta from a checked `before` commit qualifies for `docs`. Replacing a pending code push therefore cannot let a later Markdown-only delta hide untested code.
+Push runs of `ci.yml` share one concurrency group per branch without cancelling the running workflow. One run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in `full` unless its tree already passed full CI on the PR head, or its delta from a checked `before` commit qualifies for `docs`. Replacing a pending code push therefore cannot let a later Markdown-only delta hide untested code.
 
 Skipped jobs keep their check names and report as skipped, which GitHub required checks treat as passing. Orbit's landing logic pays an owed check only with an explicit `success`, so a skipped owed check keeps landing waiting. Orbit's absent-context repair recognizes this exact scope job when proving a missing required check will report after a branch update.
 
-`ci-macos.yml`, `codeql.yml`, and `ci-cache-seed.yml` run the same `ci-change-scope.sh` classifier. Workflows can set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) to override the parent check required for `docs` pushes.
+`codeql.yml` and `ci-cache-seed.yml` run the same `ci-change-scope.sh` classifier. Workflows can set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) to override the parent check required for `docs` pushes.
 
 | Workflow | `DOCS_BEFORE_CHECKS` | Precedence and event behavior |
 |---|---|---|
 | `ci.yml`, `ci-cache-seed.yml` | Unset (defaults to `Check / Clippy / Test`) | `skip` wins over `docs` on pushes |
-| `ci-macos.yml` | `macOS Clippy (informational)` and `macOS Sandbox` | Every listed check must succeed on `BEFORE`; `docs` overrides `skip`; `workflow_dispatch` always runs builds |
 | `codeql.yml` | `Analyze (actions)`, `Analyze (javascript-typescript)`, `Analyze (rust)` | Every listed check must succeed on `BEFORE`; `docs` overrides `skip`; `schedule` and `workflow_dispatch` always analyze |
 
 An empty mode, or a missing, failed, cancelled, or unfinished parent check, keeps the heavy jobs. `scripts/ci/test-pr-state-workflows.py` tests the classifier against recorded API responses and checks which jobs each mode admits.
@@ -346,30 +352,45 @@ Every checkout sets `persist-credentials: false`, so the job token stays out of 
 
 Orbit's CI-failure sweep (the host pipeline that reads failed GitHub runs and files remediation tasks) reads the workspace-root checkout as the commit under test. It ignores any checkout whose directory is a strict descendant of another checkout directory in the same job log. That keeps `.orbit/tmp/workflow-ci` and `.orbit/tmp/dependency-producer` from looking like a second commit identity. Two workspace checkouts naming different commits remain ambiguous.
 
+## Compile for Windows by hand
+
+`.github/workflows/windows-check.yml` compiles the workspace for `x86_64-pc-windows-msvc` on a hosted Windows runner. It starts only by hand and is not a gate:
+
+```bash
+gh workflow run windows-check.yml --ref agent-main
+```
+
+- **A green run does not mean that Orbit compiles.** The run ends green even when the compile fails, so that it never holds a merged delivery that waits for base CI. Read the run's summary, which names each crate that failed.
+- **The full compiler output is the run's artifact**, `windows-check-<run>-<attempt>`, kept for 14 days.
+- **The list can be incomplete.** Cargo goes on after errors, but skips every crate whose dependency failed.
+- **Do not start it on a commit that a delivery waits on.** Until the run ends, such a delivery waits for it too.
+
 <a id="getting-a-completed-result-for-a-chosen-agent-main-sha"></a>
 
 ## Get a completed result for a chosen agent-main SHA
 
-The release runbook ([RB-15](../runbooks/RB-15-release.md)) deploys only an exact `agent-main` SHA with a completed successful `CI` result, plus a completed successful `macOS Platform` result for macOS.
+The release runbook ([RB-15](../runbooks/RB-15-release.md)) deploys only an exact `agent-main` SHA with a completed successful `CI` result, plus completed successful `macOS Platform` (`ci-macos.yml`) and `Desktop App (macOS)` (`desktop-macos.yml`) results for macOS, as [RELEASING.md](../../RELEASING.md) requires.
 
-On a busy day, a push to `agent-main` may never finish. Each workflow keeps one running and one pending push run per branch, so a later merge replaces the waiting run and leaves that SHA `cancelled` with no jobs started. Running `gh run rerun` re-enters the same push group and can be replaced again.
+On a busy day, a push to `agent-main` may never finish. `ci.yml`'s push runs share one group per branch (one running, one pending), so a later merge replaces the waiting run and leaves that SHA `cancelled` with no jobs started. Running `gh run rerun` re-enters the same push group and can be replaced again.
 
-Use a manual `workflow_dispatch` instead. Both `ci.yml` and `ci-macos.yml` assign dispatch runs a per-run concurrency group (`run-<run_id>`) with cancellation off, so later `agent-main` pushes never queue behind, replace, or cancel them.
+Use a manual `workflow_dispatch` instead. All three workflows — `ci.yml`, `ci-macos.yml` and `desktop-macos.yml` — give each dispatch run a concurrency group of its own (`run-<run_id>`), so later `agent-main` pushes never queue behind, replace, or cancel them.
 
-Ordinary push and PR concurrency groups, macOS push volume, required PR checks, and the ruleset stay unchanged. A dispatch run always takes the `full` change scope (covering every crate in `ci.yml`) and runs all macOS and CodeQL jobs rather than skipping for `docs`. A docs-only push whose parent already completed both macOS checks starts no macOS build job; this dispatch is how that SHA gets a macOS result.
+A dispatch run always takes the `full` change scope (covering every crate in `ci.yml`) and runs all macOS and CodeQL jobs rather than skipping for `docs`. No push starts either macOS workflow, so this dispatch is the only way an `agent-main` SHA gets a [macOS Platform and Desktop App (macOS) result](validation-and-ci.md#run-the-mac-checks).
 
 Workflow helpers still run from the dispatched ref's `github.sha`, as on push and PR runs.
 
 ### When the SHA is still the agent-main head
 
-Dispatch both workflows on `agent-main` and confirm both runs report your exact `$SHA` (a merge landing between choosing and dispatching moves the branch head):
+Dispatch all three workflows on `agent-main` and confirm all three runs report your exact `$SHA` (a merge landing between choosing and dispatching moves the branch head):
 
 ```bash
 SHA=<full agent-main commit>
 gh workflow run ci.yml --ref agent-main
 gh workflow run ci-macos.yml --ref agent-main
+gh workflow run desktop-macos.yml --ref agent-main
 gh run list --workflow ci.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
 gh run list --workflow ci-macos.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
+gh run list --workflow desktop-macos.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
 ```
 
 ### When the SHA is no longer the head
@@ -381,19 +402,36 @@ SHA=<full agent-main commit>
 git push origin "$SHA:refs/heads/deploy-candidate/${SHA:0:12}"
 gh workflow run ci.yml --ref "deploy-candidate/${SHA:0:12}"
 gh workflow run ci-macos.yml --ref "deploy-candidate/${SHA:0:12}"
+gh workflow run desktop-macos.yml --ref "deploy-candidate/${SHA:0:12}"
 ```
 
 ### Wait, verify, and clean up
 
-Wait for both runs, then verify each run's `headSha` equals `$SHA` and its `conclusion` is `success` before treating the SHA as deployable under RB-15. If a dispatch on `agent-main` reports a different `headSha`, redo it through a `deploy-candidate/*` ref. Delete the temporary ref only after both runs complete:
+Wait for all three runs, then verify each run's `headSha` equals `$SHA` and its `conclusion` is `success` before treating the SHA as deployable under RB-15. If a dispatch on `agent-main` reports a different `headSha`, redo it through a `deploy-candidate/*` ref. Delete the temporary ref only after all three runs complete:
 
 ```bash
 gh run watch <ci-run-id> --exit-status
 gh run watch <macos-run-id> --exit-status
+gh run watch <desktop-macos-run-id> --exit-status
 gh run view <ci-run-id> --json headSha,conclusion,event
 gh run view <macos-run-id> --json headSha,conclusion,event
-git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-ref route, after both runs complete
+gh run view <desktop-macos-run-id> --json headSha,conclusion,event
+git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-ref route, after all three runs complete
 ```
+
+## Change the release workflow's candidate run
+
+`release.yml` runs in three modes, chosen by its `plan` job: a tag push publishes, a manual start with `candidate_version` and `candidate_commit` builds a [release candidate](../../RELEASING.md#9c-build-the-release-candidate), and a manual start with `tag` backfills desktop bundles. A workflow edit must keep these true; `scripts/release/test-release-candidate.py` checks them offline:
+
+- A candidate run reaches no job that names a `secrets.` value or asks for write access. That is why its desktop legs are a job of their own, with the steps of `build-desktop`'s Linux legs less the cache.
+- One source choice holds for the whole tag run. `plan` picks the candidate or a new build, `desktop-preflight` refuses a candidate the run could not publish whole, and both `prepare-release` and the desktop jobs wait for it.
+- A job downstream of one that a mode skips needs `!cancelled()` in its `if`, with each result it needs spelled out. Without it GitHub skips the job too, and a candidate would never be published.
+- `scripts/release/release_candidate.py` holds the asset list and every check on a candidate. The list matches `prepare-release`'s. A candidate fits only a tag on the commit the run was started on.
+- A candidate run builds the commit that started it. `candidate_commit` only guards against starting on the wrong one, and only the desktop backfill names a checkout `ref`: a run on the default branch that executes a commit named by an input could poison its caches.
+- The `orbit-release-candidate` artifact name stays outside every `pattern:` the workflow downloads.
+- No job that a candidate runs restores or saves a cache. It runs on the default branch, whose caches every later tag run can restore.
+
+A change to a workflow file also needs the hosted CodeQL on its exact head: `gh workflow run codeql.yml --ref <branch>`, then read the `Analyze (actions)` job and its alerts. Pull requests do not start it, and `scripts/codeql-rust-local.sh` reads only Rust.
 
 ## How builds, lints, and profiles behave in CI
 
@@ -428,7 +466,9 @@ Locally, `make ci` keeps single-process full mode: the folded build, then nextes
 | Full (`make ci`) | `fmt`, `workflow-test-list-build` (folds in all-targets Clippy), `exclusive-self-tests`, `workspace-test-listing`, `workspace-tests`, `clippy-production`, `documentation`, `supply-chain`, `guard-pool`, `repository-guards` |
 | `--test-archive PATH` | `workflow-test-list-build`, `workspace-test-archive` |
 | `--test-partitions PATH` | `workspace-test-archive-extract`, `workspace-test-partitions` (stops before `workspace-test-partitions` if extraction fails) |
-| `--checks` | `fmt`, `clippy-production`, `documentation`, `apple-target-check`, `supply-chain` |
+| `--checks` (local; no hosted job) | `fmt`, `clippy-production`, `documentation`, `apple-target-check`, `supply-chain` |
+| `--checks-core` | `fmt`, `clippy-production`, `documentation`, `supply-chain` |
+| `--checks-apple` | `apple-target-check` |
 | `--guards`, `--guards-core` | `guard-pool`, `exclusive-self-tests`, `repository-guards` |
 | `--guards-qa` | `qa-guards` (explicitly logs whether the fixture self-test ran or was skipped) |
 
@@ -458,7 +498,7 @@ Production code denies `clippy::disallowed_methods` via crate-root attributes th
 
 ### Rust dependency caches
 
-`Swatinem/rust-cache` stores dependency artifacts only. It keeps one entry each for `Test build`, `Check / Clippy / Test`, and `CI guardrails` in `ci.yml`, plus the MSRV entry saved by `msrv.yml` pushes.
+`Swatinem/rust-cache` stores dependency artifacts only. It keeps one entry each for `Test build`, `Check / Clippy / Test`, `Apple target check`, and `CI guardrails` in `ci.yml`, plus the MSRV entry saved by `msrv.yml` pushes.
 
 Every job, plus each seeder in `ci-cache-seed.yml`, derives its `prefix-key` from `scripts/ci/ci-rust-dependency-cache-key.py`. Adding a workspace dependency keeps the restore namespace, while a profile or root build-setting change starts a new namespace.
 
@@ -466,7 +506,7 @@ Every `rust-cache` step sets `save-if: ${{ github.event_name == 'push' }}`. Pull
 
 Hosted CI keeps no shared compiler-object cache:
 
-- `Test build` and `Check / Clippy / Test` run `rustc` directly (`ORBIT_COMPILER_CACHE=0`).
+- `Test build`, `Check / Clippy / Test`, and `Apple target check` run `rustc` directly (`ORBIT_COMPILER_CACHE=0`).
 - Only `CI guardrails` installs `sccache`, solely for the compiler-cache namespace regression, which keeps its cache in a temporary folder.
 - `sccache` cannot cache folded workspace compilations running through `clippy-driver`, and `rust-cache` already supplies dependencies. See [hosted CI build caches](ci-build-caches.md#why-sccache-did-nothing) for measurements.
 
@@ -489,7 +529,7 @@ The restore step prints one JSON object:
 
 Because `check-ci-macos.sh --workspace-build` consumes Cargo's JSON stream, Cargo's own progress is hidden and the step prints `check-ci-macos: workspace units rebuilt=N fresh=M rebuilt_packages=…` instead.
 
-Editing a library's `src/` rebuilds that library and every selected workspace dependent, while a test-only edit rebuilds its test target. `orbit-cli`'s `build.rs` also watches `crates/`, `scripts/`, `Cargo.toml`, `Cargo.lock`, `.cargo`, and Git HEAD/index refs, so `orbit-cli` units appear in nearly every PR's rebuilt set. Read both the restore JSON and the rebuilt-units line before attributing build time to runner CPUs.
+Editing a library's `src/` rebuilds that library and every selected workspace dependent, while a test-only edit rebuilds its test target. `orbit-cli`'s `build.rs` also watches non-ignored top-level workspace entries (skipping `.git`, `target`, and any directory containing `OUT_DIR`) and Git HEAD/index refs, so `orbit-cli` units appear in nearly every PR's rebuilt set. Read both the restore JSON and the rebuilt-units line before attributing build time to runner CPUs.
 
 ### Background: the 2026-11-17 cache-key investigation
 

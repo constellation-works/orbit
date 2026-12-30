@@ -244,6 +244,7 @@ fn preserve_adoption_conflict<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>
             status_note: Some(note),
             status_decision: Some(TaskDecision::RunTransition {
                 run_id: run_id.to_string(),
+                failure: None,
             }),
             append_comments: vec![TaskComment {
                 actor: None,

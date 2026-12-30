@@ -547,7 +547,32 @@ persisted. Successful writes replace the target atomically; a staging or rename
 failure leaves the previous definition bytes intact. In a primary checkout the
 local and shared roots are identical, preserving the operator-facing path.
 
-`delete.rs` owns removal (`orbit auto-task delete`; there is no MCP delete).
+On a review Orbit ships, a caller without operator authority may only tighten
+it: switch it on, run it more often, or append every paragraph or criterion of
+the bundled body that the definition omits, in bundled order. Every other edit, adding a
+definition under its name, deleting it, and waiving a failed delivery batch need
+operator authority (`orbit.auto_task.stop_review`). A definition is a shipped review when
+its bundled body carries a template tag ending in `code-review` or
+`security-review`; an edited local copy does not change that. A call that names
+an agent or model is not an operator's, and neither is one from a confined
+process.
+
+`review_stop.rs` judges an update against the definition it replaces, under the
+cursor lock. Any field other than the three changes above must not move.
+`runs_more_often` (`orbit-automation`, `auto_tasks/frequency.rs`) decides "more
+often", and answers no whenever it cannot prove it:
+
+| Trigger | More often only when |
+|---|---|
+| Interval | the interval is shorter |
+| Delivery | the threshold is lower and every other trigger field is unchanged |
+| Cron | every time and date of the old expression is one of the new, and the new adds a run |
+
+The `when:` guard must not change, and no other kind of trigger is compared. A
+cron with one fixed daily time and any other cron cannot be compared, because
+the two treat daylight-saving transitions differently.
+
+`delete.rs` owns removal (`orbit auto-task remove`; there is no MCP delete).
 Delete refuses while a minted task is open unless forced. Under the cursor
 lock it removes the definition and its cursor, then tears a delivery consumer
 down through the audited reset, and writes an audit event. Deleting a shipped
@@ -649,7 +674,7 @@ already-forked definition, and not for a demoted default),
 in CLI text and as a typed `forked` JSON object carrying `fields` (the edited
 body fields), `effect` (future Orbit releases no longer update this
 definition), and `restore_command`
-(`orbit auto-task delete <name> && orbit auto-task restore <name>`, quoted when
+(`orbit auto-task remove <name> && orbit auto-task restore <name>`, quoted when
 needed). When `seeding.auto_tasks` excludes the shipped default or the workspace
 seeding policy cannot be read, both surfaces omit the `forked` notice and
 `restore_command` (the edit itself still forks), avoiding a restore command
@@ -693,9 +718,11 @@ preserving the copy's effective values even when an older release also used
 those values as defaults. Body fields newly introduced upstream still arrive
 with the current body, including tags or a previously absent complexity.
 
-After landing changes to bundled defaults, run
+In the same change that edits a bundled body, run
 `python3 scripts/assets/update-auto-task-body-history.py` (requires PyYAML) and commit
-the resulting history with the next asset change or release preparation.
+the resulting history together with that edit: the edit supersedes the landed
+body, and the script records a body once it is superseded, so the superseded
+landed body belongs in the history in that same change.
 The script scans the first-parent history of the integration branch, limited to
 revisions that are ancestors of HEAD, so task-branch commits never count and a
 base merge counts however many commits follow it. Without an integration ref it

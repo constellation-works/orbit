@@ -3,6 +3,7 @@
 use orbit_engine::test_support::impl_test_host;
 
 use super::*;
+use crate::pr_landing;
 
 #[cfg(unix)]
 const TEST_KEY: &str = "-----BEGIN PRIVATE KEY-----\n\
@@ -910,7 +911,7 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
                 &self,
                 _task_id: &str,
             ) -> Result<orbit_types::task::Task, orbit_common::OrbitError> {
-                Ok(crate::pr_landing::task(crate::pr_landing::TaskStatus::Review))
+                Ok(crate::pr_landing::task(pr_landing::TaskStatus::Review))
             }
 
             fn get_job_run(
@@ -1326,7 +1327,7 @@ fn ci_job_log_preserves_timed_out_fallback_job_log() {
         .collect();
     assert_eq!(
         job_log_calls,
-        ["api --method GET repos/{owner}/{repo}/actions/jobs/9/logs"],
+        ["api --method GET --allow-escape-sequences repos/{owner}/{repo}/actions/jobs/9/logs"],
         "a timed-out fallback must not spawn another job-log child"
     );
 }

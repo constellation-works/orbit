@@ -39,45 +39,62 @@ pub(crate) fn record_completion_core_quota_hold(
     step_id: &str,
     quota: &GithubCoreQuotaHold,
 ) -> Result<bool, OrbitError> {
+    // Every `Ok(false)` names its guard: the run then ends without a quota
+    // record, and nothing else says why.
+    let declined = |guard: &'static str| {
+        tracing::warn!(run_id, step_id, guard, "completion quota record declined");
+        Ok(false)
+    };
     let Some(run) = get_job_run_backend(rt.stored(), run_id)? else {
-        return Ok(false);
+        return declined("run_missing");
     };
     let Some(input) = run.input.as_ref() else {
-        return Ok(false);
+        return declined("run_input_missing");
     };
     let tasks = carried_task_ids(input);
     let Some(task_id) = tasks.first().filter(|_| tasks.len() == 1) else {
-        return Ok(false);
+        return declined("not_exactly_one_task");
     };
-    if run.job_id != TASK_PR_PIPELINE_JOB
-        || run.state != JobRunState::Running
+    if run.job_id != TASK_PR_PIPELINE_JOB {
+        return declined("not_task_pr_pipeline");
+    }
+    if run.state != JobRunState::Running
         || run.pid != Some(std::process::id())
         || run.finished_at.is_some()
-        || run.retry_source_run_id.is_some()
-        || run_completion(input) != Some(RunCompletion::Done)
-        || input.get(SOURCE_REPAIR_KEY).is_some()
     {
-        return Ok(false);
+        return declined("run_not_live_in_this_process");
+    }
+    if run.retry_source_run_id.is_some() {
+        return declined("resumed_run");
+    }
+    if run_completion(input) != Some(RunCompletion::Done) {
+        return declined("completion_not_done");
+    }
+    if input.get(SOURCE_REPAIR_KEY).is_some() {
+        return declined("source_repair_run");
     }
     let task = task::get_task(rt.stored(), task_id)?;
     owner_source_identity(rt.stored(), &run, &task)?;
-    if task.status != TaskStatus::Review || task.job_run_id.as_deref() != Some(run_id) {
-        return Ok(false);
+    if task.status != TaskStatus::Review {
+        return declined("task_not_in_review");
+    }
+    if task.job_run_id.as_deref() != Some(run_id) {
+        return declined("task_owned_by_another_run");
     }
     let history = task::get_task_history(rt.stored(), task_id)?;
     if pr_completion_has_mutation_provenance(&history) {
-        return Ok(false);
+        return declined("repair_or_mutation_provenance");
     }
     let state =
         read_run_state(rt.stored(), run_id)?.ok_or_else(|| refuse("completion state missing"))?;
     let job = source_repair_definition(rt, &run)?;
     if !is_completion_prefix(&job, &state, step_id) {
-        return Ok(false);
+        return declined("not_completion_prefix");
     }
     let checkout = Path::new(field(&state.pipeline["worktree"], "workspace_path")?);
     let Some(quota) = orbit_engine::bind_completion_core_hold(rt.base().env(), checkout, quota)
     else {
-        return Ok(false);
+        return declined("credential_not_bound");
     };
     let evidence = CompletionQuotaEvidence {
         task_id: task_id.clone(),
@@ -86,9 +103,14 @@ pub(crate) fn record_completion_core_quota_hold(
         quota,
     };
     let evidence = serde_json::to_string(&evidence).map_err(|error| refuse(error.to_string()))?;
-    rt.stored()
+    let recorded = rt
+        .stored()
         .recovery_authority()?
-        .record_completion_core_quota_hold(run_id, &evidence)
+        .record_completion_core_quota_hold(run_id, &evidence)?;
+    if !recorded {
+        return declined("conflicting_record");
+    }
+    Ok(true)
 }
 
 /// A resident can continue this exact stopped publication through the
@@ -171,7 +193,7 @@ pub(super) fn submit_resident_quota_completion(
 pub(super) fn check_resident_quota_decisions(rt: &Run, task_id: &str) -> Result<(), OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
     let history = task::get_task_history(rt.stored(), task_id)?;
-    refuse_open_resident_decisions(rt, &task, &history, Utc::now(), |_| false)?;
+    refuse_open_resident_decisions(rt, &task, &history, Utc::now(), false, |_| false)?;
     if task.status != TaskStatus::Review
         || task
             .tags
@@ -223,7 +245,7 @@ pub(super) fn check_resident_delivery_recovery(
                 .into(),
         ));
     }
-    refuse_open_resident_decisions(rt, &task, &entries, now, permits_resident_recovery)
+    refuse_open_resident_decisions(rt, &task, &entries, now, true, permits_resident_recovery)
 }
 
 /// A resident may repair a delivery that is still in review only when the
@@ -269,15 +291,15 @@ fn refuse_open_resident_decisions(
     task: &orbit_types::task::Task,
     history: &[orbit_types::task::TaskHistoryEntry],
     now: chrono::DateTime<Utc>,
+    allow_checks_or_conflict_requeue: bool,
     permits: impl Fn(&DecisionRequest) -> bool,
 ) -> Result<(), OrbitError> {
-    let requests = task::task_decision_requests_in(
-        rt,
-        task,
-        history,
-        &task::get_task_comments(rt.stored(), &task.id)?,
-        now,
-    )?;
+    let comments = task::get_task_comments(rt.stored(), &task.id)?;
+    let requests = if allow_checks_or_conflict_requeue {
+        task::resident_recovery_decision_requests_in(rt, task, history, &comments, now)?
+    } else {
+        task::task_decision_requests_in(rt, task, history, &comments, now)?
+    };
     if let Some(request) = requests
         .iter()
         .find(|request| request.state == DecisionRequestState::Open && !permits(request))

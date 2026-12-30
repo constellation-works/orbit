@@ -149,6 +149,7 @@ impl FollowFixture {
             program_paths: BTreeMap::from([("aliasprog".into(), original.clone())]),
             followed_programs: BTreeMap::from([("aliasprog".into(), link.clone())]),
             program_grant_store: Default::default(),
+            file_guard: Default::default(),
             config: Default::default(),
             grants: PluginGrantSet::default(),
             secrets: Default::default(),
@@ -229,6 +230,19 @@ impl FollowFixture {
 }
 
 #[test]
+fn the_step_to_follow_programs_is_a_command_only_when_a_shell_reads_it_right() {
+    let step = |names: &[&str]| orbit_tools::plugin::follow_step("env", names.iter().copied());
+    assert_eq!(
+        step(&["uv", "-tool", "two words"]),
+        "run `orbit plugin enable env --follow=uv --follow=-tool --follow='two words'`"
+    );
+    assert_eq!(
+        step(&["uv", "odd\nname"]),
+        "enable the plugin again and follow each of these programs: uv, odd\\nname"
+    );
+}
+
+#[test]
 fn caller_credentials_require_a_plugin_env_pass_request_and_grant_for_both_transports() {
     // A value available to the host but omitted by the caller's policy must
     // not be recovered from ambient state when an explicit snapshot exists.
@@ -301,6 +315,7 @@ fn caller_credentials_require_a_plugin_env_pass_request_and_grant_for_both_trans
                 program_paths: Default::default(),
                 followed_programs: Default::default(),
                 program_grant_store: Default::default(),
+                file_guard: Default::default(),
                 config: Default::default(),
                 grants,
                 secrets: Default::default(),
@@ -475,6 +490,7 @@ fn granted_program_directories_are_put_on_child_path_with_restricted_caller_path
             ]),
             followed_programs: Default::default(),
             program_grant_store: Default::default(),
+            file_guard: Default::default(),
             config: Default::default(),
             grants: grants.clone(),
             secrets: Default::default(),
@@ -595,6 +611,7 @@ fn declared_program_reached_through_symlink_runs_recorded_file_by_name() {
         program_paths: std::collections::BTreeMap::from([("aliasprog".into(), recorded.clone())]),
         followed_programs: Default::default(),
         program_grant_store: Default::default(),
+        file_guard: Default::default(),
         config: Default::default(),
         grants: grants.clone(),
         secrets: Default::default(),
@@ -842,7 +859,7 @@ fn followed_program_refuses_a_plugin_writable_link_or_symlink_hop() {
     assert!(
         error
             .to_string()
-            .contains("orbit plugin enable env-fixture --follow aliasprog"),
+            .contains("orbit plugin enable env-fixture --follow=aliasprog"),
         "{error}"
     );
 
@@ -890,6 +907,7 @@ fn overlapping_child_environment_calls_serialize_program_link_publication() {
         program_paths: std::collections::BTreeMap::from([("aliasprog".into(), program.clone())]),
         followed_programs: Default::default(),
         program_grant_store: Default::default(),
+        file_guard: Default::default(),
         config: Default::default(),
         grants,
         secrets: Default::default(),

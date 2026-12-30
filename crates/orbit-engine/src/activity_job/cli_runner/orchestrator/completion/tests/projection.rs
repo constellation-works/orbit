@@ -4,6 +4,7 @@ use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
 use serde_json::json;
 use std::time::Duration;
 
+use crate::activity_job::V2AuditWriter;
 use crate::activity_job::cli_runner::orchestrator::completion::{
     ProviderExit, print_budget_exhausted, project_completion,
 };
@@ -58,7 +59,7 @@ pub(super) fn project_provider_model_output(
     let host = TestHost::default();
     let input = json!({});
     let redaction = PatternRedactor::http_default();
-    let audit = crate::activity_job::V2AuditWriter::new(
+    let audit = V2AuditWriter::new(
         "run",
         "fixture",
         std::sync::Arc::new(orbit_agent::loop_engine::audit::NullSink),

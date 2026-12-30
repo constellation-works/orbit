@@ -1,12 +1,14 @@
 //! Decision request reads and surface projections.
 
 use orbit_common::{DecisionRefusalCode, NotFoundKind, OrbitError};
-use orbit_store::contract::TaskDecisionSnapshot;
+use orbit_store::contract::{TaskDecisionSnapshot, TaskListFilter};
 use orbit_types::task::{
-    ActCouncilState, DecisionGate, DecisionHistoryProjection, DecisionRequest, DecisionRequestState,
+    ActCouncilState, DecisionGate, DecisionHistoryProjection, DecisionRequest,
+    DecisionRequestState, TaskStatus,
 };
 use serde_json::{Value, json};
 
+use super::wording::{shown_answer, shown_human_action};
 use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::decision::query::PilotEvidencePolicy;
@@ -175,6 +177,15 @@ pub(crate) enum TaskDecisionRecheck {
     Unreadable(String),
 }
 
+/// The tasks a workspace scan reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanPopulation {
+    /// Every registered task, so a corrupt finished bundle still warns.
+    Registered,
+    /// Tasks in a non-terminal status only, at no cost per finished task.
+    Open,
+}
+
 /// Which requests a workspace scan reads, and how.
 #[derive(Clone, Copy)]
 struct DecisionScan {
@@ -182,6 +193,8 @@ struct DecisionScan {
     /// Leave out and report a task with a corrupt bundle or unreadable
     /// pilot evidence instead of failing the scan.
     tolerate_unreadable: bool,
+    /// Which tasks a scan without a `task_id` reads.
+    population: ScanPopulation,
     /// Derive evidence-dependent answers. A scan without them reads local
     /// records only, and records no snapshot: cached snapshots hold the
     /// derived projection.
@@ -198,6 +211,19 @@ struct ScannedDecision {
 struct ScannedDecisions {
     requests: Vec<ScannedDecision>,
     warnings: Vec<String>,
+}
+
+impl ScannedDecisions {
+    fn into_listing(self) -> DecisionRequestListing {
+        DecisionRequestListing {
+            requests: self
+                .requests
+                .into_iter()
+                .map(|scanned| scanned.request)
+                .collect(),
+            warnings: self.warnings,
+        }
+    }
 }
 
 /// Read one task's requests from local records under the isolation a
@@ -250,6 +276,42 @@ pub fn list_decision_requests_with_warnings(
     scan_decision_requests(rt, gate, task_id, include_closed, task_id.is_none())
 }
 
+/// [`list_decision_requests_with_warnings`] for the open requests of open
+/// tasks, which is all a scheduler pass acts on. A finished task is neither
+/// read nor warned about.
+pub(crate) fn list_open_task_decision_requests(
+    rt: &Run,
+) -> Result<DecisionRequestListing, OrbitError> {
+    let scan = DecisionScan {
+        include_closed: false,
+        tolerate_unreadable: true,
+        population: ScanPopulation::Open,
+        derive: true,
+    };
+    Ok(scan_decision_projections(rt, &[], None, scan)?.into_listing())
+}
+
+/// Open agent-raised requests (`agent_request` and `act_request`) across
+/// readable tasks in the workspace, tolerating unrelated corrupt bundles or
+/// unreadable pilot evidence and reading local records only.
+pub(super) fn list_open_agent_decision_requests(
+    rt: &Run,
+) -> Result<DecisionRequestListing, OrbitError> {
+    let scan = DecisionScan {
+        include_closed: false,
+        tolerate_unreadable: true,
+        population: ScanPopulation::Registered,
+        derive: false,
+    };
+    Ok(scan_decision_projections(
+        rt,
+        &[DecisionGate::AgentRequest, DecisionGate::ActRequest],
+        None,
+        scan,
+    )?
+    .into_listing())
+}
+
 /// The shared `decision.list` operation every surface serves.
 ///
 /// Owns parameter validation, the warning-tolerant listing, the
@@ -281,6 +343,7 @@ pub fn list_decision_requests_projected(
     let scan = DecisionScan {
         include_closed,
         tolerate_unreadable,
+        population: ScanPopulation::Registered,
         derive: plan.projection != DecisionListProjection::Board,
     };
     let mut scanned = scan_decision_projections(rt, &plan.gates, query.task_id.as_deref(), scan)?;
@@ -372,6 +435,7 @@ pub(crate) fn search_decision_history(
         DecisionScan {
             include_closed,
             tolerate_unreadable: true,
+            population: ScanPopulation::Registered,
             derive: true,
         },
     )?;
@@ -417,10 +481,31 @@ pub fn decision_request_shown(
         Ok(requests) => requests
             .into_iter()
             .find(|request| request.id == request_id)
-            .map(|request| {
+            .map(|mut request| {
+                #[cfg(feature = "test-support")]
+                super::answering::answer_checkpoint::notify();
+                let mut resume_check = None;
+                if request.state == DecisionRequestState::Open
+                    && request.gate == DecisionGate::BlockTriage
+                    && let Ok(task) = task::observe_task(rt.stored(), &owner)
+                    && let Ok(history) = task::get_task_history(rt.stored(), &owner)
+                {
+                    super::admissibility::check_waiting_recommendation(
+                        rt,
+                        &task,
+                        &history,
+                        &mut request,
+                    );
+                    resume_check = super::admissibility::decision_resume_check_json(
+                        rt, &task, &history, &request,
+                    );
+                }
                 let mut value = decision_request_json(&request);
+                if let Some(resume_check) = resume_check {
+                    value["resume_check"] = resume_check;
+                }
                 super::act::attach_act_cards(
-                    rt.host(),
+                    rt,
                     &TaskJob(rt),
                     &request,
                     &mut value,
@@ -433,6 +518,7 @@ pub fn decision_request_shown(
                         let scan = DecisionScan {
                             include_closed: true,
                             tolerate_unreadable: true,
+                            population: ScanPopulation::Registered,
                             derive: false,
                         };
                         scan_decision_projections(rt, &[DecisionGate::ActRequest], None, scan)
@@ -484,7 +570,7 @@ pub(crate) fn decision_projection_key(rt: &Host) -> String {
     let mut tools = rt.allowlist_known_tool_names();
     tools.sort();
     orbit_common::security::release::sha256_hex(
-        json!(["decision-projection-v6", std::env::consts::OS, tools])
+        json!(["decision-projection-v7", std::env::consts::OS, tools])
             .to_string()
             .as_bytes(),
     )
@@ -544,17 +630,11 @@ fn scan_decision_requests(
         DecisionScan {
             include_closed,
             tolerate_unreadable,
+            population: ScanPopulation::Registered,
             derive: true,
         },
     )?;
-    Ok(DecisionRequestListing {
-        requests: scanned
-            .requests
-            .into_iter()
-            .map(|scanned| scanned.request)
-            .collect(),
-        warnings: scanned.warnings,
-    })
+    Ok(scanned.into_listing())
 }
 
 /// Requests in the scope with their history projections, oldest first.
@@ -568,11 +648,12 @@ fn scan_decision_projections(
     let DecisionScan {
         include_closed,
         tolerate_unreadable,
+        population,
         derive,
     } = scan;
     let ids: Vec<String> = match task_id {
         Some(task_id) => vec![task_id.to_string()],
-        None => decision_scan_task_ids(rt.stored())?,
+        None => decision_scan_task_ids(rt.stored(), population)?,
     };
     // Proofs are per partition and cover the whole bundle, including
     // terminal tasks. Only clean, closed projections can skip a read.
@@ -583,14 +664,15 @@ fn scan_decision_projections(
         Default::default()
     };
     let mut snapshots = if use_cache {
-        rt.stored()
-            .stores()
-            .tasks()
-            .task_decision_snapshots()
-            .unwrap_or_else(|error| {
-                tracing::debug!(%error, "decision snapshots unavailable");
-                Default::default()
-            })
+        let tasks = rt.stored().stores().tasks();
+        match population {
+            ScanPopulation::Registered => tasks.task_decision_snapshots(),
+            ScanPopulation::Open => tasks.task_decision_snapshots_for(&ids),
+        }
+        .unwrap_or_else(|error| {
+            tracing::debug!(%error, "decision snapshots unavailable");
+            Default::default()
+        })
     } else {
         Default::default()
     };
@@ -690,7 +772,29 @@ fn scan_decision_projections(
 /// scan's whole-bundle proofs and reads supply freshness and validation,
 /// without a second envelope-index freshness pass. Other backends fall
 /// back to metadata, as do workers whose reads must route through the owner.
-fn decision_scan_task_ids(rt: &Stored) -> Result<Vec<String>, OrbitError> {
+///
+/// [`ScanPopulation::Open`] narrows the ids to the open tasks instead.
+fn decision_scan_task_ids(
+    rt: &Stored,
+    population: ScanPopulation,
+) -> Result<Vec<String>, OrbitError> {
+    if population == ScanPopulation::Open {
+        let open = TaskListFilter {
+            statuses: Some(
+                TaskStatus::ALL
+                    .into_iter()
+                    .filter(|status| !status.is_terminal())
+                    .collect(),
+            ),
+            ..TaskListFilter::default()
+        };
+        return Ok(rt
+            .task()
+            .open_metadata_covering(&open)?
+            .into_iter()
+            .map(|task| task.id)
+            .collect());
+    }
     if !rt.task().held_by_owner() {
         if !rt.task().reads_visible() {
             return Ok(Vec::new());
@@ -771,6 +875,7 @@ pub(crate) fn find_decision_request(
     let scan = DecisionScan {
         include_closed: true,
         tolerate_unreadable: false,
+        population: ScanPopulation::Registered,
         derive: false,
     };
     let Some(scanned) = scan_decision_projections(rt, &[], None, scan)?
@@ -864,7 +969,9 @@ pub(crate) fn insert_projected_open_decisions(
 }
 
 /// JSON for one request as the decision surfaces serve it: the stored
-/// record with its effective (derived) state. An answered plugin request
+/// record with its effective (derived) state. While it is open, each answer
+/// carries `undo`, and `recommendation` names the recommended answer with its
+/// source; `recommended` alone does not say that Orbit checked it. An answered plugin request
 /// also carries its derived `apply_state`, with the plugin's `apply_code`
 /// and `apply_summary` once the apply step recorded them. An act council's
 /// ballots are sealed until the request closes: while it is open the panel
@@ -881,6 +988,20 @@ pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
             "state": request.state.as_str(),
         })
     });
+    if request.state == DecisionRequestState::Open {
+        value["recommendation"] = json!(request.marks.recommendation);
+        for (index, answer) in request.answers.iter().enumerate() {
+            if let Some(shown) = value.pointer_mut(&format!("/answers/{index}")) {
+                let (label, consequence) = shown_answer(request, answer);
+                shown["label"] = json!(label);
+                shown["consequence"] = json!(consequence);
+                shown["undo"] = json!(request.marks.undo.get(&answer.id));
+            }
+        }
+        if let Some(action) = shown_human_action(request) {
+            value["human_action"] = json!(action);
+        }
+    }
     if let (Some(apply), Some(fields)) = (request.apply(), value.as_object_mut()) {
         fields.insert("apply_state".into(), json!(apply.state.as_str()));
         if let Some(code) = &apply.code {
@@ -927,7 +1048,7 @@ pub(crate) fn board_decision_json(request: &DecisionRequest) -> Value {
     if let Some(act) = request.act {
         entry["act"] = json!(act);
     }
-    if let Some(action) = &request.human_action {
+    if let Some(action) = shown_human_action(request) {
         entry["human_action"] = json!(action);
     }
     if let Some(topic) = &request.topic {
@@ -941,7 +1062,8 @@ pub(crate) fn board_decision_json(request: &DecisionRequest) -> Value {
 /// decision card: the short `summary`, the `human_action` of a request only a
 /// person outside Orbit can resolve, the `operator_detail` behind both, and
 /// `options` (each answer's id, label,
-/// consequence and whether it is the `recommended` one) so a surface renders
+/// consequence, `undo` mark and whether it is the `recommended` one, with
+/// `recommendation` naming the source) so a surface renders
 /// one button per option without a second read.
 pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
     let recommended = request.recommended.as_deref();
@@ -960,15 +1082,18 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
             .answers
             .iter()
             .map(|answer| {
+                let (label, consequence) = shown_answer(request, answer);
                 json!({
                     "id": answer.id,
-                    "label": answer.label,
-                    "consequence": answer.consequence,
+                    "label": label,
+                    "consequence": consequence,
                     "risk_tier": answer.risk_tier,
                     "recommended": recommended == Some(answer.id.as_str()),
+                    "undo": request.marks.undo.get(&answer.id),
                 })
             })
             .collect::<Vec<_>>(),
+        "recommendation": request.marks.recommendation,
         "expires_at": request.expires_at.to_rfc3339(),
     });
     if let Some(summary) = &request.summary {
@@ -980,7 +1105,7 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
     if let Some(act) = request.act {
         entry["act"] = json!(act);
     }
-    if let Some(action) = &request.human_action {
+    if let Some(action) = shown_human_action(request) {
         entry["human_action"] = json!(action);
     }
     if let Some(detail) = &request.operator_detail {

@@ -4,6 +4,7 @@
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate};
 use orbit_engine::{RunLifecycle, RuntimeHostRunSettings};
+use orbit_types::task::Task;
 use orbit_types::workflow::{DeliveryConventions, PR_SECTIONS_ARTIFACT};
 
 use super::*;
@@ -35,6 +36,10 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for DraftLanding<'_> {
+        fn get_task(&self, id: &str) -> Res<Task> {
+            RunLifecycle::get_task(self.follower, id)
+        }
+
         fn get_task_history(&self, id: &str) -> Res<Vec<TaskHistoryEntry>> {
             RunLifecycle::get_task_history(self.follower, id)
         }
@@ -83,6 +88,7 @@ fn hand_off<'a>(fx: &Fixture, follower: &'a DeliveryHost, spent: bool) -> DraftL
             automatic_retries_spent: false,
             operator_approved: false,
             owner_distributed_completion_done: false,
+            earlier_recorded_pull_requests: Vec::new(),
             candidate: follower.handoffs().last().unwrap().candidate.clone(),
         },
         updates: Mutex::default(),

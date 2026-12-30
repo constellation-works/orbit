@@ -10,6 +10,9 @@
 //!    mutations refuse work for a terminal run (`interrupted` and `cancelled`).
 //! 3. Live, non-terminal runs keep their normal delivery and failure-handoff
 //!    behavior.
+//! 4. A `pr_open` quota hold is announced on the delivery's tasks, not the
+//!    job input's, and only for a run that settled `held`, not for one a cancel
+//!    settled first.
 #![cfg(unix)]
 
 mod local_git;
@@ -135,7 +138,6 @@ case "$1 ${{2:-}}" in
   "pr list") printf '[]\n' ;;
   "pr create") printf '{pr_url}\n' ;;
   "pr view") printf '{{"number":42,"url":"{pr_url}","state":"OPEN","title":"Fixture PR","body":"body","headRefName":"orbit/test","baseRefName":"main","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}}\n' ;;
-  "pr edit") exit 0 ;;
   *) echo "fake gh: unsupported call: $*" >&2; exit 2 ;;
 esac
 "#,
@@ -278,19 +280,35 @@ model = "fixture-model"
     }
 
     fn queue_pipeline_run(&self) -> String {
+        self.queue_run(json!({
+            "task_ids": [self.task_id],
+            "base_branch": "main",
+            "base_sync": "remote",
+        }))
+    }
+
+    /// Make the job deliver `input.delivery_task_ids`, as a custom workflow
+    /// may, and queue a run whose `task_ids` names `job_task_id` instead.
+    fn queue_split_task_set_run(&self, job_task_id: &str) -> String {
+        let job = self.global.join(format!("resources/jobs/{JOB_NAME}.yaml"));
+        let yaml = std::fs::read_to_string(&job).unwrap();
+        std::fs::write(
+            &job,
+            yaml.replace("input.task_ids", "input.delivery_task_ids"),
+        )
+        .unwrap();
+        self.queue_run(json!({
+            "task_ids": [job_task_id],
+            "delivery_task_ids": [self.task_id],
+            "base_branch": "main",
+            "base_sync": "remote",
+        }))
+    }
+
+    fn queue_run(&self, input: Value) -> String {
         let run = self
             .jobs
-            .insert_job_run(
-                JOB_NAME,
-                1,
-                Utc::now(),
-                Some(json!({
-                    "task_ids": [self.task_id],
-                    "base_branch": "main",
-                    "base_sync": "remote",
-                })),
-                None,
-            )
+            .insert_job_run(JOB_NAME, 1, Utc::now(), Some(input), None)
             .unwrap();
         let state = PipelineState::new(run.run_id.clone(), JOB_NAME.to_string(), json!({}));
         self.jobs.write_run_state(&run.run_id, &state).unwrap();
@@ -660,6 +678,138 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
             "live failure handoff must open a [BLOCKED] PR: {:?}",
             fx.gh_call_log()
         );
+    }
+}
+
+#[test]
+fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
+    use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
+
+    for cancel_wins in [false, true] {
+        let script = rendezvous_provider_script(None, ProviderOutcome::LateSuccess);
+        let fx = FenceFixture::new(Some(&script));
+        let job_task_id = task::add_task(
+            &fx.runtime,
+            TaskAddParams {
+                title: "Named by the job only".into(),
+                description: "This task is no part of the delivery.".into(),
+                acceptance_criteria: vec!["No delivery comment lands here.".into()],
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        let run_id = fx.queue_split_task_set_run(&job_task_id);
+        let now = u64::try_from(Utc::now().timestamp()).unwrap();
+        let reset = now + 3_600;
+        let quota = GithubQuotaStore::new(fx._root.path().join("quota"));
+        quota.record_throttle(
+            &GithubQuotaPolicy::default(),
+            &github_quota::inherited_account_key(&fx.env),
+            github_quota::RESOURCE_GRAPHQL,
+            &orbit_common::ProviderReadThrottle {
+                reset_epoch_seconds: Some(reset),
+                ..Default::default()
+            },
+            now,
+        );
+        if cancel_wins {
+            // The worker writes its held diagnostic after the job returned and
+            // before it settles the run: the cancel lands between the two.
+            fx.runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .connection()
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER cancel_wins AFTER INSERT ON job_run_steps \
+                     WHEN NEW.state = 'held' \
+                     BEGIN UPDATE job_runs SET state = 'cancelled' \
+                     WHERE workspace_id = NEW.workspace_id AND run_id = NEW.run_id; END;",
+                )
+                .unwrap();
+        }
+
+        let work = || {
+            let (quota, policy) = (quota.clone(), GithubQuotaPolicy::default());
+            let result = github_quota::with_scoped_guard(quota, policy, || {
+                orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run_id)
+            });
+            let error = result
+                .expect_err("the quota refusal stops the job")
+                .to_string();
+            assert!(error.contains("`graphql` reads may resume at"), "{error}");
+            fx.jobs.get_job_run(&run_id).unwrap().unwrap().state
+        };
+        let settled = work();
+        if !cancel_wins {
+            // Settle the same run again, so that it notifies a second time.
+            assert_eq!(settled, JobRunState::Held);
+            fx.runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .connection()
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE job_runs SET state = 'pending' WHERE run_id = ?1",
+                    [&run_id],
+                )
+                .unwrap();
+            assert_eq!(work(), JobRunState::Held);
+        }
+
+        let job_task_comments = task::get_task_comments(fx.runtime.stored(), &job_task_id).unwrap();
+        assert!(job_task_comments.is_empty(), "{job_task_comments:?}");
+        let comments = task::get_task_comments(fx.runtime.stored(), &fx.task_id).unwrap();
+        // The refused lookup itself is recorded either way.
+        assert!(
+            comments
+                .iter()
+                .any(|comment| comment.message.contains("lookup was refused locally")),
+            "{comments:?}"
+        );
+        let held: Vec<_> = comments
+            .iter()
+            .filter(|comment| {
+                comment.message.contains("is held") || comment.message.contains("job resume")
+            })
+            .collect();
+        if cancel_wins {
+            assert_eq!(settled, JobRunState::Cancelled);
+            assert!(held.is_empty(), "{held:?}");
+            continue;
+        }
+        let [comment] = held.as_slice() else {
+            panic!("expected one held-handoff comment: {comments:?}");
+        };
+        let state = fx
+            .jobs
+            .read_run_state(&run_id)
+            .unwrap()
+            .expect("held run keeps pipeline state");
+        let recorded_hold = state
+            .pull_drain
+            .pr_open_graphql_quota_hold
+            .expect("held run persists typed pr_open graphql quota hold");
+        assert_eq!(recorded_hold.reset_epoch_seconds, reset);
+        assert_eq!(recorded_hold.delivery_task_ids, vec![fx.task_id.clone()]);
+        let reset = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+            .unwrap()
+            .to_rfc3339();
+        assert!(comment.message.contains(&reset), "{comment:?}");
+        assert!(
+            comment
+                .message
+                .contains(&format!("orbit job resume {run_id}")),
+            "{comment:?}"
+        );
+        let actor = comment.actor.as_deref().expect("the comment names its run");
+        assert_eq!(actor.job_run_id.as_deref(), Some(run_id.as_str()));
     }
 }
 

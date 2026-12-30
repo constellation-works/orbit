@@ -1,15 +1,19 @@
 //! The board (§4.3–§4.5): pool crews by model, take each model's composite,
-//! shrink it toward the other eligible models, bootstrap it within tiers
-//! for the interval and the paired probabilities, band it and order each
-//! band by score, then cost and model name for exact score ties.
+//! shrink it toward the other eligible models, bootstrap it (tasks within
+//! tiers, peers as whole rows) for the interval and the paired
+//! probabilities, band it and order each band by score, then cost and model
+//! name for exact score ties.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use super::measures::{
-    MEASURE_COUNT, MEASURES, Totals, composite, observe, review_supported, totals, weighted_terms,
+    ESCAPED_REGRESSIONS, MEASURE_COUNT, MEASURES, Totals, composite, observe, review_supported,
+    totals, weighted_terms,
 };
-use super::sample::{BOOTSTRAP_SEED, DRAWS, Record, by_tier, draw};
+use super::sample::{
+    BOOTSTRAP_SEED, DRAWS, EscapeCell, EscapeResample, EscapeRow, PEER_SEED, Record, by_tier, draw,
+};
 use crate::app::agent::role::LedgerRow;
 use crate::app::agent::{CREW_UNKNOWN, MODEL_UNKNOWN};
 use crate::unit::statistics::{SplitMix64, percentile};
@@ -42,6 +46,8 @@ pub(super) struct ModelRow {
     pub(super) model: String,
     pub(super) crews: BTreeMap<String, usize>,
     pub(super) records: Vec<Record>,
+    /// The scorecard rows pooled here, each with its escape peers.
+    pub(super) escape_rows: Vec<EscapeRow>,
     /// Tier and recorded cost per task.
     pub(super) costs: Vec<(&'static str, Option<f64>)>,
     pub(super) landed: f64,
@@ -168,15 +174,21 @@ pub(super) struct TierPoint {
 /// one model both worked counts once per crew, as on the scorecard.
 pub(super) fn pool(ledger: Vec<LedgerRow>) -> Vec<ModelRow> {
     let mut models: BTreeMap<String, ModelRow> = BTreeMap::new();
-    for row in ledger {
+    for (position, row) in ledger.into_iter().enumerate() {
         let model = models.entry(row.model.clone()).or_insert_with(|| ModelRow {
             model: row.model.clone(),
             crews: BTreeMap::new(),
             records: Vec::new(),
+            escape_rows: Vec::new(),
             costs: Vec::new(),
             landed: 0.0,
             lines: 0,
             sized_tasks: 0,
+        });
+        let escape_row = model.escape_rows.len();
+        model.escape_rows.push(EscapeRow {
+            position,
+            peers: row.peer_resample,
         });
         for task in row.tasks {
             // Credit each crew only with the tasks it actually worked: a
@@ -197,6 +209,10 @@ pub(super) fn pool(ledger: Vec<LedgerRow>) -> Vec<ModelRow> {
                 tier: task.tier,
                 start: task.start,
                 observed: observe(&task),
+                escape: EscapeCell {
+                    row: escape_row,
+                    bucket: task.escape_bucket,
+                },
             });
         }
     }
@@ -243,7 +259,8 @@ pub(super) fn compute(rows: &[ModelRow], scales: &[Option<f64>; MEASURE_COUNT]) 
     let eligible_rows: Vec<usize> = (0..rows.len()).filter(|&index| eligible[index]).collect();
     let qualified = eligible_rows.len() >= MIN_ELIGIBLE_MODELS;
 
-    // Bootstrap: resample each eligible model's tasks within its tiers,
+    // Bootstrap: resample each eligible model's tasks within its tiers and
+    // the peer rows behind its escaped-regression expectations, other
     // expectations and scales fixed, and shrink every draw the same way.
     let strata: Vec<_> = eligible_rows
         .iter()
@@ -262,14 +279,27 @@ pub(super) fn compute(rows: &[ModelRow], scales: &[Option<f64>; MEASURE_COUNT]) 
         .iter()
         .map(|row| review_supported(&row.totals()))
         .collect();
+    let mut escapes: Vec<_> = eligible_rows
+        .iter()
+        .map(|&index| EscapeResample::new(&rows[index].escape_rows))
+        .collect();
+    let escape_measure = MEASURES
+        .iter()
+        .position(|measure| measure.key == ESCAPED_REGRESSIONS);
     let mut rng = SplitMix64::seeded(BOOTSTRAP_SEED);
+    let mut peer_rng = SplitMix64::seeded(PEER_SEED);
     let mut draws: Vec<Vec<f64>> = vec![Vec::with_capacity(DRAWS); eligible_rows.len()];
     for _ in 0..DRAWS {
         let mut drawn = z.clone();
+        let peer_seed = peer_rng.next_u64();
         for (position, &index) in eligible_rows.iter().enumerate() {
             let (strata, per_tier) = &strata[position];
             let sample = draw(&mut rng, strata, per_tier);
-            drawn[index] = composite(&totals(sample), scales, review_counts[index]).or(z[index]);
+            let mut sampled = totals(sample.iter().map(|record| &record.observed));
+            if let Some(measure) = escape_measure {
+                sampled[measure].expected = escapes[position].expected(peer_seed, &sample);
+            }
+            drawn[index] = composite(&sampled, scales, review_counts[index]).or(z[index]);
         }
         for (position, &index) in eligible_rows.iter().enumerate() {
             let z_loo = leave_one_out(&drawn, &units, &eligible, index);

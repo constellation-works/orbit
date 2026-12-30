@@ -20,7 +20,8 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, DecisionRequestState, TaskRelation, TaskRelationType,
+    DECISION_ANSWERED_EVENT, DecisionRequestState, DecisionUndoState, TaskRelation,
+    TaskRelationType,
 };
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
@@ -62,6 +63,7 @@ impl Fixture {
 
     /// The workspace under `root`: a Git checkout of its one commit when `git`.
     fn with_root(root: TempDir, git: bool) -> Self {
+        orbit_common::test_env::harden_dir_chain(root.path(), "global/state");
         let global = root.path().join("global");
         let repo = root.path().join("repo");
         let workspace = repo.join(".orbit");
@@ -510,6 +512,29 @@ fn an_agent_raises_a_decision_and_only_the_operator_answers_it() {
     assert_eq!(raised["answers"].as_array().unwrap().len(), 3);
     assert_eq!(raised["answers"][0]["label"], "Raise the price 10%");
     let id = raised["id"].as_str().unwrap().to_string();
+
+    // An agent that borrows the name of an Orbit pass still speaks for itself.
+    let borrowed = fx.task("Drop the old records", "dk");
+    let shown = task::raise_agent_decision_request(
+        &fx.runtime,
+        task::AgentDecisionRaise {
+            task_id: borrowed,
+            question: "Drop the records?".into(),
+            options: serde_json::from_value(options()).unwrap(),
+            topic: None,
+            filer: "owner-landing".into(),
+        },
+    )
+    .unwrap()
+    .request;
+    let shown = task::get_decision_request(&fx.runtime, &shown.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.filer.as_deref(), Some("owner-landing"));
+    for undo in shown.marks.undo.values() {
+        assert_eq!(undo.state, DecisionUndoState::NotStated, "{undo:?}");
+    }
+    assert_eq!(shown.marks.undo.len(), 3);
 
     // The same open question is deduplicated, with different spacing and case.
     let again = fx

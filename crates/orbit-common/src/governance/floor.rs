@@ -45,6 +45,8 @@ const DELIVERY_LINK: &str = "linking a manually opened pull request to a task";
 
 const AUTO_TASK_EXPECTED_ENABLED: &str = "toggling an auto-task with expected_enabled";
 
+const BATCH_WAIVER: &str = "waiving a failed delivery batch";
+
 /// Fields whose presence in an `orbit` act keeps the call with the operator
 /// under any `[acts]` table, matching the tool chokepoint's presence rules.
 /// Empty lists, empty strings, `false` and `null` all count: an empty
@@ -55,6 +57,7 @@ const ACT_PRESENT_FLOOR: &[(&str, &str, &str)] = &[
     ("orbit.task.update", "granted_tools", TOOL_GRANTS),
     ("orbit.task.update", "delivery_pr", DELIVERY_LINK),
     ("orbit.task.update", "delivery_head", DELIVERY_LINK),
+    ("orbit.task.update", "delivery_reading", DELIVERY_LINK),
     ("orbit.auto_task.add", "granted_tools", TOOL_GRANTS),
     ("orbit.auto_task.update", "granted_tools", TOOL_GRANTS),
     (
@@ -67,6 +70,7 @@ const ACT_PRESENT_FLOOR: &[(&str, &str, &str)] = &[
         "expected_enabled",
         AUTO_TASK_EXPECTED_ENABLED,
     ),
+    ("orbit.auto_task.update", "waive_batch", BATCH_WAIVER),
 ];
 
 /// The operations of an `orbit` act that a council may release, by resolved
@@ -237,8 +241,8 @@ pub fn act_call_floor_reason(operation: &str, input: &Value) -> Option<&'static 
 
 /// Why an act calling `operation` with these canonical inputs must be
 /// approved by the operator whatever the approval table says (operator acts
-/// §5, rule 1), if it must: the floor rules, a presence-keyed tool-grant or
-/// `expected_enabled` field, a setting of the resident configuration floor or
+/// §5, rule 1), if it must: the floor rules, a presence-keyed tool-grant,
+/// `expected_enabled` or `waive_batch` field, a setting of the resident configuration floor or
 /// under `resident.*`, and any operation not in [`COUNCIL_RELEASES`].
 pub fn act_floor_reason(
     operation: &str,

@@ -63,35 +63,21 @@ pub struct PluginSandboxProfile {
     pub caller_write_rules: Vec<String>,
     /// `backend.sandbox: none` with the `unsandboxed` grant: no confinement.
     pub unsandboxed: bool,
-    /// The host descriptor the child receives as [`PLUGIN_CALLBACK_FD`]: its
-    /// callback credential. Borrowed from the [`PluginCallbackSession`], which
-    /// owns it and must outlive the spawn.
-    pub(crate) callback_fd: Option<i32>,
-    /// The host descriptor the child receives as [`PLUGIN_HOST_ROUTE_FD`]:
-    /// its route back to the host for the decision-channel callbacks. Borrowed
-    /// from the [`PluginCallbackSession`] like [`Self::callback_fd`].
-    pub(crate) host_route_fd: Option<i32>,
 }
 
 impl PluginSandboxProfile {
-    /// Carry one live callback session into the spawn.
+    /// Grant the child of one live callback session its own record.
     ///
-    /// Two things travel together. The child receives the open record as
-    /// [`PLUGIN_CALLBACK_FD`] — the credential itself, which survives a
-    /// cleared environment and a `setsid`. And it is granted read access to
-    /// that one record *by name*, inside the otherwise denied session
-    /// directory, so it can confirm the descriptor it holds is the record the
-    /// host wrote for it. The grant is a single file: the directory stays
-    /// unlistable and every other plugin's live record stays out of reach.
+    /// The credential itself is the open record the session lends the spawn
+    /// ([`PluginCallbackSession::inherited_fds`]); it survives a cleared
+    /// environment and a `setsid`. This grants read access to that one record
+    /// *by name*, inside the otherwise denied session directory, so the child
+    /// can confirm the descriptor it holds is the record the host wrote for it.
+    /// The grant is a single file: the directory stays unlistable and every
+    /// other plugin's live record stays out of reach.
     #[must_use]
     pub(crate) fn with_callback_session(mut self, session: &PluginCallbackSession) -> Self {
         self.read.push(session.path().to_path_buf());
-        // Sessions are minted only on Unix, where descriptors are inherited.
-        #[cfg(unix)]
-        {
-            self.callback_fd = Some(session.credential_fd());
-            self.host_route_fd = session.host_route_fd();
-        }
         self
     }
 
@@ -122,6 +108,74 @@ impl PluginSandboxProfile {
         } else {
             Vec::new()
         }
+    }
+
+    /// Confine the child with the platform's provider: Landlock on Linux,
+    /// `sandbox-exec` on macOS. Anywhere else the only way to run is the
+    /// `unsandboxed` grant; there is no unconfined fallback (§4.9). The child
+    /// receives `inherited_fds` at their fixed numbers.
+    pub(crate) fn spawn_with(
+        &self,
+        req: &ExecRequest,
+        inherited_fds: &[InheritedFd<'_>],
+    ) -> Result<Child, OrbitError> {
+        for file in &self.manifest_write_files {
+            // Brokered profiles may remove a requested file. Never validate
+            // or restore a capability the calling agent did not retain.
+            if self.write_files.contains(&file.granted) {
+                let granted =
+                    super::write_file::resolve(&file.requested, file.workspace_root.as_deref())?;
+                if granted != file.granted {
+                    return Err(moved(
+                        "write_files",
+                        &file.requested,
+                        &granted,
+                        &file.granted,
+                    ));
+                }
+            }
+        }
+        // A link in a write folder's path can change after the profile is built.
+        // Nothing is created for one that did.
+        for folder in &self.write_folders {
+            folder.refuse_moved()?;
+        }
+        // A plugin's state is host-owned and always readable to that plugin,
+        // even without an fs.write grant. Materialize it before any backend
+        // launch so its parent never has to be created inside the sandbox.
+        materialize_write_directory(
+            &self.state_dir,
+            &physical_with_missing_tail(&self.state_dir),
+            &self.materialization_roots,
+        )?;
+        // A granted write directory beneath a host-materialization root — the
+        // selected workspace, this plugin's state tree, or one of the Orbit
+        // stores the host itself granted for `orbit_tools` — is materialised
+        // before the child exists: the grant names it, and neither a kernel
+        // rule nor an unconfined backend can create a directory the grant's
+        // parent never allowed. Host paths outside those roots are never
+        // created here and must already exist; every component we do create
+        // is checked without following symbolic links.
+        // `write_files` is deliberately absent here — those name store files
+        // SQLite and the generation protocol own, and creating one as an
+        // empty directory would break the store rather than confine it.
+        for folder in &self.write_folders {
+            materialize_write_directory(
+                &folder.requested,
+                &folder.granted,
+                &self.materialization_roots,
+            )?;
+            folder.refuse_moved()?;
+        }
+        // Descriptors reach the child the same way under every confinement:
+        // `sandbox-exec` execs the program it wraps and Landlock governs paths,
+        // not descriptors, so an inherited number survives both. The child
+        // copies every source above the highest target before it maps one, so
+        // no mapping overwrites a source still to be mapped.
+        if self.unsandboxed {
+            return orbit_exec::spawn_with_inherited_fds(req, inherited_fds);
+        }
+        spawn_confined(self, req, inherited_fds)
     }
 
     fn is_denied(&self, path: &Path) -> bool {
@@ -177,80 +231,8 @@ impl Sandbox for PluginSandboxProfile {
         Ok(())
     }
 
-    /// Confine the child with the platform's provider: Landlock on Linux,
-    /// `sandbox-exec` on macOS. Anywhere else the only way to run is the
-    /// `unsandboxed` grant; there is no unconfined fallback (§4.9).
     fn spawn(&self, req: &ExecRequest) -> Result<Child, OrbitError> {
-        for file in &self.manifest_write_files {
-            // Brokered profiles may remove a requested file. Never validate
-            // or restore a capability the calling agent did not retain.
-            if self.write_files.contains(&file.granted) {
-                let granted =
-                    super::write_file::resolve(&file.requested, file.workspace_root.as_deref())?;
-                if granted != file.granted {
-                    return Err(moved(
-                        "write_files",
-                        &file.requested,
-                        &granted,
-                        &file.granted,
-                    ));
-                }
-            }
-        }
-        // A link in a write folder's path can change after the profile is built.
-        // Nothing is created for one that did.
-        for folder in &self.write_folders {
-            folder.refuse_moved()?;
-        }
-        // A plugin's state is host-owned and always readable to that plugin,
-        // even without an fs.write grant. Materialize it before any backend
-        // launch so its parent never has to be created inside the sandbox.
-        materialize_write_directory(
-            &self.state_dir,
-            &physical_with_missing_tail(&self.state_dir),
-            &self.materialization_roots,
-        )?;
-        // A granted write directory beneath a host-materialization root — the
-        // selected workspace, this plugin's state tree, or one of the Orbit
-        // stores the host itself granted for `orbit_tools` — is materialised
-        // before the child exists: the grant names it, and neither a kernel
-        // rule nor an unconfined backend can create a directory the grant's
-        // parent never allowed. Host paths outside those roots are never
-        // created here and must already exist; every component we do create
-        // is checked without following symbolic links.
-        // `write_files` is deliberately absent here — those name store files
-        // SQLite and the generation protocol own, and creating one as an
-        // empty directory would break the store rather than confine it.
-        for folder in &self.write_folders {
-            materialize_write_directory(
-                &folder.requested,
-                &folder.granted,
-                &self.materialization_roots,
-            )?;
-            folder.refuse_moved()?;
-        }
-        // The callback credential reaches the child the same way under every
-        // confinement: `sandbox-exec` execs the program it wraps and Landlock
-        // governs paths, not descriptors, so an inherited number survives both.
-        // The credential is mapped first: both sources sit above
-        // [`PLUGIN_CALLBACK_FD`] and the route's above [`PLUGIN_HOST_ROUTE_FD`],
-        // so neither mapping overwrites a source still to be mapped.
-        let inherited: Vec<InheritedFd> = self
-            .callback_fd
-            .map(|source| InheritedFd {
-                source,
-                target: PLUGIN_CALLBACK_FD,
-            })
-            .into_iter()
-            .chain(self.host_route_fd.map(|source| InheritedFd {
-                source,
-                target: PLUGIN_HOST_ROUTE_FD,
-            }))
-            .collect();
-        if self.unsandboxed {
-            return orbit_exec::spawn_with_inherited_fds(req, &inherited);
-        }
-        spawn_confined(self, req, &inherited)
+        self.spawn_with(req, &[])
     }
 }
 
@@ -417,7 +399,7 @@ fn materialize_write_directory(
 fn spawn_confined(
     profile: &PluginSandboxProfile,
     req: &ExecRequest,
-    inherited_fds: &[InheritedFd],
+    inherited_fds: &[InheritedFd<'_>],
 ) -> Result<Child, OrbitError> {
     // The macOS compiler keeps every default credential deny for a plugin.
     // Landlock has no such base, so the boundary carries them, which also
@@ -454,7 +436,7 @@ fn spawn_confined(
 fn spawn_confined(
     profile: &PluginSandboxProfile,
     req: &ExecRequest,
-    inherited_fds: &[InheritedFd],
+    inherited_fds: &[InheritedFd<'_>],
 ) -> Result<Child, OrbitError> {
     use orbit_exec::{
         EnvironmentMode, MacosNetworkAccess, MacosSandboxSpawnRequest, StdinMode,
@@ -533,7 +515,7 @@ fn spawn_confined(
 fn spawn_confined(
     _profile: &PluginSandboxProfile,
     req: &ExecRequest,
-    _inherited_fds: &[InheritedFd],
+    _inherited_fds: &[InheritedFd<'_>],
 ) -> Result<Child, OrbitError> {
     Err(OrbitError::PolicyDenied(format!(
         "plugin backend `{}` cannot run confined on {}: Orbit sandboxes plugins with Landlock \

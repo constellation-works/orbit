@@ -891,7 +891,7 @@ fn skip_records_a_bounded_batch_before_the_next_natural_fire() {
 }
 
 /// A state-triggered routine shaped like the seeded task-pilot definition.
-fn state_routine(name: &str, kind: &str) -> LoadedRoutine {
+pub(super) fn state_routine(name: &str, kind: &str) -> LoadedRoutine {
     let yaml = format!(
         r#"schemaVersion: 1
 name: {name}

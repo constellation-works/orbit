@@ -1,0 +1,884 @@
+//! A rebase or merge started with `--autostash` keeps the edits it put aside
+//! only in a file under the worktree's Git directory, so collection must save
+//! them first or keep that directory. State files there are untrusted.
+
+use super::dirty_rescue::{expire_unreachable_objects, git_ok};
+use super::*;
+
+const RUN_ID: &str = "jrun-autostash-gc";
+
+const TASK_ID: &str = "T-AUTOSTASH-GC";
+
+/// A settled task's checkout stopped on a conflict, with one tracked file
+/// whose staged and unstaged edits Git put aside before a rebase of either
+/// backend, or before a merge.
+struct Stopped {
+    fixture: Fixture,
+    host: LifecycleHost,
+    checkout: Checkout,
+    autostash: PathBuf,
+}
+
+impl Stopped {
+    fn new(backend: &str) -> Self {
+        let fixture = Fixture::new();
+        let host = LifecycleHost::new(&fixture.repo);
+        let (_, checkout) = setup_checkout(&host, TASK_ID, RUN_ID);
+        let path = &checkout.path;
+        // The conflict is on the last commit, so HEAD already holds the notes.
+        commit_file(path, "notes.txt", "first draft\n");
+        commit_file(path, "notes.txt", "committed\n");
+        commit_file(path, "base.txt", "branch version\n");
+        commit_file(&fixture.repo, "base.txt", "base version\n");
+        fs::write(path.join("notes.txt"), "staged before rebase\n").unwrap();
+        git(path, &["add", "notes.txt"]);
+        fs::write(path.join("notes.txt"), "unstaged before rebase\n").unwrap();
+        let operation = if backend == "merge" {
+            ["merge", "--autostash", "agent-main"].to_vec()
+        } else {
+            ["rebase", backend, "--autostash", "agent-main"].to_vec()
+        };
+        assert!(!git_ok(path, &operation));
+        assert_eq!(
+            fs::read_to_string(path.join("notes.txt")).unwrap(),
+            "committed\n"
+        );
+        let admin = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"]));
+        let autostash = admin.join(match backend {
+            "--merge" => "rebase-merge/autostash",
+            "--apply" => "rebase-apply/autostash",
+            _ => "MERGE_AUTOSTASH",
+        });
+        assert!(autostash.is_file(), "{backend}");
+        host.set_status(TASK_ID, TaskStatus::Done);
+        Self {
+            fixture,
+            host,
+            checkout,
+            autostash,
+        }
+    }
+
+    fn collect(&self, delete: bool) -> orbit_engine::WorktreeGcResult {
+        self.collect_with(delete, true)
+    }
+
+    fn collect_with(&self, delete: bool, rescue_dirty: bool) -> orbit_engine::WorktreeGcResult {
+        let run = job_run(RUN_ID, JobRunState::Failed, setup_input(&[TASK_ID], RUN_ID));
+        orbit_engine::collect_worktrees(
+            &self.fixture.repo,
+            std::slice::from_ref(&run),
+            &self.host,
+            &orbit_engine::WorktreeGcOptions {
+                delete,
+                rescue_dirty,
+                run_id: Some(RUN_ID.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn assert_kept(&self, case: &str) {
+        for delete in [false, true] {
+            let report = &self.collect(delete).reports[0];
+            assert_eq!(
+                report.action, "skipped:autostash_unsaved",
+                "{case}: {report:?}"
+            );
+            assert!(report.detail.is_some(), "{case}: {report:?}");
+            assert!(self.checkout.path.exists(), "{case}");
+            assert!(self.autostash.exists(), "{case}");
+        }
+    }
+}
+
+fn the_edits_put_aside_outlive_the_collected_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = Stopped::new(backend);
+        let repo = &stopped.fixture.repo;
+        let dry = stopped.collect(false);
+        assert_eq!(dry.reports[0].action, "would_remove", "{backend}: {dry:?}");
+        let result = stopped.collect(true);
+        let report = &result.reports[0];
+        assert_eq!(report.action, "removed", "{backend}: {report:?}");
+        assert!(!stopped.checkout.path.exists(), "{backend}");
+        let recovery = &report.recovery.as_ref().unwrap().location;
+        expire_unreachable_objects(repo);
+
+        // The restore an operator runs: the original branch commit, then the
+        // edits with their index.
+        let restore = stopped.fixture.repo.parent().unwrap().join("restore");
+        let restore_path = restore.to_str().unwrap();
+        let tip = format!("{recovery}^2");
+        git(repo, &["worktree", "add", "--detach", restore_path, &tip]);
+        let autostash = format!("{recovery}^7");
+        git(&restore, &["stash", "apply", "--index", &autostash]);
+        assert_eq!(
+            fs::read_to_string(restore.join("notes.txt")).unwrap(),
+            "unstaged before rebase\n",
+            "{backend}"
+        );
+        assert_eq!(
+            git(&restore, &["show", ":notes.txt"]),
+            "staged before rebase",
+            "{backend}"
+        );
+    }
+}
+
+fn an_autostash_that_cannot_be_proven_saved_keeps_the_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = Stopped::new(backend);
+        let oid = fs::read_to_string(&stopped.autostash).unwrap();
+
+        // A name Git could resolve is not the recorded commit.
+        fs::write(&stopped.autostash, "HEAD\n").unwrap();
+        stopped.assert_kept("not an object id");
+
+        // Each of these still yields the recorded id to a read that follows
+        // links and takes the whole file.
+        fs::write(&stopped.autostash, format!("{}{}", oid, "\n".repeat(200))).unwrap();
+        stopped.assert_kept("oversized file");
+
+        let elsewhere = stopped.fixture.repo.parent().unwrap().join("elsewhere");
+        fs::write(&elsewhere, &oid).unwrap();
+        fs::remove_file(&stopped.autostash).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &stopped.autostash).unwrap();
+        stopped.assert_kept("symbolic link");
+
+        // Opening a pipe to read blocks until a writer comes.
+        fs::remove_file(&stopped.autostash).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&stopped.autostash)
+            .status()
+            .unwrap();
+        assert!(made.success(), "{made}");
+        stopped.assert_kept("named pipe");
+
+        fs::remove_file(&stopped.autostash).unwrap();
+        fs::create_dir(&stopped.autostash).unwrap();
+        stopped.assert_kept("unreadable file");
+        fs::remove_dir(&stopped.autostash).unwrap();
+
+        fs::write(&stopped.autostash, &oid).unwrap();
+        let spec = format!("{}:notes.txt", oid.trim());
+        let blob = git(&stopped.fixture.repo, &["rev-parse", &spec]);
+        let object = stopped
+            .fixture
+            .repo
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]);
+        fs::remove_file(object).unwrap();
+        stopped.assert_kept("missing content");
+    }
+}
+
+fn a_branch_checked_out_over_the_rebase_keeps_the_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = Stopped::new(backend);
+        let path = &stopped.checkout.path;
+        git(path, &["checkout", "--force", &stopped.checkout.branch]);
+        assert!(stopped.autostash.is_file(), "{backend}");
+        assert_eq!(git(path, &["status", "--porcelain"]), "", "{backend}");
+        stopped.assert_kept("clean on its branch");
+
+        fs::write(path.join("notes.txt"), "later edit\n").unwrap();
+        stopped.assert_kept("dirty on its branch");
+
+        // What the report tells the operator to run.
+        git(path, &["checkout", "--", "notes.txt"]);
+        git(path, &["rebase", "--quit"]);
+        let result = stopped.collect(true);
+        assert_eq!(result.reports[0].action, "removed", "{result:?}");
+        assert_eq!(
+            git(&stopped.fixture.repo, &["show", "stash@{0}:notes.txt"]),
+            "unstaged before rebase",
+            "{backend}"
+        );
+    }
+}
+
+/// The loose object file holding `spec`.
+fn loose_object(repo: &Path, spec: &str) -> PathBuf {
+    let oid = git(repo, &["rev-parse", spec]);
+    repo.join(".git/objects").join(&oid[..2]).join(&oid[2..])
+}
+
+/// Whether the repository holds `spec` without asking its promisor remote.
+fn held_locally(repo: &Path, spec: &str) -> bool {
+    std::process::Command::new("git")
+        .args(["cat-file", "-e", spec])
+        .current_dir(repo)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// In a partial clone Git answers for a missing object by fetching it, which
+/// would write to the repository, on a dry run too, and prove nothing is held.
+fn a_partial_clone_fetches_nothing_to_prove_an_autostash() {
+    let stopped = Stopped::new("--merge");
+    let repo = &stopped.fixture.repo;
+    let oid = fs::read_to_string(&stopped.autostash).unwrap();
+    // A full copy made the promisor remote, so every fetch would succeed.
+    let promisor = repo.parent().unwrap().join("promisor");
+    let promisor_path = promisor.to_str().unwrap();
+    git(
+        repo,
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            "--no-hardlinks",
+            ".",
+            promisor_path,
+        ],
+    );
+    git(&promisor, &["config", "uploadpack.allowFilter", "true"]);
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialclone", "promisor"),
+        ("remote.promisor.url", promisor_path),
+        ("remote.promisor.promisor", "true"),
+    ] {
+        git(repo, &["config", key, value]);
+    }
+
+    // Older history a blobless clone would not hold, and the autostash does
+    // not need.
+    let old = git(
+        repo,
+        &[
+            "rev-parse",
+            &format!("{}~2:notes.txt", stopped.checkout.branch),
+        ],
+    );
+    fs::remove_file(loose_object(repo, &old)).unwrap();
+    let dry = stopped.collect(false);
+    assert_eq!(dry.reports[0].action, "would_remove", "{dry:?}");
+
+    let put_aside = git(repo, &["rev-parse", &format!("{}:notes.txt", oid.trim())]);
+    let object = loose_object(repo, &put_aside);
+    let held = fs::read(&object).unwrap();
+    fs::remove_file(&object).unwrap();
+    stopped.assert_kept("content only the promisor holds");
+    assert!(!held_locally(repo, &put_aside));
+
+    fs::write(&object, held).unwrap();
+    let result = stopped.collect(true);
+    assert_eq!(result.reports[0].action, "removed", "{result:?}");
+    assert!(!held_locally(repo, &old));
+}
+
+/// The edits come back from `commit`, index and working file both.
+fn assert_restores(repo: &Path, base: &str, commit: &str, case: &str) {
+    let restore = repo.parent().unwrap().join("restore");
+    let restore_path = restore.to_str().unwrap();
+    git(repo, &["worktree", "add", "--detach", restore_path, base]);
+    git(&restore, &["stash", "apply", "--index", commit]);
+    assert_eq!(
+        fs::read_to_string(restore.join("notes.txt")).unwrap(),
+        "unstaged before rebase\n",
+        "{case}"
+    );
+    assert_eq!(
+        git(&restore, &["show", ":notes.txt"]),
+        "staged before rebase",
+        "{case}"
+    );
+}
+
+/// Git does not count `MERGE_AUTOSTASH` as a use of its commit, so keeping the
+/// worktree is not enough: the commit needs a ref.
+fn an_interrupted_merge_keeps_its_put_aside_edits() {
+    let stopped = Stopped::new("merge");
+    let path = &stopped.checkout.path;
+    let repo = &stopped.fixture.repo;
+    stopped.assert_kept("conflicted merge");
+
+    // Resolved and not committed, the checkout looks clean.
+    git(path, &["checkout", "--ours", "base.txt"]);
+    git(path, &["add", "base.txt"]);
+    assert_eq!(git(path, &["status", "--porcelain"]), "");
+    stopped.assert_kept("resolved merge");
+
+    let report = stopped.collect(true).reports.remove(0);
+    let recovery = report.recovery.as_ref().unwrap();
+    expire_unreachable_objects(repo);
+    let base = format!("{}^1", recovery.location);
+    assert_restores(repo, &base, &recovery.location, "merge");
+
+    fs::write(&stopped.autostash, "HEAD\n").unwrap();
+    stopped.assert_kept("not an object id");
+}
+
+fn a_hand_deleted_worktree_does_not_lose_its_put_aside_edits() {
+    for backend in ["--merge", "--apply", "merge"] {
+        let stopped = Stopped::new(backend);
+        let repo = &stopped.fixture.repo;
+        let admin = git(&stopped.checkout.path, &["rev-parse", "--absolute-git-dir"]);
+        fs::remove_dir_all(&stopped.checkout.path).unwrap();
+
+        let dry = stopped.collect(false);
+        assert_eq!(dry.reports.len(), 1, "{backend}: {dry:?}");
+        assert_eq!(dry.reports[0].action, "would_save_autostash", "{backend}");
+        assert!(dry.reports[0].recovery.is_none(), "{backend}");
+
+        let result = stopped.collect(true);
+        let report = &result.reports[0];
+        assert_eq!(report.action, "saved_autostash", "{backend}: {report:?}");
+        let recovery = report.recovery.clone().unwrap();
+        assert!(!Path::new(&admin).exists(), "{backend}");
+        expire_unreachable_objects(repo);
+        let base = format!("{}^1", recovery.location);
+        assert_restores(repo, &base, &recovery.location, backend);
+    }
+}
+
+fn a_newline_in_a_checkout_path_is_preserved() {
+    let stopped = Stopped::new("merge");
+    let repo = &stopped.fixture.repo;
+    let checkout = repo.parent().unwrap().join("checkout\nwith-newline");
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            checkout.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let admin = PathBuf::from(git(&checkout, &["rev-parse", "--absolute-git-dir"]));
+    fs::copy(&stopped.autostash, admin.join("MERGE_AUTOSTASH")).unwrap();
+
+    for delete in [false, true] {
+        let result = stopped.collect(delete);
+        assert!(
+            result.reports.iter().all(|report| report.path != checkout),
+            "{result:?}"
+        );
+        assert!(checkout.join(".git").is_file());
+    }
+    fs::remove_dir_all(&checkout).unwrap();
+    let result = stopped.collect(true);
+    let report = result
+        .reports
+        .iter()
+        .find(|report| report.path == checkout)
+        .unwrap();
+    assert_eq!(report.action, "saved_autostash", "{report:?}");
+    let recovery = report.recovery.as_ref().unwrap();
+    assert_restores(
+        repo,
+        &format!("{}^1", recovery.location),
+        &recovery.location,
+        "newline",
+    );
+}
+
+// macOS refuses a path that is not UTF-8.
+#[cfg(target_os = "linux")]
+fn a_non_utf8_checkout_path_is_preserved() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    let stopped = Stopped::new("merge");
+    let repo = &stopped.fixture.repo;
+    let checkout = repo
+        .parent()
+        .unwrap()
+        .join(OsStr::from_bytes(b"checkout-\xff-bytes"));
+    let added = Command::new("git")
+        .args(["worktree", "add", "--detach"])
+        .arg(&checkout)
+        .arg("HEAD")
+        .current_dir(repo)
+        .status()
+        .unwrap();
+    assert!(added.success(), "{added}");
+    let admin_out = Command::new("git")
+        .args(["rev-parse", "--absolute-git-dir"])
+        .current_dir(&checkout)
+        .output()
+        .unwrap();
+    assert!(admin_out.status.success(), "{admin_out:?}");
+    let mut admin_bytes = admin_out.stdout;
+    while admin_bytes.last() == Some(&b'\n') {
+        admin_bytes.pop();
+    }
+    let admin = PathBuf::from(OsStr::from_bytes(&admin_bytes));
+    fs::copy(&stopped.autostash, admin.join("MERGE_AUTOSTASH")).unwrap();
+
+    let prune_present = Command::new("git")
+        .args([
+            "worktree",
+            "prune",
+            "--dry-run",
+            "--verbose",
+            "--expire=now",
+        ])
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(prune_present.status.success(), "{prune_present:?}");
+    assert!(prune_present.stdout.is_empty(), "{prune_present:?}");
+    assert!(
+        prune_present.stderr.is_empty(),
+        "Git must not select the present checkout: {prune_present:?}"
+    );
+    assert!(checkout.join(".git").is_file());
+
+    for delete in [false, true] {
+        let result = stopped.collect(delete);
+        serde_json::to_string(&result).unwrap();
+        assert!(
+            result.reports.iter().all(|report| report.path != checkout),
+            "{result:?}"
+        );
+        assert!(checkout.join(".git").is_file());
+        assert!(!admin.join("locked").exists());
+    }
+
+    fs::remove_dir_all(&checkout).unwrap();
+    let prune_missing = Command::new("git")
+        .args([
+            "worktree",
+            "prune",
+            "--dry-run",
+            "--verbose",
+            "--expire=now",
+        ])
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(prune_missing.status.success(), "{prune_missing:?}");
+    assert!(prune_missing.stdout.is_empty(), "{prune_missing:?}");
+    let selected = b"Removing worktrees/checkout-\xff-bytes:";
+    assert!(
+        prune_missing
+            .stderr
+            .windows(selected.len())
+            .any(|window| window == selected),
+        "Git must select the missing native-byte checkout on stderr: {prune_missing:?}"
+    );
+
+    let dry = stopped.collect(false);
+    serde_json::to_string(&dry).unwrap();
+    let dry_report = dry
+        .reports
+        .iter()
+        .find(|report| report.path == checkout)
+        .unwrap();
+    assert_eq!(dry_report.action, "would_save_autostash", "{dry:?}");
+
+    let result = stopped.collect(true);
+    let json = serde_json::to_string(&result).unwrap();
+    assert!(json.contains(&checkout.to_string_lossy().into_owned()));
+    let report = result
+        .reports
+        .iter()
+        .find(|report| report.path == checkout)
+        .unwrap();
+    assert_eq!(report.action, "saved_autostash", "{report:?}");
+    let recovery = report.recovery.as_ref().unwrap();
+    assert_restores(
+        repo,
+        &format!("{}^1", recovery.location),
+        &recovery.location,
+        "non-utf8",
+    );
+}
+
+/// Git names a separate Git directory in bytes: taken as trimmed text, or
+/// decoded lossily, it is a directory that is not there.
+fn a_separate_git_directory_is_read_under_its_own_name() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    let mut names: Vec<&[u8]> = vec![b"store "];
+    // macOS refuses a name that is not UTF-8.
+    if cfg!(target_os = "linux") {
+        names.push(b"store-\xff");
+    }
+    for name in names {
+        for backend in ["merge", "--merge"] {
+            let case = format!("{} {backend}", name.escape_ascii());
+            let stopped = Stopped::new(backend);
+            let repo = &stopped.fixture.repo;
+            let store = repo.parent().unwrap().join(OsStr::from_bytes(name));
+            let moved = Command::new("git")
+                .args(["init", "--quiet", "--separate-git-dir"])
+                .arg(&store)
+                .current_dir(repo)
+                .status()
+                .unwrap();
+            assert!(moved.success() && store.is_dir(), "{case}: {moved}");
+            // The interrupted merge keeps a present checkout, as it does with
+            // the usual layout.
+            if backend == "merge" {
+                for delete in [false, true] {
+                    let report = &stopped.collect(delete).reports[0];
+                    assert_eq!(
+                        report.action, "skipped:autostash_unsaved",
+                        "{case}: {report:?}"
+                    );
+                    assert!(stopped.checkout.path.exists(), "{case}");
+                }
+            }
+
+            fs::remove_dir_all(&stopped.checkout.path).unwrap();
+            let dry = stopped.collect(false);
+            assert_eq!(dry.reports.len(), 1, "{case}: {dry:?}");
+            assert_eq!(dry.reports[0].action, "would_save_autostash", "{case}");
+            let result = stopped.collect(true);
+            let report = &result.reports[0];
+            assert_eq!(report.action, "saved_autostash", "{case}: {report:?}");
+            let recovery = report.recovery.as_ref().unwrap();
+            expire_unreachable_objects(repo);
+            assert_restores(
+                repo,
+                &format!("{}^1", recovery.location),
+                &recovery.location,
+                &case,
+            );
+        }
+    }
+}
+
+/// A lock keeps the worktree, not the commit its state file names, and a sweep
+/// that rescues nothing keeps a stopped rebase the same way.
+fn a_kept_worktree_keeps_its_put_aside_edits_through_expiry() {
+    for (backend, locked) in [
+        ("merge", true),
+        ("--merge", true),
+        ("--apply", true),
+        ("--merge", false),
+    ] {
+        let case = format!("{backend}, locked {locked}");
+        let stopped = Stopped::new(backend);
+        let repo = &stopped.fixture.repo;
+        let path = stopped.checkout.path.to_str().unwrap();
+        let action = if locked {
+            git(
+                repo,
+                &["worktree", "lock", "--reason", "kept by hand", path],
+            );
+            "skipped:worktree_locked"
+        } else {
+            "skipped:dirty_rescue_candidate"
+        };
+        let collect = |delete| stopped.collect_with(delete, locked).reports.remove(0);
+
+        let dry = collect(false);
+        assert_eq!(dry.action, action, "{case}: {dry:?}");
+        assert!(dry.recovery.is_none(), "{case}: {dry:?}");
+        assert_eq!(
+            git(repo, &["for-each-ref", "refs/orbit/autostash"]),
+            "",
+            "{case}: a dry run writes no ref"
+        );
+
+        let report = collect(true);
+        assert_eq!(report.action, action, "{case}: {report:?}");
+        let recovery = report.recovery.as_ref().expect(&case);
+        if locked {
+            assert_eq!(
+                report.detail.as_deref(),
+                Some("Git holds this worktree locked: kept by hand"),
+                "{case}"
+            );
+        }
+        expire_unreachable_objects(repo);
+        assert_restores(
+            repo,
+            &format!("{}^1", recovery.location),
+            &recovery.location,
+            &case,
+        );
+        assert!(stopped.autostash.is_file(), "{case}");
+
+        if locked {
+            fs::write(&stopped.autostash, "not a commit\n").unwrap();
+            let report = collect(true);
+            assert_eq!(report.action, action, "{case}: {report:?}");
+            assert!(report.recovery.is_none(), "{case}: {report:?}");
+            let detail = report.detail.as_deref().unwrap();
+            assert!(
+                detail.contains("kept by hand") && detail.contains("does not hold a commit id"),
+                "{case}: {detail}"
+            );
+        }
+        assert!(stopped.checkout.path.exists(), "{case}");
+    }
+}
+
+fn an_untrusted_gitdir_record_conservatively_protects_autostash() {
+    for case in ["symlink", "directory", "oversized"] {
+        let stopped = Stopped::new("merge");
+        let repo = &stopped.fixture.repo;
+        let path = &stopped.checkout.path;
+        let admin = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"]));
+        let gitdir = admin.join("gitdir");
+        let target = stopped.fixture.repo.parent().unwrap().join("gitdir-target");
+        let original = fs::read(&gitdir).unwrap();
+        fs::remove_file(&gitdir).unwrap();
+        match case {
+            "symlink" => {
+                fs::write(&target, &original).unwrap();
+                std::os::unix::fs::symlink(&target, &gitdir).unwrap();
+            }
+            "directory" => fs::create_dir(&gitdir).unwrap(),
+            "oversized" => {
+                // Trailing newlines stay invisible to Git, so this proves the
+                // size limit itself protects recovery.
+                let mut padded = original.clone();
+                padded.resize(padded.len() + 4097, b'\n');
+                fs::write(&gitdir, padded).unwrap();
+            }
+            _ => unreachable!(),
+        }
+
+        let dry = stopped.collect(false);
+        assert!(
+            dry.reports
+                .iter()
+                .any(|report| report.action == "would_save_autostash"),
+            "{case}: {dry:?}"
+        );
+        let result = stopped.collect(true);
+        let report = result
+            .reports
+            .iter()
+            .find(|report| report.action == "saved_autostash")
+            .unwrap_or_else(|| panic!("{case}: {result:?}"));
+        let recovery = report.recovery.as_ref().unwrap();
+        expire_unreachable_objects(repo);
+        assert_restores(
+            repo,
+            &format!("{}^1", recovery.location),
+            &recovery.location,
+            case,
+        );
+    }
+}
+
+fn a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune() {
+    for backend in ["--merge", "--apply", "merge"] {
+        let stopped = Stopped::new(backend);
+        let repo = &stopped.fixture.repo;
+        let admin = PathBuf::from(git(
+            &stopped.checkout.path,
+            &["rev-parse", "--absolute-git-dir"],
+        ));
+        fs::write(&stopped.autostash, "HEAD\n").unwrap();
+        fs::remove_dir_all(&stopped.checkout.path).unwrap();
+
+        for delete in [false, true] {
+            let report = &stopped.collect(delete).reports[0];
+            assert_eq!(
+                report.action, "skipped:autostash_unsaved",
+                "{backend}: {report:?}"
+            );
+            assert!(report.detail.is_some(), "{backend}: {report:?}");
+        }
+        git(repo, &["worktree", "prune", "--expire=now"]);
+        assert!(stopped.autostash.is_file(), "{backend}");
+        assert!(admin.join("locked").is_file(), "{backend}");
+        let again = stopped.collect(true);
+        assert_eq!(again.reports[0].action, "skipped:autostash_unsaved");
+    }
+}
+
+/// Git prunes an entry whose `gitdir` it cannot follow to a file, so such a
+/// record must not count as a checkout that is still there.
+fn an_entry_that_does_not_name_its_checkout_is_saved_before_the_prune() {
+    for (case, record) in [
+        ("empty", ""),
+        ("blank", "\n"),
+        ("itself", ".\n"),
+        ("padded", " PADDED\n"),
+    ] {
+        let stopped = Stopped::new("merge");
+        let repo = &stopped.fixture.repo;
+        let path = &stopped.checkout.path;
+        let admin = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"]));
+        let gitdir = admin.join("gitdir");
+        // Git keeps a leading space as part of the path it looks for.
+        let kept_elsewhere = path.join(".git").display().to_string();
+        fs::write(&gitdir, record.replace("PADDED", &kept_elsewhere)).unwrap();
+        if case != "padded" {
+            fs::remove_dir_all(path).unwrap();
+        }
+
+        let result = stopped.collect(true);
+        let report = result
+            .reports
+            .iter()
+            .find(|report| report.action == "saved_autostash")
+            .unwrap_or_else(|| panic!("{case}: {result:?}"));
+        let recovery = report.recovery.clone().unwrap();
+        expire_unreachable_objects(repo);
+        let base = format!("{}^1", recovery.location);
+        assert_restores(repo, &base, &recovery.location, case);
+    }
+}
+
+/// Finder's `.DS_Store` and the like are not worktree entries.
+fn a_stray_file_among_the_entries_stops_no_sweep() {
+    let stopped = Stopped::new("merge");
+    let repo = &stopped.fixture.repo;
+    let stray = repo.join(".git/worktrees/.DS_Store");
+    fs::write(&stray, "not an entry").unwrap();
+    fs::remove_dir_all(&stopped.checkout.path).unwrap();
+
+    for (delete, action) in [(false, "would_save_autostash"), (true, "saved_autostash")] {
+        let reports = stopped.collect(delete).reports;
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert_eq!(reports[0].action, action, "{reports:?}");
+    }
+}
+
+/// A link in place of the state directory is no better than one in place of
+/// the file.
+fn a_linked_rebase_state_directory_keeps_the_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = Stopped::new(backend);
+        let state = stopped.autostash.parent().unwrap().to_path_buf();
+        let elsewhere = stopped.fixture.repo.parent().unwrap().join("state");
+        fs::rename(&state, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &state).unwrap();
+
+        for delete in [false, true] {
+            let report = &stopped.collect(delete).reports[0];
+            assert_eq!(report.action, "skipped:branch_unknown", "{report:?}");
+            assert!(stopped.checkout.path.exists(), "{backend}");
+        }
+    }
+}
+
+/// `head-name` and `orig-head` are read under the same limits as the
+/// autostash: a read that follows links and takes the whole file would accept
+/// each of these.
+fn the_other_rebase_state_files_are_read_under_the_same_limits() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = Stopped::new(backend);
+        let state = stopped.autostash.parent().unwrap();
+        for (file, action) in [
+            ("head-name", "skipped:branch_unknown"),
+            ("orig-head", "skipped:dirty_rescue_candidate"),
+        ] {
+            let path = state.join(file);
+            let recorded = fs::read_to_string(&path).unwrap();
+            let kept = |case: &str| {
+                for delete in [false, true] {
+                    let report = &stopped.collect(delete).reports[0];
+                    assert_eq!(report.action, action, "{backend} {case}: {report:?}");
+                    assert!(stopped.checkout.path.exists(), "{backend} {case}");
+                }
+            };
+
+            fs::write(&path, format!("{recorded}{}", "\n".repeat(8192))).unwrap();
+            kept("oversized");
+
+            let elsewhere = stopped.fixture.repo.parent().unwrap().join(file);
+            fs::write(&elsewhere, &recorded).unwrap();
+            fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+            kept("symbolic link");
+
+            // `git status` reads `head-name` itself, so a pipe there stalls
+            // Git until its own timeout.
+            if file == "orig-head" {
+                fs::remove_file(&path).unwrap();
+                let made = std::process::Command::new("mkfifo")
+                    .arg(&path)
+                    .status()
+                    .unwrap();
+                assert!(made.success(), "{made}");
+                kept("named pipe");
+            }
+
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, recorded).unwrap();
+        }
+    }
+}
+
+#[test]
+fn autostash_gc_contracts() {
+    isolated_in(module_path!(), "autostash_gc_contracts", || {
+        crate::git_fixture::run_scenarios(&[
+            (
+                "the_edits_put_aside_outlive_the_collected_worktree",
+                the_edits_put_aside_outlive_the_collected_worktree,
+            ),
+            (
+                "an_autostash_that_cannot_be_proven_saved_keeps_the_worktree",
+                an_autostash_that_cannot_be_proven_saved_keeps_the_worktree,
+            ),
+            (
+                "a_partial_clone_fetches_nothing_to_prove_an_autostash",
+                a_partial_clone_fetches_nothing_to_prove_an_autostash,
+            ),
+            (
+                "a_branch_checked_out_over_the_rebase_keeps_the_worktree",
+                a_branch_checked_out_over_the_rebase_keeps_the_worktree,
+            ),
+            (
+                "an_interrupted_merge_keeps_its_put_aside_edits",
+                an_interrupted_merge_keeps_its_put_aside_edits,
+            ),
+            (
+                "a_separate_git_directory_is_read_under_its_own_name",
+                a_separate_git_directory_is_read_under_its_own_name,
+            ),
+            (
+                "a_kept_worktree_keeps_its_put_aside_edits_through_expiry",
+                a_kept_worktree_keeps_its_put_aside_edits_through_expiry,
+            ),
+            (
+                "a_hand_deleted_worktree_does_not_lose_its_put_aside_edits",
+                a_hand_deleted_worktree_does_not_lose_its_put_aside_edits,
+            ),
+            (
+                "a_newline_in_a_checkout_path_is_preserved",
+                a_newline_in_a_checkout_path_is_preserved,
+            ),
+            #[cfg(target_os = "linux")]
+            (
+                "a_non_utf8_checkout_path_is_preserved",
+                a_non_utf8_checkout_path_is_preserved,
+            ),
+            (
+                "an_untrusted_gitdir_record_conservatively_protects_autostash",
+                an_untrusted_gitdir_record_conservatively_protects_autostash,
+            ),
+            (
+                "a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune",
+                a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune,
+            ),
+            (
+                "an_entry_that_does_not_name_its_checkout_is_saved_before_the_prune",
+                an_entry_that_does_not_name_its_checkout_is_saved_before_the_prune,
+            ),
+            (
+                "a_stray_file_among_the_entries_stops_no_sweep",
+                a_stray_file_among_the_entries_stops_no_sweep,
+            ),
+            (
+                "a_linked_rebase_state_directory_keeps_the_worktree",
+                a_linked_rebase_state_directory_keeps_the_worktree,
+            ),
+            (
+                "the_other_rebase_state_files_are_read_under_the_same_limits",
+                the_other_rebase_state_files_are_read_under_the_same_limits,
+            ),
+        ]);
+    });
+}

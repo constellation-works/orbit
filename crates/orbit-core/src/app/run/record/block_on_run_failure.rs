@@ -72,16 +72,16 @@ use orbit_common::OrbitError;
 use orbit_engine::RunLifecycle;
 use orbit_engine::{
     TaskAutomationUpdate, baseline_red_hold_update, blocked_workflow_failure_update,
-    blocked_workflow_interruption_update, blocked_workflow_owner_signoff_update,
+    blocked_workflow_held_update, blocked_workflow_interruption_update,
 };
 use orbit_types::task::{
     ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskDecision, TaskHistoryEntry, TaskStatus,
     names_task_delivery_pull_request,
 };
 use orbit_types::workflow::{
-    AgentBlocker, BaselineRedHold, HeldFailure, JobRun, JobRunState, LandingMethod,
-    LandingObservationStatus, PipelineState, ProviderFailureClass, ReviewGateHistoryEvent,
-    ReviewGateHistoryNote, RunDeliveryObservation, TaskCancellationPolicy,
+    AgentBlocker, BaselineRedHold, DeliveryRefusal, HeldFailure, JobRun, JobRunState,
+    LandingMethod, LandingObservationStatus, PipelineState, ProviderFailureClass,
+    ReviewGateHistoryEvent, ReviewGateHistoryNote, RunDeliveryObservation, TaskCancellationPolicy,
     UPGRADE_PENDING_REQUEUED_EVENT, UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_LIMIT,
     UpgradeReadmission, UpgradeReadmissionEpisode, is_baseline_red_failure,
     is_footprint_unavailable, is_operator_stopped, is_upgrade_pending, upgrade_attempt_token,
@@ -225,6 +225,18 @@ fn block_tasks_for_terminal_run(
             HeldFailure::of_local(error_code.as_deref(), error_message.as_deref()),
             Some(HeldFailure::OwnerSignoffRequired)
         );
+    // [ORB-42769] A run held on a refused source repair recorded nothing on
+    // its task and nothing resumes it, so a task it left in-progress would
+    // wait unseen. Block that task under the same held note; the run stays
+    // held and no candidate is discarded. Any other status already says what
+    // the task waits for.
+    let source_repair_hold = state == JobRunState::Held
+        && matches!(
+            HeldFailure::of_local(error_code.as_deref(), error_message.as_deref()),
+            Some(HeldFailure::DeliveryRefused(
+                DeliveryRefusal::SourceRepairDecision
+            ))
+        );
     // A host-manager stop is not a review, forge, or delivery hold. The
     // coupled task takes the interruption update, which names `orbit job
     // resume`.
@@ -236,7 +248,8 @@ fn block_tasks_for_terminal_run(
                 // The refusing action already recorded its task/repair
                 // state. Finalization must not turn that parked decision
                 // into a task failure.
-                Some(HeldFailure::DeliveryRefused(_)) | None => return Ok(()),
+                Some(HeldFailure::DeliveryRefused(_)) if !source_repair_hold => return Ok(()),
+                None => return Ok(()),
                 Some(_) => JobRunState::Failed,
             }
         }
@@ -244,8 +257,8 @@ fn block_tasks_for_terminal_run(
     };
     let blocked_update = if state == JobRunState::Interrupted {
         blocked_workflow_interruption_update
-    } else if owner_signoff_hold {
-        blocked_workflow_owner_signoff_update
+    } else if owner_signoff_hold || source_repair_hold {
+        blocked_workflow_held_update
     } else {
         blocked_workflow_failure_update
     };
@@ -354,6 +367,9 @@ fn block_tasks_for_terminal_run(
             let Some(history) = task_coupled_to_run(rt.stored(), &run, &current)? else {
                 return Ok(());
             };
+            if source_repair_hold && current.status != TaskStatus::InProgress {
+                return Ok(());
+            }
             // The task event, written with the requeue or the
             // failure handoff's baseline hold, survives even when
             // recording its run-state outcome failed. An older
@@ -559,7 +575,8 @@ fn block_tasks_for_terminal_run(
 /// `Held` is included for a run held on a failure it did not cause
 /// [ORB-15202] (see [`HeldFailure`]): its tasks get the disposition the
 /// failure always had. A run held for review evidence, the forge, or a typed
-/// delivery refusal leaves the refusing action's task state alone.
+/// delivery refusal leaves the refusing action's task state alone, except that
+/// a refused source repair blocks a task still `in-progress` under the run.
 pub(super) fn run_state_blocks_coupled_tasks(state: JobRunState) -> bool {
     matches!(
         state,
@@ -848,6 +865,7 @@ fn cancelled_review_update(
         )),
         status_decision: Some(TaskDecision::RunTransition {
             run_id: run.run_id.clone(),
+            failure: None,
         }),
         ..TaskAutomationUpdate::default()
     })

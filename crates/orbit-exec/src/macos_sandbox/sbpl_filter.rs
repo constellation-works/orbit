@@ -52,7 +52,7 @@ impl<'a> SplitRule<'a> {
         let mut split = Self::as_written(rule)?;
         if !split.prefix.is_empty() {
             let physical =
-                crate::path_identity::physical_with_missing_tail(Path::new(&split.prefix));
+                orbit_common::fs::physical::physical_with_missing_tail(Path::new(&split.prefix));
             split.prefix = physical
                 .display()
                 .to_string()
@@ -194,7 +194,7 @@ pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<Regex>, OrbitError>
 /// [ORB-10931]
 pub(super) fn deny_rule_reaches_path(rule: &str, path: &Path) -> bool {
     SplitRule::physical(rule).is_ok_and(|split| {
-        crate::path_identity::physical_with_missing_tail(path).starts_with(split.anchor())
+        orbit_common::fs::physical::physical_with_missing_tail(path).starts_with(split.anchor())
     })
 }
 

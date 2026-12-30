@@ -1,7 +1,71 @@
 //! Coordinated task document, history, artifact, and search-index writes.
 
-use orbit_common::{NotFoundKind, OrbitError};
+/// Deterministic synchronization points for search-index write and
+/// clock-manager health probe contention regressions.
+#[cfg(feature = "test-support")]
+pub(crate) mod search_index_checkpoint {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BEFORE_INDEX_WRITE: RefCell<Option<Box<dyn FnOnce()>>> =
+            const { RefCell::new(None) };
+        static BEFORE_CLOCK_PROBE: RefCell<Option<Box<dyn FnOnce()>>> =
+            const { RefCell::new(None) };
+    }
+
+    pub(super) fn notify_before_index_write() {
+        let hook = BEFORE_INDEX_WRITE.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    pub(super) fn notify_before_clock_probe() {
+        let hook = BEFORE_CLOCK_PROBE.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    /// Run `operation` with `hook` invoked once, on this thread, immediately
+    /// before writing the task's lexical search chunks to `semantic.db`.
+    pub fn with_search_index_write_checkpoint<T>(
+        hook: impl FnOnce() + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                BEFORE_INDEX_WRITE.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+        BEFORE_INDEX_WRITE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        let _clear = Clear;
+        operation()
+    }
+
+    /// Run `operation` with `hook` invoked once, on this thread, immediately
+    /// before probing the host clock manager after a search-index busy failure.
+    pub fn with_search_clock_probe_checkpoint<T>(
+        hook: impl FnOnce() + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                BEFORE_CLOCK_PROBE.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+        BEFORE_CLOCK_PROBE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        let _clear = Clear;
+        operation()
+    }
+}
+
+use orbit_common::fs::io::{FileLockOptions, with_exclusive_file_lock_options};
+use orbit_common::{NotFoundKind, OrbitError, StorageLayer};
 use orbit_search::TaskSidecarSearchText;
+use orbit_store::TaskCommitBoundary;
 use orbit_store::contract::{
     TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams, TaskHistoryUpdateParams,
     TaskRow,
@@ -10,6 +74,8 @@ use orbit_store::{
     TaskArtifactRepository, TaskDocumentRepository, TaskHistoryRepository, TaskV2Store,
 };
 use orbit_types::task::Task;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use super::params::TaskRecordUpdateParams;
 use crate::runtime::Host;
@@ -45,75 +111,212 @@ pub(crate) struct TaskRecordService<'a> {
 }
 
 impl TaskRecordService<'_> {
-    pub(crate) fn index_task(&self, task: &Task) {
-        // A lane whose index opened read-only (write-free runtimes, a sandbox
-        // that mounts the search db read-only) cannot index the task it just
-        // saved. Skip without attempting the write: the open already warned
-        // once, and the stale entry is repaired by the next
-        // `orbit search reindex` from writable storage. [ORB-24077]
-        let index = match self.stores.lexical_index() {
-            Ok(index) => index,
-            Err(error) => {
-                orbit_common::tracing::warn!(
-                    task_id=%task.id,%error,
-                    "task saved but search indexing failed; run orbit search reindex to repair"
-                );
-                return;
-            }
-        };
-        if index.is_read_only() {
-            orbit_common::tracing::debug!(
-                target: "orbit.search.indexer",
-                task_id = %task.id,
-                "search index is read-only; task stays unindexed until the next reindex"
-            );
-            return;
+    pub(crate) fn repair_search(&self, deadline: Option<Instant>) -> Result<(), OrbitError> {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Ok(());
         }
-        // Index the sidecars a `Task` does not carry (comment bodies,
-        // artifact paths) from the row this write settled, so search can
-        // answer this task from the index alone. A row that cannot be read
-        // (in flight, a backend without one) indexes the task fields only,
-        // which records the lesser coverage and keeps the bundle-matcher
-        // fallback for this task until a later write or reindex covers it.
-        let sidecars = self
-            .store
-            .get_task_row(&task.id, true)
-            .ok()
-            .flatten()
-            .map(|row| TaskSidecarSearchText {
-                comments: row
-                    .comments
-                    .into_iter()
-                    .map(|comment| comment.message)
-                    .collect(),
-                artifact_paths: row
-                    .artifacts
-                    .into_iter()
-                    .map(|artifact| artifact.path)
-                    .collect(),
-            });
-        match index.store().and_then(|index| match &sidecars {
-            Some(sidecars) => index.index_task_with_sidecar_text(task, sidecars),
-            None => index.index_task(task),
-        }) {
-            Ok(_) => {}
-            // A sandbox can deny the write without the open observing a
-            // read-only mount (a provider-native sandbox under bare
-            // fallback). That is the same stale-until-reindex outcome, not a
-            // per-write alarm.
-            Err(error) if error.is_readonly_or_access_failure() => {
-                orbit_common::tracing::debug!(
-                    target: "orbit.search.indexer",
-                    task_id = %task.id,
-                    %error,
-                    "search index refused the write; task stays unindexed until the next reindex"
-                );
+        let pending = self.stores.task_coordination().pending_search_repairs()?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        match deadline {
+            Some(deadline) if Instant::now() >= deadline => Ok(()),
+            Some(deadline) => orbit_common::storage::sqlite::with_sqlite_deadline(deadline, || {
+                // Do not wait for a shared lazy open or its connection mutex. The
+                // dedicated handle and its busy handler live only inside this scope.
+                let Some(index) = self.stores.open_repair_index()? else {
+                    return Ok(());
+                };
+                self.repair_search_with_index(&index, Some(deadline), pending)
+            }),
+            None => self.repair_search_with_index(self.stores.lexical_index()?, None, pending),
+        }
+    }
+
+    fn repair_search_with_index(
+        &self,
+        index: &orbit_search::LexicalIndex,
+        deadline: Option<Instant>,
+        pending: Vec<String>,
+    ) -> Result<(), OrbitError> {
+        if index.is_read_only() {
+            return Ok(());
+        }
+        for id in pending {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                break;
             }
-            Err(error) => {
-                orbit_common::tracing::warn!(task_id = %task.id, %error,
+            let mut database_busy = false;
+            let result = self.index_current_task_with_index(
+                &id,
+                index,
+                deadline.is_some(),
+                &mut database_busy,
+            );
+            if let Err(error) = result {
+                orbit_common::tracing::warn!(
+                    task_id = %id, %error, "search repair failed; retrying on the next pass"
+                );
+                if database_busy {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Index the saved state serialized by a per-task search-index lock rather
+    /// than holding the task-commit boundary or bundle lock during the index
+    /// write, so an older attempt cannot overwrite newer text and SQLite
+    /// contention cannot stall unrelated reads or admission sections.
+    fn index_current_task(&self, id: &str) -> Result<bool, OrbitError> {
+        let index = self.stores.lexical_index()?;
+        if index.is_read_only() {
+            return Ok(false);
+        }
+        self.index_current_task_with_index(id, index, false, &mut false)
+    }
+
+    fn index_current_task_with_index(
+        &self,
+        id: &str,
+        index: &orbit_search::LexicalIndex,
+        skip_contended_shard: bool,
+        database_busy: &mut bool,
+    ) -> Result<bool, OrbitError> {
+        if TaskCommitBoundary::in_boundary_section() {
+            return Err(OrbitError::StorageLockBusy {
+                layer: StorageLayer::Store,
+                message: format!(
+                    "search indexing for task {id} deferred while a task commit boundary is active"
+                ),
+            });
+        }
+        let lock_target = search_lock_target(self.stores.search_index_path(), id);
+        let options = FileLockOptions {
+            timeout: if skip_contended_shard {
+                std::time::Duration::ZERO
+            } else {
+                FileLockOptions::default().timeout
+            },
+            ..FileLockOptions::default()
+        };
+        with_exclusive_file_lock_options(&lock_target, "task search index", options, || {
+            self.index_current_task_locked(id, index, database_busy)
+        })
+    }
+
+    fn index_current_task_locked(
+        &self,
+        id: &str,
+        index: &orbit_search::LexicalIndex,
+        database_busy: &mut bool,
+    ) -> Result<bool, OrbitError> {
+        const MAX_RETRIES: usize = 3;
+        for _ in 0..MAX_RETRIES {
+            // Observe the repair token before reading the bundle so a newer
+            // pending mark written concurrently can never be cleared below.
+            let repair_state = self.stores.task_coordination().search_repair_state(id)?;
+            let row = match self.store.get_task_row_uncached(id) {
+                Ok(Some(row)) => row,
+                Ok(None) => {
+                    self.stores
+                        .task_coordination()
+                        .settle_search_repair_if_unchanged(id, repair_state.as_deref())?;
+                    return Ok(true);
+                }
+                Err(row_error) => {
+                    // Retain task-only indexing if sidecars cannot be read,
+                    // keeping any pending repair due.
+                    return match self.store.get_task(id) {
+                        Ok(Some(task)) => {
+                            index.store()?.index_task(&task).inspect_err(|error| {
+                                *database_busy = error.is_lock_busy();
+                            })?;
+                            orbit_common::tracing::warn!(
+                                task_id = %id, error = %row_error,
+                                "search repair indexed task fields only; sidecars unreadable, retrying on the next pass"
+                            );
+                            Ok(false)
+                        }
+                        Ok(None) => {
+                            self.stores
+                                .task_coordination()
+                                .settle_search_repair_if_unchanged(id, repair_state.as_deref())?;
+                            Ok(true)
+                        }
+                        Err(_) => Err(row_error),
+                    };
+                }
+            };
+            let sidecars = TaskSidecarSearchText {
+                comments: row.comments.into_iter().map(|c| c.message).collect(),
+                artifact_paths: row.artifacts.into_iter().map(|a| a.path).collect(),
+            };
+            #[cfg(feature = "test-support")]
+            search_index_checkpoint::notify_before_index_write();
+            index
+                .store()?
+                .index_task_with_sidecar_text(&row.task, &sidecars)
+                .inspect_err(|error| {
+                    *database_busy = error.is_lock_busy();
+                })?;
+            if self
+                .stores
+                .task_coordination()
+                .settle_search_repair_if_unchanged(id, repair_state.as_deref())?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn index_task_outside_boundary(&self, task_id: &str) {
+        if let Err(error) = self.index_current_task(task_id) {
+            if error.is_lock_busy() {
+                match self
+                    .stores
+                    .task_coordination()
+                    .set_search_repair_pending(task_id, true)
+                {
+                    Ok(()) if scheduled_search_repair_active(self.stores.global_root()) => {
+                        orbit_common::tracing::warn!(task_id = %task_id, %error,
+                            "task saved; search will catch up automatically");
+                    }
+                    Ok(()) => {
+                        orbit_common::tracing::warn!(task_id = %task_id, %error,
+                            "task saved but search indexing was busy and no scheduled sweep is active; run orbit search reindex to repair");
+                    }
+                    Err(mark_error) => {
+                        orbit_common::tracing::warn!(task_id = %task_id, %error, %mark_error,
+                            "task saved but search indexing failed; run orbit search reindex to repair");
+                    }
+                }
+            } else if error.is_readonly_or_access_failure() {
+                orbit_common::tracing::debug!(
+                    target: "orbit.search.indexer", task_id = %task_id, %error,
+                    "search index refused the write; task stays unindexed until the next reindex");
+            } else {
+                orbit_common::tracing::warn!(task_id = %task_id, %error,
                     "task saved but search indexing failed; run orbit search reindex to repair");
             }
         }
+    }
+}
+
+impl TaskRecordService<'_> {
+    pub(crate) fn index_task(&self, task: &Task) {
+        if !TaskCommitBoundary::in_boundary_section() {
+            self.index_task_outside_boundary(&task.id);
+            return;
+        }
+        let stores = self.stores.clone();
+        let task_id = task.id.clone();
+        let dedupe_key = search_post_boundary_key(self.stores.search_index_path(), &task_id);
+        TaskCommitBoundary::run_outside_boundary(Some(dedupe_key), move || {
+            stores.task_records().index_task_outside_boundary(&task_id);
+        });
     }
 
     pub(crate) fn create(&self, mut params: TaskCreateParams) -> Result<Task, OrbitError> {
@@ -175,6 +378,22 @@ impl TaskRecordService<'_> {
         id: &str,
         params: TaskRecordUpdateParams,
     ) -> Result<TaskRow, OrbitError> {
+        let (row, has_changes) = self.commit_update_returning_row(id, params)?;
+        if has_changes {
+            self.index_task(&row.task);
+        }
+        Ok(row)
+    }
+
+    /// Commit a task record update without running lexical search indexing.
+    ///
+    /// Callers that hold an outer task, seat, or partition lock commit here
+    /// and invoke [`Self::index_task`] once every outer lock has been released.
+    pub(crate) fn commit_update_returning_row(
+        &self,
+        id: &str,
+        params: TaskRecordUpdateParams,
+    ) -> Result<(TaskRow, bool), OrbitError> {
         #[cfg(test)]
         if FAIL_NEXT_UPDATE.with(|fail| fail.replace(false)) {
             return Err(OrbitError::Execution(
@@ -211,10 +430,7 @@ impl TaskRecordService<'_> {
                 .get_task_row(id, false)?
                 .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, id.to_string()))?,
         };
-        if has_changes {
-            self.index_task(&row.task);
-        }
-        Ok(row)
+        Ok((row, has_changes))
     }
 
     /// The artifact, document and history commits of one record write, in
@@ -245,6 +461,20 @@ impl TaskRecordService<'_> {
                         .join(", ")
                 )));
             }
+        }
+
+        // The history commit refuses a status change that the operator's
+        // reopening holds. A companion edit must not land before it does.
+        if params.status.is_some()
+            && !params.answers_reopening
+            && (params.has_document_changes() || params.has_artifact_changes())
+            && let Some(row) = self.store.get_task_row(id, true)?
+            && params.status != Some(row.task.status)
+            && orbit_types::task::reopening_holds(&row.history)
+        {
+            return Err(OrbitError::PolicyDenied(
+                orbit_types::task::reopening_hold_reason(id),
+            ));
         }
 
         // A work-starting write the claim footprint guard will refuse must
@@ -318,6 +548,7 @@ impl TaskRecordService<'_> {
                     orchestrator: params.orchestrator.clone(),
                     origin: params.origin,
                     context_creation: params.context_creation.clone(),
+                    operator_hold: params.operator_hold,
                     write_provenance: write_provenance.clone(),
                 },
             )?);
@@ -338,6 +569,7 @@ impl TaskRecordService<'_> {
                 append_comments: params.append_comments.clone(),
                 expected_status: params.expected_status.clone(),
                 operator_comment: params.operator_comment,
+                answers_reopening: params.answers_reopening,
                 planned_by: params.planned_by.clone().filter(|_| attribution_in_history),
                 implemented_by: params
                     .implemented_by
@@ -362,19 +594,18 @@ impl TaskRecordService<'_> {
         // A workspace with no index has nothing to retract, so an unavailable
         // index reports here exactly like a failed cascade: the task is gone
         // either way, and the index reconciles on its next reindex.
-        if deleted
-            && let Err(error) = self
-                .stores
-                .lexical_index()
-                .and_then(orbit_search::LexicalIndex::store)
-                .and_then(|index| index.delete_source("task", id))
-        {
-            orbit_common::tracing::debug!(
-                target: "orbit.search.indexer",
-                task_id = id,
-                error = %error,
-                "search delete cascade failed after task deletion",
-            );
+        if deleted {
+            if !TaskCommitBoundary::in_boundary_section() {
+                delete_search_source(self.stores, id);
+            } else {
+                let stores = self.stores.clone();
+                let task_id = id.to_string();
+                let dedupe_key =
+                    search_post_boundary_key(self.stores.search_index_path(), &task_id);
+                TaskCommitBoundary::run_outside_boundary(Some(dedupe_key), move || {
+                    delete_search_source(&stores, &task_id);
+                });
+            }
         }
         Ok(deleted)
     }
@@ -563,4 +794,44 @@ fn mutate_execution_claim_inner(
         rt.stored().stores().task_records().index_task(&task);
     }
     Ok(outcome)
+}
+
+fn delete_search_source(stores: &OrbitStores, id: &str) {
+    if let Err(error) = stores
+        .lexical_index()
+        .and_then(orbit_search::LexicalIndex::store)
+        .and_then(|index| index.delete_source("task", id))
+    {
+        orbit_common::tracing::debug!(
+            target: "orbit.search.indexer",
+            task_id = id,
+            error = %error,
+            "search delete cascade failed after task deletion",
+        );
+    }
+}
+
+fn search_post_boundary_key(search_index_path: &Path, task_id: &str) -> String {
+    format!("search-index:{}:{task_id}", search_index_path.display())
+}
+
+fn search_lock_target(search_index_path: &Path, task_id: &str) -> PathBuf {
+    let parent = search_index_path.parent().unwrap_or(search_index_path);
+    let shard = blake3::hash(task_id.as_bytes()).as_bytes()[0];
+    parent
+        .join(".search-index-locks")
+        .join(format!("shard-{shard:02x}"))
+}
+
+fn scheduled_search_repair_active(global_root: &Path) -> bool {
+    if TaskCommitBoundary::in_boundary_section() {
+        debug_assert!(
+            false,
+            "clock-manager health probe must run outside task and partition sections"
+        );
+        return false;
+    }
+    #[cfg(feature = "test-support")]
+    search_index_checkpoint::notify_before_clock_probe();
+    orbit_clock::clock_status(global_root).is_ok_and(|status| status.enabled && status.schedulable)
 }

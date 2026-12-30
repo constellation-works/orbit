@@ -73,7 +73,7 @@ may be distinctive about it. Nothing here is committed scope.
 
 ### The almanac discussion
 
-Daniel's note `from-layered-agent-scaling-to-bounded-resident-orchestration.md` (almanac,
+The owner's note `from-layered-agent-scaling-to-bounded-resident-orchestration.md` (almanac,
 2026-08) frames the `1:1:many:many` shape, the provider-neutral roles (its §10) and the
 escalation equation. It lives in a separate repository, cited here by name.
 

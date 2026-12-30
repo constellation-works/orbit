@@ -77,9 +77,25 @@ recovery. A red rollup alone proves neither a code defect nor an abandoned run.
    - Repeat for the relevant base runs. Record workflow and job name, failed
      step, emitted diagnostic signature, head/base SHAs, event, PR
      association, run/attempt IDs and timestamps; a shared job name or
-     failed-step label alone is insufficient. Latest-base push evidence looks
-     back at most eight first-parent commits for the same job's result: a
-     skipped or absent job says nothing; a pending one waits.
+     failed-step label alone is insufficient.
+   - Latest-base push evidence walks first-parent history to the newest
+     success or failure for the same job.
+     - Each lookup reads at most eight commits where the job is not running,
+       including the starting commit and a decisive result. At most seven
+       silent commits can precede a decisive result; after eight silent
+       commits, the search stops before another commit. Each lookup reads at
+       most 20 commits total.
+     - An absent job or one ended cancelled, skipped or neutral is silent. A
+       running job is passed without counting toward eight.
+     - A duplicate listing, completed job without a verdict, unreadable
+       listing or history, or exhausted bounds leaves no result.
+     - A green result behind the base tip counts only when its commit contains
+       every commit recorded red for this head. A red result behind a running
+       job is no evidence.
+     - A green result behind a running job proves the base was repaired only
+       when its commit contains all recorded-red commits and the fork point's
+       red commit when known, at least one such red commit is known, and the
+       PR head does not already contain the green commit.
 
    An unreadable listing/log is a gap, never a passing base.
 
@@ -170,5 +186,9 @@ neither reruns, updates or repairs anything:
   seconds only when every entry is unknown, as in the Unknown row above. Each
   wait leaves a landing wait with that state. After the last one, or when the
   next wait would pass the deadline, the landing holds with a
-  `job_logs_unavailable` waiting gate. The owner sweep resumes it once the
-  failed-job logs are readable, even while CI stays red.
+  `job_logs_unavailable` waiting gate.
+
+  The owner sweep resumes that gate once the failed-job logs are readable,
+  even while CI stays red, unless an expired bounding persisted base-update
+  reservation (or unreadable reservation history) parks the pull request
+  ([parked retries](run-debugging-review-delivery.md#review-deliveries-without-a-handoff)).

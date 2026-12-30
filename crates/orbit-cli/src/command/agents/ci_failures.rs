@@ -3,12 +3,13 @@ use serde_json::Value;
 use super::support::{number, text};
 use crate::output::common::payload::Block;
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc_str;
 
 /// One row per recorded required-check failure, newest first, with the
 /// per-class counts as a notice.
 pub(super) fn blocks(value: &Value) -> Vec<Block> {
     let columns = vec![
-        Column::new("RECORDED"),
+        Column::new("RECORDED").fixed(),
         Column::new("TASK").fixed(),
         Column::new("CLASS"),
         Column::new("HEAD").fixed(),
@@ -20,7 +21,7 @@ pub(super) fn blocks(value: &Value) -> Vec<Block> {
         let class = text(&record["class"]);
         let recorded = text(&record["recorded_class"]);
         table.add_row(vec![
-            text(&record["recorded_at"]),
+            short_utc_str(&text(&record["recorded_at"])),
             text(&record["task_id"]),
             if class == recorded {
                 class

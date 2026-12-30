@@ -61,8 +61,8 @@ pub use fifo::{create_fixture_fifo, release_fixture_fifo};
 pub use git_feature::{git_feature_deferral_notice, report_git_feature_deferral};
 pub(crate) use process::classify_ps;
 pub use process::{
-    PsRun, harden_dir, host_load, prime_executable, ps_denied_deferral_notice, ps_lstart_utc,
-    ps_stat, report_ps_denied, start_identity_probe_blocker, wait_until,
+    PsRun, harden_dir, harden_dir_chain, host_load, prime_executable, ps_denied_deferral_notice,
+    ps_lstart_utc, ps_stat, report_ps_denied, start_identity_probe_blocker, wait_until,
 };
 #[cfg(unix)]
 pub use process::{UnrelatedProcess, spawn_unrelated_process};

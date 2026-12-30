@@ -20,7 +20,7 @@ How to cut an Orbit release. Follow the checklist top to bottom. Plugin, npm, si
 You need:
 
 - Actions secrets `ORBIT_RELEASE_SIGNING_KEY_PEM` (signs the checksum manifests) and `TAP_GITHUB_TOKEN` (pushes to `constellation-works/homebrew-tap`).
-- For the macOS desktop app: the six Apple signing and notarization secrets listed in [desktop/README.md](desktop/README.md#one-time-setup). Without all six, a release still ships the Linux desktop bundles and skips only macOS. The Linux bundles need no extra secret. Setting the repository variable `ORBIT_DESKTOP_RELEASE` to `false` turns the desktop jobs off for tag pushes. Unset or any other value leaves them on.
+- For the macOS desktop app: the six Apple signing and notarization secrets listed in [RB-52](docs/runbooks/RB-52-desktop-release.md#set-up-apple-signing-one-time). Without all six, a release still ships the Linux desktop bundles and skips only macOS. The Linux bundles need no extra secret. Setting the repository variable `ORBIT_DESKTOP_RELEASE` to `false` turns the desktop jobs off for tag pushes. Unset or any other value leaves them on.
 - npm publish rights on `@orbit-tools` with your OTP. The npm package is published by hand.
 - Permission to create GitHub Releases and to push the validated release commit to `main` (or a repository admin who can make that push).
 
@@ -97,6 +97,10 @@ scripts/release/release-breaking-changes.py --range v<prev>..HEAD
 
 - `scripts/release/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the `### Breaking` lines. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. It finds task IDs in commit subjects and `Orbit-Task: ID` lines anywhere in commit bodies, including squash messages. If Orbit is unavailable, or with `--offline`, task-store tags and execution summaries are missing from the report.
 - Use the last tag whose version files actually match it. A recovery tag (e.g. `v0.10.1`, whose files still said `0.10.0`) is not a baseline.
+- Compare the public surface with that tag, by hand. The script reads the CLI help goldens and MCP `tools/list` snapshot, but it does not diff the config keys the loader accepts or the JSON fields a command emits. It separately reports a new `DEPRECATED_CONFIG_KEYS` entry as a `deprecated-key` signal; that is evidence of a deprecation, not a diff of accepted config keys.
+- For flags and config keys, compare what the parser and config loader accept. Include hidden compatibility flags and loader-accepted config keys the script misses, as well as flags or keys no longer shown in help or listed in the current-key registry. Add each actual breaking removal or rename to the step 3 candidates under [Versioning](#versioning). Under [STD-01 R35](docs/standards/STD-01-cli-surface/STD-01.md), a removed or renamed flag or key stays accepted as an alias or ignored no-op for at least one release, and each use warns while it is accepted. The warning goes to stderr and names the old spelling and its replacement where applicable. The old spelling must still be accepted with a warning at `HEAD`, or it must already have been accepted with a warning at `v<prev>` before rejection now. Fix any R35 warning-period violation before the release commit in step 8, even when the removal was intentional.
+- For JSON output, compare emitted field names, types and top-level shape. A removed, renamed or retyped field, or a changed top-level shape, is breaking under [STD-01 R10](docs/standards/STD-01-cli-surface/STD-01.md). JSON output has no input field on which to apply R35's warning period; add each actual breaking change to the step 3 candidates under [Versioning](#versioning).
+- For MCP, compare tool names and input schemas against `crates/orbit-cli/tests/snapshots/mcp_tools_list.json`, which covers input schemas for the default core MCP profile only. The snapshot does not capture MCP response/output shapes or non-core tools, so compare those against the previous tag separately. The script reports removed or renamed tools and non-additive input-schema changes visible in the snapshot; each actual breaking change is a step 3 candidate under [Versioning](#versioning). Do not apply R35's flag and config-key warning period to JSON fields or MCP schema changes. Fix any unintentional break before the release commit in step 8, not after the tag.
 - With more than about 30 task IDs, file a read-only survey task for the release crew (`luna`) instead of looking each one up in-session. The survey lands as an artifact on that task, not as a file in `docs/`.
 - The survey is for understanding and breaking-change triage, not a CHANGELOG inventory.
 - Don't start the bump until in-flight delivery has landed or the human says the queue is settled.
@@ -183,7 +187,7 @@ make release-check
 - If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/release/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
 - Before publication, the local package check packs and inspects the candidate without lifecycle scripts; the local binary check exercises isolated init, credential-origin rejection, explicit `ORBIT_ROOT` discovery and agent authority refusals against `make build`'s output. Neither proves the published download/signature chain. Run the default smoke after npm publication for that proof.
 - If `install.sh` changed, test it locally. The release smoke fetches it from the tag.
-- If this cycle changed `desktop/` or the desktop jobs, prove the Linux desktop legs before tagging: Actions → `Desktop App` → **Run workflow** on the branch you will tag. Its `Release bundle` jobs run `build-desktop`'s Linux legs (`ubuntu-22.04` x86_64 and `ubuntu-22.04-arm` arm64, the same `cargo tauri build --ci --target … -- --locked` command) and check for exactly one `.deb` and one `.AppImage` each. They upload unsigned workflow artifacts and publish nothing.
+- If this cycle changed `desktop/` or the desktop jobs, prove the Linux desktop legs before tagging: Actions → `Desktop App` → **Run workflow** on the branch you will tag. Its `Release bundle` jobs run `build-desktop`'s Linux legs (`ubuntu-22.04` x86_64 and `ubuntu-22.04-arm` arm64, the same `cargo tauri build --ci --target … -- --locked` command) and check for exactly one `.deb` and one `.AppImage` each. They upload unsigned workflow artifacts and publish nothing. The [release candidate](#9c-build-the-release-candidate) in step 9c builds the same legs from the release commit.
 
 ### 6. Create the Orbit task
 
@@ -324,7 +328,78 @@ Record the following on the release task before proceeding to step 10.
 
 Passing this check does not authorize publication.
 
+### 9b. Confirm the test jobs ran on the release commit
+
+A push run on `agent-main` can be green without running its tests. When the same tree already passed full CI on its pull request, the change scope skips the build and test jobs, and GitHub counts a skipped job as passing. A green push run therefore does not show that the tests ran on this commit. Check the push run for the merged commit from step 9:
+
+```sh
+sha=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
+test -n "$sha" &&
+run=$(gh run list --workflow ci.yml --branch agent-main --event push --commit "$sha" --limit 100 --json databaseId --jq '.[0].databaseId // empty') &&
+test -n "$run" &&
+gh run view "$run" --json jobs --jq '.jobs[] | select(.name | startswith("Test")) | "\(.conclusion)\t\(.name)"'
+```
+
+Every job whose name starts with `Test` (`Test build`, the three `Test shard` jobs, `Test extra partition` and the `Test partition` jobs) must read `success`. If any reads `skipped`, or the push run is missing or `cancelled`, the tests did not run on this commit. Start CI by hand on the commit and wait for it, as [Get a completed result for a chosen agent-main SHA](docs/development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) describes for `ci.yml`. A dispatch always takes the full scope. Watch it with `gh run watch <run-id> --exit-status`, then check that its `headSha` is the release commit and that its `Test` jobs all read `success`. If `agent-main` has moved past the release commit, that section pins the commit with a `deploy-candidate/*` ref.
+
+No push runs the Mac checks, so start them by hand on the same commit, through the same section, and wait for both to read `success`: `ci-macos.yml` and `desktop-macos.yml`. The label `mac-ci` on the preparation PR runs them earlier, but on the PR head, not on this commit. Only a completed green run on the exact commit counts, never a skipped one.
+
+Record the run links and the `Test` and Mac results in the candidate row of the step 9a record. Do not start step 10 while any `Test` job or Mac check is skipped.
+
+### 9c. Build the release candidate
+
+A tag push used to build for 50 to 90 minutes before it could publish. A release candidate does that work first, so the tag run only checks, signs and publishes. It is optional: a commit without a candidate builds in the tag run.
+
+A candidate builds only the commit it is started on. So once 9b holds, start it on `agent-main` while the release commit is its head, for that commit and its version, then wait for it:
+
+```sh
+release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
+test -n "$release" &&
+gh workflow run release.yml --ref agent-main -f candidate_version=<X.Y.Z> -f candidate_commit="$release"
+```
+
+```sh
+gh run list --workflow release.yml --branch agent-main --event workflow_dispatch --limit 5 --json databaseId,displayTitle,status,conclusion
+```
+
+```sh
+gh run watch <run-id> --exit-status
+```
+
+The run is titled `release candidate <X.Y.Z> <commit>`. `candidate_commit` guards against starting on the wrong commit: a run whose head is another one stops in `Plan release` and builds nothing. The run builds the four CLI archives, the bundled Bubblewrap and the Linux desktop bundles, runs each archive on its own platform, and keeps every file with its digest in the `orbit-release-candidate` artifact. It holds no signing or publishing secret and publishes nothing. `install.sh` requires a signature, so it first runs on these files in the tag run.
+
+GitHub keeps the artifact for 14 days, or less where the repository's retention limit is shorter.
+
+**Never re-run a candidate run, and never re-run its failed jobs.** A candidate counts only from its first attempt. To retry, start a new one with the same inputs; the tag run reads only the newest run started on `agent-main` for the commit.
+
+Do not build a candidate when:
+
+- `agent-main` has moved past the release commit. Skip dispatch; a tag with no candidate builds normally. If you already started a candidate and it failed this check, follow [§10](#10-tag-and-publish) for a failed candidate before tagging.
+- Desktop releases are on and all six Apple secrets are set. A candidate holds no signed macOS bundle, so the tag run would refuse it.
+
 ### 10. Tag and publish
+
+With a candidate, do these in order: confirm that the newest candidate run for the release commit is green, tag, then watch the tag run. Its `Plan release` job logs `source=candidate` when it takes those files and `source=build` when the commit has no candidate.
+
+The tag run takes a candidate only when all of these hold:
+
+- the same commit and version as the tag;
+- a `release.yml` run started by hand on `agent-main`, on its first attempt, completed and successful;
+- the run was started on the tagged commit itself;
+- its artifact is present and unexpired, and every file has its recorded digest;
+- it holds exactly the release assets, with the Bubblewrap and libcap sources the tagged build script pins by name and hash;
+- it recorded the same desktop choice (`ORBIT_DESKTOP_RELEASE`) as the tag run sees.
+
+It then writes and signs the checksum manifest over exactly those files, runs `verify-install` on every target and publishes. A candidate for the commit that only half fits stops the run before anything is signed, and the message names what does not fit. The run also stops when it cannot list every release run, because only a complete list shows that the commit has no candidate. Files of a candidate and of a new build are never mixed.
+
+The macOS desktop bundle is signed and notarized, so no candidate holds it. A tag run that has a candidate and would build macOS therefore stops in `Plan desktop bundles`, before anything is signed. A desktop backfill is not affected.
+
+If the tag run stops at a candidate:
+
+- **Still running:** wait for it, then **Re-run all jobs** on the tag run.
+- **List of runs not certain to be complete:** **Re-run all jobs**.
+- **Failed, expired or otherwise unfit:** either start a new candidate, wait for it and re-run all jobs, or delete every candidate run for the commit (`gh run delete <run-id>`) and re-run all jobs, which builds as a release without a candidate does.
+- **Apple secrets set:** delete every candidate run for the commit and re-run all jobs.
 
 After the PR merges, tag its merge commit on `agent-main`. This keeps the tag
 on the preparation commit even if later development commits reach the branch:
@@ -372,13 +447,17 @@ git push origin "${release}:refs/heads/promote/${tag}"
 
 The gate checks that the release is on `agent-main`, and that merging `main` into the release yields exactly the release's tree. So `main` holds nothing the release lacks. `git merge-tree --write-tree` needs Git 2.38 or later.
 
-Then run `gh pr create --base main --head promote/v<X.Y.Z>`, and have a release operator merge the PR with **Create a merge commit**. [10c](#10c-confirm-main-and-agent-main-agree) checks the result.
+Then run `gh pr create --base main --head promote/v<X.Y.Z>`, and have a release operator merge the PR with **Create a merge commit**, as described below. [10c](#10c-confirm-main-and-agent-main-agree) checks the result.
 
-Before merging, expect the `CI` workflow to pass on the pull request, including `Check / Clippy / Test`, the test jobs, `CI guardrails` and `CI QA guardrails`. `Docs guards` is skipped. Read these results yourself, whatever the ruleset requires, and treat a red one as a real failure.
+Before merging, expect the `CI` workflow to pass on the pull request, including `Check / Clippy / Test`, the test jobs, `CI guardrails`, `CI QA guardrails` and `Apple target check`. `Docs guards` is skipped. Read these results yourself, whatever the ruleset requires, and treat a red one as a real failure.
 
 `CI guardrails` runs all its usual guards, with a different base for two of them. The source-style diff and removed-code-identifier guards compare against the tagged commit itself, not `main`. Against `main` they would judge the whole release as one new change, although its commits passed them on `agent-main`. Source-style rules that cover the whole tree still apply. The job log says which base they used, in a line that starts `ci-guardrails: this pull request into main promotes v<X.Y.Z>`. Without that line, the head is not a release tag's commit on `agent-main`: check what you pushed.
 
 Every other guard keeps its usual base. In particular, the removed-dashboard-label guard still compares against `main`, so a finding from it covers the whole release.
+
+GitHub shows this pull request as `BLOCKED` by design, even when every check is green. The ruleset `main-branch` protects `main`: it blocks deletion and force pushes, restricts updates of `main` to one account, allows only merge commits, asks for zero approving reviews, asks for CodeQL results (security alerts high or higher, other alerts errors) and for code quality results without errors. One account may always bypass it. The ruleset has no required status checks, so `BLOCKED` does not mean a red check, and passing checks do not clear it for anyone else. Only the release operator on that account can merge the promotion pull request. Anyone else who sees `BLOCKED` should hand the pull request to that operator rather than rerun checks. Read the ruleset with `gh api repos/constellation-works/orbit/rules/branches/main`.
+
+Before merging, confirm the two results that decide it: the pull request's `CI` workflow, as above, and the post-publish `smoke-npm-install` run that [step 10](#10-tag-and-publish) requires, which must be green on the tagged commit. The tag-triggered smoke run that failed before npm had the version stays visible as a red check on that commit. An earlier red smoke run does not count. When both results are green and the pull request still shows `BLOCKED`, that is expected: open the merge menu, choose **Create a merge commit**, tick the box for bypassing the rules where GitHub offers it, and merge. The ruleset refuses squash and rebase merges, so the merge commit is the only method that lands. Never merge over a red `CI` or smoke result, even though the bypass would allow it.
 
 Promote the tagged commit, never the `agent-main` tip. The tag is the commit that release CI and the artifacts validated. Development work that landed on `agent-main` after the tag was cut has not been through those checks, so it waits for the next release. v0.50.0 is the exception: it promoted the tip at promotion time (`da9501ec7a`, nine commits past its tag).
 
@@ -527,6 +606,8 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`:
 
 | Job | What it does |
 |---|---|
+| `plan` | Says whether the run publishes, builds a [release candidate](#9c-build-the-release-candidate) or backfills desktop bundles. For a tag push it takes a fitting candidate, builds when the commit has none, and stops on one that only half fits (`scripts/release/release_candidate.py`) |
+| `build-candidate-desktop` / `candidate-install` / `record-candidate` | Candidate runs only: the Linux desktop legs without signing secrets, each CLI archive run on its platform, and the record of every file's digest |
 | `build-release` | `cargo build -p orbit-cli --release --locked` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu`; the x86_64 macOS binary is cross-compiled on `macos-15` and checked with `lipo` |
 | `build-bundled-bwrap` | Builds the static bundled Bubblewrap per architecture in a digest-pinned Alpine image and uploads it with its sources and recipe |
 | `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release), then signs the checksum manifest. [Every installer checks that entry](docs/runbooks/RB-15-release.md#signed-release-version) |

@@ -59,9 +59,9 @@ Name at least one of these in `material_fields`.
 
 ### What queues a fresh pilot
 
-For an applied assessment, an edit to the description or criteria queues a fresh pilot through the task-pilot routine. A change to Orbit's shipped pilot feasibility rules also queues a fresh assessment and holds dispatch while the latest receipt lacks the current rules. This includes receipts written before Orbit recorded the rules. Feasibility rules apply independently of the configured material fields and source sensitivity. Changes outside the marked feasibility section of the pilot prompt leave its digest unchanged.
+For an applied assessment, an edit to the description or criteria queues a fresh pilot through the task-pilot routine. A change to Orbit's shipped pilot feasibility rules also queues a fresh assessment and holds dispatch while the latest receipt lacks the current rules. This includes receipts written before Orbit recorded the rules and receipts written under an older deterministic feasibility classifier version. Feasibility rules apply independently of the configured material fields and source sensitivity. The digest covers both the marked feasibility section of the pilot prompt and the version of Orbit's deterministic feasibility classifiers; changes outside both leave it unchanged.
 
-The routine queues these assessments when it admits the task and no live execution claim or unresolved failed pilot holds it. A fresh assessment that finds an instruction to write the managed checkout's Git metadata holds for operator action. In particular, a `sandboxed_git_metadata` utility warning records a `host_operational_handoff` hold even with `disposition: selectors`; while the warning remains, plan and `context_files` edits do not release it. For a rebase, remove the instruction and let the delivery pipeline synchronize the base.
+The routine queues these assessments when it admits the task and no live execution claim or unresolved failed pilot holds it. A fresh assessment that finds an instruction to write the managed checkout's Git metadata holds for operator action. In particular, a `sandboxed_git_metadata` or `claimed_decision_route` utility warning records a `host_operational_handoff` hold even with `disposition: selectors`; while the warning remains, plan and `context_files` edits do not release it. For a rebase, remove the instruction and let the delivery pipeline synchronize the base. For a delegated owner decision raise with no claimed-owner write route, provide an authorized owner handoff or rewrite the task to split the owner decision action from portable implementation.
 
 A requested re-check of a receipt made under older shipped feasibility rules becomes a full assessment with `mode_reason: feasibility_rules_changed`; it does not reuse that receipt's re-check findings.
 
@@ -357,7 +357,7 @@ Both claimed pipelines gate `commit` too. They read the comment log and the clai
 - An owner the leaf cannot read fails the run before `commit` with `[steering_gate_unreadable]`.
 - A replica never certifies delivery.
 - A claim's watermark outlives its settlement, so the task's next claim or owner run never delivers the same comments again.
-- While an execution claim protects a task, the owner allows human operator comment-only writes. Other unscoped writes stay refused. The live leaf reads those comments and records delivery through its owner.
+- While an execution claim protects a task, the owner allows human operator comment-only writes, and human operator writes that only set or release the [hold](04-workflow-tags.md#what-a-hold-does-to-a-delivery-that-already-runs). Other unscoped writes stay refused. The live leaf reads those comments and records delivery through its owner.
 
 ### Change the setting while runs are in flight
 

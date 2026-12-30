@@ -7,7 +7,7 @@ use crate::contract::{
     TaskCandidates, TaskLifecycleStamp, TaskListFilter, TaskListHydration, TaskPage,
     TaskResidualFilter, TaskRow,
 };
-use crate::repository::task_bundle::IndexUsable;
+use crate::repository::task_bundle::{IndexScope, IndexUsable};
 use crate::task::{TaskV2Store, bundle_stamp};
 
 impl TaskV2Store {
@@ -29,7 +29,8 @@ impl TaskV2Store {
         filter: &TaskListFilter,
         limit: usize,
     ) -> Result<TaskCandidates, OrbitError> {
-        let (candidates, _) = self.select_task_candidates_bare(filter, limit, false)?;
+        let (candidates, _) =
+            self.select_task_candidates_bare(filter, limit, IndexScope::Registered, false)?;
         Ok(candidates)
     }
 
@@ -124,7 +125,18 @@ impl TaskV2Store {
         filter: &TaskListFilter,
         limit: usize,
     ) -> Result<TaskCandidates, OrbitError> {
-        let usable = self.observe_index_tolerating_stale()?;
+        let usable = self.observe_index_tolerating_stale(IndexScope::Registered)?;
+        self.observed_candidates(filter, limit, usable.as_ref(), &mut None)
+    }
+
+    /// [`Self::observe_task_candidates`] at the terms of
+    /// [`Self::open_task_candidates`].
+    pub fn observe_open_task_candidates(
+        &self,
+        filter: &TaskListFilter,
+        limit: usize,
+    ) -> Result<TaskCandidates, OrbitError> {
+        let usable = self.observe_index_tolerating_stale(IndexScope::narrowest(filter))?;
         self.observed_candidates(filter, limit, usable.as_ref(), &mut None)
     }
 

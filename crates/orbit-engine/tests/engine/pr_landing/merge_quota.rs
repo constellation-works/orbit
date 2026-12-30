@@ -1,9 +1,12 @@
 //! A local quota refusal discharges only the mutation the guard stopped.
 
+use orbit_common::PrivateVcsFailureClass;
 use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore, GithubResourceStatus};
+use orbit_types::workflow::activity_job::V2AuditEventKind;
 use orbit_types::workflow::{
-    DeliveryRefusal, PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent,
-    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
+    DeliveryRefusal, HeldFailure, HeldStepCause, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent, UNMET_CRITERIA_HELD_EVENT,
+    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
     pr_completion_has_mutation_provenance,
 };
 
@@ -13,28 +16,110 @@ use super::*;
 /// Core calls left when the merge is requested: exactly the delivery reserve.
 const RESERVE_AFTER_POLL: u64 = 100;
 
+/// Named by the job input and owned by another run: no part of the delivery.
+const JOB_ONLY_TASK: &str = "ORB-JOB-ONLY";
+
+/// The delivery's second task, so that a binding covers the whole set.
+const PEER_TASK: &str = "ORB-PEER";
+
+#[derive(Clone, Copy)]
+enum PrList {
+    Owner,
+    OwnerAfterRecovery,
+    Claimed,
+    ClaimedAfterRecovery,
+    OtherFailure,
+    /// The step names a task that another run owns.
+    ForeignTask,
+}
+
+/// The run has not settled when its job returns, so a held run's comment is
+/// finalization's to write.
+fn assert_no_hold_comment(comments: &[TaskComment]) {
+    assert!(
+        comments
+            .iter()
+            .all(|c| !c.message.contains("is held") && !c.message.contains("resume")),
+        "{comments:?}"
+    );
+}
+
+/// Add an in-progress task that job run `run_id` owns.
+fn seed_task(host: &DeliveryHost, id: &str, run_id: &str) {
+    let mut seeded = task(TaskStatus::InProgress);
+    seeded.id = id.to_string();
+    seeded.job_run_id = Some(run_id.to_string());
+    locked(&host.tasks).insert(id.to_string(), seeded);
+}
+
+/// The idempotency keys of the comments whose message contains `text`.
+fn operation_ids<'a>(comments: &'a [TaskComment], text: &str) -> Vec<Option<&'a str>> {
+    comments
+        .iter()
+        .filter(|c| c.message.contains(text))
+        .map(|c| c.operation_id.as_deref())
+        .collect()
+}
+
+/// The `pr_open` quota-hold boundary: the step finishes `held`, no hold comment
+/// precedes run settlement, the quota lookup comment has its own idempotency
+/// key, and only the delivery's validated tasks are bound.
 #[test]
-fn local_graphql_pr_list_refusal_reaches_owner_recovery() {
+fn local_graphql_pr_list_refusal_holds_the_owner_run() {
     isolated(
-        "merge_quota::local_graphql_pr_list_refusal_reaches_owner_recovery",
+        "merge_quota::local_graphql_pr_list_refusal_holds_the_owner_run",
         |sandbox| {
-            for claimed in [false, true] {
+            for case in [
+                PrList::Owner,
+                PrList::OwnerAfterRecovery,
+                PrList::Claimed,
+                PrList::ClaimedAfterRecovery,
+                PrList::OtherFailure,
+                PrList::ForeignTask,
+            ] {
                 let (fx, host) = fx_host(sandbox);
+                seed_task(&host, PEER_TASK, RUN_ID);
+                seed_task(&host, JOB_ONLY_TASK, "jrun-other");
                 let now = u64::try_from(Utc::now().timestamp()).unwrap();
                 let reset = now + 300;
                 let store = GithubQuotaStore::new(fx.forge.join("graphql-quota"));
-                let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
-                store.record_throttle(
-                    &GithubQuotaPolicy::default(),
-                    &account,
-                    github_quota::RESOURCE_GRAPHQL,
-                    &orbit_common::ProviderReadThrottle {
-                        reset_epoch_seconds: Some(reset),
-                        ..Default::default()
-                    },
-                    now,
-                );
+                let exhaust = {
+                    let store = store.clone();
+                    move || {
+                        store.record_throttle(
+                            &GithubQuotaPolicy::default(),
+                            &github_quota::inherited_account_key(&orbit_common::Env::capture()),
+                            github_quota::RESOURCE_GRAPHQL,
+                            &orbit_common::ProviderReadThrottle {
+                                reset_epoch_seconds: Some(reset),
+                                ..Default::default()
+                            },
+                            now,
+                        );
+                    }
+                };
+                let list_failure = fx.forge.join("pr-list-failure");
+                match case {
+                    PrList::Owner | PrList::Claimed | PrList::ForeignTask => exhaust(),
+                    PrList::OtherFailure => {
+                        fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
+                    }
+                    // The first lookup fails for another reason; the quota
+                    // runs out while step recovery works.
+                    PrList::OwnerAfterRecovery | PrList::ClaimedAfterRecovery => {
+                        fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
+                        *locked(&host.before_scripted) = Some((
+                            "test_recovery",
+                            Box::new(move || {
+                                std::fs::remove_file(list_failure).unwrap();
+                                exhaust();
+                            }),
+                        ));
+                    }
+                }
                 host.script("setup", json!({"workspace_path": fx.repo}));
+                host.script("test_recovery", json!({"recovered": true}));
+                host.script("test_failure", json!({}));
                 host.script(
                     "test_final_decision",
                     json!({
@@ -42,60 +127,820 @@ fn local_graphql_pr_list_refusal_reaches_owner_recovery() {
                         "diagnosis": "agent was called", "human_action": "inspect"
                     }),
                 );
-                let input = fx.open_input(&fx.candidate, &fx.base_sha);
-                let asset = json!({
+                let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
+                input["completed_task_ids"] = match case {
+                    PrList::ForeignTask => json!([TASK_ID, JOB_ONLY_TASK]),
+                    _ => json!([TASK_ID, PEER_TASK]),
+                };
+                let recovery = matches!(
+                    case,
+                    PrList::OwnerAfterRecovery | PrList::ClaimedAfterRecovery
+                );
+                let mut asset = json!({
                 "schemaVersion":2,"kind":"Job","metadata":{"name":"quota_fixture"},
                 "spec":{"state":"enabled","kind":"workflow","steps":[
                     {"id":"setup","spec":{"type":"deterministic","action":"setup","config":{}}},
                     {"id":"pr_open", "default_input":input,
                      "spec":{"type":"deterministic","action":"pr_open","config":{}}}
                 ]}});
+                if recovery {
+                    asset["spec"]["steps"][1]["recovery_activity"] = json!("test_recovery");
+                }
                 let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+                let activity = |action: &str| {
+                    load_activity_asset(
+                        &json!({
+                            "schemaVersion":2,"kind":"Activity","metadata":{"name":action},
+                            "spec":{"type":"deterministic","description":"fixture",
+                                "action":action,"config":{}}
+                        })
+                        .to_string(),
+                    )
+                    .unwrap()
+                    .spec
+                };
                 job.final_recovery_activity = Some("test_final_decision".into());
-                job.resolved_final_recovery_activity = Some(load_activity_asset(&json!({
-                    "schemaVersion":2,"kind":"Activity","metadata":{"name":"test_final_decision"},
-                    "spec":{"type":"deterministic","description":"fixture",
-                        "action":"test_final_decision","config":{}}
-                }).to_string()).unwrap().spec);
+                job.resolved_final_recovery_activity = Some(activity("test_final_decision"));
+                job.failure_activity = Some("test_failure".into());
+                job.resolved_failure_activity = Some(activity("test_failure"));
+                if recovery {
+                    job.steps[1].resolved_recovery_activity = Some(activity("test_recovery"));
+                }
                 let audit = tempfile::tempdir().unwrap();
                 let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                let claimed = matches!(case, PrList::Claimed | PrList::ClaimedAfterRecovery);
                 let result =
                     github_quota::with_scoped_guard(store, GithubQuotaPolicy::default(), || {
                         execute_job_with_resume(
                             &job,
-                            json!({"task_ids":[TASK_ID],"claimed":claimed}),
+                            // The job names another task than the step delivers.
+                            json!({"task_ids":[JOB_ONLY_TASK],"claimed":claimed}),
                             RUN_ID,
-                            writer,
+                            writer.clone(),
                             &host,
                             None,
                         )
                     });
-                assert!(result.is_err() || result.as_ref().is_ok_and(|outcome| !outcome.success));
-                let Err(DispatchError::PrOpenGraphqlQuota {
-                    reset_epoch_seconds,
-                    ..
-                }) = &result
-                else {
-                    panic!("expected typed quota refusal: {result:?}");
+                let events = writer.events_snapshot().expect("persisted audit events");
+                let pr_open_finished: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| match &event.kind {
+                        orbit_types::workflow::activity_job::V2AuditEventKind::StepFinished {
+                            step_id,
+                            outcome,
+                            error_code,
+                            error_message,
+                            ..
+                        } if step_id == "pr_open" => Some((
+                            outcome.as_str(),
+                            error_code.as_deref(),
+                            error_message.as_deref(),
+                        )),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(pr_open_finished.len(), 1, "{pr_open_finished:?}");
+                let (step_outcome, step_error_code, step_error_message) = pr_open_finished[0];
+                let pr_open_post_recovery: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| match &event.kind {
+                        V2AuditEventKind::StepPostRecoveryAttempt {
+                            step_id,
+                            outcome,
+                            error_message,
+                            ..
+                        } if step_id == "pr_open" => {
+                            Some((outcome.as_str(), error_message.as_deref()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert!(!fx.forge_calls().iter().any(|call| call == "pr create"));
+                let ran = |action: &str| locked(&host.scripted_inputs).contains_key(action);
+                // Quota lookup and generic handoff comments per delivery task.
+                let (quota_comments, generic_comments) = match case {
+                    PrList::Owner | PrList::Claimed => (1, 0),
+                    PrList::OwnerAfterRecovery | PrList::ClaimedAfterRecovery => (1, 1),
+                    PrList::OtherFailure => (0, 1),
+                    PrList::ForeignTask => (0, 0),
                 };
-                assert_eq!(*reset_epoch_seconds, reset);
-                assert!(
-                    !fx.forge_calls()
-                        .iter()
-                        .any(|call| call == "pr list" || call == "pr create")
-                );
-                let applied = host.scripted_input("applied_final_recovery");
-                if claimed {
-                    assert_eq!(
-                        applied["decision"], "escalate",
-                        "claimed leaf is judged by its owner"
+                for task_id in [TASK_ID, PEER_TASK] {
+                    let comments = host.comments(task_id);
+                    // The run has not settled, whichever way the step ended.
+                    assert_no_hold_comment(&comments);
+                    let quota = operation_ids(&comments, "Pull request lookup was refused locally");
+                    let generic = operation_ids(&comments, "handoff failed");
+                    assert_eq!(quota.len(), quota_comments, "{task_id}: {comments:?}");
+                    assert_eq!(generic.len(), generic_comments, "{task_id}: {comments:?}");
+                    // A shared key would let one comment suppress the other.
+                    assert!(
+                        quota.iter().all(|id| id.is_some() && !generic.contains(id)),
+                        "{task_id}: {comments:?}"
                     );
-                    assert!(host.scripted_input("test_final_decision").is_object());
-                } else {
-                    assert_eq!(applied["decision"], "requeue", "{applied}");
-                    assert!(!locked(&host.scripted_inputs).contains_key("test_final_decision"));
+                }
+                assert!(host.comments(JOB_ONLY_TASK).is_empty(), "{result:?}");
+                let comments = host.comments(TASK_ID);
+                match case {
+                    PrList::Owner | PrList::OwnerAfterRecovery => {
+                        let Err(
+                            error @ DispatchError::DeliveryRefused {
+                                action,
+                                refusal,
+                                cause,
+                                ..
+                            },
+                        ) = &result
+                        else {
+                            panic!("expected a held run: {result:?}");
+                        };
+                        assert_eq!(action, "pr_open");
+                        let message = error.to_string();
+                        // What finalization reads to end the run `held`.
+                        assert_eq!(
+                            HeldFailure::of_local(Some(refusal.error_code()), Some(&message)),
+                            Some(HeldFailure::DeliveryRefused(
+                                DeliveryRefusal::ForgeObservationUnavailable
+                            )),
+                            "{message}"
+                        );
+                        assert_eq!(
+                            *cause,
+                            Some(HeldStepCause::PrOpenGraphqlQuota {
+                                reset_epoch_seconds: reset,
+                                delivery_task_ids: vec![TASK_ID.to_string(), PEER_TASK.to_string()],
+                            })
+                        );
+                        let reset =
+                            chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+                                .unwrap()
+                                .to_rfc3339();
+                        assert!(message.contains(&reset), "{message}");
+                        assert!(
+                            message.contains(&format!("orbit job resume {RUN_ID}")),
+                            "{message}"
+                        );
+                        assert_eq!(step_outcome, "held");
+                        assert_eq!(
+                            step_error_code,
+                            Some(DeliveryRefusal::ForgeObservationUnavailable.error_code())
+                        );
+                        let step_message = step_error_message.expect("held StepFinished message");
+                        assert_eq!(step_message, message);
+                        assert!(step_message.contains(&reset), "{step_message}");
+                        assert!(
+                            step_message.contains(&format!("orbit job resume {RUN_ID}")),
+                            "{step_message}"
+                        );
+                        if recovery {
+                            assert_eq!(pr_open_post_recovery.len(), 1, "{pr_open_post_recovery:?}");
+                            let (post_outcome, post_message) = pr_open_post_recovery[0];
+                            assert_eq!(post_outcome, "held");
+                            let post_message = post_message.expect("held post-recovery message");
+                            assert!(post_message.contains("pr_open"), "{post_message}");
+                            assert!(message.contains("post-recovery attempt held"), "{message}");
+                            assert!(
+                                step_message.contains("post-recovery attempt held"),
+                                "{step_message}"
+                            );
+                            assert!(
+                                message.contains("original error before recovery:"),
+                                "{message}"
+                            );
+                            assert!(message.contains("HTTP 403: forbidden"), "{message}");
+                        } else {
+                            assert!(
+                                pr_open_post_recovery.is_empty(),
+                                "{pr_open_post_recovery:?}"
+                            );
+                        }
+                        assert!(!ran("applied_final_recovery"));
+                        assert!(!ran("test_final_decision"));
+                        assert!(!ran("test_failure"));
+                        assert_eq!(ran("test_recovery"), recovery);
+                        assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
+                        assert!(
+                            comments.iter().any(|c| {
+                                c.message
+                                    .contains("Pull request lookup was refused locally")
+                                    && c.message.contains(&reset)
+                                    && c.message
+                                        .contains(&format!("orbit run show {RUN_ID} --json"))
+                            }),
+                            "{comments:?}"
+                        );
+                    }
+                    PrList::Claimed => {
+                        let Err(
+                            error @ DispatchError::PrOpenGraphqlQuota {
+                                reset_epoch_seconds,
+                                ..
+                            },
+                        ) = &result
+                        else {
+                            panic!("expected typed quota refusal: {result:?}");
+                        };
+                        assert_eq!(*reset_epoch_seconds, reset);
+                        assert_eq!(step_outcome, "error");
+                        assert_eq!(step_error_code, Some("pipeline_step_failed"));
+                        assert_eq!(step_error_message, Some(error.to_string().as_str()));
+                        assert_eq!(
+                            host.scripted_input("applied_final_recovery")["decision"],
+                            "escalate",
+                            "claimed leaf is judged by its owner"
+                        );
+                        assert!(ran("test_final_decision"));
+                        assert!(ran("test_failure"));
+                        assert!(
+                            pr_open_post_recovery.is_empty(),
+                            "{pr_open_post_recovery:?}"
+                        );
+                    }
+                    PrList::ClaimedAfterRecovery => {
+                        // A claimed leaf keeps the ordinary error outcome:
+                        // its owner settles the quota refusal.
+                        assert_eq!(pr_open_post_recovery.len(), 1, "{pr_open_post_recovery:?}");
+                        let (post_outcome, post_message) = pr_open_post_recovery[0];
+                        assert_eq!(post_outcome, "error");
+                        let post_message = post_message.expect("post-recovery error message");
+                        assert!(post_message.contains("pr_open"), "{post_message}");
+                        let Err(error @ DispatchError::JobExecution(_)) = &result else {
+                            panic!("expected claimed post-recovery failure: {result:?}");
+                        };
+                        let message = error.to_string();
+                        assert!(message.contains("post-recovery attempt error"), "{message}");
+                        assert!(
+                            message.contains("original error before recovery:"),
+                            "{message}"
+                        );
+                        assert_eq!(step_outcome, "error");
+                        assert_eq!(step_error_code, Some("pipeline_step_failed"));
+                        let step_message = step_error_message.expect("StepFinished message");
+                        assert!(
+                            step_message.contains("post-recovery attempt error"),
+                            "{step_message}"
+                        );
+                        assert_eq!(
+                            host.scripted_input("applied_final_recovery")["decision"],
+                            "escalate",
+                            "claimed leaf is judged by its owner"
+                        );
+                        assert!(ran("test_recovery"));
+                        assert!(ran("test_final_decision"));
+                        assert!(ran("test_failure"));
+                    }
+                    PrList::OtherFailure => {
+                        assert!(
+                            matches!(
+                                &result,
+                                Err(DispatchError::DeterministicActionFailed { action, .. })
+                                    if action == "pr_open"
+                            ),
+                            "{result:?}"
+                        );
+                        assert!(ran("test_final_decision"));
+                        assert!(ran("test_failure"));
+                    }
+                    // Handoff admission refuses before the lookup, so no hold
+                    // can bind the other run's task.
+                    PrList::ForeignTask => {
+                        let Err(DispatchError::DeterministicActionFailed {
+                            action, message, ..
+                        }) = &result
+                        else {
+                            panic!("expected an admission refusal: {result:?}");
+                        };
+                        assert_eq!(action, "pr_open");
+                        assert!(message.contains(JOB_ONLY_TASK), "{message}");
+                        assert_eq!(step_outcome, "error");
+                    }
                 }
             }
+        },
+    );
+}
+
+#[test]
+fn optional_pr_open_quota_refusal_holds_the_run_only_when_the_join_stops_it() {
+    isolated(
+        "merge_quota::optional_pr_open_quota_refusal_holds_the_run_only_when_the_join_stops_it",
+        |sandbox| {
+            // Branch threads see only the process-wide guard, as in production.
+            // This isolated child runs no other test.
+            let env = orbit_common::Env::capture();
+            github_quota::enable_host_guard(&env);
+            let store = GithubQuotaStore::in_data_root(&env).expect("data root");
+            let now = u64::try_from(Utc::now().timestamp()).unwrap();
+            let reset = now + 300;
+            store.record_throttle(
+                &GithubQuotaPolicy::default(),
+                &github_quota::inherited_account_key(&env),
+                github_quota::RESOURCE_GRAPHQL,
+                &orbit_common::ProviderReadThrottle {
+                    reset_epoch_seconds: Some(reset),
+                    ..Default::default()
+                },
+                now,
+            );
+            let reset = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+                .unwrap()
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            // The lookup refusal and the run hold write UTC differently.
+            let reset = reset.trim_end_matches('Z');
+            let resume = format!("orbit job resume {RUN_ID}");
+
+            for sibling_succeeds in [true, false] {
+                let (fx, host) = fx_host(sandbox);
+                if sibling_succeeds {
+                    host.script("sibling", json!({}));
+                } else {
+                    host.fail("sibling", "sibling failed");
+                }
+                let asset = json!({
+                "schemaVersion":2,"kind":"Job","metadata":{"name":"optional_quota_fixture"},
+                "spec":{"state":"enabled","kind":"workflow","steps":[
+                    {"id":"handoff", "parallel":{"join":{"mode":"any"},"branches":[
+                        {"id":"pr_open",
+                         "default_input":fx.open_input(&fx.candidate, &fx.base_sha),
+                         "spec":{"type":"deterministic","action":"pr_open","config":{}}},
+                        {"id":"sibling",
+                         "spec":{"type":"deterministic","action":"sibling","config":{}}}
+                    ]}}
+                ]}});
+                let job = load_job_asset(&asset.to_string()).unwrap().spec;
+                let audit = tempfile::tempdir().unwrap();
+                let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                let result = execute_job_with_resume(
+                    &job,
+                    json!({"task_ids":[TASK_ID]}),
+                    RUN_ID,
+                    writer.clone(),
+                    &host,
+                    None,
+                );
+                let events = writer.events_snapshot().expect("persisted audit events");
+                let finished = |id: &str| {
+                    events
+                        .iter()
+                        .find_map(|event| {
+                            match &event.kind {
+                            orbit_types::workflow::activity_job::V2AuditEventKind::StepFinished {
+                                step_id,
+                                outcome,
+                                error_code,
+                                error_message,
+                                ..
+                            } if step_id == id => Some((
+                                outcome.clone(),
+                                error_code.clone(),
+                                error_message.clone().unwrap_or_default(),
+                            )),
+                            _ => None,
+                        }
+                        })
+                        .unwrap_or_else(|| panic!("`{id}` finished: {events:?}"))
+                };
+
+                let (outcome, code, message) = finished("pr_open");
+                assert_eq!(outcome, "error", "{message}");
+                assert_eq!(code.as_deref(), Some("pipeline_step_failed"), "{message}");
+                assert!(message.contains(reset), "{message}");
+                assert!(!message.contains("is held"), "{message}");
+                assert!(!message.contains("orbit job resume"), "{message}");
+
+                let comments = host.comments(TASK_ID);
+                assert!(
+                    comments.iter().any(|c| {
+                        c.message
+                            .contains("Pull request lookup was refused locally")
+                            && c.message.contains(reset)
+                            && !c.message.contains("is held")
+                            && !c.message.contains("resume")
+                    }),
+                    "{comments:?}"
+                );
+
+                assert_no_hold_comment(&comments);
+
+                if sibling_succeeds {
+                    assert!(
+                        result.as_ref().is_ok_and(|outcome| outcome.success),
+                        "{result:?}"
+                    );
+                    assert_eq!(finished("handoff").0, "success");
+                    continue;
+                }
+                let Err(
+                    error @ DispatchError::DeliveryRefused {
+                        action, refusal, ..
+                    },
+                ) = &result
+                else {
+                    panic!("expected a held run: {result:?}");
+                };
+                assert_eq!(action, "pr_open");
+                assert_eq!(*refusal, DeliveryRefusal::ForgeObservationUnavailable);
+                let held = error.to_string();
+                assert!(held.contains(reset), "{held}");
+                assert!(held.contains(&resume), "{held}");
+                assert_eq!(
+                    finished("handoff"),
+                    (
+                        "held".to_string(),
+                        Some(refusal.error_code().to_string()),
+                        held
+                    )
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn nested_recovery_quota_error_can_be_masked_by_any_join() {
+    nested_recovery_quota(
+        "merge_quota::nested_recovery_quota_error_can_be_masked_by_any_join",
+        true,
+    );
+}
+
+#[test]
+fn nested_recovery_quota_error_holds_when_any_join_propagates_it() {
+    nested_recovery_quota(
+        "merge_quota::nested_recovery_quota_error_holds_when_any_join_propagates_it",
+        false,
+    );
+}
+
+fn nested_recovery_quota(test: &str, sibling_succeeds: bool) {
+    isolated(test, |sandbox| {
+        let env = orbit_common::Env::capture();
+        github_quota::enable_host_guard(&env);
+        let store = GithubQuotaStore::in_data_root(&env).expect("data root");
+        let now = u64::try_from(Utc::now().timestamp()).unwrap();
+        let reset = now + 300;
+        let reset_text = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+            .unwrap()
+            .to_rfc3339();
+        let (fx, host) = fx_host(sandbox);
+        fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
+        let list_failure = fx.forge.join("pr-list-failure");
+        *locked(&host.before_scripted) = Some((
+            "test_recovery",
+            Box::new(move || {
+                std::fs::remove_file(list_failure).unwrap();
+                store.record_throttle(
+                    &GithubQuotaPolicy::default(),
+                    &github_quota::inherited_account_key(&env),
+                    github_quota::RESOURCE_GRAPHQL,
+                    &orbit_common::ProviderReadThrottle {
+                        reset_epoch_seconds: Some(reset),
+                        ..Default::default()
+                    },
+                    now,
+                );
+            }),
+        ));
+        host.script("test_recovery", json!({"recovered": true}));
+        if sibling_succeeds {
+            host.script("sibling", json!({}));
+        } else {
+            host.fail("sibling", "sibling failed");
+        }
+        let asset = json!({
+        "schemaVersion":2,"kind":"Job","metadata":{"name":"nested_recovery_quota"},
+        "spec":{"state":"enabled","kind":"workflow","steps":[
+            {"id":"handoff", "parallel":{"join":{"mode":"any"},"branches":[
+                {"id":"pr_open", "recovery_activity":"test_recovery",
+                 "default_input":fx.open_input(&fx.candidate, &fx.base_sha),
+                 "spec":{"type":"deterministic","action":"pr_open","config":{}}},
+                {"id":"sibling", "spec":{"type":"deterministic","action":"sibling","config":{}}}
+            ]}}
+        ]}});
+        let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+        let JobV2StepBody::Parallel { parallel } = &mut job.steps[0].body else {
+            panic!("parallel fixture")
+        };
+        parallel.branches[0].resolved_recovery_activity = Some(
+            load_activity_asset(
+                &json!({
+                    "schemaVersion":2,"kind":"Activity","metadata":{"name":"test_recovery"},
+                    "spec":{"type":"deterministic","description":"fixture",
+                        "action":"test_recovery","config":{}}
+                })
+                .to_string(),
+            )
+            .unwrap()
+            .spec,
+        );
+        let audit = tempfile::tempdir().unwrap();
+        let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+        let result = execute_job_with_resume(
+            &job,
+            json!({"task_ids":[TASK_ID]}),
+            RUN_ID,
+            writer.clone(),
+            &host,
+            None,
+        );
+        let events = writer.events_snapshot().expect("persisted audit events");
+        let post = events
+            .iter()
+            .find_map(|event| match &event.kind {
+                V2AuditEventKind::StepPostRecoveryAttempt {
+                    step_id,
+                    outcome,
+                    error_message,
+                    ..
+                } if step_id == "pr_open" => Some((outcome, error_message)),
+                _ => None,
+            })
+            .expect("post-recovery attempt");
+        assert_eq!(post.0, "error");
+        let diagnostic = post.1.as_deref().expect("quota diagnostic");
+        assert!(
+            diagnostic.contains("pr_open") && diagnostic.contains("quota"),
+            "{diagnostic}"
+        );
+        let branch = events
+            .iter()
+            .find_map(|event| match &event.kind {
+                V2AuditEventKind::StepFinished {
+                    step_id,
+                    outcome,
+                    error_message,
+                    ..
+                } if step_id == "pr_open" => Some((outcome, error_message)),
+                _ => None,
+            })
+            .expect("branch finished");
+        assert_eq!(branch.0, "error");
+        let message = branch.1.as_deref().expect("branch diagnostic");
+        assert!(
+            message.contains("post-recovery attempt error") && message.contains("quota"),
+            "{message}"
+        );
+        let comments = host.comments(TASK_ID);
+        assert!(
+            comments
+                .iter()
+                .any(|c| c.message.contains("handoff failed")),
+            "{comments:?}"
+        );
+        assert!(
+            comments.iter().any(|c| {
+                c.message
+                    .contains("Pull request lookup was refused locally")
+                    && c.message.contains(&reset_text)
+                    && c.message
+                        .contains(&format!("orbit run show {RUN_ID} --json"))
+                    && !c.message.contains("is held")
+                    && !c.message.contains("resume")
+            }),
+            "{comments:?}"
+        );
+        if sibling_succeeds {
+            assert!(
+                result.as_ref().is_ok_and(|outcome| outcome.success),
+                "{result:?}"
+            );
+            assert!(locked(&host.scripted_inputs).contains_key("test_recovery"));
+            assert!(!message.contains("attempt held"), "{message}");
+            assert_no_hold_comment(&comments);
+        } else {
+            let Err(
+                error @ DispatchError::DeliveryRefused {
+                    refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                    ..
+                },
+            ) = result
+            else {
+                panic!("expected held run: {result:?}")
+            };
+            let held = error.to_string();
+            assert!(
+                held.contains(&reset_text) && held.contains(&format!("orbit job resume {RUN_ID}")),
+                "{held}"
+            );
+            assert_no_hold_comment(&comments);
+            assert!(
+                events.iter().any(|event| matches!(
+                    &event.kind,
+                    V2AuditEventKind::StepFinished { step_id, outcome, .. }
+                        if step_id == "handoff" && outcome == "held"
+                )),
+                "{events:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn resumed_pr_open_quota_lookup_comment_tracks_executing_run() {
+    isolated(
+        "merge_quota::resumed_pr_open_quota_lookup_comment_tracks_executing_run",
+        |sandbox| {
+            let env = orbit_common::Env::capture();
+            github_quota::enable_host_guard(&env);
+            let store = GithubQuotaStore::in_data_root(&env).expect("data root");
+            let now = u64::try_from(Utc::now().timestamp()).unwrap();
+            let reset = now + 300;
+            let reset_text = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+                .unwrap()
+                .to_rfc3339();
+            let (fx, host) = fx_host(sandbox);
+            let worktree_run_id = RUN_ID;
+            let executing_run_id = "jrun-exec-quota";
+            host.record_run_state(worktree_run_id, orbit_types::workflow::JobRunState::Running);
+            host.record_run_state(
+                executing_run_id,
+                orbit_types::workflow::JobRunState::Running,
+            );
+            let open_input = fx.open_input(&fx.candidate, &fx.base_sha);
+            assert_eq!(open_input["job_run_id"], worktree_run_id);
+
+            // Seed an earlier attempt on the worktree owner run with both an
+            // ordinary lookup failure and a quota lookup refusal.
+            fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
+            let owner_input = {
+                let mut input = open_input.clone();
+                input["run_id"] = json!(worktree_run_id);
+                input
+            };
+            let error = execute_deterministic_action(
+                &host,
+                "pr_open",
+                &json!({}),
+                &owner_input,
+                false,
+                &HashMap::new(),
+                None,
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("HTTP 403"), "{error}");
+            let list_failure = fx.forge.join("pr-list-failure");
+            std::fs::remove_file(&list_failure).unwrap();
+            let owner_store = GithubQuotaStore::new(fx.forge.join("owner-graphql-quota"));
+            owner_store.record_throttle(
+                &GithubQuotaPolicy::default(),
+                &github_quota::inherited_account_key(&env),
+                github_quota::RESOURCE_GRAPHQL,
+                &orbit_common::ProviderReadThrottle {
+                    reset_epoch_seconds: Some(reset),
+                    ..Default::default()
+                },
+                now,
+            );
+            let error =
+                github_quota::with_scoped_guard(owner_store, GithubQuotaPolicy::default(), || {
+                    execute_deterministic_action(
+                        &host,
+                        "pr_open",
+                        &json!({}),
+                        &owner_input,
+                        false,
+                        &HashMap::new(),
+                        None,
+                    )
+                })
+                .unwrap_err();
+            assert_eq!(
+                error.private_vcs_failure().map(|failure| failure.class),
+                Some(PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused),
+                "{error}"
+            );
+            host.record_run_state(worktree_run_id, orbit_types::workflow::JobRunState::Failed);
+
+            // On the resumed run, the host guard starts clear so the first
+            // lookup hits the ordinary provider error, then step recovery
+            // triggers quota exhaustion with a new reset.
+            let fresh_reset = now + 600;
+            let fresh_reset_text =
+                chrono::DateTime::from_timestamp(i64::try_from(fresh_reset).unwrap(), 0)
+                    .unwrap()
+                    .to_rfc3339();
+            fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
+            let list_failure_hook = list_failure.clone();
+            let store_hook = store.clone();
+            let env_hook = env.clone();
+            *locked(&host.before_scripted) = Some((
+                "test_recovery",
+                Box::new(move || {
+                    std::fs::remove_file(list_failure_hook).unwrap();
+                    store_hook.record_throttle(
+                        &GithubQuotaPolicy::default(),
+                        &github_quota::inherited_account_key(&env_hook),
+                        github_quota::RESOURCE_GRAPHQL,
+                        &orbit_common::ProviderReadThrottle {
+                            reset_epoch_seconds: Some(fresh_reset),
+                            ..Default::default()
+                        },
+                        now,
+                    );
+                }),
+            ));
+            host.script("test_recovery", json!({"recovered": true}));
+            host.script("sibling", json!({}));
+            let asset = json!({
+            "schemaVersion":2,"kind":"Job","metadata":{"name":"resumed_recovery_quota"},
+            "spec":{"state":"enabled","kind":"workflow","steps":[
+                {"id":"handoff", "parallel":{"join":{"mode":"any"},"branches":[
+                    {"id":"pr_open", "recovery_activity":"test_recovery",
+                     "default_input":open_input,
+                     "spec":{"type":"deterministic","action":"pr_open","config":{}}},
+                    {"id":"sibling", "spec":{"type":"deterministic","action":"sibling","config":{}}}
+                ]}}
+            ]}});
+            let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+            let JobV2StepBody::Parallel { parallel } = &mut job.steps[0].body else {
+                panic!("parallel fixture")
+            };
+            parallel.branches[0].resolved_recovery_activity = Some(
+                load_activity_asset(
+                    &json!({
+                        "schemaVersion":2,"kind":"Activity","metadata":{"name":"test_recovery"},
+                        "spec":{"type":"deterministic","description":"fixture",
+                            "action":"test_recovery","config":{}}
+                    })
+                    .to_string(),
+                )
+                .unwrap()
+                .spec,
+            );
+            let audit = tempfile::tempdir().unwrap();
+            let (writer, _, _) = build_writer_and_sinks(audit.path(), executing_run_id);
+            let result = execute_job_with_resume(
+                &job,
+                json!({"task_ids":[TASK_ID]}),
+                executing_run_id,
+                writer,
+                &host,
+                None,
+            );
+            assert!(
+                result.as_ref().is_ok_and(|outcome| outcome.success),
+                "{result:?}"
+            );
+            assert!(locked(&host.scripted_inputs).contains_key("test_recovery"));
+
+            let resumed_cmd = format!("orbit run show {executing_run_id} --json");
+            let owner_cmd = format!("orbit run show {worktree_run_id} --json");
+            fn quota_comments<'a>(comments: &'a [TaskComment], cmd: &str) -> Vec<&'a TaskComment> {
+                comments
+                    .iter()
+                    .filter(|c| {
+                        c.message
+                            .contains("Pull request lookup was refused locally")
+                            && c.message.contains(cmd)
+                    })
+                    .collect()
+            }
+            let comments = host.comments(TASK_ID);
+            let owner_quota = quota_comments(&comments, &owner_cmd);
+            assert_eq!(owner_quota.len(), 1, "{comments:?}");
+            assert!(owner_quota[0].message.contains(&reset_text), "{comments:?}");
+            let resumed_quota = quota_comments(&comments, &resumed_cmd);
+            assert_eq!(resumed_quota.len(), 1, "{comments:?}");
+            let message = &resumed_quota[0].message;
+            assert!(message.contains(&fresh_reset_text), "{message}");
+            assert!(!message.contains(&owner_cmd), "{message}");
+            assert!(
+                !message.contains("is held") && !message.contains("resume"),
+                "{message}"
+            );
+
+            // Replaying the same refusal on the resumed attempt does not
+            // duplicate its lookup-refusal comment.
+            let replay_input = {
+                let mut input = open_input;
+                input["run_id"] = json!(executing_run_id);
+                input
+            };
+            let error = execute_deterministic_action(
+                &host,
+                "pr_open",
+                &json!({}),
+                &replay_input,
+                false,
+                &HashMap::new(),
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.private_vcs_failure().map(|failure| failure.class),
+                Some(PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused),
+                "{error}"
+            );
+            let comments_after_replay = host.comments(TASK_ID);
+            assert_eq!(
+                quota_comments(&comments_after_replay, &resumed_cmd).len(),
+                1,
+                "{comments_after_replay:?}"
+            );
+            assert_eq!(
+                quota_comments(&comments_after_replay, &owner_cmd).len(),
+                1,
+                "{comments_after_replay:?}"
+            );
         },
     );
 }
@@ -146,8 +991,7 @@ fn local_merge_quota_holds_and_reobserves_before_resending() {
                 assert!(!pr_completion_has_mutation_provenance(&history));
                 let proof = unsent_proof(&history);
                 assert_eq!(proof.pr_number, PR_NUMBER);
-                assert_eq!(proof.resource, github_quota::RESOURCE_CORE);
-                assert_eq!(proof.reset_epoch_seconds, reset);
+                assert_eq!(proof.quota(), Some((github_quota::RESOURCE_CORE, reset)));
                 assert_held_candidate(&fx, &host);
                 let reads = fx.status_reads();
                 let checks = fx.forge_state("required-checks-reads").unwrap();
@@ -546,7 +1390,7 @@ fn local_quota_refusal_of_unpinned_merge_names_graphql() {
             let history = host.history(TASK_ID);
             assert!(!pr_completion_has_mutation_provenance(&history));
             assert_eq!(
-                unsent_proof(&history).resource,
+                unsent_proof(&history).quota().unwrap().0,
                 github_quota::RESOURCE_GRAPHQL
             );
         },
@@ -639,4 +1483,174 @@ fn complete_at(
             })
         },
     )
+}
+
+#[test]
+fn local_graphql_pr_view_refusal_holds_pr_complete_only_before_mutation() {
+    isolated(
+        "merge_quota::local_graphql_pr_view_refusal_holds_pr_complete_only_before_mutation",
+        |sandbox| {
+            // No merge/auto-merge request: `pr_complete` ends held as
+            // `delivery_forge_observation_unavailable` naming the reset time,
+            // without running final recovery or calling `gh pr view`.
+            let (fx, host) = fx_host(sandbox);
+            open_for_completion(&fx, &host);
+            let calls_before = fx.forge_calls().len();
+            let now = u64::try_from(Utc::now().timestamp()).unwrap();
+            let reset = now + 300;
+            let reset_rfc3339 = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+                .unwrap()
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            let store = GithubQuotaStore::new(fx.forge.join("graphql-pr-view-quota"));
+            let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+            store.record_throttle(
+                &GithubQuotaPolicy::default(),
+                &account,
+                github_quota::RESOURCE_GRAPHQL,
+                &orbit_common::ProviderReadThrottle {
+                    reset_epoch_seconds: Some(reset),
+                    ..Default::default()
+                },
+                now,
+            );
+            host.script("setup", json!({"workspace_path": fx.repo}));
+            host.script(
+                "test_final_decision",
+                json!({
+                    "decision": "escalate", "fault": "implementer", "fault_evidence": "fixture",
+                    "diagnosis": "agent was called", "human_action": "inspect"
+                }),
+            );
+            let input = fx.complete_input();
+            let asset = json!({
+            "schemaVersion":2,"kind":"Job","metadata":{"name":"pr_view_quota_fixture"},
+            "spec":{"state":"enabled","kind":"workflow","steps":[
+                {"id":"setup","spec":{"type":"deterministic","action":"setup","config":{}}},
+                {"id":"pr_complete", "default_input":input,
+                 "spec":{"type":"deterministic","action":"pr_complete","config":{}}}
+            ]}});
+            let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+            job.final_recovery_activity = Some("test_final_decision".into());
+            job.resolved_final_recovery_activity = Some(load_activity_asset(&json!({
+                "schemaVersion":2,"kind":"Activity","metadata":{"name":"test_final_decision"},
+                "spec":{"type":"deterministic","description":"fixture",
+                    "action":"test_final_decision","config":{}}
+            }).to_string()).unwrap().spec);
+            let audit = tempfile::tempdir().unwrap();
+            let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+            let result = github_quota::with_scoped_guard(
+                store.clone(),
+                GithubQuotaPolicy::default(),
+                || {
+                    execute_job_with_resume(
+                        &job,
+                        json!({"task_ids":[TASK_ID]}),
+                        RUN_ID,
+                        writer,
+                        &host,
+                        None,
+                    )
+                },
+            );
+            let Err(DispatchError::DeliveryRefused {
+                action: held_action,
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                message,
+                ..
+            }) = &result
+            else {
+                panic!("expected ForgeObservationUnavailable hold, got {result:?}");
+            };
+            assert_eq!(held_action, "pr_complete");
+            assert!(message.contains(&reset_rfc3339), "{message}");
+            assert!(message.contains("`graphql`"), "{message}");
+            assert!(!locked(&host.scripted_inputs).contains_key("test_final_decision"));
+            assert!(
+                !fx.forge_calls()[calls_before..]
+                    .iter()
+                    .any(|call| call == "pr view" || call == "pr merge" || call == MERGE_CALL),
+                "{:?}",
+                &fx.forge_calls()[calls_before..]
+            );
+            assert_held_candidate(&fx, &host);
+
+            // With merge/auto-merge provenance in task history, keep the raw
+            // typed refusal instead of claiming no merge request was sent.
+            for operation in ["merge", "auto_merge"] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    open_for_completion(&fx, &host);
+                    let account =
+                        github_quota::inherited_account_key(&orbit_common::Env::capture());
+                    let store = GithubQuotaStore::new(fx.forge.join("graphql-mutated"));
+                    store.record_throttle(
+                        &GithubQuotaPolicy::default(),
+                        &account,
+                        github_quota::RESOURCE_GRAPHQL,
+                        &orbit_common::ProviderReadThrottle {
+                            reset_epoch_seconds: Some(reset),
+                            ..Default::default()
+                        },
+                        now,
+                    );
+                    host.apply_task_automation_update(
+                        TASK_ID,
+                        TaskAutomationUpdate {
+                            append_history: vec![
+                                TaskHistoryEntry::new(
+                                    Utc::now(),
+                                    "system",
+                                    PR_COMPLETION_MUTATION_STARTED_EVENT,
+                                )
+                                .with_note(Some(
+                                    json!({
+                                        "run_id": RUN_ID,
+                                        "operation": operation,
+                                        "pr_number": PR_NUMBER,
+                                        "head_sha": fx.candidate,
+                                    })
+                                    .to_string(),
+                                )),
+                            ],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                    let error = complete_at(&host, &fx.complete_input(), now, store).unwrap_err();
+                    let failure = error
+                        .private_vcs_failure()
+                        .unwrap_or_else(|| panic!("{operation}: expected PrivateVcs, got {error}"));
+                    assert_eq!(
+                        failure.class,
+                        PrivateVcsFailureClass::LocalGraphqlPrViewQuotaRefused,
+                        "{operation}"
+                    );
+                    let throttle = failure
+                        .read_throttle
+                        .as_ref()
+                        .expect("refusal carries throttle");
+                    assert_eq!(throttle.reset_epoch_seconds, Some(reset), "{operation}");
+                    assert!(throttle.local_core_hold.is_none(), "{operation}");
+                    assert_held_candidate(&fx, &host);
+                });
+            }
+
+            // A non-quota `gh pr view` error keeps its existing failure behavior.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = fx_host(row);
+                open_for_completion(&fx, &host);
+                quota_capacity(&fx, reset, 4000, 4000);
+                fx.script_pr_views(&["HTTP 404: pull request not found"]);
+                let store = GithubQuotaStore::new(fx.forge.join("non-quota-view"));
+                let error = complete_at(&host, &fx.complete_input(), now, store).unwrap_err();
+                let failure = error
+                    .private_vcs_failure()
+                    .unwrap_or_else(|| panic!("expected PrivateVcs, got {error}"));
+                assert_eq!(failure.class, PrivateVcsFailureClass::Other);
+                assert!(failure.read_throttle.is_none());
+                assert!(error.to_string().contains("404"), "{error}");
+                assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+            });
+        },
+    );
 }

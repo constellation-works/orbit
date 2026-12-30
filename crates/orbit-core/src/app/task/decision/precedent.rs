@@ -17,8 +17,8 @@ use std::path::PathBuf;
 
 use super::rules::{
     CorpusDecisionDocument, CorpusDigest, CorpusRuleDependency, corpus_config_digest,
-    corpus_content_digest, decision_document_slug, match_auto_decision_rule, parse_decision_rules,
-    set_rule_auto_in_markdown,
+    corpus_content_digest, decision_document_slug, dependency_name_ok, match_auto_decision_rule,
+    parse_decision_rules, set_rule_auto_in_markdown,
 };
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams;
@@ -61,12 +61,8 @@ pub(crate) fn auto_answer_from_precedent(
     let documents = read_corpus_decision_documents_at(rt.base(), &revision);
     let digests = corpus_digests_at_revision(rt.base(), &documents, &revision);
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let option_ids = request
-        .answers
-        .iter()
-        .map(|answer| answer.id.clone())
-        .collect::<Vec<_>>();
-    let Some(rule) = match_auto_decision_rule(&documents, topic, &option_ids, &today, &digests)
+    let Some((rule, answer_id)) =
+        match_auto_decision_rule(&documents, topic, &request.answers, &today, &digests)
     else {
         return Ok(request.clone());
     };
@@ -87,8 +83,8 @@ pub(crate) fn auto_answer_from_precedent(
         citations
     };
     let comment = format!(
-        "Precedent answer: rule `{}` chose option `{}` because the operator approved auto on this current rule. Citations: {citation_text}. Reverse it with `orbit decision reverse {}`, which re-opens the request.",
-        rule.id, rule.answer, request.id
+        "Precedent answer: rule `{}` chose option `{}` ({}) because the operator approved auto on this current rule. Citations: {citation_text}. Reverse it with `orbit decision reverse {}`, which re-opens the request.",
+        rule.id, answer_id, rule.answer, request.id
     );
     task::update_task_as_precedent(
         rt,
@@ -103,7 +99,7 @@ pub(crate) fn auto_answer_from_precedent(
     let resolution = DecisionResolution {
         actor: None,
         request_id: request.id.clone(),
-        answer_id: rule.answer.clone(),
+        answer_id,
         answered_by: PRECEDENT_ACTOR.to_string(),
         provenance: Some("precedent".to_string()),
         consensus_source: None,
@@ -311,6 +307,7 @@ fn ensure_operator_precedent_actor(
     let actor = actor_label.trim();
     if actor.is_empty()
         || is_automation_actor(actor)
+        || orbit_types::identity::is_unattributed_actor(actor)
         || actor == PRECEDENT_ACTOR
         || actor == MODEL_ANSWER_ACTOR
     {
@@ -390,6 +387,9 @@ fn corpus_digests_at_revision(
     for document in documents {
         for rule in parse_decision_rules(&document.markdown) {
             for dependency in rule.depends_on {
+                if !dependency_name_ok(&dependency.kind, &dependency.name) {
+                    continue;
+                }
                 if digests.iter().any(|digest: &CorpusDigest| {
                     digest.kind == dependency.kind && digest.name == dependency.name
                 }) {

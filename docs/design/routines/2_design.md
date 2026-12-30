@@ -2,7 +2,7 @@
 title: Routines — Design
 owner: claude
 created_date: 2026-07-03
-updated_date: 2026-12-23
+updated_date: 2026-12-28
 last_validated: 2026-11-25
 status: Implemented
 feature: routines
@@ -44,14 +44,14 @@ issue (a tick past its deadline, a failed most recent tick, or a missing finite 
 `orbit clock enable`, which rewrites a stale installed systemd timer if needed, restarts the timer,
 and verifies the resulting deadline.
 A disabled but active systemd timer is also `unhealthy`: status shows its runtime activity
-and any future trigger, and `orbit clock pause` stops and verifies it.
+and any future trigger, and `orbit clock disable` stops and verifies it.
 An installed unit that still invokes `orbit sweep`, or one whose program path has moved or
 been deleted, is stale; `orbit clock repair` rewrites it to this binary invoking
 `orbit clock tick` and re-registers it with the native manager. Repair is also the last
 `orbit update` convergence step, so an install at a new path repoints the unit in the same
 command that moved the binary. Repair never changes enabled/paused state: a paused clock is
 corrected on disk and left paused, which is what separates it from `enable`.
-`orbit clock pause` disables only launchd/systemd
+`orbit clock disable` disables only launchd/systemd
 scheduled invocations (surviving logout/reboot through the native per-user manager);
 it preserves routine cursors, fire history, and per-routine pauses, and a deliberate
 `orbit clock tick` is still available. `enable`
@@ -835,7 +835,7 @@ Host identity is the one genuinely host-local datum: the `[machine]` table of th
 manual repair: copy `machine_id` as `[machine] id`, `host_id` as `machine.name` and
 `task_prefix` as `machine.task_prefix` into `~/.orbit/config.toml` by hand, then delete
 `host.toml`. Beside an existing `[machine]` table, a leftover `host.toml` is ignored.
-`orbit routine init --install-clock` only installs the OS clock unit (§5). A malformed
+`orbit clock install` only installs the OS clock unit (§5). A malformed
 `[machine]` table is an error, not a fallback. The stable `id` participates in
 owner-only routine admission: a state trigger compares `owner_machine` with the local
 machine ID, and replicas classify delivery/state routines owned elsewhere as
@@ -974,9 +974,12 @@ compatibility alias remains a spelling of it, so an installed unit still invokin
 `orbit clock tick`. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
 unrelated to it.
 
-**Approved in part; slice 1 built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
+**Approved in part; slices 1, 3, 4 and 7 built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
 timed, puts cron routines first and defers other work one workspace at a time [ORB-40365]. Its
-slice 1, the timing line on every pass, is built [ORB-40838]; slices 2 to 4 are not built yet.
+slice 1, the timing line on every pass, is built [ORB-40838], as are slice 3, the forecast in
+its own run [ORB-40855], slice 4, an index rebuild that accepts a relation to a missing
+task [ORB-40854], and slice 7, routine evaluation and blocked recovery that read no finished
+tasks or runs [ORB-42507]. Slices 5 and 6, the new order, are not approved.
 
 The shipped clock, delivery/state evaluation and replica-local exceptions are
 complete: [ORB-12237] consolidated the clock, [ORB-11330] and [ORB-11331]
@@ -1006,7 +1009,7 @@ diagnostics without persisting state or dispatching work.
 - **State:** initialization inventories current eligible members in bounded pages,
   persisting scan continuation, material fingerprints, first-seen/change times
   and withheld reasons. Preparation best-effort fetches the configured branch on
-  a live tick and retains a local-ahead head or local fallback on fetch failure;
+  a live tick, once per pass for all state routines of a checkout, and retains a local-ahead head or local fallback on fetch failure;
   status and dry-run use existing refs without fetching. A member is due after
   settling for `debounce_minutes` or reaching `max_wait_minutes`. Admission rechecks
   eligibility and freezes member fingerprints/source, retry budget and deadline.
@@ -1092,7 +1095,8 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   its run state (`failed`, `timeout`, `interrupted`); a cron fire that never
   produced a run counts as `dispatch_failed`, `timed_out` or `fire_error`. The
   message never counts. Cron fires come from `routine_fires`; state, delivery
-  and condition routines from the job runs they triggered.
+  and condition routines from the job runs they triggered, among the 200 newest runs of
+  their job.
 - **Trip.** When the newest three fires since the last reset all failed with the
   same class, the sweep opens the breaker and skips the routine with reason
   `breaker_open`. One `routine_tripped` attention item per open breaker points
@@ -1143,7 +1147,7 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
 
 ## 5. Clock Integration
 
-The OS owns the wake-up; Orbit owns everything else. `orbit routine init --install-clock`
+The OS owns the wake-up; Orbit owns everything else. `orbit clock install`
 renders and installs the platform unit:
 
 - **macOS** — a launchd agent (`com.orbit.sweep`) with `StartInterval=<cadence>`. launchd also
@@ -1299,5 +1303,7 @@ owner. Delivery and state admission still require the consumer's owner machine.
 - [ORB-34938] added the `act_requested` state trigger and the seeded, disabled `act_council` routine.
 - [ORB-40365] proposes a timed, reordered scheduler pass that serves deferred workspaces first.
 - [ORB-40838] built slice 1 of that split: one timing line per scheduler pass.
+- [ORB-40854] built slice 4 of that split: an index rebuild accepts a relation to a missing task.
+- [ORB-42507] built slice 7 of that split: routine evaluation and blocked recovery no longer read finished tasks and runs.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

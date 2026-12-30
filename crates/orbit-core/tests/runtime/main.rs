@@ -25,6 +25,8 @@
 
 #[path = "../support/admission.rs"]
 mod admission_test_support;
+#[path = "../support/claim_read.rs"]
+mod claim_read;
 #[path = "../support/external_merge_fixture.rs"]
 mod external_merge_fixture;
 #[path = "../support/fixture_root.rs"]
@@ -109,11 +111,13 @@ mod decision_channel;
 mod decision_precedent;
 mod decision_raise;
 mod decision_requested;
+mod decision_resident_rule;
 mod default_catalog;
 mod delivery_holds;
 mod desktop_review_verdict;
 mod dispatch_admission;
 mod distributed_drain;
+mod doctor_dropped_credential;
 mod drain_approval;
 mod drain_cancel;
 mod drain_crew_pools;
@@ -144,6 +148,7 @@ mod host_os_routing;
 mod host_resources;
 mod host_ui_routing;
 mod human_crew_work;
+mod idle_pass_read;
 mod implement_blocker;
 mod invocation_metrics;
 mod job_failure_streak;
@@ -241,6 +246,7 @@ mod tag_instructions;
 mod task_context_comment_budget;
 mod task_delivery;
 mod task_external_merge;
+mod task_hold_fixture;
 mod task_lint_paths;
 mod task_pilot;
 mod task_pr_closure;

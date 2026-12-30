@@ -1,8 +1,8 @@
 //! Resolve write attribution independently of caller authorization.
 
 use orbit_types::identity::{
-    RecordActor, RecordActorKind, is_automation_actor, provider_for_agent_family,
-    require_canonical_agent_family,
+    RecordActor, RecordActorKind, is_automation_actor, is_session_id_digest,
+    provider_for_agent_family, require_canonical_agent_family, session_id_digest,
 };
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 
@@ -160,6 +160,12 @@ impl Host {
             {
                 return RecordActor::new(RecordActorKind::Human, label);
             }
+            if trusted_label.is_none() && self.base().actor().is_unidentified() {
+                let mut actor =
+                    RecordActor::new(RecordActorKind::Unknown, self.base().actor_label());
+                actor.os_user = self.base().actor().os_user().map(ToOwned::to_owned);
+                return actor;
+            }
             return actor_for_label(trusted_label.unwrap_or_else(|| self.base().actor_label()));
         };
         let mut actor = RecordActor::new(actor_kind, label);
@@ -167,7 +173,11 @@ impl Host {
             actor.session_id = native_session
                 .map(|(id, _)| id.clone())
                 .or_else(|| session.origin_session_id.clone())
-                .or_else(|| native_env.and_then(|env| clean(env.orbit_session_id())));
+                .or_else(|| {
+                    native_env
+                        .and_then(|env| env.orbit_session_id()?.to_str())
+                        .and_then(recorded_session_id)
+                });
         }
         actor.formation_room = agent_session.formation_room.as_deref().and_then(metadata);
         actor.seat = seat;
@@ -237,6 +247,21 @@ fn client_family(value: &str) -> Option<String> {
 
 fn family(name: Option<&str>, model: Option<&str>) -> Option<String> {
     require_canonical_agent_family(name, model).ok().flatten()
+}
+
+/// The form in which a session's ID is recorded. A UUID that holds a value the
+/// process treats as secret becomes its digest, so sessions stay apart; any
+/// other text is redacted. A value that already looks like a digest is dropped:
+/// it was copied from a record and would pass for the session it stands for.
+pub fn recorded_session_id(value: &str) -> Option<String> {
+    if is_session_id_digest(value) {
+        return None;
+    }
+    let recorded = metadata(value)?;
+    if recorded == value.trim() {
+        return Some(recorded);
+    }
+    session_id_digest(value.trim()).or(Some(recorded))
 }
 
 fn metadata(value: &str) -> Option<String> {

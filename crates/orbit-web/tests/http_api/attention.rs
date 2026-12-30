@@ -79,6 +79,19 @@ fn attention_lists_write_items_shows_card_and_runs_once_as_operator() {
                 .to_string();
             let input = item["next"]["also"][0]["input"].clone();
 
+            // `awaits` reads one party's items and counts the others.
+            let mine = json_ok(operator.get(&format!("/api/attention{WS}&awaits=operator")));
+            assert!(
+                mine["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == item_id.as_str()),
+                "{mine}"
+            );
+            let theirs = json_ok(operator.get(&format!("/api/attention{WS}&awaits=agent")));
+            assert_eq!(theirs["others"]["by_kind"]["notice_open"], 1, "{theirs}");
+
             // Read-only primary `next` refuses to open a write card (stays a command).
             let card_base = format!("/api/attention/items/{item_id}/next{WS}&kind=notice_open");
             let run_path = format!("/api/attention/items/{item_id}/next/run{WS}");
@@ -255,6 +268,17 @@ fn add_held_task(runtime: &Run, title: &str, ready_hours_ago: i64) -> String {
     id
 }
 
+/// A Claude credential the fixture admits and its servers inherit, so a macOS
+/// host adds no `claude-worker-token` warning to the attention items. Call it
+/// before the first server starts and hold the guard while the test runs.
+fn hold_worker_credential(fixture: &Fixture) -> orbit_common::test_env::ScopedEnv {
+    let config = fixture.global.join("config.toml");
+    let mut text = fs::read_to_string(&config).unwrap_or_default();
+    text.push_str("\n[execution.env]\npass = [\"HOME\", \"PATH\", \"CLAUDE_CODE_OAUTH_TOKEN\"]\n");
+    fs::write(&config, text).unwrap();
+    orbit_common::test_env::scoped([("CLAUDE_CODE_OAUTH_TOKEN", Some("fixture-worker-token"))])
+}
+
 fn operator_server(fixture: &Fixture) -> Server {
     let blank = std::ffi::OsStr::new("");
     fixture.server_with_envs(
@@ -288,6 +312,7 @@ fn attention_records_a_hold_from_the_held_task_card() {
         "attention::attention_records_a_hold_from_the_held_task_card",
         || {
             let fixture = Fixture::new();
+            let _credential = hold_worker_credential(&fixture);
             let id = add_held_task(&fixture.runtime, "Held by tag only", 3);
             let operator = operator_server(&fixture);
 
@@ -332,6 +357,7 @@ fn attention_runs_a_step_of_an_item_beyond_the_workspace_cap() {
         "attention::attention_runs_a_step_of_an_item_beyond_the_workspace_cap",
         || {
             let fixture = Fixture::new();
+            let _credential = hold_worker_credential(&fixture);
             // The item that became ready last ranks last of its severity.
             let shown = add_held_task(&fixture.runtime, "Shown, then displaced", 3);
             let operator = operator_server(&fixture);
@@ -490,6 +516,7 @@ fn attention_cause_names_a_task_of_another_workspace_by_the_id_that_reads_it() {
         "attention::attention_cause_names_a_task_of_another_workspace_by_the_id_that_reads_it",
         || {
             let fixture = Fixture::new();
+            let _credential = hold_worker_credential(&fixture);
             let owner = add_partitioned_workspace(&fixture, "awaited");
             let awaited = add_task(&owner, "Ship the schema", Vec::new());
             // One waits in the serving workspace, one in a sibling of it.
@@ -497,7 +524,7 @@ fn attention_cause_names_a_task_of_another_workspace_by_the_id_that_reads_it() {
             add_stopped_task(&add_partitioned_workspace(&fixture, "waiting"), &awaited);
             let server = fixture.server(true);
 
-            let envelope = json_ok(server.get("/api/attention?workspace=all&kind=blocked"));
+            let envelope = json_ok(server.get("/api/attention?workspace=all"));
             let items = envelope["items"].as_array().unwrap();
             assert_eq!(items.len(), 2, "{envelope}");
             for item in items {

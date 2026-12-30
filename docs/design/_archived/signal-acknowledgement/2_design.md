@@ -128,7 +128,7 @@ row, is never hidden. It stays in its list, its count and the exit status, and o
 ```json
 { "ack_id": "ack_…", "scope": "workspace", "signal": "attention:ci_red",
   "subject": "att_ci_red_…", "fingerprint": "fp_…", "reason": "flaky upstream runner, fix in ORB-…",
-  "set_by": "daniel", "since": "2026-11-24T04:00:00Z", "until": "2026-12-01T00:00:00Z",
+  "set_by": "owner", "since": "2026-11-24T04:00:00Z", "until": "2026-12-01T00:00:00Z",
   "task_id": null, "lifted_at": null }
 ```
 

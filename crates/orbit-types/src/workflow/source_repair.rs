@@ -66,7 +66,7 @@ impl PreservedPublication {
             )));
         }
         match &entry.decision {
-            Some(crate::task::TaskDecision::PreservedPublication(record)) => Ok(record.clone()),
+            Some(TaskDecision::PreservedPublication(record)) => Ok(record.clone()),
             Some(_) => Err(serde_json::Error::custom(
                 "published_owner_requeued entry carries a mismatched decision",
             )),
@@ -116,6 +116,12 @@ pub struct SourceRepairBinding {
     /// where `candidate_head_sha` is preserved when it is not on `origin/<branch>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate_ref: Option<String>,
+    /// The tip a resume held on its deferred footprint left on the
+    /// publication's local branch: the base it was set up on, to which it
+    /// renamed its own unedited run branch. Adoption may move the branch from
+    /// this tip. Absent unless such a held run proves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_resume_tip: Option<String>,
     /// Uncommitted edits the stopped source's final recovery left in its
     /// retained checkout, which the operator adopts explicitly. The successor
     /// applies these exact bytes over the candidate head. Absent unless the
@@ -274,7 +280,7 @@ fn decode_source_repair_reservation(
 ) -> Result<SourceRepairAdmission, serde_json::Error> {
     use serde::de::Error;
     match &entry.decision {
-        Some(crate::task::TaskDecision::SourceRepairReserved(record)) => Ok((**record).clone()),
+        Some(TaskDecision::SourceRepairReserved(record)) => Ok((**record).clone()),
         Some(_) => Err(serde_json::Error::custom(
             "source_repair_reserved entry carries a mismatched decision",
         )),
@@ -287,7 +293,7 @@ fn decode_source_repair_reconciliation(
 ) -> Result<SourceRepairReconciliation, serde_json::Error> {
     use serde::de::Error;
     match &entry.decision {
-        Some(crate::task::TaskDecision::SourceRepairReconciled(record)) => Ok((**record).clone()),
+        Some(TaskDecision::SourceRepairReconciled(record)) => Ok((**record).clone()),
         Some(_) => Err(serde_json::Error::custom(
             "source_repair_reconciled entry carries a mismatched decision",
         )),

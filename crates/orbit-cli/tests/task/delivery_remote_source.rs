@@ -26,6 +26,7 @@ use std::process::Command;
 
 use crate::auto_task_lifecycle_cli::{git, publish_origin_if_configured};
 use crate::isolated_cli_fixture::Fixture;
+use crate::review_after_landing_cli::retarget;
 
 const BRANCH: &str = "fixture-delivery";
 
@@ -181,14 +182,7 @@ fn baseline_named_consumer(
     publish_origin_if_configured(fixture);
     if name == REVIEW_CONSUMER {
         enable_review_crew(fixture);
-        fixture.json(&[
-            "auto-task",
-            "update",
-            name,
-            "--deliveries-landed",
-            &trigger_with_retries(60, retries).to_string(),
-            "--json",
-        ]);
+        retarget(fixture, &trigger_with_retries(60, retries));
     } else {
         fixture.json(&[
             "auto-task",
@@ -202,7 +196,7 @@ fn baseline_named_consumer(
             "--json",
         ]);
     }
-    fixture.json(&["auto-task", "toggle", name, "on", "--json"]);
+    fixture.json(&["auto-task", "enable", name, "--json"]);
     let runtime = open_runtime(fixture);
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
@@ -606,17 +600,21 @@ fn stopped_action_with_coverage(
     retries: u32,
     name: &str,
     examination_complete: bool,
-) -> (orbit_core::runtime::Run, BatchAttempt) {
+    test: &str,
+) -> Option<(orbit_core::runtime::Run, BatchAttempt)> {
     let (runtime, attempt, run_id) = admitted_action(fixture, retries, name);
     let action_id = attempt.action_id.clone().expect("admitted action");
     let mut evidence = complete_evidence(&attempt);
     evidence.examination_complete = examination_complete;
     put_coverage(fixture, &runtime, &action_id, &run_id, &evidence);
     persist_agent_summary(&runtime, &action_id);
+    if crate::confined_answer::defer_confined_answer(test) {
+        return None;
+    }
     fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "rejected", "--force", "--json",
     ]);
-    (runtime, attempt)
+    Some((runtime, attempt))
 }
 
 /// Evidence naming only the frozen commits and deliveries, as a reviewer can
@@ -788,7 +786,15 @@ fn put_coverage(
 /// without fetching and does not report the action as wedged.
 fn fetch_failure_during_evidence_verification_defers_without_spending_a_retry() {
     let fixture = Fixture::new();
-    let (runtime, _) = stopped_action_with_coverage(&fixture, 1, CONSUMER, true);
+    let Some((runtime, _)) = stopped_action_with_coverage(
+        &fixture,
+        1,
+        CONSUMER,
+        true,
+        "delivery_remote_source::remote_delivery_contracts_1",
+    ) else {
+        return;
+    };
     let before = consumer_state(&runtime);
     break_origin(&fixture);
 
@@ -814,7 +820,15 @@ fn fetch_failure_during_evidence_verification_defers_without_spending_a_retry() 
 /// health paths and adoption-refusal inspection must avoid even a failed fetch.
 fn doctor_reports_wedged_coverage_and_inspects_adoption_without_fetching() {
     let fixture = Fixture::new();
-    let (runtime, _) = stopped_action_with_coverage(&fixture, 1, REVIEW_CONSUMER, false);
+    let Some((runtime, _)) = stopped_action_with_coverage(
+        &fixture,
+        1,
+        REVIEW_CONSUMER,
+        false,
+        "delivery_remote_source::remote_delivery_contracts_1",
+    ) else {
+        return;
+    };
     let before = named_consumer_state(&runtime, REVIEW_CONSUMER);
     let remote_ref = format!("refs/remotes/origin/{BRANCH}");
     let remote = git(&fixture, &["rev-parse", &remote_ref]);
@@ -877,7 +891,15 @@ fn doctor_reports_wedged_coverage_and_inspects_adoption_without_fetching() {
 /// The stall write only moves the marker, so the settled attempt remains.
 fn diverged_history_rejects_stopped_evidence_as_source_unverifiable() {
     let fixture = Fixture::new();
-    let (runtime, _) = stopped_action_with_coverage(&fixture, 1, CONSUMER, true);
+    let Some((runtime, _)) = stopped_action_with_coverage(
+        &fixture,
+        1,
+        CONSUMER,
+        true,
+        "delivery_remote_source::remote_delivery_contracts_2",
+    ) else {
+        return;
+    };
     let before = consumer_state(&runtime);
     force_push_unrelated_history(&fixture);
 
@@ -926,14 +948,7 @@ fn enable_review_crew(fixture: &Fixture) {
 }
 
 fn retarget_review(fixture: &Fixture, max_wait_minutes: u32) {
-    fixture.json(&[
-        "auto-task",
-        "update",
-        REVIEW_CONSUMER,
-        "--deliveries-landed",
-        &trigger(max_wait_minutes).to_string(),
-        "--json",
-    ]);
+    retarget(fixture, &trigger(max_wait_minutes));
 }
 
 fn doctor_review(fixture: &Fixture) -> Value {
@@ -954,7 +969,7 @@ fn baseline_review_consumer(fixture: &Fixture, max_wait_minutes: u32) -> String 
     git(fixture, &["commit", "-m", "Disposable baseline"]);
     retarget_review(fixture, max_wait_minutes);
     fixture
-        .command(&["auto-task", "toggle", REVIEW_CONSUMER, "on"])
+        .command(&["auto-task", "enable", REVIEW_CONSUMER])
         .assert()
         .success();
     let runtime = open_runtime(fixture);

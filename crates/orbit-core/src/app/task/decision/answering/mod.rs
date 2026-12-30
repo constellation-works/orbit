@@ -13,11 +13,12 @@ mod resident;
 use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};
 use serde_json::Value;
 
-use crate::app::task::DeferredApprovalEffects;
+use crate::app::task::{DeferredApprovalEffects, DeferredTaskUpdateEffects};
 
 pub(crate) use act::{as_dashboard_press, complete_when_every_act_applied, record_act_row};
 pub(in crate::app::task) use admission::{decision_comment, ensure_request_answerable};
 pub(in crate::app::task) use fresh::{DerivedAnswer, admit_derived_answer, with_derived_answer};
+pub(super) use option::ensure_proposal_admissible;
 pub(crate) use option::option_returns_blocked_task_to_backlog;
 pub use record::answer_decision_request_as_human;
 pub(crate) use record::{
@@ -34,6 +35,9 @@ const CANDIDATE_DISCARDED_NOTE: &str = "\nCandidate discarded: the rewrite chang
 #[derive(Default)]
 struct DecisionAnswerEffects {
     deferred_approval: Option<DeferredApprovalEffects>,
+    /// Post-lock side effects (resolves and PR closure) of a task update
+    /// performed under the answer's task lock.
+    deferred_update: Option<DeferredTaskUpdateEffects>,
     requirements_rewritten: bool,
     /// The answer left a blocked owner-question task blocked because its
     /// Linux host evidence is already recorded. After this answer is saved,

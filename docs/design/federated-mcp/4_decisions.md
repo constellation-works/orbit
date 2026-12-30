@@ -2,8 +2,8 @@
 title: Federated MCP — Decisions
 owner: grok
 created_date: 2026-08-23
-updated_date: 2026-12-23
-last_validated: 2026-12-23
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Draft
 feature: federated-mcp
 doc_role: decisions
@@ -227,7 +227,7 @@ This is the same rationale as [ORB-12563] on the dashboard: an authorization sta
 
 ### Context
 
-Every `orbit mcp serve` advertised the always-on default toolset, about 40 builtin tools, and opt-in toolsets could only add to it. Manager, resident-cycle, operator-console and leaf-agent sessions all carried the same large surface. Daniel (2026-11-02): "mcp surfaces are getting too large lately" and "we may need a task that will group mcp toolsets into roles."
+Every `orbit mcp serve` advertised the always-on default toolset, about 40 builtin tools, and opt-in toolsets could only add to it. Manager, resident-cycle, operator-console and leaf-agent sessions all carried the same large surface. The owner (2026-11-02): MCP surfaces had been getting too large, and a task to group MCP toolsets into roles might be needed.
 
 ### Decision
 

@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::checks::failure::{CheckFailureClass, FailedJob};
-use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::checks::jobs;
+use crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest;
+use crate::executor::automation::vcs::operations::{self, CiCommitJobEvidence};
 
 /// What authenticating a waiter's dependency record reads through the
 /// provider adapter: the landing's host, checkout, candidate, PR, head and
@@ -20,6 +22,7 @@ pub(super) struct DependencyAuthScope<'a, H: ?Sized> {
     pub(super) head: &'a str,
     pub(super) base: &'a str,
     pub(super) deadline_ms: u64,
+    pub(super) head_jobs: &'a [CiCommitJobEvidence],
 }
 
 /// Dependency job ids a waiter's record names, parsed without trusting
@@ -157,8 +160,9 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
         head,
         base,
         deadline_ms,
+        head_jobs,
     } = *scope;
-    let roots: Vec<orbit_types::workflow::CiRerunRoot> = jobs
+    let mut roots: Vec<orbit_types::workflow::CiRerunRoot> = jobs
         .iter()
         .filter(|job| {
             job.run_id == Some(run_id)
@@ -169,14 +173,11 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
         .map(|job| {
             // The planner authenticates a stopped job only as a transient root
             // carrying its conclusion signature; a log-classified job stays flaky.
-            let classification =
-                if crate::executor::automation::vcs::checks::jobs::is_conclusion_signature(
-                    &job.signature,
-                ) {
-                    CheckFailureClass::Transient.as_str()
-                } else {
-                    "flaky"
-                };
+            let classification = if jobs::is_conclusion_signature(&job.signature) {
+                CheckFailureClass::Transient.as_str()
+            } else {
+                "flaky"
+            };
             orbit_types::workflow::CiRerunRoot {
                 job_id: job.job_id,
                 check: job.label.clone(),
@@ -185,10 +186,32 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
             }
         })
         .collect();
+    // A cancelled or timed-out optional sibling in the same workflow run is
+    // excluded from gating failure classification, but `ci.rerun_plan` checks
+    // the full run's stopped-job closure when authenticating the waiter.
+    for job in head_jobs {
+        let (Some(job_run), Some(job_id)) = (job.run_id.number(), job.job_id.number()) else {
+            continue;
+        };
+        if job_run != run_id
+            || job_id == waiter_id
+            || roots.iter().any(|root| root.job_id == job_id)
+        {
+            continue;
+        }
+        if let Some(conclusion) = jobs::concluded_stopped(job) {
+            roots.push(orbit_types::workflow::CiRerunRoot {
+                job_id,
+                check: jobs::job_label(job),
+                classification: CheckFailureClass::Transient.as_str().to_string(),
+                signature: jobs::conclusion_signature(conclusion),
+            });
+        }
+    }
     if roots.is_empty() {
         return None;
     }
-    let request = crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest {
+    let request = RerunPlanRequest {
         workspace,
         pr: pr.to_string(),
         head,

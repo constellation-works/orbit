@@ -672,19 +672,23 @@ fn unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises() {
         "{anon_err}"
     );
 
-    // One MCP session cannot exceed 5 open requests even across distinct `model` claims.
+    // One MCP session cannot exceed 5 open requests even across distinct `model`
+    // claims, nor when some records hold its ID in clear and some its digest.
+    let session = "0a7a2f0e-3c56-4a0e-9d43-6f1f6f0b7c11";
+    let digest = orbit_types::identity::session_id_digest(session).unwrap();
     let models = ["claude", "codex", "gemini", "grok", "muse"];
     let mut first_holder_id = String::new();
     let mut first_request_id = String::new();
     for (index, model) in models.iter().enumerate() {
-        let raised = call_with_session("mcp-session-a", Some(model), &targets[index]).unwrap();
+        let form = if index % 2 == 0 { session } else { &digest };
+        let raised = call_with_session(form, Some(model), &targets[index]).unwrap();
         if index == 0 {
             first_holder_id = raised["task_id"].as_str().unwrap().to_string();
             first_request_id = raised["id"].as_str().unwrap().to_string();
         }
     }
     let task_count_at_cap = task::list_task_metadata(fx.runtime.stored()).unwrap().len();
-    let session_capped = call_with_session("mcp-session-a", Some("muse"), &targets[5]).unwrap_err();
+    let session_capped = call_with_session(session, Some("muse"), &targets[5]).unwrap_err();
     assert!(
         session_capped.to_string().contains("MCP session"),
         "{session_capped}"
@@ -712,7 +716,7 @@ fn unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises() {
             },
         )
         .unwrap();
-    let reopened = call_with_session("mcp-session-a", Some("claude"), &targets[6]).unwrap();
+    let reopened = call_with_session(&digest, Some("claude"), &targets[6]).unwrap();
     assert_eq!(reopened["deduplicated"], false);
     assert_eq!(status(&fx, &first_holder_id), TaskStatus::Archived);
 }
@@ -807,6 +811,205 @@ fn the_table_decides_who_approves_and_the_floor_stays_the_operators() {
     }
 }
 
+/// [ORB-43189] An act request never marks an option as recommended once
+/// Orbit's own check refuses its act (for example, a target task moved after
+/// the raise so `moved_bindings` refuses the approval).
+fn refused_act_is_never_marked_recommended() {
+    let fx = Fixture::new();
+    let target = fx.task("Target task", "sol");
+    let holder = fx.task("Approve act", "dk");
+    let raised = raise_acts(&fx, &holder, json!([rejects(&target)])).unwrap();
+    let request_id = raised["id"].as_str().unwrap();
+
+    // While valid, option 1 is recommended and admitted.
+    let before = task::decision_request_shown(&fx.runtime, request_id, Some(&holder)).unwrap();
+    assert_eq!(before["recommended"], "1", "{before}");
+    assert_eq!(
+        before["answers"][0]["acts"][0]["card"]["admission"]["allowed"], true,
+        "{before}"
+    );
+
+    // Move the target task so the act's binding no longer holds.
+    task::update_task_as_human(
+        &fx.runtime,
+        &target,
+        TaskUpdateParams {
+            description: Some("Edited target description after raise".into()),
+            ..Default::default()
+        },
+        "dk".into(),
+    )
+    .unwrap();
+
+    let after = task::decision_request_shown(&fx.runtime, request_id, Some(&holder)).unwrap();
+    assert!(
+        after["recommended"].is_null(),
+        "refused act option must not be marked recommended: {after}"
+    );
+    assert_eq!(
+        after["answers"][0]["acts"][0]["card"]["admission"]["allowed"], false,
+        "act card dry run must report refused when binding moved: {after}"
+    );
+    assert!(
+        after["answers"][0]["acts"][0]["card"]["admission"]["denial"]
+            .as_str()
+            .is_some_and(|denial| denial.contains(&target)),
+        "denial must explain what moved: {after}"
+    );
+    let listed = task::get_task_decision_requests(&fx.runtime, &holder).unwrap();
+    let request = listed.iter().find(|r| r.id == request_id).unwrap();
+    assert_eq!(
+        request.recommended, None,
+        "decision read clears recommended on refused act"
+    );
+}
+
+fn raising_same_acts_after_bindings_move_yields_an_approvable_request() {
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let fx = Fixture::new();
+
+    // 1. Explicit holder task: target task revision moved after the raise.
+    let holder = fx.task("Withdraw design", "dk");
+    let target = fx.task("Design target", "sol");
+    let first = raise_acts(&fx, &holder, json!([rejects(&target)])).unwrap();
+    let first_id = first["id"].as_str().unwrap().to_string();
+
+    // Unchanged bindings still deduplicate to the open request.
+    let unchanged = raise_acts(&fx, &holder, json!([rejects(&target)])).unwrap();
+    assert_eq!(unchanged["deduplicated"], true, "{unchanged}");
+    assert_eq!(unchanged["id"], first_id, "{unchanged}");
+
+    // Move the target's description so the first request can no longer be approved.
+    task::update_task_as_human(
+        &fx.runtime,
+        &target,
+        TaskUpdateParams {
+            description: Some("Updated after initial act raise".into()),
+            ..Default::default()
+        },
+        "human:operator".into(),
+    )
+    .unwrap();
+    assert!(matches!(
+        approve(&fx, &first_id),
+        Err(OrbitError::DecisionRefused {
+            code: DecisionRefusalCode::RequestSuperseded,
+            ..
+        })
+    ));
+
+    // Raising the same acts again yields a fresh request the operator can approve.
+    let second = raise_acts(&fx, &holder, json!([rejects(&target)])).unwrap();
+    let second_id = second["id"].as_str().unwrap().to_string();
+    assert_eq!(second["deduplicated"], false, "{second}");
+    assert_ne!(second_id, first_id, "{second}");
+    assert_eq!(
+        task::get_decision_request(&fx.runtime, &first_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Superseded,
+        "re-raising after bindings move supersedes the stale open request"
+    );
+
+    // Raising unchanged acts against the new binding deduplicates to the fresh request.
+    let second_dup = raise_acts(&fx, &holder, json!([rejects(&target)])).unwrap();
+    assert_eq!(second_dup["deduplicated"], true, "{second_dup}");
+    assert_eq!(second_dup["id"], second_id, "{second_dup}");
+
+    let answered = approve(&fx, &second_id).unwrap();
+    assert_eq!(answered.state, DecisionRequestState::Answered);
+    assert_eq!(status(&fx, &target), TaskStatus::Rejected);
+    assert_eq!(status(&fx, &holder), TaskStatus::Done);
+
+    // 2. Task-less act raise: target moved after raise -> re-raising yields a new approvable
+    // request and retires the stale auto-filed holder.
+    let target2 = fx.task("Second design target", "sol");
+    let no_task_raise = || {
+        fx.raise(
+            "claude",
+            json!({
+                "question": "Withdraw second target?",
+                "options": [{
+                    "label": LABEL,
+                    "consequence": "Withdrawn.",
+                    "acts": [rejects(&target2)],
+                }],
+            }),
+        )
+        .unwrap()
+    };
+    let auto_first = no_task_raise();
+    let auto_first_id = auto_first["id"].as_str().unwrap().to_string();
+    let auto_first_holder = auto_first["task_id"].as_str().unwrap().to_string();
+
+    task::update_task_as_human(
+        &fx.runtime,
+        &target2,
+        TaskUpdateParams {
+            description: Some("Moved target2".into()),
+            ..Default::default()
+        },
+        "human:operator".into(),
+    )
+    .unwrap();
+    assert!(matches!(
+        approve(&fx, &auto_first_id),
+        Err(OrbitError::DecisionRefused {
+            code: DecisionRefusalCode::RequestSuperseded,
+            ..
+        })
+    ));
+
+    let auto_second = no_task_raise();
+    let auto_second_id = auto_second["id"].as_str().unwrap().to_string();
+    assert_eq!(auto_second["deduplicated"], false, "{auto_second}");
+    assert_ne!(auto_second_id, auto_first_id, "{auto_second}");
+    assert_eq!(status(&fx, &auto_first_holder), TaskStatus::Archived);
+
+    let auto_dup = no_task_raise();
+    assert_eq!(auto_dup["deduplicated"], true, "{auto_dup}");
+    assert_eq!(auto_dup["id"], auto_second_id, "{auto_dup}");
+
+    let answered2 = approve(&fx, &auto_second_id).unwrap();
+    assert_eq!(answered2.state, DecisionRequestState::Answered);
+    assert_eq!(status(&fx, &target2), TaskStatus::Rejected);
+
+    // 3. Setting binding moved (`orbit.config.set`): re-raising yields a fresh approvable request.
+    let config_holder = fx.task("Update setting", "dk");
+    let config_act = act(
+        "orbit.config.set",
+        json!({
+            "key": "pr.labels",
+            "value": "[\"auto\"]",
+            "old_value": "[\"manual\"]",
+        }),
+    );
+    let cfg_first = raise_acts(&fx, &config_holder, json!([config_act.clone()])).unwrap();
+    let cfg_first_id = cfg_first["id"].as_str().unwrap().to_string();
+
+    // Change the setting on disk so the recorded `old_value` binding moves
+    // from `[]` to `["manual"]`.
+    let cfg_path = fx.repo.join(".orbit/config.toml");
+    let mut cfg_text = std::fs::read_to_string(&cfg_path).unwrap();
+    cfg_text.push_str("\n[pr]\nlabels = [\"manual\"]\n");
+    std::fs::write(&cfg_path, cfg_text).unwrap();
+    assert!(matches!(
+        approve(&fx, &cfg_first_id),
+        Err(OrbitError::DecisionRefused {
+            code: DecisionRefusalCode::RequestSuperseded,
+            ..
+        })
+    ));
+
+    let cfg_second = raise_acts(&fx, &config_holder, json!([config_act])).unwrap();
+    let cfg_second_id = cfg_second["id"].as_str().unwrap().to_string();
+    assert_eq!(cfg_second["deduplicated"], false, "{cfg_second}");
+    assert_ne!(cfg_second_id, cfg_first_id, "{cfg_second}");
+    let cfg_answered = approve(&fx, &cfg_second_id).unwrap();
+    assert_eq!(cfg_answered.state, DecisionRequestState::Answered);
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     four_approved_acts_run_in_order_and_complete_the_holder,
@@ -819,6 +1022,8 @@ crate::scenario_table!(
     a_no_task_single_option_raise_files_holder_adds_leave_it_deduplicates_and_completes,
     unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises,
     the_table_decides_who_approves_and_the_floor_stays_the_operators,
+    refused_act_is_never_marked_recommended,
+    raising_same_acts_after_bindings_move_yields_an_approvable_request,
 );
 
 #[cfg(unix)]

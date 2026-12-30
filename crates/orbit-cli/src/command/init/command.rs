@@ -17,6 +17,7 @@ use super::prompt_stdin;
 use super::registered_workspaces::{WorkspaceSeed, seed_registered_workspaces};
 use crate::command::{CommandOut, CommandOutput, Payload};
 use crate::entry::resolved::Resolved;
+use crate::output::common::sink;
 
 const MAX_MACHINE_NAME_ATTEMPTS: usize = 4;
 
@@ -80,15 +81,11 @@ impl InitCommand {
                 "host preparation skipped; `orbit doctor providers` reports readiness",
             ))
         } else {
-            orbit_cmd::linux_host::prepare(
-                self.non_interactive,
-                crate::output::common::sink::stderr_is_terminal(),
-                env,
-            )
-            .map(|reason| LinuxSandboxReadiness {
-                status: LinuxSandboxStatus::Ready,
-                reason,
-            })
+            orbit_cmd::linux_host::prepare(self.non_interactive, sink::stderr_is_terminal(), env)
+                .map(|reason| LinuxSandboxReadiness {
+                    status: LinuxSandboxStatus::Ready,
+                    reason,
+                })
         }
     }
 
@@ -506,7 +503,7 @@ fn prompt_machine_name() -> Result<String, OrbitError> {
         Some(name) => format!("Machine name [{name}]: "),
         None => "Machine name: ".to_string(),
     };
-    let stderr = crate::output::common::sink::stderr();
+    let stderr = sink::stderr();
     let mut output = stderr.lock();
     collect_machine_name(&prompt, default, &mut output, |prompt, output| {
         prompt_stdin::read_trimmed_line(prompt, output).map_err(prompt_io_to_orbit)
@@ -551,7 +548,7 @@ where
 }
 
 fn prompt_task_prefix() -> Result<String, OrbitError> {
-    let stderr = crate::output::common::sink::stderr();
+    let stderr = sink::stderr();
     let mut output = stderr.lock();
     collect_task_prefix(&mut output, |prompt, output| {
         prompt_stdin::read_trimmed_line(prompt, output).map_err(prompt_io_to_orbit)

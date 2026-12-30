@@ -13,9 +13,9 @@ by default) from this catalog, disabled, except any you deleted (see
 
 In an existing workspace, `orbit workspace sync` or `orbit workspace init` turns
 off a `host-health` no operator configured (file still holds Orbit's bytes and
-no `orbit auto-task toggle` set its flag); `orbit init` leaves existing files
+no `orbit auto-task enable` or `disable` set its flag); `orbit init` leaves existing files
 alone. After a toggle or file edit, that choice wins:
-`orbit auto-task toggle host-health on` keeps it on. Only the workspace owner
+`orbit auto-task enable host-health` keeps it on. Only the workspace owner
 mints it; a replica never does.
 
 For ongoing selection and reconciliation, follow [Seeding policy](configuration-layers.md#seeding-policy):

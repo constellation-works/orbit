@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## 0.64.0 - 2026-12-30
+
+Upgrade the owner and every follower that share work to 0.64.0 together. The store schema (123) and workspace layout (13) do not change, but an older version cannot read some new records.
+
+### Breaking
+
+- **Command names**: `job run`, `routine init --install-clock`, `routine init`, `clock pause`, `experiment create|delete`, `auto-task delete|toggle`, `agents`, `log tail` -> use `run job`, `clock install`, `clock install --dry-run`, `clock disable`, `experiment add|remove`, `auto-task remove|enable|disable`, `agent`, `log`; old names warn for one release ([ORB-42692])
+- **Plugin named `agent`**: the name is now reserved -> rename the plugin ([ORB-42692])
+- **Reading a task**: `orbit.task.show` without `fields` returns the newest 20 history rows and a short pilot receipt -> request `fields: ["history"]` or `["comments"]` ([ORB-41827])
+- **Stopping a shipped review**: agents can no longer switch one off or waive its failed batch -> an operator does it, or approves an `orbit` act ([ORB-42512])
+- **Editing a shipped review**: agents may only tighten it or run it more often -> an operator runs `orbit auto-task update <name>` ([ORB-42758])
+- **Linked pull requests**: an older version cannot settle a task whose link records the new fields -> upgrade every host before linking this way ([ORB-41497])
+- **Resumed source repairs**: an older version cannot read a task repaired after a resume held on file locks -> upgrade every host and do not downgrade ([ORB-42769])
+- **Holds on proposals**: taking an approval-hold tag off a proposed task through `orbit tool run`, MCP or an act -> an operator uses `orbit task update` or the dashboard ([ORB-42310])
+- **Closing without a landing**: closing a reviewed task with nothing landed fails without a reason -> pass `--lands-nothing "<reason>"` ([ORB-40883])
+- **Rust: run failures**: `TaskDecision::RunTransition` gains `failure`, and `MissingLauncher` moves to `orbit_types::task` -> use `..` in patterns and update imports ([ORB-41863])
+
+### Highlights
+
+- **Answer from For you**: The dashboard's For you page says what each answer does, marks whether it can be undone and who recommends it, and takes your answer in place. ([ORB-43250])
+- **Where a delivery stands**: A task's Delivery section shows what stands between it and landing. A "Waiting for you" pill, and an optional pull request label, mark work that needs only your approval. ([ORB-42835])
+- **GitHub limits hold a delivery**: When GitHub's quota runs out while a pull request is being completed, the delivery is held and can continue after the limit resets. ([ORB-42825])
+- **A hold stops the merge**: A hold set on a task while its delivery is running now also keeps it from merging. After you release the hold, a pull request with one task lands on its own; a batch or a local delivery does not continue in this version. Merge it by hand, then approve its tasks. ([ORB-43666])
+- **One name per command**: Each command now has a single name, and help pages group commands by what they do. Old names still work for one release and tell you the new one. ([ORB-42692])
+- **Closing work that never landed**: Marking a reviewed task done now tells you when nothing landed, and asks for a reason before closing it. ([ORB-40883])
+- **Plugin grants cover the code**: A plugin's grant now covers every file in its folder. If a file changes, the plugin stops until you run `orbit plugin enable`. ([ORB-40900])
+
 ## 0.63.0 - 2026-12-28
 
 Upgrade the owner and every follower that share work to 0.63.0 together. The store moves from schema 120 to 123 and the workspace layout stays at 13, so 0.62.0 can still read and write a store that has moved. `orbit update` finishes the workspace you run it in. For the others, run `orbit migrate --confirm` in each workspace and then `orbit workspace sync --all` once on each host, so that Orbit's own jobs and auto-tasks match the new version.

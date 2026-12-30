@@ -1,6 +1,7 @@
 use std::io::Write;
 
 use super::{clear_inherited_authority, host_load, orphan_watchdog};
+use crate::process::{OwnedChild, bounded};
 
 /// How long [`run_child_test`] lets a re-executed child test go without
 /// printing anything before it kills the child and fails.
@@ -289,8 +290,8 @@ pub fn run_child_test_within(
         .stdin(std::process::Stdio::null())
         .stdout(create(&stdout_path))
         .stderr(create(&stderr_path));
-    crate::process::bounded::isolate_process_group(command);
-    let mut child = crate::process::OwnedChild::from_spawned(
+    bounded::isolate_process_group(command);
+    let mut child = OwnedChild::from_spawned(
         command
             .spawn()
             .unwrap_or_else(|error| panic!("spawn child test `{test_name}`: {error}")),

@@ -191,15 +191,26 @@ full. After the run ends, the receipt reads as the last run and keeps the
 icon. A start that returned neither has no icon, and its receipt shows only the
 run and its link.
 
-A replica whose `workflow.required_validation_commands` or
-`review.baseline_commands` differ from the owner's gets a validation-gate
-`Warning:` that names each list that differs. Its remedy is in that same icon:
-copy the owner's values into this replica's `.orbit/config.toml`, then start a
-new pull; `orbit config get` on the owner prints them.
+A replica whose `workflow.required_validation_commands`,
+`review.baseline_commands` or owner-decided `pr.*` settings differ from the
+owner's gets a `Warning:` that names each setting that differs. Each claim
+captures the owner's values and its leaf uses those; the replica's own apply
+only to a claim from an older owner. To clear the warning, copy the owner's
+values into the replica's `.orbit/config.toml` and start a new pull. Read the
+values on the owner, one key at a time:
 
-`orbit doctor` on the replica reports the same comparison for the latest
-drain. An owner on an older build reports no gates, and its warning says to
-upgrade the owner or make the same copy. The
+```bash
+orbit config get workflow.required_validation_commands
+orbit config get review.baseline_commands
+orbit config get pr.title_template
+```
+
+`orbit doctor` on the replica reports the same comparison for the latest drain
+in its `pull-gates` check. Older records report less: if the owner reports no
+validation gates, the warning says to upgrade the owner or make the same copy,
+and no setting is compared. If a drain recorded no owner `pr.*` settings (from
+an older owner or follower build), it compares at most `pr.required_fields`
+beside the two command lists; no warning does not show that the others match. The
 [distributed drain guide](/how-to/distributed-drain/#how-it-fits-together)
 describes why a replica runs the owner's checks.
 
@@ -315,6 +326,17 @@ effective value with what the key accepts and the value underneath it, the
 source of the value (**Default**, **Unset**, **Workspace**, **Global**, or
 **Environment**), and **Edit**. A key you cannot change here shows
 **Read-only** with the reason.
+
+The muted line beneath a row's effective value shows its accepted form and
+lower-layer values. Only a lower-layer list of rules is summarized by its
+entry count; other lower-layer values, including key/value tables, are
+printed in full on the row. **Edit** opens the full values at each layer
+and the value you would get if the setting were removed.
+
+Table values show their first three rules in the row, with **N more** for the
+rest. A rule with a long path list has its own **N more paths** disclosure
+after the first three paths. This per-rule disclosure is separate from the
+outer **N more** control for the remaining rules.
 
 Routines, auto-task definitions, and the workspace registry (`base_branch`,
 `ship_mode`) are not editable here; **Workflow** shows the registry values

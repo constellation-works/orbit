@@ -236,10 +236,9 @@ older proofs once.
 
 [ORB-16825] repaired freshness checks after older writers change task types.
 Repair retains the existing bounded best-effort policy: a read-only registry,
-unreadable bundle, or refused rebuild (for example, a dangling relation) can
-leave the defect projection stale. Fix unresolved edges or restore their
-targets; `orbit doctor` identifies them. An envelope or unresolved-target change
-re-admits a refused repair. The shipped entry remains additive; no schema or
+unreadable bundle, or refused rebuild (for example, a relation cycle) can
+leave the defect projection stale. A relation to a missing task does not refuse
+the rebuild [ORB-40854]. An envelope change re-admits a refused repair. The shipped entry remains additive; no schema or
 writer floor changes are required for this reader-side freshness check.
 
 A registry whose ledger is newer than the binary is decided from its record,

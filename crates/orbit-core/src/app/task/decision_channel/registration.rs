@@ -263,5 +263,10 @@ fn valid_human_label(human: &str) -> Result<String, OrbitError> {
             "'{human}' is an automation actor, not a human; a decision channel must speak for a human whose writes count as human decisions"
         )));
     }
+    if orbit_types::identity::is_unattributed_actor(&human) {
+        return Err(OrbitError::InvalidInput(format!(
+            "'{human}' is not a human actor; a decision channel must speak for a human whose writes count as human decisions"
+        )));
+    }
     Ok(human)
 }

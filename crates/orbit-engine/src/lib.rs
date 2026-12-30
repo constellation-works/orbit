@@ -79,8 +79,8 @@ pub use context::{
     UnlockedPathValidation, ValidatedTree, VcsEnvironment, WORKFLOW_RUN_FAILED_EVENT,
     WORKFLOW_RUN_INTERRUPTED_EVENT, WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorkerClaim,
     WorktreeGcTaskLookup, admit_published_completion_observation, baseline_red_hold_update,
-    blocked_workflow_failure_update, blocked_workflow_interruption_update,
-    blocked_workflow_owner_signoff_update,
+    blocked_workflow_failure_update, blocked_workflow_held_update,
+    blocked_workflow_interruption_update,
 };
 pub use context::{
     CompletionPollWait, Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RunSettings,
@@ -88,6 +88,9 @@ pub use context::{
 pub use executor::automation::ci::log_signature as ci_log_signature;
 pub use executor::automation::ci::run_event as ci_run_event;
 pub use executor::automation::execute_action as execute_deterministic_action;
+pub use executor::automation::merge_clearance::{
+    MergeClearance, clear_merge, held_merge_refusal, unread_task_refusal,
+};
 pub use executor::automation::review::normalize_review_decision;
 pub use executor::automation::vcs::candidate::claim::CandidateCheckout;
 pub use executor::automation::vcs::candidate::claim::{
@@ -96,7 +99,6 @@ pub use executor::automation::vcs::candidate::claim::{
 };
 pub use executor::automation::vcs::git::BaseSyncMode;
 pub use executor::automation::vcs::is_mutating_private_vcs_operation;
-pub use executor::automation::vcs::landing_wait_gate_cleared;
 pub use executor::automation::vcs::pr;
 pub use executor::automation::vcs::review_gate;
 pub use executor::automation::vcs::run_private_operation as run_private_vcs_operation;
@@ -106,18 +108,24 @@ pub use executor::automation::vcs::{
     DependencyDeliveryScan, KnownRedUnconfirmed, PullRequestStatus, WORKTREE_IDENTITY_INPUT_KEYS,
     WorktreeGcOptions, WorktreeGcResult, baseline_hold_status, capture_uncommitted_diff,
     classify_owed_rollup_context, classify_rollup_context, collect_worktrees,
-    compose_squash_merge_message, fetch_remote_base, judge_light_delivery,
+    compose_squash_merge_message, delivery_commit, fetch_remote_base, judge_light_delivery,
     paths_have_unresolved_adoption_conflicts, recorded_baseline_hold_status, review_skip_decision,
     run_deferral_probe, run_worktree_has_reclaim_output, run_worktree_paths,
     undelivered_dependency_for_admission, validate_claim_new_paths, verify_claimed_known_red,
     verify_claimed_known_red_base, verify_refreshed_head_from_base,
 };
-pub use executor::automation::vcs::{MergedBaseRefresh, verify_merged_base_refresh};
+pub use executor::automation::vcs::{
+    HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh,
+};
+pub use executor::automation::vcs::{
+    MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,
+    merged_pull_completion_hold,
+};
 pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_MERGE};
 pub use executor::automation::vcs::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };
-pub use executor::automation::vcs::{candidate_commit_completion_hold, candidate_completion_hold};
+pub use executor::automation::vcs::{landing_merged_past_head, landing_wait_gate_cleared};
 pub use orbit_agent::{ANTIGRAVITY_THIRD_PARTY_FAMILIES, provider_supports_continuity};
 
 #[cfg(test)]

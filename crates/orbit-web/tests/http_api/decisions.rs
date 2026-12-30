@@ -837,3 +837,219 @@ fn governed_decision_answers_require_operator_and_missing_is_not_found() {
         },
     );
 }
+
+/// A request final recovery stored is shown with short words, whenever it was
+/// opened. The words of anyone else, and of a closed request, stay.
+#[test]
+fn only_final_recoverys_own_answers_are_shown_in_short_words() {
+    isolated(
+        "decisions::only_final_recoverys_own_answers_are_shown_in_short_words",
+        || {
+            let fixture = Fixture::new();
+            let runtime = &fixture.runtime;
+            let server = fixture.server(true);
+            for (raised_by, id, label, shown) in [
+                ("final_recovery", "done", "Done — requeue", "Try again"),
+                ("final_recovery", "done", "Requeue the task", "Try again"),
+                (
+                    "final_recovery",
+                    "done",
+                    "Requeue the task (candidate is discarded)",
+                    "Try again",
+                ),
+                (
+                    "final_recovery",
+                    "dismiss",
+                    "Keep blocked",
+                    "Leave it stopped",
+                ),
+                ("final_recovery", "1", "Keep blocked", "Keep blocked"),
+                (
+                    "final_recovery",
+                    "done",
+                    "Requeue on crew x",
+                    "Requeue on crew x",
+                ),
+                ("block_triage", "dismiss", "Keep blocked", "Keep blocked"),
+            ] {
+                let mut request = blocked_task_with_request(runtime, label);
+                request.id = format!("{}-own", request.id);
+                request.raised_by = raised_by.into();
+                request.answers[0].id = id.into();
+                request.answers[0].label = label.into();
+                orbit_core::test_support::EngineHost::new(runtime)
+                    .apply_task_automation_update(
+                        &request.task_id,
+                        TaskAutomationUpdate {
+                            append_history: vec![request.history_entry("system")],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                let read = super::support::json_ok(server.get(&format!(
+                    "/api/decisions/{}?task_id={}",
+                    request.id, request.task_id
+                )));
+                let answer = &read["answers"][0];
+                assert_eq!(answer["label"], shown, "{raised_by} {id}: {read}");
+                let kept = answer["consequence"] == request.answers[0].consequence.as_str();
+                assert_eq!(kept, label == shown, "{read}");
+                let sentence = answer["consequence"].as_str().unwrap();
+                assert_eq!(
+                    sentence.ends_with("The reviewed candidate is discarded."),
+                    label.contains("discarded"),
+                    "{read}"
+                );
+            }
+        },
+    );
+}
+
+/// [ORB-43189] Answering a superseded, expired or already-answered request
+/// returns its typed refusal code, `GET /api/decisions/{id}` reports the
+/// closed state so the dashboard can reload or dismiss the card, and open
+/// listings no longer return it.
+#[test]
+fn stale_decision_answers_report_closed_state_over_http() {
+    isolated(
+        "decisions::stale_decision_answers_report_closed_state_over_http",
+        || {
+            let fixture = Fixture::new();
+            let runtime = &fixture.runtime;
+            let server = fixture.server(true);
+
+            // 1) Superseded request: moving the blocked task back to backlog
+            //    supersedes its block-triage request.
+            let superseded = blocked_task_with_request(runtime, "Superseded decision");
+            task::update_task_as_human(
+                runtime,
+                &superseded.task_id,
+                task::TaskUpdateParams {
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+                "operator".into(),
+            )
+            .unwrap();
+            error_code(
+                server.send(
+                    "POST",
+                    &format!("/api/decisions/{}/answer", superseded.id),
+                    json!({"answer": "dismiss"}),
+                ),
+                400,
+                "request_superseded",
+            );
+            let shown_sup = super::support::json_ok(server.get(&format!(
+                "/api/decisions/{}?task_id={}",
+                superseded.id, superseded.task_id
+            )));
+            assert_eq!(shown_sup["state"], "superseded", "{shown_sup}");
+
+            // 2) Expired request: past `expires_at`.
+            let expired_task = task::add_task(
+                runtime,
+                TaskAddParams {
+                    title: "Expired decision".into(),
+                    status: Some(TaskStatus::Blocked),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let blocked_at = task::get_task_history(runtime.stored(), &expired_task.id)
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|entry| entry.to_status == Some(TaskStatus::Blocked))
+                .unwrap()
+                .at;
+            let mut expired = DecisionRequest::new(
+                expired_task.id.to_string(),
+                DecisionGate::BlockTriage,
+                vec![DecisionAnswer {
+                    risk_tier: Default::default(),
+                    id: "dismiss".into(),
+                    label: "Keep blocked".into(),
+                    consequence: "Leave blocked".into(),
+                    option: None,
+                    acts: Vec::new(),
+                }],
+                DecisionBinding::BlockEpisode {
+                    episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+                },
+                "block_triage".into(),
+                chrono::Utc::now() - chrono::Duration::hours(48),
+            );
+            expired.expires_at = chrono::Utc::now() - chrono::Duration::hours(1);
+            orbit_core::test_support::EngineHost::new(runtime)
+                .apply_task_automation_update(
+                    &expired_task.id,
+                    TaskAutomationUpdate {
+                        append_history: vec![expired.history_entry("system")],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            error_code(
+                server.send(
+                    "POST",
+                    &format!("/api/decisions/{}/answer", expired.id),
+                    json!({"answer": "dismiss"}),
+                ),
+                400,
+                "request_expired",
+            );
+            let shown_exp = super::support::json_ok(server.get(&format!(
+                "/api/decisions/{}?task_id={}",
+                expired.id, expired.task_id
+            )));
+            assert_eq!(shown_exp["state"], "expired", "{shown_exp}");
+
+            // 3) Already answered request: second answer returns
+            //    `request_superseded` naming already answered, and `show`
+            //    reports `state: "answered"`.
+            let answered = blocked_task_with_request(runtime, "Answered decision");
+            let first = super::support::json_ok(server.send(
+                "POST",
+                &format!("/api/decisions/{}/answer", answered.id),
+                json!({"answer": "dismiss"}),
+            ));
+            assert_eq!(first["request"]["state"], "answered", "{first}");
+            let second_body = error_code(
+                server.send(
+                    "POST",
+                    &format!("/api/decisions/{}/answer", answered.id),
+                    json!({"answer": "dismiss"}),
+                ),
+                400,
+                "request_superseded",
+            );
+            assert!(
+                second_body["error"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains("already answered")),
+                "{second_body}"
+            );
+            let shown_ans = super::support::json_ok(server.get(&format!(
+                "/api/decisions/{}?task_id={}",
+                answered.id, answered.task_id
+            )));
+            assert_eq!(shown_ans["state"], "answered", "{shown_ans}");
+
+            // None of the three closed requests appear in open decision listings.
+            let open = super::support::json_ok(server.get("/api/decisions"));
+            let open_ids: Vec<&str> = open["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|item| item["id"].as_str())
+                .collect();
+            for closed_id in [&superseded.id, &expired.id, &answered.id] {
+                assert!(
+                    !open_ids.contains(&closed_id.as_str()),
+                    "closed request {closed_id} must not appear in open listing: {open_ids:?}"
+                );
+            }
+        },
+    );
+}

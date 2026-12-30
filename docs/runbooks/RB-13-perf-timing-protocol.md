@@ -161,7 +161,7 @@ Check `state_distributions` in `snapshot-manifest.json` before relying on a snap
 
 For a linked reftable checkout, `snapshot` keeps the shared ref stack and reconstructs the selected `HEAD` and per-worktree refs in the standalone copy. Selected per-worktree reflog history is not retained.
 
-The snapshot also copies `task_bundle_bindings` rows (and their `workspace_bindings` rows) for tasks another workspace registers that a kept relation targets, and nothing else of that workspace. Without them, `ws_orbit`'s 791 cross-partition relations read as dangling and `doctor`'s `task-relations` check blocks an index rebuild, unlike live.
+The snapshot also copies `task_bundle_bindings` rows (and their `workspace_bindings` rows) for tasks another workspace registers that a kept relation targets, and nothing else of that workspace. These rows preserve target-registration metadata for cross-partition relations in the snapshot. Without them, `ws_orbit`'s 791 cross-partition relations appear dangling in the snapshot even though they resolve in the live store. A task-index rebuild can still index a dangling relation as written.
 
 #### Index and bundle consistency
 

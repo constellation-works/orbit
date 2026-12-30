@@ -24,6 +24,7 @@ use super::output::{
 use super::support::attach_bound_workspace_identity;
 use crate::command::{Block, CommandOut, Payload};
 use crate::output::common::color::{Domain, bold, dimmed, text};
+use crate::output::common::record_actor;
 use crate::output::common::timestamp::{short_utc, short_utc_str};
 
 pub(super) fn render(input: &Map<String, Value>, outcome: Outcome) -> CommandOut {
@@ -309,9 +310,7 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     if !context_files.is_empty() {
         let _ = writeln!(out, "{} {}", bold("Context:"), context_files.join(", "));
     }
-    let creator = task
-        .get("actor")
-        .and_then(crate::output::common::record_actor::read_actor);
+    let creator = task.get("actor").and_then(record_actor::read_actor);
     for (label, key) in [
         ("Created By:", "created_by"),
         ("Created By Model:", "created_by_model"),
@@ -642,10 +641,7 @@ fn artifact_label(artifact: &Value) -> String {
         .and_then(Value::as_u64)
         .unwrap_or_default();
     let mut label = format!("{} ({}, {size} bytes)", part("path"), part("media_type"));
-    if let Some(actor) = artifact
-        .get("actor")
-        .and_then(crate::output::common::record_actor::read_actor)
-    {
+    if let Some(actor) = artifact.get("actor").and_then(record_actor::read_actor) {
         let _ = write!(label, " · {}", actor);
     }
     label

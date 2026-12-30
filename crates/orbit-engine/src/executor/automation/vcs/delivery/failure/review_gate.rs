@@ -246,6 +246,7 @@ pub(super) fn preserve_review_gate_candidate<
             // Only the escalation that blocks names its run in the note.
             status_decision: (event == REVIEW_GATE_EVENT).then(|| TaskDecision::RunTransition {
                 run_id: run_id.to_string(),
+                failure: None,
             }),
             append_comments: vec![TaskComment {
                 actor: None,

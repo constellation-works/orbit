@@ -120,9 +120,7 @@ impl DecisionGate {
     /// raised them.
     pub fn approval_answers(&self) -> Vec<DecisionAnswer> {
         let approved = match self {
-            Self::ProposedApproval => {
-                "Approve the proposed task; it goes through task-pilot screening like a CLI approval."
-            }
+            Self::ProposedApproval => "Orbit checks the task, then it can start.",
             Self::ReviewApproval => "Approve the task in review.",
             Self::BlockTriage
             | Self::PilotAdmission

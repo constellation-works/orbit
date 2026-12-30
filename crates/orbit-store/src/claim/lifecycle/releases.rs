@@ -6,6 +6,7 @@ use super::codec::{FRICTION, RELEASE_BUDGET_WINDOW_HOURS};
 use super::{decode, decode_state};
 use crate::claim::TaskCoordination;
 use crate::contract::*;
+use crate::repository::task_bundle;
 
 impl TaskCoordination {
     /// The task history entry naming the candidate a claim's settlement
@@ -275,7 +276,7 @@ impl TaskCoordination {
         &self,
         task_id: &str,
     ) -> Result<orbit_types::task::Task, OrbitError> {
-        Ok(crate::repository::task_bundle::task_from_bundle(
+        Ok(task_bundle::task_from_bundle(
             self.boundary.read_bundle(task_id)?,
         ))
     }
@@ -322,8 +323,7 @@ impl TaskCoordination {
             return Ok(());
         };
         let bundle_dir = self.boundary.bundle_path(task_id)?;
-        let Some(path) =
-            crate::repository::task_bundle::resolve_v2_artifact_file_path(&bundle_dir, &file.blob)?
+        let Some(path) = task_bundle::resolve_v2_artifact_file_path(&bundle_dir, &file.blob)?
         else {
             return Ok(());
         };

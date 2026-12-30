@@ -45,7 +45,10 @@ struct ForgeState {
 }
 
 #[derive(Default)]
-pub(super) struct LandingForge(Mutex<ForgeState>);
+pub(super) struct LandingForge(
+    Mutex<ForgeState>,
+    Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+);
 
 impl LandingForge {
     fn delivery(number: u64, task: &str) -> ForgePullRequest {
@@ -151,6 +154,12 @@ impl TaskPrForge for LandingForge {
         _repo_root: &Path,
         number: u64,
     ) -> Result<Option<MergedPullRequest>, OrbitError> {
+        if let Some((entered, resume)) = self.1.lock().unwrap().take() {
+            entered.send(()).unwrap();
+            resume
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .expect("writer acquired the task lock while landing observation waited");
+        }
         Ok(self.0.lock().unwrap().merged.get(&number).cloned())
     }
 
@@ -480,6 +489,52 @@ fn a_repeated_landing_settles_a_merge_whose_reply_was_lost_without_merging_again
 }
 
 #[test]
+fn resident_done_observes_landing_without_holding_the_task_lock() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::landing::resident_done_observes_landing_without_holding_the_task_lock",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let forge = Arc::new(LandingForge::default());
+    let (_, run) = live_cycle(&mut fx, &forge, &["merge"]);
+    let task = review_task(&fx, &[PR]);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+    *forge.1.lock().unwrap() = Some((entered_tx, resume_rx));
+    let runtime = fx.runtime.clone();
+    let task_for_writer = task.clone();
+    fx.as_cycle_agent(&run, || {
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(move || {
+                entered_rx
+                    .recv_timeout(std::time::Duration::from_secs(20))
+                    .unwrap();
+                let result = task::update_task_as_human(
+                    &runtime,
+                    &task_for_writer,
+                    TaskUpdateParams {
+                        description: Some("Changed during observation".into()),
+                        ..Default::default()
+                    },
+                    "human:fixture".into(),
+                );
+                resume_tx.send(()).unwrap();
+                result.unwrap();
+            });
+            let result = mark_done(&fx, &task);
+            writer.join().unwrap();
+            let error = result.expect_err("a changed task invalidates the landing observation");
+            assert!(
+                error.contains("changed while landing was observed"),
+                "{error}"
+            );
+        });
+    });
+    assert_eq!(status(&fx, &task), TaskStatus::Review);
+}
+
+#[test]
 fn a_cycle_cannot_call_a_task_done_while_its_pull_request_is_open() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::landing::a_cycle_cannot_call_a_task_done_while_its_pull_request_is_open",
@@ -511,6 +566,7 @@ fn a_cycle_cannot_call_a_task_done_while_its_pull_request_is_open() {
     // No open pull request, no objection: this guard only holds a task back
     // while one is open.
     let no_pr = review_task(&fx, &[]);
+    crate::external_merge_fixture::land_commit_naming(&fx.runtime, &no_pr);
     fx.as_cycle_agent(&run, || mark_done(&fx, &no_pr)).unwrap();
     assert_eq!(status(&fx, &no_pr), TaskStatus::Done);
 

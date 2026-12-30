@@ -2,17 +2,17 @@
 title: Plugins — Decisions
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-12-12
-last_validated: 2026-11-15
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: plugins
 doc_role: decisions
 type: design
-summary: "Plugins — Decisions: why an exact-file write grant may follow a final symlink inside the worktree, a deliberate departure from STD-05 §R7, why plugin and skill schemas without a known $schema stay Draft 7, and why program symlinks require explicit consent to follow"
+summary: "Plugins — Decisions: why an exact-file write grant may follow a final symlink inside the worktree, a deliberate departure from STD-05 §R7, why plugin and skill schemas without a known $schema stay Draft 7, why program symlinks require explicit consent to follow, and why a grant covers the plugin's folder while a changed program outside it is only reported, a deliberate departure from STD-05 §R21"
 tags: [plugins]
 paths: ["crates/orbit-tools/**"]
 related_features: [plugins]
-related_artifacts: [ORB-25145, ORB-31382, ORB-32088]
+related_artifacts: [ORB-25145, ORB-31382, ORB-32088, ORB-40900]
 ---
 
 # Plugins — Decisions
@@ -92,8 +92,54 @@ Program grants without follow consent remain pinned.
 Cost: Followed calls resolve the recorded link and take the namespace lock to publish
 the current grant and host link. An MCP session needs a new sandbox when the target changes.
 
+## A grant covers the files in the plugin's folder
+
+**Recorded:** 2026-12 · [ORB-40900]
+**Code anchors:** `crates/orbit-runtime/src/host/plugin/content.rs::verify_installed_files`, `crates/orbit-runtime/src/host/plugin/content.rs::InstalledFileGuard`, `crates/orbit-tools/src/plugin/tree_digest.rs::plugin_tree_digest`
+
+### Context
+
+STD-05 §R21 binds a grant to a digest of everything that decides what runs under it: the
+approved file, every file loaded with it, and the program that executes it unless the running
+user cannot write there. Orbit bound a grant to `plugin.yaml` only. Three ways were weighed:
+
+- **Strict.** Every changed file or program stops the plugin until a person grants it again,
+  also after `orbit plugin upgrade` or an update of a program such as `canon`.
+- **Report only.** Every change is reported and nothing stops.
+- **The middle way.** Orbit's own commands count as approval of the files they install, any
+  other change to the folder stops the plugin, and a changed program outside it is reported.
+
+### Decision
+
+The operator chose the middle way. Orbit records a digest of every file in the plugin's
+folder in the grant witness at install, upgrade and enable, and compares the folder with it
+at load and before each call. A mismatch makes the plugin inactive and names both digests.
+`orbit plugin add` and `upgrade` grant the new files when the plugin asks for no more
+permissions and its previous files were granted (or its legacy record had no file digest and
+the plugin was enabled), and say that the code changed. Dashboard re-enable does not grant
+files. A plugin granted before this keeps running until
+its next grant, and `orbit doctor` asks for one.
+
+Two parts of STD-05@4 §R21 are not met, recorded as a waiver in `canon.toml`:
+
+- A program outside the folder, such as one in `~/.cargo/bin`, that the running user can
+  write is reported by `orbit doctor` when it changes, not refused.
+- The files are compared just before the backend starts, not run from the verified bytes, so
+  a file changed in the short moment between the two still runs once.
+
+### Consequences
+
+Changed code no longer runs under an old grant unnoticed, and an ordinary upgrade or a
+program update needs no extra step. Moving `canon` and `scribe` to a folder only root can
+write would remove the first part of the waiver.
+
+Cost: Each load and each call reads and hashes the whole plugin folder, measured at 1 to 11 ms
+per plugin. A plugin that writes in its own folder switches itself off and must use its state
+directory instead.
+
 ## Task References
 
+- [ORB-40900] — bound a grant to a digest of every file in the plugin's folder.
 - [ORB-32088] — added per-program consent to follow a PATH symlink.
 - [ORB-25145] — extended the exact-file write grant to a workspace root file that is a symlink inside the worktree, with the spawn-time re-check and conformance file creation.
 - [ORB-31382] — upgraded `jsonschema` to 0.64 and kept Draft 7 for schemas without a known `$schema`.

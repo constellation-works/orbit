@@ -8,7 +8,9 @@ question: "what do I run before I hand off a change, and why did a check fail?"
 
 # Validation and CI
 
-Before you hand off a change, run `make ci-guards` and `cargo fmt --all -- --check`, plus `make ci-lint-affected` when a workspace crate changed. Then run the tests of the behavior you changed. The required pull request checks run the full suite, so no local full-suite run is required.
+Before you hand off a change, run `make ci-guards` and `cargo fmt --all -- --check`, plus `make ci-lint-affected` when a workspace crate changed. Then run the tests of the behavior you changed.
+
+On macOS, keep `CARGO_TARGET_DIR` outside `/tmp`, `/private/tmp` and `/private/var/folders`. Confined processes may write those system scratch folders, so tests that expect writes there to be refused can fail. The required pull request checks run the full suite, so no local full-suite run is required.
 
 Handoff is the point where you pass a finished change on for review and delivery. When a check fails, find it in the sections below: each names where its output and its fix are.
 
@@ -144,7 +146,7 @@ orbit-common emits no matching page. Its `Env` type is a `#[doc(hidden)]` alias 
 The deny is correct and stays. Do not add a sandbox policy or test exception for it.
 
 1. Record that run as `not_run`, quoting the `EPERM` denial and the exit status. Never describe it as passed.
-2. Name its evidence in the execution summary: the hosted Linux CI documentation step. That is the `Check / Clippy / Test` job's format, Clippy and documentation step (`scripts/ci/ci-guardrails.sh --checks`). It runs the same warnings-denied `cargo doc` over the whole workspace.
+2. Name its evidence in the execution summary: the hosted Linux CI documentation step. That is the `Check / Clippy / Test` job's format, Clippy and documentation step (`scripts/ci/ci-guardrails.sh --checks-core`). It runs the same warnings-denied `cargo doc` over the whole workspace.
 
 <a id="affected-test-selection"></a>
 
@@ -213,7 +215,7 @@ A failure is pre-existing when the same tests also fail with the same errors on 
 
 1. Extract the base under `.orbit/tmp/`, for example `git archive <base> | tar -x -C .orbit/tmp/base`.
 2. Refresh the extracted files' timestamps.
-3. Give the replay its own `CARGO_TARGET_DIR`. Any path works; the `orbit update` fixtures copy the tested binary to their own `target/debug/orbit`.
+3. Give the replay its own `CARGO_TARGET_DIR`. On macOS, put it outside `/tmp`, `/private/tmp` and `/private/var/folders`. Confinement allows writes to those system scratch folders, so tests expecting those writes to be refused can fail. The `orbit update` fixtures copy the tested binary to their own `target/debug/orbit`.
 4. Set `GIT_CEILING_DIRECTORIES` to `.orbit/tmp`, so its fixtures cannot find the surrounding checkout.
 5. Replay only the failing tests, not the whole selection, in one of two ways:
    - hand the candidate's summary `selection` back with `failing_tests` added ([validation summary](validation-evidence.md#report-a-selection-the-validation-summary));
@@ -252,7 +254,9 @@ Every guard-pool mode needs PyYAML, whatever the self-test selection. The auto-t
 | `--static` | `make ci-guards`, and the hosted `Docs guards` job for docs-only changes | Yes |
 | `--guards-core` | The hosted `CI guardrails` job, for other changes | Yes |
 | Full | `make ci` | Yes |
-| `--checks` | The hosted `Check / Clippy / Test` job, which runs no guard pool | No |
+| `--checks-core` | The hosted `Check / Clippy / Test` job, which runs no guard pool | No |
+| `--checks-apple` | The hosted `Apple target check` job, which runs no guard pool | No |
+| `--checks` | Local runs of both parts | No |
 | `--guards-qa` | The hosted `CI QA guardrails` route | Keeps its existing gate |
 
 The selected fixture self-tests, the verified-download fixture included, need PyYAML too. The standalone local workflow YAML linter may still warn and skip without it. That optional boundary never substitutes for the mandatory selected fixtures.
@@ -344,34 +348,42 @@ A claim already admitted keeps the list its admission captured, which is never r
 
 ## Checks that do not run on your pull request
 
-Four workflows run outside the required PR checks. None of their checks is required.
+Five workflows run outside the required PR checks. None of their checks is required.
 
 | Workflow | When it runs | Check names |
 |---|---|---|
-| macOS (`ci-macos.yml`) | `agent-main` and `main` pushes | `macOS Clippy (informational)` and `macOS Sandbox` |
+| macOS (`ci-macos.yml`) | [Only on request](#run-the-mac-checks) | `macOS Clippy (informational)` and `macOS Sandbox` |
+| macOS desktop (`desktop-macos.yml`) | [Only on request](#run-the-mac-checks) | `Desktop check (macos-latest)` |
 | CodeQL (`codeql.yml`) | `main` pushes, and daily on `agent-main` | `Analyze (actions)`, `Analyze (javascript-typescript)` and `Analyze (rust)` |
 | Website | Pull requests that change `website/**`, `CHANGELOG.md` or the website workflow, and `main` pushes with the same paths | `Check and build` |
 | Security review trial (`security-review-record.yml`) | Pull request events on `agent-main` and `main`; [it blocks nothing](hosted-ci.md#read-the-security-review-trial) | `Record trial decision`, and the status `Security review (trial)` |
 
-The macOS and CodeQL workflows do not run on pull requests. GitHub's hosted-runner concurrency was the merge bottleneck. A failure there becomes a repair task, as a CodeQL alert does.
+CodeQL does not run on pull requests, and the Mac checks run only on request, because GitHub's hosted-runner concurrency was the merge bottleneck. A failure on `agent-main` becomes a repair task, as a CodeQL alert does.
 
 The check names stay stable. The historical `informational` label does not weaken Clippy: the job runs `make ci-lint` and fails on errors.
 
-`scripts/ci/check-ci-macos.sh` requires the workflow to run on `agent-main` pushes. It keeps the exact target and filter listings and the validation of native execution evidence.
+`scripts/ci/check-ci-macos.sh` requires that `ci-macos.yml` can be started by hand and never runs on a push. It keeps the exact target and filter listings and the validation of native execution evidence.
 
-### Why a commit has no macOS or CodeQL run
+### Run the Mac checks
 
-Push runs of `ci-macos.yml` and `codeql.yml` share one group per branch, with cancellation off. One run executes and one waits, and a newer push replaces the waiting run. So an intermediate commit can get no macOS run, while the newest commit always does.
+GitHub gives the organization only a few Mac runners, so no push and no ordinary pull request starts a Mac job. There are two ways to ask for one:
 
-A `workflow_dispatch` of `ci-macos.yml` keeps a group per run, so later pushes do not replace it. `codeql.yml` uses one group per ref for push, schedule and dispatch, still with cancellation off.
+- **Label the pull request `mac-ci`.** Do it for a change to Mac-only code, and for the version pull request of a release. The label itself starts nothing: it counts from the next push, or when the pull request is reopened. `desktop-macos.yml` also needs a change under its paths.
+- **Start it by hand on a branch**, for a result at once or for [a release](../../RELEASING.md#9b-confirm-the-test-jobs-ran-on-the-release-commit): `gh workflow run ci-macos.yml --ref <branch>`, and the same with `desktop-macos.yml`. A manual run has a group of its own, so nothing replaces it.
+
+Without the label the checks report as skipped. **Only a completed green run on the exact commit counts, never a skipped one**: a pull request that loses the label and is reopened shows skipped jobs even after a red run.
+
+### Why a commit has no CodeQL run
+
+`codeql.yml` uses one group per ref for push, schedule and dispatch, with cancellation off. One run executes and one waits, and a newer push replaces the waiting run. So an intermediate commit can get no run, while the newest commit always does.
 
 #### Docs-only pushes skip the heavy jobs
 
-A docs-only push skips a workflow's heavy jobs when its parent already has a successful completed run of the same workflow. Those are both macOS build jobs, or all three CodeQL analysis jobs. The parent's result still covers the unchanged code.
+A docs-only push skips all three CodeQL analysis jobs when its parent already has a successful completed run of them. The parent's result still covers the unchanged code.
 
 A push that changes any non-docs path, or a docs-only push whose parent has no such proof, starts those jobs. `workflow_dispatch` and CodeQL's daily schedule always run every job.
 
-A docs-only `agent-main` tip therefore has no macOS result from the push. The dispatch route under [Get a completed result for a chosen agent-main SHA](hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) gives that SHA one. A dispatch run is not docs-scoped.
+The dispatch route under [Get a completed result for a chosen agent-main SHA](hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) gives a chosen SHA its own result. A dispatch run is not docs-scoped.
 
 Required-check settings are managed separately, in the repository's provider rules.
 

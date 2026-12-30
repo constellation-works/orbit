@@ -58,7 +58,8 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use orbit_common::governance::task::{
-    TASK_ID_WIRE_ALIAS, normalize_task_id_alias, task_id_alias_conflict_error,
+    TASK_ID_WIRE_ALIAS, artifact_get_write_target_route, normalize_task_id_alias,
+    task_id_alias_conflict_error,
 };
 use orbit_common::{Env, OrbitError, RemoteToolCode};
 use orbit_types::task::{MAX_TASK_ARTIFACT_CONTENT_BYTES, media_type_for_artifact_path};
@@ -117,6 +118,9 @@ const TASK_SHOW_PAGE_FIELDS: [&str; 4] = [
 ];
 
 /// The fields a claimed worker's `orbit.task.artifact.get` may carry.
+///
+/// Write-target names such as `out` stay off this list. Their refusal names
+/// the field and the registry's inline-result and CLI export recovery.
 const GET_FIELDS: [&str; 3] = ["id", "path", "model"];
 
 /// The fields a claimed worker's `orbit.notice.post` may carry.
@@ -414,7 +418,7 @@ fn local_owner_scope(
             Ok(false)
         }
         GET => {
-            accept_task_fields(object, &GET_FIELDS)?;
+            accept_artifact_get_fields(object)?;
             let path = canonical_artifact_path(object)?;
             if super::review::is_review_artifact(&path) {
                 require_claimed_task(object, binding)?;
@@ -570,22 +574,78 @@ fn refuse_unaccepted_field(
     allowed: &[&str],
     allow_task_id_alias: bool,
 ) -> Result<(), OrbitError> {
+    match unaccepted_field(object, allowed, allow_task_id_alias) {
+        Some(field) => Err(unaccepted_field_error(field, allowed, None)),
+        None => Ok(()),
+    }
+}
+
+/// Accept [`GET_FIELDS`] for a claimed artifact read [ORB-42493].
+///
+/// A recognized write-target field stays off the allowlist. The refusal names
+/// that field and appends the same inline-result and CLI `--out` recovery the
+/// ordinary artifact registry returns. Every other extra field keeps the
+/// field-list refusal. When a request holds both, the write target takes the
+/// refusal wherever it sits in the request, so an unrelated field cannot hide
+/// the recovery [ORB-42541].
+pub(super) fn accept_artifact_get_fields(object: &Map<String, Value>) -> Result<(), OrbitError> {
+    if object.contains_key("id") && object.contains_key(TASK_ID_WIRE_ALIAS) {
+        return Err(task_id_alias_conflict_error());
+    }
+    let unaccepted = unaccepted_fields(object, &GET_FIELDS, true);
+    let target = unaccepted
+        .iter()
+        .copied()
+        .find_map(|field| artifact_get_write_target_route(field).map(|route| (field, route)));
+    match (target, unaccepted.first().copied()) {
+        (Some((field, route)), _) => Err(unaccepted_field_error(field, &GET_FIELDS, Some(route))),
+        (None, Some(field)) => Err(unaccepted_field_error(field, &GET_FIELDS, None)),
+        (None, None) => Ok(()),
+    }
+}
+
+/// The first request field that `allowed` does not accept, in request order.
+fn unaccepted_field<'a>(
+    object: &'a Map<String, Value>,
+    allowed: &[&str],
+    allow_task_id_alias: bool,
+) -> Option<&'a str> {
+    unaccepted_fields(object, allowed, allow_task_id_alias)
+        .first()
+        .copied()
+}
+
+/// Every request field that `allowed` does not accept, in request order.
+fn unaccepted_fields<'a>(
+    object: &'a Map<String, Value>,
+    allowed: &[&str],
+    allow_task_id_alias: bool,
+) -> Vec<&'a str> {
     let accepts_task_id = allow_task_id_alias && allowed.contains(&"id");
-    let Some(field) = object.keys().find(|key| {
-        let key = key.as_str();
-        !allowed.contains(&key) && !(accepts_task_id && key == TASK_ID_WIRE_ALIAS)
-    }) else {
-        return Ok(());
-    };
+    object
+        .keys()
+        .map(String::as_str)
+        .filter(|name| {
+            !(allowed.contains(name) || (accepts_task_id && *name == TASK_ID_WIRE_ALIAS))
+        })
+        .collect()
+}
+
+fn unaccepted_field_error(field: &str, allowed: &[&str], recovery: Option<&str>) -> OrbitError {
     let accepted = allowed
         .iter()
         .map(|name| format!("`{name}`"))
         .collect::<Vec<_>>()
         .join(", ");
-    Err(OrbitError::InvalidInput(format!(
+    let mut message = format!(
         "a claimed worker's brokered request does not accept `{field}`; accepted fields are \
          {accepted}"
-    )))
+    );
+    if let Some(recovery) = recovery {
+        message.push_str("; ");
+        message.push_str(recovery);
+    }
+    OrbitError::InvalidInput(message)
 }
 
 /// Check a claimed worker's `orbit.task.show` request, of any task in the
@@ -728,7 +788,7 @@ pub(in crate::adapter::command::dispatch) fn execute_brokered(
     let review = matches!(tool, GET | PUT) && super::review::is_review_artifact(&path);
     let binding = claim_binding(runtime, run, review)?;
     if tool == GET {
-        accept_task_fields(object, &GET_FIELDS)?;
+        accept_artifact_get_fields(object)?;
     }
     if review {
         // Another task's review artifacts are outside the claim for every

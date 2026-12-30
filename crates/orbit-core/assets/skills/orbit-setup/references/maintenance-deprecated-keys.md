@@ -22,7 +22,7 @@ boolean value is rewritten in place and the key kept.
 
 | Key | Becomes | Recognized until |
 |---|---|---|
-| `operation.review_policy` | `before-pr` sets `review.timing = "before_pr"` (deprecated but works; prefer `before_landing` or `off`). `after-landing` and `none` turn neither review on; after-landing review is the `delivery-code-review` auto-task's flag: `orbit auto-task toggle delivery-code-review on` or `off`. A `[review]` table in the same file wins. | None stated |
+| `operation.review_policy` | `before-pr` sets `review.timing = "before_pr"` (deprecated but works; prefer `before_landing` or `off`). `after-landing` and `none` turn neither review on; after-landing review is the `delivery-code-review` auto-task's flag: `orbit auto-task enable delivery-code-review` or `orbit auto-task disable delivery-code-review`. A `[review]` table in the same file wins. | None stated |
 | `operation.review_minutes` | `review.minutes`, now one candidate's limit, not a lineage total | None stated |
 | `operation.review_crew` | `workflow.purpose_crews.review`, same crew or pool | None stated |
 | `workflow.final_recovery_crews` | `workflow.purpose_crews.final_recovery`, same pool | None stated |
@@ -98,6 +98,6 @@ Two groups outside the tables need their own step:
    ```bash
    orbit doctor --problems      # no retired-config-keys warning should appear
    orbit config show --all      # loads with no deprecation or unknown-key warning
-   orbit agents --help          # `ladder` is not listed
+   orbit agent --help          # `ladder` is not listed
    orbit visual                 # reports an unrecognized subcommand
    ```

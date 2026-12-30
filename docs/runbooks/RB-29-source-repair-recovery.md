@@ -37,6 +37,7 @@ orbit run show <run-id>
 |---|---|
 | A reservation was saved, but no run was admitted, because the plan was empty or a placeholder. | [A source-repair reservation stranded before run admission](#a-source-repair-reservation-stranded-before-run-admission) |
 | A published delivery or repair run was cancelled, superseded, or held for its footprint. | [A cancelled published source repair](#a-cancelled-published-source-repair) |
+| An explicit source repair held before its `pr_open` step succeeded, for example on GitHub quota. Inspection refuses it. | [An explicit source repair held before `pr_open` succeeded](../config/30-validation-holds.md#an-explicit-source-repair-held-before-pr_open-succeeded) |
 | A repair attempt already linked to the published head stopped before it changed anything, for example because its crew could not start. | [A stopped repair attempt on the same published head](#a-stopped-repair-attempt-on-the-same-published-head) |
 
 ## A source-repair reservation stranded before run admission
@@ -135,6 +136,8 @@ If the task now names a newer replacement, inspection records the stopped succes
 
 If a repair publishes a new head on the original PR and is then cancelled while its task is still in review, inspect the cancelled repair run with the command above, using its `id`. Then submit the fresh binding with a new `request_key` and a diagnosis of the remaining work. This authorizes another attempt.
 
+Inspection needs the cancelled run's successful `pr_open` checkpoint. A cancelled repair run that pushed without one is refused with `source lacks pr_open evidence`.
+
 Requests for an already reserved published head are refused. Cancelled attempts keep their charge against the shared per-PR repair budget.
 
 ### A requeue that kept its publication
@@ -180,6 +183,8 @@ The new run adopts the same branch and PR and revalidates the candidate from scr
 After a confirmed source-repair replacement push, publication can wait for PR metadata that still names the previous head. The wait is bounded: three re-reads, five seconds apart, or 15 seconds in total. Settling only reads. It cannot push again or create a PR.
 
 A later exact candidate read can reconcile an exhausted wait without repeating the push. Inspect the task history's `source_repair_publication_observed` entries to see the waits and convergence.
+
+If GitHub quota refuses the read, the run waits for the reset and continues from the pushed head. Leave it running. See [waiting for GitHub quota](./RB-51-source-repair-recovery-checks.md#waiting-for-github-quota).
 
 If publication refuses the PR identity after pushing, inspect the task history's `source_repair_publication_refused` entries. A diagnostic record does not authorize a retry, a replacement PR, a merge or a change in completion policy. Reconcile it against the reservation and the exact publication before any further operator action. The refusal still forbids creating or replacing the PR. [RB-51](./RB-51-source-repair-recovery-checks.md#refused-pr-identity) lists the fields each record holds.
 

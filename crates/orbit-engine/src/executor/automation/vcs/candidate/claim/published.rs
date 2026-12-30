@@ -10,6 +10,7 @@ use crate::executor::automation::vcs::git::{git_output, git_success, slug};
 use crate::executor::automation::vcs::pr::{
     DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status,
 };
+use crate::executor::automation::vcs::{checks, git};
 
 /// Resolve one accepted revision in the *owner's* checkout, fetching it first
 /// when the object only exists on the remote [ORB-12500].
@@ -20,6 +21,21 @@ use crate::executor::automation::vcs::pr::{
 /// Both owner-side consumers — handoff acceptance here and the landing
 /// attempt — resolve accepted revisions through this one rule.
 pub(in crate::executor::automation::vcs) fn observe_accepted_revision(
+    process_env: &dyn VcsEnvironment,
+    workspace_path: &Path,
+    accepted: &SourceRevision,
+    label: &str,
+    context: &str,
+) -> Result<SourceRevision, OrbitError> {
+    let observed = read_accepted_revision(process_env, workspace_path, accepted, label, context)?;
+    match tree_difference(&observed, accepted, label, context) {
+        Some(difference) => Err(OrbitError::Execution(difference)),
+        None => Ok(observed),
+    }
+}
+
+/// Read one accepted revision's commit and tree from the owner's checkout.
+fn read_accepted_revision(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     accepted: &SourceRevision,
@@ -39,19 +55,31 @@ pub(in crate::executor::automation::vcs) fn observe_accepted_revision(
             ],
         );
     }
-    let observed = revision(process_env, workspace_path, &accepted.commit).map_err(|error| {
+    revision(process_env, workspace_path, &accepted.commit).map_err(|error| {
+        let detail = match error {
+            OrbitError::Execution(detail) => detail,
+            other => other.to_string(),
+        };
         OrbitError::Execution(format!(
-            "{context}: {label} commit {} is not readable in the owner checkout: {error}",
+            "{context}: {label} commit {} is not readable in the owner checkout: {detail}",
             accepted.commit
         ))
-    })?;
-    if observed.tree != accepted.tree {
-        return Err(OrbitError::Execution(format!(
+    })
+}
+
+/// How a commit that was read disagrees with the accepted handoff's tree.
+fn tree_difference(
+    observed: &SourceRevision,
+    accepted: &SourceRevision,
+    label: &str,
+    context: &str,
+) -> Option<String> {
+    (observed.tree != accepted.tree).then(|| {
+        format!(
             "{context}: {label} commit {} has tree {} but the accepted handoff recorded {}",
             accepted.commit, observed.tree, accepted.tree
-        )));
-    }
-    Ok(observed)
+        )
+    })
 }
 
 /// The owner's independent observation of a *published* candidate [ORB-12500].
@@ -104,27 +132,28 @@ pub fn verify_handoff_pull_request_head(
     workspace: &Path,
     candidate: &HandoffCandidate,
     status: &PullRequestStatus,
-) -> Result<(), OrbitError> {
-    crate::executor::automation::vcs::checks::verify_published_base_update(
-        process_env,
-        workspace,
-        candidate,
-        status,
-    )?;
-    observe_accepted_revision(
-        process_env,
-        workspace,
-        &candidate.candidate,
-        "candidate",
-        "handoff verification",
-    )?;
-    observe_accepted_revision(
-        process_env,
-        workspace,
-        &candidate.base,
-        "base",
-        "handoff verification",
-    )?;
+) -> Result<(), checks::HandoffHeadVerificationError> {
+    // Delivery callers of the base-update proof keep its typed delivery
+    // refusal, so a proven difference is classified here.
+    let pin = DeliveryPin::pinned(
+        &candidate.source_branch,
+        &candidate.base_branch,
+        &candidate.candidate.commit,
+    );
+    if let Some(difference) = pin.reported_branch_difference(status) {
+        return Err(checks::HandoffHeadVerificationError::Mismatch(difference));
+    }
+    checks::verify_published_base_update(process_env, workspace, candidate, status)?;
+    for (accepted, label) in [
+        (&candidate.candidate, "candidate"),
+        (&candidate.base, "base"),
+    ] {
+        let context = "handoff verification";
+        let observed = read_accepted_revision(process_env, workspace, accepted, label, context)?;
+        if let Some(difference) = tree_difference(&observed, accepted, label, context) {
+            return Err(checks::HandoffHeadVerificationError::Mismatch(difference));
+        }
+    }
     Ok(())
 }
 
@@ -172,7 +201,7 @@ fn observe_published<H: HostEnvironment + ?Sized>(
         &submitted.candidate.commit,
     );
     if accepted && status.head_sha.as_deref() != Some(&submitted.candidate.commit) {
-        crate::executor::automation::vcs::checks::verify_published_base_update(
+        checks::verify_published_base_update(
             &host.run_settings().execution.delivery,
             workspace_path,
             submitted,
@@ -224,7 +253,7 @@ fn observe_published<H: HostEnvironment + ?Sized>(
         "base",
         &context,
     )?;
-    if !crate::executor::automation::vcs::git::is_ancestor(
+    if !git::is_ancestor(
         &host.run_settings().execution.delivery,
         workspace_path,
         &base.commit,

@@ -2,7 +2,7 @@ use orbit_types::plugin::escape_terminal_control;
 use serde_json::Value;
 
 use crate::command::{CommandOut, Payload};
-use crate::output::common::render;
+use crate::output::common::{record_actor, render};
 
 pub(super) fn record_payload(value: &Value) -> CommandOut {
     if !value.is_object() {
@@ -13,7 +13,7 @@ pub(super) fn record_payload(value: &Value) -> CommandOut {
         format!("ID: {}", safe_field(value, "id")),
         format!("Status: {}", safe_field(value, "status")),
     ];
-    if let Some(actor) = crate::output::common::record_actor::read_actor(&value["actor"]) {
+    if let Some(actor) = record_actor::read_actor(&value["actor"]) {
         lines.push(format!(
             "Reported by: {}",
             escape_terminal_control(&actor.to_string())

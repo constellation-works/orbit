@@ -195,10 +195,16 @@ pub mod test_support {
 
     #[cfg(unix)]
     use crate::adapter::command::RunDispatch;
+    use crate::app::routine::{
+        RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
+    };
     use crate::app::routine::{SweepContext, run_sweep_pass};
     use crate::app::run;
+    use crate::app::task;
     use crate::app::task::ci_sweep_resolution::{CiSweepResolution, refuse_resolved_repair};
     use crate::app::task::pilot::feasibility_rules_digest;
+    /// Fail this thread's next managed auto-task manifest digest write.
+    use crate::migrate::tool_name::plugin_manifest_publish_hook as publish_hook;
     use crate::runtime::host_signal::FixedHostSignals;
     #[cfg(unix)]
     use crate::runtime::plugin::broker::PluginBroker;
@@ -245,8 +251,6 @@ pub mod test_support {
         with_decision_dkim_resolver, with_decision_raise_checkpoint,
         with_handoff_landing_lock_probe, with_handoff_landing_merge_checkpoint,
     };
-    /// Fail this thread's next managed auto-task manifest digest write.
-    use crate::migrate::tool_name::plugin_manifest_publish_hook as publish_hook;
     /// Fail this thread's next plugin-manifest digest record as a store error.
     pub use crate::migrate::tool_name::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;
     pub use crate::migrate::tool_name::plugin_manifest_publish_hook::{
@@ -317,10 +321,6 @@ pub mod test_support {
     /// Run a competing plugin migration before this thread publishes a manifest.
     pub use publish_hook::with_plugin_manifest_publish_hook;
 
-    use crate::app::routine::{
-        RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
-    };
-
     /// The workspace handle a fixture seeds and inspects directly, beneath
     /// the `Core` its server is given.
     pub type FixtureRuntime = crate::runtime::Run;
@@ -349,6 +349,12 @@ pub mod test_support {
         id: &str,
     ) -> Result<(), orbit_common::OrbitError> {
         refuse_resolved_repair(runtime, id)
+    }
+
+    /// Why a resident may not settle `request`, by the rule its answers and
+    /// its delivery recovery both read.
+    pub fn resident_triage_refusal(request: &orbit_types::task::DecisionRequest) -> Option<String> {
+        task::resident_triage_refusal(request)
     }
 
     /// Delivery repository identity reads on this thread.
@@ -398,15 +404,12 @@ pub mod test_support {
         runtime: &crate::runtime::Run,
         run: orbit_engine::PluginBrokerRun,
     ) -> Result<PluginBroker, orbit_common::OrbitError> {
-        use crate::runtime::plugin::broker::PeerAnchor;
-        let peer = orbit_common::process::ancestry::process_start_key(std::process::id())
-            .ok_or_else(|| orbit_common::OrbitError::Execution("test process has exited".into()))?;
         let run_id = run.run_id.clone();
         let dispatch = RunDispatch::new(runtime.clone(), run);
         let broker = runtime
             .host()
             .plugin_broker(&run_id, std::sync::Arc::new(dispatch))?;
-        broker.bind_anchor(PeerAnchor::Ancestor(peer));
+        broker.bind_own_process()?;
         Ok(broker)
     }
 

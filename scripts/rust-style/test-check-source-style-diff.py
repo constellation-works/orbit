@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the source-style diff gate on seeded Rust fixtures in scratch repositories."""
 
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -19,6 +20,12 @@ from guard_scratch import SCRATCH_ROOT
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[1]
 WRAPPER = "scripts/rust-style/check-source-style-diff.py"
+# The vendored parser differs from its npm release in this one line. A refresh follows the
+# "Local patch" section of the README beside it.
+PARSER = "scripts/rust-style/source_style/vendor/web-tree-sitter.cjs"
+RELEASED_PARSER_SHA256 = "58137b1846fd25ab3b6ddd352e85301998887a6025439408ec784ea47e1399c4"
+RELEASED_LINE = b'jsArgs.push(jsArg.replace("*", ""));'
+PATCHED_LINE = b'jsArgs.push(jsArg.replaceAll("*", ""));'
 IDENTITY = {
     "GIT_AUTHOR_NAME": "fixture",
     "GIT_AUTHOR_EMAIL": "fixture@invalid",
@@ -366,6 +373,65 @@ EXEMPT_INLINE = (
     "// crate::a::b::Item\n"
     "pub fn noted() {}\n"
 )
+NESTED_MACRO_RULES = (
+    "cfg_if::cfg_if! {\n"
+    "    if #[cfg(unix)] {\n"
+    "macro_rules! m {\n"
+    "    () => {\n"
+    "        crate::a::b::Item\n"
+    "    };\n"
+    "}\n"
+    "    }\n"
+    "}\n"
+    "pub fn outside() { let _ = crate::a::b::Item; }\n"
+)
+SIBLING_NESTED_MACRO_RULES = (
+    "mod a {\n"
+    "    pub mod b {\n"
+    "        pub const ITEM: u32 = 7;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "macro_rules! wrap {\n"
+    "    ($($item:item)*) => { $($item)* };\n"
+    "}\n"
+    "\n"
+    "wrap! {\n"
+    "    macro_rules! first {\n"
+    "        () => { crate::a::b::ITEM };\n"
+    "    }\n"
+    "    macro_rules! second {\n"
+    "        () => { crate::a::b::ITEM };\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "pub fn check() -> u32 {\n"
+    "    first!() + second!() + crate::a::b::ITEM\n"
+    "}\n"
+)
+# A single nested definition whose name rustc accepts as a macro name but the grammar
+# tokenizes apart from `identifier`; `@NAME@` is replaced by each such name in the test.
+CONTEXTUAL_NESTED_MACRO_RULES = (
+    "mod a {\n"
+    "    pub mod b {\n"
+    "        pub const ITEM: u32 = 7;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "macro_rules! wrap {\n"
+    "    ($($item:item)*) => { $($item)* };\n"
+    "}\n"
+    "\n"
+    "wrap! {\n"
+    "    macro_rules! @NAME@ {\n"
+    "        () => { crate::a::b::ITEM };\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "pub fn check() -> u32 {\n"
+    "    @NAME@!() + crate::a::b::ITEM\n"
+    "}\n"
+)
 
 
 def run_git(root, *args):
@@ -411,8 +477,9 @@ def make_repo(test):
             "desktop/rustfmt.toml": (ROOT / "desktop/rustfmt.toml").read_bytes(),
             "scripts/rust-style/check-source-style.py": (SCRIPTS / "check-source-style.py").read_bytes(),
             **{
-                f"scripts/rust-style/source_style/{path.name}": path.read_bytes()
-                for path in sorted((SCRIPTS / "source_style").glob("*.py"))
+                relative: (ROOT / relative).read_bytes()
+                for relative in STYLE_INPUTS
+                if relative.startswith("scripts/rust-style/source_style/")
             },
             WRAPPER: (SCRIPTS / "check-source-style-diff.py").read_bytes(),
             "scripts/ci/guard_scratch.py": (SCRIPTS.parent / "ci/guard_scratch.py").read_bytes(),
@@ -597,6 +664,19 @@ impl Somewhere {
         with patch("subprocess.run", return_value=failed):
             with self.assertRaisesRegex(AssertionError, "checker exited 2"):
                 check(ROOT)
+
+    def test_doc_lines_after_a_foreign_block_stay_attached(self):
+        relative = "src/foreign.rs"
+        source = (
+            'fn sample() {\n    unsafe extern "C" {\n        fn probe();\n    }\n'
+            '    unsafe { probe() }\n}\n\n'
+            '/// Reads a sample.\n/// Call after setup; then use the result.\n'
+            '/// Returns when the probe is complete.\nfn read() {}\n'
+        )
+        root = scratch_repo(self, {relative: source})
+        self.assertEqual(check(root), [])
+        fix(root, relative)
+        self.assertEqual((root / relative).read_text(encoding="utf-8"), source)
 
     def test_conforming_fixtures_pass(self):
         root = scratch_repo(self, PASSING)
@@ -1166,6 +1246,19 @@ impl Somewhere {
         self.assertEqual(path.stat().st_mode & 0o777, 0o640)
 
 
+class VendoredParser(unittest.TestCase):
+    def test_the_parser_is_the_release_with_one_patched_line(self):
+        parser = (ROOT / PARSER).read_bytes()
+        guide = "see Local patch in scripts/rust-style/source_style/vendor/README.md"
+        self.assertEqual(parser.count(PATCHED_LINE), 1, f"the local patch is missing: {guide}")
+        released = parser.replace(PATCHED_LINE, RELEASED_LINE)
+        self.assertEqual(
+            hashlib.sha256(released).hexdigest(),
+            RELEASED_PARSER_SHA256,
+            f"the parser differs from its release in more than the patch: {guide}",
+        )
+
+
 class SourceStyleDiffGate(unittest.TestCase):
     def test_recorded_r22_debt_survives_use_group_separation(self):
         root, _ = make_repo(self)
@@ -1323,6 +1416,22 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/chained.rs:19: R12: no blank line before this top-level item", result.stderr)
+
+    def test_operator_after_a_const_block_is_part_of_the_initializer(self):
+        root, base = make_repo(self)
+        module = "mod inner {\n    const A: u32 = {\n        1\n    }\n    + 2;\n"
+        tail = "    const B: u32 = 3;\n}\n"
+        relative = "src/initializer.rs"
+        path = root / relative
+        write(root, {relative: module + "\n" + tail})
+        clean = gate(root, base)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        write(root, {relative: module + tail})
+        planted = gate(root, base)
+        self.assertEqual(planted.returncode, 1, planted.stdout + planted.stderr)
+        self.assertIn("src/initializer.rs:6: R12: no blank line", planted.stderr)
+        fix(root, relative)
+        self.assertEqual(path.read_text(encoding="utf-8"), module + "\n" + tail)
 
     def test_commented_method_chain_after_a_multiline_const_initializer_is_not_an_item(self):
         for name, fixture in (
@@ -1737,7 +1846,7 @@ class SourceStyleDiffGate(unittest.TestCase):
         modules = sorted(path.name for path in (SCRIPTS / "source_style").glob("*.py"))
         self.assertEqual(
             modules,
-            ["__init__.py", "fix.py", "lex.py", "order.py", "units.py", "use_order.py"],
+            ["__init__.py", "fix.py", "lex.py", "order.py", "syntax.py", "units.py", "use_order.py"],
         )
         for name in modules:
             with self.subTest(module=name):
@@ -1761,6 +1870,15 @@ class SourceStyleDiffGate(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("breach(es) of STD-12", result.stderr)
+
+    def test_edited_pinned_parser_fails(self):
+        root, base = make_repo(self)
+        relative = "scripts/rust-style/source_style/vendor/tree-sitter-rust.wasm"
+        write(root, {relative: (root / relative).read_bytes() + b"\0"})
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(relative, result.stderr)
+        self.assertIn("pinned", result.stderr)
 
     def test_unresolved_base_fails(self):
         root, _ = make_repo(self)
@@ -1806,6 +1924,47 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no new findings", result.stdout)
         self.assertNotIn("R28", result.stderr)
+
+    def test_nested_macro_rules_exemption_works_in_gate(self):
+        root, base = make_repo(self)
+        commit(root, {"src/nested.rs": NESTED_MACRO_RULES}, "add a nested macro definition")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        reported = [
+            line.split(": R28:", 1)[0]
+            for line in result.stderr.splitlines()
+            if ": R28: " in line
+        ]
+        self.assertEqual(reported, ["src/nested.rs:10"], result.stderr)
+
+    def test_sibling_nested_macro_rules_exemption_works_in_gate(self):
+        root, base = make_repo(self)
+        commit(root, {"src/nested.rs": SIBLING_NESTED_MACRO_RULES}, "add sibling nested macros")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        reported = [
+            line.split(": R28:", 1)[0]
+            for line in result.stderr.splitlines()
+            if ": R28: " in line
+        ]
+        self.assertEqual(reported, ["src/nested.rs:21"], result.stderr)
+
+    def test_contextual_and_primitive_nested_macro_rules_exemption_works_in_gate(self):
+        # The grammar gives the contextual keywords and the primitive type names their own
+        # token types, not `identifier`; rustc accepts each of them as a macro name.
+        for name in ("union", "default", "u32", "str", "bool"):
+            with self.subTest(macro_name=name):
+                root, base = make_repo(self)
+                source = CONTEXTUAL_NESTED_MACRO_RULES.replace("@NAME@", name)
+                commit(root, {"src/nested.rs": source}, f"add a nested {name} macro")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                reported = [
+                    line.split(": R28:", 1)[0]
+                    for line in result.stderr.splitlines()
+                    if ": R28: " in line
+                ]
+                self.assertEqual(reported, ["src/nested.rs:18"], result.stderr)
 
     def test_existing_inline_crate_path_on_an_untouched_line_is_not_reported(self):
         root, _ = make_repo(self)
@@ -2050,6 +2209,21 @@ class InlineCratePathRules(unittest.TestCase):
         )
         self.assertEqual(self.findings(source), [])
 
+    def test_macro_definition_with_comment_before_bang_is_opaque(self):
+        self.assertEqual(
+            self.findings("macro_rules /* note */ ! emit { () => { crate::a::b::Item }; }\n"),
+            [],
+        )
+
+    def test_supplementary_character_keeps_comment_and_path_offsets(self):
+        source = (
+            'fn f() { let _ = "😀 crate::x::y::Hidden"; let _ = crate::a::b::Item; '
+            '/* crate::x::y::Hidden */ }\n'
+        )
+        found = self.findings(source)
+        self.assertEqual(len(found), 1)
+        self.assertIn("`crate::a::b::Item`", found[0][3])
+
     def test_reasoned_suppression_is_exempt(self):
         source = (
             "pub fn suppressed() {\n"
@@ -2103,6 +2277,11 @@ class InlineCratePathRules(unittest.TestCase):
     def test_an_untouched_line_is_not_reported(self):
         source = "pub fn old() {\n    let _ = crate::a::b::Item;\n    let _ = 1;\n}\n"
         self.assertEqual(self.findings(source, {3}), [])
+
+
+# Put the definitions before unittest starts so fixture repositories can use
+# the wrapper's pin list without collecting Python caches or npm install output.
+STYLE_INPUTS = load_diff_wrapper().PINNED
 
 
 if __name__ == "__main__":

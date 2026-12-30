@@ -10,20 +10,24 @@ use std::time::Duration;
 
 use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks, log_hold_outcome};
+use crate::executor::automation::vcs::checks::{
+    CheckRecovery, failed_checks, log_hold_outcome, rerun_diagnostic,
+};
 use crate::executor::automation::vcs::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::delivery::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::delivery::completion_hold::pull_request_changed_paths;
 use crate::executor::automation::vcs::delivery::landing::intent::LandingView;
-use crate::executor::automation::vcs::delivery::landing::observe::{adopt_base_update, pin_for};
-use crate::executor::automation::vcs::delivery::landing::poll_cadence::{
-    PendingPollCadence, PendingPollObservation,
+use crate::executor::automation::vcs::delivery::landing::observe::{
+    adopt_base_update, ensure_no_earlier_merged_pr, pin_for,
 };
 use crate::executor::automation::vcs::delivery::landing::record::{
-    completion_hold_stop, describe, hold_pr, stop_pr, stop_waiting_checks,
+    completion_hold_stop, describe, hold_pr, rules_apply, stop_pr, stop_waiting_checks,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
-    LandingBudget, LandingPass, quota_failure, transport_failure,
+    LandingBudget, LandingPass, completion_budget_expired, quota_failure, transport_failure,
+};
+use crate::executor::automation::vcs::delivery::poll_cadence::{
+    PendingPollCadence, PendingPollObservation,
 };
 use crate::executor::automation::vcs::delivery::unmet_criteria::PreflightBubblewrap;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
@@ -57,7 +61,7 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     pub(super) host: &'a H,
     pub(super) context: &'a LandingPass,
     pub(super) view: &'a LandingView,
-    run_id: &'a str,
+    pub(super) run_id: &'a str,
     pub(super) number: u64,
     pub(super) pr_number: String,
     pub(super) workspace: PathBuf,
@@ -76,6 +80,9 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     // [ORB-23365] The completion hold is decided once, on the first
     // observation that shows the pull request still unmerged.
     completion_hold_checked: bool,
+    // Earlier recorded delivery PRs of this task are checked on the first
+    // unmerged observation and again before sending a merge after any wait.
+    earlier_merged_checked: bool,
     // Merge requests the provider refused because the base moved, against the
     // same ceiling pr_complete uses.
     pub(super) base_modified_refusals: u32,
@@ -89,6 +96,10 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     // the observed head changes or a base refresh restarts polling, so a loop
     // deadline never blames checks already observed passing on this head.
     observed_owed: Option<(Option<String>, OwedHostedChecks)>,
+    // Latest bounded check-category projection (required, review-owed and
+    // optional) observed for the current PR head, carried into merge
+    // completion evidence.
+    pub(super) observed_checks: Option<(Option<String>, Value)>,
     pub(super) diagnostic: Value,
 }
 
@@ -131,13 +142,16 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             intent: None,
             waiting_for_checks: false,
             completion_hold_checked: false,
+            earlier_merged_checked: false,
             base_modified_refusals: 0,
             merge_accepted: false,
             preflight_bubblewrap: None,
             pending_check_wait: None,
             observed_owed: None,
+            observed_checks: None,
             diagnostic: json!({"pr":{"state":"not_collected"},
-                "required_checks":{"state":"not_collected"}, "status_observations":0,
+                "required_checks":{"state":"not_collected"},
+                "checks":{"state":"not_collected"}, "status_observations":0,
                 "classification":{"state":"not_collected"}}),
         }
     }
@@ -225,14 +239,20 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             );
         }
         if let Some(suspicion) = self.diagnostic["base_suspicion"].as_str() {
-            return self.hold(
-                false,
-                DeliveryRefusal::BaseChecksPending,
-                &format!(
+            let reason = if suspicion.starts_with("CI retry was reserved") {
+                format!(
+                    "pull request #{number} is waiting for a requested CI rerun after \
+                     {max_wait_seconds}s: {suspicion}; next step: inspect the rerun state on \
+                     GitHub and rerun the failed jobs manually or retry landing; the candidate \
+                     stays in review"
+                )
+            } else {
+                format!(
                     "pull request #{number} is waiting for the base's own check result after \
                      {max_wait_seconds}s: the base never recovered before the landing deadline; {suspicion}; the candidate stays in review"
-                ),
-            );
+                )
+            };
+            return self.hold(false, DeliveryRefusal::BaseChecksPending, &reason);
         }
         let reason = format!(
             "pull request #{number} did not reach a merged state within {max_wait_seconds}s{waiting}; the candidate stays in review"
@@ -265,13 +285,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             Err(error)
                 if transport_failure(&error)
                     || quota_failure(&error).is_some()
-                    || matches!(
-                        error,
-                        OrbitError::DeliveryRefused {
-                            refusal: DeliveryRefusal::CompletionBudgetExpired,
-                            ..
-                        }
-                    ) =>
+                    || completion_budget_expired(&error) =>
             {
                 Err(error)
             }
@@ -344,11 +358,18 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         {
             self.observed_owed = None;
         }
+        if self
+            .observed_checks
+            .as_ref()
+            .is_some_and(|(head, _)| head.as_deref() != status.head_sha.as_deref())
+        {
+            self.observed_checks = None;
+        }
         let has_failures = !failed_checks(status).is_empty();
         // [model ranking §5.1] A check recorded failing with no known cause
         // that now passes on the same head was flaky.
         self.recovery.failures.observe_passes(host, context, status);
-        crate::executor::automation::vcs::checks::rerun_diagnostic::observe_ci_rerun_head(
+        rerun_diagnostic::observe_ci_rerun_head(
             host,
             std::slice::from_ref(&context.task_id),
             &context.handoff_id,
@@ -373,6 +394,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         diagnostic["pr"] = diagnostics::status(status);
         diagnostic["base_suspicion"] = Value::Null;
         diagnostic["required_checks"] = json!({"state":"not_collected"});
+        diagnostic["checks"] = json!({"state":"not_collected"});
         diagnostic["unreported_wait"] = json!({"state":"not_collected"});
         diagnostic["status_observations"] = json!(
             diagnostic["status_observations"]
@@ -400,9 +422,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
         self.completion_hold_checked = true;
         let context = self.context;
-        if !context.owner_distributed_completion_done
-            || self.host.run_settings().completion_hold_rules.is_empty()
-        {
+        if !rules_apply(self.host, context) {
             return Ok(());
         }
         let candidate = &context.candidate;
@@ -423,7 +443,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             false,
             Some(&candidate.candidate.commit),
         );
-        match completion_hold_stop(self.host, context, &changed, self.run_id)? {
+        match completion_hold_stop(self.host, context, &changed, self.run_id, "before merging")? {
             Some(held) => Err(held),
             None => Ok(()),
         }
@@ -565,6 +585,15 @@ pub(in crate::executor::automation::vcs::delivery::landing) fn land_pull_request
                 ),
             )?);
         }
+        if !poll.earlier_merged_checked && !matches!(state, PrMergeState::Merged) {
+            poll.earlier_merged_checked = true;
+            ensure_no_earlier_merged_pr(
+                host,
+                context,
+                &poll.diagnostic,
+                (poll.max_wait_seconds > 0).then_some(poll.deadline_ms),
+            )?;
+        }
         poll.decide_completion_hold(&state)?;
         // [ORB-15956] A branch update this landing (or an earlier attempt)
         // requested moved the head onto a verified merge with the base.
@@ -577,6 +606,7 @@ pub(in crate::executor::automation::vcs::delivery::landing) fn land_pull_request
         let refresh = poll.refresh_base(&status, false)?;
         if matches!(refresh, RefreshStep::Changed) {
             poll.observed_owed = None;
+            poll.observed_checks = None;
             continue;
         }
         let mut refresh_wait = matches!(
@@ -595,6 +625,7 @@ pub(in crate::executor::automation::vcs::delivery::landing) fn land_pull_request
         let state = poll.read_required_checks(&status)?;
         if let Step::Continue = poll.diagnose_blocked_base(&status, &state, &mut refresh_wait)? {
             poll.observed_owed = None;
+            poll.observed_checks = None;
             continue;
         }
         poll.note_elapsed()?;

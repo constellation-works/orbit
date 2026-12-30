@@ -153,9 +153,9 @@ impl TaskWriteMetadata {
         }
     }
 
-    /// The metadata a tool answer carries, for a surface (the local
-    /// CLI) that re-renders a tool write in its own profile.
-    fn from_tool_answer(answer: &Value) -> Self {
+    /// The metadata a tool answer carries, for a surface that renders
+    /// an already-returned write (the local and routed CLI).
+    pub fn from_tool_answer(answer: &Value) -> Self {
         let strings = |key: &str| {
             answer
                 .get(key)
@@ -222,6 +222,9 @@ pub(crate) struct DashboardPageReads<'a> {
     /// (`delivery_attention_map`); a task without an entry has no attention,
     /// and one listed as unavailable has unknown attention.
     pub delivery_attention: Option<&'a DeliveryAttentionRead>,
+    /// The page's cached awaiting-approval state from the same rows
+    /// (`awaiting_approval_state_map`); omitted when absent.
+    pub awaiting_approval: Option<&'a BTreeMap<String, Value>>,
 }
 
 /// Build a task write's response: `task` projected under `policy`,
@@ -256,7 +259,14 @@ pub(crate) fn task_write_response_from_row(
             };
             let object = task_record_json(runtime, row, &status_by_id)?;
             if *policy == TaskWriteResponsePolicy::DashboardFullRecord {
-                with_dashboard_extras(runtime, &row.task, object)?
+                let mut value = with_dashboard_extras(runtime, &row.task, object)?;
+                if let Some(object) = value.as_object_mut()
+                    && let Some(awaiting) =
+                        task::cached_awaited_approval(runtime, &row.task, &row.history)
+                {
+                    object.insert("awaiting_approval".to_string(), awaiting);
+                }
+                value
             } else {
                 Value::Object(object)
             }
@@ -736,6 +746,13 @@ pub(crate) fn task_detail_with_dashboard_extras(
                 let read = TaskJob(runtime).task_row_delivery_attention(row)?;
                 insert_delivery_attention(object, &row.task.id, Some(&read));
             }
+        }
+        let awaiting = match page.awaiting_approval {
+            Some(map) => map.get(&row.task.id).cloned(),
+            None => task::cached_awaited_approval(runtime, &row.task, &row.history),
+        };
+        if let Some(awaiting) = awaiting {
+            object.insert("awaiting_approval".to_string(), awaiting);
         }
     }
     Ok(value)

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir_in};
 
 use crate::git_repo;
+use crate::git_repo::SeededRepo;
 use crate::host_fleet::{Fleet, Install};
 
 const OWNER_MACHINE: &str = "hm_fixture_remote";
@@ -57,9 +58,7 @@ impl Fixture {
         let repo = root.path().join("repo");
         let bare = root.path().join("origin.git");
         fs::create_dir_all(&home).expect("home");
-        crate::git_repo::SeededRepo::new(&repo)
-            .readme("fixture\n")
-            .build();
+        SeededRepo::new(&repo).readme("fixture\n").build();
         let origin = origin.unwrap_or_else(|| {
             crate::git_repo::run(root.path(), &["init", "--bare", bare.to_str().unwrap()]);
             bare.to_str().unwrap()
@@ -708,9 +707,7 @@ fn an_unregistered_checkout_is_refused_and_its_state_left_as_found() {
         .parent()
         .expect("fixture root")
         .join("unregistered");
-    crate::git_repo::SeededRepo::new(&other)
-        .readme("fixture\n")
-        .build();
+    SeededRepo::new(&other).readme("fixture\n").build();
     let mut before = host.state();
     tree(&other, &mut before);
     let output = host.orbit_in(&other, &["workspace", "readiness", "--json"]);
@@ -794,9 +791,7 @@ fn a_deregistered_checkout_with_retained_state_is_refused_as_unregistered_not_as
 
     // A fresh checkout on the same host never reaches that refusal.
     let fresh = replica.home.parent().expect("fixture root").join("fresh");
-    crate::git_repo::SeededRepo::new(&fresh)
-        .readme("fixture\n")
-        .build();
+    SeededRepo::new(&fresh).readme("fixture\n").build();
     let output = replica.orbit_in(&fresh, &["workspace", "readiness", "--json"]);
     assert!(!output.status.success(), "{output:?}");
     let error: Value = serde_json::from_slice(&output.stderr).expect("one JSON error");
@@ -923,9 +918,7 @@ fn the_fleet_pull_command_works_with_a_colliding_workspace_name() {
         .parent()
         .expect("fixture root")
         .join("second-checkout");
-    crate::git_repo::SeededRepo::new(&other)
-        .readme("fixture\n")
-        .build();
+    SeededRepo::new(&other).readme("fixture\n").build();
     assert!(
         replica
             .orbit_in(&other, &["workspace", "init", "--name", &workspace_id])

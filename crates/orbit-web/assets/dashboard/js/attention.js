@@ -29,15 +29,21 @@ import {
 } from './common.js';
 import {
   buildAttentionDetail,
+  buildSecondaryAttentionDetail,
   clearDecisionCardCache,
   isActItem,
+  isDismissedClosedItem,
   isWriteNext,
   itemAgeText,
   primaryRef,
   resetAttentionActionState,
   severityPill,
 } from './attention-actions.js';
-import { attentionRowText } from './attention-words.js';
+import {
+  attentionHeldAlsoText,
+  attentionPreventsStart,
+  attentionRowText,
+} from './attention-words.js';
 import { phoneRows } from './list-row.js';
 
 const $ = (id) => document.getElementById(id);
@@ -49,7 +55,9 @@ const ATTENTION_TIMEOUT_MS = 75_000;
 // Matches the `.attention-triage` breakpoint in health.css.
 const NARROW_LAYOUT = window.matchMedia("(max-width: 900px)");
 
-const PANEL_HINT = "Lists the exact items `orbit attention` returns for this scope, including registered hosts. Reads on open and on Refresh, never on a short timer. Write actions open the call card and run once as the operator.";
+const PANEL_HINT = "Lists the exact items `orbit attention` returns for this scope, including registered hosts, grouping multiple conditions for the same task into one entry. Reads on open and on Refresh, never on a short timer. Write actions open the call card and run once as the operator.";
+
+const SEVERITY_ORDER = ["critical", "high", "medium", "low"];
 
 // The last good envelope for the current host/workspace visit.
 let current = null;
@@ -62,11 +70,55 @@ let running = null;
 let settledAt = 0;
 // Monotonic sequence number for out-of-order response fencing.
 let issued = 0;
-// Currently selected item id, or null for default (first item on desktop,
+// Currently selected group key, or null for default (first row on desktop,
 // none on narrow screens).
-let selectedId = null;
-// Rendered items by id for the current response.
-let itemsById = new Map();
+let selectedKey = null;
+// Grouped rows by group key for the current response.
+let groupsByKey = new Map();
+// Maps any condition item id to its owning group key.
+let groupKeyByItemId = new Map();
+// One-line transient status when a stale decision card closes or goes away.
+let staleNotice = null;
+let staleNoticeTimer = null;
+const STALE_NOTICE_MS = 15_000;
+
+function clearAttentionNotice() {
+  clearTimeout(staleNoticeTimer);
+  staleNoticeTimer = null;
+  if (staleNotice !== null) {
+    staleNotice = null;
+    renderBody();
+  }
+}
+
+function showAttentionNotice(item, line) {
+  const prefix = item?.refs?.task_id ? `${item.refs.task_id}: ` : "";
+  staleNotice = `${prefix}${line}`;
+  clearTimeout(staleNoticeTimer);
+  staleNoticeTimer = setTimeout(() => {
+    staleNoticeTimer = null;
+    staleNotice = null;
+    renderBody();
+  }, STALE_NOTICE_MS);
+  renderBody();
+}
+
+function attentionNoticeNode(text) {
+  const dismiss = el("button", {
+    class: "doctor-copy",
+    type: "button",
+    text: "dismiss",
+    "aria-description": "Hide this notice",
+  });
+  dismiss.addEventListener("click", clearAttentionNotice);
+  const node = el("div", { class: "for-you-notice", role: "status" }, [
+    el("span", { class: "for-you-notice-text", text }),
+    dismiss,
+  ]);
+  node.dataset.key = "attention-notice";
+  node.dataset.hash = text;
+  return node;
+}
 
 // Views that show the same read (For you) repaint with this page.
 const readListeners = new Set();
@@ -97,8 +149,12 @@ onWorkspaceChange(() => {
   current = null;
   failure = null;
   running = null;
-  selectedId = null;
-  itemsById = new Map();
+  selectedKey = null;
+  groupsByKey = new Map();
+  groupKeyByItemId = new Map();
+  clearTimeout(staleNoticeTimer);
+  staleNoticeTimer = null;
+  staleNotice = null;
   resetAttentionActionState();
   setAttentionRailCount(null);
   tellReadListeners();
@@ -267,6 +323,73 @@ function allHostsAnswered(body) {
     && acknowledgedOf(body).length === 0;
 }
 
+function severityRank(item) {
+  const index = SEVERITY_ORDER.indexOf(item?.severity);
+  return index === -1 ? SEVERITY_ORDER.length : index;
+}
+
+/// Group items that refer to the same task into one list entry headed by the
+/// most severe condition (preserving server order on ties). The one exception:
+/// when the group holds `held_ready` and a condition that prevents the task from
+/// starting (`attentionPreventsStart`), every such condition sorts ahead of the
+/// rest, so a medium `pilot_hold` can head a high `held_ready`. Within each of
+/// those two categories, severity and then server order decide. The API still
+/// returns one item per condition; this order is view only. Act requests stay
+/// separate because their task ref is an auto-filed container, and host health
+/// items stay separate per host.
+function attentionGroupKey(item) {
+  const taskId = typeof item?.refs?.task_id === "string" ? item.refs.task_id.trim() : "";
+  if (taskId && !isActItem(item)) return `task:${item.workspace?.id || ""}:${taskId}`;
+  return `item:${item.id}`;
+}
+
+function groupAttentionItems(items) {
+  const groups = new Map();
+  items.forEach((item, index) => {
+    const key = attentionGroupKey(item);
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, members: [] };
+      groups.set(key, group);
+    }
+    group.members.push({ item, index });
+  });
+  const entries = [];
+  for (const group of groups.values()) {
+    const heldReadyWithStartPreventer = group.members.some(({ item }) => item.kind === "held_ready")
+      && group.members.some(({ item }) => attentionPreventsStart(item));
+    group.members.sort((a, b) => {
+      if (heldReadyWithStartPreventer) {
+        const aPreventsStart = attentionPreventsStart(a.item);
+        const bPreventsStart = attentionPreventsStart(b.item);
+        if (aPreventsStart !== bPreventsStart) return aPreventsStart ? -1 : 1;
+      }
+      return severityRank(a.item) - severityRank(b.item) || a.index - b.index;
+    });
+    const [lead, ...others] = group.members;
+    entries.push({
+      key: group.key,
+      lead: lead.item,
+      leadIndex: lead.index,
+      leadRank: severityRank(lead.item),
+      others: others.map((member) => member.item),
+      items: group.members.map((member) => member.item),
+    });
+  }
+  entries.sort((a, b) => a.leadRank - b.leadRank || a.leadIndex - b.leadIndex);
+  return entries;
+}
+
+function conditionSummary(items, rowCount, counts) {
+  const truncated = Boolean(counts?.truncated);
+  if (truncated && Number.isFinite(counts?.matching)) {
+    return `${items.length} of ${counts.matching} conditions`;
+  }
+  if (truncated) return `${plural(items.length, "condition")} (not all loaded)`;
+  if (items.length > rowCount) return plural(items.length, "condition");
+  return "";
+}
+
 function setAttentionRailCount(body) {
   const node = $("rail-count-attention");
   if (!node) return;
@@ -276,20 +399,23 @@ function setAttentionRailCount(body) {
     setBadgeDescription(node, "");
     return;
   }
-  const items = body.items;
+  const items = body.items.filter((item) => !isDismissedClosedItem(item));
+  const rows = groupAttentionItems(items);
   const degraded = degradedEntries(body);
-  if (items.length === 0 && degraded.length === 0) {
+  if (rows.length === 0 && degraded.length === 0) {
     node.textContent = "";
     node.classList.remove("alert");
     setBadgeDescription(node, "");
     return;
   }
   const urgent = items.some((item) => item.severity === "critical" || item.severity === "high") || degraded.length > 0;
-  const label = items.length > 0 ? String(items.length) : "!";
-  setRailCountText(node, degraded.length > 0 && items.length === 0 ? "degraded" : String(items.length), label);
+  const label = rows.length > 0 ? String(rows.length) : "!";
+  setRailCountText(node, degraded.length > 0 && rows.length === 0 ? "degraded" : String(rows.length), label);
   node.classList.toggle("alert", urgent);
   const parts = [];
-  if (items.length) parts.push(plural(items.length, "attention item"));
+  if (rows.length) parts.push(plural(rows.length, "attention item"));
+  const conditions = conditionSummary(items, rows.length, body.counts);
+  if (conditions) parts.push(conditions);
   if (degraded.length) parts.push(plural(degraded.length, "degraded source"));
   setBadgeDescription(node, parts.join(" · "));
 }
@@ -313,9 +439,13 @@ function renderMeta() {
         : "Not read yet";
     meta.title = "";
     countNode.textContent = "-";
+    countNode.title = "";
     return;
   }
   const body = current.body;
+  const items = (Array.isArray(body.items) ? body.items : []).filter((item) => !isDismissedClosedItem(item));
+  const rows = groupAttentionItems(items);
+  const conditions = conditionSummary(items, rows.length, body.counts);
   const readAt = new Date(current.receivedAt);
   const age = formatAge(readAt);
   const hosts = hostsOf(body);
@@ -325,18 +455,16 @@ function renderMeta() {
     const answered = hosts.length - unansweredHosts(body).length;
     metaParts.push(`${answered} of ${plural(hosts.length, "host")} answered`);
   }
+  if (conditions) metaParts.push(conditions);
   if (degraded.length > 0) metaParts.push(`${degraded.length} degraded`);
   if (busy) metaParts.push("refreshing…");
   meta.textContent = metaParts.join(" · ");
   meta.title = `Read at ${formatDateTime(readAt, { seconds: true })}`;
 
-  const items = Array.isArray(body.items) ? body.items : [];
-  const countParts = [plural(items.length, "item")];
-  if (body.counts?.truncated && Number.isFinite(body.counts?.matching)) {
-    countParts[0] = `${items.length} of ${body.counts.matching} items`;
-  }
+  const countParts = [plural(rows.length, "item")];
   if (degraded.length > 0) countParts.push(`${degraded.length} degraded`);
   countNode.textContent = countParts.join(" · ");
+  countNode.title = conditions ? `${conditions} across ${plural(rows.length, "item")}` : "";
 }
 
 function triageNode() {
@@ -354,12 +482,29 @@ function redrawDetail() {
   tellReadListeners({ redraw: true });
 }
 
+// Views with a read of their own that a press on this page leaves old.
+const actListeners = new Set();
+
+/// Run `listener` after a press or an answer changed what there is to read.
+export function onAttentionAct(listener) {
+  actListeners.add(listener);
+}
+
 /// What a press or an answer calls back. A load one view started may end while
 /// another shows, so a redraw reaches every view of the read.
 export const attentionActionHooks = {
   redrawDetail,
-  keepSelected: (id) => { selectedId = id; },
-  refresh: () => { void load("refresh"); },
+  keepSelected: (id) => { selectedKey = groupKeyByItemId.get(id) || id; },
+  onStaleDecision: (item, line) => showAttentionNotice(item, line),
+  onDismissItem: (item) => {
+    if (selectedKey && groupKeyByItemId.get(item.id) === selectedKey) selectedKey = null;
+    renderAttention();
+    void load("refresh");
+  },
+  refresh: () => {
+    for (const listener of actListeners) listener();
+    void load("refresh");
+  },
 };
 
 function actionCue(item) {
@@ -369,18 +514,26 @@ function actionCue(item) {
   return "";
 }
 
-function queueRowNode(item) {
+function queueRowNode(entry) {
+  const item = entry.lead;
+  const extraCount = entry.others.length;
   const ref = primaryRef(item);
   const age = itemAgeText(item);
   const wsName = item.workspace?.name || item.workspace?.id || "";
   const hostName = item.host?.name || item.host?.machine_id || "";
   const scopeLabel = [wsName, hostName].filter(Boolean).join(" · ");
-  const cue = actionCue(item);
+  const cue = actionCue(item) || entry.others.map(actionCue).find(Boolean) || "";
   const ageNode = age ? el("span", { class: "attention-age mono", text: age }) : null;
   if (ageNode && item.since) ageNode.title = formatDateTime(item.since, { seconds: true });
   // A phone's row names a task only; other ids are on the opened item.
   const refNode = ref && (!phoneRows.matches || ref.key === "task_id") ? el("span", { class: "attention-ref mono", text: ref.value }) : null;
   const scopeNode = scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null;
+  const moreNode = extraCount > 0
+    ? el("span", {
+      class: "attention-more-count",
+      text: phoneRows.matches ? `+${extraCount} more` : `+${plural(extraCount, "condition")}`,
+    })
+    : null;
   const cueNode = cue ? el("span", { class: "attention-cue", text: cue }) : null;
   const text = attentionRowText(item);
   // The detail opens with the reason, so a row that says the same shows it once
@@ -398,7 +551,7 @@ function queueRowNode(item) {
   const parts = phoneRows.matches
     ? [
       el("span", { class: "attention-row-lead" }, [words, ageNode]),
-      el("span", { class: "attention-row-meta" }, [severityPill(item.severity), refNode, scopeNode, cueNode]),
+      el("span", { class: "attention-row-meta" }, [severityPill(item.severity), refNode, scopeNode, moreNode, cueNode]),
     ]
     : [
       el("span", { class: "attention-row-head" }, [
@@ -411,24 +564,43 @@ function queueRowNode(item) {
       el("span", { class: "attention-row-meta" }, [
         scopeNode,
         item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
+        moreNode,
         cueNode,
       ]),
     ];
 
   const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, parts);
   button.dataset.item = item.id;
+  button.dataset.group = entry.key;
   button.setAttribute("aria-controls", "attention-detail");
-  button.addEventListener("click", (event) => selectItem(item.id, event.detail === 0));
+  button.addEventListener("click", (event) => selectItem(entry.key, event.detail === 0));
   return button;
+}
+
+function buildGroupDetail(entry) {
+  const nodes = buildAttentionDetail(entry.lead, attentionActionHooks);
+  if (!entry.others.length) return nodes;
+  const blockedFromStart = entry.items.some(attentionPreventsStart);
+  const label = entry.others.length === 1 ? "Other condition" : "Other conditions";
+  const section = el("section", { class: "attention-others", "aria-label": label }, [
+    el("h3", { class: "attention-others-label", text: label }),
+    ...entry.others.map((other) => {
+      const headline = other.kind === "held_ready" && blockedFromStart
+        ? attentionHeldAlsoText(other)
+        : attentionRowText(other);
+      return buildSecondaryAttentionDetail(other, entry.lead, headline, attentionActionHooks);
+    }),
+  ]);
+  return [...nodes, section];
 }
 
 function applySelection(triage = triageNode()) {
   if (!triage) return;
   const detail = triage.querySelector(".attention-detail");
   const rows = [...triage.querySelectorAll(".attention-row")];
-  let chosen = rows.find((row) => row.dataset.item === selectedId);
+  let chosen = rows.find((row) => row.dataset.group === selectedKey);
   if (!chosen) {
-    selectedId = null;
+    selectedKey = null;
     chosen = NARROW_LAYOUT.matches ? undefined : rows[0];
   }
   for (const row of rows) row.setAttribute("aria-expanded", String(row === chosen));
@@ -442,10 +614,10 @@ function applySelection(triage = triageNode()) {
     if (detail.parentNode !== triage) triage.append(detail);
     return;
   }
-  if (detail.dataset.shown !== chosen.dataset.item) {
-    detail.dataset.shown = chosen.dataset.item;
-    const item = itemsById.get(chosen.dataset.item);
-    detail.replaceChildren(...(item ? buildAttentionDetail(item, attentionActionHooks) : []));
+  if (detail.dataset.shown !== chosen.dataset.group) {
+    detail.dataset.shown = chosen.dataset.group;
+    const entry = groupsByKey.get(chosen.dataset.group);
+    detail.replaceChildren(...(entry ? buildGroupDetail(entry) : []));
     detail.scrollTop = 0;
   }
   if (pane) {
@@ -455,11 +627,11 @@ function applySelection(triage = triageNode()) {
   }
 }
 
-function selectItem(id, fromKeyboard) {
+function selectItem(key, fromKeyboard) {
   const triage = triageNode();
   if (!triage) return;
   const open = triage.querySelector('.attention-row[aria-expanded="true"]');
-  selectedId = NARROW_LAYOUT.matches && open && open.dataset.item === id ? null : id;
+  selectedKey = NARROW_LAYOUT.matches && open && open.dataset.group === key ? null : key;
   applySelection();
   if (fromKeyboard && !NARROW_LAYOUT.matches) triage.querySelector(".attention-detail").focus();
 }
@@ -667,9 +839,13 @@ function renderBody() {
   }
 
   const envelope = current.body;
-  const items = Array.isArray(envelope.items) ? envelope.items : [];
+  const items = (Array.isArray(envelope.items) ? envelope.items : []).filter((item) => !isDismissedClosedItem(item));
   const degraded = degradedEntries(envelope);
   const acknowledged = acknowledgedOf(envelope);
+
+  if (staleNotice) {
+    nodes.push(attentionNoticeNode(staleNotice));
+  }
 
   if (degraded.length > 0) {
     const previous = body.querySelector(":scope > .attention-degraded");
@@ -703,8 +879,13 @@ function renderBody() {
     return;
   }
 
-  itemsById = new Map(items.map((item) => [item.id, item]));
-  const queue = el("div", { class: "attention-queue" }, items.map(queueRowNode));
+  const rows = groupAttentionItems(items);
+  groupsByKey = new Map(rows.map((entry) => [entry.key, entry]));
+  groupKeyByItemId = new Map();
+  for (const entry of rows) {
+    for (const item of entry.items) groupKeyByItemId.set(item.id, entry.key);
+  }
+  const queue = el("div", { class: "attention-queue" }, rows.map(queueRowNode));
   const detail = el("aside", { class: "attention-detail", id: "attention-detail", "aria-label": "Selected attention item" });
   detail.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;

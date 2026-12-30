@@ -233,9 +233,23 @@ The task history's `source_repair_publication_observed` entries retain the waiti
 
 Automation replays the typed `source_repair_publication` decision on each entry. Only older entries without a decision replay the diagnostic JSON note. Editing the note on a typed entry does not change its reservation. Original pipeline receipts are unchanged. A later exact candidate read can reconcile an exhausted wait without repeating the push.
 
+### Waiting for GitHub quota
+
+A read that GitHub quota refuses shows no identity, so it is not a refused one. This covers a refusal by the local quota guard and a rate-limit answer from GitHub. The run waits inside `pr_open` until the recorded reset. It then repeats every identity, authority and merge check before it writes to the PR. It does not push again, and it spends no requeue, final recovery or auto-fix attempt.
+
+One task comment per run says that the PR could not be read and when reads resume. The publication check's PR-status read (`read_pr_status` in `verify_publication`) records each wait as a `source_repair_publication_observed` entry whose `quota_hold` names the resource, the reset, `not_before` and the attempt. `pr_open` runs this check twice: before it builds the PR body, and again right before it reuses the PR. The reuse decides from the answer of the second check. These waits do not use the stale-metadata budget above.
+
+The waits of one `pr_open` step total at most two hours. When GitHub names no reset, or still refuses after the one it named, they back off from 60 to 300 seconds. If the next wait would pass the bound, the run ends `held` as [`delivery_forge_observation_unavailable`](../config/30-validation-holds.md#delivery_forge_observation_unavailable), without final recovery. That exhausted wait is a `source_repair_publication_refused` entry with `refusal_reason` `quota_hold_exhausted`.
+
+An ordinary unreadable response with no rate limit on the PR-status read (for example, HTTP 404) is refused at once with a synthesized error saying that the PR could not be read. Its entry's `refusal_reason` is `pull_request_unreadable`. A non-quota provider timeout on that read is also recorded as unreadable, with `failure_kind` `timeout` and `refusal_reason` `pull_request_unreadable`, but the call returns the original timeout error instead of the synthesized diagnostic. No quota wait or resume time is inferred. Because both cases can have the same refusal reason, inspect `read.failure_kind` to tell them apart.
+
+History: the timeout branch is present in the quota-hold implementation introduced by `a2790cbc9bb060e51e69aac2e25225d1dbc8b923` (ORB-42682), remained at frozen base `6dce275510544a5acc955486d091cc0310f5039f`, and is still present at `d13e1cbda01760382049cd4094da33910e12ea9c`. The later PR-status runbook clarification, `8701e83ef4b1c0f6f3e32df9f5dbe7980fac2a3b` (ORB-42736), restated the synthesized diagnostic without documenting this timeout distinction.
+
 ### Refused PR identity
 
 If publication refuses the PR identity after pushing, the task history holds `source_repair_publication_refused` entries. Each entry retains a versioned JSON record. The record names the `mismatches`, each with its `field`, `expected` and `observed` values.
+
+The field `recorded_head` means that the checked-out head is neither the adopted head nor one that this delivery recorded publishing, by the checkpoint of its push step or by the auto-fix pushes that Orbit recorded after it, each from the head before it. The PR can name the same head and still be refused.
 
 The record also holds the admitted source and task digests, the binding hash and the checked-out `published_head`. It holds the PR read's operation, selector and timestamps.
 

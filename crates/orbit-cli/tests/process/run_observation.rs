@@ -40,6 +40,8 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::child_guard::ChildGuard;
 use crate::{fixture_crew, git_repo};
 
 macro_rules! contract {
@@ -1275,7 +1277,7 @@ fn job_run_alias_produces_a_completed_trace_and_terminal_cancel_is_stable(fx: &F
     }
 
     fx.write_sleep_job("alias_fixture", Some(0));
-    let done = fx.cmd_json("job run alias_fixture --wait --json");
+    let done = fx.cmd_json("run job alias_fixture --wait --json");
     assert_fields(&done, json!({"state": "success", "wait_timeout": false}));
     let rid = done["run_id"].as_str().unwrap();
     assert_eq!(fx.show_json(rid)["run"]["state"], "success");
@@ -1548,7 +1550,7 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
     let log = fs::File::create(&log_path).unwrap();
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
     clear_std_authority(&mut cmd);
-    cmd.args(["job", "run", "cancel_fixture", "--wait", "--json"])
+    cmd.args(["run", "job", "cancel_fixture", "--wait", "--json"])
         .current_dir(&fx.work)
         .env("HOME", &fx.home)
         .env("USERPROFILE", &fx.home)
@@ -1556,7 +1558,7 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
         .stdin(Stdio::null())
         .stdout(log.try_clone().unwrap())
         .stderr(log);
-    let mut launcher = crate::child_guard::ChildGuard::new(cmd.spawn().unwrap());
+    let mut launcher = ChildGuard::new(cmd.spawn().unwrap());
     let log_text = || fs::read_to_string(&log_path).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(30);
     let (rid, wpid) = loop {
@@ -1589,12 +1591,14 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
         "final_state": "cancelled", "signal_attempted": true,
     });
     assert_fields(&res, want);
-    let term_ok = res["signal_outcome"]
-        .as_str()
-        .is_some_and(|out| out.starts_with("terminated_"));
+    // A worker that ends on the first signal is `terminated_*`. One still alive
+    // after the grace period is killed with its group, which production also
+    // counts as a stopped owner. Any other outcome leaves the worker unproven.
+    let outcome = res["signal_outcome"].as_str().unwrap_or("");
+    let killed = outcome == "killed_process_group";
     assert!(
-        term_ok,
-        "cancellation must acknowledge terminating worker: {res}"
+        killed || outcome.starts_with("terminated_"),
+        "cancellation must acknowledge stopping worker: {res}"
     );
     let deadline = Instant::now() + Duration::from_secs(30);
     while launcher.try_wait().unwrap().is_none() {
@@ -1650,7 +1654,10 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
         .find(|row| row["tool_name"] == "pipeline.run.cancel.worker_exit")
         .expect("recorded worker exit");
     let exit: Value = serde_json::from_str(exit_row["arguments_json"].as_str().unwrap()).unwrap();
-    assert_fields(&exit, json!({"owner_pid": wpid, "signal": libc::SIGTERM}));
+    // The recorded exit names the signal that ended the worker: SIGTERM when the
+    // first signal stopped it, SIGKILL when the grace period expired first.
+    let ended_by = if killed { libc::SIGKILL } else { libc::SIGTERM };
+    assert_fields(&exit, json!({"owner_pid": wpid, "signal": ended_by}));
     assert!(
         exit["exit_status"]
             .as_str()
@@ -2313,19 +2320,100 @@ fn run_show_exposes_degraded_pull_pass_health(fx: &Fixture) {
 }
 
 fn doctor_warns_when_the_replicas_gates_differ_from_the_owners(fx: &Fixture) {
+    let run_id = "jrun-cli-gate-drift";
+    let set_input = |input: Value| {
+        fx.db()
+            .execute(
+                "UPDATE job_runs SET input_json = ?1 WHERE run_id = ?2",
+                params![input.to_string(), run_id],
+            )
+            .unwrap();
+    };
     let input = json!({
         "owner_validation_gates": {
             "required_validation_commands": ["make owner-only-check"], "baseline_commands": [],
         }
     });
-    fx.insert_running("jrun-cli-gate-drift", PULL, Some(&input));
+    fx.insert_running(run_id, PULL, Some(&input));
     let row = fx.doctor_row("pull-gates");
     assert_eq!(row["status"], "warning");
-    contains(
-        row["message"].as_str().unwrap(),
-        "but [`make owner-only-check`] on the owner",
-    );
+    let msg = row["message"].as_str().unwrap();
+    contains(msg, "but [`make owner-only-check`] on the owner");
+    assert!(!msg.contains("pr.required_fields"), "{msg}");
     contains(row["remediation"].as_str().unwrap(), "`.orbit/config.toml`");
+
+    // When only `pr.required_fields` differs, the row names that key and the difference.
+    set_input(json!({
+        "owner_validation_gates": {
+            "required_validation_commands": [], "baseline_commands": [],
+        },
+        "owner_pr_required_fields": ["Cases", "Validation"],
+    }));
+    let row = fx.doctor_row("pull-gates");
+    assert_eq!(row["status"], "warning");
+    let msg = row["message"].as_str().unwrap();
+    contains(
+        msg,
+        "`pr.required_fields` is [] here but [`Cases`, `Validation`] on the owner",
+    );
+    contains(
+        row["remediation"].as_str().unwrap(),
+        "`orbit config get <key>`",
+    );
+
+    // An owner that reports its settings: the row names each one it
+    // overrides here, and is silent about the rest.
+    let mut settings = json!({
+        "title_template": null, "body_template": null, "task_url_template": null,
+        "agent_sections": [], "required_sections": [], "required_fields": [],
+        "missing_required_section": "draft", "labels": [], "reviewers": [],
+        "task_tag_labels": [], "task_type_labels": {},
+        "publish_held_task_text": false, "withheld_text_tags": [],
+    });
+    let reported = |settings: &Value| {
+        json!({
+            "owner_validation_gates": {
+                "required_validation_commands": [], "baseline_commands": [],
+            },
+            "owner_pull_request_settings": settings,
+        })
+    };
+    set_input(reported(&settings));
+    assert_eq!(fx.doctor_row("pull-gates")["status"], "ok");
+    settings["title_template"] = json!("{{title}} for the owner");
+    settings["publish_held_task_text"] = json!(true);
+    set_input(reported(&settings));
+    let row = fx.doctor_row("pull-gates");
+    assert_eq!(row["status"], "warning");
+    let msg = row["message"].as_str().unwrap();
+    contains(
+        msg,
+        "`pr.title_template` is unset here but `{{title}} for the owner` on the owner",
+    );
+    contains(
+        msg,
+        "`pr.publish_held_task_text` is `false` here but `true` on the owner",
+    );
+    assert!(!msg.contains("pr.labels"), "{msg}");
+
+    // When both match, the row is ok with its existing message.
+    set_input(json!({
+        "owner_validation_gates": {
+            "required_validation_commands": [], "baseline_commands": [],
+        },
+        "owner_pr_required_fields": [],
+    }));
+    let row = fx.doctor_row("pull-gates");
+    assert_eq!(row["status"], "ok");
+
+    // Legacy drain omitting `owner_pr_required_fields` when gates match stays ok.
+    set_input(json!({
+        "owner_validation_gates": {
+            "required_validation_commands": [], "baseline_commands": [],
+        }
+    }));
+    let row = fx.doctor_row("pull-gates");
+    assert_eq!(row["status"], "ok");
 }
 
 fn force_cancel_reports_unstopped_local_children_and_exits_one(first_fx: &Fixture) {

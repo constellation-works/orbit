@@ -3,6 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
+use crate::task::HostOs;
 use crate::timestamp::UtcTimestamp;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -263,7 +264,7 @@ where
     }
     let mut hosts = BTreeSet::new();
     for value in values {
-        let Some(os) = crate::task::HostOs::parse(&value) else {
+        let Some(os) = HostOs::parse(&value) else {
             return Err(D::Error::custom(format!(
                 "unknown host_os `{value}`; expected linux, macos, or windows"
             )));

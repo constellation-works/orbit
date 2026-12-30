@@ -17,7 +17,7 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{ExecutionClaim, LocalPullAdmission, LocalPullPhase};
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::{
-    HostValidationGates, JobRunState, ValidationGateSource, ValidationGates,
+    HostValidationGates, JobRunState, PullRequestSettings, ValidationGateSource, ValidationGates,
 };
 
 use crate::app::port::JobExperiment;
@@ -66,6 +66,49 @@ pub(crate) fn local_validation_gates(rt: &Base) -> ValidationGates {
         light_delivery_paths: Some(rt.workflow_light_delivery_paths().to_vec()),
         review_skip_tags: Some(rt.review_skip_profiles()),
     }
+}
+
+/// The `[pr]` settings an owner decides, as this host's own configuration
+/// resolves them.
+pub(crate) fn local_pull_request_settings(rt: &Base) -> PullRequestSettings {
+    let config = rt.pr_config();
+    PullRequestSettings::of(
+        &config.conventions,
+        config.task_url_template.as_deref(),
+        rt.settings().pr_settings().publish_held_task_text,
+    )
+}
+
+/// The pull request configuration this process delivers under. A claimed leaf
+/// takes the keys its owner decides from its claim; every other key, and every
+/// key of a claim an older owner admitted, is this host's own.
+pub(crate) fn delivery_pr_config(rt: &Run) -> orbit_engine::PrConfig {
+    let mut config = rt.base().pr_config().clone();
+    if !rt.base().role().is_worker() {
+        return config;
+    }
+    match current_claimed_leaf(rt) {
+        Ok(leaf) => {
+            if let Some(settings) = leaf
+                .admission
+                .receipt
+                .and_then(|receipt| receipt.pull_request_settings)
+            {
+                let unread = settings.apply(&mut config.conventions, &mut config.task_url_template);
+                if !unread.is_empty() {
+                    tracing::warn!(
+                        "claimed leaf cannot read the owner's {}; it uses this replica's own",
+                        unread.join(", ")
+                    );
+                }
+            }
+        }
+        Err(error) => tracing::warn!(
+            "claimed leaf delivers under this replica's own `[pr]` settings, which may differ \
+             from the owner's: its admission could not be read: {error}"
+        ),
+    }
+    config
 }
 
 /// The gates this process holds a candidate to [ORB-15622]. A claimed

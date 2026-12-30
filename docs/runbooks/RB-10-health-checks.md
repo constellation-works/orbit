@@ -88,12 +88,12 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `job-runs` | Orphaned `pending` or `running` runs with no live worker process | `ok` when none; `warning` for orphans or inspection failures. Follow the named resume or cancel command; see [stuck runs](./RB-18-stuck-job-runs.md). |
 | `build-budget` | Running local and pull drains whose effective concurrency exceeds this checkout's host build slots | `ok` within slots; `warning` on excess (when this checkout ships the wrapper) or unreadable settings. Set `ORBIT_BUILD_SLOTS`, edit `~/.orbit/cache/build-budget/slots`, or lower `orbit run` concurrency ([build budget](./RB-02-build-budget.md)). |
 | `pull-protocol` | Typed protocol skew on the latest follower pull drain, including a failed terminal drain | `skipped` without the pull-drain job (run `orbit init`); `warning` on fingerprint mismatch or error; `ok` otherwise (including never pulled). Deploy matching builds, restart processes and start a new drain ([details](#pull-protocol-and-pull-gates)). |
-| `pull-gates` | Owner `workflow.required_validation_commands` and `review.baseline_commands` from the latest pull drain's submission probe versus this replica's | `skipped` when the pull-drain job is absent (run `orbit init`) or no pull drain has run; `warning` on difference, missing owner report or error; `ok` when matching. Copy into `.orbit/config.toml` ([details](#pull-protocol-and-pull-gates)). |
+| `pull-gates` | Owner `workflow.required_validation_commands`, `review.baseline_commands` and owner-decided `pr.*` settings from the latest pull drain's submission probe versus this replica's | `skipped` when the pull-drain job is absent (run `orbit init`) or no pull drain has run; `warning` on difference, missing owner report or error; `ok` when matching. Copy into `.orbit/config.toml` ([details](#pull-protocol-and-pull-gates)). |
 | `pull-settlements` | Replica leaf outcomes recorded locally and not yet delivered to the owner, with count and oldest age | `warning` while delivery is owed or inspection fails; `ok` otherwise, including workspaces that never pulled. Once the owner is reachable, run `orbit run auto --stop` ([distributed drain](./RB-38-claim-recovery.md#claim-inspection-and-manual-recovery)). |
 | `hosts` | Registered remote hosts, reachability, version and protocol compatibility, and missing replica-owner entries | `skipped` without machine identity; `error` on invalid registry, `host_file_conflict`, `host_identity_mismatch`, or skew on a pulled-from host; `warning` on unreachable/failed probes, other skew or missing owners; `ok` otherwise. Run `orbit host list` ([details](#hosts)). |
 | `task-reservations` | Active **task reservations** (in-store task locks) whose owner run or terminal task state proves inactivity | `warning` for conclusively stale reservations or inspection failure; `ok` otherwise. Run `orbit doctor --fix-stale-task-locks` ([details](#repair-stale-task-reservations)). |
 | `audit-reservations` | Mutating tool calls whose audit reservation is still held: a count still pending after 15 minutes (the process is alive: still running the call, or a server that finished it without recording its row), and a count unresolved (the process ended before the outcome was recorded), naming each unresolved call with its tool, target and the run's task. A call reserves its audit record before it runs and completes it with its row after. Reservations an older Orbit left for built-in read-only tools are not counted; the row says how many | `warning` while either count is non-zero or inspection fails; `ok` otherwise. For each unresolved call, check whether its change was made; Orbit records no outcome for it and never runs it again ([audit reservations](./RB-01-audit-trail.md#audit-reservations)). |
-| `task-relations` | Relation or dependency targets in canonical **task bundles** (per-task directories) missing from the task registry, blocking index rebuilds | `warning` for dangling targets, incomplete concurrent-writer audits or audit errors; `ok` when every bundle passed. Drop the edge via `orbit.task.update` `relations` or restore the target ([details](#task-relations)). |
+| `task-relations` | Relation or dependency targets in canonical **task bundles** (per-task directories) missing from the task registry | `warning` for dangling targets, incomplete concurrent-writer audits or audit errors; `ok` when every bundle passed. Drop the edge via `orbit.task.update` `relations` or restore the target ([details](#task-relations)). |
 | `infra-blocked-tasks` | Tasks blocked by a missing provider launcher, splitting launchers that now resolve from ones still missing | `warning` for either group or classification failure; `ok` otherwise. Install any still-missing launcher, then run `orbit task recheck-blocked --confirm` to requeue cleared tasks. |
 | `blocked-task-recovery` | Final-recovery backstop counts: pending, human-intervened, too-old, unattributed and decided block episodes | `skipped` on claimed workers, replicas or empty `workflow.purpose_crews.final_recovery`; `warning` on error or tasks still blocked after final recovery; `ok` otherwise (pending alone is `ok`). Read each `final_recovery` comment before deciding. |
 | `automation-consumers` | Stalled or wedged delivery consumers, and enabled definitions with an unresolvable branch or wrong host owner | `warning` on findings or inspection failure; `ok` otherwise (disabled definitions skip branch and owner findings). Follow the row's recover, reset, branch, ownership or disable guidance. |
@@ -104,6 +104,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `host-labels` | This host's capability labels (`machine.labels` plus its OS) | Always `info`; when `machine.labels` is empty the row carries the remediation to declare it |
 | `host-shutdown` | Scheduled host shutdown or reboot mode and time (Linux logind `/run/systemd/shutdown/scheduled`) | `warning` inside the 180-minute hold window (unattended admissions pause); `ok` with no schedule or past 180 minutes (still naming the time). See [scheduled shutdown](./RB-42-host-shutdown-and-pressure.md#scheduled-host-shutdown-or-reboot). |
 | `env-pass` | Operator-added `execution.env.pass` names and crew `env` sources missing from the judged environment (names only, never values) | `warning` naming unset variables and excluded crews; a second `env-pass-unverified` `warning` row for sources this process cannot check; `ok` otherwise. Export in a login shell or service, add to `~/.orbit/clock.env` (mode 600), or drop from `pass` ([details](#env-pass-and-claude-worker-token)). |
+| `env-pass-dropped` | Provider credentials the global `execution.env.pass` lists and this workspace's config file leaves out (names only, never values) | `ok` when no routed crew loses one; `warning` naming the crews, variables, config file and key to set; `skipped` when crew routing cannot be resolved. Add the name to the workspace's `pass`, or list the provider in `execution.env.login_auth` ([details](#env-pass-dropped)). |
 | `claude-worker-token` | macOS Claude worker credentials in `execution.env.pass`, crew `env`, and `~/.orbit/clock.env` (names only, never values) | `skipped` off macOS or without a routed `claude` crew; `warning` naming missing or mismatched credentials; `ok` otherwise. Add to `pass` and `clock.env` (mode 600); see [details](#env-pass-and-claude-worker-token). |
 | `validation-env` | Required-validation PATH source, login-shell probe/fallback, `python3`/`git`/`make` shadowing, and agent-lane differences (including `cargo`) | `skipped` when `workflow.required_validation_commands` is empty; `warning` on probe/preflight/fallback, shadowing or lane mismatch; `ok` otherwise. Fix shell startup or `workflow.validation_env` ([details](#validation-env)). |
 | `mid-run-steering` | Resolved `workflow.mid_run_steering.enabled` and `max_rounds` ([mid-run steering](../config/24-workflow-budgets-and-pilot.md#deliver-operator-comments-mid-run)) | Always `ok`, reporting the current values (including default off). Enable with `orbit config set workflow.mid_run_steering.enabled true`. |
@@ -111,6 +112,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `orphan-task-stores` | Host-global task-store partitions, their live, missing, unreachable or absent checkout claims, and unreadable bundle inventories | `skipped` without the task-workspaces directory; `ok` when empty or all claimed; `warning` on findings or error. Reindex, restore access, or run `--fix-orphan-task-stores` with `--confirm` ([details](#reclaim-orphaned-task-stores)). |
 | `tracked-orbit-files` | Git-tracked paths under `.orbit/` | `warning` when tracked (run `git rm -r --cached .orbit`); `ok` when none; `skipped` outside Git or when Git cannot answer. |
 | `plugin-load` | Installed plugins whose record this host refuses at load, with when the refusal began, when it was last met and how many loads met it | `skipped` when no plugin is installed; `ok` when none is refused; `warning` naming each refused plugin and its reason. Take the step the reason names, then rerun `orbit doctor`. |
+| `plugin-files` | Enabled plugins whose grant records no digest of their files, and programs outside a plugin's folder that changed since they were granted or cannot be read, and followed programs whose current targets are refused or unreadable | `skipped` when no plugin is installed or inside an agent sandbox; `ok` when the checks find no problems; `warning` naming each plugin and the next step. |
 | `plugin-builds` | Provenance and build drift of plugins built from source on this host | `skipped` when no plugin was built from source; `ok` for healthy or intentional findings; `warning` on actionable drift or inspection failure. Follow the row and rerun `orbit plugin doctor`. |
 | `plugin-enablement` | A `[plugin_enablement]` table in the global host `config.toml`, where the layered config refuses it | `error` when misplaced there (the row names the fix); `warning` when the host config cannot be inspected; `ok` when absent |
 | `browser-kit`, `browser-kit-libraries`, `browser-kit-node`, `browser-kit-backlog` | Host headless browser kit, Linux Chromium libraries, `node` on login-shell and scheduler PATH, and waiting `ui` backlog tasks | `info` when no kit is installed; `ok` when kit, libraries and `node` resolve; `warning` on kit/library/`node` issues or blocked `ui` tasks. Run `orbit config browser-kit install` ([details](#browser-kit-checks)). |
@@ -148,9 +150,17 @@ An empty workspace with no index file yet reports `ok` with zero counts. Doctor 
 
 On `pull-protocol`, a checkout that has the pull-drain job installed and has never pulled reports `ok`. Deploy matching owner and follower builds, restart long-lived processes, and start a new drain. A newer healthy pull window supersedes an earlier skew warning.
 
-On `pull-gates`, a checkout where no pull drain has run yet reports `skipped`. It names `orbit init` only when the job definition itself is missing. The check warns when either command list differs (naming both sides), when an older owner reported none, or when inspection fails.
+On `pull-gates`, a checkout where no pull drain has run yet reports `skipped`. It names `orbit init` only when the job definition itself is missing. The check warns when either command list or an owner-decided `pr.*` setting differs (naming both sides), when an older owner reported no validation gates, or when inspection fails. When an older owner or legacy drain recorded no `pr.*` settings, no warning is reported for them.
 
-Claimed leaves already validate against the gates each claim captures. Copy the owner's `workflow.required_validation_commands` and `review.baseline_commands` into the replica's `.orbit/config.toml` and start a new drain ([distributed drain](./RB-36-distributed-drain-inspection.md)).
+Claimed leaves already use the validation gates and [pull request settings](../config/12-delivery.md#which-hosts-settings-apply) each claim captures, so the values named here are ignored except for a claim from an older owner. Read the owner's values in the owner's checkout of the workspace, one key at a time:
+
+```bash
+orbit config get workflow.required_validation_commands
+orbit config get review.baseline_commands
+orbit config get pr.title_template
+```
+
+Copy them into the replica's `.orbit/config.toml` and start a new drain ([distributed drain](./RB-37-follower-drain.md#compare-validation-gates)).
 
 ### `hosts`
 
@@ -163,7 +173,9 @@ Claimed leaves already validate against the gates each claim captures. Copy the 
 
 ### `task-relations`
 
-`task-relations` opens the task registry read-only and never creates or migrates it. When dangling edges exist, task reads fall back to a bundle scan. The warning names each source, relation type and target, and marks edges missing from the generated index.
+`task-relations` opens the task registry read-only and never creates or migrates it. The warning names each source, relation type and target, and marks edges missing from the generated index. The audit reads canonical bundles, then checks generated relation rows for targets under a locally known task prefix that have no registered bundle.
+
+Unregistering a target removes generated rows that point to it while the source bundle keeps its canonical edge, so Doctor can report that edge as missing from the index. A rebuild can index the dangling relation as written; the dangling-target warning remains, but the edge is no longer missing from the index.
 
 A bundle held mid-write by a live writer is not audited and is marked `audit incomplete`. Doctor warns even when no dangling edge was found. Rerun `orbit doctor` once the writer settles, because the audit never settles its journal. `ok` requires every bundle to be audited.
 
@@ -174,7 +186,7 @@ Pre-ledger task registries behave as follows:
 - An older ledger, version 5 without task action keys, or version 6 warns as an audit failure. Open it once from writable storage, then rerun `orbit doctor`.
 - A pre-ledger schema newer than version 6 is refused and names an upgrade without writing the registry.
 
-Drop a dangling edge with `orbit.task.update` `relations`, or restore the target task. Task reads repair the index without a restart.
+Drop a dangling edge with `orbit.task.update` `relations`, or restore the target task. Until then the edge stays in the task index as written, and task reads still use the index.
 
 ### `review` and `forge-remote`
 
@@ -195,6 +207,14 @@ Advisory `review.before_landing_hosts` entries (naming this owner or repeating w
 - **Unverified sources.** A process inside an agent sandbox, such as a resident cycle, cannot read the service environment or `clock.env`, so its own miss is evidence about that process only. A name or crew source it cannot check, and a service whose live environment or `clock.env` is unreadable, appears in a separate `env-pass-unverified` row (`warning`, names only, prefixed `unverified, not known absent`), never as absent. A source verified absent for its launch environment stays in the `env-pass` warning. `orbit attention` carries both rows by check name; confirm an unverified one with `orbit doctor --check env-pass` from the owner's login shell.
 - **Manual starts.** CLI, dashboard and MCP jobs on the owner use non-empty process values first, then admitted defaults from `~/.orbit/clock.env`. A name supplied by either source does not warn or appear as unset on the run. A separate crew process check can still flag a source missing from the shell.
 - **Timer starts:** clock-started runs read `clock.env` and do not warn for those names. Both `ok` and `warning` rows name the judged environment.
+
+#### `env-pass-dropped`
+
+A workspace config file never inherits the global `pass` list, so a credential set and listed for the host can still reach no agent of one workspace. The CLI then falls back to whatever login it saved, and an expired one fails the run as `provider_unavailable`.
+
+`env-pass-dropped` warns on Linux and macOS when a routed crew uses the provider of a dropped name. It does not warn for a provider in the effective `execution.env.login_auth`, or a crew whose `env` supplies its own credential. See [the config reference](../config/10-execution.md#when-a-workspace-file-drops-a-provider-credential) for the names it checks and the fix.
+
+#### `claude-worker-token`
 
 On macOS, `claude-worker-token` checks routed `claude` crews. Shared-login crews need `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`) in effective `execution.env.pass`. When the sweep clock is installed, `~/.orbit/clock.env` must hold one that `pass` admits (`clock.env` holding only an omitted name warns as a mismatch).
 
@@ -312,7 +332,7 @@ Two cases refuse before either config file is changed or backed up:
 
 To clear an after-landing refusal:
 
-1. Set the consumer state with `orbit auto-task toggle delivery-code-review on` or `off`.
+1. Set the consumer state with `orbit auto-task enable delivery-code-review` or `orbit auto-task disable delivery-code-review`.
 2. Set `review.timing` and `review.minutes` explicitly as needed.
 3. Delete `operation.review_policy` from the file manually, then rerun `orbit doctor --fix-retired-config-keys`.
 
@@ -553,7 +573,7 @@ Point uptime monitoring at `/healthz?detailed=true`.
 
 ## Check the host clock
 
-Routines are Orbit's scheduling surface; install or refresh the OS sweep clock with `orbit routine init --install-clock`. Check the native clock unit separately from routine due state:
+Routines are Orbit's scheduling surface; install or refresh the OS sweep clock with `orbit clock install`. Check the native clock unit separately from routine due state:
 
 ```sh
 orbit clock status
@@ -589,6 +609,7 @@ To find what a slow pass waited for, look for the step whose wall time is far ab
 | `setup` | Log rotation, the sweep lock, the scheduler store and the cadence |
 | `discovery`, `routine_collection` | Opening workspaces, then loading their routines |
 | `pull_settlements`, `external_merges`, `auto_landing` | Delivering pull settlements, settling merged pull requests, landing authorized ones |
+| `approval_labels` | Labelling pull requests that wait only for a person's approval |
 | `clock_env`, `provider_usage` | Loading `clock.env`, reading provider usage |
 | `notice_closure`, `mandate_expiry` | Closing fleet notices, ending resident mandates |
 | `landing_dispatch` | Dispatching owner landings |
@@ -609,7 +630,7 @@ A successful `orbit clock tick --json` has the same values as `timing`, in milli
 | `ok` | Unit invokes this binary (canonical path and version match), Linux `orbit-sweep.timer` is enabled and active, or macOS `com.orbit.sweep` is loaded with a fresh sweep log | None |
 | `warning` | Different path with matching `--version`, missing/unrunnable program, stale `orbit sweep` alias, inspection error, disabled/inactive Linux timer, unloaded macOS agent, missing/stale `~/.orbit/logs/sweep.log`, or ticks waiting behind another live binary generation | Run `orbit clock enable` for an unarmed/paused/stale-log clock, or `orbit clock repair` for unit drift |
 | `ERROR` | Unit's program reports a different version (row names unit, both paths and both versions), or upgrade admission refused ticks while breaking-migration processes live | Run `orbit clock repair` (or repoint the package-manager binary), or let blocking Orbit processes finish |
-| `skipped` | No `launchd` plist or `systemd` user service is installed | Install with `orbit routine init --install-clock` when needed |
+| `skipped` | No `launchd` plist or `systemd` user service is installed | Install with `orbit clock install` when needed |
 
 On macOS, `~/.orbit/logs/sweep.log` must be within the configured tick interval plus the 300-second tick deadline. While log rotation briefly removes the active file, doctor accepts the newest rotated archive within that window. No prior log or a stale archive still warns.
 
@@ -619,7 +640,7 @@ On macOS, `~/.orbit/logs/sweep.log` must be within the configured tick interval 
 
 `orbit clock repair` rewrites a unit whose program path, invocation or recovery settings drifted to this binary and re-registers it with `launchd` or `systemd`. It leaves an already-matching unit untouched, never resumes a paused clock (use `orbit clock enable` for that), and exits nonzero if the manager refuses to reload.
 
-A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock repair` (or `orbit update`) retries `launchctl load` or `systemctl --user restart`, printing `reloaded` once accepted. Explicit `orbit clock enable` and `orbit clock pause` clear `~/.orbit/clock.reload-pending` so your chosen state wins.
+A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock repair` (or `orbit update`) retries `launchctl load` or `systemctl --user restart`, printing `reloaded` once accepted. Explicit `orbit clock enable` and `orbit clock disable` clear `~/.orbit/clock.reload-pending` so your chosen state wins.
 
 - **After `orbit update`:** `orbit update` runs `orbit clock repair` after its workspace steps. On hosts with the bundled Bubblewrap, a final `orbit init --host-prerequisites-only --non-interactive` step follows it ([Upgrade Orbit Safely](./RB-20-upgrades.md#bundled-bubblewrap-step)). Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
 - **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor` or `orbit clock status` to confirm unattended sweeps use the new binary.
@@ -635,7 +656,7 @@ A healthy enabled Linux clock has an active timer with a finite next trigger. An
 1. Read the printed diagnostic, then run `orbit clock enable`. It rewrites stale unit files, restarts the timer even if enabled, resumes a paused clock, and verifies schedulability (`orbit clock repair` never resumes).
 2. If post-activation verification fails, inspect the `systemctl --user status` and `journalctl --user` commands named in the error instead of repeating `enable`.
 
-If a disabled systemd timer is still active, `orbit clock status` reports `unhealthy` with `running: true` and its next trigger, and the dashboard offers **Pause clock**. Run `orbit clock pause` (which verifies an inactive timer with no future trigger, failing if ambiguous or unavailable), or `orbit clock enable` to re-arm it.
+If a disabled systemd timer is still active, `orbit clock status` reports `unhealthy` with `running: true` and its next trigger, and the dashboard offers **Pause clock**. Run `orbit clock disable` (which verifies an inactive timer with no future trigger, failing if ambiguous or unavailable), or `orbit clock enable` to re-arm it.
 
 ### Fix an unhealthy clock on macOS (`launchd`) and stuck routines
 
@@ -644,7 +665,7 @@ On macOS, `launchd` keeps reporting a loaded agent long after its program breaks
 - the plist's program fails the 3-second version probe (with process-group cleanup);
 - `launchctl print gui/<uid>/com.orbit.sweep` shows a nonzero `last exit code` or `penalty box` under `properties`, or cannot be read.
 
-Run `orbit clock enable` to repair it. Debug tracing logs the health reason, and `enable` rewrites and reloads an unhealthy unit. A healthy loaded agent keeps running untouched, while `orbit clock pause` unloads without rewriting. Doctor's `clock-unit` also warns if `launchctl list com.orbit.sweep` is unloaded or `sweep.log` (and its newest rotated archive) is stale.
+Run `orbit clock enable` to repair it. Debug tracing logs the health reason, and `enable` rewrites and reloads an unhealthy unit. A healthy loaded agent keeps running untouched, while `orbit clock disable` unloads without rewriting. Doctor's `clock-unit` also warns if `launchctl list com.orbit.sweep` is unloaded or `sweep.log` (and its newest rotated archive) is stale.
 
 Downtime ticks are not replayed in bulk. `missed_run: catch_up_once` (used by seeded worktree GC) fires once after a gap. `skip` records each missed past-grace slot as a skipped fire ([why a slot was skipped](#why-a-routine-slot-was-skipped)). `routine-freshness` warns past 3× an enabled routine's interval.
 

@@ -12,7 +12,7 @@ created_date: 2026-10-31
 
 ## Scope
 
-Human answers and actions that cleared a blocked or pilot-held task in ws_orbit between 2026-10-02 and 2026-11-01, reconstructed from task history by the ORB-20650 backfill. These are not formal decision requests: none existed yet (`orbit.decision.list` was empty at the pass), so the question and options come from triage markers, final-recovery diagnoses and operator comments, and the note is the human's own words where the history holds them. Where no reason is recorded the entry says so; nothing is inferred. Entries are precedent for a recommendation, never a human answer to a new request, and grant no lifecycle, merge or bypass authority. The entries are historical, and no current process adds to them. Current human answers to decision requests are recorded in the task history of the task each request belongs to, as `decision_answered` entries, and are read with `orbit decision show <id>`.
+Human answers and actions that cleared a blocked or pilot-held task in ws_orbit between 2026-10-02 and 2026-11-01, reconstructed from task history by the ORB-20650 backfill. These are not formal decision requests: none existed yet (`orbit.decision.list` was empty at the pass), so the question and options come from triage markers, final-recovery diagnoses and operator comments, and the note is the human's own words where the history holds them, except that the owner's short answers are restated as what was decided. Where no reason is recorded the entry says so; nothing is inferred. Entries are precedent for a recommendation, never a human answer to a new request, and grant no lifecycle, merge or bypass authority. The entries are historical, and no current process adds to them. Current human answers to decision requests are recorded in the task history of the task each request belongs to, as `decision_answered` entries, and are read with `orbit decision show <id>`.
 
 ## Entries
 
@@ -23,8 +23,8 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261025-0454-c4
 - Question: Landing review rejected on F3: criterion 6 requires QA of one successful real pilot, but the attached QA used an 8 s stub pipeline. Accept the stub QA or require a real pilot?
 - Options: Option 1: keep criterion 6 and require one real dashboard pilot before landing. Option 2: amend criterion 6 so a stubbed pipeline is acceptable, covered by the HTTP success-path test, and land the existing candidate.
-- Chosen: Option 2; Daniel forced the task blocked to done at 05:51Z.
-- Human note: `let's go with option 2` (comment by `human`, 05:51Z). No further reason recorded.
+- Chosen: Option 2; the owner forced the task blocked to done at 05:51Z.
+- Human note: the owner chose option 2 (comment by `human`, 05:51Z). No further reason recorded.
 - Source: blocked_task_triaged marker 2026-10-25T05:40Z; comment 05:51Z; forced event 05:51Z
 
 ### ORB-19593: Owner sign-off to delete the stable-tier public wrapper `workspace_relative_paths_overlap` (criterion 2 requires it before implementation)?
@@ -34,8 +34,8 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261028-2131-c14
 - Question: Owner sign-off to delete the stable-tier public wrapper `workspace_relative_paths_overlap` (criterion 2 requires it before implementation)?
 - Options: Record an explicit sign-off comment, or rewrite criterion 2 if the deletion is outside the stable-tier rule (triage human_action).
-- Chosen: Sign-off given; Daniel forced the task blocked to proposed at 21:38Z.
-- Human note: `I approve it` (comment by `human`, 21:38Z). No reason recorded.
+- Chosen: Sign-off given; the owner forced the task blocked to proposed at 21:38Z.
+- Human note: the owner approved it (comment by `human`, 21:38Z). No reason recorded.
 - Source: final-recovery escalation 21:35Z; blocked_task_triaged marker; forced event
 
 ### ORB-19594: Owner sign-off to delete `TaskCommitBoundary::admit_task_with_experiments` and `ExperimentCapture` (stable-tier orbit-store API)?
@@ -45,8 +45,8 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261028-2132-c5
 - Question: Owner sign-off to delete `TaskCommitBoundary::admit_task_with_experiments` and `ExperimentCapture` (stable-tier orbit-store API)?
 - Options: Record a sign-off comment, or rewrite criterion 2 (triage human_action).
-- Chosen: Sign-off given; Daniel forced the task blocked to proposed at 21:39Z.
-- Human note: `I approve the change` (21:39Z) and `I approve` (21:41Z), comments by `human`. No reason recorded.
+- Chosen: Sign-off given; the owner forced the task blocked to proposed at 21:39Z.
+- Human note: the owner approved the change (21:39Z) and approved again (21:41Z), comments by `human`. No reason recorded.
 - Source: final-recovery escalation 21:35Z; forced event
 
 ### ORB-18751: Add the public `TaskDecision::CiFailureIdentity` variant and type to the stable tier (owner sign-off)?
@@ -56,7 +56,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: not recorded (pilot hold)
 - Question: Add the public `TaskDecision::CiFailureIdentity` variant and type to the stable tier (owner sign-off)?
 - Options: approve-anyway with the stated shape, or rescope so the type stays crate-internal (triage).
-- Chosen: `task-pilot-admission: approve-anyway`, by human:daniel.
+- Chosen: `task-pilot-admission: approve-anyway`, by the owner.
 - Human note: Stable-tier owner sign-off (operator-delegated): additive persisted shape mirroring `TaskDecision::CodeScanningAlert`, with fields failure_key, compiler_cause_digest, open_compiler_set, signature, tested_commit, sources.
 - Source: admission comment 2026-10-27T01:07Z
 
@@ -67,7 +67,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261025-0841-t3
 - Question: Pilot hold: criterion 3 needs `orbit.workflow.run.show`, an operator-only tool the lane cannot call.
 - Options: clear, rescope, or approve-anyway.
-- Chosen: `task-pilot-admission: clear`, by human:daniel (operator_validation_resolved).
+- Chosen: `task-pilot-admission: clear`, by the owner (operator_validation_resolved).
 - Human note: Criterion 3 is proved from the diff: the candidate must not touch the governance catalog or any capability allowlist, so nobody needs to call the tool. Cleared by opus on-call ORB-18172.
 - Source: comment and operator_validation_resolved event, 09:47Z
 
@@ -78,7 +78,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: not recorded (pilot hold)
 - Question: Pilot hold: criterion 2 needs `orbit.experiment.assign`, reserved for the operator capability.
 - Options: clear, rescope, or approve-anyway.
-- Chosen: `rescope` (operator_validation_resolved, human:daniel).
+- Chosen: `rescope` (operator_validation_resolved, by the owner).
 - Human note: No note recorded.
 - Source: operator_validation_resolved event, 2026-10-28T00:36Z
 
@@ -89,7 +89,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: not recorded (pilot hold)
 - Question: Pilot hold: criterion 1 names `orbit.workflow.run.resume`, which the implementing lane does not grant.
 - Options: clear, rescope, or approve-anyway.
-- Chosen: `rescope` (operator_validation_resolved, human:daniel).
+- Chosen: `rescope` (operator_validation_resolved, by the owner).
 - Human note: No note recorded.
 - Source: operator_validation_resolved event, 2026-10-28T00:35Z
 
@@ -111,9 +111,9 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261027-0723-c3
 - Question: Re-scope one design-sync task covering 3 feature folders, 19 docs and 152 cited ids against a 10-file pilot assessment?
 - Options: Triage: split per feature, or narrow the criteria to the pilot's 10-file footprint (Option 1: reconcile operations-as-data alone).
-- Chosen: Archived by Daniel's delegate orchestrator ORB-19008.
+- Chosen: Archived by the owner's delegate orchestrator ORB-19008.
 - Human note: Minted scope (3 folders, 19 docs, 152 cited ids including 31 legacy T-ids that `orbit.task.show` rejects) far exceeds the pilot's 10-file assessment; the design-sync auto-task mints a fresh run next cycle.
-- Source: comment by human:daniel 2026-10-27T07:52Z; status_changed to archived
+- Source: comment by the owner 2026-10-27T07:52Z; status_changed to archived
 
 ### ORB-20598: Implementer stopped for scope reassessment: the per-line metrics need a per-task denominator the store does not keep. How to proceed?
 
@@ -123,7 +123,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Question: Implementer stopped for scope reassessment: the per-line metrics need a per-task denominator the store does not keep. How to proceed?
 - Options: The option letters are not recorded in the task history read here.
 - Chosen: Choice C: split `cost_per_line` and `lead_time_per_line` into ORB-20646; ORB-20598 keeps the whole-task/step-local classification, the refusal of a step-local primary, the exploratory label and the withheld verdict.
-- Human note: `ok C` (Daniel, 2026-10-31), recorded by claude-opus-5-5 on the task. ORB-20598 moved back to backlog at 00:30Z.
+- Human note: the owner chose option C (2026-10-31), recorded by claude-opus-5-5 on the task. ORB-20598 moved back to backlog at 00:30Z.
 - Source: comment 2026-11-01T00:30Z; ORB-20646 created 00:29Z
 
 ### ORB-20625: Candidate PR #7375 carried the right fix but non-compliant regression evidence, and resume was refused. Resume, hint, or restart?
@@ -134,7 +134,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Question: Candidate PR #7375 carried the right fix but non-compliant regression evidence, and resume was refused. Resume, hint, or restart?
 - Options: Requeue with a hint; or discard the candidate and requeue.
 - Chosen: First `Requeue with hint`, then `Discard and requeue`.
-- Human note: The hint: keep the `blocked_run_stopped` fix, delete the private-helper test, replace the mocked delivery test with one public-boundary regression through the real runtime. Daniel: `Discard and requeue`; resume was refused because the failure handoff disagrees with the task's run record. The fresh run landed PR #7390.
+- Human note: The hint: keep the `blocked_run_stopped` fix, delete the private-helper test, replace the mocked delivery test with one public-boundary regression through the real runtime. The owner chose to discard and requeue; resume was refused because the failure handoff disagrees with the task's run record. The fresh run landed PR #7390.
 - Source: comments 00:33Z and 00:36Z; operator_requeued event
 
 ### ORB-18135: PR #6045 was reviewed clean but is red on a guard test the landing reviewer missed. Resume the candidate or implement fresh?
@@ -177,7 +177,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261029-1617-c1
 - Question: Landing review attributed inherited F1 repairs to this attempt and returned `accept_with_fixes` with no change. Resume the candidate?
 - Options: Resume the preserved candidate; or discard.
-- Chosen: Requeue onto the candidate b96c6cec (PR #6943), by human:daniel.
+- Chosen: Requeue onto the candidate b96c6cec (PR #6943), by the owner.
 - Human note: Independent review confirms the single F1 fix predated review; the reviewer erred. Resume through fresh validation and required review, preserving all claims, heads and failed review evidence. No spec change or discard; backlog waits for the next authorized post-upgrade window (ORB-19771).
 - Source: operator_requeued event 16:57Z
 
@@ -188,7 +188,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261023-0452-t1
 - Question: The owner rejected `review.timing=after_landing`. Is it repaired, so the blocked leaf can resume?
 - Options: Requeue to resume the retained candidate, or keep blocked.
-- Chosen: Requeue (by human:daniel).
+- Chosen: Requeue (by the owner).
 - Human note: Owner review.timing incompatibility repaired by on-call ORB-17606 (timing restored to off at 04:51Z; task reads verified); the leaf failed only at the steering-gate owner read; candidate retained on mac-mini-1.
 - Source: operator_requeued event 05:00Z
 
@@ -199,7 +199,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261031-0235-c3
 - Question: The box's `workflow.purpose_crews` referenced undefined crews. Retry the frozen review?
 - Options: Retry after config repair.
-- Chosen: Requeue (by human:daniel).
+- Chosen: Requeue (by the owner).
 - Human note: `.orbit/config.toml` now uses defined crew names and `orbit.task.show` succeeds on dk-server-2.
 - Source: operator_requeued event 02:51Z
 
@@ -210,7 +210,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261101-0435-c1
 - Question: Final recovery escalated because dk-server-2 rejected `[plugin_enablement]` in its host config. Requeue?
 - Options: Requeue after both box configs are rewritten.
-- Chosen: Requeue (by human:daniel, at Daniel's request).
+- Chosen: Requeue (by the owner, at the owner's request).
 - Human note: `Infra block, not task-owned.` The run failed at dispatch loading tag instructions from the owner; both box configs were rewritten at 04:42Z and 04:44Z and no longer contain the section; no candidate was produced.
 - Source: operator_requeued comment 04:50Z (read after the pass scan start)
 
@@ -265,7 +265,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261027-1930-c17
 - Question: Implementer declared `incomplete_scenario_counts` for a no-diff sweep. Requeue or close?
 - Options: Triage proposed: do not requeue; close as a no-diff success with an execution summary stating the counts are disclosed estimates.
-- Chosen: Closed: Daniel forced blocked to done.
+- Chosen: Closed: the owner forced blocked to done.
 - Human note: No note recorded; the action matches the triage proposal.
 - Source: blocked_task_triaged marker 19:44Z; forced event 20:06Z
 
@@ -276,7 +276,7 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261028-2111-c16
 - Question: Implementer declared `incomplete_code_health_sweep`. Requeue so a fresh implementer finishes?
 - Options: Triage proposed requeue so a fresh implementer re-pins and reads the remaining lines.
-- Chosen: Daniel forced blocked to done instead of the proposed requeue.
+- Chosen: the owner forced blocked to done instead of the proposed requeue.
 - Human note: No note recorded.
 - Source: blocked_task_triaged marker 21:37Z; forced event 21:41Z
 
@@ -287,13 +287,13 @@ Human answers and actions that cleared a blocked or pilot-held task in ws_orbit 
 - Run: jrun-20261030-2320-t2 and jrun-20261031-0920-c3
 - Question: ORB-20310: filing cap used, rerun to finish passes (Option 1) or accept the partial audit (Option 2)? ORB-20473: criterion 1 unstable; evaluate the 0.67 target by the median of three paired ratios (Option 1)?
 - Options: Triage options as stated.
-- Chosen: Daniel forced both blocked to rejected (ORB-20473 together with ORB-20470).
+- Chosen: the owner forced both blocked to rejected (ORB-20473 together with ORB-20470).
 - Human note: No note recorded for either. ORB-20627 was filed to make perf criteria stable.
 - Source: forced events
 
 ### Forced transitions with no recorded reason
 
-Each row is a human lifecycle override of a blocked task (`forced` history event, actor human:daniel). The task history holds no comment explaining the choice within 90 minutes before it; the question is the final-recovery diagnosis nearest before it.
+Each row is a human lifecycle override of a blocked task (`forced` history event, with the owner as actor). The task history holds no comment explaining the choice within 90 minutes before it; the question is the final-recovery diagnosis nearest before it.
 
 | Date (UTC) | Task | Run | Question (final-recovery diagnosis) | Chosen | Human note |
 | --- | --- | --- | --- | --- | --- |

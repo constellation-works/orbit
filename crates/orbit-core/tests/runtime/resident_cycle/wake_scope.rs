@@ -1620,6 +1620,8 @@ fn dashboard_comment_in_agent_or_managed_run_env_wakes_mandate_once() {
             "agent",
             "workflow",
             "unknown",
+            "unidentified",
+            "program:weekly-drain",
             "human:",
             "human:   ",
         ]

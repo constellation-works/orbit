@@ -36,6 +36,8 @@ fn the_sweep_removes_only_run_directories_whose_owner_is_confirmed_gone() {
         .tempdir_in("/tmp")
         .expect("tempdir");
     let root = temp.path().canonicalize().expect("canonical root");
+    // The broker root as Orbit creates it; one others can enter is not swept.
+    orbit_common::test_env::harden_dir_chain(&root, "state/plugin-broker");
     let gone = reaped_pid();
 
     let (removed, _a) = run_dir(&root, "gone", &format!("{gone} 1\n"));

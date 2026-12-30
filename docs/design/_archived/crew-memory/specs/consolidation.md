@@ -17,7 +17,7 @@ created_date: 2026-11-19
 Archived after the [runtime retirement decision](../4_decisions.md#retire-the-crew-memory-runtime).
 
 **This is a proposal. Nothing here is built, and it changes four accepted decisions (§8), so
-the design and every slice in §10 wait for Daniel.** [2_design.md](../2_design.md) stays the
+the design and every slice in §10 wait for the owner.** [2_design.md](../2_design.md) stays the
 description of what runs today. If this is accepted, its reasoning moves into
 [4_decisions.md](../4_decisions.md) and its mechanisms into `2_design.md`.
 
@@ -60,9 +60,9 @@ post-hoc slices with bootstrap intervals computed for this proposal, not part of
    steered work wrong, only that the notes prevented nothing while the arm read more and cost
    more.
 
-Daniel's starting point (2026-11-19): "have a bigger model consolidate the memory", and "the
-consolidating agent should look at effectiveness of previous memory and continuously adjust to
-improve it."
+The owner's starting point (2026-11-19): a bigger model consolidates the memory, and the
+consolidating agent looks at how effective previous memory was and continuously adjusts to
+improve it.
 
 This proposal keeps both ideas and changes how each is done:
 
@@ -219,7 +219,7 @@ accepts 90% of candidates gave 41% of the first verdicts, which is a review-gate
 
 ## 10. Phasing
 
-Each slice is one task, filed only after Daniel accepts this proposal. C0 can go first by
+Each slice is one task, filed only after the owner accepts this proposal. C0 can go first by
 itself.
 
 - **C0. Measurement.** Reviewer strata, the `reviewer_spread` warning and `first_pass_clean`
@@ -248,7 +248,7 @@ itself.
 - **The evidence above is post-hoc.** The reviewer and severity slices were chosen after
   seeing the readout.
 
-**For Daniel**
+**For the owner**
 
 1. One more round, or the removal the design already calls for?
 2. Which crew consolidates?

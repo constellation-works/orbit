@@ -4,7 +4,7 @@ type: design
 title: "Auditability — Decisions"
 owner: codex
 created_date: 2026-04-25
-updated_date: 2026-11-25
+updated_date: 2026-12-28
 last_validated: 2026-10-15
 status: Draft
 feature: auditability
@@ -439,7 +439,7 @@ Ship-path PR transitions carry attribution on each automation update. The Review
 **Consequences.**
 - Historical invocation rows re-price automatically when a price row is corrected or backfilled — no migration/backfill script needed to fix a wrong rate.
 - `derived_cost_usd` is `None` whenever no price row covers a model/date, so unpriced or newly-launched models degrade to "unknown" rather than a silently wrong number.
-- `provider_cost_usd` never changes once written, so it stays the ground truth Daniel reconciles against monthly even if `derived_cost_usd` for the same row changes later.
+- `provider_cost_usd` never changes once written, so it stays the ground truth the owner reconciles against monthly even if `derived_cost_usd` for the same row changes later.
 - Cost: because derived cost is recomputed on every read instead of frozen at ingest, editing a price row after the fact silently changes the reported cost of every past invocation under that model/date range — there is no record of what a row's derived cost "used to be", unlike the immutable `provider_cost_usd`.
 
 ## Workflow commit authors use the persisted crew model
@@ -658,6 +658,38 @@ when the checkout's origin matches.
   The lookup is read-only and leaves both fields unset when unavailable.
   Explicit session metadata supports clients without access to that local state.
 
+## Loose match of automation writer labels is an accepted position on STD-02 R10
+
+**Recorded:** 2026-12-28 · [ORB-40934]
+**Principles:** CP-1 over CP-3: an exact match would drop records that count today, and losing a record outranks one identity rule.
+**Code anchors:** `crates/orbit-types/src/identity/actor.rs::is_automation_actor`
+
+### Context
+
+STD-02@21 §R10 requires code that decides a record's state, identity or authority to use a structured field, a scoped and delimited marker or a persisted identity belonging to that record. It forbids inferring the decision from a prefix where an exact shape is required.
+
+`is_automation_actor` decides whether a record's writer label is automation rather than an operator. It matches exact labels (`system`, `task-pilot`, `finding-verification`), the `hm_` machine-id prefix, the agent family names, and any label that begins like a model id through `agent_from_model`. That last match is prefix-based: `claude-`, `opus`, `sonnet`, `fable`, `gpt-`, `o1`, `o3`, `gemini-` and `ollama:`.
+
+Callers read the answer in two directions:
+
+- Guards that need a human answer refuse an automation label. A post-deploy result counts only when its writer is not automation (`crates/orbit-types/src/workflow/post_deploy.rs`).
+- Recognition sites accept a record as Orbit's own when its writer is automation: the unmet-criteria report and its hold, the shortfall hold, and the operator-cover archive reason.
+
+Two options were on the table. The first keeps the function and records the loose match as a position. The second gives every record a field of its own that names the writer's class, set where the write is authorized and read older records by name. An exact name shape would change which records count at the recognition sites and could drop a record that counts today. The recorded kind of actor names the process that relayed a write, not the writer, so it does not settle the question. The second option changes the stored records and is a larger change.
+
+### Decision
+
+Keep the name-based match in `is_automation_actor` and record it as an accepted position on STD-02@21 §R10, with a scoped `[[adopt.deviation]]` entry in `canon.toml`. The function answers one question: is this writer automation or an operator. Its loose match only ever takes human standing away, because a label that looks like a model or machine id is never read as a person.
+
+Standing rule: code that needs a writer's class calls this function. It does not add a second name-based test for the same question. Replacing the match with a stored writer field is a separate decision that changes stored records.
+
+### Consequences
+
+- The function, its callers and the stored records stay as they are. No record changes class.
+- Records that count today keep counting at the recognition sites, where an exact match would drop them.
+- Cost: a writer whose label begins like a model id is classed as automation at every call site, including the recognition sites. There that class also decides which record counts as Orbit's own. This position accepts that effect; it does not decide who can write such a label or who can record such an event.
+- Cost: this function does not meet STD-02@21 §R10. The deviation covers the writer-class match only and does not cover any other rule in that standard.
+
 ## Task References
 
 - [T20260419-0002] — add workspace provenance and v2 audit envelope events for activity/job execution.
@@ -709,5 +741,6 @@ when the checkout's origin matches.
 - [ORB-24019] — Drop redundant Claude `content_block_*` stream events from the `agent_output` relay, keeping the relay consistent with the bounded capture.
 
 - [ORB-33362] — stamp record authors and top-level run starters.
+- [ORB-40934] — record the loose automation-label match in `is_automation_actor` as an accepted position on STD-02 R10.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -21,7 +21,7 @@ created_date: 2026-10-05
 
 # Run Orbit on Windows through WSL2
 
-Run Orbit's Linux build inside a WSL2 Linux distribution, because native Windows is not built, checked in CI, or supported. Nothing in this runbook has been verified on a Windows host yet; start in an administrator PowerShell by listing available WSL distributions.
+Run Orbit's Linux build inside a WSL2 Linux distribution, because native Windows is unsupported and no required CI check builds it. Nothing in this runbook has been verified on a Windows host yet; start in an administrator PowerShell by listing available WSL distributions.
 
 ```powershell
 wsl --list --online          # distributions available to install
@@ -50,6 +50,8 @@ wsl --list --online          # distributions available to install
 > **NOT VERIFIED ON WINDOWS.** Nobody has executed this procedure on a Windows host. Orbit commands below were checked against the Linux CLI help and source of the version in the [verification matrix](#verification-matrix). The Windows-side commands come from Microsoft's documentation.
 >
 > Treat every step that depends on WSL behaviour as unproven until its check passes on your machine. That includes the Bubblewrap probe, systemd user units, Windows MCP clients launching `wsl.exe`, and background lifetime. Linux test success does not prove it.
+
+The manually started `windows-check.yml` workflow compiles the workspace for `x86_64-pc-windows-msvc`, but it is not a gate (see [Compile for Windows by hand](../development/hosted-ci.md#compile-for-windows-by-hand)).
 
 Inside WSL2, Orbit's [Linux sandbox](RB-11-linux-sandbox.md), scheduler clock, and setup paths apply unchanged. Review three rules before changing your host:
 
@@ -117,7 +119,7 @@ Microsoft documents systemd as the default for the current Ubuntu installed by `
 
 Microsoft notes that Debian, Ubuntu, and Kali need the `systemd` and `systemd-sysv` packages installed.
 
-Without a working user manager, workers run in the caller's cgroup with one warning (`machine.worker_containment`; refused when `strict` — see [worker containment](../config/02-machine.md#worker-containment)). `orbit routine init --install-clock` also cannot install the timer.
+Without a working user manager, workers run in the caller's cgroup with one warning (`machine.worker_containment`; refused when `strict` — see [worker containment](../config/02-machine.md#worker-containment)). `orbit clock install` also cannot install the timer.
 
 <a id="4-install-the-toolchain-orbit-and-provider-clis-inside-the-distribution"></a>
 
@@ -266,15 +268,15 @@ For remote and federated modes, see the [remote access reference](../../crates/o
 The clock is optional; task tracking and on-demand runs do not need it. With systemd running (see [Enable systemd in the distribution](#enable-systemd-in-the-distribution)), manage the clock inside the distribution:
 
 ```bash
-orbit routine init --install-clock   # installs ~/.config/systemd/user/orbit-sweep.{service,timer}
+orbit clock install   # installs ~/.config/systemd/user/orbit-sweep.{service,timer}
 orbit clock status                   # cadence and native manager state
-orbit clock pause                    # stop scheduled ticks; manual `orbit clock tick` still works
+orbit clock disable                    # stop scheduled ticks; manual `orbit clock tick` still works
 orbit clock enable                   # re-arm at the configured cadence
 orbit clock repair                   # rewrite a unit naming a missing, moved or stale orbit binary
 orbit clock set --cadence-seconds 300
 ```
 
-A **routine** is a scheduled maintenance or automation job, and an **auto-task** is a scheduled task template. The `host-health` auto-task ships disabled, like every other shipped auto-task: turn it on with `orbit auto-task toggle host-health on`. Once the clock is installed and `host-health` is enabled, it runs a weekly host-health pass (`10 7 * * 1`).
+A **routine** is a scheduled maintenance or automation job, and an **auto-task** is a scheduled task template. The `host-health` auto-task ships disabled, like every other shipped auto-task: turn it on with `orbit auto-task enable host-health`. Once the clock is installed and `host-health` is enabled, it runs a weekly host-health pass (`10 7 * * 1`).
 
 The `worktree-gc` and `task-pilot` routines seed enabled; every other shipped routine seeds disabled. To change routine enablement, follow the [automation reference](../../crates/orbit-core/assets/skills/orbit-setup/references/automation-scheduler.md).
 
@@ -367,7 +369,7 @@ Recorded 2026-10-05 against Orbit 0.27.0 at source commit `fa0b727d9` (`agent-ma
 | `orbit doctor providers --json` readiness fields | CLI help and doctor source | Ran read-only on Linux: JSON array with those fields; inside an agent sandbox, probe reported nested-namespace denial | **Not verified** | `sandbox` |
 | `orbit workspace init --mcp`, `orbit mcp init` write Linux-side files only | `orbit-cli` MCP setup source | Not run for this runbook | n/a (does not touch Windows) | `workspace` initializes without `--mcp`; MCP registration remains manual. |
 | `orbit mcp serve --workspace/--operator` | CLI help and source | Not run for this runbook | **Not verified** through `wsl.exe` | Manual ([Windows MCP](#connect-a-windows-side-mcp-client)). |
-| `orbit routine init --install-clock`, `orbit clock status/pause/enable/repair/set` | CLI help and clock source | Not run for this runbook | **Not verified** | Manual ([Scheduler clock](#set-up-the-scheduler-clock-inside-wsl)). |
+| `orbit clock install`, `orbit clock status/disable/enable/repair/set` | CLI help and clock source | Not run for this runbook | **Not verified** | Manual ([Scheduler clock](#set-up-the-scheduler-clock-inside-wsl)). |
 | `orbit workspace show --format json`, `orbit doctor` | CLI help | `workspace show --format json` ran read-only (`workspace.id` holds selector); `orbit doctor` not run | **Not verified** | `workspace` and `doctor`; `workspace show` remains manual. |
 
 A Linux smoke run on 2026-11-08 with the published Orbit 0.47.0 passed `node`, `install`, `version`, `init`, `workspace`, `doctor`, and `dashboard`. The namespace-denial classification skipped `sandbox` and `ship`; WSL-only checks were also skipped. This is harness evidence, not Windows verification or an unsandboxed local shipment result.

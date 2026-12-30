@@ -49,7 +49,7 @@ const TRANSPORT_BACKOFF: [Duration; 2] = [Duration::from_secs(20), Duration::fro
 const UNRECORDED_STOP_RECOVERY: &str = "no stop or waiting gate was recorded, so the owner \
      waiting-gate sweep will not re-observe the forge; the owner's landing outbox reopens the \
      handoff as soon as this job ends, without the waiting-gate probe or retry backoff, or you \
-     can use Retry landing or `orbit task retry-handoff`";
+     can use Try landing again or `orbit task retry-handoff`";
 
 /// The check-wait budget of one landing run, shared by every pass it makes.
 pub(super) struct LandingBudget {
@@ -147,7 +147,7 @@ pub(super) struct LandingPass {
 }
 
 impl LandingPass {
-    fn new(context: HandoffLandingContext, merge_attribution: Value) -> Self {
+    pub(super) fn new(context: HandoffLandingContext, merge_attribution: Value) -> Self {
         let intent_open = context.unresolved_merge_intent.is_some();
         Self {
             context,
@@ -279,11 +279,22 @@ pub(super) fn quota_failure(error: &OrbitError) -> Option<&ProviderReadThrottle>
     error.private_vcs_failure()?.read_throttle.as_ref()
 }
 
+/// A deadline-bounded prerequisite read whose completion budget expired.
+pub(super) fn completion_budget_expired(error: &OrbitError) -> bool {
+    matches!(
+        error,
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::CompletionBudgetExpired,
+            ..
+        }
+    )
+}
+
 /// Record the stop a failed run left unrecorded, and return the error the run
 /// fails with. An intent this owner published and could not resolve is left
 /// as it is: the store refuses a stop past it, and the next attempt
 /// reconciles it against the provider before anything else.
-fn settle_failure<H: ReviewGate + ?Sized>(
+pub(super) fn settle_failure<H: ReviewGate + ?Sized>(
     host: &H,
     pass: &LandingPass,
     passes: u32,
@@ -379,6 +390,26 @@ fn settle_failure<H: ReviewGate + ?Sized>(
         });
         return hold_forge_unavailable(host, pass, &observation, &reason, error);
     }
+    // A completion deadline that escaped without an open merge intent or an
+    // unknown external write decided nothing about the candidate: hold the run
+    // behind the waiting gate instead of recording an unheld failure stop.
+    if !pass.write_outcome_unknown() && completion_budget_expired(&error) {
+        let target = held_target(pass);
+        let no_write = if pass.wrote() {
+            "no merge was sent"
+        } else {
+            "no merge or other external write was sent"
+        };
+        let reason = format!(
+            "{target} could not be landed{tries}: {detail}; {no_write}, so the candidate stays \
+             in review"
+        );
+        let observation = json!({
+            "completion_budget_expired": true,
+            "passes": passes,
+        });
+        return hold_forge_unavailable(host, pass, &observation, &reason, error);
+    }
     let reason = format!("the landing run failed{tries}: {detail}; the candidate stays in review");
     match record_stop(host, pass, &reason, false) {
         Ok(stopped) => stopped,
@@ -412,9 +443,9 @@ fn recorded_stop_recovery(pass: &LandingPass) -> Option<&'static str> {
     match &pass.candidate.delivery {
         HandoffDelivery::PullRequest { .. } => (!pass.automatic_retries_spent).then_some(
             "the owner waiting-gate sweep will re-observe the forge and retry the handoff \
-             once it recovers, or you can use Retry landing or `orbit task retry-handoff`",
+             once it recovers, or you can use Try landing again or `orbit task retry-handoff`",
         ),
-        _ => Some("retry the handoff with Retry landing or `orbit task retry-handoff`"),
+        _ => Some("retry the handoff with Try landing again or `orbit task retry-handoff`"),
     }
 }
 

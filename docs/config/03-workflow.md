@@ -204,7 +204,7 @@ A task takes the first type whose `tags` it carries, any of them, or whose `path
 Two readers use the list.
 
 - [Type pools](06-crews.md#type-pools-by-task-type-and-complexity) route a task of a type through `workflow.type_complexity_crews`.
-- The implementer scorecard splits its cells by type: `orbit agents scorecard --role implementers --by-type`.
+- The implementer scorecard splits its cells by type: `orbit agent scorecard --role implementers --by-type`.
 
 The scorecard classifies historical tasks with the current list at scan time, so editing the list re-sorts history.
 
@@ -224,7 +224,7 @@ The scorecard classifies historical tasks with the current list at scan time, so
 |---|---|---|
 | `workflow.distributed_completion` | `review` | How far this owner takes an accepted distributed-drain handoff. |
 
-- `review` waits for an operator's **Approve handoff**.
+- `review` waits for an operator's **Approve for landing**.
 - `done` authorizes the handoff on acceptance and lands it through `task_landing_pipeline`. The owner rechecks this key before the merge.
 
 Under `done`, the owner's [`completion.hold`](11-review.md#completionhold--keep-risky-completions-in-review) rules can still hold a risky candidate in `review`.

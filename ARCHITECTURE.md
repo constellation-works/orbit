@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Layered crate graph, dependency rules, stability tiers and scoping; per-crate detail lives in docs/architecture/"
-last_validated: 2026-12-13
+last_validated: 2026-12-28
 created_date: 2026-05-10
 ---
 
@@ -70,6 +70,11 @@ its serde shapes are persisted contracts.
 
 `desktop/` is the Tauri shell, a separate Cargo workspace outside this graph that depends on
 no workspace crate.
+
+Two crates depend on the external crate `cw-sandbox`, which holds the parts of a sandbox that know
+nothing of Orbit: `orbit-exec` for confinement, which other crates reach through it, and
+`orbit-runtime` for the plugin broker's socket, server and client transport. Both pin the same exact
+version. Review holds this. A guard refuses the crate's `test-support` feature outside dev-dependencies.
 
 Edge rules the guard enforces beyond the table:
 

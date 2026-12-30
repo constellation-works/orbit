@@ -61,6 +61,7 @@ pub(crate) use backstop::{
     blocked_task_recovery_disabled_reason, create_recovery_checkout, remove_recovery_checkout,
 };
 pub(crate) use episode::BlockSource;
+pub(in crate::app::task) use episode::read_run_failure_block;
 pub use episode::{EpisodeDisposition, FinalRecoveryRecord};
 pub use input::BlockedRecoveryInput;
 pub(crate) use input::BlockedRecoveryPreparation;
@@ -160,7 +161,12 @@ pub(crate) fn recovery_checkout_path(
             "recovery run id '{run_id}' cannot name a checkout"
         )));
     }
-    Ok(state_dir.join("recovery-checkouts").join(run_id))
+    Ok(recovery_checkouts_dir(state_dir).join(run_id))
+}
+
+/// Where every recovery run's checkout lives.
+pub(super) fn recovery_checkouts_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("recovery-checkouts")
 }
 
 #[cfg(test)]

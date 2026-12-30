@@ -318,11 +318,15 @@ fn missing_context_warning_follows_readiness_on_cli_and_tool() {
             assert!(warnings(&updated).is_empty(), "{updated}");
             assert_eq!(&updated["readiness"], readiness, "{updated}");
         }
+        // Plain output carries exactly the one-line naming note for an
+        // unidentified non-terminal caller (ORB-41075) and nothing else.
         fixture
             .command(&["task", "update", id, "--comment", "Plain output comment"])
             .assert()
             .success()
-            .stderr(predicates::str::is_empty());
+            .stderr(predicates::str::contains(
+                "note: caller recorded as unidentified; name the caller with --model <model>, ORBIT_AGENT_MODEL=<model>, ORBIT_ACTOR=program:<name>, or ORBIT_ACTOR=<name>\n",
+            ));
     }
 
     // A non-chore type keeps the warning.

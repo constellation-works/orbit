@@ -1,7 +1,9 @@
 //! Recovery admission and the post-recovery retry loop.
 
 use orbit_types::workflow::AgentBlocker;
-use orbit_types::workflow::{PR_CONFLICT_RECOVERY_ACTIVITY, STEP_FAILURE_RECOVERY_ACTIVITY};
+use orbit_types::workflow::{
+    PR_CONFLICT_RECOVERY_ACTIVITY, STEP_FAILURE_RECOVERY_ACTIVITY, is_claimed_run,
+};
 
 use super::commit::commit_recovery_repair_for_retry;
 use super::decision::{PendingRecoveryAttempt, RecoveryAdmission, attempt_recovery_activity};
@@ -120,6 +122,7 @@ pub(in crate::activity_job::job_executor) fn recover_or_return_original(
     failure: StepFailure,
     attempt: u32,
     max_attempts: u32,
+    settles_quota: bool,
 ) -> Result<StepOutcome, DispatchError> {
     // An admitted `--auto-fix` check repair carries hosted job logs as its
     // evidence, which may quote any unrepairable marker; only its own
@@ -341,6 +344,7 @@ pub(in crate::activity_job::job_executor) fn recover_or_return_original(
             &original,
             recovered_conflict,
             rounds_left,
+            settles_quota,
         ) {
             PostRecovery::RecoverAgain(next) => {
                 failure = StepFailure::Error(next);
@@ -434,6 +438,7 @@ fn post_recovery_attempt(
     original: &str,
     recovered_conflict: Option<String>,
     rounds_left: bool,
+    settles_quota: bool,
 ) -> PostRecovery {
     let reattempt = run_step_body(step, ctx);
     let (outcome, error_message) = match &reattempt {
@@ -458,6 +463,13 @@ fn post_recovery_attempt(
             ("held", None)
         }
         Err(error @ DispatchError::ClaimedPrimaryCheckoutMoved { .. }) => {
+            ("held", Some(error.to_string()))
+        }
+        // Only an owner-local top-level step settles this refusal as a hold.
+        // Nested steps can be masked by their join and are audited as errors.
+        Err(error @ DispatchError::PrOpenGraphqlQuota { .. })
+            if settles_quota && !is_claimed_run(&ctx.input) =>
+        {
             ("held", Some(error.to_string()))
         }
         Err(error @ DispatchError::ChildRunCancelled { .. }) => {
@@ -553,6 +565,21 @@ fn post_recovery_attempt(
         Err(DispatchError::CompletionCoreQuota { hold, message }) => {
             PostRecovery::Settled(Err(DispatchError::CompletionCoreQuota {
                 hold,
+                message: format!(
+                    "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
+                ),
+            }))
+        }
+        // Keep the typed lookup refusal so `execute` holds the run until the
+        // quota resets. A claimed leaf keeps the ordinary failure below.
+        Err(DispatchError::PrOpenGraphqlQuota {
+            reset_epoch_seconds,
+            delivery_task_ids,
+            message,
+        }) if !is_claimed_run(&ctx.input) => {
+            PostRecovery::Settled(Err(DispatchError::PrOpenGraphqlQuota {
+                reset_epoch_seconds,
+                delivery_task_ids,
                 message: format!(
                     "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
                 ),

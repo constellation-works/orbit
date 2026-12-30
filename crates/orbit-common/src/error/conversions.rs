@@ -38,6 +38,12 @@ impl From<IdentityError> for OrbitError {
                 message,
                 did_you_mean,
             } => Self::invalid_input_with_suggestions(message, did_you_mean),
+            IdentityError::UnknownCrew { name, did_you_mean } => Self::InvalidInputDiagnostic {
+                message: format!("crew '{name}' is not defined in [crews.*]"),
+                did_you_mean,
+                unknown_config_key: false,
+                unknown_crew: Some(name),
+            },
             IdentityError::RetiredBuiltinCrew {
                 crew,
                 replacement,

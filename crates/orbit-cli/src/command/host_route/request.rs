@@ -5,10 +5,11 @@ use orbit_common::governance::authorization::{CallerCapabilities, CallerEnvelope
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::notice::NoticeVerb;
 use orbit_common::governance::task::TaskVerb;
+use orbit_core::app::task::complete_task_show;
 use orbit_mcp::McpSessionAuthority;
 use orbit_registry::hosts::HostEntry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
-use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::tool::{McpCapability, McpIdRouteDeclaration, McpToolScope, ToolSessionContext};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,7 @@ use crate::command::task::operation::{
     declared_write_model, prepare_artifact_put_input, remote_update_input, trimmed_identity,
 };
 use crate::command::task::{TaskInvocation, TaskSubcommand};
-use crate::command::{Cli, Commands};
+use crate::command::{Cli, Commands, notice};
 
 /// One tool call a command reduces to, and how its answer renders.
 struct RoutedCall {
@@ -85,7 +86,7 @@ fn routed_call(cli: &Cli, holder: &HostEntry, env: &Env) -> Result<RoutedCall, O
             let invocation = &notice.command;
             let mut input = invocation.input.clone();
             if invocation.spec.verb == NoticeVerb::Post {
-                crate::command::notice::post_cli_input(&mut input)?;
+                notice::post_cli_input(&mut input)?;
             }
             Ok(RoutedCall {
                 name: invocation.spec.tool_name.into(),
@@ -139,6 +140,27 @@ fn task_call(
 ) -> Result<RoutedCall, OrbitError> {
     Ok(match command {
         TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) => {
+            if is_workspace_routed_task(command) {
+                let input = invocation
+                    .spec
+                    .wire_params()
+                    .filter_map(|param| {
+                        invocation
+                            .input
+                            .get(param.name)
+                            .map(|value| (param.name.to_owned(), value.clone()))
+                    })
+                    .collect();
+                return Ok(RoutedCall {
+                    name: invocation.spec.tool_name.into(),
+                    input: Value::Object(input),
+                    render: if invocation.spec.verb == TaskVerb::RecoverClaim {
+                        Render::DocumentWithHost
+                    } else {
+                        Render::Document
+                    },
+                });
+            }
             match invocation.spec.verb {
                 TaskVerb::Show => {
                     let id = invocation.target_id().unwrap_or_default();
@@ -167,7 +189,7 @@ fn task_call(
                 TaskVerb::Update => RoutedCall {
                     name: invocation.spec.tool_name.into(),
                     input: remote_update_input(&invocation.input, &holder.ssh, env)?,
-                    render: Render::TaskWrite { verb: "Updated" },
+                    render: Render::TaskUpdate,
                 },
                 TaskVerb::ArtifactPut => {
                     let mut input = invocation.input.clone();
@@ -181,9 +203,7 @@ fn task_call(
                             Some(&cwd),
                             None,
                         )?,
-                        render: Render::TaskWrite {
-                            verb: "Stored an artifact on",
-                        },
+                        render: Render::ArtifactPut,
                     }
                 }
                 TaskVerb::ArtifactGet => RoutedCall {
@@ -213,7 +233,7 @@ fn task_call(
                 TaskVerb::Repilot => RoutedCall {
                     name: invocation.spec.tool_name.into(),
                     input: without_host(&invocation.input),
-                    render: Render::Pilot,
+                    render: Render::DocumentWithHost,
                 },
                 TaskVerb::Requeue => RoutedCall {
                     name: invocation.spec.tool_name.into(),
@@ -221,8 +241,8 @@ fn task_call(
                     render: Render::Requeue,
                 },
                 TaskVerb::RetryHandoff
-                | TaskVerb::ResumeDelivery
                 | TaskVerb::RecoverClaim
+                | TaskVerb::ResumeDelivery
                 | TaskVerb::RevokeHandoff
                 | TaskVerb::LocksList
                 | TaskVerb::LocksReserve
@@ -240,6 +260,19 @@ fn task_call(
         }
         _ => return Err(not_routable()),
     })
+}
+
+/// A registry operation with `--host` and a required workspace can be
+/// delivered by selector when it has no task-id route.
+pub(super) fn is_workspace_routed_task(command: &TaskSubcommand) -> bool {
+    let TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) = command else {
+        return false;
+    };
+    let spec = invocation.spec;
+    spec.mcp_scope == Some(McpToolScope::WorkspaceRequired)
+        && spec.id_route == McpIdRouteDeclaration::Unspecified
+        && spec.cli_params().any(|(param, _)| param.name == "host")
+        && spec.wire_params().any(|param| param.name == "workspace")
 }
 
 /// A verb's tool input without the CLI-only `--host` it was routed by.
@@ -284,7 +317,14 @@ pub(super) fn deliver(
         ..ToolSessionContext::default()
     };
     orbit_core::app::tool::stamp_native_record_session(env, &mut session);
-    let answer = orbit_mcp::McpHost::call_tool(&client, &call.name, input, session);
+    let send = |input| orbit_mcp::McpHost::call_tool(&client, &call.name, input, session.clone());
+    let mut answer = send(input.clone());
+    // `task show` prints the whole record, which the tool's default bounds.
+    if let Render::TaskShow { fields } = &call.render
+        && fields.is_empty()
+    {
+        answer = answer.and_then(|value| complete_task_show(value, &input, send));
+    }
     Ok(Preflight::Remote(
         answer.and_then(|value| render(call.render, value, holder)),
     ))

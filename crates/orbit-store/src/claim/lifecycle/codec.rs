@@ -1,6 +1,8 @@
 use orbit_common::OrbitError;
 use serde::Serialize;
 
+#[cfg(test)]
+use crate::boundary::section_probe::STATE_DECODES;
 use crate::contract::{ClaimInspection, TaskCoordinationRow};
 
 pub(crate) const CLAIM: &str = "distributed-execution-claim-v1";
@@ -36,6 +38,11 @@ pub(super) const LATE_LEAF_MODEL: &str = "distributed-late-leaf-model-v1";
 /// claim keyed by claim id, replaced by each report. Older readers never touch
 /// this family.
 pub(super) const LEAF_OBSERVATION: &str = "distributed-leaf-observation-v1";
+
+/// A follower's reported completed invocations for a settled claimed leaf, one
+/// immutable row per claim keyed by claim id. Older readers never touch this
+/// family.
+pub(super) const LEAF_INVOCATIONS: &str = crate::contract::LEAF_INVOCATIONS_ROW_KIND;
 
 pub(in crate::claim) const RECEIPT: &str = "distributed-claim-mutation-v1";
 
@@ -77,7 +84,7 @@ pub(in crate::claim) fn decode<T: serde::de::DeserializeOwned>(
 /// decode goes through here, so a test can count what one section decodes.
 pub(in crate::claim) fn decode_state(value: &str) -> Result<ClaimInspection, OrbitError> {
     #[cfg(test)]
-    crate::boundary::section_probe::STATE_DECODES.with(|decodes| decodes.set(decodes.get() + 1));
+    STATE_DECODES.with(|decodes| decodes.set(decodes.get() + 1));
     decode(value)
 }
 

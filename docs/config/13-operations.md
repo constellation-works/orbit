@@ -204,7 +204,7 @@ The table says who may approve an act while the operator is away. With `machine_
 **What no table lowers.** Whatever the table says, these acts stay `operator`:
 
 - An `orbit` act that calls anything but `orbit.auto_task` `add` or `update`: another Orbit tool, a program or host command, an external tool or a plugin's tool. A tool added later stays yours too. Where the call grants rights or tools, or sets an `acts.*`, `resident.*` or credential key, the `approval` line names that reason.
-- An `orbit.auto_task` act that carries `granted_tools` or `expected_enabled`.
+- An `orbit.auto_task` act that carries `granted_tools`, `expected_enabled` or `waive_batch`, or that does anything to a review Orbit ships (`code-review`, `delivery-code-review`, `full-code-review`, `security-review`) except set `enabled` to `true`.
 - An `orbit.task.update` act that moves a proposal [held for a person](04-workflow-tags.md#hold-proposals-for-a-person) out of `proposed`, or takes off the tag that holds it. `no-drain` and `no-auto-approve` hold a proposal too. The task is read when the request is raised and again when the council's ballots would approve it, so a tag added in between counts.
 - A `script` act whose approval would first grant the script ("Grant and run").
 - A `free_form` act whose line names an `ORBIT_*` variable, such as the operator override. The name is checked after the shell removes quotes and backslashes, and a word containing `ORBIT_` anywhere counts: `ORB\IT_OPERATOR=1 true`, `'ORB''IT_OPERATOR=1' true` and `"ORB""IT_OPERATOR=1" true` all name it.
@@ -478,7 +478,7 @@ Operational logs (`orbit.jsonl`) and agent relay output (`orbit-agent.jsonl`) us
 - Active `orbit-agent.jsonl` rolls past 50 MiB, and its archives prune oldest first past 200 MiB total.
 - Archives older than 7 days are deleted from both feeds; each feed prunes by its own size and age limits.
 - A full agent queue blocks the relay instead of dropping lines. The operational feed can still drop a line when its queue is full.
-- The dashboard and `orbit log tail` merge both active feeds.
+- The dashboard and `orbit log` merge both active feeds.
 - Full rotation runs at startup in long-lived processes: `orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick`. Other commands open the log on the first record they emit and roll the active file only when it exceeds its budget.
 
 ### Commit journal and host store size
@@ -600,7 +600,8 @@ outcome from a pull request number.
 - **Location:** `<Orbit data root>/state/github-run-logs/` (`$ORBIT_ROOT` when set, else `~/.orbit`), a `0700` directory holding `0600` files.
 - **Atomic writes:** each file is written through a staging file and renamed into place, so a partial download is never read as an entry.
 - **Sandbox isolation:** every agent sandbox masks the cache directory, so an agent reads a cached log only through the tool's bounded, redacted response.
-- **Redacted before storing:** before any byte is written (staging files included), every span the response redactor would rewrite is overwritten with `*` bytes of the same length. Byte and line coordinates stay identical to GitHub's log.
+- **Terminal control sequences removed:** every log read drops escape sequences and control characters (tab, carriage return and line feed stay) before anything is returned or stored. Byte and line coordinates, `total_bytes` included, count the log without them.
+- **Redacted before storing:** before any byte is written (staging files included), every span the response redactor would rewrite is overwritten with `*` bytes of the same length, so redaction does not move those coordinates.
 - **Consistent reads:** every read of a completed log, including the read that fills the cache, renders from that masked copy so cold and warm reads match.
 - **Legacy cleanup:** earlier releases stored unredacted logs in `cache/github-run-logs/`. Orbit never reads that directory and removes it when the cache is next opened or an agent sandbox is prepared.
 

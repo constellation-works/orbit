@@ -41,8 +41,8 @@ Each gate can also pass without you, but only when you opt in:
 
 | Gate | What else can pass it |
 |---|---|
-| `proposed → backlog` | Your agent, with `orbit.task.update`, when you ask. A drain started with `orbit run auto --approve-proposed`, which approves the tasks its pilot verifies; see [Authorize the backlog](/how-to/continuous-delivery/#2-authorize-the-backlog). The CI failure sweep, once you enable it, for the repair tasks it files. A resident you granted the [`promote`](/reference/resident-authority/#rights) right, or [`promote_held`](/reference/resident-authority/#rights) for a held `no-auto-approve` proposal. |
-| `review → done` | A run started with `--complete`, a keeper drain with `workflow.standing_drain.complete`, or the owner's `workflow.distributed_completion = "done"` for distributed handoffs. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). A resident you granted the [`merge`](/reference/resident-authority/#rights) or [`accept_shortfall`](/reference/resident-authority/#rights) right can also complete it. Linking a pull request you opened by hand with `orbit task update --delivery-pr` also settles an eligible task after the merge once required checks and reviews pass; see [Deliver with a pull request you opened](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened). |
+| `proposed → backlog` | Your agent, with `orbit.task.update`, when you ask. A drain started with `orbit run auto --approve-proposed`, which approves the tasks its pilot verifies; see [Authorize the backlog](/how-to/continuous-delivery/#2-authorize-the-backlog). A keeper drain with `workflow.standing_drain.approve_proposed` set to `true` (off by default) runs that same approval, so the pilot still gates each one. The CI failure sweep, once you enable it, for the repair tasks it files. A resident you granted the [`promote`](/reference/resident-authority/#rights) right, or [`promote_held`](/reference/resident-authority/#rights) for a held `no-auto-approve` proposal. |
+| `review → done` | A run started with `--complete`, a keeper drain with `workflow.standing_drain.complete`, or the owner's `workflow.distributed_completion = "done"` for distributed handoffs. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). A resident you granted the [`merge`](/reference/resident-authority/#rights) or [`accept_shortfall`](/reference/resident-authority/#rights) right can also complete it. The owner clock tick (`orbit clock tick`) runs a settlement pass for eligible tasks whose already-recorded Orbit delivery PR merged outside Orbit and whose required checks and reviews pass; outstanding completion holds can still keep the task open. For a pull request you opened by hand, `orbit task update --delivery-pr` records the link; a later settlement pass can settle the eligible task after the PR merges and required checks and reviews pass, if no completion hold remains. See [Deliver with a pull request you opened](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened). |
 
 `--approve-proposed` is off by default and refused with `--pull`: only the
 owner approves work. The `no-auto-approve` and `no-drain` tags each keep a
@@ -90,7 +90,7 @@ covered in the next rule:
 | Any open status | `blocked`, `archived` |
 | `done`, `archived` | None |
 
-Three rules sit on top of the table:
+Four rules sit on top of the table:
 
 - **`done` needs evidence on an ordinary move.** By that route it is
   reachable only from `review`, with a non-empty `execution_summary` or a
@@ -99,6 +99,24 @@ Three rules sit on top of the table:
   though the completion gates still apply — owed post-deploy criteria,
   unapplied mutation proposals, and a `resolves` target in another workspace
   refuse it.
+- **Closing from `review` checks what landed.** The check applies to an
+  ordinary move, **Approve**, `--force` and a human-crew close. The close
+  proceeds only when something landed: a landing record in the task's
+  history, a linked pull request merged into its landing branch, or a commit
+  on that branch, as last fetched, that names the task. Otherwise the CLI and
+  `orbit.task.update` refuse
+  it and say whether nothing landed or the landing is not known because the
+  forge or the branch could not be read. Land the change first. If the task
+  lands nothing, state why with `--lands-nothing <reason>` on
+  `orbit task update` (with `--status done`, `--approve` or `--force`) or
+  with `lands_nothing` on `orbit.task.update`. Task history keeps the reason,
+  and the field is refused when a landing is found. The dashboard does not
+  take that field: its close dialog shows the question and records the
+  confirmation. A task is not asked when it delivers no change (tagged
+  `no-diff-expected`, `orchestration`, `resident` or `act-request`), when it
+  is a human crew's decision or act request or a plugin request, when the
+  workspace checkout is not a git repository, or when Orbit completes the
+  task itself or records an answered decision.
 - **`done` and `archived` are terminal.** A regression in delivered work gets
   a new task with a `regression_from` relation. The old task stays closed.
 - **Starting work needs a plan.** Moving to `in-progress` from any status
@@ -120,18 +138,22 @@ refuses `force`, so agents stay on the table.
 
 A task assigned to a [human crew](/reference/config/#human-crews) is work an
 operator does outside the pipeline. On the CLI, an operator's move to any
-status skips the table and its plan, review, evidence and verdict gates, so
-`--status done` from `proposed` works without `--force`.
+status skips the table and its plan, review, completion-evidence and verdict
+gates, so `--status done` from `proposed` works without `--force`. Closing
+from `review` still checks what landed, as in
+[Transition rules](#transition-rules): the close needs a landing or
+`--lands-nothing <reason>` (`lands_nothing` on `orbit.task.update`).
 
 In the dashboard, **Done** on a human-crew task still runs the completion
 gates: an open approval decision, owed post-deploy criteria, unapplied
 mutation proposals, or a `resolves` target in another workspace refuses it.
 A task with no active run of its own then skips the review-only rule and the
 completion-evidence check, so it can go from `proposed` to `done` with an
-empty execution summary. When the task has active runs of its own, the
-ordinary transition and evidence rules apply. One confirmation lists those
-runs and lets you cancel them; Orbit applies the closure after they settle.
-Closing a task does not merge a pull request.
+empty execution summary. A close from `review` still asks the landing
+question in the close dialog and records the confirmation. When the task has
+active runs of its own, the ordinary transition and evidence rules apply. One
+confirmation lists those runs and lets you cancel them; Orbit applies the
+closure after they settle. Closing a task does not merge a pull request.
 
 Two limits stay in force:
 
@@ -428,7 +450,7 @@ defaults to `off`. After-landing is a separate switch that ships disabled.
 |---|---|---|---|---|
 | Before-PR (deprecated) | Before Orbit opens the pull request. | Fix the candidate before the PR exists. | `orbit config set review.timing before_pr` | PR creation. Needs the PR delivery route. |
 | Before-landing | After the PR opens, while hosted CI runs. | Fix the PR head; Orbit validates and pushes the fix. | `orbit config set review.timing before_landing` | The merge. Anything but an approval leaves the PR open and the task in `review`. |
-| After-landing | In batches after deliveries land. | File confirmed findings as follow-up bug tasks. | `orbit auto-task toggle delivery-code-review on` | Nothing. |
+| After-landing | In batches after deliveries land. | File confirmed findings as follow-up bug tasks. | `orbit auto-task enable delivery-code-review` | Nothing. |
 
 On a workspace with no config file yet, add `--seed-from-global` to the
 first `orbit config set`. `orbit config show`, `orbit doctor` and the

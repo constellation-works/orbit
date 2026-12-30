@@ -2,7 +2,7 @@
 title: Operations as Data — Design
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-12-23
+updated_date: 2026-12-29
 last_validated: 2026-12-10
 status: Accepted
 feature: operations-as-data
@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: The operation spec kernel v2, generic MCP/CLI adapters, and tool-entry validation are implemented for friction, auto-task, drain, workspace claim, task, workflow-run, search, codebase, agent scorecard, resident checkpoint operations, and the migration phases are complete with explicit verdicts for the remaining single-surface or wider CLI contracts.
 tags: [operations-as-data, architecture]
-paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/operation/spec.rs", "crates/orbit-cli/src/command/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-core/src/adapter/tool_host/worker_tools.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-web/src/api/frictions.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-tools/src/builtin/orbit/task/operation.rs", "crates/orbit-core/src/app/task/**", "crates/orbit-tools/src/builtin/orbit/task/guarded.rs", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/app/agent/**"]
+paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/operation/spec/**", "crates/orbit-cli/src/command/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-core/src/adapter/tool_host/worker_tools.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-web/src/api/frictions.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-tools/src/builtin/orbit/task/operation.rs", "crates/orbit-core/src/app/task/**", "crates/orbit-tools/src/builtin/orbit/task/guarded.rs", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/app/agent/**"]
 related_features: [operations-as-data, orbit-core]
 related_artifacts: [ORB-10358, ORB-15932, ORB-15933, ORB-15935, ORB-15936, ORB-15937, ORB-15938, ORB-15939, ORB-15940, ORB-15941, ORB-15942, ORB-16787, ORB-16957, ORB-23582, ORB-21243, ORB-21248, ORB-31428]
 ---
@@ -60,7 +60,7 @@ table; `list` and `eligible` are in `app/task/listing.rs`, `show` in
 `app/task/show.rs` and `lint` in `app/task/lifecycle.rs`), the same
 two core tables,
 `builtin/orbit/task/operation.rs` (MCP guarded modes),
-`command/task/operation.rs` and `task_operation` in `command/operation/spec.rs`.
+`command/task/operation.rs` and `task_operation` in `command/operation/spec/declare.rs`.
 See
 [The spec holds cross-surface facts; single-surface facts are an exhaustive match in that surface](./4_decisions.md#the-spec-holds-cross-surface-facts-single-surface-facts-are-an-exhaustive-match-in-that-surface).
 
@@ -465,7 +465,7 @@ read-only and resolve the workspace that owns the task ID through
 `task_owner_id`, and `task lint` needs the full runtime only with
 `--restore-pruned`. For the migrated task verbs both facts live in
 `task_operation`
-([spec.rs](../../../crates/orbit-cli/src/command/operation/spec.rs)), the task
+([declare.rs](../../../crates/orbit-cli/src/command/operation/spec/declare.rs)), the task
 noun's CLI table around `registry_operation`. `lint` declares `Write`, because
 `--restore-pruned` writes, and the table opens the read-only runtime without
 the flag.
@@ -599,8 +599,9 @@ because the adapter reproduces what `#[derive(Args)]` generates:
 Input projection trims **optional** string parameters and drops blank values
 unless the parameter declares `preserve_empty`. **Required** parameters pass
 through verbatim so the handler reports "you passed only whitespace". The
-friction CLI executes through `runtime.run_tool`, so the CLI and MCP reach the
-same handler through the same capability chokepoint.
+friction CLI dispatches through `orbit_core::app::friction::exec`, which
+routes through the tool invocation path, so the CLI and MCP reach the same
+handler through the same audited capability chokepoint.
 
 [friction/command.rs](../../../crates/orbit-cli/src/command/friction/command.rs) keeps only
 friction's two CLI surface tables, both exhaustive matches on `FrictionVerb`:
@@ -1146,7 +1147,7 @@ migration phase.
 - [ORB-16787] — declared the read-only codebase noun in the registry after
   phase 5, with its CLI and MCP surfaces derived from it.
 - [ORB-16957] — declared the agent scorecard registry behind the
-  `orbit agents` CLI and MCP tools, with deprecated orchestrator aliases.
+  `orbit agent` CLI and MCP tools, with deprecated orchestrator aliases.
 - [ORB-23582] — removed the orchestrator aliases and the orchestrators role.
 - [ORB-21243] — added the governed resident checkpoint write through the
   shared operation registry.

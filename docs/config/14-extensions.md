@@ -55,7 +55,7 @@ Both bounds are fixed. `experiments.max_running` and `experiments.min_delivered_
 
 ## Define, run, and delete experiments
 
-An operator defines a draft with `orbit experiment create` and edits it only while it is a draft. Lifecycle moves go through `start`, `pause`, `resume`, `reweight`, `conclude` and `abandon`.
+An operator defines a draft with `orbit experiment add` and edits it only while it is a draft. Lifecycle moves go through `start`, `pause`, `resume`, `reweight`, `conclude` and `abandon`.
 
 Each change appends an event with its actor, time and reason, listed by `orbit experiment show`. Agents can show and list experiments, but cannot change them.
 
@@ -96,7 +96,7 @@ Fresh admissions apply no concluded treatment. Already admitted owner runs and *
 
 ### Delete a finished experiment
 
-`orbit experiment delete <experiment> --reason <text>` removes a draft, concluded or abandoned experiment with its arms, event log and assignment rows. It is operator CLI only, and not advertised over MCP.
+`orbit experiment remove <experiment> --reason <text>` removes a draft, concluded or abandoned experiment with its arms, event log and assignment rows. It is operator CLI only, and not advertised over MCP.
 
 | State or history | Allowed? | Why |
 |---|---|---|
@@ -343,7 +343,7 @@ For demoted auto-tasks, see [promotion on proven yield](../design/auto-tasks/1_o
 
 ### Opt-outs and diagnostics
 
-An opt-out recorded with `orbit auto-task delete` survives while `seeding.auto_tasks` leaves that auto-task out. `orbit auto-task restore` refuses a left-out name and names the policy. For routines, a list policy is the durable per-name opt-out.
+An opt-out recorded with `orbit auto-task remove` survives while `seeding.auto_tasks` leaves that auto-task out. `orbit auto-task restore` refuses a left-out name and names the policy. For routines, a list policy is the durable per-name opt-out.
 
 `orbit workspace show` prints both policies, the defaults they leave out, and the applied preset (JSON fields `seeding` and `preset`). `orbit doctor` does not report a left-out default as missing.
 
@@ -437,6 +437,7 @@ Grants and build consent are per invocation, never config:
 
 - A manifest's `spec.permissions` is only a request. Passing `--grant` on `plugin add --enable`, `enable`, `upgrade` or `sync` grants it.
 - An ungranted plugin's tools register inactive. An upgrade that widens `spec.permissions` disables the plugin until re-granted.
+- A grant covers every file in the plugin's folder. `add` and `upgrade` grant replacement files when permissions do not widen and the previous files were granted. A disabled legacy plugin without a file grant remains ungranted. Files changed any other way make the plugin inactive until `orbit plugin enable <name>`; the dashboard cannot grant files. A changed program outside the folder is only reported, by `orbit doctor`.
 - A `git+<url>#<full commit id>` source declaring `spec.build` compiles in an isolated build sandbox (Bubblewrap on Linux, `sandbox-exec` on macOS).
 - Building needs `--allow-build` on `orbit plugin add` or `upgrade` (else `build_consent_required`, showing the build plan).
 - Consent never comes from pins, `config.toml`, environment variables or MCP. Managed runs and routines cannot give it (`build_consent_unavailable`).

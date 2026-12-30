@@ -152,15 +152,30 @@ tap to read them in full. After the run ends, the receipt reads as the last run
 and keeps the icon.
 
 A start that returned neither has no icon, and its receipt shows only the run
-and its link. A validation-gate `Warning:` names each of
-`workflow.required_validation_commands` and `review.baseline_commands` that
-differs from the owner's.
+and its link. A settings-drift `Warning:` names each of
+`workflow.required_validation_commands`, `review.baseline_commands` and
+the owner-decided `pr.*` settings that differs from the owner's.
 
 Its remedy is in that same icon: copy the owner's values into this replica's
-`<workspace>/.orbit/config.toml`, then start a new pull; `orbit config get` on the owner
-prints them. `orbit doctor` on the replica reports the same comparison as its
-`pull-gates` check for the latest drain. An owner on an older build reports no
-gates, and the warning says to upgrade the owner or make the same copy.
+`<workspace>/.orbit/config.toml`, then start a new pull. In the owner's checkout
+of the workspace, print them one key at a time:
+
+```bash
+orbit config get workflow.required_validation_commands
+orbit config get review.baseline_commands
+orbit config get pr.title_template
+```
+
+Each claim captures the owner's two command lists and pull request settings, and
+its leaf uses those. The replica's own values apply only to a claim from an older
+owner. `orbit doctor` on the replica reports the same comparison as its
+`pull-gates` check for the latest drain.
+
+An owner on an older build reports no gates: the warning says to upgrade the
+owner or make the same copy, and no setting is compared. A drain that recorded
+no owner `pr.*` settings (from an older owner or follower build) compares at most
+`pr.required_fields` beside the two lists, so no warning does not show that the
+others match.
 
 For the terminal equivalent, change to the replica checkout on that host and run
 `orbit run auto --pull '<selector>' --for 1h`. If a start's outcome is unknown,

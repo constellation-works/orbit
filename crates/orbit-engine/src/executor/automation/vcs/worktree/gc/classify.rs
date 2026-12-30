@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::autostash;
 use super::leftovers::{is_failed_removal_leftover, reclaim_failed_removal_leftover};
 use super::parked::{Parked, parked_commits_survive, parked_hold};
 use super::paths::{attributed_task_ids, branch_name, removal_bytes, worktree_lock};
@@ -73,6 +74,19 @@ impl<'a, H: HostEnvironment + ?Sized> SweepTaskLookups<'a, H> {
     }
 }
 
+/// A worktree whose every task permits deletion, as far as the report got.
+struct Settled {
+    report: WorktreeGcReport,
+    parked: Option<Parked>,
+    registered_here: bool,
+}
+
+/// What the task and run gates said of one worktree.
+enum Gate {
+    Answered(WorktreeGcReport),
+    Settled(Settled),
+}
+
 pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
@@ -82,6 +96,37 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
     options: &WorktreeGcOptions,
     registered: &BTreeSet<PathBuf>,
 ) -> Result<WorktreeGcReport, OrbitError> {
+    let settled = match settlement_gate(process_env, path, run, lookups, options, registered)? {
+        Gate::Answered(report) => return Ok(report),
+        Gate::Settled(settled) => settled,
+    };
+    let registered_here = settled.registered_here;
+    let mut report = classify_settled(
+        process_env,
+        repo_root,
+        path,
+        run,
+        options,
+        lookups.host,
+        settled,
+    )?;
+    // Git's expiry does not count a state file as a use of its commit, so a
+    // checkout that stays for whatever reason has its put-aside edits pinned.
+    if registered_here && report.recovery.is_none() && path.exists() {
+        autostash::retain(process_env, repo_root, path, options.delete, &mut report);
+    }
+    Ok(report)
+}
+
+/// Answer for a worktree that a task, its run or its registration keeps.
+fn settlement_gate<H: HostEnvironment + ?Sized>(
+    process_env: &dyn VcsEnvironment,
+    path: &Path,
+    run: &JobRun,
+    lookups: &SweepTaskLookups<'_, H>,
+    options: &WorktreeGcOptions,
+    registered: &BTreeSet<PathBuf>,
+) -> Result<Gate, OrbitError> {
     let task_ids = attributed_task_ids(run);
     // A claimed leaf whose claim is settled with its owner needs no task
     // answer: the owner already holds what the leaf delivered.
@@ -120,14 +165,14 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
     // process, regardless of what the associated task's status says.
     if !run.state.is_terminal() {
         report.action = "skipped:run_not_terminal".to_string();
-        return Ok(report);
+        return Ok(Gate::Answered(report));
     }
     if options
         .older_than
         .is_some_and(|cutoff| run.finished_at.unwrap_or(run.created_at) > cutoff)
     {
         report.action = "skipped:too_recent".to_string();
-        return Ok(report);
+        return Ok(Gate::Answered(report));
     }
     let metadata = fs::symlink_metadata(path).map_err(|error| {
         OrbitError::Execution(format!(
@@ -137,7 +182,7 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
     })?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         report.action = "skipped:not_a_real_directory".to_string();
-        return Ok(report);
+        return Ok(Gate::Answered(report));
     }
     // Git unregisters a worktree before it finishes deleting the directory,
     // so a removal that failed partway leaves a mapped, unregistered
@@ -147,10 +192,10 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
     if !registered_here && (options.target_only || !is_failed_removal_leftover(path)) {
         report.action = "skipped:not_registered_worktree".to_string();
         report.detail = Some(NOT_REGISTERED_REMEDY.to_string());
-        return Ok(report);
+        return Ok(Gate::Answered(report));
     }
     if options.target_only {
-        return collect_build_output(process_env, path, run, options, report);
+        return collect_build_output(process_env, path, run, options, report).map(Gate::Answered);
     }
 
     // Primary gate: only a task settled to rejected, archived, or done
@@ -175,7 +220,7 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
         report.detail = Some(settlement);
     } else if resolved.is_empty() {
         report.action = "skipped:unattributed".to_string();
-        return Ok(report);
+        return Ok(Gate::Answered(report));
     }
     let mut parked: Option<Parked> = None;
     for (task_id, lookup) in resolved {
@@ -248,11 +293,33 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
         report.pr_status = pr_status;
         report.action = action.to_string();
         report.detail = detail;
-        return Ok(report);
+        return Ok(Gate::Answered(report));
     }
 
+    Ok(Gate::Settled(Settled {
+        report,
+        parked,
+        registered_here,
+    }))
+}
+
+/// Keep or remove a worktree whose every task permits deletion.
+fn classify_settled<H: HostEnvironment + ?Sized>(
+    process_env: &dyn VcsEnvironment,
+    repo_root: &Path,
+    path: &Path,
+    run: &JobRun,
+    options: &WorktreeGcOptions,
+    host: &H,
+    settled: Settled,
+) -> Result<WorktreeGcReport, OrbitError> {
+    let Settled {
+        mut report,
+        parked,
+        registered_here,
+    } = settled;
     if let Some(parked) = &parked {
-        if let Some((action, detail)) = parked_hold(lookups.host, run) {
+        if let Some((action, detail)) = parked_hold(host, run) {
             report.action = action.to_string();
             report.detail = detail;
             return Ok(report);
@@ -268,6 +335,19 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
         report.action = "skipped:worktree_locked".to_string();
         report.detail = Some(reason);
         return Ok(report);
+    }
+
+    // A merge can be resolved and left uncommitted on a checkout that looks
+    // clean, so this is asked before whether it is dirty.
+    let admin = autostash::admin_dir(process_env, path)?;
+    if autostash::present(&admin, autostash::MERGE_FILE) {
+        return Ok(autostash::keep_merge(
+            process_env,
+            repo_root,
+            &admin,
+            options.delete,
+            report,
+        ));
     }
 
     // The safety net: a task can be settled with uncommitted content still
@@ -287,11 +367,17 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
 
     let (branch, rebasing) = match branch_name(process_env, path) {
         Ok(branch) => branch,
-        Err(_) => {
+        Err(error) => {
+            report.detail = Some(error.to_string());
             report.action = "skipped:branch_unknown".to_string();
             return Ok(report);
         }
     };
+    if !rebasing && let Some(reason) = autostash::left_behind(process_env, path)? {
+        report.action = autostash::UNSAVED_ACTION.to_string();
+        report.detail = Some(reason);
+        return Ok(report);
+    }
     if rebasing {
         if !options.rescue_dirty {
             report.action = "skipped:dirty_rescue_candidate".to_string();

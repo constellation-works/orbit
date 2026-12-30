@@ -3,7 +3,7 @@ title: Auto-concurrency — Design
 type: design
 owner: claude
 created_date: 2026-10-11
-updated_date: 2026-12-22
+updated_date: 2026-12-28
 last_validated: 2026-11-04
 status: Draft
 feature: auto-concurrency
@@ -530,11 +530,12 @@ For each minute `m` since admission, the profile holds:
 | `mem(m)` | 90th-percentile memory at `m`, over the deliveries alive at `m` |
 | `mem_mean(m)`, `mem_sd(m)` | mean and standard deviation of that memory |
 
-CPU uses the mean and memory uses a bounded estimate because the costs
+CPU uses the mean and memory uses a tail estimate because the costs
 differ. Too much CPU only slows everyone down. Too much memory kills a
-process. The memory mean and spread give a normal-model estimate of summed
-memory, clamped between the maximum and sum of survival-weighted profile p90s
-(§4.1), rather than adding percentiles.
+process. The memory mean and spread give a calibrated tail estimate of summed
+memory: the mean plus an empirical multiplier of 2.6 standard deviations,
+floored by the largest survival-weighted profile p90, with flat memory added
+afterward and no p90-sum ceiling (§4.1), rather than adding percentiles.
 
 `alive` gives the duration distribution. The candidate's **horizon** `H` is
 the minute at which `alive` falls below 0.1, the 90th-percentile duration,
@@ -664,9 +665,10 @@ F(t) = B + Σ over running deliveries i of P_i(a_i + t) · alive_i(a_i + t) / al
   it was written, and is priced like a running delivery of that age, so a
   reservation a pass keeps does not restart at minute 0. A task holds one
   reservation (§5.2).
-- **Memory sums use a bounded estimate.** For memory, a normal-model estimate
-  of the profiled deliveries and reservations is clamped between the largest
-  and sum of their survival-weighted profile p90s (§4.1).
+- **Memory sums use a calibrated tail estimate.** Profiled deliveries and
+  reservations use their mean plus an empirical multiplier of 2.6 standard
+  deviations, floored by their largest survival-weighted profile p90, with
+  no p90-sum ceiling. Flat memory is added afterward (§4.1).
 
 Implemented in `runtime/host/resource/forecast/` (`build.rs`, `host_load.rs`,
 `memory.rs`) and built only under the host admission lock (§5.2):
@@ -749,30 +751,24 @@ chance `s_i` (`alive_i(a_i + t) / alive_i(a_i)` for a running delivery,
 `p_i = mem_i · s_i`, its mean `μ_i = mem_mean_i · s_i`, and the variance of
 "running with chance `s_i`, then drawn from that minute's deliveries":
 `v_i = s_i · mem_sd_i² + s_i · (1 − s_i) · mem_mean_i²`. Treating the
-deliveries' memory as independent, their sum is about normal, and
+deliveries' memory as independent, their summed variance gives
 
 ```
-F_mem(t) = B + held flat + clamp(Σ μ_i + z · sqrt(Σ v_i), max p_i, Σ p_i)
+F_mem(t) = B + held flat + max(Σ μ_i + 2.6 · sqrt(Σ v_i), max p_i)
 ```
 
-with `z = 1.645`, the normal-model p95 estimate of the sum before clamping,
-in whole bytes. Each `p_i = mem_i · s_i` is a survival-weighted profile p90,
-so the clamp bounds the estimate by `max p_i` and `Σ p_i`. With one profiled
-delivery it returns `mem_i · s_i`, below the unweighted profile p90 whenever
-`s_i < 1`. The baseline and deliveries held at their measured use are flat
-bytes added after the clamp. A pending pull counts, at each minute, the
-alternative with the most `p_i` as one delivery (§5.2).
+in whole bytes. The p90 sum is recorded for replay but does not cap the
+estimate: survival weighting can make that sum smaller than the tail.
+The baseline and deliveries held at their measured use are flat bytes added
+after the maximum. A pending pull counts the combination of one alternative per request that maximizes
+the whole estimate (§5.2). The multiplier is empirical, not a normal p95 or a
+guarantee. A replay on dk-server-2 of 2,898 recorded pairs through 2026-12-28
+06:59 UTC gave under-rates 1.6%, 3.0%, 3.7%, 4.8% at +5, +10, +20, +30
+minutes. Mean over-forecast was 11.50, 10.14, 6.72, 4.12 GiB respectively.
+The recorded admissions shape the observed load, so this does not predict
+what different admission decisions would have produced.
 
-**Why memory stays more conservative than CPU.** CPU sums each delivery's
-mean, `Σ cpu_i · s_i`: an over-forecast only slows everyone down. Memory
-clamps its normal-model estimate between the largest survival-weighted profile
-p90 and the sum of those p90s because too much memory kills a process. Before
-the clamp, the estimate sits `z` standard deviations of the sum above its
-mean, so wider profiles forecast more, and the term
-`s_i · (1 − s_i) · mem_mean_i²` adds the chance that a delivery expected
-to have finished is still running.
-
-**Evaluation.** Chosen by replaying the recorded forecast/actual pairs of
+**Historical evaluation of the previous formula.** Chosen by replaying the recorded forecast/actual pairs of
 dk-server-1's store (`orbit run profiles --accuracy`) on 2026-10-17: each
 recorded point kept its baseline and other terms, and the sum of the
 replayed profiled deliveries' percentiles was swapped for the clamped
@@ -955,7 +951,7 @@ was written when the bias ran the other way.
 
 #### Operator decision (2026-10-25)
 
-Daniel approved this change to the CPU criterion in chat on 2026-10-25. It
+The owner approved this change to the CPU criterion in chat on 2026-10-25. It
 supersedes the +2 pp CPU under-rate guard in the 2026-10-18 text above.
 Nothing is implemented or scored under it yet.
 
@@ -993,11 +989,21 @@ every `t` in `0 … H_c`:
 
 ```
 F_cpu(t) + P_c.cpu(t) · alive_c(t) ≤ admit_cpu_percent    × host cores
-F_mem(t) with P_c added under §4.1's bounded estimate ≤ 75%    × host memory
+F_mem(t) with P_c added under §4.1's calibrated tail estimate ≤ 75%    × host memory
 ```
 
-The candidate joins §4.1's bounded estimate as one more delivery with
-`s_c = alive_c(t)`; alone, it is `P_c.mem(t) · alive_c(t)`.
+The candidate joins §4.1's calibrated tail estimate as one more delivery with
+`s_c = alive_c(t)`. Alone, with profile mean `μ_c(t)`, standard deviation
+`σ_c(t)` and p90 `q90_c(t)`, its memory forecast is
+
+```
+max(s_c · μ_c(t) + 2.6 · sqrt(s_c · σ_c(t)² + s_c · (1 − s_c) · μ_c(t)²),
+    s_c · q90_c(t))
+```
+
+before flat memory is added. This includes survival variance and uses the
+survival-weighted p90 as a floor, as it does when fitting the candidate over
+an existing forecast.
 
 When a candidate is admitted, its profile is added to `F` before the next
 candidate is checked. One pass can therefore admit several tasks, each
@@ -1115,8 +1121,10 @@ over `Tx::admission_load()`:
   deleted when the next lock is taken. A pending pull holds the alternatives
   in its final admissible set under one `pending:<request_id>` key. Its CPU
   contribution is the maximum at each minute across those alternatives, and
-  its memory the alternative with the most 90th-percentile memory at that
-  minute, counted as one delivery in §4.1's bounded estimate, not their sum:
+  its memory the worst combination of one alternative per pending request under
+  §4.1's calibrated tail estimate (empirical multiplier 2.6, floored at the
+  largest survival-weighted profile p90, flat memory added afterward, no
+  p90-sum ceiling), recalculated when fitting a candidate:
   exactly one task can be granted. This covers different CPU and memory
   peaks without assuming one profile dominates both.
 - **One reservation per task.** Writing a decision's reservations replaces
@@ -1464,10 +1472,11 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
   other terms.
 - **Replaying a memory formula.** Read `pairs` from
   `orbit run profiles --accuracy --json` and keep those with both
-  `memory_terms` and `attributed_memory_bytes`. First apply the recorded
-  formula and check that it returns `forecast_memory_bytes`:
-  `flat + min(max(mean_sum + 1.645 · sqrt(max(variance_sum, 0)), p90_max), p90_sum)`,
-  rounded to whole bytes and never below zero. Then apply the candidate
+  `memory_terms` and `attributed_memory_bytes`. First apply the formula in use when the point was recorded and check that
+  it returns `forecast_memory_bytes`. The current formula is
+  `flat + max(mean_sum + 2.6 · sqrt(max(variance_sum, 0)), p90_max)`;
+  the older formula used 1.645 and capped the maximum at `p90_sum`.
+  Round to whole bytes and floor at zero. Then apply the candidate
   formula to the same terms; a pair is under-forecast when its result is below
   `attributed_memory_bytes`. Compare both formulas on that same set of pairs,
   per `offset_minutes` and `covered_deliveries`, with the mean over-forecast
@@ -1546,16 +1555,17 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
 - **Averaging blurs spikes.** Tasks of one class and complexity differ in
   length, so the validation build lands at different minutes. A per-minute average of
   misaligned spikes is a lower, wider hump. The forecast then underestimates
-  peaks and overestimates how long moderate load lasts. The bounded memory
-  estimate and throttle backstop absorb part of this. Profiles aligned
+  peaks and overestimates how long moderate load lasts. The calibrated memory
+  tail estimate and throttle backstop absorb part of this. Profiles aligned
   to pipeline steps instead of minutes would fix it
   ([3_vision.md §1](./3_vision.md#1-open-questions), question 1). The
   profiles report in step 2 shows how bad it is before anything enforces.
-- **Summed memory assumes independence.** The normal-model estimate in §4.1
-  assumes deliveries' memory is independent. Deliveries that peak together, such as
-  validation builds started in the same minute, can exceed it; the floor at
-  the largest survival-weighted profile p90 and the throttle backstop bound
-  the miss.
+- **Summed memory assumes independence.** The calibrated tail estimate in §4.1
+  (mean plus an empirical multiplier of 2.6 standard deviations, flat memory
+  added afterward, no p90-sum ceiling) assumes deliveries' memory is
+  independent. Deliveries that peak together, such as validation builds started
+  in the same minute, can exceed it; the floor at the largest survival-weighted
+  profile p90 and the throttle backstop limit the miss.
 - **Labels are coarse.** Complexity is set at filing or by the task pilot,
   and is sometimes wrong. A code change filed without its real size, or a
   task that writes code while tagged `no-diff-expected`, carries the wrong

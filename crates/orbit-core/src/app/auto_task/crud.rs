@@ -331,15 +331,19 @@ pub fn auto_task_update(
     name: &str,
     params: AutoTaskUpdateParams,
 ) -> Result<AutoTaskDefinition, OrbitError> {
-    auto_task_update_with_fork(rt, name, params).map(|(definition, _)| definition)
+    auto_task_update_with_fork(rt, name, params, |_, _| Ok(())).map(|(definition, _)| definition)
 }
 
 /// Apply a present-field patch to a definition, returning a fork notice when
 /// the edit moves a managed shipped default into a local fork.
+///
+/// `admit` judges a field edit against the definition it replaces, under the
+/// same lock as the write. A waiver and a contract adoption do not reach it.
 pub(super) fn auto_task_update_with_fork(
     rt: &Run,
     name: &str,
     params: AutoTaskUpdateParams,
+    admit: impl FnOnce(&AutoTaskDefinition, &AutoTaskDefinition) -> Result<(), OrbitError>,
 ) -> Result<(AutoTaskDefinition, Option<AutoTaskForkNotice>), OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     if let Some(request) = &params.waive_batch {
@@ -424,6 +428,7 @@ pub(super) fn auto_task_update_with_fork(
     }
 
     try_edit_auto_task_with_fork(rt, name, |definition| {
+        let before = definition.clone();
         if let Some(description) = params.description {
             definition.description = description;
         }
@@ -442,7 +447,7 @@ pub(super) fn auto_task_update_with_fork(
         if let Some(granted_tools) = params.granted_tools {
             definition.granted_tools = normalize_required_tools(granted_tools);
         }
-        Ok(())
+        admit(&before, definition)
     })
 }
 

@@ -6,6 +6,7 @@
 //! sandbox masked. The registered `github.run.logs` tool runs here against a
 //! stand-in `gh` in an isolated child, with its own `ORBIT_ROOT`.
 
+use orbit_tools::github_cli::{MAX_EVIDENCE_LINES, StreamedLogCollector, strip_ansi_sequences};
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::json;
 use std::path::Path;
@@ -28,6 +29,48 @@ const STALLED_LOCK_TEST: &str =
 const ATTEMPT_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_ATTEMPT_CHILD";
 
 const ATTEMPT_TEST: &str = "github_log_cache::each_chosen_attempt_reads_its_own_log";
+
+const REFUSING_CLI_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_REFUSING_CLI_CHILD";
+
+const REFUSING_CLI_TEST: &str =
+    "github_log_cache::a_cli_that_refuses_escape_sequences_still_yields_a_clean_job_log";
+
+const OLDER_CLI_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_OLDER_CLI_CHILD";
+
+const OLDER_CLI_TEST: &str =
+    "github_log_cache::a_cli_without_the_escape_flag_still_yields_a_clean_job_log";
+
+/// The run is still in progress, so its failed job 9 serves its own log. As
+/// GitHub CLI 2.108.0 does, the job log is printed only with the flag.
+const GH_REFUSING_STUB: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$*" >> "$dir/calls"
+case "$*" in
+  *actions/jobs/9/logs*)
+    case "$*" in *--allow-escape-sequences*) /bin/cat "$dir/log"; exit 0 ;; esac
+    echo 'the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway' >&2
+    exit 1 ;;
+  *actions/jobs/9*) printf '{"id":9,"run_id":123,"status":"completed","url":"https://api.github.com/repos/acme/orbit/actions/jobs/9"}\n'; exit 0 ;;
+  "run view 123 "*"--json"*) printf '{"databaseId":123,"jobs":[{"databaseId":9,"name":"test","status":"completed","conclusion":"failure"}]}\n'; exit 0 ;;
+  "run view 123 "*) echo 'run 123 is still in progress; logs will be available when it is complete' >&2; exit 1 ;;
+esac
+exit 1
+"#;
+
+/// The same run behind an earlier GitHub CLI, which refuses the unknown flag
+/// and prints a log as it is.
+const GH_OLDER_STUB: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$*" >> "$dir/calls"
+case "$*" in
+  *--allow-escape-sequences*) echo 'unknown flag: --allow-escape-sequences' >&2; exit 1 ;;
+  *actions/jobs/9/logs*) /bin/cat "$dir/log"; exit 0 ;;
+  *actions/jobs/9*) printf '{"id":9,"run_id":123,"status":"completed","url":"https://api.github.com/repos/acme/orbit/actions/jobs/9"}\n'; exit 0 ;;
+  "run view 123 "*"--json"*) printf '{"databaseId":123,"jobs":[{"databaseId":9,"name":"test","status":"completed","conclusion":"failure"}]}\n'; exit 0 ;;
+  "run view 123 "*) echo 'run 123 is still in progress; logs will be available when it is complete' >&2; exit 1 ;;
+esac
+exit 1
+"#;
 
 /// Run 123 is at attempt 2, with job 91 in attempt 1. Run 125 writes no
 /// run-scoped log for attempt 1, whose failed job 92 serves its own.
@@ -522,6 +565,180 @@ fn a_stalled_cache_lock_skips_the_store_instead_of_hanging_the_read() {
             .count(),
         "the refreshed entry survives and is reused"
     );
+}
+
+/// Colour, cursor, title, hyperlink and clipboard sequences in both their
+/// 7-bit and C1 forms, stray control characters, one sequence left open, and a
+/// secret that a colour change splits.
+fn styled_log() -> String {
+    let secret = secret();
+    let (head, tail) = secret.split_at(10);
+    format!(
+        "\x1b[36;1mcargo test\x1b[0m\n\
+         \x1b]0;title\x07\x1b]8;;https://example.test\x1b\\link\x1b]8;;\x1b\\ \x1b(Bdone\n\
+         \u{9b}31mred\u{9d}52;c;Zm9v\x07 caf\u{e9} \u{a9}\x08\x07\x1b[2J\n\
+         token {head}\x1b[0m{tail} leaked\r\n\
+         \x1b]0;never closed\n\
+         error: assertion failed\n"
+    )
+}
+
+/// Read [`styled_log`] twice through the job-log recovery, cold then cached,
+/// and check what was returned and what was stored.
+fn read_styled_job_log_cleanly() -> Vec<String> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let root = home.join("orbit-root");
+    std::fs::write(home.join("bin/log"), styled_log()).unwrap();
+
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let read = || {
+        registry
+            .execute(
+                "github.run.logs",
+                &ToolContext {
+                    env: orbit_common::Env::capture(),
+                    ..ToolContext::default()
+                },
+                json!({"run": "123", "repo": "acme/orbit"}),
+            )
+            .unwrap()
+    };
+
+    let cold = read();
+    assert_eq!(cold["source"], "job_api_log", "{cold}");
+    let log = cold["log"].as_str().unwrap();
+    assert!(
+        log.starts_with("cargo test\nlink done\nred caf\u{e9} \u{a9}\ntoken "),
+        "{log:?}"
+    );
+    assert!(
+        log.ends_with(" leaked\r\n\nerror: assertion failed\n"),
+        "{log:?}"
+    );
+    assert!(!log.contains(&secret()), "{log:?}");
+    assert_eq!(read()["log"], cold["log"], "the cached read matches");
+
+    let stored = persisted_text(&root);
+    assert!(stored.contains("error: assertion failed"), "{stored:?}");
+    assert!(!stored.contains(&secret()), "{stored:?}");
+    for text in [log, stored.as_str()] {
+        assert!(
+            !text
+                .chars()
+                .any(|ch| ch.is_control() && !matches!(ch, '\t' | '\r' | '\n')),
+            "{text:?}"
+        );
+    }
+
+    std::fs::read_to_string(home.join("bin/calls"))
+        .unwrap()
+        .lines()
+        .filter(|call| call.contains("actions/jobs/9/logs"))
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn a_cli_that_refuses_escape_sequences_still_yields_a_clean_job_log() {
+    if std::env::var_os(REFUSING_CLI_MARKER).is_none() {
+        run_isolated(REFUSING_CLI_MARKER, REFUSING_CLI_TEST, GH_REFUSING_STUB);
+        return;
+    }
+    assert_eq!(
+        read_styled_job_log_cleanly(),
+        ["api --method GET --allow-escape-sequences repos/acme/orbit/actions/jobs/9/logs"]
+    );
+}
+
+#[test]
+fn a_cli_without_the_escape_flag_still_yields_a_clean_job_log() {
+    if std::env::var_os(OLDER_CLI_MARKER).is_none() {
+        run_isolated(OLDER_CLI_MARKER, OLDER_CLI_TEST, GH_OLDER_STUB);
+        return;
+    }
+    assert_eq!(
+        read_styled_job_log_cleanly(),
+        [
+            "api --method GET --allow-escape-sequences repos/acme/orbit/actions/jobs/9/logs",
+            "api --method GET repos/acme/orbit/actions/jobs/9/logs",
+        ]
+    );
+}
+
+#[test]
+fn c1_string_terminator_ends_control_strings_and_preserves_following_text() {
+    // Whole-buffer `strip_ansi_sequences`: every C1 control-string introducer
+    // terminated by C1 ST (U+009C), plus a non-ST `0xc2 0xa9` inside a string.
+    for (input, expected) in [
+        (
+            "\u{9d}0;title\u{9c}FAIL [0.1s] crate test\n",
+            "FAIL [0.1s] crate test\n",
+        ),
+        (
+            "\x1b]8;;https://example.test\u{9c}link\x1b]8;;\u{9c} done\n",
+            "link done\n",
+        ),
+        ("\u{90}dcs\u{9c}after-dcs\n", "after-dcs\n"),
+        ("\u{98}sos\u{9c}after-sos\n", "after-sos\n"),
+        ("\u{9e}pm\u{9c}after-pm\n", "after-pm\n"),
+        ("\u{9f}apc\u{9c}after-apc\n", "after-apc\n"),
+        ("\u{9d}title \u{a9} inside\u{9c}visible\n", "visible\n"),
+    ] {
+        assert_eq!(strip_ansi_sequences(input), expected, "{input:?}");
+    }
+
+    let collect = |bytes: &[u8], chunk: usize| {
+        let mut collector = StreamedLogCollector::new(4096, MAX_EVIDENCE_LINES);
+        bytes.chunks(chunk).for_each(|piece| collector.push(piece));
+        let log = collector.finish();
+        (log.text, log.total_bytes)
+    };
+
+    // Whole-buffer and byte-by-byte streamed reads agree, and a `0xc2`/`0x9c`
+    // pair split between chunks still terminates the string. A non-ST
+    // `0xc2 0xa9` inside the string stays stripped with it.
+    let styled = "\u{9d}0;title\u{9c}FAIL [0.1s] crate test\n\
+                  \x1b]8;;https://example.test\u{9c}link\x1b]8;;\u{9c} done\n\
+                  \u{90}dcs\u{9c}after-dcs\n\
+                  \u{98}sos\u{9c}after-sos\n\
+                  \u{9e}pm\u{9c}after-pm\n\
+                  \u{9f}apc\u{9c}after-apc\n\
+                  \u{9d}title \u{a9} inside\u{9c}visible\n";
+    let expected = "FAIL [0.1s] crate test\nlink done\nafter-dcs\nafter-sos\nafter-pm\n\
+                    after-apc\nvisible\n";
+    let whole = collect(styled.as_bytes(), usize::MAX);
+    assert_eq!(whole.0, expected, "{whole:?}");
+    assert_eq!(collect(styled.as_bytes(), 1), whole);
+
+    // Raw bytes: a lone `0xc2` inside a control string followed by `\n`
+    // terminates the string, preserves the newline, and leaks no lead byte.
+    let raw: &[u8] = b"\xc2\x9d0;title\xc2\nnext line\n\xc2\x9d0;again\xc2\xa9more\xc2\x9cshown\n";
+    let raw_whole = collect(raw, usize::MAX);
+    assert_eq!(raw_whole.0, "\nnext line\nshown\n", "{raw_whole:?}");
+    assert_eq!(collect(raw, 1), raw_whole);
+
+    // `0xc2` and `0x9c` in separate chunks.
+    let mut collector = StreamedLogCollector::new(4096, MAX_EVIDENCE_LINES);
+    collector.push(b"\xc2\x9d0;title\xc2");
+    collector.push(b"\x9cFAIL\n");
+    assert_eq!(collector.finish().text, "FAIL\n");
+}
+
+#[test]
+fn sequences_split_between_reads_are_removed_like_whole_ones() {
+    let collect = |chunk: usize| {
+        let mut collector = StreamedLogCollector::new(4096, MAX_EVIDENCE_LINES);
+        styled_log()
+            .as_bytes()
+            .chunks(chunk)
+            .for_each(|piece| collector.push(piece));
+        let log = collector.finish();
+        (log.text, log.total_bytes)
+    };
+    let whole = collect(usize::MAX);
+    assert!(!whole.0.contains(['\x1b', '\u{9b}', '\u{9d}']), "{whole:?}");
+    assert_eq!(collect(1), whole);
 }
 
 fn run_isolated(marker: &str, test_name: &str, gh_stub: &str) {

@@ -1,4 +1,6 @@
-//! [ORB-14617] Clock retry of runs held because the forge refused their push.
+//! [ORB-14617] Clock retry of runs held because the forge refused their push,
+//! and automatic resume of local runs held on `pr_open`'s GraphQL quota after
+//! their recorded reset.
 //!
 //! A delivery push the forge kept refusing for a server-side reason ends its
 //! run `held` with a [`ForgeUnavailableHold`] in its state, rather than
@@ -13,6 +15,13 @@
 //! with [`FORGE_UNAVAILABLE_EXPIRED_EVENT`], naming the held run so that
 //! resuming it by hand re-admits them. The recorded expiry makes later ticks
 //! leave this hold alone, including tasks an operator has since re-queued.
+//!
+//! A local run held because the local GitHub `graphql` quota guard refused
+//! `pr_open`'s pull request lookup ends `held` with a [`PrOpenGraphqlQuotaHold`]
+//! in its state. The clock leaves it held until `reset_at`, then resumes it
+//! once without an operator while its delivery tasks remain in progress and
+//! coupled to it. Claimed runs, explicit operator source-repair runs and other
+//! delivery holds are never resumed by this path.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use orbit_common::OrbitError;
@@ -21,9 +30,11 @@ use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{TaskDecision, TaskStatus};
 use orbit_types::workflow::{
-    FORGE_UNAVAILABLE_EXPIRED_EVENT, ForgeUnavailableHold, JobRun, JobRunState,
+    DeliveryRefusal, FORGE_UNAVAILABLE_EXPIRED_EVENT, ForgeUnavailableHold, JobRun, JobRunState,
+    PrOpenGraphqlQuotaHold, SOURCE_REPAIR_KEY, is_claimed_run,
 };
 
+use crate::app::run::held_refusal;
 use crate::app::run::is_claimed_execution;
 use crate::app::run::read_run_state;
 use crate::app::run::submit_resume_run;
@@ -85,48 +96,85 @@ pub(crate) fn auto_resume_forge_held_runs(
                 continue;
             }
         };
-        if state.pull_drain.forge_hold_expired_at.is_some() {
-            continue;
-        }
-        let Some(hold) = state.pull_drain.forge_hold else {
-            continue;
-        };
-        // A retry already resumed this run; that retry is the lineage's
-        // current attempt, held again or not.
-        let retries = match rt.stored().stores().jobs().job_run_retries(&run.run_id, 1) {
-            Ok(retries) => retries,
-            Err(error) => {
-                defer("retries", &error);
+        if let Some(hold) = state.pull_drain.forge_hold {
+            if state.pull_drain.forge_hold_expired_at.is_some() {
                 continue;
             }
-        };
-        if !retries.is_empty() || run_owner_liveness(&run) == RunOwnerLiveness::Alive {
-            continue;
-        }
-        // A claimed leaf retried inside its claim's push window and
-        // released the claim naming its head [ORB-14634]; the next
-        // claim continues that candidate.
-        match is_claimed_execution(rt.stored(), &run.run_id) {
-            Ok(false) => {}
-            Ok(true) => continue,
-            Err(error) => {
-                defer("claim", &error);
+            if !run_ready_for_clock_resume(rt, &run, &defer) {
                 continue;
             }
-        }
-        if now.signed_duration_since(hold.held_since) > FORGE_HOLD_RETRY_WINDOW {
-            // One run's failed expiry stays unacknowledged for the next
-            // tick; it must not starve the other held runs of this pass.
-            match expire_forge_hold(rt, &run, &hold, now) {
-                Ok(blocked) => tick.expired.extend(blocked),
+            if now.signed_duration_since(hold.held_since) > FORGE_HOLD_RETRY_WINDOW {
+                // One run's failed expiry stays unacknowledged for the next
+                // tick; it must not starve the other held runs of this pass.
+                match expire_forge_hold(rt, &run, &hold, now) {
+                    Ok(blocked) => tick.expired.extend(blocked),
+                    Err(error) => tracing::warn!(
+                        target: "orbit.core.sweep",
+                        run_id = %run.run_id,
+                        error = %error,
+                        "could not expire a run's forge hold",
+                    ),
+                }
+                continue;
+            }
+            match submit_resume_run(rt, &run.run_id, Some(CLOCK_ACTOR), None) {
+                Ok(invoke) => {
+                    tracing::info!(
+                        target: "orbit.core.sweep",
+                        source_run_id = %run.run_id,
+                        resumed_run_id = %invoke.run_id,
+                        held_since = %hold.held_since,
+                        "clock tick resumed a run held for the forge",
+                    );
+                    tick.resumed.push(invoke.run_id);
+                }
+                // Not a decision: the next tick inside the window retries.
                 Err(error) => tracing::warn!(
                     target: "orbit.core.sweep",
-                    run_id = %run.run_id,
+                    source_run_id = %run.run_id,
                     error = %error,
-                    "could not expire a run's forge hold",
+                    "failed to resume a run held for the forge",
                 ),
             }
             continue;
+        }
+        let Some(hold) = state.pull_drain.pr_open_graphql_quota_hold else {
+            continue;
+        };
+        if held_refusal(&run) != Some(DeliveryRefusal::ForgeObservationUnavailable) {
+            continue;
+        }
+        // Claimed runs and explicit operator source-repair runs are never
+        // resumed by this path.
+        if run
+            .input
+            .as_ref()
+            .is_some_and(|input| is_claimed_run(input) || input.get(SOURCE_REPAIR_KEY).is_some())
+        {
+            continue;
+        }
+        let Some(reset_at) = hold.reset_at() else {
+            tracing::warn!(
+                target: "orbit.core.sweep",
+                run_id = %run.run_id,
+                reset_epoch_seconds = hold.reset_epoch_seconds,
+                "pr_open graphql quota hold has an out-of-range reset timestamp; leaving run held",
+            );
+            continue;
+        };
+        if now < reset_at {
+            continue;
+        }
+        if !run_ready_for_clock_resume(rt, &run, &defer) {
+            continue;
+        }
+        match pr_open_quota_tasks_still_in_progress(rt, &run, &hold) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => {
+                defer("tasks", &error);
+                continue;
+            }
         }
         match submit_resume_run(rt, &run.run_id, Some(CLOCK_ACTOR), None) {
             Ok(invoke) => {
@@ -134,21 +182,92 @@ pub(crate) fn auto_resume_forge_held_runs(
                     target: "orbit.core.sweep",
                     source_run_id = %run.run_id,
                     resumed_run_id = %invoke.run_id,
-                    held_since = %hold.held_since,
-                    "clock tick resumed a run held for the forge",
+                    reset_at = %reset_at,
+                    "clock tick resumed a run held on pr_open graphql quota after reset",
                 );
                 tick.resumed.push(invoke.run_id);
             }
-            // Not a decision: the next tick inside the window retries.
             Err(error) => tracing::warn!(
                 target: "orbit.core.sweep",
                 source_run_id = %run.run_id,
+                reset_at = %reset_at,
                 error = %error,
-                "failed to resume a run held for the forge",
+                "failed to resume a run held on pr_open graphql quota",
             ),
         }
     }
     Ok(tick)
+}
+
+/// Shared liveness, single-resume and claim checks before the clock resumes a
+/// held run. A claimed leaf retried inside its claim's push window and
+/// released the claim naming its head [ORB-14634]; the next claim continues
+/// that candidate.
+fn run_ready_for_clock_resume(rt: &Run, run: &JobRun, defer: &impl Fn(&str, &OrbitError)) -> bool {
+    // A retry already resumed this run; that retry is the lineage's
+    // current attempt, held again or not.
+    let retries = match rt.stored().stores().jobs().job_run_retries(&run.run_id, 1) {
+        Ok(retries) => retries,
+        Err(error) => {
+            defer("retries", &error);
+            return false;
+        }
+    };
+    if !retries.is_empty() || run_owner_liveness(run) == RunOwnerLiveness::Alive {
+        return false;
+    }
+    match is_claimed_execution(rt.stored(), &run.run_id) {
+        Ok(false) => true,
+        Ok(true) => false,
+        Err(error) => {
+            defer("claim", &error);
+            false
+        }
+    }
+}
+
+/// Confirm the delivery tasks of a `pr_open` GraphQL quota hold are still
+/// `in-progress` and coupled to `run` (neither moved, discarded, settled nor
+/// taken over by another run while waiting for the reset).
+fn pr_open_quota_tasks_still_in_progress(
+    rt: &Run,
+    run: &JobRun,
+    hold: &PrOpenGraphqlQuotaHold,
+) -> Result<bool, OrbitError> {
+    let task_ids: Vec<String> = if !hold.delivery_task_ids.is_empty() {
+        hold.delivery_task_ids.clone()
+    } else {
+        run.input
+            .as_ref()
+            .and_then(task_ids_from_input)
+            .map(|ids| ids.into_iter().collect())
+            .unwrap_or_default()
+    };
+    for task_id in task_ids {
+        let current = match task::get_task(rt.stored(), &task_id) {
+            Ok(task) => task,
+            Err(OrbitError::NotFound { .. }) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if current.status != TaskStatus::InProgress
+            || current.job_run_machine.as_ref().is_some_and(|bound| {
+                run.executed_on
+                    .as_ref()
+                    .is_none_or(|local| local.machine_id != bound.machine_id)
+            })
+        {
+            return Ok(false);
+        }
+        let history = task::get_task_history(rt.stored(), &task_id)?;
+        let coupled_run = current
+            .job_run_id
+            .as_deref()
+            .map(|owner| resumed_task_run_id(&history, owner).unwrap_or(owner));
+        if coupled_run != Some(run.run_id.as_str()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Block the held run's in-progress tasks for a human. Returns the ids
@@ -183,6 +302,7 @@ fn expire_forge_hold(
             status_note: Some(note),
             status_decision: Some(TaskDecision::RunTransition {
                 run_id: run.run_id.clone(),
+                failure: None,
             }),
             ..TaskAutomationUpdate::default()
         };

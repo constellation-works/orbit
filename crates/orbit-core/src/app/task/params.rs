@@ -22,7 +22,7 @@ pub(crate) struct TaskRecordUpdateParams {
     pub(crate) dependencies: Option<Vec<String>>,
     pub(crate) relations: Option<Vec<TaskRelation>>,
     pub(crate) tags: Option<Vec<String>>,
-    pub(crate) hold: Option<TaskHoldText>,
+    pub(crate) hold: Option<TaskHoldInput>,
     pub(crate) granted_tools: Option<Vec<String>>,
     pub(crate) requires_labels: Option<Vec<String>>,
     pub(crate) not_before: Option<Option<chrono::DateTime<chrono::Utc>>>,
@@ -63,6 +63,10 @@ pub(crate) struct TaskRecordUpdateParams {
     /// comment-only update; the store admits it under an execution claim
     /// only when its sole effect is one comment [ORB-16723].
     pub(crate) operator_comment: bool,
+    /// Set for a hold change a human operator makes and nothing else.
+    pub(crate) operator_hold: bool,
+    /// The operator moves the task, which also answers a reopening of it.
+    pub(crate) answers_reopening: bool,
 }
 
 impl TaskRecordUpdateParams {
@@ -136,10 +140,7 @@ impl From<TaskUpdateParams> for TaskRecordUpdateParams {
             dependencies: p.dependencies,
             relations: p.relations,
             tags: p.tags,
-            hold: match p.hold {
-                Some(TaskHoldInput::Set(text)) => Some(text),
-                _ => None,
-            },
+            hold: p.hold,
             granted_tools: p.granted_tools,
             requires_labels: p.requires_labels,
             not_before: p.not_before,
@@ -321,6 +322,9 @@ pub struct TaskUpdateParams {
     /// builds one, for a caller it admitted as an operator; refused while a
     /// run or claim owns the task.
     pub manual_delivery: Option<ManualDeliveryBind>,
+    /// Why a task in review closes as done although nothing landed for it.
+    /// Recorded in history with what was found.
+    pub lands_nothing: Option<String>,
     /// Operator acceptance of open review findings, recorded as history and
     /// never as a description or acceptance-criteria edit. Absent from public
     /// task input; only the decision answer that resumes the reviewed
@@ -336,9 +340,9 @@ pub struct TaskUpdateParams {
 }
 
 impl TaskUpdateParams {
-    /// Whether the update's only requested effect is appending its comment:
-    /// the one shape an execution claim admits from an operator [ORB-16723].
-    pub(crate) fn is_comment_only(&self) -> bool {
+    /// The single effect an execution claim admits from an operator, when the
+    /// update requests nothing else [ORB-16723, ORB-43666].
+    pub(crate) fn claim_admitted_effect(&self) -> Option<ClaimAdmittedEffect> {
         let Self {
             // Transport context and flags that change nothing on their own.
             trusted_artifact_origin: _,
@@ -374,11 +378,11 @@ impl TaskUpdateParams {
             upsert_artifacts,
             discard_candidate,
             manual_delivery,
+            lands_nothing,
             finding_acceptance,
             shortfall_acceptance,
         } = self;
-        comment.is_some()
-            && finding_acceptance.is_none()
+        let nothing_else = finding_acceptance.is_none()
             && shortfall_acceptance.is_none()
             && review_settlement.is_none()
             && title.is_none()
@@ -387,7 +391,6 @@ impl TaskUpdateParams {
             && dependencies.is_none()
             && relations.is_none()
             && tags.is_none()
-            && hold.is_none()
             && granted_tools.is_none()
             && requires_labels.is_none()
             && not_before.is_none()
@@ -409,5 +412,20 @@ impl TaskUpdateParams {
             && upsert_artifacts.is_empty()
             && !discard_candidate
             && manual_delivery.is_none()
+            && lands_nothing.is_none();
+        match (nothing_else, comment, hold) {
+            (true, Some(_), None) => Some(ClaimAdmittedEffect::Comment),
+            (true, None, Some(_)) => Some(ClaimAdmittedEffect::Hold),
+            _ => None,
+        }
     }
+}
+
+/// What an operator may change on a task that an execution claim protects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaimAdmittedEffect {
+    /// Append one comment.
+    Comment,
+    /// Set or release the hold.
+    Hold,
 }

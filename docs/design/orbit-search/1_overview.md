@@ -5,7 +5,7 @@ title: "Task Search — Overview"
 id: DS-05
 owner: codex
 created_date: 2026-05-09
-updated_date: 2026-12-23
+updated_date: 2026-12-29
 last_validated: 2026-12-12
 status: Accepted
 stage: shipped
@@ -38,16 +38,36 @@ accepted handoff, and any deferred branch observation it lands in the same
 commit) re-indexes its task from the settled row before returning, so the
 recorded sidecar coverage — comment bodies and artifact paths — vouches only
 for chunks the index currently holds. A replayed claim mutation commits
-nothing and leaves the index untouched, and tasks whose text did not change
-retain the indexed fast path with no bundle-document reads. A write that cannot
-read the settled row indexes task fields only and records that coverage even when
-its chunks are unchanged, so the fast path falls back to bundle reads until a
-sidecar-aware write covers the task again ([ORB-24636]). Paragraph-first word chunks are bounded to 256 words;
+nothing and leaves the index untouched. Indexing runs outside the task commit boundary, task bundle write lock, and
+seat admission: ordinary task updates defer indexing into their post-lock
+effects, and any record write inside an active commit-boundary section defers
+indexing until the outermost boundary section exits and releases all host,
+partition, and bundle locks. Once outside those sections, indexing reads the
+current task and sidecars under a per-task sharded search-index lock
+(`.search-index-locks/shard-XX`) and writes to `semantic.db`, so an older
+attempt cannot replace newer text and SQLite contention cannot stall unrelated
+reads, task locks, or same-partition admissions. If the sidecar row cannot be
+read, a readable current task is indexed without sidecar coverage and any
+pending repair remains due.
+Paragraph-first word chunks are bounded to 256 words;
 long paragraphs overlap by 32 words. SQLite triggers maintain the external-content
 `corpus_fts` table over `chunks`. Each task replacement and a complete task rebuild
-are transactional. Failed incidental writes leave the task authoritative and
-emit a repair warning; `orbit search reindex` repairs coverage after imports or
-restores and removes stale sources.
+are transactional. If index contention outlasts the busy timeout, the saved
+task records a durable repair mark in a brief boundary entry and then probes
+the host clock manager outside task and partition sections before emitting its
+warning; when the host clock is installed and enabled
+(schedulable), the owner scheduler retries from its current state, continuing
+past an unreadable task or a contended search shard. Scheduled repair does not
+wait for a held shard, and its independent search connection bounds SQLite busy
+waits during both index open and writes by the remaining tick time (and the
+normal SQLite busy timeout). A database-wide busy failure ends the pass after
+that one bounded wait. Pending marks remain for later ticks; other filesystem
+and task-store operations are cooperative and can finish after the deadline. When no scheduled sweep is active on the host (clock not
+installed, disabled, or unschedulable), the warning names
+`orbit search reindex` and the mark stays until the task is written again or
+`orbit search reindex` runs. Other index failures retain their existing warnings
+and recovery; `orbit search reindex` repairs coverage after imports or restores
+and removes stale sources.
 
 Search quotes whitespace-separated query terms individually and joins them with
 FTS5 AND, preserving non-adjacent matching. BM25 chunk order rolls up to first-hit
@@ -66,7 +86,11 @@ chunks per requested result; partial matches beyond that window are not offered
 when filters reject the window. Frictions retain case-insensitive substring
 matching, requiring adjacent words. Empty multi-word results and partial results carry one short
 next-step sentence in `notes`; the full matching rules live in the orbit skill's search reference
-([ORB-26665] moved them out of the note).
+([ORB-26665] moved them out of the note). An empty multi-word
+default search can carry the default-status-filter hint ahead of that sentence.
+The hint is given when the request widened to every status would match at the
+same `limit` and `offset`, so the task probe keeps the requested limit: it sizes
+the OR window.
 Federation interleaves per-workspace rankings and attributes each hit.
 The `decision` kind does not use this index. It scans closed decision-request
 projections, newest first, and matches answered requests by default ([ORB-30030]).

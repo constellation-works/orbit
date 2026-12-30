@@ -2,8 +2,8 @@
 title: Orbit MCP — Design
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-12-16
-last_validated: 2026-11-05
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Accepted
 feature: mcp-bridge
 doc_role: design
@@ -159,7 +159,7 @@ request crossed the process boundary.
 ### TCP listener
 
 ```text
-orbit mcp listen [ADDR] [--allow-non-loopback]
+orbit mcp listen [ADDR] [--allow-non-loopback] [--role <ROLE>] [--toolset <TOOLSETS>]
 ```
 
 The listener binds before it accepts, so the bind policy is applied and the
@@ -172,7 +172,7 @@ the listener closes a connection unless its first byte is `{`. This check runs
 before rmcp can skip HTTP headers and dispatch JSON-RPC lines in the body
 ([ORB-12929] closed that browser-originated request path).
 rmcp's stream transport caps one incoming line at 16 MiB (`DEFAULT_MAX_LINE_LENGTH`
-in rmcp 3.8) [ORB-21031]. A longer line is discarded and logged while the connection stays
+in rmcp 3.9) [ORB-21031]. A longer line is discarded and logged while the connection stays
 open. The listener adds a stricter guard beneath rmcp: it fails the read and
 closes the session once a single message exceeds 8 MiB
 (`DEFAULT_MAX_MCP_MESSAGE_BYTES`), so a peer cannot grow a message
@@ -229,17 +229,24 @@ resolved plugin definitions. The combined list is sorted and validated before
 advertisement. The same definitions drive advertised schemas and dispatch
 lookup.
 
-Each definition contains a schema and an `McpToolScope`. Scope controls only
-whether the server injects and resolves a workspace selector. It does not encode
-caller capability, placement, or authorization.
+Each definition contains a schema and an `McpToolScope`, plus internal transport
+`rules` (`McpToolRules`) and optional `input_schema` and `annotations`. Scope
+controls only whether the server injects and resolves a workspace selector. It
+does not encode caller capability, placement, or authorization.
 
 Role and toolset selection filters the surface before listing and dispatch.
 `--role` or `machine.mcp.role` selects the base toolsets; `--toolset` or
 `machine.mcp.toolsets` adds to that selection, and an explicit `--toolset`
 replaces `machine.mcp.toolsets` for that server. A managed run uses its
 dispatch selection instead and consults neither host key [ORB-26959]. A local
-server with neither a role nor extra toolsets serves the core profile; a direct SSH route
-with no selection still serves every toolset for caller-side filtering
+server with neither a role nor extra toolsets serves the core profile.
+`orbit mcp serve --mode remote` always resolves the client's selection
+(defaulting to the default tier, or `operator` when `--operator` is set) and
+forwards it with `--remote-surface` plus `--role`/`--toolset`, so the destination
+ignores its host defaults and serves that exact selection [ORB-36174]. Only internal Orbit
+SSH routes (the federated mux, a worker, or a drain route) invoking
+`orbit mcp serve --remote-caller-machine-id ...` without `--remote-surface`,
+`--role`, or `--toolset` serve every toolset for caller-side filtering
 [ORB-20234] [ORB-21263]. Direct `tools/list` also hides governed tools
 the session's caller authority cannot use, while Core continues to authorize
 each call [ORB-19444]. Roles limit the MCP surface and never grant authority;
@@ -339,5 +346,6 @@ contract to source and focused tests. The important behavioral gates are:
 - [ORB-21371] closed non-pollable stdio sessions on oversized input lines.
 - [ORB-21937] added next-step guidance to MCP task and run not-found refusals.
 - [ORB-26959] clarified that an explicit `--toolset` replaces the host toolset default and a managed run uses its dispatch selection.
+- [ORB-36174] preserved remote MCP selections across host defaults via `--remote-surface`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

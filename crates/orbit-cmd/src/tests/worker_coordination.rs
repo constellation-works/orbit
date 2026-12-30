@@ -35,6 +35,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::registry_runtime::RegisteredRuntimeFactory;
+use crate::tests::lib;
+use crate::worker_coordination::WorkerOwner;
 
 const OWNER_MACHINE: &str = "hm_0102030405060708";
 
@@ -432,7 +434,7 @@ fn seed_stopped_follower_repair_pending(
 #[test]
 fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_and_self_ssh_guards()
 {
-    if crate::tests::lib::run_isolated_test(concat!(
+    if lib::run_isolated_test(concat!(
         module_path!(),
         "::federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_and_self_ssh_guards"
     )) {
@@ -681,7 +683,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             transport.worker_coordinator(),
         )
         .expect("bind repair leaf worker");
-        let route = crate::worker_coordination::WorkerOwner::new(
+        let route = WorkerOwner::new(
             RegisteredRuntimeFactory::open_registered_checkout(
                 &orbit_common::Env::capture(),
                 &global_root,

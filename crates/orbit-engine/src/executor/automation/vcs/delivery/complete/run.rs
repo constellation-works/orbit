@@ -9,12 +9,15 @@ use serde_json::{Value, json};
 
 use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
 use super::merge_quota::check_merge_quota_resume;
-use super::mutation::{ensure_all_tasks_no_diff_expected, resolve_pr_number};
+use super::mutation::{
+    ensure_all_tasks_no_diff_expected, repaired_quota_failure, resolve_pr_number,
+};
 use super::observation::Observation;
 use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::task_update::{authorization_note, complete_tasks};
+use crate::executor::automation::vcs::commit;
 use crate::executor::automation::vcs::commit::handoff::{HandoffContext, load_handoff_context};
 use crate::executor::automation::vcs::delivery::auto_fix::AutoFix;
 use crate::executor::automation::vcs::delivery::completion_hold::{
@@ -65,10 +68,8 @@ where
     // Post-handoff evidence this completion observed on the landed head.
     let mut observed = Vec::new();
     let merge_outcome = if no_diff_expected {
-        if let Some(checkpoint) =
-            crate::executor::automation::vcs::commit::verified_clean_tree_checkpoint(input)
-        {
-            crate::executor::automation::vcs::commit::verify_clean_tree_handoff(
+        if let Some(checkpoint) = commit::verified_clean_tree_checkpoint(input) {
+            commit::verify_clean_tree_handoff(
                 host,
                 &context.tasks,
                 &context.workspace_path,
@@ -174,7 +175,9 @@ where
                 hold_check: hold_check.as_ref(),
                 exact_review_required: exact_review_required || resuming_unsent_merge,
             },
-        )? {
+        )
+        .map_err(|error| repaired_quota_failure(host, input, error))?
+        {
             Delivery::Held(hold) => {
                 record_completion_hold(host, &task_ids, &hold)?;
                 return held_without_merge(

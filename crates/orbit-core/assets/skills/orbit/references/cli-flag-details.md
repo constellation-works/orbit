@@ -1,5 +1,19 @@
 # CLI flag details
 
+## Contents
+
+- [Flag details](#flag-details)
+- [Plugin enable grants](#plugin-enable-grants)
+- [Plugin test grants](#plugin-test-grants)
+- [Tool output fields](#tool-output-fields)
+- [NDJSON output for lists](#ndjson-output-for-lists)
+- [Dispatch effort backfill](#dispatch-effort-backfill)
+- [Claimed effort backfill](#claimed-effort-backfill)
+- [Workspace initialization force](#workspace-initialization-force)
+- [Workspace initialization preset](#workspace-initialization-preset)
+- [Decision options](#decision-options)
+- [Task artifact source](#task-artifact-source)
+
 ## Flag details
 
 ### Plugin enable grants
@@ -27,9 +41,33 @@ For `orbit.task.list`, fields project each task row inside the `{tasks, total, t
 own keys stay. Other object output, such as the `orbit.search` response, keeps the named top-level keys of the object
 itself, so `--fields results` keeps the search records.
 
+One task exception constructs a key before filtering, so it is not a filter over keys the tool returned. When an
+ordinary task tool (`orbit.task.show`, `orbit.task.add`, `orbit.task.update` or `orbit.task.reject`) is called with the
+singular `field` alias in its tool input, the tool answers that field's bare value (a scalar, object or array). The
+runner keys that value under the input `field` name before applying `--fields`.
+
+This bare-field wrapping applies only to bare answers. On `orbit.task.show` it excludes responses that answer as
+structured objects of their own — `field: "terminal"`, `field: "delivery"`, and `snapshot: true` with a non-null
+`limit` (with a single `field`). For those, the runner does not wrap and `--fields` instead filters their top-level
+keys directly.
+
+`field: "terminal"` answers keyed as `{"terminal": ...}`. `field: "delivery"` answers with the delivery observation
+object, so `--fields run_id,delivery_status` selects those keys directly rather than wrapping under `"delivery"`.
+
+`snapshot: true` with a non-null `limit` and a single `field` (`field: "revision"`, `limit: 1`) answers
+`{"value": ..., "note": "limit was ignored for snapshot: true"}` (or adds `note` to an object field), so
+`--fields value,note` selects those keys directly. `limit: null` is treated as absent here and still wraps.
+
+A selection naming that field, alone or in a multi-key list, returns the value whole as a keyed object
+(`field: "status"` with `--fields status,id` returns `{"status": ...}`); a selection not naming it returns `{}`
+(`field: "status"` with `--fields id`); and with no `--fields` the bare value passes through unchanged. The value is
+never relabeled under a selected name it did not project. A `fields` array in the input already answers keyed, so
+`--fields` then filters those keys directly.
+
 Task writes (add/update/reject) return the record without append-heavy `comments` and `history`; naming those fields
 here requests them from the tool. A present `audit_warning` is retained because it reports a committed write whose audit
-row could not be saved.
+row could not be saved. With `--fields` it stays a top-level key beside the selected fields, including for a single
+`field` write (`{"status": ..., "audit_warning": ...}`, or only `audit_warning` when the selection omits the field).
 
 ### NDJSON output for lists
 
@@ -40,8 +78,9 @@ other list-level fields.
 
 An empty list that emits only rows writes nothing to stdout under NDJSON. `orbit attention --format ndjson`
 is an exception: it always appends a summary record (counts, cursor and degradation metadata), so it can
-emit that summary even with zero items. Truncation notices and other notices go to stderr in every mode,
-so stdout stays one record per line.
+emit that summary even with zero items. Ordinary and table truncation notices go to stderr in every mode,
+but a notice already in the JSON envelope stays only there under `--json` (such as `orbit search` notes)
+and goes to stderr when NDJSON replaces the envelope with rows.
 
 Verify the contrast on any list command, for example `orbit routine list --format ndjson` (one routine object per
 line, nothing when the list is empty) against `orbit routine list --json` (the single envelope object).

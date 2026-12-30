@@ -4,9 +4,10 @@
 
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
-    DASHBOARD_TASK_CLOSE, DASHBOARD_TASK_NEXT_STEP_RUN, DASHBOARD_TASK_PILOT_ADMISSION,
-    DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED,
-    DESKTOP_TASK_EDIT, GovernedOperation, agent_context_declared,
+    DASHBOARD_TASK_ANSWER_LIST, DASHBOARD_TASK_CLOSE, DASHBOARD_TASK_NEXT_STEP_RUN,
+    DASHBOARD_TASK_PILOT_ADMISSION, DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REOPEN,
+    DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED, DESKTOP_TASK_EDIT, GovernedOperation,
+    agent_context_declared,
 };
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
@@ -118,6 +119,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
             Read::Locks => "locks-list",
             Read::CompletionByComplexity => "completion-by-complexity",
             Read::NextStep { .. } => "next-step-show",
+            Read::AwaitedApproval { .. } => "awaited-approval",
         }),
         Command::ActCheck { .. } => Operation::command("act", "check"),
     }
@@ -128,6 +130,8 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
 pub(super) fn dashboard_operation(operation: DashboardOperation) -> Operation {
     let subcommand = match operation {
         DashboardOperation::Close => "close",
+        DashboardOperation::Reopen => "reopen",
+        DashboardOperation::AnswerList => "answer_list",
         DashboardOperation::Requeue => "requeue",
         DashboardOperation::SettleMerged => "settle_merged",
         DashboardOperation::PilotAdmission => "pilot_admission",
@@ -143,6 +147,8 @@ pub(super) fn governed_dashboard_operation(
 ) -> &'static GovernedOperation {
     match operation {
         DashboardOperation::Close => &DASHBOARD_TASK_CLOSE,
+        DashboardOperation::Reopen => &DASHBOARD_TASK_REOPEN,
+        DashboardOperation::AnswerList => &DASHBOARD_TASK_ANSWER_LIST,
         DashboardOperation::Requeue => &DASHBOARD_TASK_REQUEUE,
         DashboardOperation::SettleMerged => &DASHBOARD_TASK_SETTLE_MERGED,
         DashboardOperation::PilotAdmission => &DASHBOARD_TASK_PILOT_ADMISSION,
@@ -172,6 +178,12 @@ fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, S
                 "force": request.force,
                 "confirmed_runs": request.confirmed_runs,
             }),
+        )),
+        DashboardAction::Reopen { id } => Some((DashboardOperation::Reopen, id.clone(), json!({}))),
+        DashboardAction::AnswerListed { entry, answer, .. } => Some((
+            DashboardOperation::AnswerList,
+            entry.id.clone(),
+            json!({ "answer": answer }),
         )),
         DashboardAction::Requeue {
             id,
@@ -245,15 +257,24 @@ pub(super) fn operation_fields(
         }
     }
     let full_record = fields.get("fields").is_none();
-    let answer = ToolInvocationPort::run_tool_with_context(
-        runtime,
-        verb.spec().tool_name,
-        fields,
-        ToolContext {
-            from_task_command: command_line,
-            ..ToolContext::default()
-        },
-    )?;
+    let call = |fields| {
+        ToolInvocationPort::run_tool_with_context(
+            runtime,
+            verb.spec().tool_name,
+            fields,
+            ToolContext {
+                from_task_command: command_line,
+                ..ToolContext::default()
+            },
+        )
+    };
+    // `task show` prints the whole record, which the tool's default bounds.
+    let whole_show =
+        (command_line && full_record && verb == TaskVerb::Show).then(|| fields.clone());
+    let mut answer = call(fields)?;
+    if let Some(input) = whole_show {
+        answer = task::complete_task_show(answer, &input, call)?;
+    }
     match verb {
         TaskVerb::Add | TaskVerb::Update | TaskVerb::ArtifactPut if command_line => {
             let (document, task, metadata) =
@@ -261,8 +282,7 @@ pub(super) fn operation_fields(
             Ok(Outcome::Written(Box::new(Written {
                 document,
                 task,
-                warnings: metadata.warnings,
-                context_files_unverified: metadata.context_files_unverified,
+                metadata,
             })))
         }
         TaskVerb::Show if command_line && full_record => shown(runtime, answer),

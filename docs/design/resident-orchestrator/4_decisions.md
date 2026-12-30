@@ -251,8 +251,8 @@ differently* (evolution)?
 
 ## Residents re-pilot and requeue under `dispatch`
 
-**Recorded:** 2026-11-20 · [ORB-25959] · decided by the formation chief under Daniel's delegation
-of 2026-11-20 (the chief's ruling on on-call [ORB-25951]); not Daniel's own approval
+**Recorded:** 2026-11-20 · [ORB-25959] · decided by the formation chief under the owner's delegation
+of 2026-11-20 (the chief's ruling on on-call [ORB-25951]); not the owner's own approval
 
 **Code anchors:** `crates/orbit-runtime/src/authorization.rs` `RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS`;
 `crates/orbit-tools/src/builtin/orbit/task/operation.rs` `TaskVerb::preempt`;
@@ -289,9 +289,9 @@ guard decide, never by widening the row itself.
 
 ## Residents cannot discard a candidate on requeue
 
-**Recorded:** 2026-11-21 · [ORB-26184] · Approved by Daniel in the chief's chat
-(2026-11-21), answering “Approve all three as the captain recommends?” with
-“Yes, all three.”
+**Recorded:** 2026-11-21 · [ORB-26184] · Approved by the owner in the chief's chat
+(2026-11-21), who was asked “Approve all three as the captain recommends?” and approved
+all three.
 
 ### Context
 
@@ -320,7 +320,7 @@ the ability to discard a candidate through requeue.
 
 ## Live resident cycles read drain status without operator capability
 
-**Recorded:** 2026-11-22 · [ORB-26832] · Approved by Daniel in the chief's chat
+**Recorded:** 2026-11-22 · [ORB-26832] · Approved by the owner in the chief's chat
 (2026-11-22, [ORB-26762] follow-up)
 
 **Code anchors:** `crates/orbit-runtime/src/tool_exec.rs` `RuntimeKernel::authorize_registered_tool`;
@@ -370,7 +370,7 @@ operator requirement (`capability_denied`).
 
 ## Resident cycles update friction records without a right, without re-homing
 
-**Recorded:** 2026-11-22 · [ORB-26833] · Requested by Daniel in the chief's chat
+**Recorded:** 2026-11-22 · [ORB-26833] · Requested by the owner in the chief's chat
 (2026-11-22, [ORB-26762] follow-up); re-homing refusal decided by the formation
 chief (2026-11-22)
 
@@ -423,9 +423,9 @@ ledger row there.
 
 ## Refresh merges base into the PR head without re-review
 
-**Recorded:** 2026-11-22 · [ORB-26834] · Requested by Daniel in the chief's chat
+**Recorded:** 2026-11-22 · [ORB-26834] · Requested by the owner in the chief's chat
 (2026-11-22, [ORB-26762] follow-up); merge-commit and review-carry-over rules
-decided by the formation chief on Daniel's request (2026-11-22)
+decided by the formation chief on the owner's request (2026-11-22)
 
 **Code anchors:** `crates/orbit-types/src/workflow/resident/mandate.rs` `ResidentRight::Refresh`;
 `crates/orbit-runtime/src/authorization.rs` `RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS`;
@@ -489,7 +489,7 @@ the run's broker with the host's credentials like `land`:
 
 ## Held proposals require a separate resident promotion grant
 
-**Recorded:** 2026-11-23 · [ORB-27598] · Approved by Daniel on 2026-11-23; the assignment's approval comment
+**Recorded:** 2026-11-23 · [ORB-27598] · Approved by the owner on 2026-11-23; the assignment's approval comment
 records his direction to implement the per-mandate right.
 
 A live resident cycle can use `promote_held` to move a `no-auto-approve`
@@ -611,7 +611,7 @@ a review layer are refused with nothing written.
 
 ## Recover also frees an abandoned drain claim
 
-**Recorded:** 2026-11-29 · [ORB-30761] · approved by Daniel
+**Recorded:** 2026-11-29 · [ORB-30761] · approved by the owner
 
 ### Context
 

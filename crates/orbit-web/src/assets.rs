@@ -33,6 +33,7 @@ pub(crate) const DASHBOARD_CSS: &str = concat!(
     include_str!("../assets/dashboard/css/markdown.css"),
     include_str!("../assets/dashboard/css/runs.css"),
     include_str!("../assets/dashboard/css/run-detail.css"),
+    include_str!("../assets/dashboard/css/delivery.css"),
     include_str!("../assets/dashboard/css/dock.css"),
     include_str!("../assets/dashboard/css/log-tail.css"),
     include_str!("../assets/dashboard/css/audit.css"),
@@ -116,6 +117,51 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/common.js",
         JS,
         include_bytes!("../assets/dashboard/js/common.js"),
+    ),
+    (
+        "/static/js/shared/press.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/press.js"),
+    ),
+    (
+        "/static/js/shared/scope.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/scope.js"),
+    ),
+    (
+        "/static/js/shared/window.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/window.js"),
+    ),
+    (
+        "/static/js/shared/panel-state.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/panel-state.js"),
+    ),
+    (
+        "/static/js/shared/links.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/links.js"),
+    ),
+    (
+        "/static/js/shared/dom.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/dom.js"),
+    ),
+    (
+        "/static/js/shared/http.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/http.js"),
+    ),
+    (
+        "/static/js/shared/dialogs-sync.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/dialogs-sync.js"),
+    ),
+    (
+        "/static/js/shared/time.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/time.js"),
     ),
     (
         "/static/js/record-actor.js",
@@ -513,6 +559,26 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/for-you-closing.js"),
     ),
     (
+        "/static/js/for-you-cards.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/for-you-cards.js"),
+    ),
+    (
+        "/static/js/for-you-delivery.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/for-you-delivery.js"),
+    ),
+    (
+        "/static/js/for-you-group.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/for-you-group.js"),
+    ),
+    (
+        "/static/js/for-you-words.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/for-you-words.js"),
+    ),
+    (
         "/static/js/log-tail.js",
         JS,
         include_bytes!("../assets/dashboard/js/log-tail.js"),
@@ -561,6 +627,21 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/run-detail.js",
         JS,
         include_bytes!("../assets/dashboard/js/run-detail.js"),
+    ),
+    (
+        "/static/js/delivery-panel.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/delivery-panel.js"),
+    ),
+    (
+        "/static/js/delivery-section.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/delivery-section.js"),
+    ),
+    (
+        "/static/js/delivery-state.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/delivery-state.js"),
     ),
     (
         "/static/js/distributed.js",

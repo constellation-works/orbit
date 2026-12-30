@@ -31,44 +31,11 @@ pub(crate) enum HostApiErrorCode {
 }
 
 impl HostApiErrorCode {
-    /// Every registry code, so a received spelling parses to its variant.
-    const REGISTRY: [HostRegistryCode; 12] = [
-        HostRegistryCode::HostFileConflict,
-        HostRegistryCode::HostExists,
-        HostRegistryCode::HostNameConflict,
-        HostRegistryCode::TaskPrefixConflict,
-        HostRegistryCode::HostIsLocal,
-        HostRegistryCode::HostTooOld,
-        HostRegistryCode::HostIdentityMismatch,
-        HostRegistryCode::UnknownHost,
-        HostRegistryCode::HostInUse,
-        HostRegistryCode::UnknownTaskPrefix,
-        HostRegistryCode::TaskPrefixRemote,
-        HostRegistryCode::OwnerUnreachable,
-    ];
-
     /// The code for every error a host operation returns.
     pub(crate) fn from_orbit_error(error: &OrbitError) -> Self {
         match error {
-            OrbitError::HostRegistry { code, .. } => Self::Registry(*code),
-            OrbitError::HostConfiguration { .. } => Self::HostConfiguration,
-            OrbitError::InvalidInput(_)
-            | OrbitError::InvalidInputDiagnostic { .. }
-            | OrbitError::UnknownWorkspaceSelector(_)
-            | OrbitError::ClaimRefused { .. } => Self::InvalidInput,
-            OrbitError::UnreachableDestination(_) => Self::UnreachableDestination,
-            OrbitError::AmbiguousDestination(_) => Self::AmbiguousDestination,
-            OrbitError::OutcomeUnknown { .. } => Self::OutcomeUnknown,
             OrbitError::RemoteTool { code, .. } => Self::from_remote(code),
-            OrbitError::ProcessTimeout { .. } => Self::ProcessTimeout,
-            OrbitError::Execution(_)
-            | OrbitError::PrivateVcs(_)
-            | OrbitError::ForgeUnavailable(_)
-            | OrbitError::WorkflowEvidenceUnavailable(_)
-            | OrbitError::ExecutionTimeout { .. } => Self::ExecutionFailed,
-            OrbitError::WorkspaceError(_) => Self::WorkspaceError,
-            OrbitError::Io(_)
-            | OrbitError::StorageAccessDenied {
+            OrbitError::StorageAccessDenied {
                 layer: StorageLayer::Io,
                 ..
             }
@@ -76,7 +43,14 @@ impl HostApiErrorCode {
                 layer: StorageLayer::Io,
                 ..
             } => Self::IoError,
-            _ => Self::InternalError,
+            _ => match error.wire_code() {
+                "invalid_input" => Self::InvalidInput,
+                "host_configuration" => Self::HostConfiguration,
+                code => match Self::from_wire(code) {
+                    Self::Remote(_) => Self::InternalError,
+                    known => known,
+                },
+            },
         }
     }
 
@@ -93,10 +67,7 @@ impl HostApiErrorCode {
     }
 
     fn from_wire(code: &str) -> Self {
-        if let Some(registry) = Self::REGISTRY
-            .into_iter()
-            .find(|known| known.as_str() == code)
-        {
+        if let Some(registry) = HostRegistryCode::from_wire(code) {
             return Self::Registry(registry);
         }
         match code {

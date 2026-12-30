@@ -146,6 +146,7 @@ impl Fixture {
             program_paths: Default::default(),
             followed_programs: Default::default(),
             program_grant_store: Default::default(),
+            file_guard: Default::default(),
             config: Default::default(),
             grants,
             secrets: Default::default(),

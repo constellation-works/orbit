@@ -5,9 +5,9 @@ use std::path::Path;
 
 use super::support::{api, unreadable};
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::operations::MAX_WORKFLOW_SOURCE_BYTES;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{number, same, text};
+use crate::executor::automation::vcs::operations::{MAX_WORKFLOW_SOURCE_BYTES, input, read_cache};
 
 pub(in crate::executor::automation::vcs::operations) fn workflow(
     process_env: &dyn VcsEnvironment,
@@ -41,13 +41,7 @@ pub(in crate::executor::automation::vcs::operations) fn workflow(
         unreadable,
     )?;
     let head = text(run, "head_sha", unreadable)?;
-    let contents = crate::executor::automation::vcs::operations::read_cache::contents_at_commit(
-        process_env,
-        deadline,
-        workspace,
-        &path,
-        head,
-    )?;
+    let contents = read_cache::contents_at_commit(process_env, deadline, workspace, &path, head)?;
     same(
         &contents["type"],
         &json!("file"),
@@ -65,19 +59,11 @@ pub(in crate::executor::automation::vcs::operations) fn workflow(
     // head to carry the identical workflow blob proves the merge cannot
     // substitute a different DAG. Changed workflow definitions hold.
     let source_base = text(&run["pull_requests"][0]["base"], "sha", unreadable)?;
-    if !crate::executor::automation::vcs::operations::input::valid_expected_remote_sha(Some(
-        source_base,
-    )) {
+    if !input::valid_expected_remote_sha(Some(source_base)) {
         return Err(unreadable("workflow event base commit"));
     }
     let base_contents =
-        crate::executor::automation::vcs::operations::read_cache::contents_at_commit(
-            process_env,
-            deadline,
-            workspace,
-            &path,
-            source_base,
-        )?;
+        read_cache::contents_at_commit(process_env, deadline, workspace, &path, source_base)?;
     same(
         &base_contents["sha"],
         &json!(blob),

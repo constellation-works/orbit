@@ -1,6 +1,8 @@
 //! Positive production-stdio proofs with disposable records and deterministic jobs.
 
 use super::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::workflow_gate::WorkflowGate;
 
 // Keep every process-sensitive scenario in the same isolated child harness.
 macro_rules! isolated_scenario {
@@ -248,7 +250,7 @@ fn stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state() {
     // open-mint one rather than a capability denial.
     let refused = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
         .env("ORBIT_OPERATOR", "1")
-        .args(["auto-task", "delete", "stdio-chore"])
+        .args(["auto-task", "remove", "stdio-chore"])
         .output()
         .unwrap();
     assert!(!refused.status.success(), "{refused:?}");
@@ -260,7 +262,7 @@ fn stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state() {
     orbit_ok(
         McpWorkspace::orbit_command(&workspace.work, &workspace.home)
             .env("ORBIT_OPERATOR", "1")
-            .args(["auto-task", "delete", "stdio-chore", "--force"]),
+            .args(["auto-task", "remove", "stdio-chore", "--force"]),
     );
     assert!(!definition.exists());
     let mut client = workspace.serve_with_args(&["--operator", "--toolset", "automation"]);
@@ -1860,7 +1862,7 @@ fn stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals() {
     );
 }
 
-fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
+fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() -> bool {
     let (workspace, mut client) = McpWorkspace::served();
 
     let created = client.call_tool_ok(
@@ -2024,6 +2026,12 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         .or_else(|| config["settings"]["workflow"]["base_branch"].as_str())
         .expect("the workspace's delivery branch")
         .to_string();
+    if crate::confined_answer::defer_confined_answer(
+        "mcp_roundtrip::transport_operations::artifact_and_auto_task_stdio_contracts",
+    ) {
+        return false;
+    }
+
     orbit_ok(
         McpWorkspace::orbit_command(&workspace.work, &workspace.home)
             .env("ORBIT_OPERATOR", "1")
@@ -2153,6 +2161,7 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         "the owner audits every operator-session admission and every agent-session refusal: \
          {decisions:?}"
     );
+    true
 }
 
 #[test]
@@ -2160,42 +2169,64 @@ fn artifact_and_auto_task_stdio_contracts() {
     for (name, check) in [
         (
             "stdio_artifact_put_reopens_intact_bytes_and_refuses_workspace_escape",
-            stdio_artifact_put_reopens_intact_bytes_and_refuses_workspace_escape as fn(),
+            (|| {
+                stdio_artifact_put_reopens_intact_bytes_and_refuses_workspace_escape();
+                true
+            }) as fn() -> bool,
         ),
         (
             "stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state",
-            stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state as fn(),
+            (|| {
+                stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state();
+                true
+            }) as fn() -> bool,
         ),
         (
             "stdio_drain_and_ship_starts_report_their_notices",
-            stdio_drain_and_ship_starts_report_their_notices as fn(),
+            (|| {
+                stdio_drain_and_ship_starts_report_their_notices();
+                true
+            }) as fn() -> bool,
         ),
         (
             "stdio_task_writes_refuse_unknown_retired_and_cli_only_fields",
-            stdio_task_writes_refuse_unknown_retired_and_cli_only_fields as fn(),
+            (|| {
+                stdio_task_writes_refuse_unknown_retired_and_cli_only_fields();
+                true
+            }) as fn() -> bool,
         ),
         (
             "stdio_task_relations_report_missing_tasks_with_a_next_step",
-            stdio_task_relations_report_missing_tasks_with_a_next_step as fn(),
+            (|| {
+                stdio_task_relations_report_missing_tasks_with_a_next_step();
+                true
+            }) as fn() -> bool,
         ),
         (
             "stdio_task_add_accepts_source_task_id_at_creation",
-            stdio_task_add_accepts_source_task_id_at_creation as fn(),
+            (|| {
+                stdio_task_add_accepts_source_task_id_at_creation();
+                true
+            }) as fn() -> bool,
         ),
         (
             "stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals",
-            stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals as fn(),
+            (|| {
+                stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals();
+                true
+            }) as fn() -> bool,
         ),
         (
             "stdio_task_update_shares_input_rules_and_keeps_mcp_contracts",
-            stdio_task_update_shares_input_rules_and_keeps_mcp_contracts as fn(),
+            stdio_task_update_shares_input_rules_and_keeps_mcp_contracts as fn() -> bool,
         ),
     ] {
         tracing::info!(case = name, "MCP contract row");
-        if let Err(failure) = std::panic::catch_unwind(check) {
-            panic!("MCP contract row {name} failed: {failure:?}");
+        match std::panic::catch_unwind(check) {
+            Ok(true) => orbit_common::test_env::record_scenario_pass(name),
+            Ok(false) => {}
+            Err(failure) => panic!("MCP contract row {name} failed: {failure:?}"),
         }
-        orbit_common::test_env::record_scenario_pass(name);
     }
 }
 
@@ -2269,7 +2300,7 @@ fn a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted() {
     }
     isolated_scenario!(a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted);
     for teardown in ["complete", "cwd", "fixture"] {
-        let gate = crate::workflow_gate::WorkflowGate::new();
+        let gate = WorkflowGate::new();
         let workspace = McpWorkspace::init();
         let jobs = workspace.home.join(".orbit/resources/jobs");
         std::fs::write(

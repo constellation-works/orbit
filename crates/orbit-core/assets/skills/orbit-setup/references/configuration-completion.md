@@ -70,6 +70,14 @@ dashboard shows it under **Held for review**, and the run's `complete_pr` step
 succeeds with the task in `held_task_ids`. Approve it like any review task:
 merge the PR, then `orbit task update <id> --approve`.
 
+An owner-landing hold on a claimed leaf is the exception: the Overview
+**Held for review** row is hidden only while the current stopped landing is
+the run named by the hold and Delivery shows that same hold as held for a
+person. If approval is withdrawn, Delivery shows the withdrawal and Overview
+keeps the current completion hold under **Held for review**, even when the
+stopped landing and hold name the same run. The independent task-history entry
+remains visible in either case.
+
 A held claimed leaf (an owner landing under
 `workflow.distributed_completion = "done"`) ends its run `held`
 (`delivery_completion_held`), not `failed`. It is an exception only to that
@@ -82,9 +90,27 @@ refuses, run:
 orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>
 ```
 
-The claim ID is in the task's `pulled_by` history entry. Recovery to `done` does
-not check that anything merged, so merge or land first. Retrying the landing
-holds again until the candidate or the rules change; do not resume the held run.
+The claim ID is in the task's `pulled_by` history entry. A new recovery to
+`done` requires a landing already on record: a landing record in the task's
+history, a linked pull request merged into its landing branch, or a commit on
+that branch, as last fetched, that names the task. Merge or land first when
+the task should close on that evidence. Recovery to `done` is refused when
+nothing landed or the branch or forge could not be read.
+
+A task that delivers no change is the exception and recovers to `done` without
+a landing: one tagged `no-diff-expected`, `orchestration`, `resident` or
+`act-request`, a human crew's decision or act request, a plugin request, or a
+workspace checkout that is not a git repository. To close a refused task that
+lands nothing, recover the claim to `review`, then run:
+
+```bash
+orbit task update <id> --status done --lands-nothing <reason>
+```
+
+`lands_nothing` is the same field on `orbit.task.update`. Task history keeps
+the reason, and the field is refused when a landing is found. Retrying the
+landing holds again until the candidate or the rules change; do not resume
+the held run.
 
 Unreadable changed files are held by any rule with `paths`. No-diff and
 already-landed completions have no diff, so only complexity, type and tag
@@ -114,7 +140,7 @@ authority, and nothing it sends changes what the owner requires.
 
 | Value | Behavior |
 |---|---|
-| `review` | Every accepted handoff waits for an operator's **Approve handoff** on the owner's dashboard before anything lands. |
+| `review` | Every accepted handoff waits for an operator's **Approve for landing** on the owner's dashboard before anything lands. |
 | `done` | Acceptance authorizes the handoff and the owner's landing pipeline merges and completes it, as `--complete` does for owner tasks. |
 
 Set it in the owner's workspace, from its registered checkout:
@@ -135,7 +161,7 @@ Revert by writing `review`; since landing rechecks the key, this stops
 owner-policy-authorized handoffs not yet landed, but not one an operator
 already approved (it lands through the operator authorization path). Claims
 admitted before opting in keep their `review` contract and still need
-**Approve handoff**.
+**Approve for landing**.
 
 `done` changes only who authorizes completion. Every gate captured at
 admission still holds: the owner's required validation commands, any review
@@ -191,7 +217,7 @@ The preflight does not read an unreadable report, so that report follows this
 path. If the evidence observed after a merge falls short of the anticipated
 evidence, the same post-merge hold applies.
 
-An operator's approval of the handoff (`review` policy or **Approve handoff**)
+An operator's approval of the handoff (`review` policy or **Approve for landing**)
 accepts a readable shortfall: it is exempt from the unmet-criteria hold and
 writes no `unmet_criteria_met_by_pipeline` entry, while outstanding
 post-deploy measurements still hold completion in `review`. It also skips

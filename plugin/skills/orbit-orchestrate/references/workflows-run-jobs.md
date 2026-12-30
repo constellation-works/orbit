@@ -77,7 +77,7 @@ source is unset, a direct job start still succeeds and reports the names:
 `POST /api/jobs/{id}/run` return them in `warning` (one per line, omitted when
 set). The dashboard and MCP Control Center render `warning` with the receipt.
 
-`orbit run job` / `orbit job run` prints those warnings to stderr and omits
+`orbit run job` prints those warnings to stderr and omits
 `warning` from stdout JSON. Host-authorized child submissions omit `warning`
 and do not record unset names on the child run; the unset names are recorded on
 the run whose submission started the process (such as the parent drain or a

@@ -177,7 +177,7 @@ and effort bands in
 
 | Key | Type, default and purpose |
 |---|---|
-| `workflow.task_types` | **Advanced.** array&lt;table&gt; · **Default:** `[]`<br>Ordered task types, matched by tag or context-file path, for type pools and `orbit agents scorecard --role implementers --by-type`. |
+| `workflow.task_types` | **Advanced.** array&lt;table&gt; · **Default:** `[]`<br>Ordered task types, matched by tag or context-file path, for type pools and `orbit agent scorecard --role implementers --by-type`. |
 | `workflow.tag_requires_labels` | **Advanced.** table&lt;string,array&lt;string&gt;&gt; · **Default:** `{}`<br>Host capability labels each task tag adds to the labels a host needs before it may start the task. |
 | `workflow.activity_timeouts` | **Advanced.** table&lt;string,integer&gt; · **Default:** `{}`<br>Wall-clock seconds per CLI agent activity name (1–43200), such as `agent_implement = 28800`. |
 | `workflow.auto_effort.bands` | **Advanced.** table · **Default:** `{}`<br>Per crew, the ordered bands a `<crew>@auto` pool entry resolves through. See [Reasoning effort](#reasoning-effort). |
@@ -254,7 +254,7 @@ The rules for these keys are in
 | `workflow.ci_infrastructure_signatures` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Log-line prefixes a failed CI job prints when infrastructure, not the change, failed; a match reruns the failed jobs. |
 | `workflow.ci_infrastructure_retry.max_attempts` | **Advanced.** integer · **Default:** `3`<br>Total failed-job reruns on one PR head for infrastructure failures (0–10; `0` disables). |
 | `workflow.ci_infrastructure_retry.backoff_seconds` | **Advanced.** integer · **Default:** `60`<br>Initial delay between infrastructure reruns (1–3600), doubled after each. |
-| `workflow.ci_infrastructure_retry.handoff_steps` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Names of CI steps that await another job's output, whose failure is retried as infrastructure without reading logs only when every failed job belongs to one workflow run and each failed in a single matching step; any other shape falls back to per-job log classification. |
+| `workflow.ci_infrastructure_retry.handoff_steps` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Names of CI steps that await another job's output, whose failure is retried as infrastructure without reading logs only when every failed check is answered by an unsuccessful workflow job, all answering jobs belong to one workflow run, and each unsuccessful job in that run has a failure conclusion and one matching failed step; when that log-free rule does not apply, ordinary workflow job failures fall back to per-job log-based classification, while cancelled or timed-out jobs keep their conclusion-only route without reading logs. |
 | `workflow.ci_sweep_resolution_runs` | **Advanced.** integer · **Default:** `2`<br>Consecutive passing runs (0–10; `0` disables) before admission archives a CI-sweep repair as resolved elsewhere. |
 
 ### Host pressure throttle
@@ -298,6 +298,7 @@ These keys live only in the global file. The rules for them are in
 | `machine.worker_cpu_quota` | **Advanced.** integer · **Default:** `0`<br>Linux only. Worker scope `CPUQuota=` as a percentage of one core; `0` sets no limit. |
 | `machine.script_timeout_max_seconds` | **Advanced.** integer · **Default:** `3600`<br>Longest timeout, in seconds, any [script step](/reference/job-scripts/) runs with on this host, even when its grant records more (1–4294967295). |
 | `machine.script_scratch_max_bytes` | **Advanced.** integer · **Default:** `1073741824`<br>Largest scratch directory, in bytes (default 1 GiB), a script step gets on this host, even when its grant records more (at least 1). |
+| `machine.delivery.agent_link` | **Advanced.** bool · **Default:** `false`<br>Let an identified agent session link a hand-built pull request to its task before the merge. Only the operator's own `orbit config set` changes it. |
 | `machine.auto_concurrency.mode` | string · **Default:** `off`<br>Forecast admission: `off`, `shadow` (record only) or `enforce`. |
 | `machine.auto_concurrency.admit_cpu_percent` | integer · **Default:** `90`<br>Maximum forecast CPU utilization as a percentage of host cores (1–100). |
 | `machine.auto_concurrency.min_profile_deliveries` | integer · **Default:** `10`<br>Completed deliveries needed before a profile is used without fallback. |
@@ -395,6 +396,7 @@ The rules and template placeholders are in
 | `pr.missing_required_section` | **Advanced.** string · **Default:** `draft`<br>When a required section or field is unfilled: `draft` opens the pull request as a draft; `refuse` opens none. |
 | `pr.required_fields` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Line-oriented `Key: value` fields that must be non-empty and non-placeholder in the rendered pull request body before ready publication. |
 | `pr.labels` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Labels applied to each pull request Orbit opens. |
+| `pr.awaiting_approval_label` | **Advanced.** string · **Default:** Unset<br>Label kept on a pull request while only a person's approval is missing. Unset sends no label request. The label is a sign only and approves nothing. |
 | `pr.task_tag_labels` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Exact, case-sensitive allowlist of task tags mirrored as pull request labels. |
 | `pr.task_type_labels` | **Advanced.** table&lt;string,string&gt; · **Default:** `{}`<br>Map `feature`, `bug`, `refactor` or `chore` to a label name, such as `{ bug = "bug" }`. |
 | `pr.reviewers` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Reviewers (logins or `org/team`) requested on each pull request Orbit opens. |
@@ -424,7 +426,7 @@ The rules for these keys are in
 The rules for these keys are in
 [Review and completion](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md).
 After-landing review is not a config key: turn it on with
-`orbit auto-task toggle delivery-code-review on`.
+`orbit auto-task enable delivery-code-review`.
 
 | Key | Type, default and purpose |
 |---|---|
@@ -557,7 +559,7 @@ A human crew holds work you do yourself, such as renewing a domain. You track
 it in Orbit beside agent work, and nothing dispatches it.
 
 ```toml
-[crews.dk]
+[crews.owner]
 kind = "human"
 description = "My own work"
 ```
@@ -676,7 +678,7 @@ How a task gets its type:
   (`symbol:<path>#<name>:<kind>`); a `dir:` selector also matches a glob
   that only matches beneath it. `module:` and `command:` selectors never
   match. It is the same type
-  `orbit agents scorecard --role implementers --by-type` measures by.
+  `orbit agent scorecard --role implementers --by-type` measures by.
 
 Type-pool rules:
 

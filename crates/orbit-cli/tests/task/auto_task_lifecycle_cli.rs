@@ -7,9 +7,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use crate::confined_answer::defer_confined_answer;
 use crate::isolated_cli_fixture;
 
-/// `delete` and `reset` are governed `operator`; a fixture is non-interactive.
+/// What a contract row reports once it returns. `Passed` means its assertions
+/// ran; `Deferred` means a kernel-confined process could not act as the operator,
+/// so the row skipped them after its deferral notice. Only `Passed` earns
+/// `qa-scenario-pass` credit.
+enum RowOutcome {
+    Passed,
+    Deferred,
+}
+
+/// `delete`, `reset` and a waiver are governed `operator`; a fixture is non-interactive.
 fn operator(fixture: &Fixture, args: &[&str]) -> assert_cmd::Command {
     let mut command = fixture.command(args);
     command.env("ORBIT_OPERATOR", "1");
@@ -335,7 +345,7 @@ fn auto_task_restore_manifest_failure_leaves_no_definition_and_allows_retry() {
     let original = fs::read(&path).unwrap();
     operator_json(
         &fixture,
-        &["auto-task", "delete", "friction-curation", "--json"],
+        &["auto-task", "remove", "friction-curation", "--json"],
     );
     let manifest = path.parent().unwrap().join(".orbit-managed-assets.json");
     let saved_manifest = fs::read(&manifest).unwrap();
@@ -366,7 +376,7 @@ fn auto_task_restore_manifest_failure_leaves_no_definition_and_allows_retry() {
     }));
 }
 
-fn auto_task_cli_update_preserves_explicit_empty_text_arguments() {
+fn auto_task_cli_update_preserves_explicit_empty_text_arguments() -> RowOutcome {
     let fixture = Fixture::new();
     let added = fixture.json(&[
         "auto-task",
@@ -434,9 +444,10 @@ fn auto_task_cli_update_preserves_explicit_empty_text_arguments() {
         after_refusal["template"]["title"], cleared["template"]["title"],
         "a refused empty title must leave the task title unchanged"
     );
+    RowOutcome::Passed
 }
 
-fn auto_task_cli_delete_opt_out_restore_and_open_task_refusals_persist() {
+fn auto_task_cli_delete_opt_out_restore_and_open_task_refusals_persist() -> RowOutcome {
     let fixture = Fixture::new();
     let shipped = fixture.json(&["auto-task", "show", "friction-curation", "--json"]);
     let shipped_path = PathBuf::from(shipped["definition_source"]["path"].as_str().unwrap());
@@ -537,9 +548,10 @@ fn auto_task_cli_delete_opt_out_restore_and_open_task_refusals_persist() {
         .assert()
         .failure();
     assert_eq!(fixture.json(&["task", "show", id, "--json"]), task_before);
+    RowOutcome::Passed
 }
 
-fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes() {
+fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes() -> RowOutcome {
     use orbit_core::app::automation::consumer_key;
 
     let fixture = Fixture::new();
@@ -691,9 +703,10 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
             .len(),
         2
     );
+    RowOutcome::Passed
 }
 
-fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
+fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() -> RowOutcome {
     use chrono::Utc;
     use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 
@@ -810,9 +823,10 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
         .command(&["auto-task", "show", &definition.name, "--json"])
         .assert()
         .failure();
+    RowOutcome::Passed
 }
 
-fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor() {
+fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor() -> RowOutcome {
     use orbit_common::security::release::sha256_hex;
     use orbit_core::app::auto_task::{AutoTaskCursor, cursor_state_path, cursor_store};
     use orbit_core::app::automation::consumer_key;
@@ -929,9 +943,10 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
             .contains_key(name)
     );
     assert!(git(&fixture, &["for-each-ref", &pin]).is_empty());
+    RowOutcome::Passed
 }
 
-fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
+fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() -> RowOutcome {
     use chrono::Utc;
     use orbit_core::app::automation::consumer_key;
     use orbit_types::workflow::automation::{
@@ -1031,17 +1046,25 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
     };
 
     // CLI: the waiver exits zero and carries the tool problem as a warning.
+    // The deferral names the runnable libtest that replays this row natively,
+    // as the other deferrals do: a bare `<module>::<test>` with no annotation.
     fail_active_batch("fixture-failed-batch");
-    let cli = fixture.json(&[
-        "auto-task",
-        "update",
-        name,
-        "--waive-batch",
-        "fixture-failed-batch",
-        "--waiver-reason",
-        "Fixture waiver",
-        "--json",
-    ]);
+    if defer_confined_answer("auto_task_lifecycle_cli::auto_task_lifecycle_and_recovery") {
+        return RowOutcome::Deferred;
+    }
+    let cli = operator_json(
+        &fixture,
+        &[
+            "auto-task",
+            "update",
+            name,
+            "--waive-batch",
+            "fixture-failed-batch",
+            "--waiver-reason",
+            "Fixture waiver",
+            "--json",
+        ],
+    );
     assert_waived_with_warning(&cli, "fixture-failed-batch");
 
     // MCP adapter, reached through the same tool host: same behaviour.
@@ -1051,16 +1074,20 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
         "name": name,
         "waive_batch": {"batch_id": "fixture-failed-batch-mcp", "reason": "Fixture waiver"},
     });
-    let mcp = fixture.json(&[
-        "tool",
-        "run",
-        "orbit.auto_task",
-        "--input",
-        &input.to_string(),
-        "--format",
-        "json",
-    ]);
+    let mcp = operator_json(
+        &fixture,
+        &[
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &input.to_string(),
+            "--format",
+            "json",
+        ],
+    );
     assert_waived_with_warning(&mcp, "fixture-failed-batch-mcp");
+    RowOutcome::Passed
 }
 
 /// Run one git command in the fixture repository, isolated from the caller's
@@ -1409,7 +1436,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
 /// A review task that closed without accepted coverage once left its consumer
 /// `admitted` forever: reset and recover refused it as executing and nothing
 /// reported it. Its task being terminal is what makes it not executing.
-fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
+fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() -> bool {
     use chrono::Utc;
     use orbit_core::app::automation::consumer_key;
     use orbit_types::workflow::automation::{
@@ -1516,6 +1543,12 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         !doctor_row()["message"].as_str().unwrap().contains("wedged"),
         "an open action is not wedged"
     );
+
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_lifecycle_cli::retired_coverage_and_closed_actions",
+    ) {
+        return false;
+    }
 
     fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "rejected", "--force", "--json",
@@ -1693,6 +1726,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         history.len() + 1
     );
     assert!(git(&fixture, &["for-each-ref", "--format=%(refname)", &pin]).is_empty());
+    true
 }
 
 /// The auto-task defaults seeded into every workspace stay inert, declare a
@@ -1988,32 +2022,39 @@ fn auto_task_lifecycle_and_recovery() {
     for (name, check) in [
         (
             "auto_task_cli_update_preserves_explicit_empty_text_arguments",
-            auto_task_cli_update_preserves_explicit_empty_text_arguments as fn(),
+            auto_task_cli_update_preserves_explicit_empty_text_arguments as fn() -> RowOutcome,
         ),
         (
             "auto_task_cli_delete_opt_out_restore_and_open_task_refusals_persist",
-            auto_task_cli_delete_opt_out_restore_and_open_task_refusals_persist as fn(),
+            auto_task_cli_delete_opt_out_restore_and_open_task_refusals_persist
+                as fn() -> RowOutcome,
         ),
         (
             "auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes",
-            auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes as fn(),
+            auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
+                as fn() -> RowOutcome,
         ),
         (
             "auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing",
-            auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing as fn(),
+            auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing
+                as fn() -> RowOutcome,
         ),
         (
             "auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor",
-            auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor as fn(),
+            auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
+                as fn() -> RowOutcome,
         ),
         (
             "auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning",
-            auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning as fn(),
+            auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning
+                as fn() -> RowOutcome,
         ),
     ] {
         tracing::info!(case = name, "CLI contract row");
-        check();
-        orbit_common::test_env::record_scenario_pass(name);
+        match check() {
+            RowOutcome::Passed => orbit_common::test_env::record_scenario_pass(name),
+            RowOutcome::Deferred => {}
+        }
     }
 }
 
@@ -2027,15 +2068,19 @@ fn retired_coverage_and_closed_actions() {
     for (name, check) in [
         (
             "auto_task_add_and_schedule_update_reject_retired_integrated_qa_coverage",
-            auto_task_add_and_schedule_update_reject_retired_integrated_qa_coverage as fn(),
+            (|| {
+                auto_task_add_and_schedule_update_reject_retired_integrated_qa_coverage();
+                true
+            }) as fn() -> bool,
         ),
         (
             "auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled",
-            auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled as fn(),
+            auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled as fn() -> bool,
         ),
     ] {
         tracing::info!(case = name, "CLI contract row");
-        check();
-        orbit_common::test_env::record_scenario_pass(name);
+        if check() {
+            orbit_common::test_env::record_scenario_pass(name);
+        }
     }
 }

@@ -256,8 +256,20 @@ def load_website_docs(repo: Path, tracked_set: set[str], errors: list[str]) -> d
     manifest = repo / WEBSITE_MANIFEST
     if not manifest.exists():
         return {}
+
+    def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        data: dict[str, object] = {}
+        for key, value in pairs:
+            if key in data:
+                raise ValueError(f"duplicate website page key {key!r}")
+            data[key] = value
+        return data
+
     try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data = json.loads(
+            manifest.read_text(encoding="utf-8"),
+            object_pairs_hook=reject_duplicate_keys,
+        )
     except (ValueError, OSError) as exc:
         errors.append(f"{WEBSITE_MANIFEST}: invalid JSON: {exc}")
         return {}

@@ -503,7 +503,12 @@ impl SessionGroup {
     fn spawn(command: &mut Command) -> Self {
         use std::os::unix::process::CommandExt as _;
 
-        let child = command.process_group(0).spawn().expect("ssh stand-in");
+        // The stand-in was just written; absorb the bounded parallel-fork
+        // `ETXTBSY` transient described in `orbit_common::test_process`.
+        // Every other spawn error still fails at once.
+        let child =
+            orbit_common::test_process::retry_executable_busy(|| command.process_group(0).spawn())
+                .expect("ssh stand-in");
         Self { child }
     }
 
@@ -772,6 +777,7 @@ fn claimed_review_artifacts_cross_the_broker_from_a_confined_reviewer() {
         .prefix("ocr")
         .tempdir_in("/var/tmp")
         .expect("sandbox-visible fixture root");
+    orbit_common::test_env::harden_dir_chain(root.path(), "follower/home/.orbit/state");
     let base = root.path().canonicalize().expect("resolve fixture root");
     let follower_home = base.join("follower/home");
     let path = std::env::join_paths(
@@ -1150,7 +1156,8 @@ fn next_owner_open_waits_out_a_lock_held_past_the_busy_budget() {
     let released = base.join("released");
     let entered = base.join("entered");
     let acquired = base.join("acquired");
-    let mut holder_session = Command::new(base.join("bin/ssh"))
+    let mut holder_command = Command::new(base.join("bin/ssh"));
+    holder_command
         .args(["-T", "--", "isolated-owner", "orbit hold"])
         .env("HOME", &caller_home)
         .env("ORBIT_FIXTURE_DB", &db)
@@ -1161,9 +1168,12 @@ fn next_owner_open_waits_out_a_lock_held_past_the_busy_budget() {
         .env("ORBIT_FIXTURE_LOCK_MODE", "hold")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("holding stand-in");
+        .stderr(Stdio::piped());
+    // The stand-in was just written; absorb the bounded parallel-fork
+    // `ETXTBSY` transient described in `orbit_common::test_process`.
+    let mut holder_session =
+        orbit_common::test_process::retry_executable_busy(|| holder_command.spawn())
+            .expect("holding stand-in");
     let holder = wait_for_holder(&ready, &mut holder_session);
     let _holder_guard = KillPidOnDrop(holder);
     holder_session.kill().expect("kill the holding stand-in");
@@ -1172,7 +1182,8 @@ fn next_owner_open_waits_out_a_lock_held_past_the_busy_budget() {
         holder_still_running(holder),
         "without parent-death, the runtime keeps the write lock after the stand-in dies"
     );
-    let next = Command::new(base.join("bin/ssh"))
+    let mut next_command = Command::new(base.join("bin/ssh"));
+    next_command
         .args(["-T", "--", "isolated-owner", "orbit acquire"])
         .env("HOME", &caller_home)
         .env("ORBIT_FIXTURE_DB", &db)
@@ -1186,8 +1197,8 @@ fn next_owner_open_waits_out_a_lock_held_past_the_busy_budget() {
         .env("ORBIT_FIXTURE_DIE_WITH_PARENT", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let next = orbit_common::test_process::retry_executable_busy(|| next_command.spawn())
         .expect("next stand-in");
     let mut next = KillChildOnDrop(next);
     let started = Instant::now();

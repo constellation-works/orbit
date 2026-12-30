@@ -27,9 +27,11 @@ they differ in what they can project:
   their output cannot be projected through the direct verb. `reject` is not a CLI verb.
 - The CLI tool runner, `orbit tool run <tool> --input '<json>'`, passes the JSON
   to the tool as its input, so `fields` and `field` work there for the ordinary
-  task tools. Its own `--fields` flag keeps only the named top-level keys of the
-  output after the call; naming `comments` or `history` also asks the tool to
-  include them on a task write.
+  task tools. Its own `--fields` flag filters the output after the call: for a
+  keyed or full object answer it keeps only the named top-level keys, and for a
+  bare single-field answer it first keys the value under the input `field` name
+  (see below). Naming `comments` or `history` also asks the tool to include
+  them on a task write.
 
 The ordinary task-record projection catalogue is:
 
@@ -69,7 +71,21 @@ run's task in `review` (`rule`, `field`, `pattern`, `matched`, `run_id`, and
 `matched_task_id` when another task of its bundle matched), while the task is
 still in that review; otherwise `null`. Approve the task to finish it.
 
-Show without a projection returns the full task. A projection returns only
+Show without a projection returns the full task. Over MCP and `orbit tool run`,
+that default bounds two sidecars:
+
+- `history` holds the newest 20 rows, and `history_omitted` counts the rows left
+  out. Read all of them with `fields: ["history"]`.
+- A task-pilot receipt comment whose `pilot` object names an
+  `assessment_artifact` carries the pilot summary as its `message`. Read the
+  stored receipt text with `fields: ["comments"]`.
+
+Put `fields` in the tool input when you need the unbounded sidecars: the
+runner's `--fields` flag filters the bounded answer the tool already returned
+(for a bare answer it first constructs the one key described below) rather
+than asking the tool for more. `orbit task show` prints the whole record.
+
+A projection returns only
 the requested fields, and its shape depends on the surface and on whether
 the names came from `fields` or from the `field` alias:
 
@@ -83,8 +99,62 @@ the names came from `fields` or from the `field` alias:
   `{"items": [...]}` for an array; that envelope is the transport's, not
   the projection's.
 - A single derived `terminal` selection remains keyed as
-  `{"terminal": ...}` under both forms. It is read-only and reports
-  whether the task refuses implementer writes.
+  `{"terminal": ...}` under both forms on `orbit.task.show`. It is
+  read-only and reports whether the task refuses implementer writes. On
+  writes, `field` answers bare instead, as a boolean derived from the
+  resulting task status: a nonterminal result returns `false` (not
+  `{"terminal": false}`), while an update that archives the task returns
+  bare `true`.
+- `field: "delivery"`
+  and `snapshot: true` with a non-null `limit` also answer as own objects
+  on `orbit.task.show` (below).
+
+The tool-input `field` alias and the runner's `--fields` flag are separate
+selections, and combining them needs care. The alias projects inside the
+tool, so it returns one field's bare value. The runner flag projects after
+the call, on whatever the tool returned.
+
+When both are used on an ordinary task tool (`orbit.task.show`,
+`orbit.task.add`, `orbit.task.update` or `orbit.task.reject`), the runner
+first wraps the bare value as `{"<field>": <value>}` under the input alias's
+name — a key the tool never returned — and then applies `--fields` to that
+object:
+
+- With no `--fields`, no wrapping or filtering happens, so the bare value
+  is returned unchanged: `field: "status"` returns `"proposed"`, and
+  `field: "relations"` returns the bare array.
+- With a matching `--fields` (the selection names the input field, alone or
+  among others), the wrapped entry survives whole as a keyed object:
+  `field: "status"` with `--fields status` or `--fields status,id` returns
+  `{"status": ...}`. An object (`readiness`) or array (`relations`) value is
+  likewise kept whole under its name. Other named keys are simply absent,
+  because the bare answer contained only that one field.
+- With a mismatched `--fields` (the selection does not name the input
+  field), the wrapped key is filtered out and the result is `{}`:
+  `field: "status"` with `--fields id` returns `{}`. The bare value is
+  never relabeled under a selected name it did not project.
+
+This wrapping applies only to a bare answer. An input `fields` array already
+returns a keyed object, so `--fields` filters its keys directly. A write
+whose `--fields` names `comments` or `history` has that selection folded
+into the input `fields` before the call, so no bare answer arises; guarded
+outcome receipts likewise pass through unfiltered (below).
+
+On `orbit.task.show`, CLI `--fields` does not wrap responses that answer as
+structured objects of their own — `field: "terminal"`, `field: "delivery"`,
+and `snapshot: true` with a non-null `limit` (with a single `field`) — and
+instead filters their top-level keys directly.
+
+`field: "terminal"` already answers keyed as `{"terminal": ...}`, so
+`--fields` applies to that key. `field: "delivery"` answers with the
+delivery observation object, so `--fields run_id,delivery_status` selects
+those top-level keys directly, not under `"delivery"`.
+
+`snapshot: true` with a non-null `limit` and a single `field`
+(`field: "revision"`, `limit: 1`) answers `{"value": ..., "note": "limit
+was ignored for snapshot: true"}` (or adds `note` to an object field), so
+`--fields value,note` selects those keys directly. `limit: null` is
+treated as absent here and still wraps under the input `field` name.
 
 On the CLI, `orbit task show --fields` takes the same names, repeated or
 comma-separated. Without `--json`, a single field prints its bare value and
@@ -97,9 +167,13 @@ task was read locally or from another host.
 Ordinary write responses (`orbit.task.add`, `orbit.task.update` without
 `request_id`, and `orbit.task.reject`) without a projection omit the
 append-heavy `comments` and `history`; request those fields explicitly when
-needed. Ordinary write projections use the task-record field catalogue and the
+needed.
+
+Ordinary write projections use the task-record field catalogue and the
 same shapes above: a `fields` array keys even one field by name, and the `field`
-alias returns its bare value.
+alias returns its bare value — including `terminal`, which stays keyed only on
+`orbit.task.show` (see above) and answers bare on `orbit.task.add`,
+`orbit.task.update` and `orbit.task.reject`.
 
 To get a projected ordinary write result in one invocation, run the write
 through `orbit tool run` and put the projection in its input. The write returns
@@ -110,7 +184,8 @@ orbit tool run orbit.task.update --input '{"id":"<task-id>","plan":"<plan>","fie
 ```
 
 Or send the write's input unchanged and add the runner's `--fields` filter. The
-filter returns the keyed object, and naming `comments` or `history` requests them
+filter returns the keyed object (with no input projection there is no bare
+value to wrap, as above), and naming `comments` or `history` requests them
 from the tool in the same call:
 
 ```sh

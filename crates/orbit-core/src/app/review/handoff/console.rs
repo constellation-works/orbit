@@ -104,13 +104,14 @@ pub enum HandoffConsoleRefusal {
 }
 
 impl HandoffConsoleRefusal {
-    /// The console refusal for an owner claim refusal of `kind`.
+    /// The console refusal for an owner claim refusal of `kind`, or `None`
+    /// for a kind no console read or action answers for.
     ///
     /// Every fencing failure reads as stale, and an unreconciled external send
     /// is named separately, because the two need different operator responses:
     /// refresh, versus reconcile the merge first.
-    pub fn for_claim_refusal(kind: ClaimRefusalKind) -> Self {
-        match kind {
+    pub fn for_claim_refusal(kind: ClaimRefusalKind) -> Option<Self> {
+        let refusal = match kind {
             ClaimRefusalKind::StaleClaim
             | ClaimRefusalKind::HandoffCandidateMismatch
             | ClaimRefusalKind::HandoffIdentityMismatch
@@ -120,7 +121,9 @@ impl HandoffConsoleRefusal {
             ClaimRefusalKind::NotCurrent => Self::NotCurrent,
             ClaimRefusalKind::UnresolvedMergeIntent
             | ClaimRefusalKind::MergeIntentReplayUnreconciled => Self::UncertainMerge,
-        }
+            ClaimRefusalKind::FootprintOverlap => return None,
+        };
+        Some(refusal)
     }
 
     pub fn code(self) -> &'static str {
@@ -146,7 +149,7 @@ pub fn handoff_console_refusal(rt: &Base, error: &OrbitError) -> Option<HandoffC
     }
     error
         .claim_refusal()
-        .map(HandoffConsoleRefusal::for_claim_refusal)
+        .and_then(HandoffConsoleRefusal::for_claim_refusal)
 }
 
 #[cfg(feature = "test-support")]
@@ -249,6 +252,11 @@ fn distributed_claim_console_filtered_at(
         .map(|attempt| (attempt.handoff_id.as_str(), attempt))
         .collect::<HashMap<_, _>>();
 
+    let awaiting_cache = claims
+        .iter()
+        .any(|claim| claim.claim.phase == ExecutionClaimPhase::HandedOff)
+        .then(|| task::AwaitingApprovalCache::load(rt));
+
     let mut rows = Vec::with_capacity(claims.len());
     for claim in &claims {
         let facts = ClaimFacts::of(claim, now);
@@ -276,6 +284,19 @@ fn distributed_claim_console_filtered_at(
         let current = claim_is_current_on_task(rt.stored(), claim);
         row["current"] = serde_json::json!(current);
         row["recover_targets"] = claim_recover_targets_json(rt, claim, current)?;
+        // Set `awaiting_approval` only when the cache agrees with current local
+        // records so an absent, unreadable, or stale observation is never
+        // reported as proof that a recorded completion hold ended.
+        if facts.phase == ExecutionClaimPhase::HandedOff
+            && let Some(cache) = &awaiting_cache
+            && let (Ok(task), Ok(history)) = (
+                task::get_task(rt.stored(), &claim.claim.task_id),
+                task::get_task_history(rt.stored(), &claim.claim.task_id),
+            )
+            && let Some(awaiting) = cache.get_json(rt, &task, &history)
+        {
+            row["awaiting_approval"] = awaiting;
+        }
         rows.push(row);
     }
 
@@ -286,6 +307,8 @@ fn distributed_claim_console_filtered_at(
         "refusal_detail": serde_json::Value::Null,
         "distributed_execution_enabled":
             DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED,
+        // `review` asks an operator to approve every handoff; `done` lands it.
+        "distributed_completion": rt.stored().base().workflow_distributed_completion(),
         "claims": rows,
     }))
 }
@@ -430,11 +453,15 @@ pub fn recover_claim_as_operator<'a>(
     // already revoked skips the check, so an identical request replays
     // its receipt even after the task moved on.
     if claim.claim.phase != ExecutionClaimPhase::Revoked {
-        ensure_claim_recovery_target(
-            rt,
-            &task::get_task(rt.stored(), &claim.claim.task_id)?,
-            status,
-        )?;
+        let task = task::get_task(rt.stored(), &claim.claim.task_id)?;
+        ensure_claim_recovery_target(rt, &task, status)?;
+        if status == TaskStatus::Done {
+            task::refuse_unlanded(
+                &task.id,
+                &task::task_landing(rt, &task)?,
+                "recover the claim to `review`",
+            )?;
+        }
     }
     let observed = task::execution_claim_phase_label(claim.claim.phase);
     let Some(expected_phase) = phase_from_label(expected_phase) else {

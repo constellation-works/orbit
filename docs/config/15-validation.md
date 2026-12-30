@@ -25,7 +25,7 @@ Config is parsed at startup, and invalid entries fail loudly.
 
 | Message | Fix |
 |---|---|
-| `crew '<x>' is not defined in [crews.*]` | Name a crew that exists |
+| `crew '<x>' is not defined in [crews.*]` | Choose a crew from the diagnostic's defined crews, or inspect `[crews.*]` in the global and workspace config files |
 | `[workflow].default_crew must be set when defining [crews.*]` | Set `default_crew`, or define an `opus` crew |
 | `[crews.<name>].<field> must not be empty` | Give the crew a `model` and `provider` |
 | ``crew `<x>`, which is disabled ([crews.<x>] enabled = false)`` | Run `orbit config set crews.<x>.enabled true`, or select an enabled crew |
@@ -93,7 +93,7 @@ The behaviour they once selected is now fixed: the login-shell probe, the PATH p
 
 If **either file** contains it, even if another layer masks it, the repair refuses. It refuses before changing or backing up either config.
 
-1. Choose the intended consumer state with `orbit auto-task toggle delivery-code-review on` or `off`.
+1. Choose the intended consumer state with `orbit auto-task enable delivery-code-review` or `orbit auto-task disable delivery-code-review`.
 2. Set `review.timing` and `review.minutes` explicitly as needed.
 3. Remove the legacy policy manually.
 4. Rerun the repair.
@@ -127,7 +127,7 @@ These keys still load, warn and translate, or are ignored.
 ### The review policy values
 
 - `before-pr` sets `review.timing = "before_pr"`.
-- `after-landing` and `none` turn neither timing on. After-landing review is the `delivery-code-review` auto-task's own `enabled` flag, set with `orbit auto-task toggle delivery-code-review on|off`.
+- `after-landing` and `none` turn neither timing on. After-landing review is the `delivery-code-review` auto-task's own `enabled` flag, set with `orbit auto-task enable|disable delivery-code-review`.
 - A `[review]` table in the same file wins.
 
 ### The containment keys

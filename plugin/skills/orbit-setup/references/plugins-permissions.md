@@ -65,11 +65,12 @@ Adding an entry, or changing where a config value resolves, needs consent again.
 binds the existing inode; macOS uses a file-rooted `subpath` rule; neither grants
 siblings.
 
-Admission refuses a `write` or `write_files` path with `*` or `?` in any component, as
-given or behind a link: macOS reads them as wildcards. An entry names one exact path.
-On Linux, plugin tools also enforce every wildcard read exclusion from the calling
-agent's filesystem rules. This read restriction is separate from the wildcard refusal
-for `write` and `write_files` entries above.
+Admission refuses `write` or `write_files` paths containing `*` or `?` in any
+component, given or behind a link: macOS reads them as wildcards. Each entry names one
+exact path. On Linux, exact-path and subtree read exclusions stay effective for
+later-created paths. Wildcard exclusions cover only matches present when rules are
+compiled; later matches may be readable, and that limitation is logged at spawn. This
+read restriction is separate from wildcard refusal for `write` and `write_files`.
 
 A `read` or `write` folder may be reached through a symbolic link that the operator made
 where the plugin cannot write. Every link on the way is judged, also one behind such a

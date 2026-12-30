@@ -10,7 +10,6 @@ use std::sync::atomic::Ordering;
 use super::broker::{SHOW, TaskOwner, raw_call};
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::tests::review::{Fixture, GET, PUT};
-use crate::runtime::plugin::broker::PeerAnchor::Ancestor;
 use crate::runtime::plugin::broker::PluginBroker;
 
 #[test]
@@ -58,9 +57,7 @@ fn claimed_task_detail_pages_preserve_broker_scope_and_owner_validation() {
     run.task_id = Some(id.into());
     let dispatch = Arc::new(RunDispatch::new(fixture.runtime.clone(), run.clone()));
     let broker = PluginBroker::start(&fixture.global_root, &run.run_id, dispatch).unwrap();
-    broker.bind_anchor(Ancestor(
-        orbit_common::process::ancestry::process_start_key(std::process::id()).unwrap(),
-    ));
+    broker.bind_own_process().unwrap();
     let call = |input| raw_call(&fixture, broker.socket_path(), SHOW, input);
     let first = call(json!({"id": id, "limit": 1})).unwrap();
     assert_eq!(first["task"]["id"], id);

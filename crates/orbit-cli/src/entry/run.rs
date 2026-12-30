@@ -14,6 +14,14 @@ use crate::output;
 use crate::output::common::sink::{OutputMode, OutputSink};
 use crate::root_check;
 
+struct DispatchDelivery<'a> {
+    sink: &'a OutputSink,
+    json_error_preference: Option<bool>,
+    audit: Option<InvocationAuditScope>,
+    forward_warning: &'a mut ForwardWarning,
+    warn_unidentified: bool,
+}
+
 pub(crate) fn run(env: orbit_common::Env) {
     // This is the production entry point for CLI, MCP, sweep clock, and the
     // dashboard (`orbit web serve`). Test harnesses never execute this main.
@@ -23,10 +31,13 @@ pub(crate) fn run(env: orbit_common::Env) {
     // scrubbed environment (no USER/USERNAME/LOGNAME); it stays in the JSONL
     // feed when one is installed. Committed friction projections
     // (`orbit.friction.reported`) are live JSONL feed events, not terminal
-    // warnings, so they stay out of stderr by default too. Stderr diagnostics
-    // start held until the command and output mode settle so a warning never
-    // precedes a machine-mode JSON error on stderr (STD-01 R19), while any
-    // installed JSONL feed receives every event immediately. Human modes and
+    // warnings, so they stay out of stderr by default too. The main-file-only
+    // observation warning (`orbit.common.sqlite.observation`) does the same:
+    // an inspection of a static store would otherwise print it above its
+    // report. Stderr diagnostics start held until the command and output mode
+    // settle so a warning never precedes a machine-mode JSON error on stderr
+    // (STD-01 R19), while any installed JSONL feed receives every event
+    // immediately. Human modes and
     // long-lived server commands release the hold right after mode resolution;
     // machine-mode commands release it when output is ready and discard it
     // before printing a JSON error. An explicit valid RUST_LOG overrides both
@@ -54,7 +65,7 @@ pub(crate) fn run(env: orbit_common::Env) {
     );
     orbit_common::observability::logging::init_subscriber_with_stderr_mode(
         &env,
-        "warn,orbit.core.actor=off,orbit.friction.reported=off",
+        "warn,orbit.core.actor=off,orbit.friction.reported=off,orbit.common.sqlite.observation=off",
         file_filter,
         orbit_common::observability::logging::StderrLogMode::HeldUntilReady,
     );
@@ -66,6 +77,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         requested_format,
         legacy_json,
         header,
+        old_name_warning,
     } = parse_cli(&env);
     if run_broker::present(&env)
         && let command::Commands::Run(run) = &mut cli.command
@@ -81,6 +93,10 @@ pub(crate) fn run(env: orbit_common::Env) {
     let sink =
         OutputSink::from_process(&env, requested_format, legacy_json).with_plain_header(header);
     sink.apply_color_policy();
+    let mut forward_warning = ForwardWarning::new(sink.mode());
+    if let Some(warning) = &old_name_warning {
+        forward_warning.raise(warning);
+    }
     // Human modes and long-lived server/worker processes emit diagnostics live
     // on stderr; machine modes hold stderr logs until the command succeeds (or
     // a stream opens) so a refusal stays one JSON object (STD-01 R19).
@@ -113,13 +129,24 @@ pub(crate) fn run(env: orbit_common::Env) {
     // managed macOS child joins its parent's host registry pin even when
     // ORBIT_ROOT selects workspace data; update still checks both roots.
     let resolved = Resolved::resolve(&env, cli.root.as_deref());
-    let actor = resolved.actor();
+    // Orbit's own automated processes carry explicit program identities so
+    // none of them reaches the unidentified CLI fallback.
+    let process_actor = if operation.is_clock_tick {
+        orbit_core::app::audit::ActorIdentity::program("clock")
+    } else if matches!(operation.runtime_need, RuntimeNeed::PipelineWorker) {
+        orbit_core::app::audit::ActorIdentity::program("run-worker")
+    } else {
+        resolved.actor().clone()
+    };
+    let actor = &process_actor;
+    let audit_actor =
+        explicit_cli_model_actor(&cli.command).unwrap_or_else(|| process_actor.clone());
     // ORB-12876: a recognized plugin backend reaches Orbit only through a tool
     // call, which the callback allowlist gates against the plugin's
     // `permissions.orbit_tools`. Refuse it the rest of the CLI here — before
     // host routing, generation pinning, runtime bootstrap and dispatch — so no
     // plain command reads governed data around that allowlist.
-    operation = operation.attribute_to(actor);
+    operation = operation.attribute_to(&audit_actor);
     guard_invocation(
         &operation,
         &command_path,
@@ -133,7 +160,6 @@ pub(crate) fn run(env: orbit_common::Env) {
     // or `--host` naming one: deliver there and open nothing here. `--host`
     // naming this machine rewrites the selector and runs on [ORB-14449].
     let mut command_changed = false;
-    let mut forward_warning = ForwardWarning::new(sink.mode());
     match command::host_route::preflight(
         &mut cli,
         &env,
@@ -159,7 +185,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         }
     }
     if command_changed {
-        operation = cli.command.operation(&env).attribute_to(actor);
+        operation = cli.command.operation(&env).attribute_to(&audit_actor);
     }
     let root_override = cli.root.clone();
     let workspace_selector = cli
@@ -204,6 +230,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         retry_owner_workspace: _,
         doctor_degraded,
         audit_without_runtime,
+        warn_unidentified_write,
     } = operation;
 
     // A claimed worker addresses the owner's task by ID, but the follower's
@@ -362,26 +389,97 @@ pub(crate) fn run(env: orbit_common::Env) {
     // that row once rendering finishes, and writes the row of an invocation
     // that never reached an `exec`.
     let audit = audit_meta.map(|meta| InvocationAuditScope::enter(&core, meta));
+    let warn_unidentified = actor.is_unidentified()
+        && should_warn_unidentified_write(&cli.command, &core, warn_unidentified_write);
     dispatch_command(
         cli.command,
         context,
         dispatch,
-        &sink,
-        json_error_preference,
-        audit,
-        &mut forward_warning,
+        DispatchDelivery {
+            sink: &sink,
+            json_error_preference,
+            audit,
+            forward_warning: &mut forward_warning,
+            warn_unidentified,
+        },
     );
+}
+
+fn explicit_cli_model_actor(
+    command: &command::Commands,
+) -> Option<orbit_core::app::audit::ActorIdentity> {
+    let model = match command {
+        command::Commands::Task(task) => match &task.command {
+            command::task::TaskSubcommand::Operation(command::task::TaskInvocation::Registry(
+                invocation,
+            )) => invocation
+                .input
+                .get("model")
+                .and_then(serde_json::Value::as_str),
+            _ => None,
+        },
+        _ => None,
+    }?;
+    orbit_types::identity::infer_agent_family_from_model(model.trim())
+        .map(orbit_core::app::audit::ActorIdentity::agent)
+}
+
+fn should_warn_unidentified_write(
+    command: &command::Commands,
+    core: &orbit_core::Core,
+    operation_warns: bool,
+) -> bool {
+    if operation_warns {
+        return true;
+    }
+    let tool_run = match command {
+        command::Commands::Tool(tool) => match &tool.command {
+            command::tool::ToolSubcommand::Run(args) => Some(args),
+            _ => None,
+        },
+        command::Commands::PluginGroup(invocation) if !invocation.explain => {
+            Some(&invocation.tool_run)
+        }
+        _ => None,
+    };
+    let Some(args) = tool_run else {
+        return false;
+    };
+    if args.dry_run
+        || args
+            .model
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty())
+        || args
+            .agent
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty())
+    {
+        return false;
+    }
+    let Ok(input) = args.parsed_input() else {
+        return false;
+    };
+    let input_names_model = input
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty());
+    !input_names_model && orbit_core::app::tool::is_mutating_tool_call(core, &args.name, &input)
 }
 
 fn dispatch_command(
     command: command::Commands,
     context: DispatchContext<'_>,
     dispatch: CommandDispatch,
-    sink: &OutputSink,
-    json_error_preference: Option<bool>,
-    audit: Option<InvocationAuditScope>,
-    forward_warning: &mut ForwardWarning,
+    delivery: DispatchDelivery<'_>,
 ) {
+    let DispatchDelivery {
+        sink,
+        json_error_preference,
+        audit,
+        forward_warning,
+        warn_unidentified,
+    } = delivery;
     let pending_migration = context
         .core()
         .ok()
@@ -407,6 +505,12 @@ fn dispatch_command(
         }
         if let Some(warning) = pending_migration.take() {
             eprintln!("warning: {warning}");
+        }
+        if succeeded && warn_unidentified {
+            eprintln!(
+                "note: caller recorded as unidentified; name the caller with --model <model>, \
+                 ORBIT_AGENT_MODEL=<model>, ORBIT_ACTOR=program:<name>, or ORBIT_ACTOR=<name>"
+            );
         }
     };
     finish_command(result, sink, json_error_preference, audit, None, &mut warn);

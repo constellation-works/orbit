@@ -1,10 +1,6 @@
-Serve the Orbit tool registry over Model Context Protocol on a TCP socket
+Serve the Orbit tool registry over MCP on a TCP socket
 
-This is the transport for deployments that need a socket — a server-side Orbit reached through an SSH tunnel, for example. `orbit mcp serve` remains the stdio server that MCP clients launch directly.
-
-Each connection is a separate MCP session. Only the server user may connect; use an SSH tunnel for remote access. HTTP requests are rejected. Details: installed orbit skill reference `cli-command-help-details.md`.
-
-`--workspace <selector>` binds every accepted session to that workspace by default, as `orbit mcp serve --workspace` does; a client that announces a workspace, or passes one on a call, still takes precedence. Without it each session names its own.
+Only the server user may connect. Details: installed orbit skill reference `cli-command-help-details.md`.
 
 Usage: orbit mcp listen [OPTIONS] [ADDR]
 

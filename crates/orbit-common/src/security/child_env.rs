@@ -26,10 +26,12 @@
 //! `ORBIT_WORKSPACE_CLAIM_TOKEN` to a child.
 
 use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
+use orbit_types::workflow::activity_job::Provider;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::operator_env::read_secret_file;
 use crate::env_vars;
+use crate::process::build_budget::WAIT_DIRECTORY_ENV;
 
 /// The managed activity's wall-clock deadline, in milliseconds since the Unix
 /// epoch. The CLI runner stamps it from the provider's own supervision bound,
@@ -127,7 +129,7 @@ pub const MCP_MANAGED_BINDING_ENV_VARS: &[&str] = &[
     ACTIVITY_DEADLINE_ENV,
     ACTIVITY_TIMEOUT_ENV,
     ACTIVITY_MCP_TOOLSETS_ENV,
-    crate::process::build_budget::WAIT_DIRECTORY_ENV,
+    WAIT_DIRECTORY_ENV,
     env_vars::ORBIT_ACTIVITY_FS_PROFILE,
     env_vars::ORBIT_PROC_ALLOWED_PROGRAMS,
     env_vars::ORBIT_PROC_PROGRAM_POLICY,
@@ -182,6 +184,67 @@ pub const CLAUDE_CREDENTIAL_ENV: [&str; 2] = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHRO
 /// its own login (`claude login`, `codex login`), so an unset token variable
 /// does not stop its agents authenticating.
 pub const LOGIN_AUTH_PROVIDERS: [&str; 2] = ["claude", "codex"];
+
+/// Provider credential names the global `execution.env.pass` lists and a
+/// workspace's own config file leaves out of its effective list, so that no
+/// agent there receives them through `pass`. It only explains: it admits
+/// nothing. Names and the file's path, never values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedPassCredentials {
+    /// The workspace's `config.toml`, with the home directory redacted.
+    pub workspace_config: String,
+    /// The dropped names, in the global list's order.
+    pub names: Vec<String>,
+}
+
+impl DroppedPassCredentials {
+    /// The part of the drop that concerns an agent of `provider` whose crew
+    /// sets `crew_env`. `None` when the list drops none of the provider's
+    /// credentials, or the crew supplies one itself.
+    #[must_use]
+    pub fn for_provider(&self, provider: &str, crew_env: &[CrewEnvVar]) -> Option<Self> {
+        let credentials = provider_credential_names(provider);
+        if crew_env
+            .iter()
+            .any(|entry| credentials.contains(&entry.name.as_str()))
+        {
+            return None;
+        }
+        let names: Vec<String> = self
+            .names
+            .iter()
+            .filter(|name| credentials.contains(&name.as_str()))
+            .cloned()
+            .collect();
+        (!names.is_empty()).then(|| Self {
+            workspace_config: self.workspace_config.clone(),
+            names,
+        })
+    }
+
+    /// What happens to the names, as a sentence without a final period.
+    #[must_use]
+    pub fn cause(&self) -> String {
+        format!(
+            "the global config.toml passes {} in `execution.env.pass`, but this workspace's {} \
+             leaves it out: a workspace config file never inherits the global list, so agents \
+             here do not receive it",
+            self.names.join(", "),
+            self.workspace_config
+        )
+    }
+
+    /// The key and file to edit.
+    #[must_use]
+    pub fn fix(&self) -> String {
+        format!(
+            "Add {} to `[execution.env] pass` in {}, restating every other name the workspace \
+             needs there.",
+            self.names.join(", "),
+            self.workspace_config
+        )
+    }
+}
 
 fn is_orbit_envelope_name(name: &str) -> bool {
     ORBIT_ENVELOPE_VARS.contains(&name)
@@ -290,6 +353,20 @@ pub fn login_auth_credential_names(provider: &str) -> &'static [&'static str] {
         "claude" => &CLAUDE_CREDENTIAL_ENV,
         "codex" => &["CODEX_API_KEY"],
         _ => &[],
+    }
+}
+
+/// The environment variables that can authenticate `provider`'s CLI: its
+/// [`login_auth_credential_names`], or the token names a provider without a
+/// declarable login reads. Empty for a provider Orbit knows none for. Names
+/// only.
+pub fn provider_credential_names(provider: &str) -> &'static [&'static str] {
+    match Provider::parse(provider) {
+        Ok(Provider::Copilot) => &["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
+        Ok(Provider::Gemini | Provider::Antigravity) => &["GEMINI_API_KEY"],
+        Ok(Provider::Muse) => &["META_API_KEY"],
+        Ok(known) => login_auth_credential_names(known.as_str()),
+        Err(_) => &[],
     }
 }
 

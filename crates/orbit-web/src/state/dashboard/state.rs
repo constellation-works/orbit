@@ -15,8 +15,8 @@ use crate::doctor_report::DoctorReports;
 use crate::runtime_memo::RuntimeMemo;
 use crate::state::{
     CheckoutFingerprint, HostFileState, INITIAL_GENERATION, Pinned, PinnedHosts,
-    RegistryFingerprint, RegistrySource, SINGLE_WORKSPACE_ID, Snapshot, SnapshotData, WsEntry,
-    checkout_fingerprints,
+    RegistryFingerprint, RegistrySource, RemoteAccess, SINGLE_WORKSPACE_ID, Snapshot, SnapshotData,
+    WsEntry, checkout_fingerprints,
 };
 use crate::state::{HostTunnels, TunnelConfig, run_read};
 #[cfg(test)]
@@ -106,6 +106,9 @@ pub(in crate::state) struct StateInner {
     /// Per-server memo of each workspace runtime's friction rates, shared by
     /// the Frictions list and stats endpoints within one refresh.
     friction_stats: RuntimeMemo<i64>,
+    /// Per-server memo of which held pull request waits only for a person, by
+    /// task. A miss asks the forge.
+    awaited_approvals: RuntimeMemo<String>,
     /// Per-server cache of the last `orbit doctor` report for each workspace
     /// runtime, behind `/api/doctor`.
     doctor_reports: DoctorReports,
@@ -292,6 +295,7 @@ impl DashboardState {
                 riskiness: RuntimeMemo::new("task riskiness model"),
                 agents: RuntimeMemo::new("agent scorecard scan"),
                 friction_stats: RuntimeMemo::new("friction stats"),
+                awaited_approvals: RuntimeMemo::bounded("awaited approval", 128),
                 doctor_reports: DoctorReports::new(),
                 operator: AtomicBool::new(false),
                 remote_access: std::sync::OnceLock::new(),
@@ -452,6 +456,11 @@ impl DashboardState {
         &self.inner.friction_stats
     }
 
+    /// Process-local memo of the awaited-approval reads of this server instance.
+    pub(crate) fn awaited_approvals_memo(&self) -> &RuntimeMemo<String> {
+        &self.inner.awaited_approvals
+    }
+
     /// Process-local `orbit doctor` report cache for this server instance.
     pub(crate) fn doctor_reports(&self) -> &DoctorReports {
         &self.inner.doctor_reports
@@ -492,7 +501,7 @@ impl DashboardState {
     pub(crate) fn remote_access(&self) -> Arc<crate::state::RemoteAccess> {
         self.inner
             .remote_access
-            .get_or_init(|| Arc::new(crate::state::RemoteAccess::default()))
+            .get_or_init(|| Arc::new(RemoteAccess::default()))
             .clone()
     }
 

@@ -11,8 +11,8 @@ paths: ["crates/orbit-core/src/adapter/engine_host/actions/sandbox/**", "crates/
 related_features: [policy-sandbox, plugins]
 related_artifacts: [ORB-13038, ORB-13008, ORB-13009, ORB-14017, ORB-14194, F2026-09-230]
 created_date: 2026-09-26
-updated_date: 2026-12-23
-last_validated: 2026-11-15
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 ---
 
 # Design: host-side broker for agent-initiated plugin calls
@@ -320,7 +320,10 @@ pagination fields: `field`, `fields` and `run_id` are refused with the accepted 
 named, since the bounded owner view cannot honor them. Without pagination, the existing
 task projections remain available. The claimed task's delivery projection still uses only the
 leaf's delivery route, and every delivery projection refuses pagination; artifact get/put keep
-their own allowlists. A worker whose owner is on its own machine reaches the owner store in
+their own allowlists. An artifact get that names a write-target field (`out`,
+`destination_path` and the same names the ordinary registry refuses) stays refused, names that
+field, and explains the inline result and `orbit task artifact get <id> <path> --out <file>`.
+A worker whose owner is on its own machine reaches the owner store in
 process, and its nested `orbit` applies the same request checks first, so it gets the same
 workspace reads and refusals, including the `review-*` and `delivery_run_refused` refusals
 below; only the bounded view is not selected for it. Its `review-*` reads and writes go to the
@@ -480,7 +483,8 @@ dashboard, host MCP servers, and an operator's shell.
   directory without racing another run. Both directories are host-owned and mode `0700`, and
   neither is in any agent profile's write inventory, so no agent can replace or unlink another
   run's socket. The host refuses a `state` or `plugin-broker` directory that is a symlink or
-  is owned by another UID.
+  is owned by another UID, and any directory above the socket that other users can write,
+  unless it has the sticky bit. A sweep skips a `plugin-broker` directory that is not `0700`.
 - A run killed before teardown leaves its directory behind; the canceller and each later broker
   start sweep for them. Each run directory holds an `owner` file, `<pid> <starttime>` and a
   newline. A sweep removes a directory only when that record is exactly so in a regular file of
@@ -510,8 +514,8 @@ processes too, so a bearer token would authenticate nothing.
   `crates/orbit-runtime/src/stored/recovery_authority/worker.rs`). On accept, the broker reads the peer's
   UID and host-namespace PID (`SO_PEERCRED`; `SO_PEERPIDFD` where the kernel has it, so a
   recycled PID cannot be substituted). It accepts the connection only if the UID is its own and
-  `/proc/<pid>/ns/pid` is the run's recorded namespace, with the leader's start time and boot
-  ID matching as `namespace_key` already checks. A process in another run's sandbox is in a
+  `/proc/<pid>/ns/pid` is the run's namespace, whose leader still has the start time and boot
+  ID it had when the broker found it. A process in another run's sandbox is in a
   different PID namespace and cannot join this one. A socket path visible through a read-only host
   mount still requires a peer in the recorded namespace.
 - **macOS.** There are no PID namespaces. The broker reads the peer's audit token
@@ -528,6 +532,10 @@ the reason. Nothing reveals whether the socket belongs to a live run.
 
 **As implemented** (`crates/orbit-runtime/src/host/plugin/broker/`, started from
 `crates/orbit-engine/src/activity_job/cli_runner/plugin_broker.rs`):
+
+- The run socket, peer authentication, framing, admission bounds, teardown and the client's
+  transport are `cw_sandbox::broker`, a crate shared with other repositories. Orbit keeps the
+  protocol in the frames, the dispatch, the client's time budgets, the error text and the logs.
 
 - `run_cli_backend` asks the host for a broker through `RuntimeHost::start_plugin_broker`
   only when the provider runs under `linux-bwrap` or `macos-sandbox-exec`. It exports
@@ -1060,9 +1068,9 @@ declares what it may do there, and a leaf that declares nothing is refused:
 - A registry-derived verb that writes and whose tool is active on the agent surface, such as
   `orbit task update` or `orbit friction add`, is refused naming the tool call that does the
   same, for example `orbit tool run orbit.friction --input '{"action":"add",…}'`.
-  `orbit config set` is refused the same way, naming `orbit tool run orbit.config.set`.
+  `orbit config set` is refused the same way, naming `orbit tool run orbit.config.set` [ORB-41716].
 - A write verb whose tool is inactive on the agent surface (such as `orbit task locks list`,
-  which notes that listing releases expired reservations, `orbit auto-task toggle` or `orbit
+  which notes that listing releases expired reservations, `orbit auto-task disable` or `orbit
   friction resolve`), and any other state-changing command except `orbit config set`, is
   refused saying no tool call does the same, so the operator runs it outside the run. The
   refusal spells nested commands as typed (for example `orbit task locks list`). Such a
@@ -1201,5 +1209,6 @@ with `orbit.agent.invoke` in [ORB-20383]. It is no longer a broker consumer.
 - [ORB-25284] — carried the assigned action key on a failed or refused ledgered resident write.
 - [ORB-34696] — gave a resident cycle brokered reads of tags, draft flags and required checks.
 - [ORB-35584] — brokered live review-attention reads and kept resident due checks on the cached observation.
+- [ORB-41716] — documented the refused `orbit config set` tool call name.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

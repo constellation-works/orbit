@@ -12,11 +12,13 @@ mod human_crew;
 mod id;
 mod machine;
 mod provenance;
+mod session;
 mod workspace;
 
 pub use actor::{
-    ActorIdentity, agent_from_model, is_automation_actor, normalize_attribution_label,
-    normalize_optional_attribution_label, provider_for_agent_family,
+    ActorIdentity, PROGRAM_ACTOR_PREFIX, UNIDENTIFIED_ACTOR_LABEL, agent_from_model,
+    is_automation_actor, is_program_actor, is_unattributed_actor, normalize_attribution_label,
+    normalize_optional_attribution_label, parse_program_actor_name, provider_for_agent_family,
 };
 pub use agent_family::AgentFamily;
 pub use agent_pair::{
@@ -44,6 +46,10 @@ pub use machine::{
     validate_new_task_prefix, validate_registry_identifier, validate_stored_task_prefix,
 };
 pub use provenance::{RecordActor, RecordActorKind};
+pub use session::{
+    is_named_session, is_redacted_session, is_same_caller, is_same_session, is_session_id_digest,
+    session_id_digest,
+};
 pub use workspace::{
     WORKSPACE_ID_PREFIX, canonicalize_workspace_id, validate_workspace_id,
     validate_workspace_partition_id,

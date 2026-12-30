@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::executor::automation::github_host::{
     AuthStatus, auth_status, clear_gh_environment, run_gh,
 };
+use crate::executor::automation::vcs::git;
 
 /// Which slice of a run's log to read, and the read itself, are owned by
 /// `orbit_tools::github_cli` so the stages and the `github.*` tools cannot
@@ -473,7 +474,7 @@ impl CiQueries for HostCiQueries {
     }
 
     fn remote_branch_heads(&self) -> Result<RemoteBranchHeads, OrbitError> {
-        let output = crate::executor::automation::vcs::git::git_output(
+        let output = git::git_output(
             &self.process_env,
             &self.repo_root,
             &["ls-remote", "--heads", "origin"],
@@ -511,16 +512,11 @@ impl CiQueries for HostCiQueries {
             args.extend(missing);
             git_success(&self.process_env, &self.repo_root, &args)?;
         }
-        crate::executor::automation::vcs::git::is_ancestor(
-            &self.process_env,
-            &self.repo_root,
-            ancestor,
-            descendant,
-        )
+        git::is_ancestor(&self.process_env, &self.repo_root, ancestor, descendant)
     }
 }
 
-// pub(super) widened for sibling-layout tests in ci/tests/query.rs
+/// Branch name to head SHA from `git ls-remote --heads` output.
 fn parse_remote_branch_heads(output: &str) -> BTreeMap<String, String> {
     output
         .lines()

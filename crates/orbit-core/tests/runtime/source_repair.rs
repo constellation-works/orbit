@@ -51,6 +51,8 @@ mod inline_publication;
 mod preflight;
 #[path = "source_repair/publication.rs"]
 mod publication;
+#[path = "source_repair/publication_quota.rs"]
+mod publication_quota;
 #[path = "source_repair/published_owner.rs"]
 mod published_owner;
 #[path = "source_repair/published_pull_hold.rs"]
@@ -107,9 +109,12 @@ use admission_write_back::{
 };
 use completion::base_wait::{
     completion_requeues_under_base_wait_before_asking_recovery,
+    dismiss_of_a_wait_review_closed_mid_press_reports_the_request_state,
     expired_published_base_wait_settles_through_its_options,
     published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
     push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidance,
+    resident_dismiss_of_a_published_wait_review_is_refused_without_a_forge_read,
+    shown_wait_advice_is_dropped_when_the_task_leaves_blocked_mid_read,
 };
 use completion::mutation::{
     enabled_completion_refuses_repair_and_mutation_provenance,
@@ -131,9 +136,11 @@ use completion::prerequisite::{
     transient_required_check_and_merge_capability_reads_resume_completion,
 };
 use completion::quota::{
+    declined_quota_record_holds_the_run_without_a_record,
     drain_recovery_stops_when_the_head_or_base_changes,
     drain_resumes_an_unsent_merge_after_its_reset_and_lands,
     resident_quota_recovery_respects_operator_decisions, resident_resumes_expired_core_hold_once,
+    source_repair_observation_holds_adapt_guidance,
 };
 use completion::{
     changed_base_gets_fresh_native_validation, completion_observation_requires_a_stopped_owner,
@@ -164,27 +171,36 @@ use failed_successors::{
     failed_pre_adoption_chain_rebinds_the_original_publication,
     failed_successor_chain_keeps_every_neighboring_refusal,
 };
-use fixture::{Fixture, git};
+use fixture::{Fixture, git, with_steady_source_clock};
 use generations::cancelled_published_repair_accepts_fresh_generation;
 use published_owner::{
+    adopting_run_refuses_a_head_it_did_not_record,
     auto_fix_advanced_publication_is_adopted_at_its_recorded_head,
     deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn,
     failed_requeued_direct_publisher_retains_authority_and_drift_refusals,
     failed_requeued_publisher_is_inspected_and_submitted_without_a_successor,
+    failure_handoff_push_counts_only_once_the_push_step_records_it,
+    footprint_held_resume_before_a_commit_keeps_the_pull_request,
     footprint_held_resume_keeps_the_preserved_publication,
     legacy_publication_behind_a_stopped_successor_cannot_start_fresh,
     operator_shipped_published_requeue_overrides_held_local_lock,
     published_completion_requeue_adopts_without_reimplementation,
     published_requeue_is_admitted_past_held_locks_and_reuses_its_pr,
     published_requeue_refuses_changed_scope_head_and_incomplete_source,
+    resumed_adopted_pr_passes_pr_open_and_reuses_pr,
+    resumed_adopted_pr_retains_every_authority_refusal,
+    resumed_run_accepts_only_a_head_its_delivery_recorded,
+    settled_wait_does_not_refuse_a_later_recorded_repair,
+    source_repair_hold_blocks_only_an_in_progress_task,
     stopped_successor_is_explicitly_bound_when_repairing_older_publication,
-    unrecorded_publication_move_is_refused,
+    unrecorded_publication_move_is_refused, unsettled_wait_refuses_a_later_head,
 };
 use published_pull_hold::a_preserved_publication_is_held_from_claims_for_the_owner_run;
 use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
 use unresumable_requeue::{
     candidate_resume_identity_refusals_name_their_predicate,
     completion_retry_cannot_requeue_under_a_different_publication_owner,
+    missing_receipt_resumable_run_names_resume_and_never_recommends_refused_or_discard,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
     requeue_refuses_a_push_with_no_pr_open_checkpoint,
     requeue_reports_unreadable_source_definition,
@@ -676,6 +692,10 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let pushed = f.action("git_push", push_input);
         assert_eq!(pushed["force_with_lease"], true);
+        let unrecorded = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
+            .unwrap()
+            .unwrap();
+        published_owner::checkpoint(&f, id, 4, "push", pushed.clone());
         let repaired_head = git(&checkout, &["rev-parse", "HEAD"]);
         answer["headRefOid"] = json!(repaired_head);
         answer["number"] = json!(18);
@@ -705,6 +725,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             git(&checkout, &["add", "source.txt"]);
             git(&checkout, &["commit", "-qm", "reviewer correction"]);
             let followup = json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"lease_remote_sha":repaired_head,"pr_number":"17"});
+            orbit_core::app::run::write_run_state(f.runtime.stored(), id, &unrecorded).unwrap();
             let refused = execute_deterministic_action(
                 &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(id),
                 "git_push",
@@ -721,12 +742,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
                     .contains("lacks this run's successful publication"),
                 "{refused}"
             );
-            let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
-                .unwrap()
-                .unwrap();
-            state.record_step(4, JobRunState::Success, Some(pushed.clone()), None);
-            state.record_pipeline_output("push", pushed);
-            orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
+            published_owner::checkpoint(&f, id, 4, "push", pushed);
             f.action("candidate_validate",json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"],"base_ref":setup["base_ref"]}));
             let published = f.action("git_push", followup);
             assert_eq!(published["force_with_lease"], true);
@@ -1062,12 +1078,15 @@ crate::scenario_table!(
     failed_requeued_direct_publisher_retains_authority_and_drift_refusals,
     published_completion_requeue_adopts_without_reimplementation,
     a_preserved_publication_is_held_from_claims_for_the_owner_run,
+    resumed_adopted_pr_passes_pr_open_and_reuses_pr,
+    resumed_adopted_pr_retains_every_authority_refusal,
 );
 
 crate::scenario_table!(
     cancelled_source_repair_scenarios_02,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
     requeue_refuses_a_push_with_no_pr_open_checkpoint,
+    missing_receipt_resumable_run_names_resume_and_never_recommends_refused_or_discard,
     requeue_reports_unreadable_source_definition,
     candidate_resume_identity_refusals_name_their_predicate,
     completion_retry_cannot_requeue_under_a_different_publication_owner,
@@ -1089,7 +1108,9 @@ crate::scenario_table!(
 
 crate::scenario_table!(
     cancelled_source_repair_scenarios_04,
+    footprint_held_resume_before_a_commit_keeps_the_pull_request,
     footprint_held_resume_keeps_the_preserved_publication,
+    source_repair_hold_blocks_only_an_in_progress_task,
     deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn,
 );
 
@@ -1152,7 +1173,10 @@ crate::scenario_table!(
     completion_requeues_under_base_wait_before_asking_recovery,
     expired_published_base_wait_settles_through_its_options,
     published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
+    shown_wait_advice_is_dropped_when_the_task_leaves_blocked_mid_read,
     push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidance,
+    dismiss_of_a_wait_review_closed_mid_press_reports_the_request_state,
+    resident_dismiss_of_a_published_wait_review_is_refused_without_a_forge_read,
 );
 
 crate::scenario_table!(
@@ -1218,12 +1242,23 @@ crate::scenario_table!(
     resident_completion_quota_scenarios,
     resident_resumes_expired_core_hold_once,
     resident_quota_recovery_respects_operator_decisions,
+    declined_quota_record_holds_the_run_without_a_record,
+    source_repair_observation_holds_adapt_guidance,
 );
 
 crate::scenario_table!(
     drain_completion_quota_scenarios,
     drain_resumes_an_unsent_merge_after_its_reset_and_lands,
     drain_recovery_stops_when_the_head_or_base_changes,
+);
+
+crate::scenario_table!(
+    recorded_publication_heads,
+    adopting_run_refuses_a_head_it_did_not_record,
+    resumed_run_accepts_only_a_head_its_delivery_recorded,
+    failure_handoff_push_counts_only_once_the_push_step_records_it,
+    settled_wait_does_not_refuse_a_later_recorded_repair,
+    unsettled_wait_refuses_a_later_head,
 );
 
 crate::scenario_table!(

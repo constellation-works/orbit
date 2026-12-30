@@ -10,6 +10,7 @@
 //! Each kind has one rule, read for its items and for a gap in its source, so
 //! a gap never names a narrower party than the items it could hide.
 
+use orbit_common::governance::attention::host::host_unhealthy;
 use orbit_types::record::NoticeKind;
 use orbit_types::tool::{AttentionAwaits, AttentionDegraded, AttentionItem, AttentionKind};
 use orbit_types::workflow::DeliveryRefusal;
@@ -21,6 +22,9 @@ use crate::app::task::MergeSettlementRefusalCode;
 /// The detail key set on an item carrying an open decision for the operator.
 pub(super) const DECISION_AWAITS_OPERATOR: &str = "decision_awaits_operator";
 
+/// The detail key naming the operator act a `settlement_refused` item waits on.
+pub(super) const OPERATOR_ACT: &str = "operator_act";
+
 /// How the items of one kind get their value.
 enum Rule {
     /// Every item of the kind waits for this party.
@@ -29,9 +33,20 @@ enum Rule {
     ByDetail(fn(&Value) -> AttentionAwaits),
 }
 
-/// Whether a failing host check is a sign-in only a person can do.
+/// Whether a failing host check is a sign-in or credential edit only a person
+/// can do.
 pub(super) fn is_sign_in_check(check: &str) -> bool {
-    check == "github-auth" || check == "claude-worker-token" || check.starts_with("provider-auth")
+    matches!(
+        check,
+        "github-auth" | "claude-worker-token" | "env-pass-dropped"
+    ) || check.starts_with("provider-auth")
+}
+
+/// Whether a failing host check leaves work standing until someone acts: every
+/// error, the pull drain that ended on a protocol skew, and pull settlements
+/// no timer delivers.
+pub(super) fn check_stops_work(check: &str, status: &str) -> bool {
+    status == "error" || matches!(check, "pull-protocol" | "pull-settlements")
 }
 
 /// Who `item` waits for.
@@ -98,10 +113,17 @@ fn rule(kind: AttentionKind) -> Rule {
         }),
         K::MergeSettlementRefused => ByDetail(|detail| {
             match serde_json::from_value::<MergeSettlementRefusalCode>(detail["code"].clone()) {
-                Ok(MergeSettlementRefusalCode::SettlementRefused) => Agent,
+                Ok(MergeSettlementRefusalCode::SettlementRefused)
+                    if detail[OPERATOR_ACT].is_null() =>
+                {
+                    Agent
+                }
                 Ok(
-                    MergeSettlementRefusalCode::UnmetCriteriaHeld
-                    | MergeSettlementRefusalCode::UnverifiedMergedHead,
+                    MergeSettlementRefusalCode::SettlementRefused
+                    | MergeSettlementRefusalCode::UnmetCriteriaHeld
+                    | MergeSettlementRefusalCode::UnverifiedMergedHead
+                    | MergeSettlementRefusalCode::NotApproved
+                    | MergeSettlementRefusalCode::ApprovalInsufficient,
                 )
                 | Err(_) => Operator,
             }
@@ -140,21 +162,6 @@ fn rule(kind: AttentionKind) -> Rule {
     }
 }
 
-/// A doctor result waits for an agent only when every failing check is a
-/// warning and none is a sign-in. Any other host condition, such as an
-/// unreachable host, needs a person.
-fn host_unhealthy(detail: &Value) -> AttentionAwaits {
-    // Errors are listed first, so the capped list shows any error.
-    let warnings_only = detail["checks"]
-        .as_array()
-        .is_some_and(|checks| checks.iter().all(|check| check["status"] == "warning"));
-    if detail["cause"] == "doctor" && warnings_only && detail["sign_in_needed"] == false {
-        AttentionAwaits::Agent
-    } else {
-        AttentionAwaits::Operator
-    }
-}
-
 /// Approvals, completion holds and review budgets are the operator's; a held
 /// delivery depends on what refused it.
 fn review_waiting(detail: &Value) -> AttentionAwaits {
@@ -189,6 +196,7 @@ fn delivery_refusal(refusal: DeliveryRefusal) -> AttentionAwaits {
         | R::TaskNotPromotable
         | R::CompletionConflict
         | R::CompletionHeld
+        | R::TaskHeld
         | R::RequirementsUnsatisfied
         | R::CompletionBudgetExpired
         | R::MergeInProgress

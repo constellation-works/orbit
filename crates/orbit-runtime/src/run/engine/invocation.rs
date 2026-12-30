@@ -401,6 +401,7 @@ impl Stored {
             .iter()
             .map(|fact| InvocationSpend {
                 job_run_id: fact.job_run_id.clone(),
+                follower_reported: fact.follower_reported,
                 activity_id: fact.activity_id.clone(),
                 ts: fact.ts,
                 task_ids: fact.task_ids.clone(),

@@ -82,14 +82,15 @@ An explicit list replaces the earlier layer's list; `[]` disables reclamation. `
 
 ## How scheduled and admission reclamation work
 
-The scheduled `worktree_gc_pipeline` reclaims declared output from every
-retained terminal worktree on each full sweep, including failed, blocked and
+The scheduled `worktree_gc_pipeline` performs a full sweep, reclaiming declared
+output from every retained terminal worktree, including failed, blocked and
 review candidates, except a kept interrupted rebase. Its in-tree output stays
-with the checkout while that rebase worktree is retained. Explicit
-`orbit gc worktrees --reclaim` is output-only and still reclaims eligible
-declared paths from an interrupted-rebase worktree while keeping the checkout.
-The age floor applies only to whole-worktree removal; other retained terminal
-output can be reclaimed immediately.
+with the checkout while that rebase worktree is retained. To reclaim only
+declared output from one kept interrupted rebase while keeping its checkout and
+rebase state, use the run-scoped preview and confirmation commands in
+[Interrupted rebases](#interrupted-rebases). The age floor applies only to
+whole-worktree removal; other retained terminal output can be reclaimed
+immediately.
 
 When `reclaim_below_free_mib` is set, actual admission checks free space beneath the state directory and visits oldest terminal worktrees with declared output first, stopping once the threshold is met.
 
@@ -228,9 +229,20 @@ A detached worktree in a rebase is eligible only when Git's rebase metadata
 names a local branch and the same settlement and worker gates pass. A detached
 checkout without that metadata stays `skipped:branch_unknown`. On a full
 sweep, a kept interrupted rebase retains its ignored output, including while
-its task remains unsettled. Explicit output-only
-`orbit gc worktrees --reclaim` (`--target-only`) still reclaims eligible
-declared paths while keeping the checkout and rebase state.
+its task remains unsettled. For output-only reclamation, pass `--run <id>` to
+`orbit gc worktrees --reclaim` (`--target-only`) to preview eligible declared
+paths for that run while keeping its checkout and rebase state. Without
+`--run`, the command considers all eligible terminal worktrees and eligible
+host validation targets in the workspace. Review the preview, then add
+`--confirm` to apply the output-only reclamation for the same run:
+
+```bash
+orbit gc worktrees --reclaim --run <id>
+```
+
+```bash
+orbit gc worktrees --reclaim --run <id> --confirm
+```
 
 With dirty rescue enabled, a full sweep that removes the worktree saves a
 separate `rebase_ref` under `refs/orbit/rebase-recovery/`, instead of using the
@@ -242,6 +254,69 @@ versions and edits as well as the branch's unpublished commits. A dry run
 reports `would_remove` without creating the ref.
 
 Inspect the reported ref with `git show <ref>:<path>` for working content, `git show <ref>^2` for the original branch, or `git show <ref>^<stage-parent>:<path>` for an index version (parent 3 is stage 0, through parent 6 for stage 3). This is a recovery snapshot, not a resumable rebase. Keep the ref until its content is no longer needed; delete it explicitly with `git update-ref -d <ref>` when finished. If the snapshot cannot preserve the candidate or changes during collection, GC retains the worktree. In particular, an ignored path in the index keeps it: a scratch index could miss that path’s separate working version.
+
+A rebase run with `--autostash` puts the staged and unstaged edits aside before
+it starts, and records them only in a file under the rebase state directory.
+Collection saves that stash commit as the recovery ref's parent 7 (and a second
+one as parent 8, should both backends have left a file). To get the edits back, check out the original branch commit and apply it with its index:
+
+```bash
+git worktree add --detach <directory> '<ref>^2'
+```
+
+```bash
+git -C <directory> stash apply --index '<ref>^7'
+```
+
+`skipped:autostash_unsaved` keeps a worktree whose put-aside edits are not
+proven saved: the state file is not a short regular file that can be read, it
+does not name a complete commit,
+or the worktree is back on a branch while the file remains. `detail` says which.
+For a worktree back on its branch, run `git rebase --quit` in it: Git moves the
+edits to the stash list, which the repository keeps, and the next sweep can
+collect the worktree.
+
+### Interrupted merges
+
+`git merge --autostash` records the edits it put aside only in
+`MERGE_AUTOSTASH`, and `git gc` can expire that commit even while the worktree
+stands. A settled worktree holding the file is kept as
+`skipped:autostash_unsaved`, and a deleting sweep saves the commit under
+`refs/orbit/autostash/<commit>`. Run `git merge --abort` in it to reapply the
+edits, or `git merge --quit` to move them to the stash list; the next sweep can
+then collect it.
+
+### Kept worktrees
+
+Another reason can keep a settled worktree before or after these cases: a Git
+lock, a parked task's live claim, or a sweep that rescues no dirty candidate.
+A deleting sweep still saves the commit of any put-aside edits under
+`refs/orbit/autostash/<commit>` and reports it in `recovery`. The action, its
+reason and the lock do not change. A state file that cannot be proven saved is
+named in `detail`. Restore with `git worktree add --detach <directory>
+'<ref>^1'` and `git -C <directory> stash apply --index '<ref>'`.
+
+### Checkouts deleted by hand
+
+Any `git worktree prune` drops the entry of a deleted checkout, with the edits
+a rebase or merge put aside there. Every sweep looks for such entries first,
+whatever `--run` names:
+
+- A deleting sweep saves each commit under `refs/orbit/autostash/<commit>` and
+  reports `saved_autostash`; a dry run reports `would_save_autostash`. The
+  entry can then be pruned. Restore with
+  `git worktree add --detach <directory> '<ref>^1'` and
+  `git -C <directory> stash apply --index '<ref>'`.
+- Edits that cannot be proven saved report `skipped:autostash_unsaved`, and a
+  deleting sweep locks the entry against every prune. Recover what it holds,
+  then delete its `locked` file.
+
+An entry whose `gitdir` record does not lead to a file counts as deleted too.
+A prune that runs before the first sweep still drops the entry.
+
+Collection reads these files, `head-name`, `orig-head` and the lock reason
+without following a link to the file or its directory, without blocking, and
+only when short.
 
 ### Restore from a rescue patch and manage patch storage
 

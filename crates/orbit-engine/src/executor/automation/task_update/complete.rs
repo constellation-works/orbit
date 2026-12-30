@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
+use crate::executor::automation::vcs;
 use crate::executor::automation::vcs::{
     ChangedPaths, evaluate_completion_hold, record_completion_hold, record_met_by_pipeline,
     record_unmet_criteria_hold, unmet_criteria_settlement,
@@ -162,7 +163,7 @@ pub(in crate::executor::automation) fn complete_tasks<
                 note: Some(authorization.to_string()),
                 status_decision: status_decision.clone(),
                 agent: None,
-                model: crate::executor::automation::vcs::ship_done_attribution(task),
+                model: vcs::ship_done_attribution(task),
                 calling_run_id: Some(run_id.to_string()),
             },
         )?;

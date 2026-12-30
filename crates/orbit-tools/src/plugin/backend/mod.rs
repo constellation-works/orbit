@@ -9,6 +9,7 @@
 
 mod brokered;
 mod execution;
+mod file_guard;
 mod followed_program;
 mod launch;
 mod model;
@@ -33,12 +34,13 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::Arc;
 
-use super::callback::{PLUGIN_CALLBACK_FD, PLUGIN_HOST_ROUTE_FD, PluginCallbackSession};
+use super::callback::PluginCallbackSession;
 use super::loader::physical_with_missing_tail;
 use crate::context::{BrokeredCaller, PluginProgramGrants};
 use crate::program_policy::enforce_program_allowlist;
 use crate::{TIMEOUT_SLOW_MS, ToolContext};
 
+pub use self::file_guard::*;
 pub use self::model::*;
 pub(crate) use self::model::{
     plugin_grant_witness_relative, plugin_program_links_relative, refuse_wildcard_write_folder,

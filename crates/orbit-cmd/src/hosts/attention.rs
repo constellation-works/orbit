@@ -28,6 +28,9 @@ use std::sync::Arc;
 
 use crate::registry_runtime::{RegisteredRuntimeFactory, ResolvedWorkspaceSelection};
 
+/// The largest public page `orbit.attention` serves.
+const ATTENTION_MAX_LIMIT: usize = 500;
+
 /// Host coordinates for an unbound local `orbit.attention` read.
 pub struct LocalAttentionHost<'a> {
     /// Entry snapshot for selector resolution.
@@ -259,10 +262,14 @@ pub fn federated_attention_client(
 ///
 /// `operator_session` chooses whether the read runs with the Operator
 /// capability (including runtime and host-health sources) or Agent capability.
+///
+/// `awaits` keeps the items that wait for that party, read up to the largest
+/// public page so a reader gets all of them, with a summary of the others.
 pub fn attention_read(
     global_root: &Path,
     env: &Env,
     workspace: Option<&str>,
+    awaits: Option<&str>,
     operator_session: bool,
 ) -> Result<Value, OrbitError> {
     let authority = if operator_session {
@@ -277,7 +284,7 @@ pub fn attention_read(
         process_machine_id: identity.process_machine_id.clone(),
         process_machine_name: identity.process_machine_name.clone(),
     });
-    let input = attention_input(workspace);
+    let input = attention_input(workspace, awaits);
     let (client, has_remotes) = federated_attention_client(
         global_root,
         env,
@@ -357,9 +364,14 @@ fn open_any_active_local_core<C>(
     Err(first_error.unwrap_or_else(no_workspace_error))
 }
 
-fn attention_input(workspace: Option<&str>) -> Value {
-    match workspace.map(str::trim).filter(|value| !value.is_empty()) {
+fn attention_input(workspace: Option<&str>, awaits: Option<&str>) -> Value {
+    let mut input = match workspace.map(str::trim).filter(|value| !value.is_empty()) {
         None | Some("all") => json!({ "all": true }),
         Some(selector) => json!({ "workspace": [selector] }),
+    };
+    if let Some(awaits) = awaits {
+        input["awaits"] = json!([awaits]);
+        input["limit"] = json!(ATTENTION_MAX_LIMIT);
     }
+    input
 }

@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: Canonical Audit Actor Identity"
 tags: ["auditability"]
-last_validated: 2026-10-29
+last_validated: 2026-12-28
 created_date: 2026-08-16
 ---
 
@@ -16,9 +16,9 @@ uses current model names as examples of each kind, not as a copy of that sample:
 |---|---|
 | agent family | `codex`, `claude`, `gemini`, `grok`, `muse` |
 | model string | `claude-opus-5-5`, `gpt-6-luna`, `opus`, `sonnet`, `claude-sonnet-5` |
-| system / synthetic | `admin`, `hook` |
-| unattributed | `unknown`, `unverified`, `agent` |
-| human | `human` |
+| system / synthetic | `admin`, `system`, `program:clock`, `program:drain`, `program:run-worker`, `hook` |
+| unattributed | `unknown`, `unverified`, `unidentified`, `agent` |
+| human | `human`, `operator` |
 
 Two defects follow. **Granularity split**: `claude`, `opus`, and `claude-opus-5-5` are one
 actor recorded at three grains, so every per-agent denominator is split across rows that
@@ -64,9 +64,11 @@ carry `id = "claude"` while `model` keeps the finer grain retrievable.
 `canonical_actor_for_role_label` resolves in this order:
 
 1. Blank label → unattributed `unknown`.
-2. A known non-agent alias — `admin` and `system` → system, `hook` → hook, `human` →
-   human, `unknown` / `unverified` / `agent` → unattributed. Each keeps its own `id`, so
-   distinct diagnostics stay distinct.
+2. A known non-agent alias — `admin` and `system` → system, `program:<name>` (non-empty
+   name) → system with `id = "program:<name>"`, `hook` → hook, `human` and `operator` →
+   human, `unknown` / `unverified` / `unidentified` / `agent` (and a bare `program` or
+   empty `program:`) → unattributed. Each keeps its own `id`, so distinct diagnostics stay
+   distinct.
 3. A bare agent family name (`claude`) → agent with no model recorded.
 4. A model string whose family is inferable via `identity::agent_from_model`
    (`claude-opus-5-5`, `opus`, `fable-5.1`, `gpt-6-luna`), or a shorthand in the
@@ -90,11 +92,41 @@ silent reinterpretation of history.
 
 Bump the version when a label's canonical resolution changes — a new alias, a re-kinded
 label, a corrected family. Do **not** bump it for a model that an existing rule already
-resolves. A bump requires a new append-only ledger migration with its own private
-backfill helper, which re-derives exactly the rows whose stamped version is not current.
+resolves. When rows already stored must read differently in aggregates, the bump also
+takes a new append-only ledger migration with its own private backfill helper, which
+re-derives exactly the rows whose stamped version is not current. Otherwise stored rows keep
+the classification and version they were written with.
 The shipped v16 and v18 helpers are private to their versions; their current domain-map
 calls remain valid because they stamp the derivation version on every affected row. Map history: v2 (migration v18 `audit_actor_alias_v2`) promoted `fable`
-from a shorthand alias to a family rule so versioned Fable labels resolve to `claude`; v3 registers `muse` as a canonical family, so `muse` and `muse-*` labels resolve to the `muse` family (vendor `meta`).
+from a shorthand alias to a family rule so versioned Fable labels resolve to `claude`; v3 registers `muse` as a canonical family, so `muse` and `muse-*` labels resolve to the `muse` family (vendor `meta`); v4 classifies `unidentified` as unattributed, `operator` as human, and `program:<name>` as system. It has no migration: no reader needs the
+older rows re-derived, so they keep what they were written with.
+
+## Process Attribution Cases
+
+`ActorIdentity::from_env` (`crates/orbit-runtime/src/base/actor.rs`) and `Host::session_record_actor` (`crates/orbit-runtime/src/run/record_actor.rs`) record callers in this precedence order:
+
+| Caller signal | Recorded label (`by` / `created_by`) | `RecordActor.actor_kind` | `audit_events.role` | Extra detail |
+|---|---|---|---|---|
+| `ORBIT_AGENT_NAME` / `ORBIT_AGENT_MODEL` (or CLI `--model`) | canonical agent family (`claude`, `codex`, …) | `agent_session` (or `job_run` in a run) | canonical family | `provider`, `model` |
+| Agent envelope without a canonical identity | `unknown` | `unknown` | `unknown` | tracing warning |
+| Orbit's own processes (clock tick, drain, run worker) | `program:clock`, `program:drain`, `program:run-worker` | `routine` | `program:<name>` | — |
+| `ORBIT_ACTOR=program:<name>` (non-empty `<name>`) | `program:<name>` | `routine` | `program:<name>` | — |
+| `ORBIT_ACTOR=<name>` (other non-empty value) | `<name>` | `human` | `human` | — |
+| `ORBIT_OPERATOR=1` (outside an agent envelope) | `operator` | `human` (`human:<user>` when OS user is set) | `operator` | — |
+| Interactive terminal (`stdin` and `stderr` are TTYs) | `human:<user>` | `human` | `human` | `unknown` if no OS user is set |
+| No terminal and no name | `unidentified` | `unknown` | `unidentified` | `RecordActor.os_user = <user>`; mutating CLI commands print one line on stderr showing how to name the caller |
+
+### Whether a stored label is a person's
+
+One rule, `is_human_attributed_task_actor` (`crates/orbit-types/src/task/model/support.rs`), answers it: the label is not automation, not unattributed, not the precedent actor and not an `application` label. So `unidentified` and `unknown` are never a person, and `program:<name>` is automation. Old entries are not rewritten.
+
+- **Writes.** A pilot admission decision or a post-deploy result that would be stored under a label that names no person is refused, with the way to give a name, and nothing is stored. Operator authority still comes from the caller's capabilities; the label only decides whether the record can be read.
+- **Replay and triage.** Hold replay, pilot-warning triage and the post-deploy readers apply the same rule, so a stored decision either releases its hold everywhere or nowhere.
+- **Stored creators.** A resident does not archive a task whose creator is `program:<name>`: a person's `ORBIT_ACTOR=program:<name>` once counted as that person's, and the record does not say which rule wrote it.
+- **Headless dashboard.** A request over an operator session on a server with no terminal and no name records `human:<user>`. A request without operator capability stays `unidentified`.
+- **Headless dashboard with no OS user.** Such a server resolves to `unknown`, and an operator session does not name it. There a write under that name that needs a person is refused, and `ORBIT_ACTOR` on the server is the way out. Resident and seat controls still record, as `unknown` with `human_actor` false. The comment form signs with its own author.
+
+Checks that ask only whether someone other than automation acted, such as recovery's look for a later operator touch, count `unidentified` as such an act, which stops the automated step.
 
 ## Persistence
 

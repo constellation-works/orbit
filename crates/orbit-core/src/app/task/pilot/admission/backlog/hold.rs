@@ -2,10 +2,9 @@
 
 use orbit_common::OrbitError;
 use orbit_store::contract::TaskRow;
-use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
     ArtifactManifestFileV2, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskOsRequirement,
-    TaskStatus,
+    TaskStatus, is_human_attributed_task_actor,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -25,8 +24,9 @@ use crate::app::task::pilot::admission::holds::{
 };
 use crate::app::task::pilot::criteria_label;
 use crate::app::task::pilot::explicit_owner_host_criteria;
-use crate::app::task::pilot::feasibility::feasibility_rules_current;
-use crate::app::task::pilot::feasibility::sandboxed_git_metadata_warning;
+use crate::app::task::pilot::feasibility::{
+    claimed_decision_route_warning, feasibility_rules_current, sandboxed_git_metadata_warning,
+};
 use crate::app::task::pilot::is_no_diff_task;
 use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::pilot::post_deploy::requirements_from_audit;
@@ -350,6 +350,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
             // that instruction in place.
             if let Some(hold) = hold
                 && (sandboxed_git_metadata_warning(assessment).is_some()
+                    || claimed_decision_route_warning(assessment).is_some()
                     || hold.material == host_operational_material(task))
                 && !operator_resolved(
                     &task_history,
@@ -604,8 +605,7 @@ fn decode_native_os_hold(hold: &Value) -> Result<NativeOsHold, PilotAuditReadErr
 /// receipt `operation_id`, releasing its duplicate and already-landed findings.
 fn operator_overrode(history: &[TaskHistoryEntry], operation_id: &str) -> bool {
     history.iter().any(|entry| {
-        !entry.by.trim().is_empty()
-            && !is_automation_actor(&entry.by)
+        is_human_attributed_task_actor(&entry.by)
             && matches!(
                 &entry.decision,
                 Some(TaskDecision::PilotAdmission { operation_id: answered, verdict, .. })

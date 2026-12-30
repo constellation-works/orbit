@@ -2,6 +2,7 @@ use super::*;
 use crate::app::port::TaskNotice;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
+use crate::app::task::what_landed::{admit_done, observe_for_done};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::context::ActorKind;
@@ -43,6 +44,9 @@ struct ApprovalRequest {
     /// The approval comes from a surface whose caller is not a proven
     /// operator, so it cannot close a human crew's task.
     unproven_caller: bool,
+    /// Whether approving a task in review must show a landing, and the reason
+    /// the caller gave why it lands nothing.
+    landing_question: Option<Option<String>>,
 }
 
 /// Move a task to backlog through the approval body when its current
@@ -128,6 +132,7 @@ pub fn approve_task_with_identity(
             guard_run_ownership: false,
             guard_open_decision: false,
             unproven_caller: false,
+            landing_question: None,
         },
     )
 }
@@ -155,6 +160,7 @@ pub(crate) fn approve_task_with_decision(
             guard_run_ownership: false,
             guard_open_decision: false,
             unproven_caller: false,
+            landing_question: None,
         },
     )
 }
@@ -169,6 +175,7 @@ pub(crate) fn approve_task_guarding_run_ownership(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
+    lands_nothing: Option<String>,
     identity: task::TaskUpdateIdentity,
 ) -> Result<Task, OrbitError> {
     let unproven_caller = !identity.is_operator();
@@ -185,6 +192,7 @@ pub(crate) fn approve_task_guarding_run_ownership(
             guard_run_ownership: true,
             guard_open_decision: false,
             unproven_caller,
+            landing_question: Some(lands_nothing),
         },
     )
 }
@@ -195,6 +203,7 @@ pub(crate) fn approve_task_for_dashboard(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
+    lands_nothing: Option<String>,
     identity: task::TaskUpdateIdentity,
 ) -> Result<Task, OrbitError> {
     let unproven_caller = !identity.is_operator();
@@ -211,6 +220,7 @@ pub(crate) fn approve_task_for_dashboard(
             guard_run_ownership: true,
             guard_open_decision: true,
             unproven_caller,
+            landing_question: Some(lands_nothing),
         },
     )
 }
@@ -281,6 +291,7 @@ pub(crate) fn approve_with_history(
             guard_run_ownership: true,
             guard_open_decision: false,
             unproven_caller: false,
+            landing_question: None,
         },
     )
 }
@@ -322,8 +333,14 @@ fn approve_task_deferring_effects(
         guard_run_ownership,
         guard_open_decision,
         unproven_caller,
+        landing_question,
     } = request;
     rt.stored().ensure_coordination_task_write_permitted()?;
+    // The forge is read before the task lock.
+    let landing = match landing_question {
+        Some(_) => observe_for_done(rt, id, Some(TaskStatus::Done))?,
+        None => None,
+    };
     let note = note.map(|value| redact_all(&value));
     refuse_resident_comment_in_transition(comment.as_deref())?;
     let comment = comment.map(|value| redact_all(&value));
@@ -360,6 +377,20 @@ fn approve_task_deferring_effects(
             );
             ensure_status_change_not_run_owned(rt.stored(), id, recovery)?;
         }
+        let mut history = history.clone();
+        if let Some(reason) = &landing_question {
+            let target = match task.status {
+                TaskStatus::Review => TaskStatus::Done,
+                _ => TaskStatus::Backlog,
+            };
+            history.extend(admit_done(
+                &task,
+                Some(target),
+                landing.as_ref(),
+                reason.as_deref(),
+                &effective_label,
+            )?);
+        }
         let implemented_by =
             implementation_label(&task, effective_label.as_str(), canonical_model.as_deref());
         if task.status == TaskStatus::Review {
@@ -386,7 +417,7 @@ fn approve_task_deferring_effects(
                     status_event: Some(PROPOSAL_APPROVED_EVENT.to_string()),
                     status_note: note.clone(),
                     status_decision: decision.clone(),
-                    append_history: history.clone(),
+                    append_history: history,
                     append_comments: append_comments.clone(),
                     expected_status: Some(vec![task.status]),
                     ..StoreTaskUpdateParams::from(TaskUpdateParams {
@@ -402,8 +433,10 @@ fn approve_task_deferring_effects(
                     implemented_by: implemented_by.clone().map(Some),
                     status_event: Some("review_approved".to_string()),
                     status_note: note.clone(),
+                    append_history: history,
                     append_comments: append_comments.clone(),
                     expected_status: Some(vec![task.status]),
+                    answers_reopening: writer == task::TaskFieldWriter::Operator,
                     ..StoreTaskUpdateParams::from(TaskUpdateParams {
                         status: Some(TaskStatus::Done),
                         ..Default::default()

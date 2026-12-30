@@ -156,6 +156,25 @@ No declaration comes from these alone:
 A plan that edits a facade without declaring it widens onto the `mod.rs`
 mid-run, as `app/resident/mod.rs` has repeatedly. Declare it up front.
 
+## Shipped skill reference companions
+
+When a plan adds, removes, renames or splits a file under
+`crates/orbit-core/assets/skills/<skill>/references/`, or moves content into
+a new reference file there, declare these three `file:` selectors:
+
+- `file:crates/orbit-core/assets/skills/<skill>/SKILL.md` (the canonical skill router)
+- `file:plugin/skills/<skill>/SKILL.md` (the generated plugin mirror)
+- `file:crates/orbit-core/src/app/skill/catalog.rs` (the embedded skill file catalog)
+
+Also declare the same three selectors when a plan adds text to a shipped skill
+Markdown file whose blob at the pinned source revision is over 15,000 bytes.
+Read the byte size with `git cat-file -s <pinned-revision>:<path>`; count bytes,
+not characters.
+
+An edit that keeps the set of skill files unchanged and touches no shipped skill
+Markdown file over 15,000 bytes at the pinned source revision declares none of
+these companions from this rule. Never predict a new reference filename.
+
 ## RuntimeHost capability triples
 
 When a plan adds a required method to, or changes a required method signature on, a `RuntimeHost` capability trait, declare three `file:` selectors with the same `<trait>` name (`dispatch`, `environment`, `lifecycle`, `recovery`, `review`):
@@ -221,9 +240,10 @@ When a plan changes only the payload fields of an existing variant:
 - declare `definition.rs` and `security/redaction/error.rs`;
 - declare `orbit_error/method.rs` when its `with_message_suffix` arm
   destructures the changed field, or when a newly added field belongs to a
-  variant that arm names field by field without `..`: the pattern (and the
-  reconstruction from it) then fails to compile (E0027) even though the arm
-  does not yet destructure the new field;
+  variant that arm names field by field without `..`: the pattern then fails
+  to compile (E0027, the pattern does not mention the new field), and the
+  reconstruction from it fails too (E0063, the initializer omits it), even
+  though the arm does not yet destructure the new field;
 - declare `classification.rs` when `wire_code`, `wire_details` or another
   classifier in it changes, or when it constructs or destructures the changed
   variant's fields: its constructors (e.g. `host_registry`, `not_found`,

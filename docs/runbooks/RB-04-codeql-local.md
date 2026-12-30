@@ -52,6 +52,12 @@ Run CodeQL locally before handoff only when the agent guide requires it:
 
 For a code-scanning repair, check the identified rule at every affected location. In the other cases, run a relevant Rust query or suite.
 
+For a security-tagged delivery that changes no Rust source, the choice of a sufficient single query is pending [the security owner's decision](#non-rust-security-query-decision). The local CodeQL requirement still applies.
+
+### Non-Rust security query decision
+
+Decision `dr-33633f5bf46b99e8` on task `ORB-42896` is open. Inspect it with `orbit decision show dr-33633f5bf46b99e8` before selecting the query; until it is answered, use the existing relevant-query-or-suite rule above.
+
 ## Check what you need first
 
 Use an existing CodeQL bundle, which is the CodeQL CLI plus its Rust query packs. You also need `rustup` and Cargo proxies on `PATH`. The script does not install CodeQL or global toolchains.
@@ -74,15 +80,15 @@ A rule the local bundle does not offer cannot be confirmed at all. The code-scan
 
 ### Pick the extractor toolchain
 
-The default extractor toolchain is **Rust 1.99.0 plus rust-src**, confirmed for CodeQL **2.27.5**. It is separate from the repository's build toolchain.
+The script selects **Rust 1.97.0 plus rust-src** for CodeQL **2.27.1**, and **Rust 1.99.0 plus rust-src** for **2.27.5**. It is separate from the repository's build toolchain.
 
-For another bundle, inspect its extractor's requested version and pass `--toolchain <version>`. Do not substitute the host's installed stable version.
+For an unknown bundle, the script stops before extraction; inspect its extractor's requested version and pass `--toolchain <version>`. An explicit toolchain always takes precedence. Do not substitute the host's installed stable version.
 
 ## Run the query once per delivery
 
 Run the script once per delivery, after the last Rust change, against the final candidate. A run takes minutes, plus any wait for a [slot](#share-the-host-with-other-runs).
 
-1. Run it in the foreground with a timeout of at least 45 minutes. An interrupted run leaves no SARIF (the results file CodeQL writes) and must start over.
+1. Run it in the foreground with a timeout of at least 45 minutes. On a busy host the full suite exceeded one hour, reaching 12 of 39 queries after about 51 minutes. Allow more time. An interrupted run leaves no SARIF (the results file CodeQL writes) and must start over.
 2. Read the `results.sarif` of that run. Do not run again to read it.
 3. Run again only when Rust sources, the CodeQL configuration or model extensions change, the run failed, or the review needs another query.
 4. An identical invocation [reuses](#reuse-an-earlier-passing-run) the passing run instead of repeating it.
@@ -107,7 +113,7 @@ Each run creates a fresh `codeql-rust-local.*` directory under `$ORBIT_SCRATCH_D
 
 | File | What it holds |
 |---|---|
-| `toolchain.log` | Preparation of the pinned toolchain and rust-src, or the line recording that the verified host cache was used and no rustup install ran. |
+| `toolchain.log` | Preparation of the pinned toolchain and rust-src (cached, fallback, or `--run-scoped-toolchain`), or the line recording that the verified host cache was used and no rustup install ran. |
 | `codeql-config.yml` | The effective configuration used for extraction. |
 | `extraction.log`, `extraction-problems.log`, `codeql-logs/`, `database/log/` | Extraction evidence, including extractor-only warnings. |
 | `database/src.zip` | Every extracted source file. |
@@ -184,7 +190,7 @@ Before preparing anything, the script builds the run's reuse key from:
 - the [source identity](#know-what-counts-as-a-source);
 - the effective configuration;
 - the query selector string;
-- the toolchain version and `codeql version`;
+- the toolchain version, the requested toolchain mode (default or `--run-scoped-toolchain`), and `codeql version`;
 - the `CODEQL_*`, `RUSTFLAGS`, `RUSTDOCFLAGS` and Cargo build, profile and target variables, other than those the script overrides.
 
 For a reusable selector, a passing run writes the key to `inputs.sha256`. A run whose checkout changed while it was active [fails](#check-that-the-sources-held-still), so it is never reused.
@@ -299,6 +305,15 @@ Each run holds a shared lock on the toolchain until it exits, so a reinstall nev
 The cache may not be creatable or writable, and may hold no valid toolchain. That happens with a reviewer profile without the cache grant, or [owner fulfilment](#fulfil-codeql-evidence-as-the-owner) on a cold host.
 
 The run says so and installs into its own `rustup/`, as every run did before the cache. A valid cached toolchain is used read-only in those sandboxes.
+
+### Choose a run-scoped toolchain
+
+Pass `--run-scoped-toolchain` to skip reading, verifying, and writing `$ORBIT_CODEQL_CACHE_DIR/rust-<version>/` even when the host cache is cold and writable. The script installs the pinned toolchain and `rust-src` into `<run_dir>/rustup` and records the choice in `toolchain.log`.
+
+- **Permissions:** Use this mode when a managed worker is not authorized to mutate the shared host toolchain cache but may install into its own run scratch. It never writes to `~/.rustup` or any global toolchain storage. If the run-scoped install fails or `rustup` is unavailable, the command fails clearly before running any query and never falls back to the shared cache or reports valid evidence.
+- **Concurrency:** Host slot lock coordination under `$ORBIT_CODEQL_CACHE_DIR/slots/` (including reading `$ORBIT_CODEQL_CACHE_DIR/slot-count` and migrating a legacy count file) stays active. If the slot locks cannot be opened, the run warns and proceeds without one as usual. Run-scoped installs run outside the slot and do not share the toolchain cache lock, so concurrent runs each pay the install cost in their own scratch.
+- **Reuse:** The reuse key includes the requested toolchain mode (`default` vs `run-scoped`). A passing default-mode run in the same scratch directory is not reused by `--run-scoped-toolchain` (and vice versa), so an explicit run-scoped invocation still prepares its run-scoped toolchain and fails clearly with no passing evidence if installation is unavailable. A matching passing run in the same mode is reused unless `--fresh` is passed.
+- **Cleanup and requirements:** A passing run removes `<run_dir>/rustup` with the other build scratch; a failing run keeps it for diagnosis. The local CodeQL requirement itself is unchanged. Built-in [owner fulfilment](#fulfil-codeql-evidence-as-the-owner) keeps its existing admitted command shape (`--ram`, `--toolchain`, and one query selector) and does not pass `--run-scoped-toolchain`; it already mounts the host cache read-only.
 
 ## Share the host with other runs
 
@@ -608,6 +623,7 @@ python3 scripts/codeql/test-codeql-rust-local.py
 They also cover these cases:
 
 - toolchain cache reuse, reinstall and fallback;
+- explicit `--run-scoped-toolchain` on a cold writable cache (unchanged shared toolchain cache, retained host slot coordination, default-mode cache reuse, failure without evidence when run-scoped install is unavailable, and cross-mode reuse separation between default and run-scoped runs);
 - a third run queueing for two slots;
 - the thread count;
 - pack selector reuse;

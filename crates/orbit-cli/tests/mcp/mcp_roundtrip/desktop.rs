@@ -13,6 +13,21 @@ fn desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinati
     assert!(id.starts_with("TST-"), "public task ID: {created}");
     assert_eq!(created["workspace"], selector);
     assert_eq!(created["snapshot"]["task"]["status"], "proposed");
+    let other = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "workspace": selector,
+            "model": "codex",
+            "request_id": "desktop-other-task",
+            "title": "Maple other",
+            "description": "Search control row",
+            "acceptance_criteria": ["It remains outside the matching search"]
+        }),
+    );
+    let other_id = other["snapshot"]["task"]["id"]
+        .as_str()
+        .expect("other task ID");
+    assert_ne!(other_id, id);
     drop(client);
     let mut client = workspace.serve_with_args(&["--toolset", "runs"]);
     let replay = client.call_tool_ok("orbit_task_add", create.clone());
@@ -228,6 +243,29 @@ fn desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinati
     let list = client.call_tool_ok("orbit_task_list", json!({"workspace":selector,"view":"bounded","search":"Desktop","status":"proposed","limit":1}));
     assert_eq!(list["total"], 1);
     assert_eq!(list["items"][0]["id"], id);
+
+    let key_search = client.call_tool_ok(
+        "orbit_task_list",
+        json!({"workspace":selector,"view":"bounded","search":id,"status":"proposed","limit":10}),
+    );
+    assert_eq!(key_search["total"], 1, "{key_search}");
+    assert_eq!(key_search["items"][0]["id"], id, "{key_search}");
+
+    let ordinary_search = client.call_tool_err(
+        "orbit_task_list",
+        json!({"workspace":selector,"search":"Desktop"}),
+    );
+    assert_eq!(
+        ordinary_search["code"], "invalid_input",
+        "{ordinary_search}"
+    );
+    let ordinary_message = ordinary_search["message"].as_str().unwrap_or_default();
+    assert!(
+        ordinary_message.contains("search")
+            && ordinary_message.contains("view: bounded")
+            && ordinary_message.contains("workspace"),
+        "ordinary search refusal must direct callers to the bounded view and workspace: {ordinary_search}"
+    );
 
     let default_list = stdout_json(&workspace.tool_ok("orbit.task.list", json!({})));
     assert!(
@@ -769,7 +807,7 @@ fn auto_task_mint_parity_across_cli_plain_mcp_and_acknowledged_mcp() {
     assert!(cli_json.get("schema_version").is_none(), "{cli_json}");
 }
 
-fn desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates() {
+fn desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates() -> bool {
     let workspace = McpWorkspace::init();
     let selector = workspace.work.to_str().unwrap();
     let mut client = workspace.serve();
@@ -887,6 +925,12 @@ fn desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates(
         defaulted["snapshot"]["task"]["crew"], default_crew,
         "clearing the crew reverts the task to its default: {defaulted}"
     );
+    if crate::confined_answer::defer_confined_answer(
+        "mcp_roundtrip::desktop::desktop_governance_and_bounded_reads",
+    ) {
+        return false;
+    }
+
     orbit_ok(
         McpWorkspace::orbit_command(&workspace.work, &workspace.home)
             .env("ORBIT_OPERATOR", "1")
@@ -977,6 +1021,7 @@ fn desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates(
     let refused = operator.call_tool_ok("orbit_task_update", reused);
     assert_eq!(refused["mutation_applied"], false, "{refused}");
     assert_eq!(refused["refusal"]["code"], "desktop_validation_refused");
+    true
 }
 
 /// [ORB-27767] A guarded task comment takes the same resident-record admission
@@ -1424,24 +1469,35 @@ fn desktop_governance_and_bounded_reads() {
     for (name, check) in [
         (
             "desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates",
-            desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates as fn(),
+            desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates
+                as fn() -> bool,
         ),
         (
             "bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history",
-            bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history as fn(),
+            (|| {
+                bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history();
+                true
+            }) as fn() -> bool,
         ),
         (
             "full_run_show_signals_incomplete_progress_past_the_lifecycle_window",
-            full_run_show_signals_incomplete_progress_past_the_lifecycle_window as fn(),
+            (|| {
+                full_run_show_signals_incomplete_progress_past_the_lifecycle_window();
+                true
+            }) as fn() -> bool,
         ),
         (
             "guarded_comments_apply_resident_admission_and_replay_plain_comments",
-            guarded_comments_apply_resident_admission_and_replay_plain_comments as fn(),
+            (|| {
+                guarded_comments_apply_resident_admission_and_replay_plain_comments();
+                true
+            }) as fn() -> bool,
         ),
     ] {
         tracing::info!(case = name, "MCP contract row");
-        check();
-        orbit_common::test_env::record_scenario_pass(name);
+        if check() {
+            orbit_common::test_env::record_scenario_pass(name);
+        }
     }
 }
 

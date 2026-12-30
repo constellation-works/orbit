@@ -1,10 +1,13 @@
 //! Cancelling a run also stops the child process of its step.
 
-use orbit_common::process::identity::process_is_alive;
+use orbit_common::process::identity::{
+    ProbeOutcome, probe_process_start_identity, process_is_alive,
+};
 use orbit_common::test_env::create_fixture_fifo;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read as _};
 use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::process::CommandExt as _;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -52,12 +55,15 @@ echo $$ > "$MARKS/leader"
 (trap '' TERM; echo up >&3; exec /bin/cat "$MARKS/hold")
 echo not reached"#;
 
-/// A child that writes `cleaned` when SIGTERM ends it.
+/// A child that writes `cleaned` when SIGTERM ends it. It keeps reading `hold`
+/// after `cat` exits so a signal sent to `cat` first cannot let it finish
+/// before its own SIGTERM arrives.
 const POLITE: &str = r#"trap 'echo done > "$MARKS/cleaned"; exit 0' TERM
 exec 3>"$MARKS/alive"
 echo up >&3
 /bin/cat "$MARKS/hold" &
-wait"#;
+wait
+read _ < "$MARKS/hold""#;
 
 /// What a step's child shares with the test.
 struct Marks {
@@ -112,6 +118,20 @@ impl Marks {
     }
 }
 
+/// Kill and reap a spawned child on drop, including unwinding assertions.
+struct ChildCleanup(Option<std::process::Child>);
+
+impl Drop for ChildCleanup {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+        }
+    }
+}
+
 fn orbit(fx: &Fixture, args: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
     clear_std_authority(&mut command);
@@ -135,7 +155,7 @@ fn start_job(fx: &Fixture, job: &str, step: &str, marks: &Marks) -> String {
              \x20 kind: workflow\n  steps:\n    - id: step\n{step}"
         ),
     );
-    let started = orbit(fx, &["job", "run", job])
+    let started = orbit(fx, &["run", "job", job])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -274,6 +294,33 @@ fn cancel_stops_the_child_of_a_script_step() {
         (
             "a_program_that_outlives_its_script_is_stopped",
             a_program_that_outlives_its_script_is_stopped,
+        ),
+    ]);
+}
+
+#[test]
+fn cancel_stops_the_child_of_an_agent_step() {
+    if !isolated_run_observation(
+        "run_observation::cancel_children::cancel_stops_the_child_of_an_agent_step",
+    ) {
+        return;
+    }
+    run_outcome_rows(&[
+        (
+            "a_program_that_outlives_its_agent_is_stopped",
+            a_program_that_outlives_its_agent_is_stopped as fn(&Fixture) -> RowOutcome,
+        ),
+        (
+            "an_agent_that_ignores_sigterm_is_stopped",
+            an_agent_that_ignores_sigterm_is_stopped,
+        ),
+        (
+            "an_agent_that_stops_on_sigterm_may_clean_up",
+            an_agent_that_stops_on_sigterm_may_clean_up,
+        ),
+        (
+            "a_program_without_its_agent_and_worker_keeps_the_run_open",
+            a_program_without_its_agent_and_worker_keeps_the_run_open,
         ),
     ]);
 }
@@ -576,4 +623,302 @@ fn a_program_that_outlives_its_script_is_stopped(fx: &Fixture) -> RowOutcome {
         }
         None => RowOutcome::Deferred,
     }
+}
+
+/// Start an agent step whose fake `codex` binary runs `script`, returning the
+/// run id once both the agent has written to `MARKS/alive` and its
+/// `cli_invocation_process` audit record is persisted.
+fn start_agent_step(fx: &Fixture, job: &str, script: &str) -> (String, Marks) {
+    let executor_path = fx.home.join(".orbit/resources/executors/codex.yaml");
+    let mut executor: serde_yaml::Value =
+        serde_yaml::from_str(&fs::read_to_string(&executor_path).expect("codex executor"))
+            .expect("parse codex executor");
+    executor["spec"]["sandbox"] = serde_yaml::Value::String("off".to_string());
+    fs::write(
+        executor_path,
+        serde_yaml::to_string(&executor).expect("serialize codex executor"),
+    )
+    .expect("write codex executor");
+
+    let activity_path = fx
+        .home
+        .join(format!(".orbit/resources/activities/{job}.yaml"));
+    fs::write(
+        activity_path,
+        format!(
+            "schemaVersion: 2\nkind: Activity\nmetadata:\n  name: {job}\nspec:\n\
+             \x20 type: agent_loop\n  description: Fixture.\n  instruction: Fixture.\n\
+             \x20 require_completion_envelope: true\n  require_response_envelope: true\n\
+             \x20 wall_clock_timeout_seconds: 60\n"
+        ),
+    )
+    .expect("write activity");
+
+    let marks = Marks::new(fx, job);
+    let provider_path = fx.home.join("empty-bin/codex");
+    fs::write(
+        &provider_path,
+        format!(
+            "#!/bin/sh\n/bin/cat > /dev/null\nMARKS='{}'\n{script}\n",
+            marks.folder.display()
+        ),
+    )
+    .expect("write fake codex");
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(&provider_path, fs::Permissions::from_mode(0o755))
+        .expect("chmod fake codex");
+
+    let step = format!("      target: activity:{job}\n");
+    let run_id = start_job(fx, job, &step, &marks);
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let recorded: i64 = fx
+            .db()
+            .query_row(
+                "SELECT COUNT(*) FROM v2_audit_events
+                 WHERE run_id = ?1
+                   AND json_extract(payload_json, '$.body_kind') = 'cli_invocation_process'",
+                [&run_id],
+                |row| row.get(0),
+            )
+            .expect("query provider process record");
+        if recorded > 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the agent's process record never appeared: {}",
+            fx.text(&["run", "show", &run_id, "--json"])
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (run_id, marks)
+}
+
+/// When the agent process ends on SIGTERM during worker shutdown while a
+/// program in its process group ignores SIGTERM, cancellation must still stop
+/// that program and count the agent as stopped.
+fn a_program_that_outlives_its_agent_is_stopped(fx: &Fixture) -> RowOutcome {
+    let marks = Marks::new(fx, "abandoning_agent");
+    let agent_reaped_fifo = marks.folder.join("agent_reaped");
+    let worker_ready_fifo = marks.folder.join("worker_ready");
+    create_fixture_fifo(&agent_reaped_fifo).expect("agent_reaped fifo");
+    create_fixture_fifo(&worker_ready_fifo).expect("worker_ready fifo");
+    let worker_ready = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&worker_ready_fifo)
+        .expect("open worker_ready");
+
+    // Spawn the agent in its own process group running ABANDONING: the leader
+    // dies on SIGTERM while its child ignores SIGTERM and holds `MARKS/alive`.
+    let mut agent_cmd = std::process::Command::new("/bin/sh");
+    agent_cmd
+        .args([
+            "-c",
+            &format!("MARKS='{}'\n{ABANDONING}", marks.folder.display()),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    let mut agent = agent_cmd.spawn().expect("spawn agent");
+    let agent_pid = agent.id();
+    let deadline = Instant::now() + WAIT;
+    while !marks.started() {
+        assert!(
+            Instant::now() < deadline,
+            "the abandoning agent never started"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ProbeOutcome::Token(agent_token) = probe_process_start_identity(agent_pid) else {
+        panic!("agent start identity must be readable");
+    };
+
+    // Keep the write end of `agent_reaped` open until `agent` is dead and
+    // reaped, so the worker waits until the agent leader is genuinely gone
+    // before exiting on SIGTERM.
+    let agent_reaped_writer = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&agent_reaped_fifo)
+        .expect("open agent_reaped");
+    let agent_reaper = std::thread::spawn(move || {
+        let _ = agent.wait();
+        drop(agent_reaped_writer);
+    });
+
+    // Spawn a worker in its own process group whose SIGTERM handler forwards
+    // SIGTERM to the agent leader and waits until the leader is reaped before
+    // exiting. Opening `agent_reaped` on fd 5 before signalling guarantees
+    // `read` observes EOF regardless of whether the reaper finishes first, and
+    // spawns no new child inside the trap.
+    let mut worker_cmd = std::process::Command::new("/bin/sh");
+    worker_cmd
+        .args([
+            "-c",
+            &format!(
+                "hold_pid=''\n\
+                 exec 5<\"{reaped}\"\n\
+                 trap 'if [ -n \"$hold_pid\" ]; then kill -KILL \"$hold_pid\" 2>/dev/null; wait \"$hold_pid\" 2>/dev/null; fi; kill -TERM {agent_pid}; read _ <&5; exit 0' TERM\n\
+                 /bin/cat \"{hold}\" &\n\
+                 hold_pid=$!\n\
+                 exec 4>\"{ready}\"\n\
+                 echo up >&4\n\
+                 wait",
+                reaped = agent_reaped_fifo.display(),
+                ready = worker_ready_fifo.display(),
+                hold = marks.folder.join("hold").display(),
+            ),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    let mut worker = ChildCleanup(Some(worker_cmd.spawn().expect("spawn worker")));
+    let worker_pid = worker.0.as_ref().expect("worker").id();
+    let deadline = Instant::now() + WAIT;
+    while !(&worker_ready)
+        .read(&mut [0; 16])
+        .is_ok_and(|bytes| bytes > 0)
+    {
+        assert!(Instant::now() < deadline, "the worker never became ready");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ProbeOutcome::Token(worker_token) = probe_process_start_identity(worker_pid) else {
+        panic!("worker start identity must be readable");
+    };
+
+    let run_id = "jrun-abandoning-agent";
+    fx.insert_run(
+        run_id,
+        "abandoning_agent",
+        "running",
+        None,
+        Some(worker_pid),
+    );
+    fx.db()
+        .execute(
+            "UPDATE job_runs SET pid_start_time = ?1 WHERE run_id = ?2",
+            params![worker_token, run_id],
+        )
+        .expect("record worker start identity");
+    let now = chrono::Utc::now().to_rfc3339();
+    let ev_body = json!({
+        "event_id": "agent-proc",
+        "parent_event_id": "agent-inv",
+        "run_id": run_id,
+        "step_id": "step",
+        "provider": "codex",
+        "ts": now,
+        "body_kind": "cli_invocation_process",
+        "pid": agent_pid,
+        "pid_start_time": agent_token,
+    })
+    .to_string();
+    fx.insert_audit(
+        run_id,
+        "activity.progress",
+        &[("agent-proc", &now, Some("agent-inv"), &ev_body)],
+    );
+
+    assert!(marks.running(), "the agent's child ended before the cancel");
+    let result = fx.cancel(run_id);
+    // Reap worker and agent cleanly before asserting, so a failure leaves
+    // nothing behind.
+    if let Some(mut w) = worker.0.take() {
+        if w.try_wait().ok().flatten().is_none() {
+            let _ = w.kill();
+        }
+        let _ = w.wait();
+    }
+    let still_running = marks.running();
+    drop(marks);
+    let _ = agent_reaper.join();
+
+    assert_eq!(result["final_state"], "cancelled", "{result}");
+    assert!(
+        !still_running,
+        "the agent's child outlived its cancelled run: {result}"
+    );
+    assert_eq!(
+        result["provider_processes_stopped"], 1,
+        "stopping the agent's surviving group must still count the agent: {result}"
+    );
+    RowOutcome::Passed
+}
+
+fn an_agent_that_ignores_sigterm_is_stopped(fx: &Fixture) -> RowOutcome {
+    let (run_id, marks) = start_agent_step(fx, "stubborn_agent", STUBBORN);
+    assert!(marks.running(), "the agent ended before the cancel");
+    let result = fx.cancel(&run_id);
+    assert_eq!(result["final_state"], "cancelled", "{result}");
+    assert_eq!(result["provider_processes_stopped"], 1, "{result}");
+    assert!(
+        !marks.running(),
+        "the stubborn agent outlived its cancelled run: {result}"
+    );
+    RowOutcome::Passed
+}
+
+fn an_agent_that_stops_on_sigterm_may_clean_up(fx: &Fixture) -> RowOutcome {
+    let (run_id, marks) = start_agent_step(fx, "polite_agent", POLITE);
+    assert!(marks.running(), "the agent ended before the cancel");
+    let result = fx.cancel(&run_id);
+    assert_eq!(result["final_state"], "cancelled", "{result}");
+    assert_eq!(result["provider_processes_stopped"], 1, "{result}");
+    assert!(
+        !marks.running(),
+        "the polite agent outlived its cancelled run: {result}"
+    );
+    assert!(marks.folder.join("cleaned").exists(), "no time to clean up");
+    RowOutcome::Passed
+}
+
+/// With the agent leader gone before the cancel, nothing proves whose program
+/// is left, so it gets no signal, cancellation fails, and orphan
+/// reconciliation keeps the run open until that group ends.
+fn a_program_without_its_agent_and_worker_keeps_the_run_open(fx: &Fixture) -> RowOutcome {
+    let (run_id, marks) = start_agent_step(fx, "headless_agent", ABANDONING);
+    let worker: libc::pid_t = fx
+        .db()
+        .query_row(
+            "SELECT pid FROM job_runs WHERE run_id = ?1",
+            [&run_id],
+            |row| row.get(0),
+        )
+        .expect("the worker");
+    let agent: libc::pid_t = fs::read_to_string(marks.folder.join("leader"))
+        .expect("the agent's pid")
+        .trim()
+        .parse()
+        .expect("pid");
+    for pid in [worker, agent] {
+        // SAFETY: `kill` takes no pointers; both are this fixture's processes.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0, "kill {pid}");
+        let deadline = Instant::now() + WAIT;
+        while process_is_alive(pid as u32) {
+            assert!(Instant::now() < deadline, "{pid} did not end");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    let failure = fx.failure(&["run", "cancel", &run_id, "--confirm", "--json"]);
+    contains(&failure.to_string(), "leader_alive=false, group_alive=true");
+    assert!(marks.running(), "a program of unproven origin was stopped");
+    // `run history` closes orphaned runs, but none in its first seconds.
+    std::thread::sleep(Duration::from_secs(3));
+    fx.cmd_json("run history --json");
+    assert_eq!(fx.run_state(&run_id), "running");
+
+    drop(marks);
+    let deadline = Instant::now() + WAIT;
+    while fx.run_state(&run_id) == "running" {
+        assert!(Instant::now() < deadline, "the run was never closed");
+        std::thread::sleep(Duration::from_millis(100));
+        fx.cmd_json("run history --json");
+    }
+    assert_eq!(fx.run_state(&run_id), "interrupted");
+    RowOutcome::Passed
 }

@@ -105,7 +105,9 @@ cmd_status() {
   server_uds="${SCCACHE_SERVER_UDS:-}"
   if [[ -z "$server_uds" && -z "${SCCACHE_SERVER_PORT:-}" ]]; then
     if [[ "$here" == true ]]; then
-      server_uds="$(default_server_uds "$dir")"
+      # Keep the sentinel through command substitution so trailing LF bytes survive.
+      server_uds="$(default_server_uds "$dir" && printf '\001')"
+      server_uds="${server_uds%$'\n\001'}"
     else
       server_uds="<unset, one per worker sandbox>"
     fi
@@ -134,13 +136,18 @@ cmd_status() {
       cache_usable=true
     elif [[ ! -e "$dir" ]]; then
       ancestor="$dir"
-      while [[ ! -e "$ancestor" && "$ancestor" == */* ]]; do
-        ancestor="$(dirname "$ancestor")"
+      # A trailing slash makes -L follow the link instead of testing it.
+      while [[ "$ancestor" == */ && "$ancestor" != / ]]; do ancestor="${ancestor%/}"; done
+      # Stop at a dangling link: mkdir -p cannot create it or anything below it.
+      while [[ ! -e "$ancestor" && ! -L "$ancestor" ]]; do
+        ancestor="$(dirname -- "$ancestor")"
       done
       [[ -d "$ancestor" && -w "$ancestor" ]] && cache_usable=true
     fi
     if [[ "${ORBIT_COMPILER_CACHE:-}" == "0" ]]; then
       printf '  effective:          disabled by ORBIT_COMPILER_CACHE=0; wrapper falls back to rustc\n'
+      report_old_program
+      return 0
     elif [[ "$here" == false ]]; then
       printf '  effective:          off for builds started here, outside a worker sandbox; they run rustc\n'
       printf '  worker sandboxes:   %s\n' "$([[ "$cache_usable" == true ]] && echo 'enabled' || echo 'cache not usable; they run rustc')"
@@ -150,6 +157,8 @@ cmd_status() {
       printf '  effective:          enabled (wrapper will exec sccache)\n'
     else
       printf '  effective:          sccache present but cache not usable; wrapper falls back to rustc\n'
+      report_old_program
+      return 0
     fi
     printf '  daemon stats: Max cache size is the running daemon limit; a changed configured limit requires restarting that daemon.\n'
     (

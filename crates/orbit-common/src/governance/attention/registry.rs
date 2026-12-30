@@ -2,7 +2,7 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
     CliArgKind, CliHelp, Description, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
-    ToolOnlyRegistration, UnknownFields, both, mcp_only, operation_registry,
+    Redaction, ToolOnlyRegistration, UnknownFields, both, mcp_only, operation_registry,
 };
 
 /// The environment variable a shell reads its attention wait grant from.
@@ -85,6 +85,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Workspaces; conflicts with `all`.",
             CliArgKind::flag("workspace"),
             "Registered workspaces (repeatable; conflicts with --all)",
+            Redaction::None,
         ),
         both(
             "all",
@@ -92,6 +93,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "All active workspaces.",
             CliArgKind::flag("all"),
             "Read every active workspace on this host and every registered host",
+            Redaction::None,
         ),
         both(
             "host",
@@ -99,6 +101,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Host names or IDs.",
             CliArgKind::flag("host"),
             "Host name or machine id (repeatable); narrows which hosts are read",
+            Redaction::None,
         ),
         both(
             "kind",
@@ -106,6 +109,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Include kinds.",
             CliArgKind::flag("kind"),
             "Include kinds (repeatable)",
+            Redaction::None,
         ),
         both(
             "exclude_kind",
@@ -113,6 +117,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Exclude kinds.",
             CliArgKind::flag("exclude-kind"),
             "Exclude kinds (repeatable)",
+            Redaction::None,
         ),
         both(
             "awaits",
@@ -120,6 +125,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Who settles: operator, agent or held.",
             CliArgKind::flag("awaits"),
             "Who the item waits for (repeatable)",
+            Redaction::None,
         ),
         both(
             "severity",
@@ -127,6 +133,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Min severity.",
             CliArgKind::flag("severity"),
             "Minimum severity",
+            Redaction::None,
         ),
         both(
             "status",
@@ -134,6 +141,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Task statuses.",
             CliArgKind::flag("status"),
             "Task lifecycle states (repeatable)",
+            Redaction::None,
         ),
         both(
             "tag",
@@ -141,6 +149,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Task tags.",
             CliArgKind::flag("tag"),
             "Task tags (repeatable)",
+            Redaction::None,
         ),
         both(
             "task",
@@ -148,6 +157,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Task IDs.",
             CliArgKind::flag("task"),
             "Task ids (repeatable)",
+            Redaction::None,
         ),
         both(
             "crew",
@@ -155,6 +165,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Assigned crews.",
             CliArgKind::flag("crew"),
             "Assigned crews (repeatable)",
+            Redaction::None,
         ),
         both(
             "orchestrator",
@@ -162,6 +173,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Orchestrators.",
             CliArgKind::flag("orchestrator"),
             "Attributed orchestrators (repeatable)",
+            Redaction::None,
         ),
         both(
             "older_than",
@@ -169,6 +181,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Min age (e.g. 90m, 36h, 3d).",
             CliArgKind::flag("older-than"),
             "Minimum age, such as 90m, 36h or 3d",
+            Redaction::None,
         ),
         both(
             "since",
@@ -176,6 +189,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Prior response cursor.",
             CliArgKind::flag("since"),
             "Prior response's opaque cursor; a bad one restarts the list",
+            Redaction::None,
         ),
         both(
             "limit",
@@ -183,14 +197,16 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Limit 1-500 (default 100).",
             CliArgKind::flag("limit"),
             "Public response limit, 1–500 (default 100)",
+            Redaction::None,
         ),
         mcp_only(
             "wait_grant",
             ParamType::Boolean,
             "Mint `orbit attention wait` token.",
+            Redaction::None,
         ),
         {
-            let mut param = mcp_only("candidate_read", ParamType::Boolean, "");
+            let mut param = mcp_only("candidate_read", ParamType::Boolean, "", Redaction::None);
             param.mcp_description = Some(Description::Unadvertised);
             param
         },

@@ -193,6 +193,61 @@ fn native_session_records_provider_session_and_model_without_room_or_seat() {
 }
 
 #[test]
+fn a_session_id_that_a_secret_variable_repeats_stays_distinguishable() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::provenance::a_session_id_that_a_secret_variable_repeats_stays_distinguishable",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let recorded = |id: &str, secret: Option<&str>| {
+        let mut env = vec![("CLAUDE_CODE_SESSION_ID", id)];
+        env.extend(secret.map(|value| ("EXAMPLE_ACCESS_TOKEN", value)));
+        let mut client = workspace.serve_with_args_and_env(&[], &env);
+        let filed = client.add_task_with("Publish the schedule", json!({}));
+        let task = client.show_task(&id_of(&filed));
+        let text = task["actor"]["session_id"]
+            .as_str()
+            .expect("a recorded session")
+            .to_owned();
+        assert!(secret.is_none_or(|secret| !task.to_string().contains(secret)));
+        text
+    };
+    let first = "0a7a2f0e-3c56-4a0e-9d43-6f1f6f0b7c11";
+    let second = "5d2f9c84-70be-4f0a-8a55-1be2c9d6e022";
+    let first_digest = recorded(first, Some(first));
+    assert!(
+        first_digest.starts_with("session-digest-"),
+        "{first_digest}"
+    );
+    assert_eq!(recorded(first, Some(first)), first_digest);
+    assert_ne!(recorded(second, Some(second)), first_digest);
+    assert_eq!(recorded(first, None), first);
+    assert_eq!(
+        recorded("not-a-uuid-token-17", Some("not-a-uuid-token-17")),
+        "[REDACTED_ENV]"
+    );
+
+    // A digest copied from a record does not pass for the session it names.
+    let copied = recorded(&first_digest, None);
+    assert_ne!(copied, first_digest);
+
+    // One audit filter finds the session in both forms.
+    let rows = super::audit_rows(
+        &workspace,
+        &["--tool", "orbit.task.add", "--origin-session", first],
+    );
+    let mut forms: Vec<&str> = rows
+        .as_array()
+        .expect("audit rows")
+        .iter()
+        .map(|row| row["origin_session_id"].as_str().expect("a session"))
+        .collect();
+    forms.sort_unstable();
+    assert_eq!(forms, [first, &first_digest, &first_digest]);
+}
+
+#[test]
 fn managed_record_provenance_keeps_the_source_task_and_run_starter() {
     if crate::isolated_test::run_in_child(
         "mcp_roundtrip::provenance::managed_record_provenance_keeps_the_source_task_and_run_starter",

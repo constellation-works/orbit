@@ -1,7 +1,7 @@
-use orbit_common::OrbitError;
+use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_store::contract::JobRunQuery;
 use orbit_types::record::OrbitEvent;
-use orbit_types::task::{Task, TaskDecision, TaskStatus};
+use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::activity_job::run_input_declares_trusted_host;
 use orbit_types::workflow::{
     DeliveryRefusal, JobRun, JobRunState, JobV2, PipelineState, RunCompletion, is_operator_stopped,
@@ -15,6 +15,7 @@ use super::binding::{
     resume_binding_task_ids, review_checkpoints, task_ids_from_input,
 };
 use super::completion_repair::{grant_completion_repair, rewind_to_completion};
+use super::quota_scope::{quota_delivery_task_ids, read_resume_state};
 use crate::app::run::auto_fix_stopped;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::handed_back_hold;
@@ -23,11 +24,12 @@ use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_definition_snapshot;
 use crate::app::run::read_run_state;
 use crate::app::run::show_job_run;
+use crate::app::run::show_job_run_observed;
 use crate::app::run::unrepaired_check_repair;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::TaskRecords;
-use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
+use crate::app::task::{RunResumableCheck, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
@@ -35,7 +37,7 @@ use crate::runtime::run::task_coupling::resumed_task_run_id;
 /// Maximum `retry_source_run_id` hops walked upward from the resume source.
 /// A lineage this deep is pathological; the bound keeps a corrupted cycle from
 /// turning resume planning into an unbounded scan.
-const RESUME_LINEAGE_MAX_HOPS: usize = 64;
+pub(super) const RESUME_LINEAGE_MAX_HOPS: usize = 64;
 
 /// How many of the job's most recent runs are scanned for lineage descendants.
 pub(super) const RESUME_LINEAGE_SCAN_LIMIT: usize = 500;
@@ -56,6 +58,8 @@ pub(crate) struct ResumePlan {
     /// The batch id the reused checkpoints will keep handing to delivery steps.
     /// `None` when nothing is reused (`worktree_setup` re-runs and re-claims).
     pub(crate) checkpoint_batch_id: Option<String>,
+    /// Delivery targets recorded by holds in the reused checkpoint ancestry.
+    pub(super) quota_delivery_task_ids: BTreeSet<String>,
     /// Audit required before an automatically recovered merge can run.
     pub(crate) merge_quota_recovery: Option<super::submit::MergeQuotaRecovery>,
     /// Definition pinned beside the source run. `None` for a catalog-backed
@@ -94,6 +98,70 @@ impl ResumePlan {
             self.source.run_id
         )))
     }
+
+    /// Refuse a resume when a task in a status delivery steps refuse
+    /// (`blocked`, or `backlog` on a completion repair) cannot be readmitted
+    /// right now — for example because its footprint overlaps another live
+    /// execution claim. Checked before the run is inserted so nothing is
+    /// written and no recovery agent starts. Tasks already in a status
+    /// delivery steps accept are left to [`reconcile_resume_task_ownership`].
+    pub(crate) fn refuse_blocked_task_readmission(&self, rt: &Stored) -> Result<(), OrbitError> {
+        if self
+            .input
+            .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
+            .is_some()
+        {
+            return Ok(());
+        }
+        let scoped = self.scoped_task_ids();
+        let mut visited = BTreeSet::new();
+        for lineage_run_id in &self.lineage {
+            if lineage_run_id != &self.source.run_id
+                && get_job_run_backend(rt, lineage_run_id)?
+                    .is_some_and(|run| !run.state.is_terminal())
+            {
+                continue;
+            }
+            for task in task::list_run_tasks(rt, lineage_run_id)? {
+                if !visited.insert(task.id.clone())
+                    || scoped
+                        .as_ref()
+                        .is_some_and(|task_ids| !task_ids.contains(&task.id))
+                    || task.status.accepts_delivery_handoff()
+                {
+                    continue;
+                }
+                let history = task::get_task_history(rt, &task.id)?;
+                let Some(target) =
+                    reclaim_target_for_task(self, &task, &history, lineage_run_id, None)
+                else {
+                    continue;
+                };
+                if let Err(error) = preflight_readmission(rt, &task.id, &target) {
+                    return Err(unreconcilable_readmission_error(
+                        &self.source.run_id,
+                        &task.id,
+                        task.status,
+                        &error,
+                        true,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Tasks this resume scopes readmission and ownership checks to: the run
+    /// input's own `task_ids`, extended with any recorded `pr_open` GraphQL
+    /// quota-hold `delivery_task_ids` when the input names tasks. `None` means
+    /// the input named no task list, so all lineage-owned tasks are in scope.
+    fn scoped_task_ids(&self) -> Option<BTreeSet<String>> {
+        let mut scoped = task_ids_from_input(&self.input);
+        if let Some(scoped) = scoped.as_mut() {
+            scoped.extend(self.quota_delivery_task_ids.iter().cloned());
+        }
+        scoped
+    }
 }
 
 /// Exact job definition a snapshot-backed run must keep across resumes.
@@ -103,12 +171,86 @@ pub(crate) struct PinnedRunDefinition {
     pub(crate) yaml: String,
 }
 
+/// Whether resume planning is admitting a real resume (which may reconcile
+/// stale runs and replay pending coordination commits) or checking
+/// resumability without side effects.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResumePlanMode {
+    /// Real submission path: reconciles stale runs and settles pending claims.
+    Admit,
+    /// Strict no-mutation read on an already-stopped run.
+    Observe,
+    /// Strict no-mutation read from `final_recovery` while the run itself may
+    /// still be `Running` just before finalization marks it `Failed`.
+    ObserveFinalRecovery,
+}
+
+impl ResumePlanMode {
+    fn is_observational(self) -> bool {
+        !matches!(self, Self::Admit)
+    }
+}
+
+struct ReclaimTarget {
+    restored: Option<TaskStatus>,
+    blocking_run: Option<String>,
+    reused_promotion: bool,
+    restamp: Option<String>,
+    owner: String,
+}
+
 /// Resolve the source run, its checkpoints, and its retry lineage.
 ///
 /// Shared by production detached submission and the in-process test
 /// fixtures, so admission and checkpoint rules stay aligned.
 pub(crate) fn plan_job_run_resume(rt: &Run, source_run_id: &str) -> Result<ResumePlan, OrbitError> {
-    plan_resume(rt, source_run_id, None)
+    plan_resume(rt, source_run_id, None, ResumePlanMode::Admit)
+}
+
+/// Check without side effects whether `orbit job resume <source_run_id>` would
+/// be admitted right now: reads stored run/claim/task records without
+/// reconciling stale runs or replaying pending coordination commits, checks
+/// active lineage runs and reused worktree presence.
+pub(crate) fn observe_job_run_resumable(rt: &Run, source_run_id: &str) -> RunResumableCheck {
+    observe_resumable_with_mode(rt, source_run_id, ResumePlanMode::Observe)
+}
+
+/// [`observe_job_run_resumable`] for `final_recovery`, which runs before the
+/// failing run's finalization flips its state from `Running` to `Failed`.
+pub(crate) fn observe_job_run_resumable_for_final_recovery(
+    rt: &Run,
+    source_run_id: &str,
+) -> RunResumableCheck {
+    observe_resumable_with_mode(rt, source_run_id, ResumePlanMode::ObserveFinalRecovery)
+}
+
+fn observe_resumable_with_mode(
+    rt: &Run,
+    source_run_id: &str,
+    mode: ResumePlanMode,
+) -> RunResumableCheck {
+    match plan_resume(rt, source_run_id, None, mode)
+        .and_then(|plan| plan.refuse_missing_reused_worktree())
+    {
+        Ok(()) => RunResumableCheck::Resumable,
+        Err(OrbitError::JobValidation(reason)) => RunResumableCheck::NotResumable(reason),
+        Err(error @ OrbitError::NotFound { .. }) => {
+            RunResumableCheck::NotResumable(error.to_string())
+        }
+        Err(error) => RunResumableCheck::Unavailable(error.to_string()),
+    }
+}
+
+/// [`observe_job_run_resumable`] for integration tests: `Err` carries the
+/// verdict's reason.
+#[cfg(feature = "test-support")]
+pub fn observe_job_run_resumable_for_test(rt: &Run, source_run_id: &str) -> Result<(), String> {
+    match observe_job_run_resumable(rt, source_run_id) {
+        RunResumableCheck::Resumable => Ok(()),
+        RunResumableCheck::NotResumable(reason) | RunResumableCheck::Unavailable(reason) => {
+            Err(reason)
+        }
+    }
 }
 
 /// Plan an out-of-run auto-fix of the pull request `source_run_id`
@@ -123,13 +265,14 @@ pub(crate) fn plan_completion_repair_resume(
     source_run_id: &str,
     repair: &Value,
 ) -> Result<ResumePlan, OrbitError> {
-    plan_resume(rt, source_run_id, Some(repair))
+    plan_resume(rt, source_run_id, Some(repair), ResumePlanMode::Admit)
 }
 
 fn plan_resume(
     rt: &Run,
     source_run_id: &str,
     repair: Option<&Value>,
+    mode: ResumePlanMode,
 ) -> Result<ResumePlan, OrbitError> {
     // Refuse before show_job_run can reconcile local liveness. Settled claims
     // retain immutable bindings, so even a revoked attempt cannot resume.
@@ -151,8 +294,13 @@ fn plan_resume(
     // leaves its task's commit lease behind, and resume is the
     // command the operator reaches for next; it must replay that journal
     // like every other runtime read does, not refuse until something
-    // unrelated happens to.
-    let claims = task::resolve_execution_claims(rt.stored()).map_err(|error| {
+    // unrelated happens to. Observational checks stay strictly non-repairing.
+    let claims = if mode.is_observational() {
+        task::inspect_live_execution_claims(rt.stored())
+    } else {
+        task::resolve_execution_claims(rt.stored())
+    }
+    .map_err(|error| {
         let partition = rt
             .base()
             .workspace_id()
@@ -180,7 +328,17 @@ fn plan_resume(
     }
     // `show_job_run` reconciles a stale Running owner first, so a run
     // orphaned by SIGKILL flips to Interrupted before the state guard.
-    let source = show_job_run(rt, source_run_id)?;
+    // Observational checks read stored state without mutating it.
+    let mut source = if mode.is_observational() {
+        show_job_run_observed(rt.stored(), source_run_id)?
+    } else {
+        show_job_run(rt, source_run_id)?
+    };
+    let in_final_recovery =
+        mode == ResumePlanMode::ObserveFinalRecovery && source.state == JobRunState::Running;
+    if in_final_recovery {
+        source.state = JobRunState::Failed;
+    }
     if source.input.as_ref().is_some_and(|input| {
         input
             .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
@@ -224,7 +382,7 @@ fn plan_resume(
     // resumption (an evidence hold queues a fresh review on receipt).
     let forge_held = source.state == JobRunState::Held
         && (held_refusal(&source) == Some(DeliveryRefusal::ForgeObservationUnavailable)
-            || read_run_state(rt.stored(), &source.run_id)?
+            || read_resume_state(rt.stored(), &source.run_id)?
                 .is_some_and(|state| state.pull_drain.forge_hold.is_some()));
     // Completion can safely re-observe the PR after a failed-job log
     // became unreadable. The typed refusal also covers throttled reads;
@@ -234,6 +392,13 @@ fn plan_resume(
     let check_evidence_held =
         held_refusal(&source) == Some(DeliveryRefusal::CheckEvidenceInconclusive);
     let merge_quota_held = held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
+    // What else may have stopped the delivery during the wait, the merge step
+    // a resume goes back to does not ask. A person finishes it instead.
+    // The insert asks the same again, in its own transaction.
+    rt.stored()
+        .stores()
+        .jobs()
+        .refuse_resume_past_task_hold(source_run_id)?;
     // A moving-base yield is resumable through the same certified
     // checkpoints; recovery attempts are scoped to the new run.
     let base_chase_held = held_refusal(&source) == Some(DeliveryRefusal::BaseChaseExhausted);
@@ -335,7 +500,7 @@ fn plan_resume(
     // step succeeded: it carries the frozen definitions, the admission
     // time and deadline, task bindings and succeeded branches, which a
     // resume must preserve rather than remint or reset.
-    let mut resume_state = read_run_state(rt.stored(), &source.run_id)?.filter(|state| {
+    let mut resume_state = read_resume_state(rt.stored(), &source.run_id)?.filter(|state| {
         state.auto_task.is_some()
             || state
                 .step_states
@@ -384,7 +549,26 @@ fn plan_resume(
         .map(|state| review_checkpoints(&definition, state))
         .unwrap_or_default();
     let (ancestors, lineage) = resume_lineage_run_ids(rt.stored(), &source)?;
+    if mode.is_observational() {
+        for member in &lineage {
+            if in_final_recovery && member == &source.run_id {
+                continue;
+            }
+            if let Some(run) = get_job_run_backend(rt.stored(), member)?
+                && !run.state.is_terminal()
+            {
+                return Err(OrbitError::JobValidation(format!(
+                    "job run '{source_run_id}' cannot be resumed while lineage run '{}' is {}",
+                    run.run_id, run.state
+                )));
+            }
+        }
+    }
     let checkpoint_batch_id = resume_state.as_ref().and_then(checkpoint_ownership_id);
+    let quota_delivery_task_ids = match resume_state.as_ref() {
+        Some(state) => quota_delivery_task_ids(rt.stored(), &definition, &source, state)?,
+        None => BTreeSet::new(),
+    };
     let attempt = source.attempt.saturating_add(1);
     // Before the plan exists, so neither submission path can seed
     // checkpoints or start a step for a binding this lineage does not own.
@@ -394,6 +578,8 @@ fn plan_resume(
         &input,
         resume_state.as_ref(),
         &lineage,
+        &quota_delivery_task_ids,
+        mode.is_observational(),
     )?;
 
     Ok(ResumePlan {
@@ -405,6 +591,7 @@ fn plan_resume(
         ancestors,
         review_checkpoints,
         checkpoint_batch_id,
+        quota_delivery_task_ids,
         merge_quota_recovery: None,
         pinned_definition,
         completion_repair: repair.is_some(),
@@ -542,10 +729,19 @@ fn refuse_foreign_resume_binding(
     input: &Value,
     resume_state: Option<&PipelineState>,
     lineage: &BTreeSet<String>,
+    quota_delivery_task_ids: &BTreeSet<String>,
+    observational: bool,
 ) -> Result<(), OrbitError> {
     let mut refused = Vec::new();
-    for task_id in resume_binding_task_ids(input, resume_state) {
-        let task = match task::get_task(rt, &task_id) {
+    let mut task_ids = resume_binding_task_ids(input, resume_state);
+    task_ids.extend(quota_delivery_task_ids.iter().cloned());
+    for task_id in task_ids {
+        let task_result = if observational {
+            task::observe_task(rt, &task_id)
+        } else {
+            task::get_task(rt, &task_id)
+        };
+        let task = match task_result {
             Ok(task) => task,
             Err(OrbitError::NotFound { .. }) => continue,
             Err(error) => return Err(error),
@@ -593,7 +789,8 @@ fn resume_binding_is_lineage(
 ///
 /// Scope is deliberately narrow: only tasks currently stamped with a run id
 /// from `plan.lineage`, further intersected with the run input's own
-/// `task_ids` when it names any, and never a task still owned by a
+/// `task_ids` and recorded quota-hold delivery tasks when input names any,
+/// and never a task still owned by a
 /// *live* run in that lineage (an earlier resume that is still executing
 /// keeps its claim). Per-task write failures are logged and skipped — one
 /// task must not strand the rest of the bundle — and the downstream
@@ -607,7 +804,7 @@ pub(crate) fn reconcile_resume_task_ownership(
     plan: &ResumePlan,
     resumed_run_id: &str,
 ) -> Result<Vec<String>, OrbitError> {
-    let scoped = task_ids_from_input(&plan.input);
+    let scoped = plan.scoped_task_ids();
     let mut visited = BTreeSet::new();
     let mut reconciled = Vec::new();
 
@@ -637,20 +834,183 @@ pub(crate) fn reconcile_resume_task_ownership(
             match reclaim_task_for_resumed_run(rt, &task.id, lineage_run_id, plan, resumed_run_id) {
                 Ok(true) => reconciled.push(task.id),
                 Ok(false) => {}
-                Err(error) => tracing::warn!(
-                    target: "orbit.core.job_run",
-                    run_id = resumed_run_id,
-                    source_run_id = %plan.source.run_id,
-                    task_id = %task.id,
-                    error = %error,
-                    "resume could not reconcile task ownership; downstream admission \
-                     and handoff checks stay authoritative",
-                ),
+                Err(error) => {
+                    let current_status = task::get_task(rt, &task.id)
+                        .map(|current| current.status)
+                        .unwrap_or(task.status);
+                    if !current_status.accepts_delivery_handoff() {
+                        tracing::warn!(
+                            target: "orbit.core.job_run",
+                            run_id = resumed_run_id,
+                            source_run_id = %plan.source.run_id,
+                            task_id = %task.id,
+                            task_status = %current_status,
+                            error = %error,
+                            "resume refused because task could not be readmitted from a status \
+                             delivery steps refuse",
+                        );
+                        return Err(unreconcilable_readmission_error(
+                            &plan.source.run_id,
+                            &task.id,
+                            current_status,
+                            &error,
+                            false,
+                        ));
+                    }
+                    tracing::warn!(
+                        target: "orbit.core.job_run",
+                        run_id = resumed_run_id,
+                        source_run_id = %plan.source.run_id,
+                        task_id = %task.id,
+                        task_status = %current_status,
+                        error = %error,
+                        "resume could not reconcile task ownership; task is already in a status \
+                         delivery steps accept, so downstream admission and handoff checks stay \
+                         authoritative",
+                    );
+                }
             }
         }
     }
 
     Ok(reconciled)
+}
+
+fn reclaim_status_event(restored: Option<TaskStatus>) -> &'static str {
+    if restored == Some(TaskStatus::Review) {
+        "resume_review_restored"
+    } else {
+        "resume_readmitted"
+    }
+}
+
+fn reclaim_target_for_task(
+    plan: &ResumePlan,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    expected_owner: &str,
+    resumed_run_id: Option<&str>,
+) -> Option<ReclaimTarget> {
+    // Only a completion repair readmits a task its lineage's final recovery
+    // requeued to `backlog`.
+    let shelved = task.status == TaskStatus::Blocked
+        || (plan.completion_repair && task.status == TaskStatus::Backlog);
+    if task.job_run_id.as_deref() != Some(expected_owner)
+        || !(shelved || matches!(task.status, TaskStatus::InProgress | TaskStatus::Review))
+    {
+        return None;
+    }
+    let block = history.iter().rev().find(|entry| entry.to_status.is_some());
+    let blocking_run = block.and_then(|entry| {
+        if task.status == TaskStatus::Backlog {
+            requeuing_run_id(entry)
+        } else {
+            blocking_run_id(entry)
+        }
+    });
+    // A manual block or requeue is a decision, not a failed-run admission to
+    // undo.
+    if shelved && !blocking_run.is_some_and(|run| plan.lineage.contains(run)) {
+        return None;
+    }
+    // A completion repair reruns completion on a prefix that promoted the
+    // task, whatever stage the shelving found it in.
+    let checkpoint = plan.review_checkpoints.get(&task.id).filter(|output| {
+        plan.ancestors.contains(expected_owner)
+            && plan
+                .checkpoint_batch_id
+                .as_ref()
+                .is_some_and(|batch| plan.ancestors.contains(batch))
+            && blocking_run.is_some_and(|run| plan.ancestors.contains(run))
+            && (plan.completion_repair
+                || block.is_some_and(|entry| entry.from_status == Some(TaskStatus::Review)))
+            && (output.get("no_diff_expected").and_then(Value::as_bool) == Some(true)
+                || output
+                    .get("pr_number")
+                    .and_then(Value::as_str)
+                    .is_some_and(|number| task.github_pr_number() == Some(number)))
+    });
+    let restored = shelved.then_some(if checkpoint.is_some() {
+        TaskStatus::Review
+    } else {
+        TaskStatus::InProgress
+    });
+    let restamp = plan
+        .checkpoint_batch_id
+        .as_ref()
+        .filter(|batch| task.job_run_id.as_ref() != Some(batch))
+        .cloned();
+    let owner = plan
+        .checkpoint_batch_id
+        .as_deref()
+        .unwrap_or(expected_owner)
+        .to_string();
+    // The batch binding is needed by handoff checks; the history entry couples
+    // cleanup to this attempt without changing that binding.
+    let recouple = task.status == TaskStatus::InProgress
+        && resumed_run_id
+            .is_some_and(|resumed| resumed_task_run_id(history, &owner) != Some(resumed));
+    if restored.is_none() && restamp.is_none() && !recouple {
+        return None;
+    }
+    Some(ReclaimTarget {
+        restored,
+        blocking_run: blocking_run.map(ToOwned::to_owned),
+        reused_promotion: checkpoint.is_some(),
+        restamp,
+        owner,
+    })
+}
+
+fn preflight_readmission(rt: &Stored, id: &str, target: &ReclaimTarget) -> Result<(), OrbitError> {
+    rt.ensure_coordination_task_write_permitted()?;
+    task::ensure_task_not_closing(rt, id)?;
+    if target.restored == Some(TaskStatus::InProgress) {
+        rt.stores()
+            .task_history()
+            .check_ordinary_work_start_footprint(
+                id,
+                Some(TaskStatus::InProgress),
+                Some(reclaim_status_event(target.restored)),
+                None,
+            )?;
+    }
+    Ok(())
+}
+
+fn unreconcilable_readmission_error(
+    source_run_id: &str,
+    task_id: &str,
+    status: TaskStatus,
+    error: &OrbitError,
+    pre_insert: bool,
+) -> OrbitError {
+    let detail = match error {
+        OrbitError::InvalidInput(message) | OrbitError::ClaimRefused { message, .. } => {
+            message.clone()
+        }
+        other => other.to_string(),
+    };
+    let outcome = if pre_insert {
+        "Nothing was changed."
+    } else {
+        "No step was started."
+    };
+    let clearance = if error.claim_refusal() == Some(ClaimRefusalKind::FootprintOverlap) {
+        format!(
+            "Wait for the holding run to finish (or recover its execution claim), then retry \
+             `orbit job resume {source_run_id}`."
+        )
+    } else {
+        format!(
+            "Resolve what prevented readmission, then retry `orbit job resume {source_run_id}`."
+        )
+    };
+    OrbitError::JobValidation(format!(
+        "job run '{source_run_id}' cannot be resumed: task '{task_id}' is '{status}' \
+         (which delivery steps refuse) and could not be readmitted: {detail}. {outcome} \
+         {clearance}"
+    ))
 }
 
 /// Recheck ownership, withdrawal and stage evidence under the task lock.
@@ -665,90 +1025,57 @@ fn reclaim_task_for_resumed_run(
     rt.ensure_coordination_task_write_permitted()?;
     let mut changed = false;
     rt.stores().tasks().with_task_write_lock(id, &mut || {
-            task::ensure_task_not_closing(rt, id)?;
-            let task = task::get_task(rt, id)?;
-            // Only a completion repair readmits a task its lineage's final
-            // recovery requeued to `backlog`.
-            let shelved = task.status == TaskStatus::Blocked
-                || (plan.completion_repair && task.status == TaskStatus::Backlog);
-            if task.job_run_id.as_deref() != Some(expected_owner)
-                || !(shelved || matches!(task.status, TaskStatus::InProgress | TaskStatus::Review))
-            {
-                return Ok(());
-            }
-            let history = task::get_task_history(rt, id)?;
-            let block = history.iter().rev().find(|entry| entry.to_status.is_some());
-            let blocking_run = block.and_then(|entry| {
-                if task.status == TaskStatus::Backlog {
-                    requeuing_run_id(entry)
-                } else {
-                    blocking_run_id(entry)
-                }
-            });
-            // A manual block or requeue is a decision, not a failed-run
-            // admission to undo.
-            if shelved && !blocking_run.is_some_and(|run| plan.lineage.contains(run)) {
-                return Ok(());
-            }
-            // A completion repair reruns completion on a prefix that promoted
-            // the task, whatever stage the shelving found it in.
-            let checkpoint = plan.review_checkpoints.get(id).filter(|output| {
-                plan.ancestors.contains(expected_owner)
-                    && plan.checkpoint_batch_id.as_ref()
-                        .is_some_and(|batch| plan.ancestors.contains(batch))
-                    && blocking_run.is_some_and(|run| plan.ancestors.contains(run))
-                    && (plan.completion_repair
-                        || block.is_some_and(|entry| entry.from_status == Some(TaskStatus::Review)))
-                    && (output.get("no_diff_expected").and_then(Value::as_bool) == Some(true)
-                        || output.get("pr_number").and_then(Value::as_str)
-                            .is_some_and(|number| task.github_pr_number() == Some(number)))
-            });
-            let restored = shelved.then_some(
-                if checkpoint.is_some() { TaskStatus::Review } else { TaskStatus::InProgress }
-            );
-            let restamp = plan.checkpoint_batch_id.as_ref()
-                .filter(|batch| task.job_run_id.as_ref() != Some(batch));
-            let owner = plan.checkpoint_batch_id.as_deref().unwrap_or(expected_owner);
-            // The batch binding is needed by handoff checks; the history entry
-            // couples cleanup to this attempt without changing that binding.
-            let recouple = task.status == TaskStatus::InProgress
-                && resumed_task_run_id(&history, owner) != Some(resumed_run_id);
-            if restored.is_none() && restamp.is_none() && !recouple {
-                return Ok(());
-            }
-            let stage = restored.unwrap_or(task.status);
-            let note = format!(
-                "resume lineage reconciliation: run '{resumed_run_id}' resumes '{}'; stage={stage}; blocking_run={}; reused_promotion={}; owner_run_id={owner}{}",
-                plan.source.run_id, blocking_run.unwrap_or("-"), checkpoint.is_some(),
-                if plan.completion_repair { "; out_of_run_auto_fix=true" } else { "" },
-            );
-            rt.base().with_mutation(|| {
-                let updated = rt.stores().task_records().update(id, TaskRecordUpdateParams {
+        task::ensure_task_not_closing(rt, id)?;
+        let task = task::get_task(rt, id)?;
+        let history = task::get_task_history(rt, id)?;
+        let Some(target) =
+            reclaim_target_for_task(plan, &task, &history, expected_owner, Some(resumed_run_id))
+        else {
+            return Ok(());
+        };
+        let stage = target.restored.unwrap_or(task.status);
+        let note = format!(
+            "resume lineage reconciliation: run '{resumed_run_id}' resumes '{}'; stage={stage}; blocking_run={}; reused_promotion={}; owner_run_id={}{}",
+            plan.source.run_id,
+            target.blocking_run.as_deref().unwrap_or("-"),
+            target.reused_promotion,
+            target.owner,
+            if plan.completion_repair {
+                "; out_of_run_auto_fix=true"
+            } else {
+                ""
+            },
+        );
+        rt.base().with_mutation(|| {
+            let updated = rt.stores().task_records().update(
+                id,
+                TaskRecordUpdateParams {
                     actor: SYSTEM_ACTOR_LABEL.to_string(),
-                    status: restored,
-                    job_run_id: restamp.cloned().map(Some),
-                    status_event: Some(if restored == Some(TaskStatus::Review) {
-                        "resume_review_restored"
-                    } else { "resume_readmitted" }.to_string()),
+                    status: target.restored,
+                    job_run_id: target.restamp.clone().map(Some),
+                    status_event: Some(reclaim_status_event(target.restored).to_string()),
                     status_note: Some(note.clone()),
                     status_decision: Some(TaskDecision::ResumeCoupling {
-                        owner_run_id: owner.to_string(),
+                        owner_run_id: target.owner.clone(),
                         resumed_run_id: resumed_run_id.to_string(),
                     }),
                     expected_status: Some(vec![task.status]),
                     ..Default::default()
-                })?;
-                let event = if restored == Some(TaskStatus::InProgress) {
-                    OrbitEvent::TaskStarted {
-                        id: id.to_string(),
-                        started_by: SYSTEM_ACTOR_LABEL.to_string(),
-                        approved_from_proposed: false,
-                    }
-                } else { OrbitEvent::TaskUpdated { id: id.to_string() } };
-                Ok((updated, event))
-            })?;
-            changed = true;
-            Ok(())
+                },
+            )?;
+            let event = if target.restored == Some(TaskStatus::InProgress) {
+                OrbitEvent::TaskStarted {
+                    id: id.to_string(),
+                    started_by: SYSTEM_ACTOR_LABEL.to_string(),
+                    approved_from_proposed: false,
+                }
+            } else {
+                OrbitEvent::TaskUpdated { id: id.to_string() }
+            };
+            Ok((updated, event))
         })?;
+        changed = true;
+        Ok(())
+    })?;
     Ok(changed)
 }

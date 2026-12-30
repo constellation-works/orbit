@@ -1,3 +1,4 @@
+mod autostash;
 mod classify;
 mod collector;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -43,11 +44,13 @@ mod host_targets {
 }
 
 mod leftovers;
+mod missing_checkout;
 mod parked;
 mod paths;
 mod rebase;
 mod reclaim;
 mod rescue;
+mod state_file;
 mod sweep;
 mod workers;
 

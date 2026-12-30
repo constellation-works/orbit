@@ -34,7 +34,7 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
         "operation.review_policy",
         "translated: before-pr sets review.timing = \"before_pr\"; after-landing and none turn \
      neither on (after-landing review is the delivery-code-review auto-task's own enabled \
-     flag: `orbit auto-task toggle delivery-code-review on|off`). Set review.timing \
+     flag: `orbit auto-task enable|disable delivery-code-review`). Set review.timing \
      and the auto-task flag instead",
     ),
     // compat-until: 2026-11-17 (fe505cbee017, ORB-16775)
@@ -235,6 +235,7 @@ pub fn admit_config_key(key: &str) -> Result<(), OrbitError> {
             message: format!("unknown config key '{key}'"),
             did_you_mean: nearby_config_key_names(key),
             unknown_config_key: true,
+            unknown_crew: None,
         }),
     }
 }

@@ -40,20 +40,7 @@ pub(super) const PENDING_RUN_UNCLAIMED_GRACE_MINUTES: i64 = 30;
 #[cfg(unix)]
 pub(super) const RUNNING_RUN_STARTUP_GRACE_SECONDS: i64 = 2;
 
-/// What became of one provider child a cancellation went looking for.
-#[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ProviderStop {
-    /// The provider was alive, verified as the recorded process, and is gone.
-    Stopped,
-    /// Nothing to stop: the recorded process had already exited (or its pid
-    /// now belongs to a different process).
-    NotRunning,
-    /// Liveness or identity could not be established, so nothing was signalled.
-    Unverified,
-}
-
-/// One retained cancellation identity set, shared by owner and provider paths.
+/// One retained cancellation identity set for stopping a run owner.
 #[cfg(unix)]
 pub(super) trait TeardownTarget {
     /// Prepare group identities after authorization, without adopting a new leader.
@@ -398,95 +385,6 @@ pub(super) fn signal_run_owner_confirmed(run: &JobRun) -> Result<String, OrbitEr
         "could not confirm that the worker of run {} stopped (signal outcome {outcome})",
         run.run_id
     )))
-}
-
-/// Stop a provider child recorded on a run's audit trail (TERM, then KILL).
-///
-/// Provider CLIs are spawned in their own process group, so signalling the
-/// run owner's group never reaches them; without this a cancelled run leaves
-/// its agent editing the worktree and spending provider budget after its
-/// reservations were released. Only a process whose recorded start token
-/// still matches is signalled, so a recycled pid is never touched.
-#[cfg(unix)]
-pub(super) fn stop_provider_process(
-    pid: u32,
-    pid_start_time: Option<&str>,
-) -> Result<ProviderStop, OrbitError> {
-    stop_provider_process_with_probe(
-        pid,
-        pid_start_time,
-        orbit_common::process::identity::probe_process_liveness,
-        |pid| probe_process_start_identity_for_token(pid, pid_start_time.unwrap_or_default()),
-    )
-}
-
-// Separate probe seams let sibling fault-injection tests exercise a live PID
-// whose identity cannot be read, without changing host probing permissions.
-#[cfg(unix)]
-pub(super) fn stop_provider_process_with_probe<L, I>(
-    pid: u32,
-    pid_start_time: Option<&str>,
-    liveness_probe: L,
-    identity_probe: I,
-) -> Result<ProviderStop, OrbitError>
-where
-    L: Fn(u32, Option<&str>) -> orbit_common::process::identity::ProcessLiveness,
-    I: Fn(u32) -> ProbeOutcome,
-{
-    stop_provider_process_with_binding(
-        pid,
-        pid_start_time,
-        liveness_probe,
-        identity_probe,
-        BoundTarget::bind,
-    )
-}
-
-#[cfg(unix)]
-pub(super) fn stop_provider_process_with_binding<L, I, T: TeardownTarget>(
-    pid: u32,
-    pid_start_time: Option<&str>,
-    liveness_probe: L,
-    identity_probe: I,
-    bind: impl FnOnce(u32, Option<&str>) -> Result<Option<T>, OrbitError>,
-) -> Result<ProviderStop, OrbitError>
-where
-    L: Fn(u32, Option<&str>) -> orbit_common::process::identity::ProcessLiveness,
-    I: Fn(u32) -> ProbeOutcome,
-{
-    use orbit_common::process::identity::ProcessLiveness;
-
-    if pid <= 1 || pid > i32::MAX as u32 || pid == std::process::id() {
-        return Ok(ProviderStop::Unverified);
-    }
-    // Retain the identity before either observational probe can race exit and
-    // reuse. An unverified observation still authorizes no signal or error.
-    let target = bind(pid, pid_start_time);
-    match liveness_probe(pid, pid_start_time) {
-        ProcessLiveness::Exited => return Ok(ProviderStop::NotRunning),
-        ProcessLiveness::Unknown => return Ok(ProviderStop::Unverified),
-        ProcessLiveness::Alive => {}
-    }
-    // An unversioned token cannot prove the pid still names the provider.
-    let Some(persisted) = pid_start_time.filter(|token| is_stable_token(token)) else {
-        return Ok(ProviderStop::Unverified);
-    };
-    // Observational Alive is conservative when identity probing fails. It
-    // cannot authorize signalling: require a positively matching live token.
-    match identity_probe(pid) {
-        ProbeOutcome::Token(current) if stable_tokens_match(persisted, &current) => {}
-        ProbeOutcome::Token(_) => return Ok(ProviderStop::NotRunning),
-        ProbeOutcome::NoProcess | ProbeOutcome::Unavailable => {
-            return Ok(ProviderStop::Unverified);
-        }
-    }
-
-    let Some(mut target) = target? else {
-        return Ok(ProviderStop::NotRunning);
-    };
-    target.prepare()?;
-    terminate_target(&target, pid)?;
-    Ok(ProviderStop::Stopped)
 }
 
 #[cfg(unix)]

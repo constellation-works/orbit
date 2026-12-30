@@ -90,6 +90,7 @@ fn desktop_legacy_edit_receipt_survives_status_contract_extension() {
                 crew_source: None,
                 comment: None,
                 status: None,
+                answers_reopening: false,
                 append_history: Vec::new(),
             },
         )
@@ -155,6 +156,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
         crew_source: None,
         comment: None,
         status: None,
+        answers_reopening: false,
         append_history: Vec::new(),
     };
     task::desktop_task_write(&runtime, request.clone(), None, None, &agent).unwrap();
@@ -365,6 +367,7 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
                 crew_source: None,
                 comment: Some(safe_comment.clone()),
                 status: None,
+                answers_reopening: false,
                 append_history: Vec::new(),
             },
         )

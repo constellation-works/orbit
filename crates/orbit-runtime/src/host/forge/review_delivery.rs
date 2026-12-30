@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use orbit_common::{Env, OrbitError};
-use orbit_engine::{CheckState, classify_rollup_context};
+use orbit_engine::{CheckState, classify_owed_rollup_context, classify_rollup_context};
 use orbit_exec::ExecRequest;
 use orbit_tools::{github_cli, github_quota};
 use serde_json::Value;
@@ -15,6 +15,9 @@ use super::{classic_required_contexts, ruleset_required_contexts};
 const FRESH_FOR: Duration = Duration::from_secs(20);
 
 const MAX_CACHED_DELIVERIES: usize = 1024;
+
+/// Base commits one history read covers.
+const BASE_HISTORY_COMMITS: usize = 20;
 
 /// An authoritative observation of the task's delivery pull request.
 #[derive(Debug, Clone)]
@@ -337,6 +340,98 @@ pub(super) fn read_base_branch_checks(
     let Some(checks) = contexts(&base["target"]) else {
         return Ok(None);
     };
+    let Some(required) = configured_checks(env, repo, branch, deadline, base)? else {
+        return Ok(None);
+    };
+    Ok(Some(super::BaseBranchChecks {
+        tip_sha,
+        green: commit_state(checks, &required) == Some(CheckState::Passed),
+    }))
+}
+
+/// The branch's newest commits along first parents, tip first, each with how
+/// its required checks ended.
+pub(super) fn read_base_branch_history(
+    env: &Env,
+    repo: &Path,
+    branch: &str,
+    deadline: Instant,
+) -> Result<Option<Vec<super::BaseCommitChecks>>, OrbitError> {
+    let answer = query(
+        env,
+        repo,
+        deadline,
+        github_cli::base_check_history_request(branch, BASE_HISTORY_COMMITS),
+        super::FORGE_QUOTA_CALLER,
+    )?;
+    let base = &answer["data"]["repository"]["ref"];
+    let Some(nodes) = base["target"]["history"]["nodes"].as_array() else {
+        return Ok(None);
+    };
+    let Some(required) = configured_checks(env, repo, branch, deadline, base)? else {
+        return Ok(None);
+    };
+    let mut commits = Vec::new();
+    let mut next = base["target"]["oid"].as_str();
+    while let Some(sha) = next.filter(|sha| orbit_types::plugin::is_full_commit_id(sha)) {
+        // The query asked for no more than this, so a longer chain repeats.
+        if commits.len() == BASE_HISTORY_COMMITS {
+            break;
+        }
+        let Some(commit) = nodes.iter().find(|node| node["oid"] == sha) else {
+            break;
+        };
+        commits.push(super::BaseCommitChecks {
+            sha: sha.to_owned(),
+            state: contexts(commit).and_then(|checks| commit_state(checks, &required)),
+        });
+        next = commit["parents"]["nodes"][0]["oid"].as_str();
+    }
+    Ok((!commits.is_empty()).then_some(commits))
+}
+
+/// How the `required` checks of a commit ended, or every reported check when
+/// the branch requires none. A queued run that a newer push replaced ends
+/// cancelled without having run, so a cancelled check is no failure.
+fn commit_state(checks: &[Value], required: &BTreeSet<String>) -> Option<CheckState> {
+    let mut passed = BTreeSet::new();
+    let mut undecided = false;
+    let mut failed = false;
+    for check in checks {
+        let name = check_name(check);
+        if !required.is_empty() && !name.is_some_and(|name| required.contains(name)) {
+            continue;
+        }
+        if check["conclusion"] == "CANCELLED" {
+            undecided = true;
+            continue;
+        }
+        match classify_owed_rollup_context(check)? {
+            CheckState::Passed => {
+                passed.insert(name);
+            }
+            CheckState::Pending => undecided = true,
+            CheckState::Failed => failed = true,
+        }
+    }
+    Some(if failed {
+        CheckState::Failed
+    } else if undecided || passed.is_empty() || passed.len() < required.len() {
+        CheckState::Pending
+    } else {
+        CheckState::Passed
+    })
+}
+
+/// The checks classic protection and the rulesets require on `branch`, whose
+/// answered ref is `base`. `None` when either cannot be read.
+fn configured_checks(
+    env: &Env,
+    repo: &Path,
+    branch: &str,
+    deadline: Instant,
+    base: &Value,
+) -> Result<Option<BTreeSet<String>>, OrbitError> {
     let mut required = BTreeSet::new();
     match base.get("branchProtectionRule") {
         Some(Value::Null) => {}
@@ -364,10 +459,7 @@ pub(super) fn read_base_branch_checks(
         return Ok(None);
     };
     required.extend(configured);
-    Ok(Some(super::BaseBranchChecks {
-        tip_sha,
-        green: checks_green(checks, &required),
-    }))
+    Ok(Some(required))
 }
 
 /// When the head branch's newest push published `head`, or `None` when that

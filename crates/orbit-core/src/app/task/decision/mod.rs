@@ -24,6 +24,7 @@
 //! way, before any write.
 
 mod act;
+mod admissibility;
 mod allow_check;
 mod allow_settle;
 mod answering;
@@ -38,6 +39,7 @@ mod query;
 pub(super) mod raise;
 mod rendering;
 pub(crate) mod rules;
+mod wording;
 
 pub(crate) use act::{
     call_card, checked_write_call, free_form_act_digest, operator_session, script_act_digest,
@@ -66,20 +68,26 @@ pub use listing::{
 };
 pub(crate) use listing::{
     insert_projected_open_decisions, list_decision_requests_with_warnings,
-    listed_open_decisions_json, open_decision_summaries_json, open_decisions_compact_json,
-    search_decision_history,
+    list_open_task_decision_requests, listed_open_decisions_json, open_decision_summaries_json,
+    open_decisions_compact_json, search_decision_history,
 };
 pub use precedent::{reverse_decision_answer, set_decision_rule_auto};
 pub use query::get_task_decision_requests;
 pub(crate) use query::{
     local_task_decision_requests, observe_local_task_decision_requests_in,
-    show_task_decision_requests_in, task_decision_requests_in,
+    resident_recovery_decision_requests_in, show_task_decision_requests_in,
+    task_decision_requests_in,
 };
-pub use raise::raise_agent_decision_request;
+pub(in crate::app::task) use raise::ACT_REQUEST_DECISION_TAG;
 pub(crate) use raise::{
     DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,
     decision_human_crew, has_open_plugin_decision, is_plugin_decision_holder,
+    raise_orbit_decision_request,
 };
+pub(in crate::app::task) use wording::RESUME_PR_LABEL;
+pub(crate) use wording::shown_answer;
 
 #[cfg(feature = "test-support")]
 pub(crate) use answering::answer_checkpoint;
+#[cfg(feature = "test-support")]
+pub use raise::raise_agent_decision_request;

@@ -93,28 +93,6 @@ impl TaskRegistryStore {
         })
     }
 
-    /// A binding may only ever name the path this registry derives for its id,
-    /// so both registration paths resolve and check it the same way.
-    fn validated_binding_path(
-        &self,
-        partition_id: &str,
-        task_id: &str,
-        canonical_path: &Path,
-    ) -> Result<PathBuf, OrbitError> {
-        validate_orb_task_id(task_id)?;
-        let canonical_path = normalize_path(canonical_path);
-        let expected_path =
-            normalize_path(&self.canonical_task_bundle_path(partition_id, task_id)?);
-        if canonical_path != expected_path {
-            return Err(OrbitError::InvalidInput(format!(
-                "canonical path for task '{task_id}' in workspace '{partition_id}' must be '{}', got '{}'",
-                expected_path.display(),
-                canonical_path.display()
-            )));
-        }
-        Ok(canonical_path)
-    }
-
     pub fn unregister_task_bundle(
         &self,
         task_id: &str,
@@ -185,6 +163,28 @@ impl TaskRegistryStore {
         validate_orb_task_id(task_id)?;
         let conn = self.read()?;
         task_bundle_by_id(&conn, task_id)
+    }
+
+    /// A binding may only ever name the path this registry derives for its id,
+    /// so both registration paths resolve and check it the same way.
+    fn validated_binding_path(
+        &self,
+        partition_id: &str,
+        task_id: &str,
+        canonical_path: &Path,
+    ) -> Result<PathBuf, OrbitError> {
+        validate_orb_task_id(task_id)?;
+        let canonical_path = normalize_path(canonical_path);
+        let expected_path =
+            normalize_path(&self.canonical_task_bundle_path(partition_id, task_id)?);
+        if canonical_path != expected_path {
+            return Err(OrbitError::InvalidInput(format!(
+                "canonical path for task '{task_id}' in workspace '{partition_id}' must be '{}', got '{}'",
+                expected_path.display(),
+                canonical_path.display()
+            )));
+        }
+        Ok(canonical_path)
     }
 }
 

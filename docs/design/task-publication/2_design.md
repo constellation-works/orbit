@@ -309,6 +309,17 @@ Restore is explicit and fail-closed:
    and every included attachment checksum.
 3. Require an empty destination or a deliberate operator-selected recovery
    mode. Any non-identical live task-ID collision aborts the restore.
+   Relations are preflighted before a bundle moves [ORB-40854], but the
+   preflight's scope is narrower than the snapshot: it covers only the
+   bundles this restore will add, never bundles already present in the
+   destination and never partners an identical retry finds already there.
+   A preflighted relation is refused only when its target is in neither
+   that landing set nor the registry and carries a known prefix — one this
+   registry has issued (its active prefix or a registered bundle's prefix)
+   or one a bundle being added carries. A foreign-prefix target, under a
+   prefix neither the registry nor the landing set has issued, may dangle
+   and is indexed as written. A missing target on a task already in the
+   destination is likewise not refused: it predates this restore.
 4. Restore canonical bundles, rebuild registry indexes, and advance the local
    allocator beyond the restored IDs.
 5. Report every omitted attachment; an incomplete publication cannot produce a
@@ -319,7 +330,11 @@ the inspector's validated snapshot, staging bundle trees, and rolling back
 bundle publication, registry indexing, and allocator advancement as one
 recovery operation [ORB-11076]. Exact-content
 retries require the explicit identical-retry mode and do not replay bundle
-streams or advance the allocator.
+streams or advance the allocator. They also do not re-preflight bundles
+already present byte-identically: a retry with nothing left to add
+preflights nothing, and a partial retry preflights only the bundles it
+still adds, whose targets the already-present bundles resolve through the
+registry.
 
 The existing task importer's `renumber` policy remains useful for migration
 between unrelated registries. It is not valid for same-authority recovery,

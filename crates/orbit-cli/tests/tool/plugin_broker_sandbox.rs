@@ -147,6 +147,7 @@ for line in sys.stdin:
         fn in_temp(temp: TempDir) -> Self {
             let root = temp.path().canonicalize().unwrap();
             let (home, work) = (root.join("home"), root.join("work"));
+            orbit_common::test_env::harden_dir_chain(&root, "home/.orbit/state");
             std::fs::create_dir_all(&home).expect("home");
             git_repo::init(&work);
             let host = Self {
@@ -1058,7 +1059,7 @@ for line in sys.stdin:
             host.install((ns, "1.0.0"), &plugin, "--enable --grant unsandboxed");
         }
 
-        let ran = host.run(&words("job run graph_refresh_pipeline --wait --json"), &[]);
+        let ran = host.run(&words("run job graph_refresh_pipeline --wait --json"), &[]);
         assert!(ran.status.success(), "{}", text(&ran));
         assert_eq!(
             host.calls(),
@@ -1066,7 +1067,7 @@ for line in sys.stdin:
             "granted program ran"
         );
 
-        let refused = host.run(&words("job run ghost_refresh_pipeline --wait --json"), &[]);
+        let refused = host.run(&words("run job ghost_refresh_pipeline --wait --json"), &[]);
         let printed = text(&refused);
         assert!(!refused.status.success(), "{printed}");
         let run_id = serde_json::from_slice::<Value>(&refused.stdout)
@@ -1365,6 +1366,7 @@ fn cli_and_mcp_reach_host_backends_with_authoritative_identity() {
         .prefix("obe")
         .tempdir_in("/var/tmp")
         .unwrap();
+    orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
     let mut child = Command::new(std::env::current_exe().expect("test binary"));
     test_env::clear_inherited_authority(|name| {
         child.env_remove(name);

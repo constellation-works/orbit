@@ -243,6 +243,12 @@ fn desktop_reviews_current_native_publication_after_discard() {
     if let DesktopTaskOperation::Review { complete, .. } = &mut complete.operation {
         *complete = true;
     }
+    let unlanded = write(&f, complete.clone()).unwrap_err().to_string();
+    assert!(
+        unlanded.contains("record the verdict without `complete`"),
+        "{unlanded}"
+    );
+    crate::external_merge_fixture::land_commit_naming(&f.runtime, &f.task);
     let done = write(&f, complete).unwrap();
     assert_eq!(done.snapshot.task.status, TaskStatus::Done);
     assert_eq!(done.snapshot.task.external_refs, task.external_refs);
@@ -420,7 +426,10 @@ fn same_pr_task_link_uses_authenticated_target() {
         refs
     );
     let calls = std::fs::read_to_string(f._root.path().join("gh-calls")).unwrap();
-    assert!(calls.contains("pr edit 17 --body"), "{calls}");
+    assert!(
+        calls.contains("api repos/{owner}/{repo}/pulls/17 --method PATCH"),
+        "{calls}"
+    );
     assert!(calls.contains("pr ready 17"), "{calls}");
 }
 

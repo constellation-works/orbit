@@ -2,12 +2,16 @@
 
 use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
 use orbit_types::workflow::{
-    JobRunState, PipelineState, RunCompletion, SuccessfulCheckpoint, run_completion,
+    HeldStepCause, JobRunState, PipelineState, RunCompletion, SOURCE_REPAIR_KEY,
+    SuccessfulCheckpoint, github_quota_reset_text, is_claimed_run,
+    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance, run_completion,
 };
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::activity_job::cli_runner::task_ids_from_input;
 use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
+use crate::executor::automation::vcs;
 
 pub(super) fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
@@ -102,9 +106,7 @@ pub fn execute_job_with_resume(
     let (pipeline, output_sets) = seed_pipeline_from_resume(job, resume);
     verify_resumed_output_sets(host, run_id, &output_sets)?;
     let preparation_refresh = if let Some(resume) = resume {
-        crate::executor::automation::vcs::reconcile_resumed_failure_handoff(
-            host, job, run_id, resume, &pipeline,
-        )?
+        vcs::reconcile_resumed_failure_handoff(host, job, run_id, resume, &pipeline)?
     } else {
         None
     };
@@ -402,9 +404,15 @@ pub fn execute_job_with_resume(
                         action: action.clone(),
                         refusal:
                             orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
-                        message: crate::executor::automation::vcs::forge_observation_hold_message(
-                            message,
-                        ),
+                        message: if ctx.input.get(SOURCE_REPAIR_KEY).is_some() {
+                            vcs::source_repair_forge_observation_hold_message(
+                                &ctx.run_id,
+                                message,
+                                false,
+                            )
+                        } else {
+                            vcs::forge_observation_hold_message(message)
+                        },
                     });
                 }
                 if verdict.runs_failure_activity() {
@@ -467,6 +475,32 @@ fn completion_quota_refusal(
     step: &JobV2Step,
     error: DispatchError,
 ) -> DispatchError {
+    if let DispatchError::DeliveryRefused {
+        cause,
+        action,
+        refusal,
+        message,
+    } = error
+    {
+        let quota_reset = matches!(cause, Some(HeldStepCause::CompletionQuotaObservation));
+        let cause = if quota_reset { None } else { cause };
+        let message = if refusal
+            == orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
+            && ctx.input.get(SOURCE_REPAIR_KEY).is_some()
+        {
+            // Step inputs for `pr_complete` omit `SOURCE_REPAIR_KEY`; replace
+            // the generic-resume tail using the typed quota-reset marker.
+            vcs::adapt_forge_observation_hold_for_source_repair(&ctx.run_id, message, quota_reset)
+        } else {
+            message
+        };
+        return DispatchError::DeliveryRefused {
+            cause,
+            action,
+            refusal,
+            message,
+        };
+    }
     let DispatchError::CompletionCoreQuota { hold, message } = error else {
         return error;
     };
@@ -498,7 +532,100 @@ fn completion_quota_refusal(
             "completion quota hold could not be authenticated",
         ),
     }
+    if hold.fallback.is_none() && declined_quota_can_hold(ctx) {
+        let reset = github_quota_reset_text(hold.reset_epoch_seconds);
+        let cause = format!("{message}; `core` reads may resume at {reset}");
+        let message = if ctx.input.get(SOURCE_REPAIR_KEY).is_some() {
+            // Operator source-repair authority covers one attempt only, so
+            // generic resume rejects this held run before checking the hold.
+            vcs::source_repair_forge_observation_hold_message(&ctx.run_id, &cause, true)
+        } else {
+            // Without the authenticated record this is an ordinary observation
+            // hold: a resume reads the forge and applies every gate again.
+            vcs::forge_observation_hold_message(&cause)
+        };
+        return DispatchError::DeliveryRefused {
+            cause: None,
+            action: "pr_complete".into(),
+            refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+            message,
+        };
+    }
+    let message = if hold.fallback
+        == Some(orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable)
+        && ctx.input.get(SOURCE_REPAIR_KEY).is_some()
+    {
+        // `repaired_quota_failure` runs inside `pr_complete`, whose step input
+        // omits `SOURCE_REPAIR_KEY`; replace the generic-resume tail here.
+        vcs::adapt_forge_observation_hold_for_source_repair(&ctx.run_id, message, true)
+    } else {
+        message
+    };
     unadmitted_completion_quota(hold, message)
+}
+
+/// Hold an owner-local run whose `pr_open` pull request lookup the local
+/// GraphQL quota guard refused: the candidate was not judged and the reset is
+/// known. A claimed leaf keeps the failure, which its owner settles.
+/// The run is not settled yet, so finalization writes the task comment.
+pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> DispatchError {
+    match error {
+        DispatchError::PrOpenGraphqlQuota {
+            reset_epoch_seconds,
+            delivery_task_ids,
+            message,
+        } if !is_claimed_run(&ctx.input) => {
+            let reset = github_quota_reset_text(reset_epoch_seconds);
+            DispatchError::DeliveryRefused {
+                cause: Some(HeldStepCause::PrOpenGraphqlQuota {
+                    reset_epoch_seconds,
+                    delivery_task_ids,
+                }),
+                action: "pr_open".into(),
+                refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                message: format!(
+                    "{}: pr_open could not list pull requests ({message}); `graphql` reads may \
+                     resume at {reset}; the run is held and the task stays in progress; after the \
+                     reset, `orbit job resume {}` looks for an open pull request again before \
+                     creating one",
+                    orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
+                        .error_code(),
+                    ctx.run_id,
+                ),
+            }
+        }
+        other => other,
+    }
+}
+
+/// Whether a quota refusal the host declined to record may still hold the run.
+/// A claimed leaf, a recorded or possibly sent merge or auto-merge request and
+/// an unreadable history stay failures, as does a repaired publication unless
+/// this run is itself a source repair.
+fn declined_quota_can_hold(ctx: &ExecCtx<'_>) -> bool {
+    if is_claimed_run(&ctx.input) {
+        return false;
+    }
+    let source_repair = ctx.input.get(SOURCE_REPAIR_KEY).is_some();
+    let task_ids = task_ids_from_input(&ctx.input);
+    !task_ids.is_empty()
+        && task_ids
+            .iter()
+            .all(|task_id| match ctx.host.get_task_history(task_id) {
+                Ok(history) => {
+                    !pr_completion_has_merge_provenance(&history)
+                        && (source_repair || !pr_completion_has_mutation_provenance(&history))
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        run_id = ctx.run_id,
+                        task_id,
+                        %error,
+                        "task history unreadable; the quota refusal stays a failure",
+                    );
+                    false
+                }
+            })
 }
 
 fn unadmitted_completion_quota(

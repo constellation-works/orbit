@@ -3,7 +3,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, git_command, git_common_dir, run_git};
-use orbit_common::governance::authorization::INPUT_DEPENDENT_OPERATION_FLOORS;
+use orbit_common::governance::authorization::{
+    INPUT_DEPENDENT_OPERATION_FLOORS, TASK_LINK_DELIVERY_OPERATION_ID,
+};
 use orbit_tools::ToolContext;
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::tool_allowed;
@@ -13,8 +15,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use crate::base::Base;
+use crate::base::path::paths;
 use crate::base::path::paths::git_location_override_set;
+use crate::base::{Base, managed_env, policy};
 use crate::host::Host;
 use crate::stored::Stored;
 
@@ -80,13 +83,11 @@ impl Host {
     ) -> Result<Option<String>, OrbitError> {
         self.stored().check_tool_enabled(name)?;
         check_tool_active(self.tool_registry(), name)?;
-        Ok(
-            if crate::base::policy::is_resident_drain_observation_call(name, input) {
-                resident_cycle_run_id(tool_context)
-            } else {
-                None
-            },
-        )
+        Ok(if policy::is_resident_drain_observation_call(name, input) {
+            resident_cycle_run_id(tool_context)
+        } else {
+            None
+        })
     }
 
     /// The second half: the capability row and the input-dependent
@@ -132,11 +133,27 @@ impl Host {
                 Some(name),
             )?;
         }
-        self.authorize_input_floors(
+        // `machine.delivery.agent_link` opens the delivery link floor, alone,
+        // to an identified agent session. Every other floor the input meets
+        // still applies, and the handler records the admission.
+        let link_opened = INPUT_DEPENDENT_OPERATION_FLOORS.iter().any(|floor| {
+            floor.operation == TASK_LINK_DELIVERY_OPERATION_ID && floor.applies(name, input)
+        }) && self.delivery_link_open_to(
+            &tool_context.session_context,
+            &self.session_record_actor(
+                &tool_context.session_context,
+                resident_cycle_run_id(tool_context).as_deref(),
+                None,
+                tool_context.agent_name.as_deref(),
+                tool_context.model_name.as_deref(),
+            ),
+        )?;
+        self.authorize_floors_except(
             name,
             input,
             &tool_context.session_context,
             capability_enforcement,
+            link_opened.then_some(TASK_LINK_DELIVERY_OPERATION_ID),
         )
     }
 
@@ -151,9 +168,22 @@ impl Host {
         session_context: &ToolSessionContext,
         capability_enforcement: CapabilityEnforcement,
     ) -> Result<(), OrbitError> {
+        self.authorize_floors_except(name, input, session_context, capability_enforcement, None)
+    }
+
+    /// [`Self::authorize_input_floors`], leaving out the one operation the
+    /// caller was already admitted to by other means.
+    fn authorize_floors_except(
+        &self,
+        name: &str,
+        input: &Value,
+        session_context: &ToolSessionContext,
+        capability_enforcement: CapabilityEnforcement,
+        admitted: Option<&str>,
+    ) -> Result<(), OrbitError> {
         for floor in INPUT_DEPENDENT_OPERATION_FLOORS
             .iter()
-            .filter(|floor| floor.applies(name, input))
+            .filter(|floor| floor.applies(name, input) && Some(floor.operation) != admitted)
         {
             let act_target = match (name, floor.operation) {
                 (
@@ -211,9 +241,7 @@ fn resident_cycle_run_id(tool_context: &ToolContext) -> Option<String> {
                 .as_ref()
                 .map(|binding| binding.job_run_id.clone())
         })
-        .or_else(|| {
-            crate::base::managed_env::managed_run_context_run_id_from_env(&tool_context.env)
-        })
+        .or_else(|| managed_env::managed_run_context_run_id_from_env(&tool_context.env))
         .map(|id| id.trim().to_string())
         .filter(|id| !id.is_empty())
 }
@@ -343,10 +371,12 @@ pub fn resolve_task_id_from_context(
         return Ok(binding
             .task_id
             .as_deref()
-            .and_then(crate::base::managed_env::non_empty)
+            .and_then(managed_env::non_empty)
             .map(ToOwned::to_owned));
     }
-    Ok(crate::base::managed_env::managed_run_context_task_id_from_env(runtime.env()))
+    Ok(managed_env::managed_run_context_task_id_from_env(
+        runtime.env(),
+    ))
 }
 
 fn resolve_workspace_root_from_context(
@@ -549,8 +579,7 @@ fn linked_worktree_root_from_gitfile(
                 if !meta.is_file() {
                     return GitfileResolution::NeedsGitProbe;
                 }
-                let Some(main_root) =
-                    crate::base::path::paths::resolve_main_repo_from_worktree_gitfile(&git_path)
+                let Some(main_root) = paths::resolve_main_repo_from_worktree_gitfile(&git_path)
                 else {
                     return GitfileResolution::NeedsGitProbe;
                 };

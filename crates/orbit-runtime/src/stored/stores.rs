@@ -10,6 +10,11 @@ use std::sync::Arc;
 
 use super::job_runs::JobRuns;
 
+pub(super) struct DefStores {
+    pub(super) executor: FileStore<ExecutorDefDir>,
+    pub(super) policy: FileStore<PolicyDefDirs>,
+}
+
 #[derive(Clone)]
 pub struct OrbitStores {
     pub(crate) task: Arc<TaskV2Store>,
@@ -18,6 +23,7 @@ pub struct OrbitStores {
     pub(crate) task_history: TaskHistoryRepository,
     pub(crate) task_artifact: TaskArtifactRepository,
     lexical_index: SearchIndex,
+    global_root: std::path::PathBuf,
     pub(crate) task_reservation: TaskReservationRepository,
     pub job_run: Arc<JobRuns>,
     pub(crate) executor_def: FileStore<ExecutorDefDir>,
@@ -30,10 +36,10 @@ impl OrbitStores {
     pub(super) fn new(
         tasks: WorkspaceTaskBackends,
         lexical_index: SearchIndex,
+        global_root: std::path::PathBuf,
         task_reservation: TaskReservationRepository,
         job_run: Arc<JobRuns>,
-        executor_def: FileStore<ExecutorDefDir>,
-        policy_def: FileStore<PolicyDefDirs>,
+        defs: DefStores,
         host: Store,
     ) -> Self {
         Self {
@@ -43,10 +49,11 @@ impl OrbitStores {
             task_history: tasks.history,
             task_artifact: tasks.artifact,
             lexical_index,
+            global_root,
             task_reservation,
             job_run,
-            executor_def,
-            policy_def,
+            executor_def: defs.executor,
+            policy_def: defs.policy,
             host,
         }
     }
@@ -76,6 +83,25 @@ impl OrbitStores {
     /// [`LexicalIndex::store`], which names the absence when there is none.
     pub fn lexical_index(&self) -> Result<&LexicalIndex, orbit_common::OrbitError> {
         self.lexical_index.open()
+    }
+
+    /// Open an independent search handle for a deadline-bound repair pass.
+    pub fn open_repair_index(&self) -> Result<Option<LexicalIndex>, orbit_common::OrbitError> {
+        if self.lexical_index.read_only {
+            Ok(None)
+        } else {
+            LexicalIndex::open(&self.lexical_index.path).map(Some)
+        }
+    }
+
+    /// Filesystem path of this workspace's lexical search database.
+    pub fn search_index_path(&self) -> &std::path::Path {
+        &self.lexical_index.path
+    }
+
+    /// Host-wide Orbit root directory (contains machine clock settings).
+    pub fn global_root(&self) -> &std::path::Path {
+        &self.global_root
     }
 
     pub fn task_reservations(&self) -> &TaskReservationRepository {

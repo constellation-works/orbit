@@ -110,7 +110,7 @@ pub(super) fn emit_provider_credential_read_reallow(
         return;
     };
     let keychains =
-        crate::path_identity::physical_with_missing_tail(&home.join(USER_KEYCHAINS_SUBPATH));
+        orbit_common::fs::physical::physical_with_missing_tail(&home.join(USER_KEYCHAINS_SUBPATH));
     out.push_str(&format!(
         "(allow file-read* (subpath \"{}\"))\n",
         sbpl_filter::sbpl_escape(&keychains.display().to_string())
@@ -135,7 +135,7 @@ pub(super) fn emit_default_credential_read_denies(
     let denies: Vec<_> = credential_read_denies(home, cargo_home, xdg_config_home, app)
         .into_iter()
         .map(|deny| {
-            let physical = crate::path_identity::physical_with_missing_tail(&deny.path);
+            let physical = orbit_common::fs::physical::physical_with_missing_tail(&deny.path);
             (deny, physical)
         })
         .collect();

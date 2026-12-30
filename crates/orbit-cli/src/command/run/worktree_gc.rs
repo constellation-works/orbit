@@ -4,13 +4,15 @@
 use orbit_types::workflow::PipelineState;
 use serde_json::Value;
 
+use crate::output::common::color;
+
 /// A summary line per worktree GC step, a `Failed worktree:` line for each
 /// removal that failed (with its error), a `Kept worktree:` line for each
 /// worktree it retained (reason and the bytes it still occupies), and a
 /// `Rescued worktree:` line for each dirty worktree it removed (where the
 /// candidate went), so a leak shows in `orbit run show` without reading code.
 pub(super) fn worktree_gc_lines(state: Option<&PipelineState>) -> Vec<String> {
-    let bold = crate::output::common::color::bold;
+    let bold = color::bold;
     let mut lines = Vec::new();
     for (_, output) in state
         .into_iter()

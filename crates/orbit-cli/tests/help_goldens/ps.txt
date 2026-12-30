@@ -1,10 +1,4 @@
-List the live Orbit processes on this machine, and mark the ones running another executable image than this one.
-
-Reads the same authorities `orbit update` locks: the one this invocation uses, the host-global one and the one of the current directory's workspace. A process is live while it holds its registration. Nothing is removed, changed or stopped.
-
-By default only the processes that stay up are listed: `mcp serve`, `mcp listen`, `dashboard` and `drain`. --all adds one-shot commands and scheduler ticks. IMAGE is `same` when a process runs this executable, `other` when it runs another one, such as before an update takes effect.
-
-Processes that cannot register are absent. When the list may be incomplete, the result explains why. Details: installed orbit skill reference `cli-command-help-details.md`.
+List live Orbit processes and mark which ones run this executable. Details: the installed orbit skill reference `cli-command-help-details.md`.
 
 Usage: orbit ps [OPTIONS]
 

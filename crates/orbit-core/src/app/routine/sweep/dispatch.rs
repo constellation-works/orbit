@@ -21,6 +21,11 @@ use crate::app::run::show_job_run;
 use crate::app::run::submit_pipeline_run_with_trigger;
 use crate::runtime::Run;
 
+/// How many of its job's newest runs may hold the runs a routine's breaker
+/// judges. No index finds a routine's own runs, so without a bound a routine
+/// with few runs would walk its job's whole history in every pass.
+const BREAKER_RUN_WINDOW: usize = 200;
+
 /// Production dispatch over the per-workspace runtimes discovered this pass.
 pub(super) struct RuntimeDispatch<'a> {
     pub(super) runtimes: BTreeMap<PathBuf, &'a Run>,
@@ -187,6 +192,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             .list_job_runs_filtered(&JobRunQuery {
                 job_id: Some(routine.definition.target.job_name().to_string()),
                 trigger_routine: Some(routine.definition.name.clone()),
+                among_newest_of_job: Some(BREAKER_RUN_WINDOW),
                 limit: Some(limit),
                 include_steps: false,
                 ..JobRunQuery::default()

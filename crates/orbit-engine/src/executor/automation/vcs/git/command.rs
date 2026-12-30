@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::fs::git::GitAncestry;
 use orbit_exec::git::{Command, Outcome};
 use serde_json::Value;
 use std::path::Path;
@@ -416,17 +417,66 @@ pub(crate) fn is_ancestor(
     ancestor: &str,
     descendant: &str,
 ) -> Result<bool, OrbitError> {
-    git_command_success(
-        process_env,
-        dir,
-        &[
-            "merge-base",
-            "--is-ancestor",
-            "--end-of-options",
-            ancestor,
-            descendant,
-        ],
-    )
+    Ok(matches!(
+        git_ancestry(process_env, dir, ancestor, descendant)?,
+        GitAncestry::Ancestor
+    ))
+}
+
+fn ancestry_args<'a>(ancestor: &'a str, descendant: &'a str) -> [&'a str; 5] {
+    [
+        "merge-base",
+        "--is-ancestor",
+        "--end-of-options",
+        ancestor,
+        descendant,
+    ]
+}
+
+/// Run the shared ancestry probe under this engine's Git supervision policy.
+fn git_ancestry(
+    process_env: &dyn VcsEnvironment,
+    dir: &Path,
+    ancestor: &str,
+    descendant: &str,
+) -> Result<GitAncestry, OrbitError> {
+    let args = ancestry_args(ancestor, descendant);
+    let outcome = git_run(process_env, dir, &args)?;
+    if outcome.timed_out {
+        return Err(git_timeout_error(
+            dir,
+            &args,
+            outcome.timeout_ms,
+            &outcome.stderr,
+        ));
+    }
+    Ok(if outcome.success {
+        GitAncestry::Ancestor
+    } else if outcome.exit_code == Some(1) {
+        GitAncestry::NotAncestor
+    } else {
+        GitAncestry::Unanswered {
+            code: outcome.exit_code,
+            stderr: outcome.stderr,
+        }
+    })
+}
+
+/// Return an error when Git could not answer the ancestry question.
+pub(crate) fn is_ancestor_checked(
+    process_env: &dyn VcsEnvironment,
+    dir: &Path,
+    ancestor: &str,
+    descendant: &str,
+) -> Result<bool, OrbitError> {
+    match git_ancestry(process_env, dir, ancestor, descendant)? {
+        GitAncestry::Ancestor => Ok(true),
+        GitAncestry::NotAncestor => Ok(false),
+        GitAncestry::Unanswered { code, stderr } => {
+            let args = ancestry_args(ancestor, descendant);
+            Err(git_failure_error(dir, &args, code, &stderr))
+        }
+    }
 }
 
 pub(crate) fn git_command_success(

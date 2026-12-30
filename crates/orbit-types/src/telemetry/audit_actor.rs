@@ -33,7 +33,10 @@ use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
-use crate::identity::{agent_from_model, all_agent_families, provider_for_agent_family};
+use crate::identity::{
+    PROGRAM_ACTOR_PREFIX, UNIDENTIFIED_ACTOR_LABEL, agent_from_model, all_agent_families,
+    parse_program_actor_name, provider_for_agent_family,
+};
 
 /// Version of the label → [`CanonicalActor`] alias map below.
 ///
@@ -46,7 +49,9 @@ use crate::identity::{agent_from_model, all_agent_families, provider_for_agent_f
 /// versioned Fable labels (`fable-5.1`) resolve to `claude` instead of an
 /// unrecognized family. v3 registers `muse` as a canonical family, so
 /// `muse` and `muse-*` labels resolve to the `muse` family (vendor `meta`).
-pub const ACTOR_ALIAS_MAP_VERSION: u32 = 3;
+/// v4 classifies `unidentified` as unattributed, `operator` as human, and
+/// `program:<name>` as system.
+pub const ACTOR_ALIAS_MAP_VERSION: u32 = 4;
 
 /// The label Orbit records when no attribution at all was resolved.
 const UNKNOWN_LABEL: &str = "unknown";
@@ -61,10 +66,13 @@ const NON_AGENT_ALIASES: &[(&str, ActorKind)] = &[
     ("system", ActorKind::System),
     ("hook", ActorKind::Hook),
     ("human", ActorKind::Human),
+    ("operator", ActorKind::Human),
     // Attribution was attempted and produced nothing usable. `unverified` is
-    // the MCP trust boundary's marker and must keep its own identity.
+    // the MCP trust boundary's marker and must keep its own identity;
+    // `unidentified` marks a non-terminal CLI call with no caller name.
     ("unknown", ActorKind::Unattributed),
     ("unverified", ActorKind::Unattributed),
+    (UNIDENTIFIED_ACTOR_LABEL, ActorKind::Unattributed),
     // The generic fallback `audit_role_label` emits when identity resolution
     // yields neither a family nor a model.
     ("agent", ActorKind::Unattributed),
@@ -207,6 +215,13 @@ pub fn canonical_actor_for_role_label(label: &str) -> CanonicalActor {
         .find(|(alias, _)| *alias == lowered)
     {
         return CanonicalActor::tagged(*kind, canonical);
+    }
+
+    if let Some(name) = parse_program_actor_name(&lowered) {
+        return CanonicalActor::tagged(ActorKind::System, &format!("{PROGRAM_ACTOR_PREFIX}{name}"));
+    }
+    if lowered == "program" || lowered.starts_with(PROGRAM_ACTOR_PREFIX) {
+        return CanonicalActor::tagged(ActorKind::Unattributed, UNKNOWN_LABEL);
     }
 
     if let Some(family) = all_agent_families()

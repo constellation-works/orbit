@@ -17,7 +17,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Design
 
-Daniel approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] and the pull start [ORB-30352] are built. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
+The owner approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] and the pull start [ORB-30352] are built. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
 
 The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
 
@@ -75,7 +75,7 @@ Each row reports the relevant readiness evidence; the drain row also verifies th
 | `forge` | doctor's `forge-remote` row | a workspace that delivers by pull request has a Git remote naming a network host |
 | `providers` | doctor's `provider-auth` rows | no provider account is excluded from the pull drain after a login failure; says nothing before the first drain |
 | `clock` | doctor's `clock-unit` row | the scheduler unit is installed, matches this binary and is armed, so pending settlements retry |
-| `pull` | doctor's `pull-gates`, `pull-protocol` and `pull-settlements` rows | the last pull drain matched the owner's protocol and validation commands and owes no delivery; skipped before the first one |
+| `pull` | doctor's `pull-gates`, `pull-protocol` and `pull-settlements` rows | the last pull drain matched the owner's protocol, `workflow.required_validation_commands`, `review.baseline_commands` and owner-decided `pr.*` settings, and owes no delivery; skipped before the first one |
 | `drain` | the replica workspace's running pull-drain records, worker process identities and stored state; the report retains the public `fleet-drains` check label | informational: whether a pull window is verified live; unknown liveness or worker identity warns only when no verified live window is found, and exited workers do not count |
 
 The report scans running pull-drain records until it finds a worker whose PID
@@ -189,7 +189,7 @@ Verification:
 - **The path is typed by the operator.** The remote check catches a wrong repository, not a second checkout of the right one, such as a worktree.
 - **It registers and does not undo.** Removing a replica, re-pointing it at another owner, and anything needing `--force` stay with the command line.
 - **A missing provider login shows late.** Doctor reports a provider account only after a pull drain has excluded it, so the `providers` row is empty until the first drain has run.
-- **Readiness is not correctness.** A replica can pass every row and still build differently from the owner, with another compiler version for instance. The `pull` row sees drift in the validation gates and nothing below them.
+- **Readiness is not correctness.** A replica can pass every row and still build differently from the owner, with another compiler version for instance. The `pull` row sees drift in the two validation command lists, and in the `pr.*` settings the owner decides, and nothing below them. Each claim captures both from the owner. A drain record from an older build can lack the owner's `pr.*` settings, and the row then does not compare them.
 - **The scheduler unit is not installed by the flow.** It is a system change on the target, shown as a row with its command.
 
 ## Task References

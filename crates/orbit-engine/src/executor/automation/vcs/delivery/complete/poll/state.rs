@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 
+use super::red_base_watch::RedBaseHold;
 use crate::context::retry_wait::fixed_wait as sleep;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
@@ -22,6 +23,9 @@ use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldC
 use crate::executor::automation::vcs::delivery::gate::UnreportedChecks;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
 use crate::executor::automation::vcs::delivery::merge::PermittedMerge;
+use crate::executor::automation::vcs::delivery::poll_cadence::{
+    PendingPollCadence, PendingPollObservation,
+};
 use crate::executor::automation::vcs::delivery::unmet_criteria::PreflightBubblewrap;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
@@ -97,6 +101,8 @@ pub(in crate::executor::automation::vcs::delivery::complete) struct WaitBudget {
     pub(in crate::executor::automation::vcs::delivery::complete) waited_seconds: u64,
     /// Seconds an earlier invocation already spent of a persisted deadline.
     pub(in crate::executor::automation::vcs::delivery::complete) waited_before: u64,
+    /// Lengthens the sleep while consecutive polls see nothing change.
+    pub(in crate::executor::automation::vcs::delivery::complete) cadence: PendingPollCadence,
 }
 
 impl WaitBudget {
@@ -144,7 +150,21 @@ impl WaitBudget {
 
     /// Sleep one poll interval, capped by what remains.
     pub(in crate::executor::automation::vcs::delivery::complete) fn sleep_poll(&mut self) {
-        self.sleep(self.poll_interval_seconds.min(self.remaining_seconds()));
+        self.sleep_unless_changed(None, None);
+    }
+
+    /// Sleep until the next poll, capped by what remains: longer each time
+    /// `seen` equals what the previous poll saw, one interval otherwise.
+    pub(in crate::executor::automation::vcs::delivery::complete) fn sleep_unless_changed(
+        &mut self,
+        seen: Option<&PendingPollObservation>,
+        limit_ms: Option<u64>,
+    ) {
+        let remaining_ms = self.remaining_seconds().saturating_mul(1000);
+        let remaining_ms = limit_ms.map_or(remaining_ms, |limit| remaining_ms.min(limit));
+        let millis = self.cadence.sleep_ms(remaining_ms, seen);
+        sleep(Duration::from_millis(millis));
+        self.waited_seconds = self.waited_seconds.saturating_add(millis / 1000);
     }
 }
 
@@ -180,6 +200,8 @@ pub(in crate::executor::automation::vcs::delivery::complete) struct CheckRecover
     pub(in crate::executor::automation::vcs::delivery::complete) absent_check_runs: AbsentCheckRuns,
     pub(in crate::executor::automation::vcs::delivery::complete) pending_check_wait:
         Option<PendingCheckTarget>,
+    /// The red-base hold the last poll left standing, if any.
+    pub(in crate::executor::automation::vcs::delivery::complete) red_base_hold: Option<RedBaseHold>,
 }
 
 impl CheckRecovery {
@@ -191,6 +213,7 @@ impl CheckRecovery {
             ci_rerun_hold: CiRerunHold::default(),
             absent_check_runs: AbsentCheckRuns::default(),
             pending_check_wait: None,
+            red_base_hold: None,
         }
     }
 }

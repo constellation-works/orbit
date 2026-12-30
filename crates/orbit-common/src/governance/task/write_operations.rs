@@ -31,6 +31,7 @@ use crate::governance::operation::{
     RetiredField, UnknownFields, both, cli_only, cli_required, defaulted, free_text, mcp_only,
     preserve_empty, required,
 };
+use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 /// The hidden wire field that carries `orbit task add` and `orbit task update`
 /// options no tool field expresses. The tool entry admits it only from those
@@ -72,6 +73,7 @@ const WRITE_MODEL_PARAM: ParamSpec = cli_only(
     ParamType::String,
     CliArgKind::flag("model"),
     "Explicit agent model to persist on the task artifact",
+    Redaction::None,
 );
 
 /// `orbit task add --model`: a create also keeps a full model string, as
@@ -81,12 +83,23 @@ const ADD_MODEL_PARAM: ParamSpec = cli_only(
     ParamType::String,
     CliArgKind::flag("model"),
     "Creator's agent family or full model id (e.g. claude-opus-5-5)",
+    Redaction::None,
 );
 
 /// The response projection a write takes.
 pub(super) const WRITE_PROJECTION_PARAMS: &[ParamSpec] = &[
-    mcp_only("fields", ParamType::StringList, "Keyed response fields."),
-    mcp_only("field", ParamType::String, "Single response field."),
+    mcp_only(
+        "fields",
+        ParamType::StringList,
+        "Keyed response fields.",
+        Redaction::None,
+    ),
+    mcp_only(
+        "field",
+        ParamType::String,
+        "Single response field.",
+        Redaction::None,
+    ),
 ];
 
 const HOLD_REASON_FLAG: ParamSpec = preserve_empty(cli_only(
@@ -94,6 +107,7 @@ const HOLD_REASON_FLAG: ParamSpec = preserve_empty(cli_only(
     ParamType::String,
     flag_named("hold-reason", "REASON"),
     "Why automatic drains must skip the task. Use with --hold-until",
+    Redaction::None,
 ));
 
 const HOLD_UNTIL_FLAG: ParamSpec = preserve_empty(cli_only(
@@ -101,6 +115,7 @@ const HOLD_UNTIL_FLAG: ParamSpec = preserve_empty(cli_only(
     ParamType::String,
     flag_named("hold-until", "CONDITION"),
     "Condition for releasing the hold. Use with --hold-reason",
+    Redaction::None,
 ));
 
 /// The CLI-only options, carried as one object.
@@ -145,7 +160,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "Status, grant, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-*.md` references.",
+            "Status, grant, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-*.md` references.\n\nWithout a terminal, name the caller with `--model <model>`, `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.",
         ),
         flag_order: &[
             "parent_id",
@@ -186,6 +201,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Title.",
                 CliArgKind::flag("title"),
                 "Task title",
+                Redaction::None,
             ))),
             // Not wire-required: the operator command defaults it to empty, so
             // the MCP tool's `description` requirement lives in the schema
@@ -198,6 +214,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                     "Markdown body.",
                     CliArgKind::flag("description"),
                     "Task description",
+                    Redaction::None,
                 ),
                 "",
             )),
@@ -206,7 +223,8 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             mcp_only(
                 "workspace",
                 ParamType::String,
-                crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+                WORKSPACE_SELECTOR_DESCRIPTION,
+                Redaction::None,
             ),
             free_text(both(
                 "acceptance_criteria",
@@ -214,6 +232,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Criteria.",
                 CliArgKind::flag_with_aliases("acceptance-criteria", &["criterion"], None),
                 "Acceptance criterion (repeatable)",
+                Redaction::None,
             )),
             both(
                 "dependencies",
@@ -221,6 +240,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Prerequisite task IDs.",
                 flag_with_delimiter("dependencies", &["dependency"], None),
                 "Dependency task IDs (repeat or comma-separate)",
+                Redaction::None,
             ),
             both(
                 "tags",
@@ -228,8 +248,14 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Tags.",
                 flag_with_delimiter("tag", &[], None),
                 "Task tags; repeat or comma-separate for multiple tags",
+                Redaction::None,
             ),
-            mcp_only("hold", ParamType::Object, "Set a hold and add no-drain."),
+            mcp_only(
+                "hold",
+                ParamType::Object,
+                "Set a hold and add no-drain.",
+                Redaction::None,
+            ),
             HOLD_REASON_FLAG,
             HOLD_UNTIL_FLAG,
             both(
@@ -238,6 +264,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Added baseline tool names.",
                 flag_with_delimiter("required-tools", &["required-tool"], None),
                 "Exact tool names to add to the agent's activity baseline",
+                Redaction::None,
             ),
             both(
                 "granted_tools",
@@ -245,6 +272,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Operator-granted tools.",
                 flag_with_delimiter("granted-tools", &["granted-tool"], None),
                 "Tools an operator grants over the deny list (operator only)",
+                Redaction::None,
             ),
             both(
                 "requires_labels",
@@ -252,6 +280,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Required host capability labels.",
                 flag_with_delimiter("requires-labels", &["requires-label"], Some("LABEL")),
                 "Labels a host must carry to run the task (repeatable)",
+                Redaction::None,
             ),
             both(
                 "not_before",
@@ -259,6 +288,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 NOT_BEFORE_MCP_HELP,
                 flag_named("not-before", "TIME"),
                 NOT_BEFORE_CLI_HELP,
+                Redaction::None,
             ),
             path(both(
                 "context_files",
@@ -266,6 +296,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Target `file:`/`dir:`/`symbol:` selectors.",
                 flag_with_delimiter("context", &[], Some("CONTEXT")),
                 "Selectors: `file:`, `dir:`, `symbol:path#name:kind` (repeatable)",
+                Redaction::None,
             )),
             both(
                 "allow_missing_context",
@@ -273,6 +304,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Allow selectors for new files.",
                 CliArgKind::flag("allow-missing-context"),
                 "Accept context selectors for files this task will create",
+                Redaction::None,
             ),
             defaulted(
                 both(
@@ -281,6 +313,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                     "Priority (default: medium).",
                     CliArgKind::flag("priority"),
                     "Priority",
+                    Redaction::None,
                 ),
                 "medium",
             ),
@@ -290,6 +323,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Required unless request_id: low|medium|hard|xhard.",
                 flag_named("complexity", "low|medium|hard|xhard"),
                 "Task complexity (required)",
+                Redaction::None,
             )),
             both(
                 "type",
@@ -297,12 +331,19 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Kind.",
                 flag_named("type", "TASK_TYPE"),
                 "Task type (default: chore)",
+                Redaction::None,
             ),
-            mcp_only("relations", ParamType::Array, "Typed relations."),
+            mcp_only(
+                "relations",
+                ParamType::Array,
+                "Typed relations.",
+                Redaction::None,
+            ),
             mcp_only(
                 "source_task_id",
                 ParamType::String,
                 "Introducing bug source task ID.",
+                Redaction::None,
             ),
             both(
                 "crew",
@@ -310,6 +351,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Execution crew.",
                 CliArgKind::flag("crew"),
                 "Crew for the task (default: complexity pool, else default crew)",
+                Redaction::None,
             ),
             both(
                 "orchestrator",
@@ -317,6 +359,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Orchestrator crew.",
                 CliArgKind::flag("orchestrator"),
                 "Named crew responsible for orchestration attribution",
+                Redaction::None,
             ),
             both(
                 "orchestrator_model",
@@ -324,6 +367,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Orchestrator model override.",
                 CliArgKind::flag("orchestrator-model"),
                 "Orchestrator's model (default: its crew's model)",
+                Redaction::None,
             ),
             both(
                 "origin",
@@ -331,6 +375,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "Origin.",
                 CliArgKind::flag("origin"),
                 "Who asked for the work (default: unset)",
+                Redaction::None,
             ),
         ],
         WRITE_PROJECTION_PARAMS,
@@ -339,6 +384,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "request_id",
                 ParamType::String,
                 "Retry-safe creation identity; selects guarded creation, which accepts only 'title', 'description', 'acceptance_criteria', 'priority', 'crew'.",
+                Redaction::None,
             ),
             ADD_MODEL_PARAM,
             cli_only(
@@ -346,6 +392,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 ParamType::String,
                 CliArgKind::flag("parent"),
                 "Parent task ID for hierarchical decomposition",
+                Redaction::None,
             ),
             defaulted(
                 cli_only(
@@ -353,6 +400,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                     ParamType::String,
                     CliArgKind::flag("plan"),
                     "Task plan; leave blank for the agent to write later",
+                    Redaction::None,
                 ),
                 "",
             ),
@@ -361,18 +409,21 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 ParamType::StringList,
                 CliArgKind::flag("ref"),
                 "External tracker reference as `system:id` (repeatable)",
+                Redaction::None,
             ),
             cli_only(
                 "status",
                 ParamType::Enum(TASK_CREATE_STATUS_VALUES),
                 CliArgKind::flag("status"),
                 "Initial task status",
+                Redaction::None,
             ),
             cli_only(
                 "source_task",
                 ParamType::String,
                 CliArgKind::flag("source-task"),
                 "For bugs: the task whose implementation introduced the defect",
+                Redaction::None,
             ),
             CLI_OPTIONS_PARAM,
         ],
@@ -412,7 +463,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "Lifecycle, override, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-projections.md` (Human CLI task update).",
+            "Lifecycle, override, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-projections.md` (Human CLI task update).\n\nWithout a terminal, name the caller with `--model <model>`, `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.",
         ),
         flag_order: &[
             "host",
@@ -452,6 +503,8 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             "discard_candidate",
             "delivery_pr",
             "delivery_head",
+            "delivery_reading",
+            "lands_nothing",
             "force",
             "allow_drop_system_tags",
             "repilot",
@@ -467,6 +520,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Request one new pilot after the update (operator only).",
                 CliArgKind::flag("repilot"),
                 "Request one new pilot after updating (operator only)",
+                Redaction::None,
             ),
             required(aliased_task_id(both(
                 "id",
@@ -474,6 +528,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Task ID.",
                 CliArgKind::Positional,
                 "Task ID",
+                Redaction::None,
             ))),
             free_text(both(
                 "title",
@@ -481,6 +536,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Title.",
                 CliArgKind::flag("title"),
                 "New title",
+                Redaction::None,
             )),
             free_text(preserve_empty(both(
                 "description",
@@ -488,6 +544,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Body (empty clears).",
                 CliArgKind::flag("description"),
                 "New description (empty string clears)",
+                Redaction::None,
             ))),
             free_text(both(
                 "acceptance_criteria",
@@ -495,6 +552,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Criteria.",
                 CliArgKind::flag_with_aliases("acceptance-criteria", &["criterion"], None),
                 "Replace the acceptance criteria (repeatable)",
+                Redaction::None,
             )),
             preserve_empty(both(
                 "dependencies",
@@ -502,17 +560,20 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Dependencies (empty clears).",
                 flag_with_delimiter("dependencies", &["dependency"], None),
                 "Replace the dependency task IDs (empty clears)",
+                Redaction::None,
             )),
-            mcp_only("relations", ParamType::Array, "Relations."),
+            mcp_only("relations", ParamType::Array, "Relations.", Redaction::None),
             mcp_only(
                 "accept_shortfall",
                 ParamType::Array,
                 "Resident only: accept held partial criteria as [{criterion, reason, follow_up (task ID or none), follow_up_reason}].",
+                Redaction::None,
             ),
             mcp_only(
                 "archive_superseded",
                 ParamType::String,
                 "Resident: superseding SHA/task.",
+                Redaction::None,
             ),
             both(
                 "tags",
@@ -520,11 +581,13 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Tags.",
                 flag_with_delimiter("tag", &[], None),
                 "Replace the task tags; `os:linux|macos|windows` limits the host OS",
+                Redaction::None,
             ),
             mcp_only(
                 "hold",
                 ParamType::Object,
                 "Hold; {} releases/removes no-drain.",
+                Redaction::None,
             ),
             HOLD_REASON_FLAG,
             HOLD_UNTIL_FLAG,
@@ -533,6 +596,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 ParamType::Switch,
                 CliArgKind::flag("release-hold"),
                 "Release the hold and remove the no-drain tag",
+                Redaction::None,
             ),
             preserve_empty(both(
                 "granted_tools",
@@ -540,6 +604,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Granted tools (empty clears).",
                 flag_with_delimiter("granted-tools", &["granted-tool"], None),
                 "Replace granted tools (operator only; empty clears)",
+                Redaction::None,
             )),
             preserve_empty(both(
                 "requires_labels",
@@ -547,6 +612,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Host labels (empty clears).",
                 flag_with_delimiter("requires-labels", &["requires-label"], Some("LABEL")),
                 "Replace the labels a host must carry (empty clears)",
+                Redaction::None,
             )),
             preserve_empty(both(
                 "not_before",
@@ -554,6 +620,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Start RFC 3339 (empty clears).",
                 flag_named("not-before", "TIME"),
                 NOT_BEFORE_CLI_HELP,
+                Redaction::None,
             )),
             both(
                 "allow_drop_system_tags",
@@ -568,6 +635,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "Let a tag replacement drop a system tag (`ci-failure:*`)",
+                Redaction::None,
             ),
             free_text(preserve_empty(both(
                 "plan",
@@ -582,6 +650,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "New task plan (empty string clears)",
+                Redaction::None,
             ))),
             both(
                 "status",
@@ -589,6 +658,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Status.",
                 CliArgKind::flag("status"),
                 "New status; human-crew tasks accept any",
+                Redaction::None,
             ),
             free_text(both(
                 "note",
@@ -596,6 +666,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Status-change note; requires `status`. Otherwise use `comment`.",
                 CliArgKind::flag("note"),
                 "Note for the status history entry (with `--status` or `--approve`)",
+                Redaction::None,
             )),
             both(
                 "priority",
@@ -603,6 +674,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Priority.",
                 CliArgKind::flag("priority"),
                 "New dispatch priority",
+                Redaction::None,
             ),
             both(
                 "complexity",
@@ -610,6 +682,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Complexity.",
                 CliArgKind::flag("complexity"),
                 "Task complexity",
+                Redaction::None,
             ),
             both(
                 "type",
@@ -617,14 +690,21 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Kind.",
                 flag_named("type", "TASK_TYPE"),
                 "New task type",
+                Redaction::None,
             ),
-            mcp_only("source_task_id", ParamType::String, "Source ID."),
+            mcp_only(
+                "source_task_id",
+                ParamType::String,
+                "Source ID.",
+                Redaction::None,
+            ),
             preserve_empty(both(
                 "planned_by",
                 ParamType::String,
                 "Planner.",
                 CliArgKind::flag("planned-by"),
                 "Explicit planning attribution label (empty string clears)",
+                Redaction::None,
             )),
             preserve_empty(both(
                 "implemented_by",
@@ -632,6 +712,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Implementer.",
                 CliArgKind::flag("implemented-by"),
                 "Implementation attribution label (empty clears)",
+                Redaction::None,
             )),
             free_text(preserve_empty(both(
                 "execution_summary",
@@ -639,6 +720,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Summary.",
                 CliArgKind::flag("execution-summary"),
                 "New execution summary (empty string clears)",
+                Redaction::None,
             ))),
             free_text(both(
                 "comment",
@@ -646,6 +728,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Comment.",
                 CliArgKind::flag("comment"),
                 "Append a task comment",
+                Redaction::None,
             )),
             preserve_empty(both(
                 "pr_status",
@@ -653,6 +736,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "PR status.",
                 CliArgKind::flag("pr-status"),
                 "PR review status: `approve` or `request-changes` (empty clears)",
+                Redaction::None,
             )),
             preserve_empty(both(
                 "job_run_id",
@@ -660,6 +744,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Run ID.",
                 CliArgKind::flag("job-run-id"),
                 "Job run ID to associate with the task (empty string clears)",
+                Redaction::None,
             )),
             preserve_empty(both(
                 "crew",
@@ -667,6 +752,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Crew (empty redraws).",
                 CliArgKind::flag("crew"),
                 "Named crew to run this task (empty string draws a fresh one)",
+                Redaction::None,
             )),
             preserve_empty(both(
                 "orchestrator",
@@ -674,6 +760,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Orchestrator.",
                 CliArgKind::flag("orchestrator"),
                 "Crew credited with orchestration (empty clears)",
+                Redaction::None,
             )),
             both(
                 "origin",
@@ -681,13 +768,15 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Origin.",
                 CliArgKind::flag("origin"),
                 "Replace the recorded origin of the work",
+                Redaction::None,
             ),
             path(preserve_empty(both(
                 "context_files",
                 ParamType::StringList,
-                "Replaces the whole list; resend existing selectors to keep them. Empty clears.",
+                "Replaces the list; resend to keep. Empty clears.",
                 flag_with_delimiter("context", &["context-files"], None),
                 "Replace the whole selector list; resend existing ones to extend it",
+                Redaction::None,
             ))),
             both(
                 "allow_missing_context",
@@ -695,6 +784,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Allow new-file selectors.",
                 CliArgKind::flag("allow-missing-context"),
                 "Accept context selectors for files this task will create",
+                Redaction::None,
             ),
         ],
         WRITE_PROJECTION_PARAMS,
@@ -702,49 +792,71 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             mcp_only(
                 "request_id",
                 ParamType::String,
-                "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update.",
+                "Retry id for guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for ordinary update.",
+                Redaction::None,
             ),
-            mcp_only("expected_revision", ParamType::String, "Revision."),
+            mcp_only(
+                "expected_revision",
+                ParamType::String,
+                "Revision.",
+                Redaction::None,
+            ),
             // The schema-extension table replaces the advertised shape.
-            mcp_only("verdict", ParamType::Object, "Review verdict."),
-            mcp_only("complete", ParamType::Boolean, "Complete review."),
+            mcp_only(
+                "verdict",
+                ParamType::Object,
+                "Review verdict.",
+                Redaction::None,
+            ),
+            mcp_only(
+                "complete",
+                ParamType::Boolean,
+                "Complete review.",
+                Redaction::None,
+            ),
             WRITE_MODEL_PARAM,
             cli_only(
                 "host",
                 ParamType::String,
                 flag_named("host", "HOST"),
                 TASK_HOST_HELP,
+                Redaction::None,
             ),
             cli_only(
                 "clear_not_before",
                 ParamType::Switch,
                 CliArgKind::flag("clear-not-before"),
                 "Clear the scheduled start; the task may start at the next pass",
+                Redaction::None,
             ),
             cli_only(
                 "artifacts",
                 ParamType::StringList,
                 CliArgKind::flag("artifact"),
                 "Artifact to write, as `path=content` (repeatable)",
+                Redaction::None,
             ),
             cli_only(
                 "approve",
                 ParamType::Switch,
                 CliArgKind::flag("approve"),
                 "Take the next approval step (proposed -> backlog, review -> done)",
+                Redaction::None,
             ),
             cli_only(
                 "discard_candidate",
                 ParamType::Switch,
                 CliArgKind::flag("discard-candidate"),
                 "Drop a failed candidate (operator only); with `--status backlog`",
+                Redaction::None,
             ),
             both(
                 "delivery_pr",
                 ParamType::Integer,
-                "Operator only: link a hand-opened PR as the delivery; needs delivery_head, and no description, criteria, run or artifact edit.",
+                "Gated: link a PR; needs delivery_head.",
                 flag_named("delivery-pr", "NUMBER"),
                 "Link the task's hand-opened pull request; needs `--delivery-head`",
+                Redaction::None,
             ),
             both(
                 "delivery_head",
@@ -752,12 +864,30 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Full PR head SHA.",
                 flag_named("delivery-head", "COMMIT"),
                 "Full commit ID of the delivered head; only its merge settles",
+                Redaction::None,
+            ),
+            both(
+                "delivery_reading",
+                ParamType::String,
+                "Reading reference.",
+                flag_named("delivery-reading", "REFERENCE"),
+                "Where the reading of that head stands; recorded, not verified",
+                Redaction::None,
+            ),
+            both(
+                "lands_nothing",
+                ParamType::String,
+                "Why done lands nothing.",
+                flag_named("lands-nothing", "REASON"),
+                "Reason to close a task in review when nothing landed",
+                Redaction::None,
             ),
             cli_only(
                 "force",
                 ParamType::Switch,
                 CliArgKind::flag("force"),
                 "Apply a refused `--status` (operator only; recorded as `forced`)",
+                Redaction::None,
             ),
             CLI_OPTIONS_PARAM,
         ],

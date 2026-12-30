@@ -29,8 +29,9 @@ pub(crate) use candidate::refreshed_input;
 pub use candidate::{git_commit, push_batch_changes};
 pub(super) use candidate::{prepare_pr_handoff, rebase_pr_branch};
 pub use checks::verify_refreshed_head_from_base;
-pub use checks::{MergedBaseRefresh, verify_merged_base_refresh};
+pub use checks::{HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh};
 pub use cleanup::{collect_worktrees, run_worktree_has_reclaim_output};
+pub(crate) use commit::handoff::completed_task_ids_from_input;
 pub(crate) use commit::{
     PUBLISHED_REPLAY_STEPS, published_candidate_matches, require_implementer_no_diff_artifacts,
 };
@@ -39,11 +40,11 @@ pub(crate) use commit::{
     persist_uncommitted_diff_artifact, record_repairs,
 };
 pub use commit::{
-    capture_uncommitted_diff, compose_squash_merge_message, validate_claim_new_paths,
+    capture_uncommitted_diff, compose_squash_merge_message, delivery_commit,
+    validate_claim_new_paths,
 };
 pub use deferral_probe::run_deferral_probe;
 pub(crate) use deferred_sandbox::{ImplementerLane, accept_implementer_deferral};
-pub(crate) use delivery::forge_observation_hold_message;
 pub(crate) use delivery::{
     AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
     provider_authenticated_published_head, recovery_published_head,
@@ -51,8 +52,12 @@ pub(crate) use delivery::{
 pub(crate) use delivery::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
 pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub use delivery::{
-    candidate_commit_completion_hold, candidate_completion_hold,
-    paths_have_unresolved_adoption_conflicts,
+    MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,
+    merged_pull_completion_hold, paths_have_unresolved_adoption_conflicts,
+};
+pub(crate) use delivery::{
+    adapt_forge_observation_hold_for_source_repair, forge_observation_hold_message,
+    source_repair_forge_observation_hold_message,
 };
 pub(crate) use delivery::{
     check_named_base_ci_tests, record_implementer_unmet_criteria, record_met_by_pipeline,
@@ -62,7 +67,7 @@ pub(super) use delivery::{
     git_merge, pr_checks_watch, pr_complete, pr_failure_handoff, pr_open, pr_promote,
     ship_done_attribution,
 };
-pub use delivery::{handoff_land, landing_wait_gate_cleared};
+pub use delivery::{handoff_land, landing_merged_past_head, landing_wait_gate_cleared};
 pub use git::fetch_remote_base;
 pub(crate) use git::orbit_committer_identity;
 pub use operations::process::{

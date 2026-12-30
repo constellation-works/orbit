@@ -9,6 +9,8 @@ use std::path::Path;
 use std::process::Command as StdCommand;
 use tempfile::tempdir;
 
+use crate::git_repo::SeededRepo;
+
 #[test]
 fn teardown_preview_and_execution_preserve_a_foreign_catalog_partition() {
     const TEST: &str =
@@ -37,8 +39,8 @@ fn teardown_preview_and_execution_preserve_a_foreign_catalog_partition() {
     let target = temp.path().join("target");
     let foreign = temp.path().join("foreign");
     fs::create_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&target).build();
-    crate::git_repo::SeededRepo::new(&foreign).build();
+    SeededRepo::new(&target).build();
+    SeededRepo::new(&foreign).build();
     // Teardown is invoked from neither checkout. That cwd still needs its
     // own lookup boundary, or a nested TMPDIR discovers the enclosing
     // config before the named workspace can be resolved.
@@ -192,7 +194,7 @@ fn workspace_remove_deregisters_deleted_checkout_by_name_id_and_path() {
         &deleted_by_id,
         &deleted_by_path,
     ] {
-        crate::git_repo::SeededRepo::new(repo).build();
+        SeededRepo::new(repo).build();
     }
 
     run_orbit(
@@ -270,7 +272,7 @@ fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
     // `workspace init` would pick another name and could not restore it.
     let kept_repo = temp.path().join("checkout-dir");
     orbit_common::fs::io::create_private_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&kept_repo).build();
+    SeededRepo::new(&kept_repo).build();
     let global_root = home.join(".orbit");
 
     run_orbit(
@@ -393,7 +395,7 @@ fn workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metach
     let home = temp.path().join("home");
     let kept_repo = temp.path().join("checkout dir");
     orbit_common::fs::io::create_private_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&kept_repo).build();
+    SeededRepo::new(&kept_repo).build();
     let global_root = home.join(".orbit");
     // Boundary and internal whitespace, a quote, an expansion and a
     // separator each test whether recovery preserves the original argument.
@@ -560,8 +562,8 @@ fn global_workspace_flag_selects_by_name_and_id_from_a_foreign_checkout() {
     fs::create_dir_all(&home).expect("home");
     fs::create_dir_all(&elsewhere).expect("elsewhere");
 
-    crate::git_repo::SeededRepo::new(&orbit_repo).build();
-    crate::git_repo::SeededRepo::new(&other_repo).build();
+    SeededRepo::new(&orbit_repo).build();
+    SeededRepo::new(&other_repo).build();
 
     run_orbit(
         &orbit_repo,
@@ -731,7 +733,7 @@ fn global_workspace_flag_fails_closed_on_unknown_selector() {
     let home = temp.path().join("home");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&repo).build();
+    SeededRepo::new(&repo).build();
     run_orbit(
         &repo,
         &home,
@@ -773,8 +775,8 @@ fn global_workspace_flag_on_deleted_checkout_reports_inactive_status_and_recorde
     let survivor_repo = temp.path().join("survivor");
     let deleted_repo = temp.path().join("deleted");
     fs::create_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&survivor_repo).build();
-    crate::git_repo::SeededRepo::new(&deleted_repo).build();
+    SeededRepo::new(&survivor_repo).build();
+    SeededRepo::new(&deleted_repo).build();
 
     run_orbit(
         &survivor_repo,
@@ -887,8 +889,8 @@ fn migrate_dry_run_honors_selected_checkout_and_confirm_uses_the_same_one() {
     let alpha_repo = temp.path().join("alpha");
     let beta_repo = temp.path().join("beta");
     fs::create_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&alpha_repo).build();
-    crate::git_repo::SeededRepo::new(&beta_repo).build();
+    SeededRepo::new(&alpha_repo).build();
+    SeededRepo::new(&beta_repo).build();
     // Orbit reports each checkout at its resolved path and the assertions
     // below compare with these, so spell them that way. The default macOS temp
     // directory sits behind `/var`, a symlink.
@@ -1043,8 +1045,8 @@ fn tool_run_workspace_selection_uses_global_flag_and_input_precedence() {
     fs::create_dir_all(&home).expect("home");
     fs::create_dir_all(&elsewhere).expect("elsewhere");
 
-    crate::git_repo::SeededRepo::new(&orbit_repo).build();
-    crate::git_repo::SeededRepo::new(&other_repo).build();
+    SeededRepo::new(&orbit_repo).build();
+    SeededRepo::new(&other_repo).build();
 
     run_orbit(
         &orbit_repo,
@@ -1183,8 +1185,8 @@ fn checkout_path_and_cwd_resolve_an_id_that_collides_with_another_workspace_name
     fs::create_dir_all(&home).expect("home");
     fs::create_dir_all(&elsewhere).expect("elsewhere");
 
-    crate::git_repo::SeededRepo::new(&alpha_repo).build();
-    crate::git_repo::SeededRepo::new(&shadow_repo).build();
+    SeededRepo::new(&alpha_repo).build();
+    SeededRepo::new(&shadow_repo).build();
 
     run_orbit(
         &alpha_repo,
@@ -1300,7 +1302,7 @@ fn publication_lifecycle_survives_id_collision_when_selected_by_checkout_or_name
     fs::create_dir_all(&home).expect("home");
     fs::create_dir_all(&elsewhere).expect("elsewhere");
 
-    crate::git_repo::SeededRepo::new(&alpha_repo).build();
+    SeededRepo::new(&alpha_repo).build();
     crate::git_repo::run(
         &alpha_repo,
         &[
@@ -1310,7 +1312,7 @@ fn publication_lifecycle_survives_id_collision_when_selected_by_checkout_or_name
             "git@github.com:example/alpha.git",
         ],
     );
-    crate::git_repo::SeededRepo::new(&shadow_repo).build();
+    SeededRepo::new(&shadow_repo).build();
     crate::git_repo::run(
         &shadow_repo,
         &[
@@ -1467,8 +1469,8 @@ fn task_show_follows_the_global_task_id_and_explicit_workspace_stays_a_filter() 
     fs::create_dir_all(&home).expect("home");
     fs::create_dir_all(&elsewhere).expect("elsewhere");
 
-    crate::git_repo::SeededRepo::new(&orbit_repo).build();
-    crate::git_repo::SeededRepo::new(&other_repo).build();
+    SeededRepo::new(&orbit_repo).build();
+    SeededRepo::new(&other_repo).build();
 
     run_orbit(
         &orbit_repo,
@@ -1565,8 +1567,8 @@ fn tool_run_task_show_follows_the_global_task_id_and_explicit_workspace_stays_a_
     fs::create_dir_all(&home).expect("home");
     fs::create_dir_all(&elsewhere).expect("elsewhere");
 
-    crate::git_repo::SeededRepo::new(&orbit_repo).build();
-    crate::git_repo::SeededRepo::new(&other_repo).build();
+    SeededRepo::new(&orbit_repo).build();
+    SeededRepo::new(&other_repo).build();
 
     run_orbit(
         &orbit_repo,
@@ -1781,8 +1783,8 @@ fn replica_workspace_init_uses_owner_name_when_checkout_differs() {
     let host_repo = temp.path().join("host");
     let replica_repo = temp.path().join("orbit-copy");
     fs::create_dir_all(&home).unwrap();
-    crate::git_repo::SeededRepo::new(&host_repo).build();
-    crate::git_repo::SeededRepo::new(&replica_repo).build();
+    SeededRepo::new(&host_repo).build();
+    SeededRepo::new(&replica_repo).build();
 
     run_orbit(
         &host_repo,
@@ -1834,8 +1836,8 @@ fn workspace_role_cli_reasserts_owner_and_replica_and_preserves_registry_on_refu
     let owner_repo = temp.path().join("owner");
     let replica_repo = temp.path().join("replica");
     fs::create_dir_all(&home).unwrap();
-    crate::git_repo::SeededRepo::new(&owner_repo).build();
-    crate::git_repo::SeededRepo::new(&replica_repo).build();
+    SeededRepo::new(&owner_repo).build();
+    SeededRepo::new(&replica_repo).build();
     run_orbit(
         &owner_repo,
         &home,

@@ -10,6 +10,7 @@ use super::GENERATION_CONTRACT;
 use super::identity::Envelope;
 use super::paths::{COMPAT_RECORD, validated_generation_record_path, validated_generation_root};
 use super::refusal;
+use crate::fs::io;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 /// An admission file and whether this process may rewrite its bytes.
@@ -66,19 +67,19 @@ pub(super) fn open(root: &Path, name: &str) -> Result<Record, OrbitError> {
             "generation record path escapes the root",
         ));
     }
-    crate::fs::io::create_private_dir_all(&root).map_err(|error| {
+    io::create_private_dir_all(&root).map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
-    match crate::fs::io::open_private_file(&path, &mut options) {
+    match io::open_private_file(&path, &mut options) {
         Ok(file) => Ok(Record {
             file,
             writable: true,
             borrowed: false,
         }),
-        Err(error) if crate::fs::io::is_readonly_or_access_error(&error) => {
-            crate::fs::io::open_read_only_no_follow(&path)
+        Err(error) if io::is_readonly_or_access_error(&error) => {
+            io::open_read_only_no_follow(&path)
                 .map(|file| Record {
                     file,
                     writable: false,
@@ -136,7 +137,7 @@ pub(super) fn read_compat(root: &Path, recorded: &str) -> Option<Envelope> {
     if !path.starts_with(&root) {
         return None;
     }
-    let file = crate::fs::io::open_read_only_no_follow(&path).ok()?;
+    let file = io::open_read_only_no_follow(&path).ok()?;
     let mut raw = String::new();
     file.take(16 * 1024).read_to_string(&mut raw).ok()?;
     let record: CompatRecord = serde_json::from_str(&raw).ok()?;
@@ -158,7 +159,7 @@ pub(super) fn write_compat(
     .map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
-    crate::fs::io::atomic_write_text(&path, &encoded).map_err(|error| {
+    io::atomic_write_text(&path, &encoded).map_err(|error| {
         refusal::upgrade_admission_unwritable(UpgradeAdmissionRefusalKind::Other, error)
     })
 }

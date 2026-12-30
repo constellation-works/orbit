@@ -16,9 +16,11 @@ mod mutation_proposal;
 mod os_requirement;
 mod pilot_summary;
 mod plan;
+mod publication_only;
 mod readiness;
 mod receipt;
 mod regression;
+mod reopening;
 mod reservation_owner;
 mod resolves;
 mod schedule;
@@ -39,13 +41,14 @@ pub use artifacts::{
     TaskRelationEdge, TaskRelationType, canonical_artifact_path, format_task_id,
     is_valid_orb_task_id, is_valid_task_id_prefix, parse_task_number, serialize_task_artifacts,
     task_id_prefix, validate_orb_task_id, validate_relative_artifact_path,
-    validate_task_relations_for_source,
+    validate_task_relations_for_source, validate_task_relations_for_sources,
 };
 pub use context::{
     CONTEXT_CREATION_AUTHORIZED_EVENT, CONTEXT_CREATION_GRANT_VERSION, CONTEXT_FILES_PRUNED_EVENT,
     CONTEXT_FILES_WIDENED_EVENT, ContextCreationGrant, ContextCreationHistoryEvent,
     ContextCreationState, ContextFilesWidening, ContextWideningStep, LegacyContextPruningRecord,
-    MAX_CONTEXT_CREATION_SELECTORS, context_files_sha256,
+    MAX_CONTEXT_CREATION_SELECTORS, RECOVERY_CONTEXT_RECONCILED_EVENT, context_files_sha256,
+    outstanding_recovery_selectors, released_recovery_selectors,
 };
 pub use decision::{
     ACCEPT_FINDINGS_ANSWER_ID, ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ACT_COUNCIL_APPROVE,
@@ -68,31 +71,34 @@ pub use decision::{
     DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionAct, DecisionActApply, DecisionActBinding,
     DecisionActInput, DecisionActRow, DecisionActState, DecisionAction, DecisionAnswer,
     DecisionApplied, DecisionApplyOutcome, DecisionApplyProvenance, DecisionApplyRecord,
-    DecisionApplyState, DecisionBinding, DecisionGate, DecisionHistoryProjection, DecisionOption,
-    DecisionOptionError, DecisionOptionInput, DecisionRequest, DecisionRequestState,
-    DecisionResolution, DecisionRewrite, DecisionRiskTier, DecisionSummaryAnswer,
-    DecisionSummaryRow, DesktopMutationReceipt, DesktopMutationReceiptError,
+    DecisionApplyState, DecisionBinding, DecisionGate, DecisionHistoryProjection, DecisionMarks,
+    DecisionOption, DecisionOptionError, DecisionOptionInput, DecisionRecommendation,
+    DecisionRecommendationSource, DecisionRequest, DecisionRequestState, DecisionResolution,
+    DecisionRewrite, DecisionRiskTier, DecisionSummaryAnswer, DecisionSummaryRow, DecisionUndo,
+    DecisionUndoState, DesktopMutationReceipt, DesktopMutationReceiptError,
     FINAL_RECOVERY_COMPLETED_EVENT, FINAL_RECOVERY_DECIDED_EVENT, FINDING_VERIFICATION_ACTOR,
     FINDING_VERIFICATION_SCHEMA_VERSION, FINDING_VERIFIED_EVENT, FREE_FORM_ACT_KIND,
     FREE_FORM_COMMAND_MAX_CHARS, FREE_FORM_DEFAULT_TIMEOUT_SECONDS, FREE_FORM_MAX_TIMEOUT_SECONDS,
     FindingEvidence, FindingRejection, FindingVerdict, FindingVerification, FreeFormAct,
     JobStepInvocation, LandingRepairEvidence, LandingRepairLink, LandingRepairLinkStatus,
     MAX_DECISION_ACTS, MAX_LANDING_REPAIR_CAUSE_CHARS, MODEL_ANSWER_ACTOR, MODEL_ANSWER_CONFIRM,
-    MODEL_ANSWER_VETO, MachineApproval, ModelAnswerCitation, ModelAnswerConfirmation,
-    ModelAnswerEnablement, ModelCitedPrecedent, ORBIT_ACT_KIND, OrbitAct,
-    PILOT_ADMISSION_DECIDED_EVENT, PRECEDENT_ACTOR, PRECEDENT_BOOKKEEPING_NOTE,
-    PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal, PilotAdmissionVerdict, PluginApply,
-    PrecedentCitation, PrecedentSource, PublicationHistoryError, PublicationProofContainer,
-    PublicationProofValue, PublicationPushCheckpoint, PublicationPushDecision,
-    PublicationPushPerformed, PublicationPushProof, PublicationSettlingDecision,
-    PublicationSettlingObservation, PullRequestDeliveryEvidence, RESIDENT_AUTHORITY_GRANT,
-    RESIDENT_AUTHORITY_REJECT, REVIEW_SETTLED_EVENT, RecordedCrewAssignment, RecordedFinalRecovery,
-    RecordedReviewFinding, RecordedReviewSettlement, RejectionReason, ReviewSettlementGate,
-    SCRIPT_ACT_KIND, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT, ScriptAct, TaskDecision,
-    UnknownTaskDecision, VerdictConfidence, VerdictSource, VerifierVerdict, agent_decision_answers,
-    agent_decision_options_in_answer_order, bounded_landing_repair_cause,
-    correlate_landing_repairs, current_candidate_identity, decision_answer_line,
-    decision_option_answers, decision_requests_from_history, is_precedent_bookkeeping,
+    MODEL_ANSWER_VETO, MachineApproval, MissingLauncher, ModelAnswerCitation,
+    ModelAnswerConfirmation, ModelAnswerEnablement, ModelCitedPrecedent, ORBIT_ACT_KIND,
+    ORBIT_REQUEST_MECHANISM, OrbitAct, PILOT_ADMISSION_DECIDED_EVENT, PRECEDENT_ACTOR,
+    PRECEDENT_BOOKKEEPING_NOTE, PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal,
+    PilotAdmissionVerdict, PluginApply, PrecedentCitation, PrecedentSource,
+    PublicationHistoryError, PublicationProofContainer, PublicationProofValue,
+    PublicationPushCheckpoint, PublicationPushDecision, PublicationPushPerformed,
+    PublicationPushProof, PublicationSettlingDecision, PublicationSettlingObservation,
+    PullRequestDeliveryEvidence, RESIDENT_AUTHORITY_GRANT, RESIDENT_AUTHORITY_REJECT,
+    REVIEW_SETTLED_EVENT, REVIEW_VERDICT_RECORDED_EVENT, RecordedCrewAssignment,
+    RecordedFinalRecovery, RecordedReviewFinding, RecordedReviewSettlement, RecordedReviewVerdict,
+    RejectionReason, ReviewSettlementGate, RunFailureBlock, SCRIPT_ACT_KIND, SCRIPT_GRANT_GRANT,
+    SCRIPT_GRANT_REJECT, ScriptAct, TaskDecision, UnknownTaskDecision, VerdictConfidence,
+    VerdictSource, VerifierVerdict, agent_decision_answers, agent_decision_options_in_answer_order,
+    bounded_landing_repair_cause, correlate_landing_repairs, current_candidate_identity,
+    decision_answer_line, decision_option_answers, decision_requests_from_history,
+    is_precedent_bookkeeping, missing_launcher_in, missing_launcher_message,
     normalize_agent_decision_topic, paired_final_recovery_entry, recorded_review_settlements,
 };
 pub use epic::{EPIC_TAG, EpicHierarchyNode, has_epic_tag, inherited_only_epic_roots};
@@ -160,6 +166,7 @@ pub use os_requirement::{
 };
 pub use pilot_summary::PilotCommentView;
 pub use plan::{TaskPlan, TaskPlanCheckpoint, TaskPlanSuccessCriterion};
+pub use publication_only::{PublicationOnlyRestore, restore_publication_only_change};
 pub use readiness::{
     READINESS_WAIVED_TAG, ReadinessGap, ReadinessGapCode, ReadinessSeverity, ReadinessStage,
     ReadinessWaiver, TaskPilotState, TaskReadiness, backlog_footprint_warning,
@@ -170,6 +177,10 @@ pub use receipt::CommentReceipt;
 pub use regression::{
     REGRESSION_RISK_MARKED_EVENT, RegressionClassification, RegressionEscape, RegressionNature,
     RegressionRiskMarks,
+};
+pub use reopening::{
+    CLAIM_REVOKED_EVENT, OPERATOR_TASK_CLOSED_EVENT, OPERATOR_TASK_REOPENED_EVENT, StatusChange,
+    reopening_hold_reason, reopening_holds, standing_dashboard_close,
 };
 pub use reservation_owner::{PipelineChildAdmissionMeta, ReservationOwnerMetadata};
 pub use resolves::{

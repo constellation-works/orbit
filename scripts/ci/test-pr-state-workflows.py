@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execute PR-state and CI cache workflow controls offline."""
 
+import atexit
 import copy
 import http.server
 import json
@@ -35,6 +36,33 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[2]
 RESPONSES = json.loads((ROOT / "scripts/fixtures/pr-state-responses.json").read_text())["responses"]
+
+# util-linux `flock` in the two forms the workflow steps use: `flock FD` and
+# `flock FILE COMMAND...`. It takes the same flock(2) lock.
+FLOCK_STAND_IN = """\
+import fcntl, os, subprocess, sys
+target, command = sys.argv[1], sys.argv[2:]
+descriptor = os.open(target, os.O_RDONLY | os.O_CREAT, 0o666) if command else int(target)
+fcntl.flock(descriptor, fcntl.LOCK_EX)
+if command:
+    sys.exit(subprocess.run(command).returncode)
+"""
+
+
+def provide_flock():
+    """The steps run on Linux runners; macOS does not ship `flock`."""
+    if shutil.which("flock"):
+        return
+    directory = tempfile.mkdtemp(prefix="flock-stand-in-")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    stand_in = Path(directory, "flock")
+    stand_in.write_text(f"#!{sys.executable}\n{FLOCK_STAND_IN}")
+    stand_in.chmod(0o755)
+    os.environ["PATH"] = f"{directory}{os.pathsep}{os.environ['PATH']}"
+
+
+# Before the classes: their skip conditions look for `flock` too.
+provide_flock()
 
 
 def evaluate(expression, event, state="", *, cancelled=False, dependency_skipped=False,
@@ -79,12 +107,71 @@ def scope_admits(name, job, mode):
 
 DISPATCH_ONLY = "github.event_name == 'workflow_dispatch'"
 FAIL_SOFT_WORKFLOWS = {"ci.yml", "desktop.yml", "security-review-record.yml", "website-check.yml"}
+# Their jobs run only on a labeled pull request or by hand, so they need no live
+# state read, which would take a runner on every pull request.
+MAC_WORKFLOWS = {"ci-macos.yml", "desktop-macos.yml"}
 
 
 def event_admits(job, event):
     """A dispatch-only job, such as desktop.yml's release bundles, runs only on
     a manual run; every other job runs on each event its workflow handles."""
     return DISPATCH_ONLY not in job["if"] or event == "workflow_dispatch"
+
+
+@unittest.skipIf(yaml is None, "PyYAML is required to inspect workflow steps")
+class MacRunnerAdmissionTests(unittest.TestCase):
+    """Mac runners serve requested checks only: a `mac-ci` pull request or a manual start."""
+
+    JOBS = {("ci-macos.yml", "macos-clippy"): "macOS Clippy (informational)",
+            ("ci-macos.yml", "macos-sandbox"): "macOS Sandbox",
+            ("desktop-macos.yml", "check"): "Desktop check (macos-latest)"}
+    # They serve a release itself, or the published package.
+    RELEASE_WORKFLOWS = {"release.yml", "smoke-npm-install.yml"}
+
+    def setUp(self):
+        self.documents = {path.name: yaml.safe_load(path.read_text())
+                          for path in (ROOT / ".github/workflows").glob("*.y*ml")}
+
+    @staticmethod
+    def resolve(expression, event, labels=()):
+        """Evaluate the event-only expressions of the Mac workflows."""
+        expression = expression.removeprefix("${{").removesuffix("}}").strip()
+        for name, value in (("github.event.pull_request.labels.*.name", list(labels)),
+                            ("github.event.pull_request.number", 42),
+                            ("github.event_name", event),
+                            ("github.run_id", 7)):
+            expression = expression.replace(name, repr(value))
+        expression = expression.replace("&&", " and ").replace("||", " or ")
+        return eval(expression, {"__builtins__": {}},
+                    {"contains": lambda search, item: item in search,
+                     "format": lambda text, *values: text.format(*values)})
+
+    def test_only_the_requested_checks_name_a_mac_runner(self):
+        found = {(name, job_id): job["name"] for name, document in self.documents.items()
+                 if name not in self.RELEASE_WORKFLOWS
+                 for job_id, job in document["jobs"].items()
+                 if "macos" in str(job.get("runs-on")) or "macos" in str(job.get("strategy"))}
+        self.assertEqual(found, self.JOBS)
+        for name in MAC_WORKFLOWS:
+            events = self.documents[name][True]
+            self.assertEqual(set(events), {"pull_request", "workflow_dispatch"})
+            # An event for any other label would add skipped jobs that stand
+            # over a failed result of the same commit.
+            self.assertEqual(events["pull_request"]["types"], ["opened", "synchronize", "reopened"])
+
+    def test_only_the_label_or_a_manual_start_admits_the_jobs(self):
+        for event, labels, admitted, group in (
+            ("workflow_dispatch", (), True, "run-7"),
+            ("pull_request", (), False, "pr-42"),
+            ("pull_request", ("docs", "mac-ci-later"), False, "pr-42"),
+            ("pull_request", ("docs", "mac-ci"), True, "pr-42"),
+        ):
+            for name, job_id in self.JOBS:
+                with self.subTest(workflow=name, job=job_id, event=event, labels=labels):
+                    document = self.documents[name]
+                    self.assertEqual(self.resolve(document["jobs"][job_id]["if"], event, labels), admitted)
+                    concurrency = document["concurrency"]["group"].removeprefix("${{ github.workflow }}-")
+                    self.assertEqual(self.resolve(concurrency, event, labels), group)
 
 
 @unittest.skipIf(yaml is None, "PyYAML is required to inspect workflow steps")
@@ -263,7 +350,8 @@ os.execv(os.environ["FIXTURE_GH"], [os.environ["FIXTURE_GH"], *args])
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
             document = yaml.safe_load(path.read_text())
             # YAML 1.1 reads the unquoted Actions key `on` as True.
-            if "pull_request" in document.get("on", document.get(True, {})):
+            if ("pull_request" in document.get("on", document.get(True, {}))
+                    and path.name not in MAC_WORKFLOWS):
                 self.workflows[path.name] = document
         self.assertTrue(self.workflows, "the fixture must exercise PR workflows")
         # Frozen original runs cannot acquire the new command by rewriting
@@ -458,7 +546,7 @@ class CiCacheWorkflowTests(unittest.TestCase):
                 for event in ("push", "pull_request", "pull_request_target", "workflow_dispatch", "schedule"):
                     with self.subTest(job=name, event=event):
                         self.assertEqual(evaluate(condition, event), event == "push")
-        self.assertEqual(set(writers), {"ci", "docs", "guardrails", "test-1", "test-2",
+        self.assertEqual(set(writers), {"apple-target", "ci", "docs", "guardrails", "test-1", "test-2",
                                                 "test-3", "test-build", "test-extra", "test-partition-2",
                                                 "test-partition-6", "test-partition-7", "test-partition-8",
                                                 "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"})
@@ -1457,10 +1545,41 @@ class NextestShardWorkflowTests(unittest.TestCase):
         self.assertEqual(wait[1], "--timeout-seconds")
         awaited = wait[4::2]
         self.assertEqual(wait[3::2], ["--job"] * len(awaited))
-        required = {*partitions.values(), jobs["test-build"]["name"],
+        required = {*partitions.values(), jobs["test-build"]["name"], jobs["apple-target"]["name"],
                     *[job["name"] for name, job in jobs.items() if name.startswith("guardrails")]}
         self.assertEqual(sorted(awaited), sorted(required),
-                         "the Check job's elapsed time must cover the test build, every shard and the guardrails")
+                         "the Check job's elapsed time must cover the test build, every shard, "
+                         "the guardrails and the Apple target check")
+
+    def test_check_and_apple_jobs_run_every_check_for_split_and_older_heads(self):
+        # The jobs run the candidate's script under the workflow revision, so
+        # a head cut before the split must still get the Apple type-check.
+        jobs = self.document["jobs"]
+        steps = ((jobs["ci"], "Run format, Clippy, documentation and supply-chain checks"),
+                 (jobs["apple-target"], "Run the Apple-target type-check"))
+        record = ("#!/usr/bin/env python3\nimport json, sys\n"
+                  f"open({str(self.calls)!r}, 'a').write(json.dumps(sys.argv) + '\\n')\n")
+        rustup = self.root / "bin/rustup"
+        rustup.write_text(record)
+        rustup.chmod(0o755)
+        for path, modes, expected in (
+                ("scripts/ci/ci-guardrails.sh", "--checks --checks-core --checks-apple",
+                 [[["--checks-core"]], [["--checks-apple"]]]),
+                ("scripts/ci/ci-guardrails.sh", "--checks",
+                 [[["target", "add", "aarch64-apple-darwin"], ["--checks"]], []]),
+                ("scripts/ci-guardrails.sh", "--checks",
+                 [[["target", "add", "aarch64-apple-darwin"], ["--checks"]], []])):
+            with self.subTest(path=path, modes=modes):
+                script = self.root / path
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text(record + f"# {modes}\n" + "sys.exit(int(__import__('os').environ['SHARD_FIXTURE_EXIT']))\n")
+                script.chmod(0o755)
+                self.assertEqual([[call[1:] for call in self.run_step(job, name)]
+                                  for job, name in steps], expected)
+                for (job, name), calls in zip(steps, expected):
+                    if calls:
+                        self.run_step(job, name, expected_status=7)
+                script.unlink()
 
     # Modeled hosted timings, in minutes, for the build-plus-shard recovery path.
     CHECK_WAITER_ENTRY = 7
@@ -2105,7 +2224,7 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
                 self.assertEqual(mode, "full", "a Markdown delta cannot hide untested code in BEFORE")
                 admitted = {name for name, job in jobs.items() if name != "pr-state" and evaluate(
                     job["if"], "push", dependency_skipped=True, bindings={SCOPE: mode})}
-                self.assertEqual(admitted, {"scope", "ci", "guardrails", "guardrails-qa", "test-build", "test-1", "test-2",
+                self.assertEqual(admitted, {"scope", "ci", "guardrails", "guardrails-qa", "apple-target", "test-build", "test-1", "test-2",
                                             "test-3", "test-extra", "test-partition-2",
                                             "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"})
         self.assertEqual(self.push("docs/guide.md", same_tree=True, before_check="cancelled"), "skip",
@@ -2122,7 +2241,7 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
                     self.assertEqual(mode, "skip", "the full PR proof establishes validation trust")
                     admitted = {name for name, job in seeds.items() if name != "scope" and
                                 evaluate(job["if"], "push", bindings={SCOPE: mode})}
-                    self.assertEqual(admitted, {"seed-check", "seed-build"},
+                    self.assertEqual(admitted, {"seed-check", "seed-apple", "seed-build"},
                                      "a replaced pending push cannot prove either archive was saved")
         self.HEAD = original_head
 
@@ -2130,9 +2249,9 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
         jobs = document["jobs"]
         expected = {
-            "full": {"scope", "ci", "guardrails", "guardrails-qa", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
-            "affected:orbit-cli": {"scope", "ci", "guardrails", "guardrails-qa", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
-            "": {"scope", "ci", "guardrails", "guardrails-qa", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
+            "full": {"scope", "ci", "guardrails", "guardrails-qa", "apple-target", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
+            "affected:orbit-cli": {"scope", "ci", "guardrails", "guardrails-qa", "apple-target", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
+            "": {"scope", "ci", "guardrails", "guardrails-qa", "apple-target", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
             "docs": {"scope", "docs"},
             "skip": {"scope"},
         }

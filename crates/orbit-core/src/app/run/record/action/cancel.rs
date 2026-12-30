@@ -10,7 +10,7 @@ use crate::app::run::record::query::show_job_run;
 use crate::app::run::record::queued_cancel::cancel_queued_job_run;
 use crate::app::run::record::reconcile::reconcile_stale_job_run;
 #[cfg(unix)]
-use crate::app::run::record::step_child::StepChildren;
+use crate::app::run::record::step_child::RunChildren;
 #[cfg(unix)]
 use crate::runtime::plugin::broker::sweep_orphaned;
 
@@ -253,7 +253,7 @@ where
     )?;
     persist_task_cancellation_policy(rt.stored(), &run, task_cancellation_policy(request))?;
     #[cfg(unix)]
-    let step_children = StepChildren::bind(rt.stored(), &run.run_id);
+    let children = RunChildren::bind(rt.stored(), &run.run_id);
     let signal_attempted = run.pid.is_some()
         && (run.state == JobRunState::Running
             || (request.source == TASK_CLOSE_CANCEL_SOURCE && run.state == JobRunState::Retrying));
@@ -297,13 +297,11 @@ where
     // own process groups, so the owner signal above never reaches them. Stop
     // the ones this run still has open before its reservations are released,
     // or they keep editing the worktree under a run that reports `cancelled`.
-    // Both are tried before either failure is reported.
+    // All are tried before the first failure is reported.
     #[cfg(unix)]
-    let steps_stopped = step_children.stop();
+    let stopped = children.stop();
     #[cfg(not(unix))]
-    let steps_stopped: Result<(), OrbitError> = Ok(());
-    let stopped = stop_run_provider_processes(rt.stored(), &run)
-        .and_then(|providers| steps_stopped.map(|()| providers));
+    let stopped: Result<usize, OrbitError> = Ok(0);
     let providers_stopped = match stopped {
         Ok(stopped) => stopped,
         Err(error) => {
@@ -481,43 +479,6 @@ pub(in crate::app::run::record) fn record_cancelled_run(
         signal.outcome,
         None,
     )
-}
-
-/// Stop the provider children `run` still has open on its audit trail and
-/// return how many were running. Unreadable evidence, an unverified
-/// provider, or a survivor fails cancellation before ownership is released.
-#[cfg(unix)]
-fn stop_run_provider_processes(rt: &Stored, run: &JobRun) -> Result<usize, OrbitError> {
-    let processes = rt
-        .collect_run_provider_processes_with(
-            &run.run_id,
-            orbit_common::process::identity::probe_process_liveness,
-        )
-        .map_err(|error| OrbitError::RunProviderTeardownUnconfirmed {
-            pid: None,
-            reason: format!("could not read provider process evidence: {error}"),
-        })?;
-    let mut stopped = 0usize;
-    for process in processes.iter().filter(|process| !process.finished) {
-        match stop_provider_process(process.pid, process.pid_start_time.as_deref())? {
-            ProviderStop::Stopped => stopped += 1,
-            ProviderStop::NotRunning => {}
-            ProviderStop::Unverified => {
-                return Err(OrbitError::RunProviderTeardownUnconfirmed {
-                    pid: Some(process.pid),
-                    reason: "provider liveness or identity could not be verified; no signal sent"
-                        .to_string(),
-                });
-            }
-        }
-    }
-    Ok(stopped)
-}
-
-#[cfg(not(unix))]
-fn stop_run_provider_processes(rt: &Base, _run: &JobRun) -> Result<usize, OrbitError> {
-    let _ = rt;
-    Ok(0)
 }
 
 pub fn archive_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {

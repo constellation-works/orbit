@@ -347,7 +347,7 @@
       },
       {
         "name": "class",
-        "description": "Filter by current failure class (definitions: Orbit skill `references/tool-surface-scorecards.md`). Classes: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
+        "description": "Filter by current failure class (definitions: Orbit skill `references/tool-surface-scorecards.md`). Classes: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, a provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the whole failed set, or a base that fails the same check) or unknown (no cause established).",
         "param_type": "string",
         "required": false,
         "enum": [
@@ -780,13 +780,13 @@
       },
       {
         "name": "waive_batch",
-        "description": "update: Settled-batch waiver {batch_id, reason}; no other edits.",
+        "description": "update: Settled-batch waiver {batch_id, reason} (operator only; no other edits).",
         "param_type": "object",
         "required": false
       },
       {
         "name": "enabled",
-        "description": "update: Enable (`true`) or disable (`false`).",
+        "description": "update: Enable (`true`) or disable (`false`; operator only on a shipped review).",
         "param_type": "boolean",
         "required": false
       },
@@ -1286,6 +1286,12 @@
         "description": "The crew the leaf run actually used, read from this machine's own run record. Sent with the same report as `crew_model`, so the owner keys the attempt to this crew and model together when the task was re-crewed between claims. Omitted when unknown; an owner that predates it ignores the field.",
         "param_type": "string",
         "required": false
+      },
+      {
+        "name": "invocations",
+        "description": "Optional. Completed invocations of the leaf run (timestamps, activity, model, token buckets, provider cost, duration and dispatch identity), recorded idempotently beside the claim. Omitted when none exist.",
+        "param_type": "object_array",
+        "required": false
       }
     ],
     "mcp_toolset": "local"
@@ -1373,6 +1379,12 @@
         "name": "reasoning_effort",
         "description": "Optional. The effective reasoning effort of the leaf's main implementing invocation: its name (`low`, `medium`, `high`, `xhigh` or `max`), or `provider_default` when the provider's default applied. Omit it when the effort is unknown. Attribution only, like `crew`: the owner's agent scorecards count the attempt under it.",
         "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "invocations",
+        "description": "Optional. Completed invocations of the leaf run (timestamps, activity, model, token buckets, provider cost, duration and dispatch identity). Attribution only, like `crew`: older followers omit it.",
+        "param_type": "object_array",
         "required": false
       }
     ],
@@ -3793,7 +3805,7 @@
       },
       {
         "name": "fields",
-        "description": "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit = full task. `snapshot: true`: snapshot fields (`revision`, `task`); omit = snapshot envelope. Rejects `view`, claimed pagination.",
+        "description": "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit caps `history`. `snapshot: true`: snapshot fields (`revision`, `task`); omit = envelope. Rejects `view`, claimed pagination.",
         "param_type": "string_list",
         "required": false
       },
@@ -4078,7 +4090,7 @@
       },
       {
         "name": "context_files",
-        "description": "Replaces the whole list; resend existing selectors to keep them. Empty clears.",
+        "description": "Replaces the list; resend to keep. Empty clears.",
         "param_type": "string_list",
         "required": false
       },
@@ -4102,7 +4114,7 @@
       },
       {
         "name": "request_id",
-        "description": "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update.",
+        "description": "Retry id for guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for ordinary update.",
         "param_type": "string",
         "required": false
       },
@@ -4126,13 +4138,25 @@
       },
       {
         "name": "delivery_pr",
-        "description": "Operator only: link a hand-opened PR as the delivery; needs delivery_head, and no description, criteria, run or artifact edit.",
+        "description": "Gated: link a PR; needs delivery_head.",
         "param_type": "integer",
         "required": false
       },
       {
         "name": "delivery_head",
         "description": "Full PR head SHA.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "delivery_reading",
+        "description": "Reading reference.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "lands_nothing",
+        "description": "Why done lands nothing.",
         "param_type": "string",
         "required": false
       }

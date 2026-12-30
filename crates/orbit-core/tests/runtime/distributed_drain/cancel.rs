@@ -244,6 +244,229 @@ impl Drop for ProviderFixture {
     }
 }
 
+/// An agent process group whose leader exited before the cancel cannot be
+/// proven to belong to the run: it gets no signal, cancellation fails, and
+/// the run retains its owner claim and task reservation until the group ends.
+#[cfg(unix)]
+#[test]
+fn headless_agent_group_fails_cancel_and_retains_claim_and_reservation() {
+    if !isolated(
+        module_path!(),
+        "headless_agent_group_fails_cancel_and_retains_claim_and_reservation",
+    ) {
+        return;
+    }
+    use orbit_common::process::identity::{
+        ProbeOutcome, ProcessLiveness, probe_process_liveness, probe_process_start_identity,
+    };
+    use orbit_common::test_env::create_fixture_fifo;
+    use orbit_store::contract::V2AuditEventInsertParams;
+    use std::fs::OpenOptions;
+    use std::io::{ErrorKind, Read as _};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::process::CommandExt as _;
+    use std::time::{Duration, Instant};
+
+    let pair = Pair::new(1);
+    let drain = pair.run_drain();
+    let mut owner = std::process::Command::new("true").spawn().unwrap();
+    let owner_pid = owner.id();
+    assert!(owner.wait().unwrap().success());
+    assert_eq!(
+        probe_process_liveness(owner_pid, None),
+        ProcessLiveness::Exited
+    );
+    let leaf = pair.launched_leaf(&drain, 1, owner_pid);
+    let task = pair.claimed_task(&leaf);
+
+    let marks_dir = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let alive_path = marks_dir.path().join("alive");
+    let hold_path = marks_dir.path().join("hold");
+    create_fixture_fifo(&alive_path).unwrap();
+    create_fixture_fifo(&hold_path).unwrap();
+    let alive = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&alive_path)
+        .unwrap();
+    let hold = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&hold_path)
+        .unwrap();
+    let group_running = || match (&alive).read(&mut [0; 16]) {
+        Ok(bytes) => bytes > 0,
+        Err(error) => {
+            assert_eq!(error.kind(), ErrorKind::WouldBlock, "{error}");
+            true
+        }
+    };
+
+    // Spawn an agent leader in its own process group whose child stays alive
+    // in that group while holding `alive` open and blocking on `hold`.
+    let mut agent = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            &format!(
+                "exec 3>\"{alive}\"\n(trap '' TERM; echo up >&3; exec /bin/cat \"{hold}\")",
+                alive = alive_path.display(),
+                hold = hold_path.display(),
+            ),
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let agent_pid = agent.id();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !(&alive).read(&mut [0; 16]).is_ok_and(|bytes| bytes > 0) {
+        assert!(Instant::now() < deadline, "agent child never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ProbeOutcome::Token(agent_token) = probe_process_start_identity(agent_pid) else {
+        panic!("agent start identity must be readable");
+    };
+
+    let event_id = "cancel-headless-agent";
+    let payload = json!({
+        "schemaVersion": 1,
+        "event_type": "fixture",
+        "agent_identity": "fixture",
+        "event_id": event_id,
+        "ts": Utc::now().to_rfc3339(),
+        "run_id": leaf,
+        "parent_event_id": "provider-invocation",
+        "step_id": "agent_implement",
+        "provider": "codex",
+        "body_kind": "cli_invocation_process",
+        "pid": agent_pid,
+        "pid_start_time": agent_token,
+    });
+    pair.follower
+        .stored()
+        .insert_v2_audit_event(&V2AuditEventInsertParams {
+            workspace_id: pair.follower.base().workspace_id().unwrap(),
+            event_id: event_id.into(),
+            source: "v2_envelope".into(),
+            schema_version: 1,
+            event_type: "activity.progress".into(),
+            ts: Utc::now(),
+            run_id: leaf.clone(),
+            agent_identity: "fixture".into(),
+            parent_event_id: Some("provider-invocation".into()),
+            workspace_path: None,
+            payload_json: payload.to_string(),
+        })
+        .unwrap();
+
+    // End and reap the agent leader before the cancel; its child stays alive
+    // in the process group the leader led.
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    assert_eq!(
+        probe_process_liveness(agent_pid, Some(&agent_token)),
+        ProcessLiveness::Exited
+    );
+    assert!(group_running(), "agent child must still hold the group");
+
+    let claim_before = pair.owner_claim_for_leaf(&leaf);
+    let locks_before = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.task.locks",
+        json!({}),
+    )
+    .unwrap();
+    assert!(
+        locks_before["by_reservation"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reservation| reservation["reservation_id"]
+                == claim_before["claim"]["reservation_id"]),
+        "fixture owns an active reservation: {locks_before}"
+    );
+
+    let error = orbit_core::app::run::cancel_job_run_with_reason(
+        &pair.follower,
+        &leaf,
+        "operator",
+        "fixture",
+        Some("stop headless agent"),
+    )
+    .expect_err("a headless agent group must fail cancellation");
+    assert!(
+        matches!(
+            error,
+            OrbitError::RunCancellationIncomplete {
+                pid,
+                pgid: Some(pgid),
+                term_sent: false,
+                kill_sent: false,
+                leader_alive: false,
+                group_alive: true,
+            } if pid == agent_pid && pgid == agent_pid as libc::pid_t
+        ),
+        "unexpected cancellation failure: {error}"
+    );
+    assert!(
+        group_running(),
+        "a headless group must receive no signal during a refused cancel"
+    );
+    assert_eq!(pair.run_state(&leaf), JobRunState::Running);
+    assert_eq!(pair.owner_status(&task), "in-progress");
+    let claim_after = pair.owner_claim_for_leaf(&leaf);
+    for field in ["claim", "bound_run", "settlement", "last_event"] {
+        assert_eq!(
+            claim_after[field], claim_before[field],
+            "claim must remain owned: {field}"
+        );
+    }
+    assert_eq!(
+        orbit_core::adapter::tool_execution::run_tool(
+            &pair.wire.owner,
+            "orbit.task.locks",
+            json!({})
+        )
+        .unwrap(),
+        locks_before,
+        "reservation must remain active"
+    );
+    assert_eq!(pair.admission(&leaf).settlement, None);
+    assert!(pair.wire.calls("orbit.drain.claim.settle").is_empty());
+
+    // Once the surviving program ends, cancellation finishes cleanly and
+    // releases both the claim and the reservation.
+    drop(hold);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while group_running() {
+        assert!(Instant::now() < deadline, "agent child never exited");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let cancelled = orbit_core::app::run::cancel_job_run(&pair.follower, &leaf).unwrap();
+    assert_eq!(cancelled.outcome, JobRunCancelOutcome::Cancelled);
+    assert_eq!(cancelled.provider_processes_stopped, 0);
+    assert_eq!(pair.run_state(&leaf), JobRunState::Cancelled);
+    assert_eq!(pair.admission(&leaf).phase, LocalPullPhase::Settled);
+    assert!(!pair.wire.calls("orbit.drain.claim.settle").is_empty());
+    let locks_after = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.task.locks",
+        json!({}),
+    )
+    .unwrap();
+    assert!(
+        locks_after["by_reservation"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|reservation| reservation["reservation_id"]
+                != claim_before["claim"]["reservation_id"]),
+        "confirmed teardown releases the reservation: {locks_after}"
+    );
+}
+
 /// A foreground run owner inherits its caller's group. Cancelling that run
 /// must leave other members alive, including when the canceller shares it.
 #[cfg(unix)]
@@ -569,7 +792,7 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
     let drain = pair.run_drain();
     let (running, worker) = pair.running_leaf_with_worker(&drain, 2);
     let queued = pair.queued_leaf(&drain, 2);
-    let claims_before = pair.owner_claims();
+    let claims_before = crate::claim_read::without_age(pair.owner_claims());
     let state_before =
         orbit_core::app::run::read_run_state(pair.follower.stored(), &drain).unwrap();
 
@@ -599,7 +822,10 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
         assert_eq!(pair.admission(leaf).settlement, None);
         assert_eq!(pair.owner_status(&pair.claimed_task(leaf)), "in-progress");
     }
-    assert_eq!(pair.owner_claims(), claims_before);
+    assert_eq!(
+        crate::claim_read::without_age(pair.owner_claims()),
+        claims_before
+    );
     assert!(pair.wire.calls("orbit.drain.claim.settle").is_empty());
     assert_eq!(
         pending_pull_settlements(pair.follower.stored())

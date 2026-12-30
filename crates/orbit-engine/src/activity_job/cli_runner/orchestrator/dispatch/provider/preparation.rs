@@ -13,9 +13,11 @@ use crate::activity_job::cli_runner::argv::{
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::orchestrator::dispatch::CliDispatchContext;
 use crate::activity_job::cli_runner::orchestrator::dispatch::preparation::PreparedCliDispatch;
-use crate::activity_job::dispatcher::DispatchError;
+use crate::activity_job::cli_runner::orchestrator::prepare::SourceCheckout;
+use crate::activity_job::dispatcher::{DispatchError, ResolvedCliExecutor, ResolvedSandbox};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{Dispatch, HostEnvironment, RunLifecycle};
+use crate::executor::automation::vcs;
 
 /// The built-in provider CLI permission-denial guidance an activity with
 /// `provider_denial_guidance: true` receives on every dispatch.
@@ -55,7 +57,7 @@ pub(super) fn prepare_provider_envelope<'a>(
         source_checkout,
         ..
     } = prepared;
-    let crate::activity_job::cli_runner::orchestrator::prepare::SourceCheckout {
+    let SourceCheckout {
         source_cwd,
         subprocess_cwd,
         inspection_input,
@@ -185,9 +187,7 @@ pub(super) fn prepare_provider_envelope<'a>(
     let mut pinned_recovery_input = None;
     if activity_name == PR_CONFLICT_RECOVERY_ACTIVITY && inspection_input.is_none() {
         let mut owned = input.clone();
-        crate::executor::automation::vcs::apply_authenticated_published_head(
-            host, run_id, &mut owned,
-        );
+        vcs::apply_authenticated_published_head(host, run_id, &mut owned);
         pinned_recovery_input = Some(owned);
     }
     Ok(ProviderEnvelope {
@@ -239,9 +239,9 @@ pub(super) fn rebuilt_envelope_input(input: &serde_json::Value) -> serde_json::V
 pub(super) fn prepare_provider_agent(
     context: CliDispatchContext<'_, impl Dispatch + RuntimeHostRunSettings + ?Sized>,
     provider: &str,
-    sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
-    resolved_sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
-    cli_executor: &mut crate::activity_job::dispatcher::ResolvedCliExecutor,
+    sandbox: Option<&ResolvedSandbox>,
+    resolved_sandbox: Option<&ResolvedSandbox>,
+    cli_executor: &mut ResolvedCliExecutor,
 ) -> Result<(orbit_agent::AgentConfig, orbit_agent::Agent), DispatchError> {
     let CliDispatchContext { host, spec, .. } = context;
     let mut provider_config = host.provider_cli_config(provider);

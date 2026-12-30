@@ -2,22 +2,53 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_types::workflow::handoff::{LandingAttempt, LandingRetryRequest, LandingStopEvidence};
+use orbit_types::workflow::handoff::{
+    HandoffDelivery, LandingAttempt, LandingRetryRequest, LandingStopEvidence, LandingWaitGate,
+};
+use orbit_types::workflow::latest_pr_base_update_reservation;
 
 use super::LandingDispatch;
 use super::context;
 use super::dispatch;
 use super::retry;
-use crate::app::task::EngineHostPort;
+use crate::app::task::{EngineHostPort, get_task_history};
 use crate::runtime::Run;
 
-// Count all attempts, including explicit retries, so neither restarts nor
-// alternating stop reasons replenish the automatic budget for this handoff.
-const MAX_AUTOMATIC_LANDING_ATTEMPTS: u32 = 4;
-
-/// Whether the sweep opens no successor to landing attempt number `attempt`.
-pub(super) fn automatic_retries_spent(attempt: u32) -> bool {
-    attempt >= MAX_AUTOMATIC_LANDING_ATTEMPTS
+/// Whether a persisted base-update reservation past its deadline keeps the
+/// sweep from opening another attempt, whatever gate the stop waits on.
+fn parked_by_expired_reservation(
+    rt: &Run,
+    context: &orbit_engine::HandoffLandingContext,
+    now: DateTime<Utc>,
+) -> Result<bool, OrbitError> {
+    let HandoffDelivery::PullRequest { number } = context.candidate.delivery else {
+        return Ok(false);
+    };
+    let history = get_task_history(rt.stored(), &context.task_id)?;
+    let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
+    let reserved_head =
+        match latest_pr_base_update_reservation(&history, &context.candidate.repository, number) {
+            Ok(Some(prior)) if prior.bounds_later_attempts() && prior.deadline_ms <= now_ms => {
+                prior.head_sha
+            }
+            Ok(_) => return Ok(false),
+            Err(why) => {
+                tracing::warn!(
+                    task_id = %context.task_id,
+                    handoff_id = %context.handoff_id,
+                    reason = %why,
+                    "owner landing sweep: skipping waiting-gate retry with unreadable \
+                     base-update reservation history"
+                );
+                return Ok(true);
+            }
+        };
+    // A merge of a later head is the one delivery an attempt can still settle.
+    Ok(!orbit_engine::landing_merged_past_head(
+        &rt.engine_host(),
+        context,
+        &reserved_head,
+    ))
 }
 
 pub(super) fn retry_waiting_landing(
@@ -25,12 +56,18 @@ pub(super) fn retry_waiting_landing(
     attempt: &LandingAttempt,
     now: DateTime<Utc>,
 ) -> Result<Option<LandingDispatch>, OrbitError> {
-    if automatic_retries_spent(attempt.attempt)
-        || attempt.attempt == 0
-        || now.signed_duration_since(attempt.updated_at).num_seconds()
-            < 60 * (1_i64 << (attempt.attempt - 1))
-        || dispatch::landing_job_is_live(rt.stored(), attempt)?
+    // A hold is waited out, however long it stands, and spends no retry.
+    let held = attempt.waiting_gate() == Some(LandingWaitGate::TaskHeld);
+    let counted = attempt.counted_attempt();
+    if !held
+        && (attempt.automatic_retries_spent()
+            || counted == 0
+            || now.signed_duration_since(attempt.updated_at).num_seconds()
+                < 60 * (1_i64 << (counted - 1)))
     {
+        return Ok(None);
+    }
+    if dispatch::landing_job_is_live(rt.stored(), attempt)? {
         return Ok(None);
     }
     let Some(evidence) = attempt.evidence.as_deref() else {
@@ -46,6 +83,9 @@ pub(super) fn retry_waiting_landing(
         return Ok(None);
     };
     let context = context::handoff_landing_context(rt.stored(), &attempt.handoff_id)?;
+    if parked_by_expired_reservation(rt, &context, now)? {
+        return Ok(None);
+    }
     if !orbit_engine::landing_wait_gate_cleared(&rt.engine_host(), &context, gate)? {
         return Ok(None);
     }
@@ -58,12 +98,18 @@ pub(super) fn retry_waiting_landing(
         expected_base_commit: context.candidate.base.commit,
         expected_latest_attempt: attempt.attempt,
         expected_latest_state: attempt.state,
-        reason: format!(
-            "Automatic waiting-gate retry {}/3; stop_reason={}; landing_attempt={}",
-            attempt.attempt,
-            gate.stop_code(),
-            attempt.attempt + 1
-        ),
+        reason: if held {
+            format!(
+                "The task's hold was released; landing_attempt={}",
+                attempt.attempt + 1
+            )
+        } else {
+            format!(
+                "Automatic waiting-gate retry {counted}/3; stop_reason={}; landing_attempt={}",
+                gate.stop_code(),
+                attempt.attempt + 1
+            )
+        },
         request_key: format!("owner-waiting-gate:{}", attempt.attempt),
     };
     retry::reserve_landing_retry(rt, &rt.base().workspace_id()?, &request, "owner-landing")

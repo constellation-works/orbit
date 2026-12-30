@@ -2,8 +2,12 @@
 
 For a Windows machine. Orbit has no native Windows build; the Linux build runs
 inside one WSL2 distribution as one Linux user, and every other reference here
-applies inside it. Native Windows is not built or checked in CI. Full procedure,
-Microsoft sources and verification matrix:
+applies inside it.
+
+Native Windows is unsupported and no required CI check builds it; the manually
+started `windows-check.yml` workflow compiles the workspace for
+`x86_64-pc-windows-msvc` but is not a gate. Full procedure, Microsoft sources
+and verification matrix:
 [Windows WSL2 runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-23-windows-wsl2.md).
 
 **NOT VERIFIED ON WINDOWS.** No one has run this path on a Windows host; Orbit
@@ -75,8 +79,8 @@ args:    --distribution <Distro> --user <linux-user> --exec <absolute-linux-orbi
 
 ## Scheduler limits
 
-`orbit routine init --install-clock` installs the systemd user timer, managed
-with `orbit clock status|pause|enable|repair` ([automation-scheduler.md](automation-scheduler.md)).
+`orbit clock install` installs the systemd user timer, managed
+with `orbit clock status|disable|enable|repair` ([automation-scheduler.md](automation-scheduler.md)).
 It ticks only while the distribution runs: systemd services don't keep WSL
 alive, and `wsl --shutdown`, Windows sleep, restart, sign-out and WSL idle
 shutdown stop it; each routine's `missed_run` policy handles missed slots.

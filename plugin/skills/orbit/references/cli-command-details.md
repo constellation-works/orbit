@@ -58,7 +58,7 @@ Examples:
 
 The table shows each row's units, score and term counts; --json carries every rate per 100
 units and the term definitions. Follow a row to its tasks with
-`orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`,
+`orbit agent show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`,
 taking the row's model and effort and this scorecard's window. `--effort` also takes
 `provider_default` for a null effort and `unknown` for work with no recorded effort.
 
@@ -69,9 +69,17 @@ use --json for the machine-readable export.
 
 Classes: code (the failure cites a file the head changed, or the same head failed the
 same check again on a rerun), flaky (the same head later passed the same check),
-infrastructure (a declared infrastructure signature, the runner or network, or a base
-that fails the same check) and unknown. --json carries each record's evidence and
-its audited class changes.
+infrastructure (a declared infrastructure signature, the runner or network, a
+provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the
+whole failed set, or a base that fails the same check) and unknown. --json carries each
+record's evidence and its audited class changes.
+
+A dependency-handoff step failure is `infrastructure` only when every failed check is
+answered by an unsuccessful workflow job, those jobs all belong to one run, and each
+unsuccessful job in that run has a failure conclusion and one failed step that matches
+`workflow.ci_infrastructure_retry.handoff_steps`. An ordinary workflow job failure is
+classified from that job's log. A job the provider stopped (`cancelled` or `timed_out`)
+is classified from its conclusion without reading its log.
 
 ## Codebase analytics
 

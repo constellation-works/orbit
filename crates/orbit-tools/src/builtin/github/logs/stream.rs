@@ -1,3 +1,60 @@
+/// Deadline-clock and child-timeout observation for the older-CLI log retry.
+/// Test fixtures only. Inactive unless `with_older_cli_log_retry_budget` is
+/// entered on this thread.
+#[cfg(any(test, feature = "test-support"))]
+mod older_cli_retry {
+    use std::cell::{Cell, RefCell};
+    use std::time::Duration;
+
+    thread_local! {
+        static ADVANCE: Cell<Option<Duration>> = const { Cell::new(None) };
+        static TIMEOUTS: RefCell<Option<Vec<Option<u64>>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn record(timeout_ms: Option<u64>) {
+        TIMEOUTS.with(|slot| {
+            if let Some(recorded) = slot.borrow_mut().as_mut() {
+                recorded.push(timeout_ms);
+            }
+        });
+    }
+
+    /// Move the frozen deadline clock forward before the retry is clamped to
+    /// the budget the original admission still has left.
+    pub(super) fn before_retry() {
+        let Some(by) = ADVANCE.get() else {
+            return;
+        };
+        if let Some(target) = crate::gh_budget::monotonic_now().checked_add(by) {
+            crate::gh_budget::reach(target);
+        }
+    }
+
+    pub(super) fn with_budget<T>(by: Duration, body: impl FnOnce() -> T) -> (T, Vec<Option<u64>>) {
+        struct Reset {
+            advance: Option<Duration>,
+            timeouts: Option<Vec<Option<u64>>>,
+        }
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ADVANCE.set(self.advance.take());
+                let timeouts = self.timeouts.take();
+                TIMEOUTS.with(|slot| *slot.borrow_mut() = timeouts);
+            }
+        }
+        let reset = Reset {
+            advance: ADVANCE.replace(Some(by)),
+            timeouts: TIMEOUTS.with(|slot| slot.borrow_mut().replace(Vec::new())),
+        };
+        let value = body();
+        let recorded = TIMEOUTS
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_default();
+        drop(reset);
+        (value, recorded)
+    }
+}
+
 use orbit_common::OrbitError;
 use orbit_exec::{ExecRequest, NoSandbox, run_process_kill_at_once, run_process_streaming_stdout};
 use serde::Deserialize;
@@ -7,8 +64,8 @@ use serde_json::Value;
 use super::selection::*;
 use crate::builtin::github::log_cache::{LogCache, LogCacheKey, RedactedLog};
 use crate::builtin::github::throttle::{check_read_result, throttle_of};
-use crate::builtin::github::without_attempt_suffix;
 use crate::builtin::github::{LogSelection, StreamedLog, StreamedLogCollector};
+use crate::builtin::github::{MAX_CHECKOUT_LOG_SCAN_BYTES, without_attempt_suffix};
 
 /// Why one fallback job read produced no log.
 pub(super) enum JobLogFailure {
@@ -98,8 +155,13 @@ fn log_collector(
     }
 }
 
-/// Keep a single wall-clock budget for the stream and a possible replacement.
-/// Each attempt passes the caller's original admission guard.
+/// Keep one wall-clock budget for the stream, an older-CLI retry, and a
+/// possible authentication replacement.
+///
+/// An older `gh` rejects `--allow-escape-sequences` while parsing flags, before
+/// any HTTP call. That retry reuses the request already admitted and the budget
+/// already counted down; it does not ask the guard again. A confirmed 401 did
+/// spend a call, so its replacement is admitted on its own.
 pub(super) fn guarded_log_read<T>(
     env: &orbit_common::Env,
     request: &ExecRequest,
@@ -114,6 +176,8 @@ pub(super) fn guarded_log_read<T>(
         (existing, clamped) => existing.or(clamped),
     };
     let execute = |request: &ExecRequest| {
+        #[cfg(any(test, feature = "test-support"))]
+        older_cli_retry::record(request.timeout_ms);
         let (result, data) = run(request)?;
         crate::github_quota::observe_gh_result_by_deadline(env, request, &result, deadline);
         Ok::<_, OrbitError>((result, data))
@@ -131,8 +195,20 @@ pub(super) fn guarded_log_read<T>(
         }
         Ok(admitted)
     };
-    let admitted = clamp(admitted)?;
-    let (result, data) = execute(&admitted)?;
+    let mut admitted = clamp(admitted)?;
+    let (mut result, mut data) = execute(&admitted)?;
+    // Local flag rejection spends no API call. Retry the admitted request
+    // under the deadline this read already took. `execute` records that
+    // attempt; a later 401 still admits its own replacement.
+    if !result.success
+        && !result.timed_out
+        && let Some(older) = without_unknown_escape_flag(&admitted, &result.stderr)
+    {
+        #[cfg(any(test, feature = "test-support"))]
+        older_cli_retry::before_retry();
+        admitted = clamp(older)?;
+        (result, data) = execute(&admitted).map_err(JobLogFailure::Read)?;
+    }
     let retry =
         match crate::github_auth::retry_rejected_by_deadline(env, &admitted, &result, deadline) {
             Ok(retry) => retry,
@@ -192,7 +268,7 @@ pub(super) fn stream_log_source(
                     return Ok((collector.finish(), source));
                 }
                 source_bytes += read;
-                if source_bytes > crate::builtin::github::MAX_CHECKOUT_LOG_SCAN_BYTES {
+                if source_bytes > MAX_CHECKOUT_LOG_SCAN_BYTES {
                     return Err(OrbitError::Execution(limit_error));
                 }
                 collector.push(&chunk[..read]);
@@ -459,4 +535,18 @@ fn completed_run_attempt(
 fn resolved_source(url: &str, endpoint: &str) -> Option<String> {
     let source = url.strip_suffix(endpoint)?;
     (source.starts_with("https://") || source.starts_with("http://")).then(|| source.to_string())
+}
+
+/// Advance this thread's deadline clock by `by` immediately before an older
+/// `gh` retries a log read without `--allow-escape-sequences`, and return the
+/// timeout each guarded log child was given, in call order.
+///
+/// Pair with `github_quota::with_fixed_clock` so the retry's timeout is what
+/// remains of the deadline taken when that read was admitted. Test fixtures only.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_older_cli_log_retry_budget<T>(
+    by: std::time::Duration,
+    body: impl FnOnce() -> T,
+) -> (T, Vec<Option<u64>>) {
+    older_cli_retry::with_budget(by, body)
 }

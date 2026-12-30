@@ -81,12 +81,26 @@ pub(crate) trait TaskReviewPort {
         input: &OperationInput,
     ) -> Result<(Value, Option<String>), OrbitError>;
 
-    /// The authenticated, accepted and complete review's final candidate, if any.
+    /// The authenticated, accepted and complete review's final candidate as
+    /// recorded, without reading its Git objects: this checkout may not hold
+    /// them yet. Only [`Self::accepted_review_candidate`] may authorize a write.
+    fn recorded_review_candidate(
+        &self,
+        task: &Task,
+        publication: &NativePublicationIdentity,
+    ) -> Result<Option<orbit_types::workflow::ReviewCertificate>, OrbitError>;
+
+    /// [`Self::recorded_review_candidate`] whose candidate this checkout's Git
+    /// objects also prove.
     fn accepted_review_candidate(
         &self,
         task: &Task,
         publication: &NativePublicationIdentity,
     ) -> Result<Option<orbit_types::workflow::ReviewCertificate>, OrbitError>;
+
+    /// The head Orbit's own passed review certificate for `task` covers,
+    /// authenticated by the owner ledger, or `None`. No remote read.
+    fn certified_review_head(&self, task: &Task) -> Result<Option<String>, OrbitError>;
 
     /// Recheck the artifact and latest attempt locally under the settlement lock.
     fn confirm_replacement_review(

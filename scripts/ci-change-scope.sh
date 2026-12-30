@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Classify one run for its `Change scope` job (ci.yml, ci-cache-seed.yml,
-# ci-macos.yml and codeql.yml). Prints the reason and
+# Classify one run for its `Change scope` job (ci.yml, ci-cache-seed.yml
+# and codeql.yml). Prints the reason and
 # appends `mode=full|docs|skip|affected:<crate>,...` to $GITHUB_OUTPUT. It
 # never fails: an unreadable answer, an API error, a selection error or an
 # unexpected shape means `full`.

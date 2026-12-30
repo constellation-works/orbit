@@ -20,7 +20,8 @@ use orbit_common::{OrbitError, StorageLayer};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::contract::{
-    CompatibilityRecord, MigrationCompatibility, StateComponent, evaluate_newer_state,
+    CompatibilityRecord, CompatibilityRefusal, MigrationCompatibility, StateComponent,
+    evaluate_newer_state,
 };
 
 const FEATURE_IDENTIFIER_MAX_BYTES: usize = 128;
@@ -301,7 +302,7 @@ fn read_compat_record(
         |row| row.get::<_, String>(0),
     )
     .optional()
-    .map_err(|error| crate::contract::CompatibilityRefusal::CorruptRecord(error.to_string()))?
+    .map_err(|error| CompatibilityRefusal::CorruptRecord(error.to_string()))?
     .map(|raw| CompatibilityRecord::decode(raw.trim()))
     .transpose()
 }

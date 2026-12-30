@@ -68,6 +68,8 @@ pub struct ReadoutExperiment {
     pub started_at: Option<String>,
     /// `started_at` plus `max_days`, when the date is representable.
     pub horizon_at: Option<String>,
+    /// The conclusion or abandonment event time, when the experiment ended.
+    pub terminal_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -307,8 +309,9 @@ pub struct GuardrailArm {
     pub limit: Option<f64>,
     pub estimate: Option<f64>,
     pub interval: Option<Interval>,
-    /// `ok`, `breached` (point estimate past the threshold), `straddles`
-    /// (interval spans it) or `unknown` (no difference to read).
+    /// `ok`, `breached` (difference-from-control point estimate past the
+    /// threshold), `straddles` (its interval spans the threshold or is
+    /// unavailable) or `unknown` (no difference from control to read).
     pub status: &'static str,
 }
 

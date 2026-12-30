@@ -42,6 +42,18 @@ keeping the host registered.
 
 ### `orbit update`
 
+With no arguments, update resolves the newest published release; `--version` selects one exact
+release. Before replacing anything, the download is checked against the signed release checksum
+manifest.
+
+After replacing the executable, the new binary applies pending `.orbit` layout and store
+migrations, reconciles managed workspace assets, then repoints the host scheduler clock unit at
+the installed binary, in that order. Re-running `orbit update` is idempotent and is the supported
+way to finish an interrupted run.
+
+Only installations made by Orbit's own installer can be replaced in place. If a package manager
+owns the binary, Orbit reports the command that upgrades it instead.
+
 --local-candidate installs an executable built from source instead of a release. It is
 identified by its SHA-256 and an operator-attested full source commit, never treated as a signed
 release, and replaces an installation at an equal version when its bytes differ.
@@ -74,6 +86,14 @@ applied row are never deleted.
 
 ### `orbit ps`
 
+The command reads the same authorities `orbit update` locks: the authority used by this
+invocation, the host-global authority and the current directory's workspace authority. A process
+is live while it holds its registration. The command removes, changes or stops nothing.
+
+By default it lists long-running commands: `mcp serve`, `mcp listen`, `dashboard` and `drain`.
+`--all` adds one-shot commands and scheduler ticks. IMAGE is `same` when a process runs this
+executable and `other` when it runs another one, such as before an update takes effect.
+
 Every field except the lock is what the process wrote about itself. A process that cannot write
 under its authority, such as a sandboxed one, is not listed. A partial list is never presented
 as the whole: when something could not be read, or when this command runs inside an
@@ -90,6 +110,10 @@ and `orbit.command.exec`), pass `--operator` or use `orbit workspace init --mcp`
 
 ### `orbit mcp listen`
 
+Use `orbit mcp serve` for an MCP client that launches a stdio server. `orbit mcp listen` serves
+the same tool surface over TCP for socket deployments, including a server reached through an SSH
+tunnel.
+
 Each accepted connection is an independent MCP session against the same server-local tool
 surface, resolved and audited exactly as a stdio session is. The socket accepts a connection
 only when the peer's user id is the server's. A different user is refused before any MCP message
@@ -98,6 +122,10 @@ is read. It binds loopback unless a wider bind is asked for explicitly.
 A remote TCP peer has no local user id and is refused; reach the listener through an SSH tunnel
 as this user. HTTP requests, including those sent by browser pages, are closed before their
 bodies can be dispatched as MCP messages.
+
+When `--workspace <selector>` is set, every accepted session uses that workspace by default,
+as with `orbit mcp serve --workspace`. A client that announces a workspace or passes one on a
+call takes precedence. Without the option, each session names its own workspace.
 
 ### `orbit run concurrency`
 
@@ -122,6 +150,8 @@ A pull request opened by hand is not a delivery pull request. It settles its tas
 operator links it with `orbit task update <task-id> --delivery-pr <number> --delivery-head
 <commit>`, and then only from a merge of exactly that head with passing required checks and any
 review Orbit requires of that head.
+Where the host setting `machine.delivery.agent_link` is on, an identified agent session may link
+too, while the pull request is open. See `references/task-fields-projections.md`.
 
 ### `orbit workspace readiness`
 

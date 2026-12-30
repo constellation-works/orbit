@@ -24,6 +24,27 @@ model, otherwise a managed run's `ORBIT_AGENT_MODEL`, otherwise the
 only in that last position. It is not `created_by` and it is not the
 authenticated role.
 
+## Naming the caller on the CLI
+
+Every CLI write records who made it in this precedence order:
+
+| Case | Recorded label | Structured actor |
+|---|---|---|
+| Agent `--model <model>`, `ORBIT_AGENT_MODEL`, or `ORBIT_AGENT_NAME` | canonical agent family (`claude`, `codex`, …) | `agent_session` (or `job_run` in a managed run) |
+| Invalid or unnamed agent envelope | `unknown` | `unknown` |
+| `ORBIT_ACTOR=program:<name>` (scripts, timers, jobs) | `program:<name>` | `routine` (not a person) |
+| `ORBIT_ACTOR=<name>` (other non-empty value) | `<name>` | `human` |
+| `ORBIT_OPERATOR=1` (outside an agent envelope) | `operator` | `human` (`human:<user>` when an OS user is set) |
+| Interactive terminal (`stdin` and `stderr` are terminals) | `human:<user>` | `human` |
+| No terminal and no name (for example over SSH or from a script) | `unidentified` | `unknown`, with the operating system user kept separately as `os_user` |
+
+When a mutating CLI command runs without a terminal and without a caller name,
+the write still succeeds as `unidentified` (never as a person) and prints one
+line on stderr showing how to name the caller: `--model <model>`,
+`ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or
+`ORBIT_ACTOR=<name>`. Orbit's own automated processes stamp `program:clock`,
+`program:drain` and `program:run-worker` at startup.
+
 ### Historical agent invocations
 
 Host invocation and explorer delegation have been removed. Dispatch work

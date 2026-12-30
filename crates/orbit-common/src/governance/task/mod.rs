@@ -17,6 +17,7 @@ pub use artifact_hints::{
 pub use list_projection::{
     MINIMAL_TASK_FIELDS, TASK_LIST_COMPACT_HINT, project_task_list_output, select_fields,
 };
+pub use nested_operations::artifact_get_write_target_route;
 pub(crate) use operations::aliased_task_id;
 pub use operations::{
     TASK, TASK_COMPLEXITY_VALUES, TASK_HOST_HELP, TASK_ID_WIRE_ALIAS, TASK_OPERATIONS,

@@ -195,6 +195,24 @@ pub(in crate::registry::settings) fn resolve_name_list(
     Ok(names)
 }
 
+/// One optional label name, admitted by the rules of [`resolve_name_list`]. The
+/// name is also one segment of a request path, so a dot segment is refused, and
+/// so is a control character.
+pub(in crate::registry::settings) fn resolve_label(
+    raw: Option<String>,
+    key: &str,
+) -> Result<Option<String>, OrbitError> {
+    let label = resolve_name_list(raw.map(|label| vec![label]), key)?.pop();
+    if let Some(name) = &label
+        && (matches!(name.as_str(), "." | "..") || name.chars().any(char::is_control))
+    {
+        return Err(OrbitError::InvalidInput(format!(
+            "{key} {name:?} must not be '.' or '..' or contain a control character"
+        )));
+    }
+    Ok(label)
+}
+
 pub(in crate::registry::settings) fn resolve_required_fields(
     raw: Option<Vec<String>>,
     key: &str,

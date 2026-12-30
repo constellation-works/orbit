@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::format::summarize_error_message;
 use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::timestamp::short_utc_str;
 use crate::parse::parse_since;
 
 #[derive(Args)]
@@ -63,7 +64,7 @@ impl ExecuteCore for RunSettlementsArgs {
             let kind = doc_label(&settlement.kind);
             let class = doc_label(&settlement.failure_class);
             table.add_row(vec![
-                Cell::new(&settlement.settled_at),
+                Cell::new(short_utc_str(&settlement.settled_at)),
                 Cell::new(&settlement.task_id),
                 Cell::new(
                     settlement

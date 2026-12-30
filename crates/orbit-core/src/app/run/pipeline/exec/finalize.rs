@@ -3,8 +3,8 @@ use orbit_engine::JobOutcome;
 use orbit_store::contract::{JobRunFinalization, JobRunStepParams, TaskReservationReleaseReason};
 use orbit_types::record::OrbitEvent;
 use orbit_types::workflow::{
-    HeldFailure, JobRun, JobRunState, JobRunTrigger, JobTargetType, PipelineState,
-    ReviewGateRefusal, RunStateUpdate,
+    HeldFailure, HeldStepCause, JobRun, JobRunState, JobRunTrigger, JobTargetType, PipelineState,
+    PrOpenGraphqlQuotaHold, ReviewGateRefusal, RunStateUpdate, SOURCE_REPAIR_KEY, is_claimed_run,
 };
 use serde_json::{Value, json};
 
@@ -22,6 +22,7 @@ use crate::app::run::record::{
     LiveRunSteps, RunStateCreation, finalize_job_run_transition, update_or_create_run_state,
 };
 use crate::app::run::record_held_deferral;
+use crate::app::run::record_pr_open_quota_hold;
 use crate::app::run::stamp_run_starter;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -168,6 +169,8 @@ pub(crate) fn finalize_v2_pipeline_run(
     let live_steps = LiveRunSteps(rt.stored().stores().jobs());
     // Listed by Incidents only once this worker's outcome is the run's.
     let mut deferral = None;
+    // Commented on the delivery's tasks only once this worker's hold is the run's.
+    let mut pr_open_quota = None;
     let final_state = match outcome {
         Ok(result) if result.evidence_hold.is_some() => {
             // Final summaries are best-effort for every outcome: a store
@@ -344,9 +347,49 @@ pub(crate) fn finalize_v2_pipeline_run(
                     .or_else(|| typed_code.as_ref().map(|code| code.as_str())),
             };
             let held_cause = match error {
-                OrbitError::DeliveryRefused { cause, .. } if held.is_some() => *cause,
+                OrbitError::DeliveryRefused {
+                    cause:
+                        Some(HeldStepCause::PrOpenGraphqlQuota {
+                            reset_epoch_seconds,
+                            delivery_task_ids,
+                        }),
+                    ..
+                } if held.is_some() => {
+                    pr_open_quota = Some((*reset_epoch_seconds, delivery_task_ids));
+                    None
+                }
+                OrbitError::DeliveryRefused {
+                    cause: Some(HeldStepCause::CompletionQuotaObservation),
+                    ..
+                } => None,
+                OrbitError::DeliveryRefused { cause, .. } if held.is_some() => cause.clone(),
                 _ => None,
             };
+            if let Some((reset_epoch_seconds, delivery_task_ids)) = pr_open_quota
+                && !is_claimed_run(input)
+                && input.get(SOURCE_REPAIR_KEY).is_none()
+                && persist_pr_open_graphql_quota_hold(
+                    rt.stored(),
+                    run,
+                    input,
+                    PrOpenGraphqlQuotaHold {
+                        reset_epoch_seconds,
+                        held_at: finished_at,
+                        delivery_task_ids: delivery_task_ids.clone(),
+                    },
+                )
+                .unwrap_or_else(|error| {
+                    log_best_effort(
+                        "persist pr_open quota hold",
+                        &run.run_id,
+                        Err::<(), _>(error),
+                    );
+                    false
+                })
+            {
+                release_late_worker(rt, &run.run_id, finished_at);
+                return Ok(());
+            }
             log_best_effort(
                 "record failure step",
                 &run.run_id,
@@ -383,6 +426,9 @@ pub(crate) fn finalize_v2_pipeline_run(
     }
     if let Some((held, message)) = deferral {
         record_held_deferral(rt.stored(), run, held, &message);
+    }
+    if let Some((reset_epoch_seconds, delivery_task_ids)) = pr_open_quota {
+        record_pr_open_quota_hold(rt, &run.run_id, delivery_task_ids, reset_epoch_seconds);
     }
     if final_state == JobRunState::Success {
         record_delivered_worktree_cleanup(rt, &run.run_id);
@@ -482,6 +528,7 @@ fn persist_v2_run_state(
             // A resumed run starts from its source's hold; its own outcome
             // replaces it, so only a run that is held carries one.
             state.pull_drain.forge_hold = result.forge_hold.clone();
+            state.pull_drain.pr_open_graphql_quota_hold = None;
             // [ORB-10002] Per-step checkpoints already maintain step records
             // for this run; only fall back to the legacy single-summary step
             // record when no checkpoint was ever written, so a later `resume`
@@ -490,6 +537,33 @@ fn persist_v2_run_state(
             if options.write_legacy_summary_step && state.step_states.is_empty() {
                 state.record_step(0, final_state, Some(result.pipeline.clone()), None);
             }
+            Ok(())
+        },
+    )?;
+    Ok(already_ended)
+}
+
+/// Store the typed `pr_open` GraphQL quota hold on the run's pipeline state.
+/// `true` when the run had already ended, so nothing was stored.
+fn persist_pr_open_graphql_quota_hold(
+    rt: &Stored,
+    run: &JobRun,
+    input: &Value,
+    hold: PrOpenGraphqlQuotaHold,
+) -> Result<bool, OrbitError> {
+    let mut already_ended = false;
+    update_or_create_run_state(
+        rt,
+        &run.run_id,
+        &run.job_id,
+        Some(input),
+        RunStateCreation::CreateIfMissing,
+        &mut |run_state, state| {
+            already_ended = run_state.is_terminal();
+            if already_ended {
+                return Ok(());
+            }
+            state.pull_drain.pr_open_graphql_quota_hold = Some(hold.clone());
             Ok(())
         },
     )?;
@@ -703,6 +777,7 @@ pub(in crate::app::run) fn seeded_resume_state(
     }
     seeded.job_id = run.job_id.clone();
     seeded.pull_drain.forge_hold_expired_at = None;
+    seeded.pull_drain.pr_open_graphql_quota_hold = None;
     // The resumed run's own outcome decides whether it echoes a child.
     seeded.root_cause = None;
     // A steering watermark names what this run's own prompts carried; the

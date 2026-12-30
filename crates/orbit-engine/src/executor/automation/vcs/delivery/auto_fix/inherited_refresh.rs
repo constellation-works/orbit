@@ -18,12 +18,13 @@ use orbit_types::workflow::{
 use serde_json::json;
 use std::path::Path;
 
-use super::checks::{AutoFixPull, required_failures};
-use crate::context::{HostEnvironment, ReviewGate};
+use super::checks::{AutoFixPull, recorded_red_commits, required_failures};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::{PrBase, resolve_pr_base};
 use crate::executor::automation::vcs::checks::{
-    self, CheckReadGap, DeferredLogRead, InheritedFailure, verify_refreshed_head_from_base,
+    self, BaseTipQuery, CheckReadGap, DeferredLogRead, InheritedFailure,
+    verify_refreshed_head_from_base,
 };
 use crate::executor::automation::vcs::pr::answer::read_pr_status;
 use crate::executor::automation::vcs::worktree::origin_repository;
@@ -48,7 +49,7 @@ pub(in crate::executor::automation::vcs::delivery) enum InheritedRefresh {
 /// whether the failure on `status`'s head is base-inherited and, if so,
 /// reserve and run the head's one base refresh.
 pub(in crate::executor::automation::vcs::delivery) fn refresh_inherited_failure<
-    H: ReviewGate + HostEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     pull: AutoFixPull<'_>,
@@ -83,7 +84,8 @@ pub(in crate::executor::automation::vcs::delivery) fn refresh_inherited_failure<
     let failed = checks::failed_checks(status);
     let (failed, _) = match required_failures(host, workspace_path, pr_number, head, &failed) {
         Ok(found) => found,
-        Err(reason) => return hold(reason),
+        Err(stop) if stop.is_unread_policy() => return Err(stop.into_error(pr_number)),
+        Err(stop) => return hold(stop.reason),
     };
     let Some(base_name) = input_string_field(input, "base") else {
         return hold("the input names no base".to_string());
@@ -100,12 +102,15 @@ pub(in crate::executor::automation::vcs::delivery) fn refresh_inherited_failure<
     };
     let evidence = match checks::base_inherited_failure(
         host,
-        workspace,
-        head,
-        &branch,
-        &tip,
-        &failed,
-        Some(deadline_ms),
+        BaseTipQuery {
+            workspace,
+            head,
+            base_branch: &branch,
+            tip: &tip,
+            failed: &failed,
+            recorded_red: recorded_red_commits(host, auto_fix, head).as_deref(),
+            deadline_ms: Some(deadline_ms),
+        },
     ) {
         Ok(InheritedFailure::Inherited(evidence)) => evidence,
         Ok(InheritedFailure::NotInherited(why)) => return hold(why),

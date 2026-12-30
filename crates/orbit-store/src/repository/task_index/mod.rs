@@ -41,6 +41,8 @@ mod workspaces;
 use orbit_common::OrbitError;
 use std::sync::Arc;
 
+use crate::driver::sqlite::task_index::TaskIndexDb;
+
 pub use crate::contract::{
     AllocatorSeedOutcome, BindWorkspaceParams, DanglingRelationTarget, IndexedTaskRow,
     RegisterWorkspaceParams, TaskBundleBinding, TaskIndexFilter, TaskIndexSelection,
@@ -65,7 +67,7 @@ struct VersionedReader<T> {
 impl<T> VersionedReader<T> {
     fn get(
         &self,
-        db: &crate::driver::sqlite::task_index::TaskIndexDb,
+        db: &TaskIndexDb,
         partition_id: &str,
         label: &str,
         load: impl FnOnce(&rusqlite::Connection) -> Result<Arc<T>, OrbitError>,

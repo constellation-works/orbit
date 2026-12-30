@@ -2,12 +2,13 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRun;
-use std::fs;
 use std::path::Path;
 
+use super::autostash;
 use super::leftovers::worker_may_be_alive;
 use super::paths::{branch_name, removal_bytes};
 use super::rescue::delete_run_branch;
+use super::state_file::{self, OBJECT_ID_LIMIT};
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
@@ -38,14 +39,18 @@ fn snapshot(env: &dyn VcsEnvironment, path: &Path, branch: &str) -> Result<Snaps
         "--verify",
         &format!("refs/heads/{branch}^{{commit}}"),
     ])?;
-    let admin = read(&["rev-parse", "--absolute-git-dir"])?;
+    let admin = autostash::admin_dir(env, path).map_err(|e| e.to_string())?;
     let rebase_dir = ["rebase-merge", "rebase-apply"]
         .into_iter()
-        .map(|name| Path::new(&admin).join(name))
-        .find(|dir| dir.join("head-name").is_file())
+        .map(|name| admin.join(name))
+        .find(|dir| {
+            std::fs::symlink_metadata(dir.join("head-name"))
+                .is_ok_and(|metadata| metadata.is_file())
+        })
         .ok_or_else(|| "rebase metadata disappeared".to_string())?;
-    let original = fs::read_to_string(rebase_dir.join("orig-head"))
-        .map_err(|error| format!("cannot read rebase original head: {error}"))?;
+    let original = state_file::read(&rebase_dir.join("orig-head"), OBJECT_ID_LIMIT)
+        .map_err(|error| format!("cannot read rebase original head: {error}"))?
+        .ok_or_else(|| "rebase original head disappeared".to_string())?;
     if original.trim() != tip {
         return Err("rebase original head differs from the run branch tip".into());
     }
@@ -187,6 +192,14 @@ pub(super) fn rescue_rebase_worktree(
         Ok(value) => value,
         Err(reason) => return retain(report, format!("rebase recovery refused: {reason}")),
     };
+    let put_aside = match autostash::commits(env, path) {
+        Ok(value) => value,
+        Err(reason) => {
+            report.action = autostash::UNSAVED_ACTION.into();
+            report.detail = Some(reason);
+            return Ok(report);
+        }
+    };
     let ref_prefix = match rescue_candidate_ref(&run.run_id) {
         Ok(value) => value,
         Err(error) => return retain(report, error.to_string()),
@@ -224,11 +237,14 @@ pub(super) fn rescue_rebase_worktree(
             Err(error) => return retain(report, format!("cannot preserve index: {error}")),
         }
     }
+    // Parents from 7 carry the edits `rebase --autostash` put aside, each as
+    // the stash commit Git made of them.
+    parents.extend(put_aside.iter().cloned());
     let message = format!(
         concat!(
             "Orbit interrupted rebase recovery\n\nRun: {}\nBranch: {}\n",
             "Tree: working files; parents 1-2: detached HEAD and original branch; ",
-            "parents 3-6: index stages 0-3."
+            "parents 3-6: index stages 0-3; parents 7 and up, if present: autostashed edits."
         ),
         run.run_id, branch
     );
@@ -258,7 +274,8 @@ pub(super) fn rescue_rebase_worktree(
         commit: saved,
     });
     match snapshot(env, path, branch) {
-        Ok(current) if current == before => {}
+        Ok(current)
+            if current == before && autostash::commits(env, path).as_ref() == Ok(&put_aside) => {}
         _ => {
             return retain(
                 report,

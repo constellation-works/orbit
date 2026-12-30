@@ -66,7 +66,7 @@ the list's validation and claim behavior.
 
 After-landing review is carried out by the workspace's shipped
 `delivery-code-review` delivery auto-task [ORB-13896], switched with
-`orbit auto-task toggle delivery-code-review on|off`. While enabled it freezes
+`orbit auto-task enable|disable delivery-code-review`. While enabled it freezes
 landed base-branch deliveries into batches and mints one review task per batch
 at its threshold or maximum wait. When `review_crew` is set, each review task the
 consumer mints carries that crew; a pool first drops members whose executor
@@ -103,7 +103,7 @@ before-PR or before-landing review switched on without a resolvable
 deprecated: they are translated on load with a warning naming each key, and a
 later release makes them errors. `before-pr` sets `review.timing = "before_pr"`;
 `none` sets it `off`; `after-landing` turns neither on, because the consumer's
-own `enabled` flag (`orbit auto-task toggle`) is the only switch. `orbit
+own `enabled` flag (`orbit auto-task enable|disable`) is the only switch. `orbit
 auto-task list`/`show` report that flag as `effective_enabled`, which now equals
 `enabled`. A `[review]` table in the same file wins over the deprecated spelling.
 `operation.review_minutes` becomes `review.minutes`. The budget keys
@@ -117,7 +117,7 @@ versions. A snapshot captured before the retirement still carries
 
 ### 1.1 Staged deprecation of before-PR review [ORB-20099] (shipped)
 
-**Shipped.** Daniel's 2026-10-29 direction is to deprecate the `before_pr`
+**Shipped.** The owner's 2026-10-29 direction is to deprecate the `before_pr`
 review mode first, before selective before-landing review ([ORB-20087]).
 [ORB-20099] delivers this prerequisite as a warning-and-migration stage, and
 [ORB-20087] consumes it. The old boolean `review.before_pr` was already
@@ -668,7 +668,7 @@ settlement blocks the task on the owner.
 > policy types stay in the admission schema, so the distributed protocol
 > fingerprint is unchanged. The text below is the history of what shipped.
 
-**Shipped (default off).** [ORB-20087] implements this section behind `review.selective_before_landing` (`off` by default); shipping enables no live policy — observe/enforce adoption is a later explicit operator decision. The text below is the shipped contract. Daniel's 2026-10-29 direction was to restore
+**Shipped (default off).** [ORB-20087] implements this section behind `review.selective_before_landing` (`off` by default); shipping enables no live policy — observe/enforce adoption is a later explicit operator decision. The text below is the shipped contract. The owner's 2026-10-29 direction was to restore
 before-landing review selectively using configurable regression-risk and path
 rules; [ORB-20087] shipped that contract. Symbol-history triggers are
 deferred. This extends this gate; it does not add another reviewer, merge
@@ -2036,8 +2036,15 @@ another task matched. A repeat of the same hold by the same run is not
 recorded twice. The `complete_pr` step succeeds with `held_task_ids` and
 `completion_hold` in its output; nothing is reported as failed. The task show
 record projects the hold as `completion_hold` while the task is still in the
-review it was held in; `orbit task show` prints it as `Completion Hold:`, and
-the dashboard shows it under **Held for review** and in the task history.
+review it was held in; `orbit task show` prints it as `Completion Hold:`. The
+dashboard normally shows it under **Held for review** in Overview and records
+it in task history. For an owner-landing hold on a claimed leaf, the Overview
+row is hidden only while the current stopped landing is the run named by the
+hold and Delivery shows that same hold as held for a person. If approval is
+withdrawn, Delivery shows the withdrawal and Overview keeps the task's current
+completion hold under **Held for review**, even when the stopped landing and
+hold name the same run. The independent task-history entry remains visible in
+either case.
 
 **Worked example.** The [configuration reference](../../config/11-review.md#completionhold--keep-risky-completions-in-review)
 gives an example set of rules for a repository like Orbit's: CI workflows,
@@ -2270,7 +2277,7 @@ candidate is the handed-off head. External pushes and rebases remain stale.
 - [ORB-12491] — retires epic assembly, the one caller that gated a combined candidate later.
 - [ORB-13890] — closes failed attempts, keys budgets per delivery run lineage, adds gate retry/recovery, tolerant report reading, and the completion re-review.
 - [ORB-13891] — added an implementer rework loop for `changes_required`; retired by [ORB-13989].
-- [ORB-13896] — carries after-landing review as the `delivery-code-review` auto-task, switched with `orbit auto-task toggle`.
+- [ORB-13896] — carries after-landing review as the `delivery-code-review` auto-task, switched with `orbit auto-task enable|disable`.
 - [ORB-13989] — the reviewer fixes its findings as a second commit, comments them, and owner validation reruns on that head; retires the rework loop and repair-cycle budget.
 - [ORB-13992] — splits review into the `review.before_pr` switch and the `delivery-code-review` auto-task flag, makes `review.minutes` the wall-clock limit of one review per candidate, and retires `operation.review_policy` and the reviewer-start budget.
 - [ORB-13990] — the reviewer may change any path the repair requires; settlement and revalidation widen selectors with review provenance instead of downgrading or failing.

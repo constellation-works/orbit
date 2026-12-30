@@ -3,6 +3,8 @@
 use chrono::TimeDelta;
 use orbit_core::app::task;
 use orbit_core::unit::landing;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::handoff::LandingWaitGate;
 
 use super::*;
@@ -16,8 +18,31 @@ struct WaitingOwner {
 
 impl WaitingOwner {
     fn new() -> Self {
+        Self::with_prior_pr(None)
+    }
+
+    fn with_prior_pr(prior_pr: Option<u64>) -> Self {
         let mut pair =
             Pair::with_owner_config("[workflow]\ndistributed_completion = \"done\"\n", &[None]);
+        if let Some(number) = prior_pr {
+            let task_id = pair.tasks[0].clone();
+            orbit_core::test_support::EngineHost::new(&pair.wire.owner)
+                .apply_task_automation_update(
+                    &task_id,
+                    orbit_engine::TaskAutomationUpdate {
+                        external_refs: vec![
+                            orbit_types::task::ExternalRef::try_new(
+                                orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM.into(),
+                                number.to_string(),
+                                Some(format!("https://github.com/owner/repository/pull/{number}")),
+                            )
+                            .unwrap(),
+                        ],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
         let workers = LandingWorkers::new();
         let jobs = pair.wire.owner.base().global_root().join("resources/jobs");
         std::fs::create_dir_all(&jobs).unwrap();
@@ -139,12 +164,12 @@ impl WaitingOwner {
             .remove(0)
     }
 
-    /// Run the public landing action against the current forge phase. It must
-    /// refuse, leaving the stopped attempt production recorded.
-    fn land_refused(&self, context: &str) {
+    /// Run the public landing action against the current forge phase, returning
+    /// its result for assertions.
+    fn land_once(&self) -> Result<Value, orbit_common::OrbitError> {
         let run_id = self.attempt().job_run_id.expect("dispatched landing run");
         self.owner.own_landing_worker(&run_id);
-        let result = orbit_engine::test_support::with_vcs_retry_wait(
+        orbit_engine::test_support::with_vcs_retry_wait(
             |_| {},
             || {
                 orbit_engine::execute_deterministic_action(
@@ -158,7 +183,13 @@ impl WaitingOwner {
                     None,
                 )
             },
-        );
+        )
+    }
+
+    /// Run the public landing action against the current forge phase. It must
+    /// refuse, leaving the stopped attempt production recorded.
+    fn land_refused(&self, context: &str) {
+        let result = self.land_once();
         assert!(
             result.is_err(),
             "{context}: the public landing action refuses"
@@ -179,6 +210,88 @@ impl WaitingOwner {
             JobRunState::Cancelled,
         );
         attempt
+    }
+
+    /// Store a stop that waits on `gate` with the completion budget spent,
+    /// and end its worker.
+    fn record_expired_stop(&self, gate: LandingWaitGate) -> LandingAttempt {
+        use orbit_types::workflow::handoff::{
+            LandingRefusalReason, OwnerLandingRefusal, OwnerLandingRefusalKind,
+        };
+
+        let mut stopped = self.attempt();
+        let run = stopped.job_run_id.clone().unwrap();
+        stopped.state = LandingAttemptState::Stopped;
+        stopped.evidence = Some(
+            serde_json::to_string(&OwnerLandingRefusal {
+                schema_version: 1,
+                kind: OwnerLandingRefusalKind::OwnerLandingRefusal,
+                reason: LandingRefusalReason {
+                    value: "pull request #42 could not be landed: completion deadline expired"
+                        .into(),
+                    original_chars: 0,
+                    truncated: false,
+                },
+                repairable: false,
+                waiting_gate: Some(gate),
+                accepted: json!({}),
+                owner_owed: json!([]),
+                observation: json!({"completion_budget_expired": true, "passes": 1}),
+                workflow_prerequisites: json!({"state": "not_collected"}),
+                emission_proof: json!({"state": "not_collected"}),
+                requeue: None,
+            })
+            .unwrap(),
+        );
+        let runtime = &self.owner.pair.wire.owner;
+        runtime
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .with_transaction(|tx| {
+                let changed = tx
+                    .connection()
+                    .execute(
+                        "UPDATE task_coordination_rows SET payload_json=?1 \
+                         WHERE workspace_id=?2 AND kind='distributed-landing-attempt-v1' \
+                         AND row_id=?3",
+                        rusqlite::params![
+                            serde_json::to_string(&stopped).unwrap(),
+                            runtime.base().workspace_id().unwrap(),
+                            self.handoff
+                        ],
+                    )
+                    .unwrap();
+                assert_eq!(changed, 1);
+                Ok(())
+            })
+            .unwrap();
+        self.owner
+            .finish_landing_worker(&run, JobRunState::Cancelled);
+        stopped
+    }
+
+    /// Advance the base, merge it into the candidate branch as a provider
+    /// branch update does, then land that head and report it merged.
+    fn merge_past_the_candidate(&self) {
+        let path = self.forge.join("candidate.json");
+        let mut candidate: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let repo = &self.owner.pair.owner_repo;
+        let branch = candidate["source_branch"].as_str().unwrap().to_string();
+        std::fs::write(repo.join("base_change.txt"), "later base work\n").unwrap();
+        git(repo, &["add", "base_change.txt"]);
+        git(repo, &["commit", "-q", "-m", "base advances"]);
+        git(repo, &["push", "-q", "origin", "main"]);
+        git(repo, &["checkout", "-q", &branch]);
+        git(repo, &["merge", "-q", "--no-ff", "--no-edit", "main"]);
+        let head = git(repo, &["rev-parse", "HEAD"]);
+        git(repo, &["push", "-q", "origin", &branch]);
+        git(repo, &["checkout", "-q", "main"]);
+        git(repo, &["merge", "-q", "--ff-only", &branch]);
+        git(repo, &["push", "-q", "origin", "main"]);
+        candidate["candidate"]["commit"] = json!(head);
+        std::fs::write(&path, serde_json::to_vec(&candidate).unwrap()).unwrap();
+        std::fs::write(self.forge.join("merged"), "merged upstream").unwrap();
     }
 
     fn dispatch(
@@ -333,6 +446,15 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
             fixture.phase(stop_phase);
             let stopped = fixture.stop(gate);
             assert_eq!(stopped.attempt, number);
+            let console =
+                orbit_core::app::review::distributed_claim_console(&fixture.owner.pair.wire.owner)
+                    .unwrap();
+            assert_eq!(console["distributed_completion"], "done");
+            assert_eq!(
+                console["claims"][0]["handoff"]["landing"]["automatic_retries_spent"],
+                number == 4,
+                "{stop_phase} attempt {number}"
+            );
             let evidence: Value =
                 serde_json::from_str(stopped.evidence.as_deref().unwrap()).unwrap();
             let reason = evidence["reason"]["value"].as_str().unwrap();
@@ -462,6 +584,39 @@ impl RoutineWorkspaceProvider for WaitingOwnerProvider {
             ..Default::default()
         })
     }
+}
+
+/// More holds than the retry budget has attempts, each longer than its
+/// longest backoff, still leave the landing its whole budget.
+fn a_long_hold_spends_no_landing_retry_and_opens_no_attempt() {
+    let fixture = WaitingOwner::new();
+    let runtime = fixture.owner.pair.wire.owner.clone();
+    fixture.phase("green");
+    for number in 1..=5 {
+        crate::task_hold_fixture::set(&runtime, &fixture.task);
+        let stopped = fixture.stop(LandingWaitGate::TaskHeld);
+        assert_eq!(stopped.attempt, number);
+        assert!(!stopped.automatic_retries_spent());
+        let days_later = stopped.updated_at + TimeDelta::days(9);
+        assert!(fixture.dispatch(days_later).is_empty(), "held for days");
+        assert_eq!(
+            fixture.attempt(),
+            stopped,
+            "the wait does not end by itself"
+        );
+        assert!(!fixture.forge.join("merged").exists());
+        crate::task_hold_fixture::release(&runtime, &fixture.task);
+        assert_eq!(fixture.dispatch(stopped.updated_at).len(), 1, "no backoff");
+        assert!(
+            fixture.dispatch(stopped.updated_at).is_empty(),
+            "one attempt per release"
+        );
+    }
+    assert_eq!(
+        fixture.owner.land(&fixture.task).unwrap()["phase"],
+        "landed"
+    );
+    assert_eq!(fixture.owner.pair.owner_status(&fixture.task), "done");
 }
 
 fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {
@@ -769,6 +924,229 @@ fn an_invalidated_pending_landing_does_not_starve_later_landings() {
     assert!(dispatched[0].submitted, "{dispatched:?}");
 }
 
+fn handoff_stops_when_an_earlier_recorded_pr_already_merged_into_landing_branch() {
+    // Case 1: earlier recorded delivery PR #17 already merged into `main`
+    // (the handoff's landing branch). Landing stops without merging #42 and
+    // names #17 and the operator's next step.
+    {
+        let owner = WaitingOwner::with_prior_pr(Some(17));
+        owner.phase("green");
+        std::fs::write(
+            owner.forge.join("prior_pr.json"),
+            serde_json::to_vec(&json!({
+                "number": 17,
+                "state": "MERGED",
+                "isDraft": false,
+                "mergedAt": "2026-11-08T00:00:00Z",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "headRefName": format!("orbit/{}-earlier", owner.task),
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "main",
+                "mergeCommit": {"oid": "2222222222222222222222222222222222222222"},
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let error = owner
+            .land_once()
+            .expect_err("earlier merged PR must stop handoff landing")
+            .to_string();
+        assert!(
+            error.contains("#17") && error.contains("orbit task recover-claim"),
+            "stop error must name #17 and the operator's next step: {error}"
+        );
+        assert!(
+            !owner.forge.join("merged").exists(),
+            "handoff PR #42 must not be merged when #17 already merged"
+        );
+        let attempt = owner.attempt();
+        assert_eq!(attempt.state, LandingAttemptState::Stopped);
+        let evidence: Value = serde_json::from_str(attempt.evidence.as_deref().unwrap()).unwrap();
+        assert_eq!(evidence["repairable"], json!(false), "{evidence}");
+        assert!(evidence["waiting_gate"].is_null(), "{evidence}");
+        assert_eq!(
+            evidence["observation"]["earlier_merged_pull_request"]["number"],
+            json!(17),
+            "{evidence}"
+        );
+        let reason = evidence["reason"]["value"].as_str().unwrap();
+        assert!(
+            reason.contains("#17") && reason.contains("orbit task recover-claim"),
+            "recorded stop reason must name #17 and next step: {reason}"
+        );
+        assert_eq!(
+            task::get_task(owner.owner.pair.wire.owner.stored(), &owner.task)
+                .unwrap()
+                .status,
+            TaskStatus::Review
+        );
+        owner
+            .owner
+            .finish_landing_worker(attempt.job_run_id.as_deref().unwrap(), JobRunState::Failed);
+    }
+
+    // An answer that does not say what became of #17 puts the landing off:
+    // nothing merges, and the attempt waits to read it again.
+    for (case, field, value, gap) in [
+        (
+            "another pull request",
+            "url",
+            json!("https://github.com/owner/other/pull/17"),
+            "names another",
+        ),
+        (
+            "merged into no named base",
+            "baseRefName",
+            Value::Null,
+            "no base branch",
+        ),
+        (
+            "no known state",
+            "state",
+            json!("PROCESSING"),
+            "no known state",
+        ),
+        (
+            "open with a merge time",
+            "state",
+            json!("OPEN"),
+            "contradicts itself",
+        ),
+    ] {
+        let owner = WaitingOwner::with_prior_pr(Some(17));
+        owner.phase("green");
+        let mut prior = json!({
+            "number": 17,
+            "state": "MERGED",
+            "isDraft": false,
+            "mergedAt": "2026-11-08T00:00:00Z",
+            "mergeStateStatus": "CLEAN",
+            "reviewDecision": "APPROVED",
+            "headRefName": "orbit/earlier",
+            "headRefOid": "1111111111111111111111111111111111111111",
+            "baseRefName": "main",
+            "mergeCommit": {"oid": "2222222222222222222222222222222222222222"},
+            "url": "https://github.com/owner/repository/pull/17",
+            "statusCheckRollup": []
+        });
+        prior[field] = value;
+        if case == "no known state" {
+            prior["mergedAt"] = Value::Null;
+        }
+        std::fs::write(owner.forge.join("prior_pr.json"), prior.to_string()).unwrap();
+        let error = owner.land_once().expect_err(case).to_string();
+        assert!(
+            error.contains("#17") && error.contains(gap),
+            "{case}: {error}"
+        );
+        assert!(
+            !owner.forge.join("merged").exists(),
+            "{case}: #42 must not merge"
+        );
+        let attempt = owner.attempt();
+        assert_eq!(attempt.state, LandingAttemptState::Stopped, "{case}");
+        let evidence: Value = serde_json::from_str(attempt.evidence.as_deref().unwrap()).unwrap();
+        assert_eq!(evidence["repairable"], json!(false), "{case}: {evidence}");
+        assert_eq!(
+            evidence["waiting_gate"],
+            json!("forge_observation_unavailable"),
+            "{case}: {evidence}"
+        );
+        assert_eq!(
+            evidence["observation"]["earlier_delivery_unread"]["number"],
+            json!(17),
+            "{case}: {evidence}"
+        );
+        owner
+            .owner
+            .finish_landing_worker(attempt.job_run_id.as_deref().unwrap(), JobRunState::Failed);
+    }
+
+    // Case 2: earlier PR #17 is open, closed without merge, or merged into
+    // another branch (`release`), or no earlier PR exists: handoff #42 lands.
+    for (case, prior_state) in [
+        ("none", None),
+        (
+            "open",
+            Some(json!({
+                "number": 17,
+                "state": "OPEN",
+                "isDraft": false,
+                "mergedAt": null,
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "headRefName": "orbit/earlier",
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "main",
+                "mergeCommit": null,
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            })),
+        ),
+        (
+            "closed_unmerged",
+            Some(json!({
+                "number": 17,
+                "state": "CLOSED",
+                "isDraft": false,
+                "mergedAt": null,
+                "mergeStateStatus": "UNKNOWN",
+                "reviewDecision": "",
+                "headRefName": "orbit/earlier",
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "main",
+                "mergeCommit": null,
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            })),
+        ),
+        (
+            "merged_other_branch",
+            Some(json!({
+                "number": 17,
+                "state": "MERGED",
+                "isDraft": false,
+                "mergedAt": "2026-11-08T00:00:00Z",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "headRefName": "orbit/earlier",
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "release",
+                "mergeCommit": {"oid": "2222222222222222222222222222222222222222"},
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            })),
+        ),
+    ] {
+        let owner = WaitingOwner::with_prior_pr(prior_state.as_ref().map(|_| 17));
+        owner.phase("green");
+        if let Some(prior) = prior_state {
+            std::fs::write(
+                owner.forge.join("prior_pr.json"),
+                serde_json::to_vec(&prior).unwrap(),
+            )
+            .unwrap();
+        }
+        owner
+            .land_once()
+            .unwrap_or_else(|err| panic!("{case}: handoff must still land, got {err}"));
+        assert!(
+            owner.forge.join("merged").exists(),
+            "{case}: handoff PR #42 must be merged"
+        );
+        assert_eq!(
+            task::get_task(owner.owner.pair.wire.owner.stored(), &owner.task)
+                .unwrap()
+                .status,
+            TaskStatus::Done,
+            "{case}: task settles to done"
+        );
+    }
+}
+
 #[cfg(unix)]
 fn install_waiting_forge() {
     use std::os::unix::fs::PermissionsExt;
@@ -820,7 +1198,18 @@ if p == 'transient_status' and a[:2] == ['pr','view']:
     sys.stderr.write('error connecting to api.github.com: tls: handshake timeout\n')
     sys.exit(1)
 if a[:2] == ['pr','view']:
-    out = pr
+    prior_path = f / 'prior_pr.json'
+    if prior_path.exists() and len(a) > 2:
+        prior = json.loads(prior_path.read_text())
+        if str(prior['number']) == a[2].lstrip('#'):
+            if 'transient_error' in prior:
+                sys.stderr.write(prior['transient_error'] + '\n')
+                sys.exit(1)
+            out = prior
+        else:
+            out = pr
+    else:
+        out = pr
 elif any(x.endswith('/pulls/42/merge') for x in a):
     (f / 'merged').write_text('owner requested merge')
     out = {'merged':True,'sha':head,'message':'merged'}
@@ -882,12 +1271,358 @@ print(json.dumps(out))
     std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+fn an_expired_absent_emission_reservation_stays_in_review_without_automatic_retries() {
+    use orbit_engine::ReviewGate;
+    use orbit_types::workflow::{DeliveryRefusal, PrBaseUpdateAdmission, PrBaseUpdateReservation};
+
+    let admit_expired = |fixture: &WaitingOwner| {
+        let runtime = &fixture.owner.pair.wire.owner;
+        let host = orbit_core::test_support::EngineHost::new(runtime);
+        let context = ReviewGate::handoff_landing_context(&host, &fixture.handoff).unwrap();
+        let request = PrBaseUpdateReservation {
+            execution: context.handoff_id.clone(),
+            repository: context.candidate.repository.clone(),
+            pr_number: "42".into(),
+            head_sha: context.candidate.candidate.commit.clone(),
+            head_branch: context.candidate.source_branch.clone(),
+            base_branch: context.candidate.base_branch.clone(),
+            base_sha: context.candidate.base.commit.clone(),
+            deadline_ms: 1,
+            evidence: json!({"cause": "absent_emission"}),
+        };
+        assert!(matches!(
+            ReviewGate::admit_handoff_base_update(&host, &fixture.handoff, &request).unwrap(),
+            PrBaseUpdateAdmission::Reserved
+        ));
+    };
+
+    // 1. Fresh landing against an eligible, readable, unmerged PR with an
+    // expired persisted absent-emission reservation records a held stop with
+    // no waiting gate, and subsequent sweeps keep the attempt and retry budget
+    // intact.
+    let fixture = WaitingOwner::new();
+    admit_expired(&fixture);
+    fixture.phase("green");
+    let err = fixture
+        .land_once()
+        .expect_err("expired absent-emission reservation must hold landing");
+    assert!(
+        matches!(
+            err,
+            orbit_common::OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::CompletionBudgetExpired,
+                ..
+            }
+        ),
+        "expected CompletionBudgetExpired hold, got {err:?}"
+    );
+    let stopped = fixture.attempt();
+    assert_eq!(stopped.state, LandingAttemptState::Stopped);
+    assert_eq!(stopped.attempt, 1);
+    let evidence: Value = serde_json::from_str(stopped.evidence.as_deref().unwrap()).unwrap();
+    assert!(evidence["waiting_gate"].is_null(), "{evidence}");
+    assert_eq!(
+        evidence["observation"]["base_update_reservation_expired"],
+        json!(true),
+        "{evidence}"
+    );
+    assert_eq!(
+        evidence["observation"]["reservation_deadline_ms"],
+        json!(1),
+        "{evidence}"
+    );
+    assert_eq!(
+        evidence["observation"]["reservation_cause"],
+        json!("absent_emission"),
+        "{evidence}"
+    );
+    let reason = evidence["reason"]["value"].as_str().unwrap();
+    assert!(
+        reason.contains("persisted base-update reservation")
+            && reason.contains("absent_emission")
+            && reason.contains("will not retry automatically"),
+        "{reason}"
+    );
+    assert!(!fixture.forge.join("merged").exists());
+    fixture.owner.finish_landing_worker(
+        stopped.job_run_id.as_deref().unwrap(),
+        JobRunState::Cancelled,
+    );
+    let due = stopped.updated_at + TimeDelta::seconds(60);
+    assert!(fixture.dispatch(due).is_empty());
+    assert!(fixture.dispatch(due + TimeDelta::hours(1)).is_empty());
+    assert_eq!(fixture.attempt(), stopped);
+    assert_eq!(
+        task::get_task(fixture.owner.pair.wire.owner.stored(), &fixture.task)
+            .unwrap()
+            .status,
+        TaskStatus::Review
+    );
+    let history =
+        task::get_task_history(fixture.owner.pair.wire.owner.stored(), &fixture.task).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "landing_retry_reserved")
+            .count(),
+        0
+    );
+
+    // 2. A stop with a waiting gate and `completion_budget_expired: true`
+    // alongside the same expired reservation also stays parked on the sweep:
+    // the forge gate as persisted before this fix, and required checks, which
+    // a stop can still record while its reservation runs out.
+    for gate in [
+        LandingWaitGate::ForgeObservationUnavailable,
+        LandingWaitGate::RequiredChecksPending,
+    ] {
+        let legacy = WaitingOwner::new();
+        admit_expired(&legacy);
+        legacy.phase("green");
+        let stopped = legacy.record_expired_stop(gate);
+        let due = stopped.updated_at + TimeDelta::seconds(60);
+        assert!(legacy.dispatch(due).is_empty(), "{gate:?}");
+        assert!(legacy.dispatch(due + TimeDelta::hours(1)).is_empty());
+        assert_eq!(legacy.attempt(), stopped);
+        let runtime = &legacy.owner.pair.wire.owner;
+        assert_eq!(
+            task::get_task(runtime.stored(), &legacy.task)
+                .unwrap()
+                .status,
+            TaskStatus::Review
+        );
+        assert!(!legacy.forge.join("merged").exists());
+        let history = task::get_task_history(runtime.stored(), &legacy.task).unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| entry.event == "landing_retry_reserved")
+                .count(),
+            0
+        );
+    }
+
+    // 3. A merge of a head past the reserved one can still be settled, so the
+    // sweep opens the attempt that reads it back.
+    let merged = WaitingOwner::new();
+    admit_expired(&merged);
+    merged.phase("green");
+    let stopped = merged.record_expired_stop(LandingWaitGate::ForgeObservationUnavailable);
+    merged.merge_past_the_candidate();
+    let retried = merged.dispatch(stopped.updated_at + TimeDelta::seconds(60));
+    assert_eq!(retried.len(), 1);
+    assert_eq!(retried[0].attempt, 2);
+}
+
+fn prior_pr_observation_hold_waits_for_earlier_pr_before_retrying() {
+    for (outcome, recovered_prior, expect_landed) in [
+        (
+            "open",
+            json!({
+                "number": 17,
+                "state": "OPEN",
+                "isDraft": false,
+                "mergedAt": null,
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "headRefName": "orbit/earlier",
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "main",
+                "mergeCommit": null,
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            }),
+            true,
+        ),
+        (
+            "merged",
+            json!({
+                "number": 17,
+                "state": "MERGED",
+                "isDraft": false,
+                "mergedAt": "2026-11-08T00:00:00Z",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "headRefName": "orbit/earlier",
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "main",
+                "mergeCommit": {"oid": "2222222222222222222222222222222222222222"},
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            }),
+            false,
+        ),
+    ] {
+        let fixture = WaitingOwner::with_prior_pr(Some(17));
+        fixture.phase("green");
+        std::fs::write(
+            fixture.forge.join("prior_pr.json"),
+            serde_json::to_vec(&json!({
+                "number": 17,
+                "state": "PROCESSING",
+                "isDraft": false,
+                "mergedAt": null,
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "headRefName": "orbit/earlier",
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "main",
+                "mergeCommit": null,
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let stopped = fixture.stop(LandingWaitGate::ForgeObservationUnavailable);
+        let evidence: Value = serde_json::from_str(stopped.evidence.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            evidence["observation"]["earlier_delivery_unread"]["number"],
+            json!(17),
+            "{outcome}: {evidence}"
+        );
+        let runtime = &fixture.owner.pair.wire.owner;
+        let host = orbit_core::test_support::EngineHost::new(runtime);
+        let context =
+            orbit_engine::ReviewGate::handoff_landing_context(&host, &fixture.handoff).unwrap();
+        let due = stopped.updated_at + TimeDelta::seconds(60);
+
+        // While the earlier PR stays inconclusive (and #42 is fully readable),
+        // the gate stays closed, no retry is spent, and no merge is sent.
+        assert!(
+            !orbit_engine::landing_wait_gate_cleared(
+                &host,
+                &context,
+                LandingWaitGate::ForgeObservationUnavailable
+            )
+            .unwrap(),
+            "{outcome}: gate stays closed while prior PR is inconclusive"
+        );
+        assert!(
+            fixture.dispatch(due).is_empty()
+                && fixture.dispatch(due + TimeDelta::hours(1)).is_empty(),
+            "{outcome}: inconclusive prior PR spends no retries across sweeps"
+        );
+        assert_eq!(fixture.attempt(), stopped, "{outcome}");
+        assert!(!fixture.forge.join("merged").exists(), "{outcome}");
+
+        // A transient transport error reading the earlier PR also holds the gate.
+        std::fs::write(
+            fixture.forge.join("prior_pr.json"),
+            serde_json::to_vec(&json!({
+                "number": 17,
+                "transient_error": "error connecting to api.github.com: tls: handshake timeout"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            !orbit_engine::landing_wait_gate_cleared(
+                &host,
+                &context,
+                LandingWaitGate::ForgeObservationUnavailable
+            )
+            .unwrap(),
+            "{outcome}: gate stays closed while prior PR hits a transport error"
+        );
+        assert!(fixture.dispatch(due).is_empty(), "{outcome}");
+        assert_eq!(fixture.attempt(), stopped, "{outcome}");
+        assert!(!fixture.forge.join("merged").exists(), "{outcome}");
+
+        // Once the earlier PR becomes readable, the sweep admits a guarded retry
+        // without mutating the forge; that retry still checks for an earlier merge.
+        std::fs::write(
+            fixture.forge.join("prior_pr.json"),
+            serde_json::to_vec(&recovered_prior).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            orbit_engine::landing_wait_gate_cleared(
+                &host,
+                &context,
+                LandingWaitGate::ForgeObservationUnavailable
+            )
+            .unwrap(),
+            "{outcome}: gate clears once prior PR is readable"
+        );
+        assert!(
+            !fixture.forge.join("merged").exists(),
+            "{outcome}: wait-gate probe must not mutate the forge"
+        );
+        let retried = fixture.dispatch(due);
+        assert_eq!(retried.len(), 1, "{outcome}");
+        assert_eq!(retried[0].handoff_id, fixture.handoff, "{outcome}");
+        assert_eq!(retried[0].attempt, 2, "{outcome}");
+        if expect_landed {
+            fixture
+                .land_once()
+                .unwrap_or_else(|err| panic!("{outcome}: retry must land #42, got {err}"));
+            assert!(fixture.forge.join("merged").exists(), "{outcome}");
+            assert_eq!(
+                task::get_task(runtime.stored(), &fixture.task)
+                    .unwrap()
+                    .status,
+                TaskStatus::Done,
+                "{outcome}"
+            );
+        } else {
+            let error = fixture
+                .land_once()
+                .expect_err("retry must still stop when earlier PR merged")
+                .to_string();
+            assert!(
+                error.contains("#17") && error.contains("orbit task recover-claim"),
+                "{outcome}: {error}"
+            );
+            assert!(
+                !fixture.forge.join("merged").exists(),
+                "{outcome}: #42 must not merge when #17 already merged"
+            );
+            let stopped_after = fixture.attempt();
+            assert_eq!(stopped_after.attempt, 2, "{outcome}");
+            assert_eq!(
+                stopped_after.state,
+                LandingAttemptState::Stopped,
+                "{outcome}"
+            );
+            let after_evidence: Value =
+                serde_json::from_str(stopped_after.evidence.as_deref().unwrap()).unwrap();
+            assert_eq!(
+                after_evidence["observation"]["earlier_merged_pull_request"]["number"],
+                json!(17),
+                "{outcome}: {after_evidence}"
+            );
+            assert!(after_evidence["waiting_gate"].is_null(), "{outcome}");
+            assert_eq!(
+                task::get_task(runtime.stored(), &fixture.task)
+                    .unwrap()
+                    .status,
+                TaskStatus::Review,
+                "{outcome}"
+            );
+        }
+        let history = task::get_task_history(runtime.stored(), &fixture.task).unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| entry.event == "landing_retry_reserved")
+                .count(),
+            1,
+            "{outcome}"
+        );
+    }
+}
+
 crate::scenario_table!(
     automatic_waiting_landing_scenarios,
     waiting_gates_resume_and_land_the_same_handoff,
     waiting_retries_are_bounded_and_candidate_stops_stay_parked,
     the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not,
+    a_long_hold_spends_no_landing_retry_and_opens_no_attempt,
     a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox,
     a_final_base_read_lost_to_the_network_waits_and_retries,
-    an_invalidated_pending_landing_does_not_starve_later_landings
+    an_invalidated_pending_landing_does_not_starve_later_landings,
+    handoff_stops_when_an_earlier_recorded_pr_already_merged_into_landing_branch,
+    an_expired_absent_emission_reservation_stays_in_review_without_automatic_retries,
+    prior_pr_observation_hold_waits_for_earlier_pr_before_retrying
 );

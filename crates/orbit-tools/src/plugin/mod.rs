@@ -21,14 +21,16 @@ mod migrate;
 mod schema;
 mod source;
 mod tool;
+mod tree_digest;
 
 pub use backend::{
     DECISION_CHANNEL_STORE_DIR, DeliveredPluginSecret, DroppedFsRoot, ORBIT_PRODUCT_MARKER,
     PLUGIN_GRANT_WITNESS_DIR, PLUGIN_SECRET_STORE_DIR, PLUGIN_TIMEOUT_CEILING_MS,
-    PluginBackendSpec, PluginConfigSection, PluginProgramGrantStore, PluginProgramStatus,
-    PluginSandboxProfile, PluginSecretDelivery, PluginSecretRotation, PluginSecretSource,
-    ProgramGrantStore, RenderedFsRoots, mark_resolution_drift, orbit_product_markers_above_roots,
-    program_statuses, render_fs_roots, resolve_declared_programs, resolve_program_with_link,
+    PluginBackendSpec, PluginConfigSection, PluginFileGuard, PluginFileGuardRef,
+    PluginProgramGrantStore, PluginProgramStatus, PluginSandboxProfile, PluginSecretDelivery,
+    PluginSecretRotation, PluginSecretSource, ProgramGrantStore, RenderedFsRoots, follow_step,
+    mark_resolution_drift, orbit_product_markers_above_roots, program_statuses, render_fs_roots,
+    resolve_declared_programs, resolve_program_with_link,
 };
 pub use build::{
     PLUGIN_BUILD_DENIED_ENV, PLUGIN_BUILD_DENIED_ENV_PREFIXES, PLUGIN_BUILD_DIR_PREFIX,
@@ -71,6 +73,7 @@ pub use source::{
     PluginSourceRequest, ResolvedCommit, ResolvedSource, resolve_plugin_root, resolve_plugin_source,
 };
 pub use tool::{PluginBackend, PluginTool, PluginToolBinding};
+pub use tree_digest::{plugin_program_digest, plugin_tree_digest};
 
 #[cfg(test)]
 mod tests;

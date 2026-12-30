@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
 
 use super::*;
+#[cfg(feature = "test-support")]
+use crate::boundary::task_write_hold_hook;
 use crate::contract::{TaskCompletionByComplexity, TaskDefectFiling, TaskTerminalTransition};
 #[cfg(doc)]
 use crate::repository::task_bundle::RepairGate;
-use crate::repository::task_bundle::{IndexUsable, TaskIndexSelector};
+use crate::repository::task_bundle::{IndexScope, IndexUsable, TaskIndexSelector};
 
 impl TaskV2Store {
     /// The task an envelope describes, without its body documents: `description`,
@@ -44,7 +46,7 @@ impl TaskV2Store {
         // deadlock against it (ORB-12528).
         self.in_boundary(|| {
             #[cfg(feature = "test-support")]
-            crate::boundary::task_write_hold_hook::after_boundary_acquired();
+            task_write_hold_hook::after_boundary_acquired();
             self.coordination.refuse_unscoped_claim_write(id)?;
             self.bundle_store.with_bundle_write_lock(id, op)
         })
@@ -174,8 +176,9 @@ impl TaskV2Store {
     /// scanning the whole workspace. Persists envelope proofs when writable.
     pub(super) fn validate_index_tolerating_stale(
         &self,
+        scope: IndexScope,
     ) -> Result<Option<IndexUsable>, OrbitError> {
-        self.index_selector().validate_index_tolerating_stale()
+        self.index_selector().validate_index_tolerating_stale(scope)
     }
 
     /// Read one stale task from its settled bundle and best-effort repair its
@@ -244,8 +247,11 @@ impl TaskV2Store {
     /// such row sends every observational read to a workspace-wide bundle
     /// scan — seconds on a large partition — until an operational read
     /// repairs the index; observational reads never repair it.
-    pub(super) fn observe_index_tolerating_stale(&self) -> Result<Option<IndexUsable>, OrbitError> {
-        self.index_selector().observe_index_tolerating_stale()
+    pub(super) fn observe_index_tolerating_stale(
+        &self,
+        scope: IndexScope,
+    ) -> Result<Option<IndexUsable>, OrbitError> {
+        self.index_selector().observe_index_tolerating_stale(scope)
     }
 
     /// The envelope of a task the freshness scan just accepted: the parse it

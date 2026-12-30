@@ -53,12 +53,12 @@ const COMMAND_HELP_ALLOWLIST: &[(&str, &str)] = &[
         "With no subcommand, checks the workspace: config, database, disk, indexes, locks, and runs. Default database checks read the header and schema; --deep also scans every database page with SQLite quick_check. The subcommands run focused diagnostics for provider CLIs, filesystem access, and admission receipt storage.",
     ),
     (
-        "orbit agents scorecard",
-        "The table shows each row's units, score and term counts; --json carries every rate per 100 units and the term definitions. Follow a row to its tasks with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`, using the row's model and effort and this scorecard's window.",
+        "orbit agent scorecard",
+        "The table shows each row's units, score and term counts; --json carries every rate per 100 units and the term definitions. Follow a row to its tasks with `orbit agent show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`, using the row's model and effort and this scorecard's window.",
     ),
     (
-        "orbit agents ci-failures",
-        "Classes: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) and unknown. --json carries each record's evidence and its audited class changes.",
+        "orbit agent ci-failures",
+        "Classes: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, a provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the whole failed set, or a base that fails the same check) and unknown.",
     ),
     (
         "orbit codebase analytics",

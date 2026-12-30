@@ -40,6 +40,9 @@ type StatusEvent = (
     Option<orbit_types::task::TaskDecision>,
 );
 
+/// A scripted action's name and what to do when it is dispatched.
+type ScriptedHook = (&'static str, Box<dyn FnOnce() + Send>);
+
 /// The task store and review-landing record the delivery actions write through, kept in memory. The
 /// provider boundary is left to the engine.
 #[derive(Default)]
@@ -58,7 +61,12 @@ pub(super) struct DeliveryHost {
     pub(super) fail_evidence_writes: Mutex<bool>,
     /// Task-history events whose automation writes this host refuses.
     pub(super) fail_history_events: Mutex<Vec<String>>,
+    /// Found by the task reads that follow the next recorded merge intent.
+    pub(super) at_intent: Mutex<Option<crate::held_fixture::LastRead>>,
+    pub(super) task_unreadable: Mutex<bool>,
     pub(super) before_merge: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Run once, when the named scripted action is dispatched.
+    pub(super) before_scripted: Mutex<Option<ScriptedHook>>,
     pub(super) before_validation: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub(super) before_push: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub(super) artifacts: Mutex<BTreeMap<(String, String), Vec<u8>>>,
@@ -361,7 +369,7 @@ pub(super) fn action_err(host: &DeliveryHost, name: &str, input: &Value) -> Orbi
     action(host, name, input).expect_err(name)
 }
 
-pub(super) fn task(status: TaskStatus) -> Task {
+pub(crate) fn task(status: TaskStatus) -> Task {
     let now = Utc::now();
     Task {
         granted_tools: Vec::new(),

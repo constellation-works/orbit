@@ -14,8 +14,9 @@ use super::candidate::{
     recorded_pre_merge, settlement_candidate, settlement_hold_detail, settlement_met,
 };
 use super::handoff::{
-    check_shortfall_fences, external_handoff_settlement_context, stopped_handoff_evidence,
+    check_handoff_fences, external_handoff_settlement_context, stopped_handoff_evidence,
 };
+use super::interrupted::write_hold;
 use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
 use super::refusal::{
     MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
@@ -53,8 +54,15 @@ pub(super) enum SettlementNote<'a> {
 /// Comparing them under the write lock needs no Git or forge call.
 #[derive(PartialEq, Eq)]
 pub(super) struct OwnerPublicationRevision {
+    publisher: Option<String>,
     run: blake3::Hash,
     history: String,
+}
+
+impl OwnerPublicationRevision {
+    fn publisher(&self) -> Option<&str> {
+        self.publisher.as_deref()
+    }
 }
 
 pub(super) fn owner_publication_revision(
@@ -80,7 +88,11 @@ pub(super) fn owner_publication_revision(
             blake3::hash(&history).to_hex().to_string()
         }
     };
-    Ok(Some(OwnerPublicationRevision { run, history }))
+    Ok(Some(OwnerPublicationRevision {
+        publisher: publisher.map(str::to_owned),
+        run,
+        history,
+    }))
 }
 
 /// Settle `candidate` from `landing`, through its revoked handoff's claim
@@ -150,16 +162,27 @@ fn write_settlement_as_checked(
             let observed;
             // A manually linked delivery passes the same independent gates:
             // the link names the delivery, it never stands for its review.
+            // So does a pull request a requeue preserved: its run stopped
+            // before it saw the required checks pass [ORB-42822].
+            let requeued = candidate.backlog_delivery.is_some();
             let pre_merge = if candidate.interrupted_completion
+                || requeued
                 || landing.replacement.is_some()
                 || landing.manual_link.is_some()
             {
+                // The sweep carries the indexed envelope of a backlog task. Its
+                // review certificate binds the description it leaves out.
+                let task = task::get_task(rt.stored(), &candidate.task.id)?;
                 observed = super::interrupted::merged_landing_evidence(
                     rt,
-                    &candidate.task,
+                    &task,
                     &landing.merged,
                     landing.replacement.as_ref(),
-                    &super::interrupted::approve_action(&candidate.task.id),
+                    &if requeued {
+                        super::interrupted::leave_backlog_action(&candidate.task.id)
+                    } else {
+                        super::interrupted::approve_action(&candidate.task.id)
+                    },
                 )
                 .map_err(|error| {
                     classify_merged_refusal(&candidate.task.id, &landing.merged, error)
@@ -182,6 +205,34 @@ fn write_settlement_as_checked(
             )
         }
     }
+}
+
+/// The `completion.hold` rule the merged diff of `task`'s pull request
+/// matches, as a refusal says it.
+fn merged_rule_hold(
+    rt: &Run,
+    task: &Task,
+    merge: &MergedPullRequest,
+) -> Result<Option<String>, OrbitError> {
+    let rules = rt.base().completion_hold_rules();
+    if rules.is_empty() {
+        return Ok(None);
+    }
+    let hold = orbit_engine::merged_pull_completion_hold(
+        rt.base().env(),
+        rules,
+        task,
+        &rt.base().paths().repo_root,
+        &orbit_engine::MergedPullDiff {
+            head_sha: &merge.head_sha,
+            merge_commit: &merge.merge_commit,
+            base_branch: &merge.base_branch,
+            head_branch: &merge.pull.head_branch,
+            pull_request: merge.pull.number,
+        },
+        "external merge",
+    )?;
+    Ok(hold.map(|hold| hold.summary()))
 }
 
 fn classify_merged_refusal(
@@ -327,24 +378,7 @@ fn write_revoked_handoff_settlement_checked(
         revoked,
         landing,
         ClaimInvocation::trusted_operator(id.to_string(), revoked.claim_id.clone(), history_actor),
-    )
-    .map_err(|error| {
-        let message = error.to_string();
-        if message.contains("external merge does not verify the accepted handoff") {
-            SweepMergeError::refused_with_error(
-                MergeSettlementRefusal {
-                    code: MergeSettlementRefusalCode::UnverifiedMergedHead,
-                    pull_request: number,
-                    head_sha: landing.head_sha.clone(),
-                    merge_commit: Some(landing.merge_commit.clone()),
-                    reason: message,
-                },
-                error,
-            )
-        } else {
-            SweepMergeError::other(error)
-        }
-    })?;
+    )?;
     let evidence = stopped_handoff_evidence(rt, observed, revoked, landing)?;
     task::mutate_execution_claim_guarded(
         rt.host(),
@@ -362,7 +396,7 @@ fn write_revoked_handoff_settlement_checked(
             verified_candidate_head: revoked.candidate.as_ref().map(|_| landing.head_sha.clone()),
             observed: evidence.clone().unwrap_or_default(),
         },
-        || check_shortfall_fences(rt.stored(), id, evidence.as_deref()),
+        || check_handoff_fences(rt.stored(), id, evidence.as_deref(), revoked),
     )
     .map_err(|error| {
         SweepMergeError::other(refusal::refused(id, &refusal::bare_reason(id, error)))
@@ -448,6 +482,15 @@ fn write_external_merge_settlement_checked(
         }
     };
     let owner_revision = delivery.and_then(|d| d.owner_revision.as_ref());
+    // Holds are asked in this writer, so that every route without a handoff
+    // meets them. A link the operator made themself names a head they approve,
+    // which answers a rule; a recorded hold or an open decision stands against
+    // it. A link an agent's session wrote answers none of them.
+    let rule_hold = match delivery.and_then(|d| d.manual_link.as_ref()) {
+        Some(linked) if linked.by_the_operator => None,
+        _ => merged_rule_hold(rt, &task::get_task(rt.stored(), id)?, landing)
+            .map_err(SweepMergeError::other)?,
+    };
     let mut refused_detail: Option<MergeSettlementRefusal> = None;
     let locked = task::with_task_write_locked(rt.stored(), id, || {
         let task = task::get_task(rt.stored(), id)?;
@@ -460,10 +503,8 @@ fn write_external_merge_settlement_checked(
                 ),
             ));
         }
-        if (task.status != TaskStatus::Backlog
-            || matches!(backlog_delivery, Some(BacklogDelivery::OwnerPublication(_))))
-            && task.updated_at != observed.updated_at
-        {
+        // The evidence was read without the lock, for this version only.
+        if task.updated_at != observed.updated_at {
             return Err(refusal::refused(
                 id,
                 "the task changed after the merge was matched",
@@ -502,12 +543,18 @@ fn write_external_merge_settlement_checked(
             )
             .map_err(|reason| refusal::refused(id, &reason))?;
             let matches_landing = match current.backlog_delivery {
-                Some(BacklogDelivery::OwnerPublication(_)) => {
-                    owner_revision.is_some()
-                        && owner_publication_revision(rt, &task, None)?.as_ref() == owner_revision
-                }
+                Some(BacklogDelivery::OwnerPublication(_)) => match owner_revision {
+                    Some(revision) => {
+                        owner_publication_revision(rt, &task, revision.publisher())?.as_ref()
+                            == Some(revision)
+                    }
+                    None => false,
+                },
                 Some(BacklogDelivery::FailureHandoff(_)) => {
-                    delivery_target_branch(rt.stored(), &task) == landing.base_branch
+                    let handoff = delivery.and_then(|d| d.handoff.as_ref());
+                    handoff.is_some()
+                        && task::handoff_receipt(rt, &task)?.as_ref() == handoff
+                        && delivery_target_branch(rt.stored(), &task) == landing.base_branch
                 }
                 None => false,
             };
@@ -537,6 +584,24 @@ fn write_external_merge_settlement_checked(
                     "its manual delivery link changed after the merge was matched",
                 ));
             }
+        }
+        let history = task::get_task_history(rt.stored(), id)?;
+        let held = write_hold(&task, &history)
+            .map(|why| (MergeSettlementRefusalCode::SettlementRefused, why))
+            .or_else(|| {
+                let why = rule_hold.clone()?;
+                Some((MergeSettlementRefusalCode::ApprovalInsufficient, why))
+            });
+        if let Some((code, why)) = held {
+            let error = refusal::refused(id, &why);
+            refused_detail = Some(MergeSettlementRefusal {
+                code,
+                pull_request: number,
+                head_sha: landing.head_sha.clone(),
+                merge_commit: Some(landing.merge_commit.clone()),
+                reason: why,
+            });
+            return Err(error);
         }
         if let Some(hold) = settlement_hold_detail(rt, id, task.status, None, &evidence) {
             // The merge is verified: record what it proves, keep the task in

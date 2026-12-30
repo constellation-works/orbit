@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 
 use super::attempt;
 use super::attempt::missing_attempt;
-use super::waiting;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -48,9 +47,17 @@ pub(crate) fn handoff_landing_context(
             .iter()
             .map(|entry| entry.event.as_str()),
     ) > 0;
-    let security_state_review_required = orbit_types::task::requires_security_state_review(
-        &task::get_task(rt, &accepted.handoff.task_id)?.tags,
-    );
+    let task = task::get_task(rt, &accepted.handoff.task_id)?;
+    let security_state_review_required =
+        orbit_types::task::requires_security_state_review(&task.tags);
+    let current_pr = match accepted.handoff.candidate.delivery {
+        HandoffDelivery::PullRequest { number } => Some(number),
+        _ => None,
+    };
+    let earlier_recorded_pull_requests = task::recorded_pull_requests(rt, &task)
+        .into_iter()
+        .filter(|number| Some(*number) != current_pr)
+        .collect();
     let authorization = admission_claims(rt)?.current_landing_authorization(&accepted)?;
     Ok(HandoffLandingContext {
         operator_approved: matches!(authorization.source, HandoffAuthorizationSource::Operator),
@@ -66,8 +73,9 @@ pub(crate) fn handoff_landing_context(
         // [ORB-15956] A repair claim has spent the one automatic repair.
         automatic_repair_spent: claim.claim.repair.is_some() || requeued,
         automatic_retries_spent: attempt::landing_attempt(rt, handoff_id)?
-            .is_some_and(|attempt| waiting::automatic_retries_spent(attempt.attempt)),
+            .is_some_and(|attempt| attempt.automatic_retries_spent()),
         owner_distributed_completion_done: owner_completion_authority(rt.base()).is_some(),
+        earlier_recorded_pull_requests,
     })
 }
 

@@ -1,6 +1,7 @@
 //! Authenticate a stopped repair's branch adoption without reusing authority.
 
 use orbit_common::SourceRepairAuthorityRefusal;
+use orbit_types::task::{PublicationOnlyRestore, restore_publication_only_change};
 use orbit_types::workflow::{RunCompletion, run_completion};
 
 use crate::app::run::get_job_run_backend;
@@ -149,9 +150,34 @@ pub(in crate::app::run::resume::source_repair) fn admitted_task_matches(
     run_created_at: chrono::DateTime<Utc>,
     admitted_crew: Option<&str>,
 ) -> Result<bool, OrbitError> {
+    admitted_task_matches_lineage(
+        task,
+        entries,
+        &[run_id],
+        authorized_at,
+        expected,
+        run_created_at,
+        admitted_crew,
+    )
+}
+
+/// [`admitted_task_matches`] across a retry lineage `[executing, ..., owner]`:
+/// host selector widenings recorded by any run in `lineage_runs` since
+/// `authorized_at` are set aside, and any admission write-back window is bound
+/// to the adopting owner (`lineage_runs.last()`).
+pub(in crate::app::run::resume::source_repair) fn admitted_task_matches_lineage(
+    task: &Task,
+    entries: &[TaskHistoryEntry],
+    lineage_runs: &[&str],
+    authorized_at: chrono::DateTime<Utc>,
+    expected: &str,
+    run_created_at: chrono::DateTime<Utc>,
+    admitted_crew: Option<&str>,
+) -> Result<bool, OrbitError> {
     // Delivery legitimately appends selectors for changed files. Account
-    // only for this attempt's system-recorded additions in memory; arbitrary
-    // scope edits still change the original digest and no history is edited.
+    // only for this attempt's (or its retry lineage's) system-recorded
+    // additions in memory; arbitrary scope edits still change the original
+    // digest and no history is edited.
     let mut original_task = task.clone();
     for entry in entries.iter().rev().filter(|entry| {
         entry.by == "system"
@@ -162,7 +188,7 @@ pub(in crate::app::run::resume::source_repair) fn admitted_task_matches(
             orbit_types::task::ContextFilesWidening::from_entry(entry).ok_or_else(|| {
                 refuse_authority(SourceRepairAuthorityRefusal::HostWideningUnreadable)
             })?;
-        if widening.run_id == run_id {
+        if lineage_runs.contains(&widening.run_id.as_str()) {
             for selector in widening.selectors {
                 let index = original_task
                     .context_files
@@ -175,8 +201,9 @@ pub(in crate::app::run::resume::source_repair) fn admitted_task_matches(
             }
         }
     }
+    let owner_run_id = lineage_runs.last().copied().unwrap_or_default();
     let write_back = admitted_crew.and_then(|crew| {
-        admission_write_back_window(entries, run_id, authorized_at, run_created_at, crew)
+        admission_write_back_window(entries, owner_run_id, authorized_at, run_created_at, crew)
     });
     match_task_before_admission_crew_changes(
         &original_task,
@@ -219,11 +246,16 @@ pub(in crate::app::run::resume::source_repair) fn admitted_repair_crew(
 /// the walk. An operator assignment, a caused reassignment, another redraw
 /// reason outside the automatic admission set and a write-back whose before
 /// fields were not recorded are left in place, so the digest still differs.
-/// Meaning, tools and complexity are never undone.
+/// Tools and complexity are never undone.
+///
+/// Two more changes leave the published delivery as it was and are undone the
+/// same way [ORB-42822]: admission releasing recovery-added selectors the
+/// published candidate does not need, and a tag write that only sets or
+/// removes the `no-drain` hold. Any other change of meaning still differs.
 ///
 /// An ordinary published requeue has no `source_repair_linked` entry, so
 /// this walk does not use the repair run's admission window.
-pub(in crate::app::run::resume::source_repair) fn task_matches_before_crew_redraws(
+pub(in crate::app::run::resume::source_repair) fn task_matches_preserved_publication(
     task: &Task,
     entries: &[TaskHistoryEntry],
     since: chrono::DateTime<Utc>,
@@ -232,7 +264,7 @@ pub(in crate::app::run::resume::source_repair) fn task_matches_before_crew_redra
     match_task_before_admission_crew_changes(task, entries, since, expected, None, true)
 }
 
-/// [`task_matches_before_crew_redraws`], also undoing `write_back` when this
+/// [`task_matches_preserved_publication`], also undoing `write_back` when this
 /// repair run's admission wrote the crew back after the reservation.
 ///
 /// The digest definition stays [`task_digest`]. Only the in-memory crew and
@@ -244,7 +276,8 @@ pub(in crate::app::run::resume::source_repair) fn task_matches_before_crew_redra
 /// reservation, a write tied to another run, and every other digest field
 /// still refuse.
 ///
-/// `reconcile_publication_write_back` additionally undoes a system
+/// `reconcile_publication_write_back` additionally undoes released recovery
+/// selectors, a `no-drain` hold, and a system
 /// `crew_assigned` of an automatic admission source with no assignment cause and
 /// known before fields, without that repair-run window. Ordinary published
 /// adoption sets it. A repair run leaves it unset, so a write outside
@@ -261,7 +294,27 @@ fn match_task_before_admission_crew_changes(
     if task_digest(&earlier)? == expected {
         return Ok(true);
     }
-    for entry in entries.iter().rev().filter(|entry| entry.at >= since) {
+    for (index, entry) in entries
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, entry)| entry.at >= since)
+    {
+        if reconcile_publication_write_back {
+            // A no-drain hold or a release of unused recovery selectors is
+            // not a change of what was published. Certificate reconciliation
+            // undoes the same two entries.
+            match restore_publication_only_change(&mut earlier, entry, &entries[..index]) {
+                PublicationOnlyRestore::Inconsistent => return Ok(false),
+                PublicationOnlyRestore::Restored => {
+                    if task_digest(&earlier)? == expected {
+                        return Ok(true);
+                    }
+                    continue;
+                }
+                PublicationOnlyRestore::Unrelated => {}
+            }
+        }
         if entry.event == orbit_types::task::CREW_REDRAWN_EVENT {
             let Some((source, from, to)) = source_keeping_crew_redraw(entry) else {
                 return Ok(false);

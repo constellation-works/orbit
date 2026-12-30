@@ -28,6 +28,7 @@ mod friction_update;
 mod landing;
 #[cfg(unix)]
 mod launch;
+mod listed_start;
 mod open_cap;
 mod promote_held;
 mod recover;
@@ -857,6 +858,7 @@ fn fixture_at(repo_dir: &str) -> Fixture {
     crate::scenarios::require_isolated_mutable_fixture("resident_cycle::fixture");
     let env = std::cell::RefCell::new(Some(orbit_common::test_env::unset(TOOL_ENV)));
     let _root = TempDir::new_in(crate::fixture_root::bulk_root()).unwrap();
+    orbit_common::test_env::harden_dir_chain(_root.path(), "global/state");
     let (global, repo) = (_root.path().join("global"), _root.path().join(repo_dir));
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
@@ -910,8 +912,19 @@ fn dispatch_tool(
     entry_point: ToolEntryPoint,
     session_context: ToolSessionContext,
 ) -> Result<Value, String> {
-    let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
     let env = orbit_common::Env::capture();
+    dispatch_tool_in(runtime, env, tool, input, entry_point, session_context)
+}
+
+fn dispatch_tool_in(
+    runtime: &Run,
+    env: orbit_common::Env,
+    tool: &str,
+    input: Value,
+    entry_point: ToolEntryPoint,
+    session_context: ToolSessionContext,
+) -> Result<Value, String> {
+    let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
     let rt = orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone());
     let tc = orbit_core::adapter::command::ToolCommandCall {
         name: &tool,
@@ -937,6 +950,18 @@ pub(super) fn call(
     // MCP names a family action through its family.
     let ctx = session(capability);
     dispatch_tool(runtime, tool, input, ToolEntryPoint::Mcp, ctx)
+}
+
+/// An agent's MCP call under `env`, for a fixture whose own environment guard
+/// already holds the process environment.
+pub(super) fn agent_call_in(
+    runtime: &Run,
+    env: orbit_common::Env,
+    tool: &str,
+    input: Value,
+) -> Result<Value, String> {
+    let ctx = session(McpCapability::Agent);
+    dispatch_tool_in(runtime, env, tool, input, ToolEntryPoint::Mcp, ctx)
 }
 
 /// The local `orbit tool run` route a resident shell uses: no session

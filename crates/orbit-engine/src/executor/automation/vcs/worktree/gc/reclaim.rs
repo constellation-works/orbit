@@ -6,6 +6,7 @@ use std::path::Path;
 use super::leftovers::worker_may_be_alive;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::worktree::reclaim;
 
 /// Reclaim only declared output, keeping committed and unmatched work.
 pub(super) fn collect_build_output(
@@ -19,7 +20,7 @@ pub(super) fn collect_build_output(
         report.action = "skipped:worker_alive".to_string();
         return Ok(report);
     }
-    report.reclaim = crate::executor::automation::vcs::worktree::reclaim::collect(
+    report.reclaim = reclaim::collect(
         process_env,
         worktree,
         reclaim_patterns(options),

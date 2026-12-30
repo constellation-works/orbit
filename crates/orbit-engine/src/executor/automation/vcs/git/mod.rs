@@ -25,11 +25,11 @@ pub(in crate::executor::automation) use command::base_sync_mode_from_input;
 #[cfg(test)]
 pub(crate) use command::git_run_count;
 pub(crate) use command::{
-    BINARY_PATCH_DIFF_ARGS, GitBytesOutcome, GitOutcome, commit_sha, direct_remote_target,
-    git_command_success, git_failure_error, git_output, git_output_bytes,
+    BINARY_PATCH_DIFF_ARGS, ExactPaths, GitBytesOutcome, GitOutcome, commit_sha,
+    direct_remote_target, git_command_success, git_failure_error, git_output, git_output_bytes,
     git_output_bytes_with_env, git_output_bytes_with_env_and_stdin, git_output_exact_paths,
     git_output_paths, git_output_raw, git_output_with_env, git_run, git_run_bytes,
-    git_run_bytes_with_env, git_success, git_worktrees, is_ancestor, slug,
+    git_run_bytes_with_env, git_success, git_worktrees, is_ancestor, is_ancestor_checked, slug,
     verify_direct_remote_target,
 };
 pub(crate) use committer::orbit_committer_identity;

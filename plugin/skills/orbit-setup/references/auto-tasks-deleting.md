@@ -7,7 +7,7 @@
 
 ## Deleting a definition
 
-`toggle off` pauses a definition and keeps it listed. `delete` removes the YAML
+`disable` pauses a definition and keeps it listed. `remove` deletes the YAML
 file, its scheduler cursor and, for a `deliveries_landed` definition, its
 consumer state. Every delete writes an audit record of who deleted what and the
 optional `--reason`. A failed delete leaves the definition and cursor in place;
@@ -32,6 +32,8 @@ as its own audited reset.
   It refuses a name Orbit does not ship and an existing definition.
   `auto-task add` under a deleted default's name creates your own definition;
   the opt-out stays, so reseeds never overwrite it.
+- Under a deleted shipped review's name, `auto-task add` needs operator authority
+  instead; restore the shipped definition with `orbit auto-task restore <name>`.
 - To keep a workspace to a chosen set of shipped defaults, set
   `seeding.auto_tasks` (and `seeding.routines`) to `"none"` or a list of names
   rather than deleting one by one. Every seeding path, upgrades included,
@@ -47,8 +49,8 @@ as its own audited reset.
   has its format.
 
 A user-authored definition records no opt-out; delete just removes it.
-`delete` and `restore` are not on MCP; there (with `--toolset automation`),
-disable the definition, or use `orbit auto-task toggle <name> off`.
+`remove` and `restore` are not on MCP; there (with `--toolset automation`),
+disable the definition, or use `orbit auto-task disable <name>`.
 
 Required tools in a template extend an allowlist activity's baseline; in a
 deny-list activity they cannot override `tool_disallow_list`. `agent_implement`
@@ -98,7 +100,7 @@ credentials. That is unavailable evidence, not a clean CI result.
 `orbit plugin enable <ns>` seeds each plugin-shipped definition as
 `.orbit/auto_tasks/<ns>-<name>.yaml` with `enabled: false` and a
 `# provenance: plugin:<ns>@<version>` header; a plugin may not ship an enabled
-definition. Review it, then `orbit auto-task toggle <ns>-<name> on`.
+definition. Review it, then `orbit auto-task enable <ns>-<name>`.
 
 An upgrade re-seeds a file only while it matches what the plugin wrote; an
 edited file is preserved with a warning until `orbit plugin enable <ns>

@@ -7,6 +7,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
+use orbit_core::test_support::with_decision_answer_checkpoint;
 use orbit_runtime::stored::audit::run::RunScriptExecution;
 use orbit_types::task::{DecisionActState, DecisionRequestState, TaskStatus};
 use orbit_types::workflow::JobRunState;
@@ -18,7 +19,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::Fixture;
-use super::script_act::{approve, install_worker, only_row, press, settled, status};
+use super::script_act::{
+    approve, assert_press_refused, install_worker, only_row, press, settled, status,
+};
 use crate::git_test_support;
 
 /// The one name the fixture host lets a line ask for, and its value in the
@@ -589,6 +592,61 @@ fn a_raise_refuses_a_line_that_cannot_run_as_written() {
             "`command` carries U+200B",
         ),
         (
+            "combining grapheme joiner (U+034F)",
+            with("command", json!("make\u{034F} index")),
+            "`command` carries U+034F",
+        ),
+        (
+            "hangul choseong filler (U+115F)",
+            with("command", json!("make\u{115F} index")),
+            "`command` carries U+115F",
+        ),
+        (
+            "hangul jungseong filler (U+1160)",
+            with("command", json!("make\u{1160} index")),
+            "`command` carries U+1160",
+        ),
+        (
+            "khmer vowel inherent aq (U+17B4)",
+            with("command", json!("make\u{17B4} index")),
+            "`command` carries U+17B4",
+        ),
+        (
+            "khmer vowel inherent aa (U+17B5)",
+            with("command", json!("make\u{17B5} index")),
+            "`command` carries U+17B5",
+        ),
+        (
+            "hangul filler (U+3164)",
+            with("command", json!("make\u{3164} index")),
+            "`command` carries U+3164",
+        ),
+        (
+            "halfwidth hangul filler (U+FFA0)",
+            with("command", json!("make\u{FFA0} index")),
+            "`command` carries U+FFA0",
+        ),
+        (
+            "variation selector (U+FE00)",
+            with("command", json!("make\u{FE00} index")),
+            "`command` carries U+FE00",
+        ),
+        (
+            "variation selector 16 (U+FE0F)",
+            with("command", json!("make\u{FE0F} index")),
+            "`command` carries U+FE0F",
+        ),
+        (
+            "variation selector supplement (U+E0100)",
+            with("command", json!("make\u{E0100} index")),
+            "`command` carries U+E0100",
+        ),
+        (
+            "mongolian free variation selector (U+180B)",
+            with("command", json!("make\u{180B} index")),
+            "`command` carries U+180B",
+        ),
+        (
             "a line too long to read",
             with("command", json!(long)),
             "a line is at most 2000",
@@ -795,7 +853,24 @@ fn a_line_that_fails_or_cannot_start_records_why() {
     let shown = card(&fx, &request_id);
     assert_eq!(shown["at_head_matches"], false, "{shown}");
     assert_eq!(shown["head"], head(&cwd).as_str(), "{shown}");
-    let (row, run_id) = approve_and_settle(&fx, &holder, &request_id);
+    assert_press_refused(&fx, &request_id, "the checkout moved to another commit");
+    // A move only after the press was checked fails the run instead.
+    let reset = |dir: &Path, to: &str| {
+        assert!(
+            git_test_support::command()
+                .args(["reset", "-q", "--hard", to])
+                .current_dir(dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    let (dir, moved) = (cwd.clone(), head(&cwd));
+    reset(&cwd, "HEAD~1");
+    let (row, run_id) = with_decision_answer_checkpoint(
+        move || reset(&dir, &moved),
+        || approve_and_settle(&fx, &holder, &request_id),
+    );
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
     assert_eq!(
         row.code.as_deref(),
@@ -832,7 +907,13 @@ fn a_line_that_fails_or_cannot_start_records_why() {
         script_refusal::ACT_UNAVAILABLE,
         "{shown}"
     );
-    let (row, run_id) = approve_and_settle(&fx, &holder, &request_id);
+    assert_press_refused(&fx, &request_id, "is no longer in this host's");
+    allow_passed(&fx);
+    let config = fx.global.join("config.toml");
+    let (row, run_id) = with_decision_answer_checkpoint(
+        move || std::fs::write(config, "[acts]\nenv_pass = []\n").unwrap(),
+        || approve_and_settle(&fx, &holder, &request_id),
+    );
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
     assert_eq!(
         row.code.as_deref(),
@@ -856,7 +937,12 @@ fn a_line_that_fails_or_cannot_start_records_why() {
     let holder = fx.task("Rebuild the build directory", "dk");
     let request_id = raised(&fx, &holder, line_act(&marked("true"), &gone));
     std::fs::remove_dir(&gone).unwrap();
-    let (row, run_id) = approve_and_settle(&fx, &holder, &request_id);
+    assert_press_refused(&fx, &request_id, "cannot run as approved");
+    std::fs::create_dir(&gone).unwrap();
+    let (row, run_id) = with_decision_answer_checkpoint(
+        move || std::fs::remove_dir(gone).unwrap(),
+        || approve_and_settle(&fx, &holder, &request_id),
+    );
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
     assert_eq!(
         row.code.as_deref(),

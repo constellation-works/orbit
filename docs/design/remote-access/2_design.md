@@ -2,7 +2,7 @@
 title: "Remote Access — Design"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-12-06
+updated_date: 2026-12-29
 last_validated: 2026-12-06
 status: Accepted
 feature: remote-access
@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: "Current Orbit Web state, registered runtime composition, and SSH local-forward lifecycle."
 tags: [remote-access, orbit-web, ssh]
-paths: ["crates/orbit-web/**", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-cli/src/command/web.rs", "crates/orbit-cli/src/command/operation/spec.rs"]
+paths: ["crates/orbit-web/**", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-cli/src/command/web.rs", "crates/orbit-cli/src/command/operation/spec/**"]
 related_features: [remote-access, user-interface, host-registry]
 related_artifacts: []
 ---
@@ -132,7 +132,7 @@ A write with no current private socket — no operator session on the serving da
 
 ## 4. Security
 
-The dashboard is an unauthenticated read/write HTTP application on its loopback listener. `check_bindable_host` permits only `127.0.0.1` and `::1`, so only local processes and Tailscale Serve reach it. Every API request passes the request gate. The Origin and Fetch Metadata checks inside that gate mitigate browser CSRF and DNS rebinding and are not authentication; the trusted-host login check performed inside the same gate is the authentication for the Serve path:
+The dashboard is a loopback HTTP application whose reads need no login: on every dashboard, with or without `--operator`, every unsafe `/api` request needs a press token from an enrolled browser or must arrive on the owner-only forward socket, except the ticket exchange itself (`POST /api/session`). `--operator` decides what an enrolled browser may do, never whether it must enrol. `check_bindable_host` permits only `127.0.0.1` and `::1`, so only local processes and Tailscale Serve reach it. Every API request passes the request gate. The Origin and Fetch Metadata checks inside that gate mitigate browser CSRF and DNS rebinding and are not authentication; the press gate beside the origin guard refuses an unsafe request without a valid press token (or forward-socket arrival); the trusted-host login check performed inside the same gate is the authentication for the Serve path, and it does not replace the press token:
 
 - **Host.** A loopback authority (`127.0.0.1`, `::1` or `localhost`) is admitted on its own; that branch is DNS-rebinding mitigation, not authentication. A name in `machine.web.trusted_hosts`, with no port or port 443, is admitted only when the request carries exactly one `Tailscale-User-Login` and that login is listed in `machine.web.trusted_logins`. Anything else is refused.
 - **Origin.** When Origin is present or the method is unsafe, it must match the admitted Host: a loopback `http` origin for a loopback Host, or exactly `https://<name>` for a trusted one. `Sec-Fetch-Site`, when a browser sends it, must be `same-origin` or `none`.
@@ -141,8 +141,8 @@ The shell and assets take the Host check and any supplied Origin, and trusted ho
 
 The two remote paths authenticate differently:
 
-- **SSH local forward.** Remote confidentiality, server identity, and user authentication are delegated to SSH. The local forward is explicitly loopback-bound, but access to that port still carries the remote dashboard's existing API authority.
-- **Trusted Tailscale Serve host.** Serve terminates HTTPS for the tailnet name and forwards to the loopback listener. It strips any client-supplied `Tailscale-User-Login` and sets one identifying the Serve user: a tailnet user, or an external user who has accepted a device share for the serving device. It sets none for Funnel or tagged-device requests, which the Host gate refuses. Orbit compares the supplied login against `machine.web.trusted_logins`, with no separate tailnet-membership lookup, and refuses a trusted-host request without a listed identity. The listed-login check is the authentication for this path, and it holds because the bind keeps other network clients out. A local process can forge the header, the same trust the loopback path already extends. A listed login gets whatever the served dashboard grants, including the host forward and operator capability when the dashboard runs with `--operator`. The decision is recorded in [4_decisions.md](./4_decisions.md#admit-trusted-tailscale-serve-hosts).
+- **SSH local forward.** Remote confidentiality, server identity, and user authentication are delegated to SSH, which decides who can reach the forwarded local port. The local forward is explicitly loopback-bound, but access to that port does not by itself grant a write: every unsafe request through it still needs a press token from an enrolled browser or must arrive on the remote's owner-only forward socket, on every dashboard with or without `--operator` (the ticket exchange excepted); the remote's `--operator` decides what that enrolled browser may do, never whether enrolment is required.
+- **Trusted Tailscale Serve host.** Serve terminates HTTPS for the tailnet name and forwards to the loopback listener. It strips any client-supplied `Tailscale-User-Login` and sets one identifying the Serve user: a tailnet user, or an external user who has accepted a device share for the serving device. It sets none for Funnel or tagged-device requests, which the Host gate refuses. Orbit compares the supplied login against `machine.web.trusted_logins`, with no separate tailnet-membership lookup, and refuses a trusted-host request without a listed identity. The listed-login check is the authentication for this path, and it holds because the bind keeps other network clients out. A local process can forge the header, the same trust the loopback path already extends. A listed login authenticates the Serve path and so decides whose HTTPS request is admitted, but it does not replace press enrolment: an unsafe request from a listed login still needs a press token from an enrolled browser (or forward-socket arrival) on every dashboard, with or without `--operator`, and `--operator` on the served dashboard decides what that enrolled browser may then do, including the host forward and governed writes. The decision is recorded in [4_decisions.md](./4_decisions.md#admit-trusted-tailscale-serve-hosts).
 
 The host forward extends the serving dashboard's reach to every registered host its SSH identity can reach. An operator session there can act as operator on each of them; without it, only reads are forwarded. Each remote dashboard still applies its own gates.
 

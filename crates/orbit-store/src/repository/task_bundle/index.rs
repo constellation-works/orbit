@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::envelope_cache::{self, EnvelopeCache, EnvelopeStamp};
 use super::repair_gate::{RepairEvidence, RepairGate, RepairTicket, TaskRepairTicket};
 use super::{TaskBundleStoreV2, TaskBundleV2, parallel_chunks};
-use crate::contract::{DanglingRelationTarget, EnvelopeStampRecord, sort_task_created_desc_id_asc};
+use crate::contract::{EnvelopeStampRecord, TaskListFilter, sort_task_created_desc_id_asc};
 use crate::driver::file::task_bundle::bundle_writer_holds;
 use crate::repository::task_index::{
     TaskIndexFilter, TaskIndexProofRow, TaskIndexSnapshot, TaskRegistryStore,
@@ -27,11 +27,6 @@ const ENVELOPE_STAMP_WRITE_STEP: &str = "envelope stamp write";
 const INDEX_REPAIR_STEP: &str = "index repair";
 
 const INDEX_WRITER_WAIT_STEP: &str = "index writer wait";
-
-const UNRESOLVED_RELATION_REMEDIATION: &str = concat!(
-    "drop each unresolved edge through orbit.task.update relations or ",
-    "restore its target task; `orbit doctor` lists them"
-);
 
 /// Most freshness scans one read makes before it falls back to a bundle scan:
 /// the first, its confirmation, and one more when that finds another task
@@ -61,6 +56,33 @@ const MAX_STAMP_THREADS: usize = 4;
 /// workspace scan. Stays well under SQLite's variable limit (999) and switches
 /// to a single bulk rebuild when most of a workspace is stale.
 const MAX_TOLERATED_INDEX_EXCLUSIONS: usize = 256;
+
+/// Which tasks a freshness scan compares with their envelopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IndexScope {
+    /// Every registered task.
+    Registered,
+    /// The tasks the index holds under a non-terminal status, so the scan
+    /// costs nothing per finished task. It serves only a selection of
+    /// non-terminal statuses, and cannot see a task the index lacks or still
+    /// calls finished after its file was reopened: a commit whose index write
+    /// failed leaves one. The next scan of [`Self::Registered`] repairs it.
+    Open,
+}
+
+impl IndexScope {
+    /// [`Self::Open`] when `filter` selects non-terminal statuses only.
+    pub(crate) fn narrowest(filter: &TaskListFilter) -> Self {
+        match &filter.statuses {
+            Some(statuses)
+                if !statuses.is_empty() && statuses.iter().all(|status| !status.is_terminal()) =>
+            {
+                Self::Open
+            }
+            _ => Self::Registered,
+        }
+    }
+}
 
 /// What an accepted freshness scan leaves the selection to handle.
 pub(crate) struct IndexUsable {
@@ -156,8 +178,9 @@ impl<'a> TaskIndexSelector<'a> {
 
     pub(crate) fn validate_index_tolerating_stale(
         &self,
+        scope: IndexScope,
     ) -> Result<Option<IndexUsable>, OrbitError> {
-        self.validate_index_scan(true, true)
+        self.validate_index_scan(scope, true, true)
     }
 
     pub(crate) fn read_and_repair_stale_task_envelope(
@@ -241,7 +264,7 @@ impl<'a> TaskIndexSelector<'a> {
     }
 
     pub(crate) fn validate_index_with_snapshot(&self) -> Result<Option<IndexUsable>, OrbitError> {
-        self.validate_index_scan(true, false)
+        self.validate_index_scan(IndexScope::Registered, true, false)
     }
 
     pub(crate) fn validate_index_with_proofs(
@@ -249,12 +272,15 @@ impl<'a> TaskIndexSelector<'a> {
         persist_proofs: bool,
     ) -> Result<Option<Vec<String>>, OrbitError> {
         Ok(self
-            .validate_index_scan(persist_proofs, false)?
+            .validate_index_scan(IndexScope::Registered, persist_proofs, false)?
             .map(|usable| usable.unsettled))
     }
 
-    pub(crate) fn observe_index_tolerating_stale(&self) -> Result<Option<IndexUsable>, OrbitError> {
-        self.validate_index_scan(false, true)
+    pub(crate) fn observe_index_tolerating_stale(
+        &self,
+        scope: IndexScope,
+    ) -> Result<Option<IndexUsable>, OrbitError> {
+        self.validate_index_scan(scope, false, true)
     }
 
     pub(crate) fn bundle_writer_holds(&self, task_id: &str) -> bool {
@@ -320,14 +346,7 @@ impl<'a> TaskIndexSelector<'a> {
         let stamp = self
             .envelope_cache
             .stamp(&self.bundle_store.envelope_path(task_id)?);
-        let mut target_restored = false;
-        for target in gate.unresolved_targets_for_task(task_id) {
-            if self.registry.find_task_binding(&target)?.is_some() {
-                target_restored = true;
-                break;
-            }
-        }
-        Ok(gate.admit_task(task_id, stamp, target_restored))
+        Ok(gate.admit_task(task_id, stamp))
     }
 
     fn record_stale_task_repair_failure(
@@ -337,31 +356,17 @@ impl<'a> TaskIndexSelector<'a> {
         stamp: Option<EnvelopeStamp>,
         error: OrbitError,
     ) {
-        let unresolved = self
-            .registry
-            .unresolved_relation_targets(self.workspace_id, std::slice::from_ref(envelope))
-            .unwrap_or_default();
         let rejected = !matches!(
             error.storage_layer(),
             Some(StorageLayer::Store | StorageLayer::Io)
         );
-        let suppressed_reads = ticket.failed(
-            stamp,
-            rejected,
-            unresolved
-                .iter()
-                .map(|edge| edge.target_task_id.clone())
-                .collect(),
-        );
-        let unresolved = format_unresolved_edges(&unresolved);
+        let suppressed_reads = ticket.failed(stamp, rejected);
         orbit_common::tracing::warn!(
             target: "orbit.store.task_v2",
             task_id = %envelope.id,
             workspace_id = %self.workspace_id,
             %error,
-            unresolved,
             suppressed_reads,
-            remediation = UNRESOLVED_RELATION_REMEDIATION,
             "partial task index repair failed; continuing with bundle-backed stale row",
         );
     }
@@ -383,6 +388,7 @@ impl<'a> TaskIndexSelector<'a> {
 
     fn validate_index_scan(
         &self,
+        scope: IndexScope,
         persist_proofs: bool,
         tolerate_stale: bool,
     ) -> Result<Option<IndexUsable>, OrbitError> {
@@ -395,7 +401,7 @@ impl<'a> TaskIndexSelector<'a> {
         hold_step(INDEX_FRESHNESS_STEP, || {
             let mut awaited = None;
             for _ in 0..INDEX_FRESHNESS_ATTEMPTS {
-                match self.validate_index_once(persist_proofs, tolerate_stale)? {
+                match self.validate_index_once(scope, persist_proofs, tolerate_stale)? {
                     IndexFreshness::Usable {
                         snapshot,
                         unsettled,
@@ -474,13 +480,23 @@ impl<'a> TaskIndexSelector<'a> {
 
     fn validate_index_once(
         &self,
+        scope: IndexScope,
         persist_proofs: bool,
         tolerate_stale: bool,
     ) -> Result<IndexFreshness, OrbitError> {
-        let snapshot = hold_step(INDEX_SNAPSHOT_STEP, || {
-            self.registry.task_index_snapshot(self.workspace_id)
+        let snapshot = hold_step(INDEX_SNAPSHOT_STEP, || match scope {
+            IndexScope::Registered => self
+                .registry
+                .task_index_snapshot(self.workspace_id)
+                .map(Some),
+            IndexScope::Open => Ok(self
+                .registry
+                .open_task_index_snapshot(self.workspace_id)?
+                .map(Arc::new)),
         })?;
-        let registered = &snapshot.registered;
+        let Some(snapshot) = snapshot else {
+            return Ok(IndexFreshness::Incomplete);
+        };
         orbit_common::tracing::debug!(
             target: "orbit.store.task_query",
             workspace_id = %self.workspace_id,
@@ -490,7 +506,10 @@ impl<'a> TaskIndexSelector<'a> {
         let Some(rows) = &snapshot.rows else {
             return Ok(IndexFreshness::Incomplete);
         };
-        self.envelope_cache.retain_registered(registered);
+        // The open rows cannot name every registration, so they evict nothing.
+        if scope == IndexScope::Registered {
+            self.envelope_cache.retain_registered(&snapshot.registered);
+        }
 
         let mut unsettled = Vec::new();
         let mut stale = Vec::new();
@@ -625,14 +644,7 @@ impl<'a> TaskIndexSelector<'a> {
                 .stamp(&self.bundle_store.envelope_path(&binding.task_id)?);
             evidence.envelopes.insert(binding.task_id, stamp);
         }
-        let mut target_restored = false;
-        for target in gate.unresolved_targets() {
-            if self.registry.find_task_binding(&target)?.is_some() {
-                target_restored = true;
-                break;
-            }
-        }
-        let Some(ticket) = gate.admit(evidence, target_restored) else {
+        let Some(ticket) = gate.admit(evidence) else {
             return Ok(None);
         };
         let before = self.registry.workspace_index_snapshot(self.workspace_id)?;
@@ -659,31 +671,18 @@ impl<'a> TaskIndexSelector<'a> {
             admitted.ticket.succeeded();
             return;
         };
-        let unresolved = self
-            .registry
-            .unresolved_relation_targets(self.workspace_id, &envelopes)
-            .unwrap_or_default();
         let rejected = !matches!(
             error.storage_layer(),
             Some(StorageLayer::Store | StorageLayer::Io)
         );
-        let suppressed_reads = admitted.ticket.failed(
-            rejected,
-            unresolved
-                .iter()
-                .map(|edge| edge.target_task_id.clone())
-                .collect(),
-        );
-        let unresolved = format_unresolved_edges(&unresolved);
+        let suppressed_reads = admitted.ticket.failed(rejected);
         orbit_common::tracing::warn!(
             target: "orbit.store.task_v2",
             workspace_id = %self.workspace_id,
             reason,
             %error,
-            unresolved,
             suppressed_reads,
-            remediation = UNRESOLVED_RELATION_REMEDIATION,
-            "generated task index repair failed; reads serve from a bundle scan and retry once a bundle or target changes",
+            "generated task index repair failed; reads serve from a bundle scan and retry once a bundle changes",
         );
     }
 
@@ -701,24 +700,4 @@ impl<'a> TaskIndexSelector<'a> {
         }
         Ok(bundles)
     }
-}
-
-fn format_unresolved_edges(unresolved: &[DanglingRelationTarget]) -> String {
-    unresolved
-        .iter()
-        .map(|edge| {
-            format!(
-                "{} {} -> {}{}",
-                edge.source_task_id,
-                edge.relation_type,
-                edge.target_task_id,
-                if edge.indexed {
-                    ""
-                } else {
-                    " (missing from generated index)"
-                }
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
 }

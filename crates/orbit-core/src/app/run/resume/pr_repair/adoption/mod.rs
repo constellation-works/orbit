@@ -107,6 +107,7 @@
 //! [`crate::app::run::start_task_pr_auto_fix`] (`task_auto_fix`): the same
 //! verdict, plan, start and history record, with no drain behind it.
 
+mod base_wait;
 mod inherited;
 mod pass_types;
 mod quota;

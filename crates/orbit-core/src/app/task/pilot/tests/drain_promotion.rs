@@ -1090,6 +1090,16 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
         TaskStatus::Backlog
     );
     assert_eq!(approvals(runtime, &task), 1);
+    let approved_entry = task::get_task_history(runtime.stored(), &task.id)
+        .expect("history")
+        .into_iter()
+        .find(|entry| entry.event == "proposal_approved")
+        .expect("drain proposal_approved entry");
+    assert_eq!(approved_entry.by, "program:drain");
+    assert_eq!(
+        approved_entry.actor.as_deref().map(|a| a.actor_kind),
+        Some(orbit_types::identity::RecordActorKind::Routine)
+    );
 }
 
 #[test]
@@ -1506,9 +1516,16 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     )
     .expect("record");
 
-    // Agent, system and pilot actors cannot resolve the hold through the human
-    // sign-off entry point or through their own task update paths.
-    for non_human in ["codex", "claude", "system", "task-pilot"] {
+    // Agent, system, pilot, program and unidentified actors cannot resolve the
+    // hold through the human sign-off entry point or their own update paths.
+    for non_human in [
+        "codex",
+        "claude",
+        "system",
+        "task-pilot",
+        "unidentified",
+        "program:weekly-drain",
+    ] {
         let error =
             record_pilot_admission_as_human(runtime, &task.id, &sign_off_record, non_human.into())
                 .expect_err("non-human actor must be refused");
@@ -1641,6 +1658,16 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
         TaskStatus::Backlog
     );
     assert_eq!(approvals(runtime, &task), 1);
+    let approved_entry = task::get_task_history(runtime.stored(), &task.id)
+        .expect("history")
+        .into_iter()
+        .find(|entry| entry.event == "proposal_approved")
+        .expect("drain proposal_approved entry");
+    assert_eq!(approved_entry.by, "program:drain");
+    assert_eq!(
+        approved_entry.actor.as_deref().map(|a| a.actor_kind),
+        Some(orbit_types::identity::RecordActorKind::Routine)
+    );
 }
 
 #[test]
@@ -2139,7 +2166,7 @@ fn assert_stable_tier_breaking_status_moves_require_operator(runtime: &Run) {
             ..Default::default()
         };
         assert_refused(
-            task::approve_task_screened(runtime, &held.id, None, None, identity).map(drop),
+            task::approve_task_screened(runtime, &held.id, None, None, None, identity).map(drop),
             "approve",
         );
     }
@@ -2204,6 +2231,7 @@ fn assert_stable_tier_breaking_status_moves_require_operator(runtime: &Run) {
     let approved = task::approve_task_screened(
         runtime,
         &untagged.id,
+        None,
         None,
         None,
         task::TaskUpdateIdentity {

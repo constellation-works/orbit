@@ -1,4 +1,5 @@
 use super::*;
+use crate::contract::ObservedTaskHistories;
 
 /// Small scans avoid helper startup; large scans bound simultaneous probes
 /// just as envelope freshness does. Bundle reads never leave the caller.
@@ -16,6 +17,15 @@ impl TaskV2Store {
         &self,
     ) -> Result<BTreeMap<String, crate::contract::TaskDecisionSnapshot>, OrbitError> {
         self.registry.task_decision_snapshots(&self.workspace_id)
+    }
+
+    /// [`Self::task_decision_snapshots`] of the listed tasks alone.
+    pub fn task_decision_snapshots_for(
+        &self,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, crate::contract::TaskDecisionSnapshot>, OrbitError> {
+        self.registry
+            .task_decision_snapshots_for(&self.workspace_id, ids)
     }
 
     pub fn record_task_decision_snapshots(
@@ -109,10 +119,10 @@ impl TaskV2Store {
             .commit_boundary()
             .has_nothing_to_recover()?
         {
-            return Ok(crate::contract::ObservedTaskHistories::Pending);
+            return Ok(ObservedTaskHistories::Pending);
         }
         if ids.is_empty() {
-            return Ok(crate::contract::ObservedTaskHistories::Settled(Vec::new()));
+            return Ok(ObservedTaskHistories::Settled(Vec::new()));
         }
         let slots = self.settled_events_slots(ids);
         if slots.iter().any(Option::is_none)
@@ -121,16 +131,16 @@ impl TaskV2Store {
                 .commit_boundary()
                 .has_nothing_to_recover()?
         {
-            return Ok(crate::contract::ObservedTaskHistories::Pending);
+            return Ok(ObservedTaskHistories::Pending);
         }
         let mut histories = Vec::with_capacity(slots.len());
         for slot in slots {
             match slot {
                 Some(outcome) => histories.push(outcome?),
-                None => return Ok(crate::contract::ObservedTaskHistories::Pending),
+                None => return Ok(ObservedTaskHistories::Pending),
             }
         }
-        Ok(crate::contract::ObservedTaskHistories::Settled(histories))
+        Ok(ObservedTaskHistories::Settled(histories))
     }
 
     fn settled_events_slots(

@@ -12,7 +12,9 @@ use crate::context::retry_wait;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::candidate::branch_freshness_against_ref;
-use crate::executor::automation::vcs::candidate::{publication_admission, verify_publication};
+use crate::executor::automation::vcs::candidate::{
+    ReadHold, publication_admission, verify_publication,
+};
 use crate::executor::automation::vcs::commit::forge_text;
 use crate::executor::automation::vcs::commit::handoff::{
     FailedHandoffPhase, HandoffContext, claimed_attempt_summary, ensure_executing_run_not_terminal,
@@ -180,8 +182,9 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
 
     let publication = publication_admission(host, input)
         .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
+    let mut reads = ReadHold::new(input);
     if let Some(binding) = &publication {
-        verify_publication(host, context, binding, head, base)
+        verify_publication(host, input, context, binding, head, base, &mut reads)
             .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
     }
 
@@ -313,9 +316,10 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     if let Some(binding) = &publication {
         // Reusing a published PR never publishes this gap body.
         record_gap(None)?;
-        let (_, _, pr) = read_view(host)
-            .numbered(&context.workspace_path, &binding.pull_request)
-            .map_err(|e| Box::new((FailedHandoffPhase::PrView, e)))?;
+        // Building the body can take an evidence turn, so check again and
+        // decide from the very answer that passed.
+        let pr = verify_publication(host, input, context, binding, head, base, &mut reads)
+            .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
         draft_recovery::recover_section_gap_draft(
             host,
             context,

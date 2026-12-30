@@ -82,10 +82,10 @@ Desktop uses the root `clippy.toml` and enforces source ordering with `-D warnin
 | `cargo test --locked --no-default-features --test watcher_notifications` | Polling and notification integration regressions alone, without native webview packages |
 | `cargo run` | Launches the app against your installed `orbit`; build first after `cargo clippy` |
 
-[`desktop.yml`](../../.github/workflows/desktop.yml) runs the same checks on macOS and Linux, including the webview-free watcher regressions. Its separate Linux advisory job checks the committed desktop lockfile without building the native stack.
+[`desktop.yml`](../../.github/workflows/desktop.yml) runs the same checks on Linux, and [`desktop-macos.yml`](../../.github/workflows/desktop-macos.yml) runs them on macOS [when asked](validation-and-ci.md#run-the-mac-checks), including the webview-free watcher regressions. Its separate Linux advisory job checks the committed desktop lockfile without building the native stack.
 
-The workflow triggers on changes to `desktop/`, the workflow itself, `clippy.toml`, `rustfmt.toml`, `deny.toml`, the cargo-deny or download wrappers, or the advisory regression. See [Supply-chain](toolchain.md#supply-chain-cargo-deny) for commands and exceptions.
+`desktop.yml` triggers on pushes to `main` and `agent-main` and on pull requests, for changes to `desktop/`, the workflow itself, `clippy.toml`, `rustfmt.toml`, `deny.toml`, the cargo-deny or download wrappers, or the advisory regression, and on manual dispatch. `desktop-macos.yml` triggers only on pull requests (`opened`, `synchronize`, `reopened`) for changes to `desktop/**`, `.github/workflows/desktop-macos.yml`, `clippy.toml` or `rustfmt.toml`, and on manual dispatch; its job runs only when the pull request carries the `mac-ci` label or on manual dispatch. See [Supply-chain](toolchain.md#supply-chain-cargo-deny) for commands and exceptions.
 
-A manual run also bundles unsigned packages: a macOS disk image, and Linux `.deb` and `.AppImage` packages from the same runners, targets and command as the release's Linux legs. Release tags build the signed bundles in `release.yml` ([Releases](../../desktop/README.md#releases)).
+A manual run of `desktop.yml` also bundles the unsigned Linux `.deb` and `.AppImage` packages from the same runners, targets and command as the release's Linux legs. A manual run of `desktop-macos.yml` bundles only the unsigned macOS disk image (`.dmg`). Release tags build the signed bundles in `release.yml` ([Release the desktop app](../runbooks/RB-52-desktop-release.md)).
 
-Process lifecycle, binary discovery and the security model are in [`desktop/README.md`](../../desktop/README.md).
+The security rules are in [`desktop/README.md`](../../desktop/README.md#security-rules).

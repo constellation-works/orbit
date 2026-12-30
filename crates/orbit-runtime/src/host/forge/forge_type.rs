@@ -163,6 +163,17 @@ pub struct BaseBranchChecks {
     pub green: bool,
 }
 
+/// One base-branch commit and how its required checks ended there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseCommitChecks {
+    /// The commit the checks ran on.
+    pub sha: String,
+    /// `Passed` when every required check succeeded and `Failed` when one
+    /// failed. `Pending` when the commit says neither: a check is running,
+    /// missing, skipped or cancelled. `None` when its checks cannot be read.
+    pub state: Option<orbit_engine::CheckState>,
+}
+
 /// One GitHub Actions run of the base branch's CI on a merge commit, for an
 /// operator to read. It is no proof: it carries no
 /// [`ObservedEvidence`](orbit_types::workflow::ObservedEvidence), so nothing
@@ -407,6 +418,17 @@ pub trait TaskPrForge: Send + Sync {
         Ok(None)
     }
 
+    /// Observe the branch's newest commits along its first-parent history,
+    /// tip first and up to a fixed bound. `None` when this forge cannot tell.
+    fn base_branch_history(
+        &self,
+        _repo_root: &Path,
+        _branch: &str,
+        _deadline: std::time::Instant,
+    ) -> Result<Option<Vec<BaseCommitChecks>>, OrbitError> {
+        Ok(None)
+    }
+
     /// Re-request the checks that failed on exactly commit `head_sha` of pull
     /// request `number`, returning acknowledged requests and any uncertain
     /// request. Errors must occur before a request is attempted; once one is
@@ -473,6 +495,32 @@ pub trait TaskPrForge: Send + Sync {
         number: u64,
         comment: &str,
     ) -> Result<(), OrbitError>;
+
+    /// Put `label` on pull request `number`, keeping its other labels. A
+    /// repeat changes nothing. The default refuses before a request.
+    fn add_pull_request_label(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        _label: &str,
+    ) -> Result<(), OrbitError> {
+        Err(OrbitError::Execution(format!(
+            "this forge cannot label pull request #{number}"
+        )))
+    }
+
+    /// Take `label` off pull request `number`, open or not. A label that is
+    /// not there is success. The default refuses before a request.
+    fn remove_pull_request_label(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        _label: &str,
+    ) -> Result<(), OrbitError> {
+        Err(OrbitError::Execution(format!(
+            "this forge cannot label pull request #{number}"
+        )))
+    }
 
     /// This forge over another environment snapshot, when it reads one. A
     /// fixture that injects its own environment rebinds the real `gh` forge,

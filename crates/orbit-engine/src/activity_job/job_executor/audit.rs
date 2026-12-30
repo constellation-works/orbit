@@ -11,7 +11,7 @@ pub(super) fn when_false_skip_reason(expr: &str) -> String {
 /// Dual-write entry point for job-lifecycle audit events.
 ///
 /// Emits a `tracing::*!` event with a stable, target-keyed projection of
-/// `kind` (so the global JSONL feed and `orbit log tail` see live job
+/// `kind` (so the global JSONL feed and `orbit log` see live job
 /// activity) and persists the same `kind` through the canonical audit writer.
 /// Tracing comes first so the live feed reflects the event before the audit
 /// store's in-memory snapshot lock is taken; the audit store remains the

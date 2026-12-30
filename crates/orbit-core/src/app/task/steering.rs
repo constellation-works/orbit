@@ -42,7 +42,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::SYSTEM_ACTOR_LABEL;
-use super::helpers::is_automation_actor;
 use crate::app::task;
 use crate::app::task::is_requeue_record;
 use crate::runtime::Host;
@@ -548,11 +547,16 @@ fn pending_operator_comments(
         .collect()
 }
 
-/// Whether `comment` is operator guidance a run must deliver: not an
-/// automation's, and not the reason a requeue recorded for the run it
-/// started ([`is_requeue_record`]).
+/// Whether `comment` is operator guidance a run must deliver: a human-attributed
+/// comment, not automation, not an unidentified caller, and not the reason a
+/// requeue recorded for the run it started ([`is_requeue_record`]).
 fn is_steering(comment: &TaskComment, history: &[TaskHistoryEntry]) -> bool {
-    !is_automation_actor(&comment.by) && !is_requeue_record(comment, history)
+    orbit_types::task::is_human_attributed_task_actor(&comment.by)
+        && comment
+            .actor
+            .as_deref()
+            .is_none_or(|actor| actor.actor_kind == orbit_types::identity::RecordActorKind::Human)
+        && !is_requeue_record(comment, history)
 }
 
 fn newest_mark(comments: &[TaskComment]) -> Option<CommentLogMark> {

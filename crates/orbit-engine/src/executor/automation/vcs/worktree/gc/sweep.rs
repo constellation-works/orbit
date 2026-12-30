@@ -11,6 +11,7 @@ use std::thread;
 use super::classify::{SweepTaskLookups, classify_known};
 use super::host_targets::collect_host_targets;
 use super::leftovers::{parse_trash_directory, reclaim_trash_directory, worker_may_be_alive};
+use super::missing_checkout::keep_put_aside_edits;
 use super::paths::{
     WorktreeRootListing, attributed_task_ids, on_disk_worktrees, retained_bytes,
     run_worktree_paths, unresolvable_run_report,
@@ -19,8 +20,10 @@ use super::reclaim::reclaim_patterns;
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::git::{git_success, rebase_in_progress};
+use crate::executor::automation::vcs::worktree::reclaim::WorktreeReclaimReport;
+use crate::executor::automation::vcs::worktree::rescue::WorktreeGcRecovery;
 use crate::executor::automation::vcs::worktree::{
-    path_is_registered, registered_worktree_paths, rescue,
+    path_is_registered, reclaim, registered_worktree_paths, rescue,
 };
 
 /// What an operator can do about a directory Git does not list as a
@@ -62,6 +65,7 @@ pub struct WorktreeGcOptions {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct WorktreeGcReport {
+    #[serde(serialize_with = "display_path")]
     pub path: PathBuf,
     pub run_id: Option<String>,
     pub run_state: Option<JobRunState>,
@@ -77,10 +81,10 @@ pub struct WorktreeGcReport {
     pub detail: Option<String>,
     /// Per-pattern output retained, measured or reclaimed inside this worktree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reclaim: Vec<crate::executor::automation::vcs::worktree::reclaim::WorktreeReclaimReport>,
+    pub reclaim: Vec<WorktreeReclaimReport>,
     /// Where a removed dirty worktree's uncommitted candidate can be recovered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery: Option<crate::executor::automation::vcs::worktree::rescue::WorktreeGcRecovery>,
+    pub recovery: Option<WorktreeGcRecovery>,
     /// What a kept worktree still occupies after this sweep, measured when the
     /// sweep deletes or estimates; absent for a live run's worktree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,6 +151,12 @@ pub struct WorktreeGcResult {
     pub reports: Vec<WorktreeGcReport>,
 }
 
+/// Reports use the same lossy display as human output, while checks retain
+/// the original path bytes. A non-UTF-8 entry must not fail JSON serialization.
+fn display_path<S: serde::Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path.to_string_lossy())
+}
+
 /// Task statuses that settle the work as done — the only statuses that
 /// license discarding a run's worktree and branch outright. A task parked in
 /// `someday` licenses it only under the parked-age rule
@@ -176,7 +186,8 @@ pub(super) fn collect<H: HostEnvironment + ?Sized>(
     // attributed from the same derivation.
     let snapshot = task_host.run_settings().execution.delivery.clone();
     let process_env = &snapshot;
-    let mut reports = Vec::new();
+    // Before anything below can prune: removing a worktree prunes too.
+    let mut reports = keep_put_aside_edits(process_env, repo_root, options.delete)?;
     let mut run_paths = Vec::with_capacity(runs.len());
     for run in runs {
         match run_worktree_paths(process_env, repo_root, run) {
@@ -470,12 +481,7 @@ fn classify_candidate<H: HostEnvironment + ?Sized>(
         && fs::symlink_metadata(path)
             .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
     {
-        match crate::executor::automation::vcs::worktree::reclaim::collect(
-            process_env,
-            path,
-            reclaim_patterns(options),
-            options.delete,
-        ) {
+        match reclaim::collect(process_env, path, reclaim_patterns(options), options.delete) {
             Ok(paths) => {
                 report.bytes_reclaimed = paths.iter().map(|path| path.bytes_reclaimed).sum();
                 report.reclaim = paths;

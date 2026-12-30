@@ -4,9 +4,8 @@
 //! request to the base tip.
 
 use serde_json::Value;
-use std::path::Path;
 
-use super::base_tip::base_tip_check_evidence;
+use super::base_tip::{BaseTipQuery, base_tip_check_evidence};
 use super::jobs::{concluded_stopped, job_label};
 use super::log::{CheckReadGap, prerequisite_log};
 use super::suspect::cites_changed_candidate;
@@ -21,8 +20,8 @@ pub(in crate::executor::automation::vcs) enum InheritedFailure {
     NotInherited(String),
 }
 
-/// Read whether `failed`, the required failures on `head`, are inherited from
-/// the base branch `base_branch` whose tip is `tip`.
+/// Read whether the required failures `query` names on its head are inherited
+/// from its base branch.
 ///
 /// Inherited means all of: [`base_tip_check_evidence`] classes the set as
 /// `base_refresh` (each failed job passed on a newer base commit while the
@@ -33,16 +32,16 @@ pub(in crate::executor::automation::vcs) enum InheritedFailure {
 /// inherited; a throttled read defers.
 pub(in crate::executor::automation::vcs) fn base_inherited_failure<H: HostEnvironment + ?Sized>(
     host: &H,
-    workspace: &Path,
-    head: &str,
-    base_branch: &str,
-    tip: &str,
-    failed: &[(Option<String>, String)],
-    deadline_ms: Option<u64>,
+    query: BaseTipQuery<'_>,
 ) -> Result<InheritedFailure, CheckReadGap> {
-    let Some(evidence) =
-        base_tip_check_evidence(host, workspace, head, base_branch, tip, failed, deadline_ms)?
-    else {
+    let BaseTipQuery {
+        workspace,
+        head,
+        base_branch,
+        deadline_ms,
+        ..
+    } = query;
+    let Some(evidence) = base_tip_check_evidence(host, query)? else {
         return Ok(InheritedFailure::NotInherited(format!(
             "no newer commit on '{base_branch}' passes the failed required jobs that the head's \
              fork point failed"

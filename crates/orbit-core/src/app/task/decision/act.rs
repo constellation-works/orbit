@@ -452,21 +452,35 @@ fn bind_free_form_act(
 }
 
 /// Whether a character shows nothing on a card or changes the order the
-/// characters around it are drawn in: the zero-width and bidirectional
-/// formatting characters, which `char::is_control` does not cover.
+/// characters around it are drawn in: zero-width, invisible filler,
+/// variation-selector and bidirectional formatting characters, which
+/// `char::is_control` does not cover.
 fn hides_or_reorders_text(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'
+            | '\u{034F}'
+            | '\u{0600}'..='\u{0605}'
             | '\u{061C}'
-            | '\u{180E}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08E2}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
+            | '\u{FFA0}'
             | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E007F}'
+            | '\u{E0100}'..='\u{E01EF}'
     )
 }
 
@@ -536,6 +550,25 @@ pub(super) fn act_digests(answers: &[DecisionAnswer]) -> Vec<Vec<String>> {
                 .collect()
         })
         .collect()
+}
+
+/// Whether `existing` and `asked` carry the same acts in the same answer order
+/// **and** bind the same target revisions and setting values. Two raises with
+/// identical act digests whose target bindings moved do not match, because the
+/// earlier request can no longer be approved.
+pub(super) fn acts_match_with_bindings(
+    existing: &[DecisionAnswer],
+    asked: &[DecisionAnswer],
+) -> bool {
+    existing.len() == asked.len()
+        && existing.iter().zip(asked).all(|(left, right)| {
+            left.acts.len() == right.acts.len()
+                && left
+                    .acts
+                    .iter()
+                    .zip(&right.acts)
+                    .all(|(a, b)| a.digest() == b.digest() && a.bindings() == b.bindings())
+        })
 }
 
 /// Read as `unknown` every act row still `pending` whose writing process is
@@ -628,7 +661,7 @@ pub(super) fn moved_bindings(rt: &Stored, acts: &[DecisionAct]) -> Result<Vec<St
 /// line's digest in this workspace; a line approved before belongs in a
 /// script.
 pub(super) fn attach_act_cards(
-    rt: &Host,
+    rt_run: &Run,
     jobs: &impl TaskDispatchPort,
     request: &DecisionRequest,
     value: &mut Value,
@@ -638,11 +671,41 @@ pub(super) fn attach_act_cards(
     if request.state != DecisionRequestState::Open {
         return;
     }
+    let rt = rt_run.host();
     let acts = super::approval::host_acts(rt.base());
     for (index, answer) in request.answers.iter().enumerate() {
+        let mut any_refused = false;
         for (position, act) in answer.acts.iter().enumerate() {
             let mut card = match act {
-                DecisionAct::Orbit(act) => call_card(rt, &act.tool, &act.input, dry_run(act)),
+                DecisionAct::Orbit(orbit_act) => {
+                    let mut card =
+                        call_card(rt, &orbit_act.tool, &orbit_act.input, dry_run(orbit_act));
+                    if card.pointer("/admission/allowed").and_then(Value::as_bool) == Some(true) {
+                        let mut extra_refusals =
+                            moved_bindings(rt.stored(), std::slice::from_ref(act))
+                                .unwrap_or_default();
+                        if let Ok(backlog) = super::backlog_return::refused_backlog_returns(
+                            rt_run,
+                            std::slice::from_ref(act),
+                        ) {
+                            extra_refusals.extend(backlog);
+                        }
+                        if !extra_refusals.is_empty()
+                            && let Some(admission) =
+                                card.get_mut("admission").and_then(Value::as_object_mut)
+                        {
+                            admission.insert("allowed".to_string(), json!(false));
+                            admission
+                                .insert("denial".to_string(), json!(extra_refusals.join("; ")));
+                        }
+                    }
+                    if super::admissibility::orbit_act_discards_resumable_candidate(
+                        rt_run, orbit_act,
+                    ) {
+                        any_refused = true;
+                    }
+                    card
+                }
                 DecisionAct::Script(act) => jobs.script_act_card(act),
                 DecisionAct::FreeForm(act) => {
                     let mut card = jobs.free_form_act_card(act);
@@ -655,6 +718,9 @@ pub(super) fn attach_act_cards(
                     card
                 }
             };
+            if super::admissibility::act_card_refused(&card) {
+                any_refused = true;
+            }
             let release = super::approval::act_release(rt, acts.as_ref(), act);
             if let Some(shown) = card.as_object_mut() {
                 shown.insert("approval".to_string(), release.shown());
@@ -665,6 +731,12 @@ pub(super) fn attach_act_cards(
             {
                 shown.insert("card".to_string(), card);
             }
+        }
+        if any_refused
+            && value.get("recommended").and_then(Value::as_str) == Some(answer.id.as_str())
+        {
+            value["recommended"] = Value::Null;
+            value["recommendation"] = Value::Null;
         }
     }
 }

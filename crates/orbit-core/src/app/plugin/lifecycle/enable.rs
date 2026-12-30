@@ -6,9 +6,10 @@ use orbit_automation::routines::loader::ROUTINES_DIR;
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{load_activity_catalog_asset, validate_catalog_activity_tools};
 use orbit_tools::plugin::{
-    LoadedPlugin, PluginProgramGrants, load_plugin_dir, resolve_program_with_link,
+    LoadedPlugin, PluginProgramGrants, follow_step, load_plugin_dir, plugin_tree_digest,
+    resolve_program_with_link,
 };
-use orbit_types::plugin::{parse_stored_grants, resolve_grant_selection};
+use orbit_types::plugin::{escape_terminal_control, parse_stored_grants, resolve_grant_selection};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -21,9 +22,10 @@ use crate::app::plugin::shipped_job_names;
 use crate::app::plugin::skill::{PluginSkillLink, link_plugin_skills};
 use crate::runtime::Host;
 use crate::runtime::plugin::backend::plugin_backend;
+use crate::runtime::plugin::content::PluginContentConsent;
 use crate::runtime::plugin::definitions::load_plugin_definitions;
 use crate::runtime::plugin::grants::{
-    PageActionConsent, recorded_program_grants, witnessed_program_grants,
+    PageActionConsent, recorded_content, recorded_program_grants, witnessed_program_grants,
 };
 
 /// What `orbit plugin enable` was asked to do beyond recording grants.
@@ -97,6 +99,26 @@ fn enable_plugin_checked(
     // row buys nothing until the path it names is this host's install.
     let installed = installed_plugin(runtime.stored(), name)?;
     let install_path = verified_install_path(runtime.base(), &installed)?;
+    // Taken before anything is read from the folder: files that change while
+    // this command runs then disagree with the digest, and stay refused.
+    let files = plugin_tree_digest(&install_path)?;
+    let recorded = recorded_content(&runtime.base().global_root(), name).unwrap_or_default();
+    let changed_since = recorded
+        .files
+        .as_ref()
+        .filter(|recorded| recorded.digest != files)
+        .map(|recorded| recorded.digest.clone());
+    if preserve_consent && let Some(previous) = &changed_since {
+        return Err(OrbitError::PolicyDenied(format!(
+            "plugin '{name}' has files that changed since they were granted: their digest was \
+             {previous} and is now {files}; review them and run `orbit plugin enable {name}`"
+        )));
+    }
+    if preserve_consent && recorded.files.as_ref().is_some_and(|files| !files.granted) {
+        return Err(OrbitError::PolicyDenied(format!(
+            "plugin '{name}' has files that have not been granted; review them and run `orbit plugin enable {name}`"
+        )));
+    }
     // `requested` needs the manifest, so it is resolved before the writes
     // below rather than deferred to `set_enabled`; an invalid `--grant` then
     // fails closed with nothing yet touched, as it always has.
@@ -176,9 +198,21 @@ fn enable_plugin_checked(
     // Only CLI enable can bind page-action consent to this load. A dashboard
     // re-enable carries forward the last recorded binding verbatim.
     let page_actions = (!preserve_consent).then(|| PageActionConsent::from_plugin(&plugin));
+    // The dashboard carries the CLI's record unchanged.
+    let content = if preserve_consent {
+        recorded
+    } else {
+        PluginContentConsent::granting(files.clone(), &plugin, &programs)
+    };
     let contributions = apply_enabled_contributions(runtime, &install_path, options.force)?;
     let warn_against: &[String] = record_grants.as_deref().unwrap_or_default();
     let mut warnings = unrequested_grant_warnings(&plugin, warn_against);
+    if let Some(previous) = changed_since {
+        warnings.push(format!(
+            "plugin '{name}' has files that changed since they were last installed or granted; \
+             this enable grants them as they are now (digest {files}, previously {previous})"
+        ));
+    }
     warnings.extend(contributions.warnings);
     // Every enable is consent, with or without `--grant`, so each one
     // resolves the declared programs afresh; re-running it is how an
@@ -195,6 +229,7 @@ fn enable_plugin_checked(
         record_grants.as_deref(),
         Some(&programs),
         page_actions.as_ref(),
+        Some(&content),
     )?;
 
     Ok(PluginEnableResult {
@@ -234,6 +269,7 @@ pub(in crate::app::plugin) fn resolve_consented_programs(
             ));
         }
     }
+    let follow_names = follow;
     let previous = recorded_program_grants(global_root, name);
     let mut grants = PluginProgramGrants::default();
     let mut warnings = Vec::new();
@@ -266,10 +302,14 @@ pub(in crate::app::plugin) fn resolve_consented_programs(
                 link.ok_or_else(|| follow_error(program, "the PATH entry is not a symbolic link"))?;
             grants.followed_programs.insert(program.clone(), link);
         } else if link.is_some() {
+            let followed = declared
+                .iter()
+                .filter(|other| *other == program || follow_names.contains(other));
             warnings.push(format!(
-                "plugin '{name}' pins the current target of `{program}`; the grant stops working \
-                  when a link update removes that target. To follow the link, run \
-                  `orbit plugin enable {name} --follow {program}`"
+                "plugin '{name}' pins the current target of `{}`; the grant stops working \
+                  when a link update removes that target. To follow the link, {}",
+                escape_terminal_control(program),
+                follow_step(name, followed.map(String::as_str)),
             ));
         }
         if let Some(before) = previous

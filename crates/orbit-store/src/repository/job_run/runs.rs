@@ -31,6 +31,29 @@ use crate::store::Tx;
 const KEYED_RUN_WINDOW_SQL: &str = "SELECT run_id, input_json FROM job_runs \
      WHERE workspace_id = ?1 AND job_id = ?2 ORDER BY created_at DESC, run_id ASC LIMIT ?3";
 
+/// `ancestors`, then `lineage`: run `?2` of workspace `?1` with every
+/// `retry_source_run_id` ancestor, and every run descended from one of them.
+///
+/// Both walks are unbounded in depth, because a truncated ancestor walk would
+/// miss a sibling of an older ancestor. Each recursive row carries only the
+/// run's own columns, so `UNION` discards a revisited run and a corrupted
+/// `retry_source_run_id` cycle terminates after visiting each run once.
+const LINEAGE_CTE: &str = "WITH RECURSIVE \
+     ancestors(run_id, parent) AS ( \
+       SELECT run_id, retry_source_run_id FROM job_runs \
+        WHERE workspace_id = ?1 AND run_id = ?2 \
+       UNION \
+       SELECT j.run_id, j.retry_source_run_id \
+         FROM job_runs j JOIN ancestors a ON j.run_id = a.parent \
+        WHERE j.workspace_id = ?1 \
+     ), \
+     lineage(run_id) AS ( \
+       SELECT run_id FROM ancestors \
+       UNION \
+       SELECT j.run_id FROM job_runs j JOIN lineage l ON j.retry_source_run_id = l.run_id \
+        WHERE j.workspace_id = ?1 \
+     )";
+
 impl<Access> JobRunRepository<'_, Access> {
     /// One run of `workspace_id`, with its steps.
     pub fn get(&self, workspace_id: &str, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
@@ -189,6 +212,11 @@ impl<Access> JobRunRepository<'_, Access> {
                 run.steps = steps_by_run.remove(&run.run_id).unwrap_or_default();
             }
         }
+        orbit_common::tracing::debug!(
+            target: "orbit.store.job_query",
+            listed_runs = runs.len(),
+            "job runs listed",
+        );
         Ok(runs)
     }
 
@@ -461,12 +489,6 @@ impl<Access> JobRunRepository<'_, Access> {
     /// The oldest non-terminal (`pending`, `running` or `retrying`) run in
     /// `source_run_id`'s retry lineage: its ancestors plus every run descended
     /// from any of them.
-    ///
-    /// Both walks are unbounded in depth, because a truncated ancestor walk
-    /// would miss a live sibling of an older ancestor. Each recursive row
-    /// carries only the run's own columns, so `UNION` discards a revisited run
-    /// and a corrupted `retry_source_run_id` cycle terminates after visiting
-    /// each run once.
     pub fn get_live_in_lineage(
         &self,
         workspace_id: &str,
@@ -474,24 +496,66 @@ impl<Access> JobRunRepository<'_, Access> {
     ) -> Result<Option<String>, OrbitError> {
         self.conn
             .query_row(
-                "WITH RECURSIVE \
-                   ancestors(run_id, parent) AS ( \
-                     SELECT run_id, retry_source_run_id FROM job_runs \
-                      WHERE workspace_id = ?1 AND run_id = ?2 \
-                     UNION \
-                     SELECT j.run_id, j.retry_source_run_id \
-                       FROM job_runs j JOIN ancestors a ON j.run_id = a.parent \
-                      WHERE j.workspace_id = ?1 \
-                   ), \
-                   lineage(run_id) AS ( \
-                     SELECT run_id FROM ancestors \
-                     UNION \
-                     SELECT j.run_id FROM job_runs j JOIN lineage l ON j.retry_source_run_id = l.run_id \
-                      WHERE j.workspace_id = ?1 \
-                   ) \
-                 SELECT j.run_id FROM job_runs j JOIN lineage l ON j.run_id = l.run_id \
-                  WHERE j.workspace_id = ?1 AND j.state IN ('pending', 'running', 'retrying') \
-                  ORDER BY j.created_at, j.run_id LIMIT 1",
+                &format!(
+                    "{LINEAGE_CTE} \
+                     SELECT j.run_id FROM job_runs j JOIN lineage l ON j.run_id = l.run_id \
+                      WHERE j.workspace_id = ?1 AND j.state IN ('pending', 'running', 'retrying') \
+                      ORDER BY j.created_at, j.run_id LIMIT 1"
+                ),
+                rusqlite::params![workspace_id, source_run_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(sqlite_store_error)
+    }
+
+    /// A run in `source_run_id`'s retry lineage that is held with `error_code`
+    /// on its last step: the source itself, else the oldest one. Same exact walk as
+    /// [`Self::get_live_in_lineage`].
+    pub fn get_held_in_lineage(
+        &self,
+        workspace_id: &str,
+        source_run_id: &str,
+        error_code: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        self.conn
+            .query_row(
+                &format!(
+                    "{LINEAGE_CTE} \
+                     SELECT j.run_id FROM job_runs j JOIN lineage l ON j.run_id = l.run_id \
+                      WHERE j.workspace_id = ?1 AND j.state = 'held' \
+                        AND (SELECT s.error_code FROM job_run_steps s \
+                              WHERE s.workspace_id = ?1 AND s.run_id = j.run_id \
+                              ORDER BY s.step_index DESC LIMIT 1) = ?3 \
+                      ORDER BY j.run_id != ?2, j.created_at, j.run_id LIMIT 1"
+                ),
+                rusqlite::params![workspace_id, source_run_id, error_code],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(sqlite_store_error)
+    }
+
+    /// A run that `source_run_id`'s retry lineage names and that has no
+    /// record: the source itself or the parent of an ancestor. The lineage
+    /// read from here is then not the whole one.
+    pub fn get_missing_in_lineage(
+        &self,
+        workspace_id: &str,
+        source_run_id: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        self.conn
+            .query_row(
+                &format!(
+                    "{LINEAGE_CTE}, \
+                     named(run_id) AS ( \
+                       SELECT ?2 UNION SELECT parent FROM ancestors WHERE parent IS NOT NULL \
+                     ) \
+                     SELECT n.run_id FROM named n \
+                      WHERE NOT EXISTS (SELECT 1 FROM job_runs j \
+                                         WHERE j.workspace_id = ?1 AND j.run_id = n.run_id) \
+                      LIMIT 1"
+                ),
                 rusqlite::params![workspace_id, source_run_id],
                 |row| row.get::<_, String>(0),
             )

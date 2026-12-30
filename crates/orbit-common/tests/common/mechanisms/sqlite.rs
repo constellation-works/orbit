@@ -5,16 +5,14 @@
 /// another process may commit to while this process only observes it.
 #[cfg(unix)]
 mod read_only_observation {
+    use orbit_common::StorageLayer;
+    use orbit_common::storage::sqlite::{ObservationCurrency, open_private, sqlite_error};
+    use rusqlite::Connection;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
-
-    use rusqlite::Connection;
-
-    use orbit_common::StorageLayer;
-    use orbit_common::storage::sqlite::{ObservationCurrency, open_private, sqlite_error};
 
     const SQLITE_FILE_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
 
@@ -351,6 +349,15 @@ mod read_only_observation {
 
 use orbit_common::storage::sqlite::open_private;
 use rusqlite::Connection;
+
+#[cfg(unix)]
+const SQLITE_PERMISSION_PARENT_PID: &str = "ORBIT_TEST_SQLITE_PERMISSION_PARENT_PID";
+
+/// Set to `1` in CI, where the temporary filesystem supports POSIX default
+/// ACLs, so a filesystem without them fails the ACL assertions instead of
+/// skipping them (STD-04 §R8).
+#[cfg(target_os = "linux")]
+const REQUIRE_POSIX_ACL_ENV: &str = "ORBIT_REQUIRE_POSIX_ACL";
 
 #[test]
 fn private_open_rejects_parent_directory_traversal() {
@@ -778,9 +785,10 @@ fn sqlite_permission_repair_is_safe_or_explicitly_refused() {
     }
 }
 
-/// A SQLite busy result keeps its lock-busy class through the translators, and
-/// reads, codes and serializes exactly as the `Store` or `Migration` error it
-/// would otherwise have been; quoting SQLite's words is not the class.
+/// A SQLite busy result keeps its lock-busy class through the translators,
+/// reports `lock_busy` on the wire, and reads and serializes as the `Store`
+/// or `Migration` error it would otherwise have been; quoting SQLite's words
+/// is not the class.
 #[test]
 fn busy_sqlite_error_classifies_as_lock_busy_and_reads_as_its_layer() {
     use orbit_common::storage::sqlite::{sqlite_error, sqlite_store_error};
@@ -865,20 +873,63 @@ fn open_existing_store_read_only_returns_lock_busy_on_exclusive_lock() {
 /// ORB-11032 guard, restored after ORB-13829 retired its unit-test copy: a
 /// database created through the public open path is owner-only under a
 /// permissive umask, and so are its WAL and SHM sidecars and the parent
-/// directories the open created. The umask is process-wide, so the test runs
-/// in a dedicated ignored child that is the only test in its process.
+/// directories the open created. Set the process-wide umask before the child
+/// execs so the shared libtest process keeps its own mask.
 #[cfg(unix)]
 #[test]
 fn new_database_is_owner_only_under_permissive_umask() {
-    crate::run_isolated_test("sqlite::new_database_is_owner_only_under_permissive_umask_child");
+    use std::os::unix::process::CommandExt;
+
+    crate::run_isolated_test_with(
+        "sqlite::new_database_is_owner_only_under_permissive_umask_child",
+        |command| {
+            command.env(SQLITE_PERMISSION_PARENT_PID, std::process::id().to_string());
+            // SAFETY: umask is async-signal-safe and runs only in the child
+            // between fork and exec. The closure does not allocate or lock.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::umask(0o000);
+                    Ok(())
+                });
+            }
+        },
+    );
+}
+
+/// A directly selected ignored entry must leave the libtest process mask alone.
+#[cfg(target_os = "linux")]
+#[test]
+fn direct_permission_child_selection_preserves_umask() {
+    fn current_mask() -> String {
+        std::fs::read_to_string("/proc/self/status")
+            .expect("process status")
+            .lines()
+            .find(|line| line.starts_with("Umask:"))
+            .expect("process umask")
+            .to_owned()
+    }
+
+    let before = current_mask();
+    new_database_is_owner_only_under_permissive_umask_child();
+    assert_eq!(current_mask(), before);
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "re-executed in an isolated process so umask(0) cannot leak to sibling tests"]
+#[ignore = "permission assertions for the isolated permissive-umask child"]
 fn new_database_is_owner_only_under_permissive_umask_child() {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+
+    // SAFETY: getppid reads the parent PID without modifying process state.
+    let parent_pid = unsafe { libc::getppid() };
+    let launcher_pid = std::env::var(SQLITE_PERMISSION_PARENT_PID)
+        .ok()
+        .and_then(|pid| pid.parse().ok());
+    if launcher_pid != Some(parent_pid) {
+        // Libtest can select this entry directly with --include-ignored or --ignored.
+        return;
+    }
 
     fn mode_of(path: &Path) -> u32 {
         std::fs::symlink_metadata(path)
@@ -888,39 +939,296 @@ fn new_database_is_owner_only_under_permissive_umask_child() {
             & 0o7777
     }
 
-    // SAFETY: this re-executed test is the only test in its process, so the
-    // umask change cannot reach another test's files or directories.
-    unsafe { libc::umask(0o000) };
-    let root = tempfile::tempdir().expect("tempdir");
-    let state_dir = root.path().join("private").join("state");
-    let path = state_dir.join("orbit.db");
-    let opened = open_private(&path).expect("open a new database");
-    opened
-        .connection
-        .execute_batch(
-            "CREATE TABLE permission_fixture(value TEXT NOT NULL);
-             INSERT INTO permission_fixture VALUES ('secret');",
-        )
-        .expect("write a row so the WAL and SHM exist");
+    // This entry only runs its assertions in the isolated child. Restore the
+    // observed value immediately, including when the launcher got it wrong.
+    // SAFETY: this process runs only this fixture; the mask is restored below.
+    let inherited_mask = unsafe { libc::umask(0) };
+    // SAFETY: restore the mask returned by the preceding call.
+    unsafe { libc::umask(inherited_mask) };
+    assert_eq!(inherited_mask, 0, "child must inherit umask 000");
 
-    // Checked while the connection is open: SQLite removes the sidecars when
-    // the last connection closes.
-    for directory in [state_dir.parent().expect("private parent"), &state_dir] {
-        assert_eq!(
-            mode_of(directory),
-            0o700,
-            "private directory {}",
-            directory.display()
+    let root = tempfile::tempdir().expect("tempdir");
+    let plain = root.path().join("plain");
+    std::fs::create_dir(&plain).expect("plain root");
+
+    // The default-ACL assertions need a filesystem that supports POSIX ACLs.
+    // Where it does not, they skip visibly and the plain assertions still run.
+    #[cfg(target_os = "linux")]
+    {
+        if let Err(error) = assert_default_acl_restricts_new_files(root.path(), &plain) {
+            skip_default_acl_check(root.path(), &error);
+        }
+    }
+    assert_private_sqlite_permissions(&plain);
+
+    /// Sets (`Some`) or removes (`None`) the POSIX default-ACL xattr on `path`.
+    #[cfg(target_os = "linux")]
+    fn default_acl_xattr(path: &Path, value: Option<&[u8]>) -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("path without NUL");
+        let name = c"system.posix_acl_default";
+        // SAFETY: the path and attribute name are valid NUL-terminated strings,
+        // and a set passes a live buffer of the length it names.
+        let status = unsafe {
+            match value {
+                Some(acl) => libc::setxattr(
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    acl.as_ptr().cast(),
+                    acl.len(),
+                    0,
+                ),
+                None => libc::removexattr(path.as_ptr(), name.as_ptr()),
+            }
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
+    /// Asserts that a default ACL limits new files under `root/restricted` to
+    /// 0700 while `plain` keeps 0777. Returns `Err` only when the filesystem
+    /// rejects default ACLs with `EOPNOTSUPP`; any other xattr failure panics.
+    #[cfg(target_os = "linux")]
+    fn assert_default_acl_restricts_new_files(root: &Path, plain: &Path) -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // Clear any inherited default ACL so `plain` starts unrestricted. A
+        // directory with none reports ENODATA.
+        if let Err(error) = default_acl_xattr(plain, None) {
+            match error.raw_os_error() {
+                Some(libc::ENODATA) => {}
+                Some(libc::EOPNOTSUPP) => return Err(error),
+                _ => panic!("remove inherited ACL: {error}"),
+            }
+        }
+
+        let restricted = root.join("restricted");
+        std::fs::create_dir(&restricted).expect("ACL root");
+        // Linux POSIX ACL xattr: version 2, then user, group, and other
+        // entries. The default ACL limits a mode-0777 file to 0700.
+        let mut acl = 2_u32.to_le_bytes().to_vec();
+        for (tag, permissions) in [(1_u16, 7_u16), (4, 0), (32, 0)] {
+            acl.extend_from_slice(&tag.to_le_bytes());
+            acl.extend_from_slice(&permissions.to_le_bytes());
+            acl.extend_from_slice(&u32::MAX.to_le_bytes());
+        }
+        if let Err(error) = default_acl_xattr(&restricted, Some(&acl)) {
+            match error.raw_os_error() {
+                Some(libc::EOPNOTSUPP) => return Err(error),
+                _ => panic!("set default ACL: {error}"),
+            }
+        }
+        for (directory, expected) in [(plain, 0o777), (restricted.as_path(), 0o700)] {
+            let probe = directory.join("acl-probe");
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o777)
+                .open(&probe)
+                .expect("create ACL probe");
+            assert_eq!(
+                mode_of(&probe),
+                expected,
+                "default ACL on {}",
+                directory.display()
+            );
+        }
+        assert_private_sqlite_permissions(&restricted);
+        Ok(())
+    }
+
+    /// Reports the default-ACL assertions as skipped. The `SKIP:` line names the
+    /// missing capability and reaches the parent's stderr through the child-test
+    /// check. With `ORBIT_REQUIRE_POSIX_ACL=1` the skip fails instead.
+    #[cfg(target_os = "linux")]
+    fn skip_default_acl_check(root: &Path, error: &std::io::Error) {
+        if std::env::var(REQUIRE_POSIX_ACL_ENV).as_deref() == Ok("1") {
+            panic!(
+                "{REQUIRE_POSIX_ACL_ENV}=1: {} does not support POSIX default ACLs: {error}",
+                root.display()
+            );
+        }
+        // Written past the harness capture, as the landlock ruleset skip is.
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "SKIP: default ACL assertions: {} does not support POSIX default ACLs ({error}); set {REQUIRE_POSIX_ACL_ENV}=1 to fail instead of skipping",
+            root.display()
         );
     }
-    for suffix in ["", "-wal", "-shm"] {
-        let file = PathBuf::from(format!("{}{suffix}", path.display()));
-        assert!(file.exists(), "{} must exist while open", file.display());
-        assert_eq!(
-            mode_of(&file),
-            0o600,
-            "private SQLite file {}",
-            file.display()
-        );
+
+    fn assert_private_sqlite_permissions(root: &Path) {
+        let state_dir = root.join("private").join("state");
+        let path = state_dir.join("orbit.db");
+        let opened = open_private(&path).expect("open a new database");
+        opened
+            .connection
+            .execute_batch(
+                "CREATE TABLE permission_fixture(value TEXT NOT NULL);
+                 INSERT INTO permission_fixture VALUES ('secret');",
+            )
+            .expect("write a row so the WAL and SHM exist");
+
+        // SQLite removes the sidecars when the last connection closes.
+        for directory in [state_dir.parent().expect("private parent"), &state_dir] {
+            assert_eq!(
+                mode_of(directory),
+                0o700,
+                "private directory {}",
+                directory.display()
+            );
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let file = PathBuf::from(format!("{}{suffix}", path.display()));
+            assert!(file.exists(), "{} must exist while open", file.display());
+            assert_eq!(
+                mode_of(&file),
+                0o600,
+                "private SQLite file {}",
+                file.display()
+            );
+        }
     }
+}
+
+#[test]
+fn apply_default_pragmas_sets_busy_timeout_inside_sqlite_deadline() {
+    use orbit_common::storage::sqlite;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("store.db");
+    let private_path = dir.path().join("private.db");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+
+    sqlite::with_sqlite_deadline(deadline, || {
+        let expected_timeout = i64::from(sqlite::sqlite_busy_timeout_ms());
+        let sentinel_timeout = if expected_timeout == 17 { 23 } else { 17 };
+        let external = rusqlite::Connection::open(&path).expect("open external");
+        sqlite::pragma::set(&external, "busy_timeout", &sentinel_timeout)
+            .expect("set contrasting external busy_timeout");
+        let before: i64 =
+            sqlite::pragma::get(&external, "busy_timeout").expect("read initial busy_timeout");
+        assert_eq!(before, sentinel_timeout);
+        assert_ne!(before, expected_timeout);
+
+        sqlite::apply_default_pragmas(&external).expect("apply default pragmas");
+        let busy_timeout: i64 =
+            sqlite::pragma::get(&external, "busy_timeout").expect("read external busy_timeout");
+        assert_eq!(busy_timeout, expected_timeout);
+
+        let opened = sqlite::open_private(&private_path).expect("open private");
+        let private_busy_timeout: i64 = sqlite::pragma::get(&opened.connection, "busy_timeout")
+            .expect("read private busy_timeout");
+        assert_eq!(
+            private_busy_timeout, 0,
+            "open_private retains its custom deadline busy handler"
+        );
+    });
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn sqlite_deadline_bounds_each_busy_wait_and_preserves_tighter_outer_deadline() {
+    use std::time::{Duration, Instant};
+
+    use orbit_common::storage::sqlite;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("deadline.db");
+    let init = sqlite::open_private(&path).expect("init private");
+    init.connection
+        .execute_batch("CREATE TABLE items (value INTEGER);")
+        .expect("create table");
+    drop(init);
+    let lock = rusqlite::Connection::open(&path).expect("open lock");
+
+    let busy_timeout = Duration::from_millis(80);
+    sqlite::with_sqlite_busy_timeout(80, || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        sqlite::with_sqlite_deadline(deadline, || {
+            let opened = sqlite::open_private(&path).expect("open deadline conn");
+
+            // First contended write is capped at one busy-timeout interval, not the 5s deadline.
+            lock.execute_batch("BEGIN IMMEDIATE").expect("lock first");
+            let first_started = Instant::now();
+            let first_err = opened
+                .connection
+                .execute("INSERT INTO items (value) VALUES (1)", [])
+                .expect_err("first write hits lock");
+            let first_elapsed = first_started.elapsed();
+            lock.execute_batch("ROLLBACK").expect("unlock first");
+            assert!(
+                sqlite::is_lock_busy_sqlite_error(&first_err),
+                "expected lock busy error, got {first_err}"
+            );
+            assert!(
+                first_elapsed >= busy_timeout,
+                "first wait ended too early: {first_elapsed:?} < {busy_timeout:?}"
+            );
+            assert!(
+                first_elapsed < Duration::from_secs(2),
+                "first wait exceeded per-wait cap: {first_elapsed:?}"
+            );
+
+            // Simulate uncontended work longer than one busy timeout while deadline remains.
+            std::thread::sleep(Duration::from_millis(120));
+
+            lock.execute_batch("BEGIN IMMEDIATE").expect("lock second");
+            let second_started = Instant::now();
+            let second_err = opened
+                .connection
+                .execute("INSERT INTO items (value) VALUES (2)", [])
+                .expect_err("second write hits lock");
+            let second_elapsed = second_started.elapsed();
+            lock.execute_batch("ROLLBACK").expect("unlock second");
+            assert!(
+                sqlite::is_lock_busy_sqlite_error(&second_err),
+                "expected lock busy error, got {second_err}"
+            );
+            assert!(
+                second_elapsed >= busy_timeout,
+                "second wait after >1 busy timeout ended too early: \
+                 {second_elapsed:?} < {busy_timeout:?}"
+            );
+            assert!(
+                second_elapsed < Duration::from_secs(2),
+                "second wait exceeded per-wait cap: {second_elapsed:?}"
+            );
+        });
+    });
+
+    // Nested scopes keep the tighter outer deadline even when inner limits are larger.
+    sqlite::with_sqlite_busy_timeout(4_000, || {
+        let outer_deadline = Instant::now() + Duration::from_millis(150);
+        sqlite::with_sqlite_deadline(outer_deadline, || {
+            sqlite::with_sqlite_deadline(Instant::now() + Duration::from_secs(10), || {
+                let opened = sqlite::open_private(&path).expect("open nested conn");
+                lock.execute_batch("BEGIN IMMEDIATE").expect("lock nested");
+                let nested_started = Instant::now();
+                let nested_err = opened
+                    .connection
+                    .execute("INSERT INTO items (value) VALUES (3)", [])
+                    .expect_err("nested write hits lock");
+                let finished = Instant::now();
+                let nested_elapsed = nested_started.elapsed();
+                lock.execute_batch("ROLLBACK").expect("unlock nested");
+                assert!(
+                    sqlite::is_lock_busy_sqlite_error(&nested_err),
+                    "expected lock busy error, got {nested_err}"
+                );
+                assert!(
+                    finished >= outer_deadline,
+                    "nested wait ended before outer deadline: {finished:?} < {outer_deadline:?}"
+                );
+                assert!(
+                    nested_elapsed < Duration::from_secs(2),
+                    "nested wait ignored tighter outer deadline: {nested_elapsed:?}"
+                );
+            });
+        });
+    });
 }

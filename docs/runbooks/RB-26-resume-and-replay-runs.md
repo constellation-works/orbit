@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery, debugging]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job, auditability]
 related_artifacts: [ORB-10070, ORB-17179]
-last_validated: 2026-12-09
+last_validated: 2026-12-29
 created_date: 2026-12-10
 ---
 
@@ -40,8 +40,9 @@ Resume accepts the states below. Any other state errors with `resume requires an
 |---|---|
 | `interrupted`, `failed`, `timeout` | Resume accepts it. |
 | `held`, push refused by the forge | Resume accepts it. See [A delivery held for the forge](./RB-30-environment-and-provider-holds.md#a-delivery-held-for-the-forge). |
-| `held` as `delivery_forge_observation_unavailable` | The completion could not read the forge. Resume accepts it. See [An unchanged published completion observation](#an-unchanged-published-completion-observation). |
+| `held` as `delivery_forge_observation_unavailable` | The completion or publication could not read the forge. Resume accepts it, except for a run an [explicit source repair](../config/30-validation-holds.md#delivery_forge_observation_unavailable) admitted (before `pr_open` succeeded or at completion). See [An unchanged published completion observation](#an-unchanged-published-completion-observation). |
 | `held` as `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge request before sending it. An owner drain with `--complete` resumes eligible runs after the reset. You can also resume the run manually once quota returns. |
+| `held` as `delivery_task_held` | A task of the delivery is held. Resume refuses it and every other run of its retry lineage, also after the release. See [a held task](../config/30-validation-holds.md#delivery_task_held). |
 | `held` as `operator_stopped` | The host manager stopped the run. Resume accepts it. |
 | `held`, stopped by an implementer's blocker | Resume refuses it, with salvage steps in [a task blocked by an implementer's blocker](./RB-31-operator-decision-holds.md#a-task-blocked-by-an-implementers-blocker). |
 
@@ -103,6 +104,26 @@ A resume reuses the worktree its checkpoints recorded. When that worktree no lon
 
 A blocked task whose run published a pull request is requeued instead (`orbit task requeue`). Its next run sets up a fresh worktree on the published branch.
 
+### A blocked task cannot be readmitted
+
+A resume tries to readmit only:
+
+- a `blocked` task still owned by the run whose latest status transition records a block by a run in the retry lineage; or
+- on a completion repair only, a `backlog` task still owned by the run whose latest status transition records a requeue by a run in the retry lineage.
+
+Manual blocks, manual requeues, tasks owned by another run, and other statuses (including `backlog` outside completion repair) are left alone.
+
+When an eligible task cannot be readmitted, the resume is refused. The usual cause is that the task's footprint, the files it declares, overlaps an execution claim held by another run.
+
+The check normally runs before the resumed run is created (a pre-creation refusal), and when it fails there the outcome sentence is `Nothing was changed.` If the obstacle appears only after the run is created (a post-creation refusal), the outcome sentence is `No step was started.`
+
+The refusal names the task, its status, and what prevented readmission, followed by the outcome sentence and then the clearance text and retry command:
+
+- For a footprint overlap, it also names the holding task and run in the failure detail, then after the outcome says to wait for the holding run to finish (or recover its execution claim) and retry `orbit job resume <run_id>`. See [claim recovery](./RB-38-claim-recovery.md).
+- For any other cause, after the outcome it says to resolve what prevented readmission and retry `orbit job resume <run_id>`.
+
+A task already in `in-progress`, `review` or `done` does not cause this refusal.
+
 ### The leaf run is claimed
 
 A **claimed** leaf, a run bound to a claim, cannot use this path. That holds whether its claim is still live or has settled. Resume would mint a different run that cannot inherit the claim/run binding, so the command refuses and names deliberate recovery.
@@ -130,7 +151,7 @@ All lineage runs share one worktree, so a second one would edit it concurrently.
 1. Watch or cancel the named run with `orbit run show <run_id>` or `orbit run cancel <run_id> --confirm`.
 2. Once it is terminal, resume again.
 
-A later resume chains from the run you name, using that run's checkpoints and `attempt + 1`. To continue from further along, resume the latest attempt instead of the original source.
+A later resume chains from the run you name, using that run's checkpoints and `attempt + 1`. It is refused once any run of the lineage stopped at [a task's hold](../config/30-validation-holds.md#delivery_task_held). To continue from further along, resume the latest attempt instead of the original source.
 
 A lineage run stuck as `running` after its worker died, for example after a host reboot, is reconciled to `interrupted` before the check. It does not block recovery.
 
@@ -297,7 +318,10 @@ The same hold ends a run in these cases:
 
 - its job has no final recovery;
 - a read happened after the completion budget expired;
-- a read that repair, reservation or source-repair provenance kept from the authenticated retry.
+- a read that repair, reservation or source-repair provenance kept from the authenticated retry;
+- the local `graphql` quota guard refused `pr_open`'s pull request lookup in a local run and that refusal stopped the job. The task stays `in-progress`, and the clock resumes the held run once automatically after its recorded reset (or you can [resume it manually after the reset](../config/30-validation-holds.md#delivery_forge_observation_unavailable)); claimed runs, explicit source-repair runs and other holds are not resumed by this path. A nested branch refusal whose join still succeeds records only the lookup refusal and reset on the step and task comment without held-handoff or resume guidance; generic `orbit job resume` refuses a succeeded run;
+- the local `core` quota guard refused a completion read as exhausted, not already classified as a hold, in an ordinary owner-local `done` run after a repair, rebase or base-refresh merge, with no merge or auto-merge request in task history. The run holds as `delivery_forge_observation_unavailable`, the reason names the reset, and no authenticated quota record is stored. Once the forge answers, `orbit job resume <run_id>` reads it again. For this plain refusal, a watch-only `review` completion, a claimed run, or a history with an unproven merge or auto-merge request keeps its failure, and an explicit source-repair run keeps its one-attempt hold text. The auto-fix rechecks in [the table below](#holds-after-a-merge-request-or-in-auto-fix) classify their own refusal and hold, including in a `review` pass. A refusal at the delivery reserve threshold is not exhaustion and carries no `core` quota hold (see [the hold](../config/30-validation-holds.md#delivery_forge_observation_unavailable)).
+- the local `core` quota guard refused a completion read in an unrepaired publication or a source-repair run, with no merge or auto-merge request recorded, and Orbit declined the [authenticated quota record](../config/30-validation-holds.md#delivery_forge_observation_unavailable). The diagnostic names the reset. For an ordinary local publication, `orbit job resume <run>` reads the forge again after the reset; for an explicit source-repair run, generic resume is refused because its authority covers one attempt only, so after the reset inspect and submit a new explicit recovery request (if this attempt published a new head), review and merge the pull request and run `orbit task settle-merged <task-id>`, or discard it back to `backlog`.
 
 ### Holds after a merge request or in auto-fix
 
@@ -308,8 +332,10 @@ In auto-fix, a failed forge read can hold the run under a different code, or fai
 | A transient required-check read in completion's primary observation, after a merge mutation in this run, or with recorded merge, auto-merge or unclassified completion-mutation provenance | Holds as `delivery_check_evidence_inconclusive`. The next auto-fix pass rereads PR status and reconciles the mutation. |
 | A read-only PR status, required-check or merge-capability transport failure after a completion rebase or local base-refresh merge, without a merge request in this run or recorded merge, auto-merge or unclassified completion-mutation provenance | Holds as `delivery_forge_observation_unavailable`. It still refuses the unchanged-publication retry. |
 | A transport failure at any other observation boundary after a merge request in this run or a recorded merge, auto-merge or unclassified completion-mutation provenance | Still fails. |
-| The auto-fix base-tip comparison and repair-admission recheck of required checks, when the read persists through the provider's bounded retries | Holds as `delivery_check_evidence_inconclusive`, with or without mutation provenance. No in-run observation retry follows, and the next auto-fix pass hands it back to completion. |
-| A permanent required-check evidence read failure in auto-fix, including a credential or permission refusal | Holds as `delivery_check_evidence_inconclusive`, before or after mutation. It admits neither a repair agent nor a merge. |
+| The auto-fix base-tip comparison and repair-admission recheck of required checks, when a transient transport error or throttle persists through the provider's bounded retries | Holds as `delivery_forge_observation_unavailable`, keeping a local `core` quota hold when one applies, with or without mutation provenance. No in-run observation retry follows, and the next auto-fix pass hands it back to completion. |
+| The same recheck, when the answer is empty, truncated or unparsed and persists through the provider's bounded retries | Holds as `delivery_check_evidence_inconclusive`, with or without mutation provenance. No in-run observation retry follows, and the next auto-fix pass hands it back to completion. |
+| A credential or permission refusal on the auto-fix base-tip or repair-admission recheck of required checks | An unheld `auto_fix_stopped` failure, not a hold. No repair agent runs and no merge is admitted. |
+| A permanent required-check evidence read failure in auto-fix's primary observation, including a credential or permission refusal | Holds as `delivery_check_evidence_inconclusive`, before or after mutation. It admits neither a repair agent nor a merge. |
 | A permanent forge-read refusal at any other boundary | Still fails. |
 
 <a id="when-the-retry-is-refused"></a>

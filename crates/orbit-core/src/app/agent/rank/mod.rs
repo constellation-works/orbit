@@ -4,7 +4,8 @@
 //!
 //! Each measure's residual per unit is divided by a frozen noise scale,
 //! the weighted mean over the measures that count for the row is shrunk
-//! toward the other eligible models (K = 30), and a within-tier bootstrap
+//! toward the other eligible models (K = 30), and a bootstrap of tasks within
+//! tiers, with whole peer rows behind the escaped-regression expectations,
 //! gives the interval, the paired probabilities and the tie bands, each band
 //! ordered by score, with cost and model name breaking exact score ties.
 //! Measures whose events Orbit does not record yet report

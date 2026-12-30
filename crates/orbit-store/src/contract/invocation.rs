@@ -149,6 +149,13 @@ pub struct InvocationAccountingFact {
     /// Wall time the invocation ran; `ts` is recorded when it ended.
     #[serde(default)]
     pub duration_ms: u64,
+    /// Whether this fact was projected from a follower's reported claim
+    /// settlement rather than a local row in this host's `invocations` table.
+    #[serde(default)]
+    pub follower_reported: bool,
+    /// Machine that reported this follower invocation, if known.
+    #[serde(default)]
+    pub follower_machine_id: Option<String>,
 }
 
 /// One invocation's spend as a provider budget reads it from the host ledger

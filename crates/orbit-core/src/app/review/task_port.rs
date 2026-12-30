@@ -306,7 +306,7 @@ impl TaskReviewPort for TaskPort<'_> {
         )
     }
 
-    fn accepted_review_candidate(
+    fn recorded_review_candidate(
         &self,
         task: &Task,
         publication: &task::NativePublicationIdentity,
@@ -327,29 +327,63 @@ impl TaskReviewPort for TaskPort<'_> {
         }
         let root = super::gate::lineage_root(self.0.host(), &publication.publisher)?;
         let base = self.0.base();
-        let paths = base.paths();
-        let source = Source::new(&paths.repo_root, base.env());
+        let lineage = super::lineage_key(
+            &base.workspace_id()?,
+            &cert.task_ids,
+            &publication.base_branch,
+            &root,
+        );
+        let source = Source::new(&base.paths().repo_root, base.env());
+        let matches = cert.lineage_key == lineage
+            && source.repository().map_err(super::automation_error)? == cert.repository;
+        Ok(matches.then_some(cert))
+    }
+
+    fn accepted_review_candidate(
+        &self,
+        task: &Task,
+        publication: &task::NativePublicationIdentity,
+    ) -> Result<Option<ReviewCertificate>, OrbitError> {
+        let Some(cert) = self.recorded_review_candidate(task, publication)? else {
+            return Ok(None);
+        };
+        let base = self.0.base();
+        let source = Source::new(&base.paths().repo_root, base.env());
         let head = &cert.final_candidate.commit;
-        let matches = cert.lineage_key
-            == super::lineage_key(
-                &base.workspace_id()?,
-                &cert.task_ids,
-                &publication.base_branch,
-                &root,
-            )
+        // A git read that did not finish propagates, so the caller retries
+        // instead of recording a mismatch it never observed.
+        let matches = source
+            .find_revision(&publication.base_sha)
+            .map_err(super::automation_error)?
+            .is_some_and(|base| base == cert.base)
             && source
-                .repository()
-                .is_ok_and(|repo| repo == cert.repository)
-            && source
-                .revision(&publication.base_sha)
-                .is_ok_and(|base| base == cert.base)
-            && source
-                .revision(head)
-                .is_ok_and(|revision| revision == cert.final_candidate)
+                .find_revision(head)
+                .map_err(super::automation_error)?
+                .is_some_and(|revision| revision == cert.final_candidate)
             && source
                 .is_ancestor(&publication.base_sha, head)
-                .unwrap_or(false);
+                .map_err(super::automation_error)?;
         Ok(matches.then_some(cert))
+    }
+
+    fn certified_review_head(&self, task: &Task) -> Result<Option<String>, OrbitError> {
+        let rt = self.0.stored();
+        let Some(artifact) = task::get_task_artifact(rt, &task.id, REVIEW_GATE_ARTIFACT)? else {
+            return Ok(None);
+        };
+        let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
+            return Ok(None);
+        };
+        let head = &certificate.final_candidate.commit;
+        let covered = super::admission::handoff_landing_review_ready_with(
+            rt,
+            task,
+            Some(head),
+            None,
+            true,
+            super::admission::HeadRefresh::Exact(&certificate),
+        )?;
+        Ok(covered.then(|| head.clone()))
     }
 
     fn confirm_replacement_review(

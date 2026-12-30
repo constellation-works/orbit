@@ -102,6 +102,12 @@ halves of its input:
     inside an already declared bounded footprint, an unread predecessor ledger
     alone does not block filing; disclose the gap and the brief's documented
     fallbacks in the description instead.
+- **Claims about data.** When a task states a fact about data, name its source
+  and scope and say how many cases were examined. If the change relies on that
+  fact, check it against every case available at filing time, or make that
+  full-scope check an acceptance criterion that names the source and case set.
+  Describe a sample as a sample; do not present it as a fact about the whole
+  population.
 - **Check the pilot's answer.** After filing, read the task's readiness and
   the pilot assessment. A `selectors`, `verified_no_diff` or
   `host_operational` disposition with its lock footprint is the filing proof.

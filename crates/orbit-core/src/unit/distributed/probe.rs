@@ -17,6 +17,7 @@ use crate::app::review::{
     ClaimInspectionProfile, DistributedClaimState, OwnerClaimRead, ReviewSwitches,
     inspect_owner_claims, raw_claim_json, review_switches,
 };
+use crate::app::run::local_pull_request_settings;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
@@ -58,6 +59,13 @@ pub struct DrainProbeReport {
     /// drain starts and warns on a difference. Response-only, so it leaves
     /// the pull fingerprint unchanged.
     pub validation_gates: orbit_types::workflow::ValidationGates,
+    /// The `[pr]` settings the owner decides. Admission captures the same in
+    /// each receipt; a follower names its own values they override.
+    /// Response-only, so it leaves the pull fingerprint unchanged.
+    pub pull_request_settings: orbit_types::workflow::PullRequestSettings,
+    /// The owner's `pr.required_fields` again, for a follower whose build
+    /// reads only this list.
+    pub pr_required_fields: Vec<String>,
     /// `true` when the caller would pass the admission ladder now.
     /// Undeclared optional caller fields are unknown and skip only the legs
     /// that compare those fields; owner-resolved ship mode and the owner's
@@ -228,6 +236,8 @@ pub fn drain_probe(
     let session = probe_session(rt.base().env(), session);
     let review = review_switches(rt, Utc::now())?;
     let validation_gates = super::contract::owner_validation_gates(rt.base());
+    let pull_request_settings = local_pull_request_settings(rt.base());
+    let pr_required_fields = pull_request_settings.required_fields.clone();
 
     Ok(DrainProbeReport {
         schema_version: DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
@@ -240,6 +250,8 @@ pub fn drain_probe(
         ship,
         review,
         validation_gates,
+        pull_request_settings,
+        pr_required_fields,
         admits: refusal.is_none(),
         refusal: refusal.map(|refusal| refusal.as_str().to_string()),
         diagnostics,

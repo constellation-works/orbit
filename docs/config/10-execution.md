@@ -102,6 +102,19 @@ pass = ["HOME", "PATH", "CODEX_HOME", "TMPDIR", "USER", "GITHUB_TOKEN"]
 - A listed name that is unset is absent, not empty. Names must be valid identifiers.
 - `pass` is a [security key](README.md#where-config-lives). A workspace file that omits it gets the built-in default, not the global value.
 
+### When a workspace file drops a provider credential
+
+Any [workspace config file](README.md#security-keys-do-not-inherit) takes the place of the global `pass` list, even one that only sets `[workflow]`. A provider credential the global list passes then reaches no agent of that workspace unless its own `pass` lists it too.
+
+Orbit says so where you look first. It names the variable, the workspace's config file and the key to set, never a value:
+
+- `orbit doctor`'s [`env-pass-dropped`](../runbooks/RB-10-health-checks.md#env-pass-dropped) row warns, on Linux and macOS, when a routed crew uses that provider.
+- A provider authentication failure, the re-login hint of a failure on this host and the macOS refusal of a Claude activity name the same cause.
+
+To fix it, add the name to the workspace file's `[execution.env] pass`, restating every other name the workspace needs. If the CLI's own login authenticates the provider instead, list it in [`login_auth`](#mute-the-warning-for-a-login-based-provider).
+
+A crew whose [`env`](19-crew-accounts.md#per-crew-credentials-env) supplies its own credential does not depend on `pass` and gets no warning. The names checked are `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` (`claude`), `CODEX_API_KEY` (`codex`), `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` (`copilot`), `GEMINI_API_KEY` (`gemini`, `antigravity`) and `META_API_KEY` (`muse`).
+
 ### Inheriting the full environment
 
 This is not configurable. A stale `execution.env.inherit` is ignored.
@@ -131,7 +144,7 @@ The variables are `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` for `claude`
 - It is a declaration, not a check. Orbit reads no credential, so a logged-out provider is not detected.
 - The operator sets it on each host that authenticates this way.
 - With it unset, or not naming the provider, those names warn as usual.
-- It only mutes the unset-name warning. It does not change what agents receive.
+- It mutes the unset-name warning and the [dropped-credential](#when-a-workspace-file-drops-a-provider-credential) cause. It does not change what agents receive.
 
 ## Find out why a name is reported unset
 
@@ -152,7 +165,7 @@ A drain, ship or direct job start reports each unset or empty name you added in 
 - The dashboard.
 - Direct job starts through the dashboard, `POST /api/jobs/{id}/run`, `orbit.pipeline.invoke` (explicit `input` and `default_input: true`) and the MCP Control Center.
 
-`orbit run job` / `orbit job run` prints those warnings on stderr instead. Names supplied by the process or the file neither warn nor appear as unset on the run. Orbit never prints or records credential values in the warning.
+`orbit run job` prints those warnings on stderr instead. Names supplied by the process or the file neither warn nor appear as unset on the run. Orbit never prints or records credential values in the warning.
 
 All of them record the names on the run: `Unset env:` in `orbit run show`, `run.env_pass_unset` in JSON, and the dashboard run detail. Built-in defaults are not reported, because `CODEX_HOME` and macOS's `__CF_USER_TEXT_ENCODING` can legitimately be absent.
 
@@ -224,7 +237,7 @@ An explicit worker edit, such as a toolchain `PATH` or removing `ORBIT_ROOT`, wi
 
 ## Clock-started runs
 
-launchd (macOS) or a systemd user timer (Linux) starts `orbit clock tick` with no login environment. The tick reads `~/.orbit/clock.env`, which `orbit routine init --install-clock` creates when it is absent, comment-only, with mode `0600`. There is no workspace `clock.env`.
+launchd (macOS) or a systemd user timer (Linux) starts `orbit clock tick` with no login environment. The tick reads `~/.orbit/clock.env`, which `orbit clock install` creates when it is absent, comment-only, with mode `0600`. There is no workspace `clock.env`.
 
 ```ini
 # ~/.orbit/clock.env — placeholders; put real values only in the file

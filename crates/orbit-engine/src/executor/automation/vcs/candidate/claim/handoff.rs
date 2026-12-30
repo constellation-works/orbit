@@ -13,6 +13,7 @@ use super::no_diff;
 use super::observe::{observe, require_clean_candidate};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::candidate::light_delivery::light_delivery_decision;
+use crate::executor::automation::vcs::commit;
 use crate::executor::automation::vcs::commit::handoff::{
     implementation_output, implementer_summary, reports_failure, trimmed_text,
 };
@@ -236,7 +237,7 @@ pub(in crate::executor::automation) fn claim_handoff<
         review,
         execution_summary,
         validation,
-        footprint_widening: crate::executor::automation::vcs::commit::validate_claim_new_paths(
+        footprint_widening: commit::validate_claim_new_paths(
             &host.run_settings().execution.delivery,
             &workspace_path,
             &context.footprint,

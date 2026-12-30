@@ -86,6 +86,20 @@ thread_local! {
     static STATUS_OBSERVATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+struct DeferredBoundaryAction {
+    dedupe_key: Option<String>,
+    action: Box<dyn FnOnce()>,
+}
+
+thread_local! {
+    /// Post-boundary actions deferred while this thread is inside a boundary
+    /// section. Drained by the outermost `enter_ordinary`, `with_admission`,
+    /// or `with_host_admission` call once all host, partition, and task bundle
+    /// locks have been released.
+    static AFTER_BOUNDARY: std::cell::RefCell<Vec<DeferredBoundaryAction>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The boundary section taking a lock: its kind and the call site that
 /// entered it. Its label is what the lock's holder record, a waiter's
 /// contention warning and a long hold's release report name.
@@ -159,6 +173,37 @@ impl StatusObservation {
 impl Drop for StatusObservation {
     fn drop(&mut self) {
         STATUS_OBSERVATION.with(|active| active.set(self.outer));
+    }
+}
+
+/// Tracks the outermost boundary entry on this thread so post-boundary work
+/// runs only after every host, partition, and task bundle lock is released.
+struct AfterBoundaryScope {
+    outermost: bool,
+}
+
+impl AfterBoundaryScope {
+    fn open() -> Self {
+        Self {
+            outermost: !BoundaryDepth::any(),
+        }
+    }
+
+    fn finish(mut self) {
+        if self.outermost {
+            self.outermost = false;
+            drain_after_boundary();
+        }
+    }
+}
+
+impl Drop for AfterBoundaryScope {
+    /// An unwinding outermost section discards queued post-boundary actions
+    /// rather than running callbacks during panic cleanup.
+    fn drop(&mut self) {
+        if self.outermost {
+            AFTER_BOUNDARY.with(|queue| queue.borrow_mut().clear());
+        }
     }
 }
 
@@ -253,6 +298,43 @@ impl TaskCommitBoundary {
         Ok(boundary)
     }
 
+    /// Whether this thread is currently inside any partition's boundary section.
+    ///
+    /// Callers taking a separate lock outside the boundary use this to avoid
+    /// blocking while already holding a boundary lock.
+    pub fn in_boundary_section() -> bool {
+        BoundaryDepth::any()
+    }
+
+    /// Run `action` once this thread is outside every task-commit boundary
+    /// section and has released all host, partition, and task bundle locks.
+    ///
+    /// If this thread is not inside a boundary section, `action` runs
+    /// immediately. When `dedupe_key` is `Some`, a later action with the same
+    /// key replaces an earlier queued one so repeated writes to one task inside
+    /// a section run one post-boundary pass.
+    pub fn run_outside_boundary(dedupe_key: Option<String>, action: impl FnOnce() + 'static) {
+        if !BoundaryDepth::any() {
+            action();
+            return;
+        }
+        AFTER_BOUNDARY.with(|queue| {
+            let mut queue = queue.borrow_mut();
+            if let Some(key) = dedupe_key.as_deref()
+                && let Some(existing) = queue
+                    .iter_mut()
+                    .find(|entry| entry.dedupe_key.as_deref() == Some(key))
+            {
+                existing.action = Box::new(action);
+                return;
+            }
+            queue.push(DeferredBoundaryAction {
+                dedupe_key,
+                action: Box::new(action),
+            });
+        });
+    }
+
     /// Run a status-only observation whose ordinary sections on this thread
     /// pass a queued admission, recovery or commit instead of waiting behind
     /// it at the turnstile.
@@ -294,12 +376,15 @@ impl TaskCommitBoundary {
     where
         F: FnOnce() -> Result<T, OrbitError>,
     {
+        let after = AfterBoundaryScope::open();
         let section = Section::here("admission");
         let applies = ApplyScope::open(&self.partition_dir);
         let result = self.shared(&self.host_lock_target(), section, || {
             self.admission_locked(section, op)
         });
-        applies.finish(self, result)
+        let result = applies.finish(self, result);
+        after.finish();
+        result
     }
 
     /// [`Self::with_admission`] that also excludes every other partition's
@@ -315,6 +400,7 @@ impl TaskCommitBoundary {
     where
         F: FnOnce() -> Result<T, OrbitError>,
     {
+        let after = AfterBoundaryScope::open();
         let section = Section::here("host admission");
         if BoundaryDepth::any() {
             return Err(OrbitError::Store(
@@ -325,7 +411,9 @@ impl TaskCommitBoundary {
         let result = self.exclusive(&self.host_lock_target(), section, || {
             self.admission_locked(section, op)
         });
-        applies.finish(self, result)
+        let result = applies.finish(self, result);
+        after.finish();
+        result
     }
 
     /// Run `op` under the shared host and partition locks without triggering recovery.
@@ -397,13 +485,16 @@ impl TaskCommitBoundary {
     where
         F: FnOnce() -> Result<T, OrbitError>,
     {
+        let after = AfterBoundaryScope::open();
         let section = Section::here("ordinary");
         let mut op = Some(op);
-        self.await_reader_outside(|past_bound| {
+        let result = self.await_reader_outside(|past_bound| {
             self.shared(&self.host_lock_target(), section, || {
                 self.enter_ordinary_locked(section, past_bound, &mut op)
             })
-        })
+        });
+        after.finish();
+        result
     }
 
     /// Dependent coordination rows published for this partition, by kind.
@@ -605,6 +696,18 @@ enum Entry<T> {
     RecoveryOwed,
 }
 
+fn drain_after_boundary() {
+    loop {
+        let actions = AFTER_BOUNDARY.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
+        if actions.is_empty() {
+            break;
+        }
+        for entry in actions {
+            (entry.action)();
+        }
+    }
+}
+
 fn take_operation<F>(op: &mut Option<F>) -> Result<F, OrbitError> {
     op.take()
         .ok_or_else(|| OrbitError::Store("boundary operation was already consumed".into()))
@@ -679,10 +782,11 @@ fn host_lock_for_partition(partition: &Path) -> PathBuf {
 /// partition-scoped section from a host-wide one.
 #[cfg(test)]
 pub(crate) mod section_probe {
-    use crate::repository::task_bundle::{CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS};
     use orbit_common::fs::io::durability_syncs_requested;
     use std::cell::{Cell, RefCell};
     use std::time::{Duration, Instant};
+
+    use crate::repository::task_bundle::{CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS};
 
     thread_local! {
         pub(crate) static STATE_DECODES: Cell<u64> = const { Cell::new(0) };

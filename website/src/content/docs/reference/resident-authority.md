@@ -122,7 +122,7 @@ effective authority, but the authority record keeps it until you drop it.
 
 ```bash
 orbit resident relay <task id> --quote "Ship CSV first." \
-  --source '{"human":"daniel","via":"chat","said_at":"2026-11-02T10:00:00Z"}'
+  --source '{"human":"owner","via":"chat","said_at":"2026-11-02T10:00:00Z"}'
 ```
 
 `relay` writes one `resident.answer` comment on the assignment, which wakes the
@@ -363,8 +363,12 @@ request; other decision answers stay with the operator.
 
 #### Recover an abandoned drain claim
 
-`recover` also frees a task whose drain claim was abandoned. The cycle reads
-`orbit.drain.claims` for the mandate's own workspace with
+Claim recovery needs a live cycle with `recover`. A cycle without that right
+neither reads `orbit.drain.claims` (it is refused) nor recovers a claim: it asks
+the operator.
+
+With `recover`, a cycle also frees a task whose drain claim was abandoned. It
+reads `orbit.drain.claims` for the mandate's own workspace with
 `state: "active"` (or `task_id` to inspect one task), then calls
 `orbit.task.recover` with action `recover_claim`, `claim_id`, the
 `expected_phase` it read, `status` `blocked` or `backlog`, a `reason` and a
@@ -413,4 +417,4 @@ The cycle raises the call with `orbit.decision` action `raise`, as an `orbit` ac
 
 Under `[acts] machine_approval = "on"`, the act council releases an auto-task definition at the `acts.orbit` threshold (default `single`). Under `shadow` or `off`, the operator approves it. A config change and store GC always run on the operator's approval. Orbit runs the approved call itself, as `act:council` or the operator, so the resident never repeats it.
 
-The operator keeps every other `orbit` act, and an auto-task act carrying `granted_tools` or `expected_enabled`, whatever `[acts]` says. `irreversible` and `spend` decisions also go to the operator.
+The operator keeps every other `orbit` act, and an auto-task act that carries `granted_tools`, `expected_enabled` or `waive_batch` or that does anything to a review Orbit ships except set `enabled` to `true`, whatever `[acts]` says. `irreversible` and `spend` decisions also go to the operator.

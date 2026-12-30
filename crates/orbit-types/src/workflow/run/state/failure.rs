@@ -2,10 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::workflow::IMAGE_NOT_SEEN_ERROR_CODE;
-use crate::workflow::run::ANTIGRAVITY_MODEL_ACCESS_REFUSED_ERROR_CODE;
 use crate::workflow::run::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE;
 use crate::workflow::run::failure_classification_text;
+use crate::workflow::run::{ANTIGRAVITY_MODEL_ACCESS_REFUSED_ERROR_CODE, BaselineRedHold};
+use crate::workflow::{DeliveryRefusal, IMAGE_NOT_SEEN_ERROR_CODE, run};
 
 /// Token a provider failure diagnostic carries when the provider itself could
 /// not be used on this host — its CLI refused authentication, say — as
@@ -408,8 +408,8 @@ impl ClaimFailureClass {
         ) {
             Some(Self::Environment)
         } else if error_code
-            .and_then(crate::workflow::DeliveryRefusal::from_error_code)
-            .is_some_and(crate::workflow::DeliveryRefusal::is_claimed_candidate_hold)
+            .and_then(DeliveryRefusal::from_error_code)
+            .is_some_and(DeliveryRefusal::is_claimed_candidate_hold)
         {
             // A retained stale-branch setup refusal protects unexplained history
             // and requires operator inspection before another attempt.
@@ -420,18 +420,18 @@ impl ClaimFailureClass {
             Some(Self::Environment)
         } else if is_owner_route_unavailable(failure_code, message) {
             Some(Self::OwnerRoute)
-        } else if crate::workflow::run::is_baseline_red_failure(error_code, message)
-            && message
-                .and_then(crate::workflow::run::BaselineRedHold::from_text)
-                .is_some()
+        } else if run::is_baseline_red_failure(error_code, message)
+            && message.and_then(BaselineRedHold::from_text).is_some()
         {
             Some(Self::BaselineRed)
         } else if is_footprint_unavailable(error_code, message)
             || error_code == Some(CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE)
             || typed(STALLED_ERROR_CODE, STALLED_MARKER)
             || typed(TRANSIENT_FAILURE_ERROR_CODE, TRANSIENT_FAILURE_MARKER)
-            || crate::workflow::run::is_forge_unavailable(error_code, message)
-            || crate::workflow::run::is_upgrade_pending(error_code, message)
+            || run::is_forge_unavailable(error_code, message)
+            || error_code.and_then(DeliveryRefusal::from_error_code)
+                == Some(DeliveryRefusal::ForgeObservationUnavailable)
+            || run::is_upgrade_pending(error_code, message)
         {
             Some(Self::Transient)
         } else {

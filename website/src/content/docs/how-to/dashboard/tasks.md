@@ -13,13 +13,15 @@ Use the **Tasks** view and its detail pane to find work across workspaces, filte
 
 Human-crew tasks have no **Ship** action in the list or detail; other eligible backlog tasks can ship from either place. On a proposed or review row, an open revision-bound decision replaces the row action with **Decision**. Otherwise, a review row links to its pull request or falls back to **Approve**.
 
+A **Waiting for you** pill appears on a task row and in the task's head when only your approval keeps its pull request from landing: a person is asked for (either a completion hold rule holds the PR or the workspace asks for approval of every landing), someone other than the author recorded an accepted review of that exact head (Orbit's review certificate or an accepted review verdict), and the required checks are green with no conflict. Both ways use the same pill words; the task's head adds a second line saying where to give your yes (**Merge #N on GitHub** or **Approve below to land**). The pill shows whether or not `pr.awaiting_approval_label` is configured, and reading a task list sends no request to GitHub. It disappears after approval, a new head, landing, or closing. A held task whose review or required checks are still open shows no pill. The pill cannot see a review that exists only as a comment or a mail.
+
 A task with a recorded hold shows its reason, release condition, and setter in its detail. Expand long text with **Show full hold**. On a screen 760px or narrower, the hold stands directly under the status steps.
 
 To find work, search from the top bar on any page across every active owned workspace, or press `/` to jump to the box. Press Enter on an exact task ID or `jrun-…` run ID to jump straight to it, switching workspace if needed.
 
 Task ID-prefix matches rank ahead of title or text matches, preferring the selected workspace within each group. For example, searching `ABC-1` puts `ABC-123` from another workspace ahead of a selected-workspace task `XYZ-5` titled “Investigate ABC-1”.
 
-Above 760px, status chips pick which tasks load from the server; changing them can fetch tasks not yet listed. Uncommon filters—such as **Done**, **Not ready**, **Pilot warnings**, and **My work**—sit under **More**. At 760px and below there are no chips and no **More**: one filter button, labelled **Open** by default, opens a menu whose status rows pick which tasks load (**Done** included) and whose extra-filters group holds **My work** and the other extra filters. Double-Shift filters only loaded rows. **New task** proposes a task.
+Above 760px, status chips pick which tasks load from the server; changing them can fetch tasks not yet listed. Uncommon filters—such as **Done**, **Not ready**, **Pilot warnings**, **Waiting for you**, and **My work**—sit under **More**. At 760px and below there are no chips and no **More**: one filter button, labelled **Open** by default, opens a menu whose status rows pick which tasks load (**Done** included) and whose extra-filters group holds **My work**, **Waiting for you**, and the other extra filters. Double-Shift filters only loaded rows. **New task** proposes a task.
 
 A backlog row names what it waits on, such as `Waits on ABC-2` or `Throttled`. Percentages estimate regression risk from change size and completed-task history; `~` marks partial support. If no percentage appears, open the **Risk** chip in detail for the reason; a screen 760px or narrower draws that chip only where there is an estimate.
 
@@ -92,9 +94,14 @@ A selector with a retained grant also needs no checkbox. Check **allow missing c
 
 ### Distributed tasks
 
-On the owner of a [distributed drain](/how-to/distributed-drain/), a task with an execution claim has a **Delivery** tab in its detail showing the claim's attempt and **Owner actions** (**Recovery** when nothing awaits approval). **approve** on a `review` task with a handed-off claim sends **Approve handoff** for the shown candidate.
+On the owner of a [distributed drain](/how-to/distributed-drain/), a task with an execution claim has a **Delivery** tab. It opens with what is happening now, and a box means that you must act. Below are the review, the validation commands, the held files, **Technical detail** and any earlier attempts.
 
-**Revoke authority** and **Recover claim** both require a reason; **Recover claim** moves the task to the status you pick. A replica refuses all three actions.
+- **Approve for landing** lets Orbit land the submitted version. **approve** on a `review` task with submitted work does the same.
+- **Try landing again** repeats a landing that stopped. While Orbit waits by itself, for example for checks, the button reads **Try landing now**.
+- **Withdraw approval** keeps the submitted version from landing. It cannot be approved again.
+- **End this attempt** gives up the attempt's work and moves the task to the status you pick. After a failed attempt it reads **Move the task**.
+
+All but the first ask for a reason. A replica refuses these actions.
 
 ### Diagnose and recover blocked work
 

@@ -1,16 +1,16 @@
 ---
 type: design
-summary: "How a scheduler pass is timed, ordered and cut short so that no routine slot is lost to slow maintenance, and where the forecast and index repair go; slices 1 and 3 built, 2 and 4 approved and not built, 5 to 7 not approved"
-last_validated: 2026-12-22
+summary: "How a scheduler pass is timed, ordered and cut short so that no routine slot is lost to slow maintenance, and where the forecast and index repair go; slices 1, 3, 4 and 7 built, 2 measured, 5 and 6 not approved"
+last_validated: 2026-12-28
 title: Spec — Scheduler pass
 owner: claude
 status: Accepted
 feature: routines
 tags: [routines, scheduler, performance, spec]
 related_features: [routines, auto-tasks, backlog-forecast, task-artifacts]
-related_artifacts: [ORB-40365, ORB-40838, ORB-40855, ORB-14181, ORB-12237]
+related_artifacts: [ORB-40365, ORB-40838, ORB-40855, ORB-40854, ORB-42507, ORB-14181, ORB-12237]
 created_date: 2026-12-22
-updated_date: 2026-12-23
+updated_date: 2026-12-28
 ---
 
 # Spec: Scheduler pass
@@ -21,12 +21,15 @@ pass is old enough to endanger the next slot, and the next pass resumes at the w
 that was due. Every pass prints where its time went.
 
 **Approval.** The operator approved slices 1 to 4 of the [build split](#7-build-split) on
-2026-12-22, recorded on [ORB-40365]. Slices 5 to 7 are not approved; they are decided after
-slice 2.
+2026-12-22 and slice 7 on 2026-12-28, for the steps `routines` and `blocked_recovery` only.
+Both are recorded on [ORB-40365]. Slices 5 and 6 are not approved; they are looked at again
+if a pass defers a workspace.
 
-Slice 1, the timing line in §1, is built [ORB-40838], and slice 3, the forecast run in §4, is
-built [ORB-40855]. Nothing else here is built; slices 2 and 4 are the next approved work.
-Statements about current behavior were checked at `cc55a9dd65`, before slice 3.
+Built are slice 1, the timing line in §1 [ORB-40838], slice 3, the forecast run in §4
+[ORB-40855], slice 4, the index repair in §5 [ORB-40854], and slice 7, the
+[fixed cost of two steps](#8-the-fixed-cost-of-two-steps) [ORB-42507]. Slice 2 is measured.
+Nothing else here is built. Statements about current behavior in §2 to §6 were checked at
+`cc55a9dd65`, before slices 3, 4 and 7.
 
 ## Why This Exists
 
@@ -164,6 +167,8 @@ This adds about 300 runs a day on the measured host, which has 1,200 to 3,000 to
 
 ## 5. An Index Repair That Cannot Succeed
 
+**Built** [ORB-40854]. The next paragraph describes the behavior before it.
+
 A task index rebuild is refused as a whole when one relation names a missing task whose ID
 prefix is known locally. Reads then scan every bundle. The gate that stops repeated attempts
 [ORB-14181] lives in memory, and every pass is a new process, so every pass tries again.
@@ -182,11 +187,14 @@ complete, reads stop scanning, and the pass has nothing left to repair.
   index row instead of leaving it stale.
 - **Writes stay strict.** Creating or editing a relation to a missing task is refused as
   now, and import keeps its own check before writing.
-- **Restore needs its own check.** Today it relies on the rebuild for this refusal, after it
-  has moved and registered the bundles. It must check the staged bundles against the existing
-  and restored IDs before it moves or registers anything, as import does. A refused restore
-  then changes nothing, and a rollback no longer fails on a missing target that was there
-  before.
+- **Restore has its own check.** It preflights relations before it moves or registers
+  anything, so a refused restore changes nothing and a rollback no longer fails on a
+  missing target that was there before. The preflight covers only the bundles the restore
+  will add — an identical retry preflights nothing that is already present, and nothing
+  at all when no bundle is left to add — and it refuses only an unresolved target under a
+  known prefix (one this registry has issued, or one a bundle being added carries). A
+  foreign-prefix target may dangle and is indexed as written, and a missing target on a
+  task already in the destination is not the restore's to refuse.
 - **A cycle is still refused.** A missing target only leaves a relation without an answer. A
   cycle makes every answer about order wrong, and the check on later writes assumes that the
   stored relations have none. Deleting a task cannot create one.
@@ -246,12 +254,12 @@ Each slice lands by itself.
 | Slice | Contents | Needs | Approval |
 |---|---|---|---|
 | 1 | Timing line and `timing` in JSON | — | Approved; built [ORB-40838] |
-| 2 | One quiet and one busy hour of scheduled passes measured on the same host, recorded on [ORB-40365] | 1, released | Approved |
+| 2 | One quiet and one busy hour of scheduled passes measured on the same host, recorded on [ORB-40365] | 1, released | Approved; measured [ORB-40365] |
 | 3 | Forecast in its own run | 1 | Approved; built [ORB-40855] |
-| 4 | Index accepts a missing target | 1 | Approved |
-| 5 | Cron routines first, then workspace turns, without a turn limit | 2 | Not approved, decided after slice 2 |
-| 6 | Turn limit and resume hint | 5 | Not approved, decided after slice 2 |
-| 7 | The largest remaining cost that slice 2 shows | 2 | Not approved, decided after slice 2 |
+| 4 | Index accepts a missing target | 1 | Approved; built [ORB-40854] |
+| 5 | Cron routines first, then workspace turns, without a turn limit | 2 | Not approved; looked at again if a pass defers a workspace |
+| 6 | Turn limit and resume hint | 5 | Not approved; looked at again if a pass defers a workspace |
+| 7 | The largest remaining cost that slice 2 shows: the fixed work of `routines` and `blocked_recovery` | 2 | Approved for these two steps; built [ORB-42507] |
 
 Slices 1, 5 and 6 update [orbit-clock](../../../architecture/orbit-clock.md) and
 [RB-10](../../../runbooks/RB-10-health-checks.md). Slice 3 updates the forecast design.
@@ -272,9 +280,7 @@ sooner:
 - It holds the sweep lock while it runs, so the scheduled pass stands aside. Run it on a quiet
   host and not close to a slot.
 
-Slices 5 to 7 are decided on data from scheduled passes.
-
-**What slice 2 can change**
+**What slice 2 could change**
 
 | If the long passes spend their time in | Then |
 |---|---|
@@ -285,9 +291,48 @@ Slices 5 to 7 are decided on data from scheduled passes.
 | Discovery | Open a workspace only when its turn comes, in place of all at the start |
 | One turn longer than the time left for it | Lower the turn limit, or split that turn's slowest step |
 
-The target of 5 s CPU for a pass with nothing due is not promised here. The ordinary pass
-used 17 s, and no record says which step used it. Slice 2 answers that and either names the
-slices that reach the target or says why it cannot be reached.
+**What slice 2 showed.** 420 scheduled passes on one host, 2026-12-24 15:30 to 23:03 local
+time. The median pass used 19.6 s CPU and 31 s wall, also with nothing due.
+
+| Step | CPU, median |
+|---|---|
+| `routines` | 6.1 s |
+| `blocked_recovery` | 4.2 s |
+| `auto_tasks` | 2.6 s |
+| `external_merges` | 2.2 s |
+| `mandate_expiry` | 1.5 s |
+| Each other step | Under 1 s |
+
+This is fixed work, repeated for every workspace in every pass. The target of 5 s CPU for a
+pass with nothing due is not promised: slice 7 covers two of these steps, and the others
+still read every task.
+
+## 8. The Fixed Cost of Two Steps
+
+**Built** [ORB-42507]. `routines` and `blocked_recovery` read what can still change, not what
+is finished. What a pass decides, and when, stays as it was.
+
+- **Open tasks.** Both steps check the index only against the files of tasks whose indexed
+  status is open. A status, decision or blocked listing never needs the others.
+- **Blocked tasks** are read once per pass and shared between the recheck and the recovery
+  decision, and read again before dispatch only when the recheck settled a task (or failed),
+  or when settling an undecided recovery run recorded a decision. Each settlement still reads
+  its task under the write lock.
+- **Recovery runs** are read only when a blocked episode has no decision yet. Leftover
+  checkouts are found by walking the checkouts on disk.
+- **The breaker** reads the three newest fires of a routine, and twenty only when skipped
+  fires among them leave the streak undecided. For a state, delivery or condition routine it
+  looks only among the 200 newest runs of the job.
+- **The preparation branch** is fetched once per pass, checkout and branch, not once per state
+  routine. A failed fetch still falls back to the local head.
+
+**Limits.**
+
+- A task whose reopening did not reach the index stays invisible to these two steps until a
+  listing of all tasks repairs the row. Other steps of the same pass make one.
+- The breaker of a state, delivery or condition routine no longer sees a run once 200 newer
+  runs of the same job exist. A routine that fails rarely on a job which other triggers use
+  often may therefore not trip.
 
 ## Task References
 
@@ -296,3 +341,5 @@ slices that reach the target or says why it cannot be reached.
 - [ORB-40365] — asks for a cheap pass with nothing due and for deferred workspaces to go first.
 - [ORB-40838] — built slice 1: the timing line on every pass and `timing` in `clock tick --json`.
 - [ORB-40855] — built slice 3: the hourly forecast in a run of its own.
+- [ORB-40854] — built slice 4: an index rebuild accepts a relation to a missing task.
+- [ORB-42507] — built slice 7: `routines` and `blocked_recovery` no longer read finished tasks and runs.

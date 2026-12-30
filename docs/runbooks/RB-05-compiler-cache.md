@@ -73,7 +73,7 @@ It does **not** share `CARGO_TARGET_DIR`. Per-worktree test binaries and dirty-s
 
 Treat the cache as effective only when `effective: enabled` and a subsequent `cargo` build reports sccache hits.
 
-Outside a worker's sandbox, status says `effective: off for builds started here` and tells under `worker sandboxes:` whether workers can use the cache. It asks no daemon there. The steps below run inside a managed worker:
+Outside a worker's sandbox, status says `effective: off for builds started here` and tells under `worker sandboxes:` whether workers can use the cache. It asks no daemon there. With `ORBIT_COMPILER_CACHE=0`, status says `effective: disabled by ORBIT_COMPILER_CACHE=0` and asks no daemon either, inside or outside a sandbox. When the cache folder is not usable, status says `effective: sccache present but cache not usable; wrapper falls back to rustc` and asks no daemon either. The steps below run inside a managed worker:
 
 1. Run `make compiler-cache-status`, the first command on this page, and look for `effective: enabled`.
 2. Run any cargo check, build or clippy.
@@ -185,7 +185,7 @@ The parenthesis holds Bubblewrap's own refusal.
 
 **That line is not a validation gap either**, and it is not a deferral to hand off. The regression runs in full outside the agent sandbox, where Bubblewrap can create the namespaces:
 
-- **Hosted CI.** The `CI guardrails` job runs `scripts/ci/ci-guardrails.sh --guards-core` with `ORBIT_COMPILER_CACHE_REQUIRE_NS=1`, so the namespace test must pass there. `Check / Clippy / Test` runs only `--checks`, which runs no guard pool, so the test does not run in that job.
+- **Hosted CI.** The `CI guardrails` job runs `scripts/ci/ci-guardrails.sh --guards-core` with `ORBIT_COMPILER_CACHE_REQUIRE_NS=1`, so the namespace test must pass there. `Check / Clippy / Test` runs only `--checks-core`, which runs no guard pool, so the test does not run in that job.
 - **Managed replay, when configured.** A workspace that lists `scripts/build/test-compiler-cache-namespaces.sh` in `required_validation_commands` gets it replayed: the owner's `candidate_validate`, or the claim host's `claim_validate` for a claimed leaf, runs that list outside any agent sandbox before delivery ([deferred sandbox validation](../development/deferred-sandbox-validation.md#how-orbit-replays-the-gate)). This repository's list is empty (`config/orbit-workspace.toml`), so no managed replay runs it here. `make ci-guards` skips it (`--static`). To run it by hand, use a host that can create user namespaces, as [set up the cache](#set-up-the-cache) step 3 describes.
 
 The script identifies the lane by `ORBIT_SCRATCH_DIR`. Orbit's CLI runner sets it to an existing directory for every agent it dispatches into a worktree, and nothing else in Orbit sets it.
@@ -405,7 +405,7 @@ Runs 2 and 3 together had 0 cache hits in 624 cacheable compiles. The paths of t
 
 ## Build on native Windows
 
-`.cargo/config.toml` sets `build.rustc-wrapper` to `scripts/build/rustc-compiler-cache.sh`, a bash script that cargo cannot execute on `x86_64-pc-windows-msvc`. Cargo config has no per-OS wrapper setting. So a native Windows build (not supported or checked in CI) disables the wrapper with an empty override:
+`.cargo/config.toml` sets `build.rustc-wrapper` to `scripts/build/rustc-compiler-cache.sh`, a bash script that cargo cannot execute on `x86_64-pc-windows-msvc`. Cargo config has no per-OS wrapper setting. So a native Windows build disables the wrapper with an empty override (native Windows is unsupported with no required CI check; the manually started `windows-check.yml` workflow sets that override — see [Compile for Windows by hand](../development/hosted-ci.md#compile-for-windows-by-hand)):
 
 ```powershell
 $env:CARGO_BUILD_RUSTC_WRAPPER = ""

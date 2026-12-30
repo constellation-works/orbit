@@ -17,7 +17,7 @@ use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Words the offer uses when answering the option discards the candidate.
-const CANDIDATE_DISCARDED_PHRASE: &str = "candidate is discarded";
+pub(super) const CANDIDATE_DISCARDED_PHRASE: &str = "candidate is discarded";
 
 /// Offer acceptance of open findings, and say when a rewrite discards the
 /// preserved candidate. Stored requests are unchanged.
@@ -34,6 +34,7 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
         {
             continue;
         }
+        let mut rewrites = Vec::new();
         for answer in &mut request.answers {
             let Some(rewrite) = answer
                 .option
@@ -42,16 +43,28 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
             else {
                 continue;
             };
-            if task::rewrite_strands_candidate_with(
+            let discards = task::rewrite_strands_candidate_with(
                 rt,
                 task,
                 Some(history),
                 rewrite.description.as_deref(),
                 rewrite.acceptance_criteria.as_deref(),
                 false,
-            )? {
+            )?;
+            if discards {
                 disclose_discard(answer);
             }
+            rewrites.push((answer.id.clone(), discards));
+        }
+        for (answer, discards) in rewrites {
+            // A rewrite can outgrow a change that this answer does not
+            // discard itself, so only a task without one is safe.
+            let loses_change = if discards {
+                Some(true)
+            } else {
+                task::finished_change_at_stake(rt, task, history).filter(|at_stake| !at_stake)
+            };
+            request.mark_undo(&answer, loses_change);
         }
         if request
             .answers

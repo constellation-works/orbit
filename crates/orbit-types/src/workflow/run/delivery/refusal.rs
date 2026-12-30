@@ -2,14 +2,32 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Why an auto-fix attempt left a delivery step held.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Why a delivery step was left held, when its refusal does not say enough.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HeldStepCause {
     /// Auto-fix stopped before another repair could be admitted.
     AutoFixStopped,
     /// Recovery ran but did not repair the failing head.
     UnrepairedCheckRepair,
+    /// The local quota guard refused `pr_open`'s pull request lookup. Carries
+    /// the reset and the delivery's tasks to run finalization. Never stored: a
+    /// binary that predates it could not read the step back.
+    #[serde(skip)]
+    PrOpenGraphqlQuota {
+        /// When `graphql` reads may resume, in Unix seconds.
+        reset_epoch_seconds: u64,
+        /// The tasks `pr_open` admitted as its delivery, which need not be the
+        /// tasks the job's input names.
+        delivery_task_ids: Vec<String>,
+    },
+    /// Completion held on a local quota refusal with a known reset (such as
+    /// `gh pr view` hitting the exhausted `graphql` guard or a throttled base
+    /// read without a local `core` hold). Carries that distinction to the job
+    /// executor so source-repair guidance mentions the reset only when one
+    /// exists. Never stored.
+    #[serde(skip)]
+    CompletionQuotaObservation,
 }
 
 /// A deliberate delivery refusal that parks a run. Only the raising boundary
@@ -40,6 +58,9 @@ pub enum DeliveryRefusal {
     /// stopped unmerged with the hold recorded, leaving the task in review for
     /// a person to approve.
     CompletionHeld,
+    /// A delivered task carried a hold directly before the merge. Nothing was
+    /// merged; the task stays in review until someone releases the hold.
+    TaskHeld,
     /// Required reviews or checks remain unsatisfied, without a red check.
     RequirementsUnsatisfied,
     /// Failed checks require the base's own result before candidate recovery.
@@ -130,6 +151,7 @@ impl DeliveryRefusal {
             "delivery_landing_conflict" => Some(Self::LandingConflict),
             "delivery_completion_conflict" => Some(Self::CompletionConflict),
             "delivery_completion_held" => Some(Self::CompletionHeld),
+            "delivery_task_held" => Some(Self::TaskHeld),
             "delivery_requirements_unsatisfied" => Some(Self::RequirementsUnsatisfied),
             "delivery_base_checks_pending" => Some(Self::BaseChecksPending),
             "delivery_completion_budget_expired" => Some(Self::CompletionBudgetExpired),
@@ -173,6 +195,7 @@ impl DeliveryRefusal {
             Self::LandingConflict => "delivery_landing_conflict",
             Self::CompletionConflict => "delivery_completion_conflict",
             Self::CompletionHeld => "delivery_completion_held",
+            Self::TaskHeld => "delivery_task_held",
             Self::RequirementsUnsatisfied => "delivery_requirements_unsatisfied",
             Self::BaseChecksPending => "delivery_base_checks_pending",
             Self::CompletionBudgetExpired => "delivery_completion_budget_expired",
@@ -241,8 +264,27 @@ impl DeliveryRefusal {
                 "resume this held run."
             )
             .into(),
+            Self::TaskHeld => concat!(
+                "Release the task's hold. A delivery of one task through a pull request, or an ",
+                "accepted handoff, then goes on by itself after a fresh read of the pull ",
+                "request, its review, its checks and its base. Any other delivery is finished ",
+                "by a person: for several tasks in one pull request, review and merge it, ",
+                "fetch the base, then run `orbit task update <task-id> --approve` for each task. For a local ",
+                "delivery, review and merge the run's branch into the base, move the task to ",
+                "`review` and approve it the same way."
+            )
+            .into(),
             Self::RequirementsUnsatisfied => {
-                "Satisfy the named gate. A stopped authorized owner landing with typed waiting_gate evidence resumes automatically after a fresh observation confirms the gate cleared, for at most three retries with 60/120/240-second minimum backoffs; explicit retries count toward that ceiling. Use Retry landing or orbit task retry-handoff for other stops and after the automatic retry budget is exhausted. Other deliveries need a new attempt.".into()
+                concat!(
+                    "Satisfy the named gate. A stopped authorized owner landing with typed ",
+                    "waiting_gate evidence resumes automatically after a fresh observation ",
+                    "confirms the gate cleared, for at most three retries with ",
+                    "60/120/240-second minimum backoffs; explicit retries count toward that ",
+                    "ceiling. Use Try landing again or orbit task retry-handoff for other ",
+                    "stops and after the automatic retry budget is exhausted. Other deliveries ",
+                    "need a new attempt."
+                )
+                .into()
             }
             Self::BaseChecksPending => {
                 "Wait for the base's own check result; do not run candidate recovery first.".into()
@@ -314,4 +356,13 @@ impl DeliveryRefusal {
             }
         }
     }
+}
+
+/// A GitHub quota reset as RFC 3339, or the raw epoch seconds when out of range.
+#[must_use]
+pub fn github_quota_reset_text(reset_epoch_seconds: u64) -> String {
+    i64::try_from(reset_epoch_seconds)
+        .ok()
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map_or_else(|| reset_epoch_seconds.to_string(), |time| time.to_rfc3339())
 }

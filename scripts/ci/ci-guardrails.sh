@@ -20,10 +20,12 @@ for workflow in "${workflow_files[@]}"; do
 done
 
 # Modes: the default full run (`make ci`); --fast (`make ci-fast`); the offline
-# static checks (`make ci-guards`); and the two
-# parts of the split hosted workflow (.github/workflows/ci.yml). --checks runs
+# static checks (`make ci-guards`); and the parts of the split hosted workflow
+# (.github/workflows/ci.yml). --checks runs
 # formatting, production Clippy, documentation, an Apple-target type-check
-# and the supply-chain gate.
+# and the supply-chain gate. Hosted CI splits that work with --checks-core
+# (everything except the Apple-target type-check) and --checks-apple (only that
+# type-check, on its own runner). Check awaits it; local --checks keeps both.
 # --guards runs the repository guards and self-tests (the guard pool and the
 # exclusive lane) in the CI guardrails job, beside the test build; with
 # CI_SELF_TESTS=changed (pull requests) it selects self-tests by their inputs,
@@ -40,20 +42,24 @@ done
 fast=false
 static=false
 checks=false
+apple_check=false
+apple_only=false
 guards=false
 separate_qa=false
 qa_only=false
 archive=""
 partitions=false
 usage() {
-  echo "usage: ci-guardrails.sh [--fast | --static | --checks | --guards | --guards-core | --guards-qa | --test-archive PATH | --test-partitions PATH]" >&2
+  echo "usage: ci-guardrails.sh [--fast | --static | --checks | --checks-core | --checks-apple | --guards | --guards-core | --guards-qa | --test-archive PATH | --test-partitions PATH]" >&2
   exit 2
 }
 case "${1:-}" in
   "") ;;
   --fast) fast=true ;;
   --static) fast=true; static=true ;;
-  --checks) checks=true ;;
+  --checks) checks=true; apple_check=true ;;
+  --checks-core) checks=true ;;
+  --checks-apple) checks=true; apple_check=true; apple_only=true ;;
   --guards) guards=true ;;
   --guards-core) guards=true; separate_qa=true ;;
   --guards-qa) guards=true; qa_only=true ;;
@@ -95,9 +101,47 @@ exclusive_lane_pid=""
 exclusive_started=0
 exclusive_finished=""
 check_chain_pid=""
+progress_pid=""
 # Keep all runtime output within the checkout, including on macOS.
 mkdir -p "$repo_root/.orbit/tmp"
 guard_logs="$(mktemp -d "$repo_root/.orbit/tmp/ci-guardrails.XXXXXX")"
+
+# Live progress. Each lane buffers its guards' output and prints it in launch
+# order, so a slow early guard would leave the run silent. Progress lines go
+# past those buffers to fd 4, the script's own stderr: each guard reports when
+# it finishes, and this monitor names the guards still running every
+# ORBIT_GUARD_PROGRESS_SECONDS. A guard is running while its output slot has a
+# .started file and no .done file.
+start_progress_monitor() {
+  mkfifo "$guard_logs/progress.stop"
+  exec 4>&2 5<>"$guard_logs/progress.stop"
+  (
+    trap - EXIT
+    stop_signal=""
+    # The timed read is the timer, so no `sleep` child can outlive the monitor.
+    # A parent killed before it could stop the monitor ends the loop too.
+    while ! read -r -t "$progress_seconds" stop_signal <&5 && kill -0 $$ 2>/dev/null; do
+      running=""
+      for slot_started in "$guard_logs"/*.started; do
+        [[ -e "${slot_started%.started}.done" ]] || running="$running $(<"$slot_started")"
+      done
+      if [[ -n "$running" ]]; then
+        echo "ci-guardrails-progress: still running:$running" >&4
+      fi
+    done
+  ) >/dev/null &
+  progress_pid=$!
+}
+
+# Stops the monitor once no lane is left to join, before the last lane's
+# buffered output prints.
+stop_progress_monitor() {
+  if [[ -z "$progress_pid" || -n "$guard_pool_pid$exclusive_lane_pid" ]]; then return 0; fi
+  printf 'stop\n' >&5
+  wait "$progress_pid" || true
+  progress_pid=""
+  exec 4>&- 5>&-
+}
 
 # Joins the background guard pool: prints its output in launch order and folds
 # its status into the first failure. The exit trap joins too, so a failing cargo
@@ -107,6 +151,7 @@ join_guard_pool() {
   if [[ -z "$guard_pool_pid" ]]; then return 0; fi
   wait "$guard_pool_pid" || status=$?
   guard_pool_pid=""
+  stop_progress_monitor
   cat "$guard_logs/pool.out"
   cat "$guard_logs/pool.err" >&2
   if [[ -f "$guard_logs/pool.phase" ]]; then
@@ -125,6 +170,7 @@ join_exclusive_lane() {
   if [[ -z "$exclusive_lane_pid" ]]; then return 0; fi
   wait "$exclusive_lane_pid" || status=$?
   exclusive_lane_pid=""
+  stop_progress_monitor
   cat "$guard_logs/exclusive.out"
   cat "$guard_logs/exclusive.err" >&2
   if [[ -f "$guard_logs/exclusive.end" ]]; then
@@ -168,6 +214,7 @@ report_phases() {
   local status=$? record
   join_guard_pool
   join_exclusive_lane
+  stop_progress_monitor
   join_check_chain
   record_repository_guards
   if ((${#phase_records[@]})); then
@@ -193,7 +240,8 @@ export GIT_OPTIONAL_LOCKS=0
 # The hosted test-build job: the folded workspace test build, then an archive
 # of its test binaries and the `orbit` binary the CLI fixtures execute. The
 # shard jobs run nextest from that archive, one count partition each, and the
-# Check job (--checks) runs everything else. Archiving runs under the folded
+# Check job (--checks-core) and the Apple target check job (--checks-apple) run
+# everything else. Archiving runs under the folded
 # build's lint environment, so it does not recompile. Once the job has packed
 # the transfer, --test-partitions runs the partition guard over the archive
 # that transfer encodes, while the job uploads it; the job waits for the guard
@@ -355,8 +403,9 @@ fi
 # The guard pool always runs the auto-task body-history generator, which imports
 # yaml at load, so every guard mode (fast, static, guards and guards-core) needs
 # PyYAML before Cargo or any repository guard starts, whatever the self-test
-# selection. --guards-qa keeps this gate too, and --checks runs no guard pool.
-# The standalone local workflow linter can still warn and skip without it.
+# selection. --guards-qa keeps this gate too, and the --checks modes run no
+# guard pool. The standalone local workflow linter can still warn and skip
+# without it.
 if [[ "$checks" == false ]]; then
   "$repo_root/scripts/ci/require-python.sh" --yaml
 fi
@@ -379,7 +428,7 @@ fi
 
 # --fast runs formatting and script guardrails, never the Rust test suite.
 # `make ci-test-affected` supplies the separate pre-handoff test gate.
-if [[ "$static" == false && "$guards" == false ]]; then
+if [[ "$static" == false && "$guards" == false && "$apple_only" == false ]]; then
   run_phase fmt cargo fmt --all -- --check
 fi
 
@@ -441,6 +490,13 @@ reap_guard() {
 done_wait_seconds="${ORBIT_GUARD_POOL_WAIT_SECONDS:-30}"
 if [[ ! "$done_wait_seconds" =~ ^[1-9][0-9]*$ ]]; then
   echo "ci-guardrails: ORBIT_GUARD_POOL_WAIT_SECONDS must be a positive integer: $done_wait_seconds" >&2
+  exit 1
+fi
+
+# Seconds between the monitor's lines naming the guards still running.
+progress_seconds="${ORBIT_GUARD_PROGRESS_SECONDS:-30}"
+if [[ ! "$progress_seconds" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ci-guardrails: ORBIT_GUARD_PROGRESS_SECONDS must be a positive integer: $progress_seconds" >&2
   exit 1
 fi
 
@@ -522,6 +578,8 @@ reap_unsignaled_guard() {
     if [[ "$status" -eq 0 ]]; then status=1; fi
     printf 'ci-guardrails: %s exited without signaling completion (exit %s)\n' \
       "${names[$index]}" "$status" >>"$guard_logs/${slots[$index]}.err"
+    : >"$guard_logs/${slots[$index]}.done"
+    echo "ci-guardrails-progress: ${names[$index]} exited without signaling completion" >&4
     record_finished_guard "$index" "$status"
     return 0
   done
@@ -598,14 +656,16 @@ drain_pool() {
 start_guard() {
   local slot="$1" index="$2" notify="$3" name="${4##*/}"
   shift 3
+  printf '%s\n' "$name" >"$guard_logs/$slot.started"
   (
+    started=$SECONDS
     # bash 3.2 drops TIMEFORMAT when errexit aborts a failing timed command,
     # so a guard that exits non-zero would publish no duration line. Suspend
     # errexit only around `time` and return the command status unchanged.
-    # The command does not inherit the completion fifo.
+    # The command does not inherit the completion fifo or the progress fds.
     set +e
     (
-      exec 3>&-
+      exec 3>&- 4>&- 5>&-
       TIMEFORMAT="ci-guardrails: $name %3R s"
       if [[ "$slot_prefix" == exclusive- ]]; then
         time { "$@"; }
@@ -614,6 +674,8 @@ start_guard() {
       fi
     )
     status=$?
+    : >"$guard_logs/$slot.done"
+    echo "ci-guardrails-progress: $name finished in $((SECONDS - started)) s" >&4
     if [[ "$notify" == true ]]; then
       printf '%s\n' "$index" >&3
     fi
@@ -668,10 +730,9 @@ skipped() {
         # in --fast/full mode, outside the static lane.
         return 0
         ;;
-      test-pilot-fixtures.py | test-gitignore-bytecode.py)
-        # Offline and under a second. Run them on every handoff so a fixture
-        # that contradicts the pilot activity or a dropped .gitignore rule
-        # fails here, not only in CI.
+      test-pilot-fixtures.py | test-gitignore-bytecode.py | test-check-source-style-diff.py)
+        # Run the offline fixture checks on every handoff. Source style gets
+        # only its parser regressions here, without calling rustc or rustfmt.
         return 1
         ;;
       test-*)
@@ -719,6 +780,19 @@ run_exclusive_guard() {
   drain_pool
 }
 
+# Type-checks aarch64-apple-darwin. Host checks never compile
+# cfg(target_os = "macos") tests, so a rename of a shared item stays green
+# on Linux and fails only the informational macOS job. Plain rustc keeps
+# that job's Clippy lints from becoming a required gate. The C compiler is
+# a stub (scripts/ci/ci-apple-target-cc.sh): build scripts run, C is not
+# compiled, and cargo check does not link. One target: hosted macOS is ARM,
+# and no cfg pairs target_os = "macos" with a single target_arch.
+run_apple_target_check() {
+  CC_aarch64_apple_darwin="$repo_root/scripts/ci/ci-apple-target-cc.sh" \
+    run_phase apple-target-check run_lowered env -u RUSTC_WORKSPACE_WRAPPER -u CLIPPY_ARGS \
+    cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin
+}
+
 # Production clippy, then documentation. Each takes the Cargo build
 # lock, so they run in sequence; a failure still reports the later phases, and
 # the first failure is the chain's status. The crate-root attributes deny
@@ -728,26 +802,22 @@ run_exclusive_guard() {
 # Doctests are disabled workspace-wide (`[lib] doctest = false`), so there is
 # no doctest phase here or on the test-build runner: rustdoc has no runnable
 # fence to find (see scripts/docs/check-doctest-fences.sh).
-# --checks then type-checks aarch64-apple-darwin. Host checks never compile
-# cfg(target_os = "macos") tests, so a rename of a shared item stays green
-# on Linux and fails only the informational macOS job. Plain rustc keeps
-# that job's Clippy lints from becoming a required gate. The C compiler is
-# a stub (scripts/ci/ci-apple-target-cc.sh): build scripts run, C is not
-# compiled, and cargo check does not link. One target: hosted macOS is ARM,
-# and no cfg pairs target_os = "macos" with a single target_arch.
+# --checks then runs the Apple-target type-check; --checks-apple runs only that.
 run_check_chain() {
   local status=0 next=0
+  if [[ "$apple_only" == true ]]; then
+    run_apple_target_check || status=$?
+    return "$status"
+  fi
   run_phase clippy-production run_lowered "$lint" --check \
     cargo check --workspace --lib --bins --message-format=json || status=$?
   next=0
   RUSTDOCFLAGS="-D warnings" run_phase documentation run_lowered "$lint" --check \
     cargo doc --no-deps --workspace --message-format=json || next=$?
   if [[ "$status" -eq 0 ]]; then status="$next"; fi
-  if [[ "$checks" == true ]]; then
+  if [[ "$apple_check" == true ]]; then
     next=0
-    CC_aarch64_apple_darwin="$repo_root/scripts/ci/ci-apple-target-cc.sh" \
-      run_phase apple-target-check run_lowered env -u RUSTC_WORKSPACE_WRAPPER -u CLIPPY_ARGS \
-      cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin || next=$?
+    run_apple_target_check || next=$?
     if [[ "$status" -eq 0 ]]; then status="$next"; fi
   fi
   return "$status"
@@ -801,6 +871,7 @@ guard_phase_started=$SECONDS
 # in the checkout. TMPDIR may point there; both lanes get the shared root instead.
 if [[ "$checks" == false ]]; then
   guard_tmpdir="$(python3 "$repo_root/scripts/ci/guard_scratch.py")"
+  start_progress_monitor
 fi
 if [[ "$static" == false && "$checks" == false ]]; then
   exclusive_started=$SECONDS
@@ -853,8 +924,7 @@ guard_pool_started=$SECONDS
   trap 'printf "%s %s %s\n" "${pool_finished:-$SECONDS}" "${pool_status:-$?}" "$SECONDS" >"$guard_logs/pool.phase"' EXIT
   export TMPDIR="$guard_tmpdir"
   open_done_fifo
-  # The pilot-fixture and .gitignore checks run below. Every other self-test
-  # stays in make ci-fast and full CI; one line says so, instead of one line each.
+  # The pilot-fixture, .gitignore and Rust parser checks run below.
   if [[ "$static" == true ]]; then
     echo "ci-guardrails: other self-tests were not run; they run in make ci-fast and full CI"
   fi
@@ -894,6 +964,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/architecture/check-error-translation.sh"
   run_guard "$repo_root/scripts/rust-style/check-parent-module-imports.py"
   run_guard "$repo_root/scripts/architecture/check-unused-dependencies.py"
+  run_guard "$repo_root/scripts/architecture/check-sandbox-test-support.py"
   run_guard "$repo_root/docs/standards/check.sh"
   run_guard "$repo_root/scripts/docs/check-doc-links.py"
   run_guard "$repo_root/scripts/docs/check-design-doc-paths.py"
@@ -952,7 +1023,9 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/release/test-mcp-registry-publish-workflow.sh"
   run_guard "$repo_root/scripts/rust-style/test-check-parent-module-imports.py"
   run_guard "$repo_root/scripts/architecture/test-check-unused-dependencies.py"
+  run_guard "$repo_root/scripts/architecture/test-check-sandbox-test-support.py"
   run_guard "$repo_root/scripts/release/test-release-workflow.py"
+  run_guard "$repo_root/scripts/release/test-release-candidate.py"
   run_guard "$repo_root/scripts/pilot-fixtures/test-pilot-fixtures.py"
   run_guard "$repo_root/scripts/release/test-release-promotion.py"
   run_guard "$repo_root/scripts/release/test-release-readiness-adapter.py"
@@ -969,7 +1042,20 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/test-guards/test-unit-test-inventory.py"
   run_guard "$repo_root/scripts/architecture/test-check-too-many-arguments.py"
   run_guard "$repo_root/scripts/architecture/test-report-runtime-layers.py"
-  run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py"
+  if [[ "$static" == true ]]; then
+    run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py" \
+      InlineCratePathRules \
+      SourceStyleRules.test_lexer_keeps_bang_doc_comments_in_the_module_header \
+      SourceStyleRules.test_doc_lines_after_a_foreign_block_stay_attached \
+      SourceStyleRules.test_fix_does_not_merge_a_moved_test_mod_into_a_run_with_a_trailing_doc \
+      SourceStyleDiffGate.test_method_chain_after_a_multiline_const_initializer_is_not_an_item \
+      SourceStyleDiffGate.test_operator_after_a_const_block_is_part_of_the_initializer \
+      SourceStyleDiffGate.test_nested_macro_rules_exemption_works_in_gate \
+      SourceStyleDiffGate.test_sibling_nested_macro_rules_exemption_works_in_gate \
+      SourceStyleDiffGate.test_contextual_and_primitive_nested_macro_rules_exemption_works_in_gate
+  else
+    run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py"
+  fi
   run_guard "$repo_root/scripts/rust-style/test-fix-super-super.py"
   run_guard "$repo_root/scripts/rust-style/test-fix-impl-order.py"
   run_guard "$repo_root/scripts/codeql/test-codeql-extension-schema.py"
@@ -978,6 +1064,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/assets/test-check-instruction-size.py"
   run_guard "$repo_root/scripts/plugins/test-validate-codex-plugin.sh"
   run_guard "$repo_root/scripts/plugins/test-validate-agent-plugin.sh"
+  run_guard "$repo_root/scripts/plugins/test-parent-declaration-check.py"
   run_guard "$repo_root/scripts/release/test-make-install.py"
   run_guard "$repo_root/scripts/release/test-check-npm-package.py"
   run_guard "$repo_root/scripts/dev/test-cross-revision-check.sh"
@@ -1010,7 +1097,7 @@ fi
 lint="$repo_root/scripts/ci/with-test-build-lint.sh"
 
 if [[ "$checks" == true ]]; then
-  # The hosted Check job builds no test binaries: the test-build job does, and
+  # The hosted Check and Apple jobs build no test binaries: the test-build job does, and
   # the shard jobs run nextest. The CI guardrails job runs the guard pool and
   # the exclusive lane on their own runner.
   start_check_chain
@@ -1062,7 +1149,7 @@ elif [[ "$fast" == false ]]; then
   fi
 fi
 
-if [[ "$fast" == false && "$guards" == false ]]; then
+if [[ "$fast" == false && "$guards" == false && "$apple_only" == false ]]; then
   # Supply-chain gate: dependency advisories + license allow-list (deny.toml).
   # [ORB-00416] [ORB-11983] Soft-presence like nextest above — CI installs a pinned version;
   # local runs without the tool warn instead of hard-failing. It may fetch the

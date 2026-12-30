@@ -2,7 +2,6 @@
 //! fails, how a throttled read defers to a repoll, and the red-base step.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::PrAutoFixBaseRed;
 use std::time::Duration;
 
 use super::state::{DriveScope, MergeState, RedBaseStep, WaitBudget};
@@ -12,7 +11,7 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::PrBase;
 use crate::executor::automation::vcs::checks::DeferredLogRead;
 use crate::executor::automation::vcs::delivery::auto_fix::{
-    self, AutoFix, defer_throttled_read, red_base_wait, stopped,
+    self, AutoFix, defer_throttled_read, red_base_wait,
 };
 use crate::executor::automation::vcs::delivery::complete::mutation::{
     base_read_failure, observation_failure,
@@ -120,23 +119,14 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
             self.budget.observation_budget(),
         ) {
             Ok(reason) => reason,
-            Err(deferred) => {
+            Err(auto_fix::RedBaseWaitError::Stop(error)) => return Err(error),
+            Err(auto_fix::RedBaseWaitError::Deferred(deferred)) => {
                 self.repoll_after_throttled_read(auto_fix, &deferred)?;
                 return Ok(RedBaseStep::Deferred);
             }
         };
-        let Some((reason, evidence)) = reason else {
+        let Some((reason, mut record)) = reason else {
             return Ok(RedBaseStep::Clear);
-        };
-        let mut record = match evidence {
-            Some(record) => record,
-            None => PrAutoFixBaseRed::for_failed_head(
-                status
-                    .head_sha
-                    .clone()
-                    .ok_or_else(|| stopped(scope.pr_number, "missing failed head"))?,
-                reason.clone(),
-            ),
         };
         if record.landed_base.is_none()
             && let Some(base) = input_string_field(scope.input, "base")

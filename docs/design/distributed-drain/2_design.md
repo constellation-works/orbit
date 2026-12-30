@@ -2,8 +2,8 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-12-26
-last_validated: 2026-12-13
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: distributed-drain
 doc_role: design
@@ -1192,7 +1192,7 @@ owner's `workflow.distributed_completion = "done"` [ORB-13637]. Admission pins i
 owner's own configuration, observed for that decision, still grants it, and dispatches landing.
 Landing rechecks it before merge intent and completion.
 
-- **Approve handoff** is owner-only, operator-authorized and idempotent. Input: workspace, current
+- **Approving a handoff** is owner-only, operator-authorized and idempotent. Input: workspace, current
   handoff/claim, exact candidate/base, mutation request ID. One transaction verifies `review`
   state and current evidence, persists an immutable candidate-scoped authorization (ID, scope,
   approver, time, revocation state), and creates one deduplicated landing-start request. A
@@ -1256,10 +1256,20 @@ those checks as required. This grants another observation, never a merge: the pr
 report a mergeable state and all required and owner-owed checks must pass. Persistent pending checks
 stop at the original deadline. A stopped authorized handoff with typed `waiting_gate` evidence
 resumes through the owner clock sweep after a fresh observation confirms the gate has cleared,
-subject to fresh candidate and authority checks. The sweep allows at most three automatic retries
+subject to fresh candidate and authority checks and to the persisted base-update reservation check:
+before probing the waiting gate or reserving another attempt, the sweep parks the handoff whenever
+reservation history is unreadable or the latest persisted reservation for the repository and PR
+bounds later attempts (causes other than `base_inherited_refresh`, `inherited`, and
+`auto_fix_landed`) and has passed its original absolute deadline, regardless of which
+`waiting_gate` the stop recorded. The one exception is a readable `Merged` PR status whose
+`head_sha` differs from the reserved head, allowing a readback attempt to verify and settle that
+delivery. While parked (unmerged, unreadable, or merged at the unchanged reserved head), the
+attempt and automatic retry budget remain intact; operators inspect the PR and reservation before
+explicit recovery (`orbit task recover-claim`) [ORB-43641]. The sweep allows at most three automatic retries
 (landing attempts 2–4) with minimum 60/120/240-second backoffs; explicit retries count toward that
 ceiling. Other stops and stops after the automatic retry budget is exhausted use the operator's
-**Retry landing** or `orbit task retry-handoff` procedure. Pre-write transient forge-observation
+**Try landing again** or `orbit task retry-handoff` procedure (an expired bounding reservation
+keeps its original deadline and requires inspection and `orbit task recover-claim`). Pre-write transient forge-observation
 failures that exhaust all three landing passes on a pull request likewise record a resumable
 `delivery_forge_observation_unavailable` hold with the `forge_observation_unavailable` waiting gate,
 so the owner sweep re-observes the forge and opens the next attempt automatically once it answers.
@@ -1470,7 +1480,7 @@ claim for it, and a replica says the owner holds that state.
   *unknown*.
 - Detailed claim rows include `current`, derived from the task's latest `pulled_by`
   claim identity, and `recover_targets` is empty for a non-current claim. The Delivery
-  tab offers **Recover claim** and its status picker only on the current unsettled
+  tab offers **End this attempt** (**Move the task** once it failed) only on the current unsettled
   or failed claim; a historical failed attempt retains its facts without recovery
   controls. These fields are advisory: recovery still rechecks authority atomically.
 - **Act:** `approve_task_handoff`, `revoke_task_handoff` and `ClaimMutation::Recover` remain
@@ -1480,13 +1490,14 @@ claim for it, and a replica says the owner holds that state.
   `orbit task revoke-handoff` / `orbit.task.recover` action `revoke_handoff`. Each dashboard action carries the
   identity shown plus a replay identity; approval rebuilds its observation from the owner's record.
   Stale identity, replica checkout and unresolved merge intent are distinct typed refusals.
-- **Attention:** the task detail's Delivery tab reads the claim once, and the same read drives a
-  callout above the tabs for a stopped landing, an unresolved merge intent or invalidated landing
-  authority, and a progress strip (Implemented, Handed off, Approved, Landing, Done). The callout
-  names the failed required check and test when the opaque landing evidence records them, and its
-  **Retry landing…** opens the Delivery tab at the panel's recovery reason field, beside its own
-  **Retry landing** control, rather than sending anything itself.
-  The raw evidence stays available behind a disclosure, pretty-printed when it is JSON.
+- **State:** the Delivery tab reads the claim once and says one state, with a five-step strip
+  (Built, Submitted, Approved, Landing, Done). The same read drives a warning above the other tabs
+  for a stopped, held or uncertain landing and a withdrawn approval; its buttons open the Delivery
+  tab's own dialog rather than sending anything. Two fields exist for that sentence:
+  `distributed_completion` (whether the workspace asks a person to approve every landing) and
+  `landing.automatic_retries_spent` (whether a stop on a waiting gate still resumes by itself, so
+  it reads as waiting and not as stopped). The section is described in the
+  [dashboard design](../user-interface/2_design.md#delivery-section).
 - `ClaimInvocation` and `HandoffObservation` are not constructible outside trusted runtime code,
   so the HTTP layer holds no lifecycle state. These are owner-local actions; the follower gate is
   unaffected.
@@ -2048,5 +2059,8 @@ this table retains its requirements without claiming the entire matrix was execu
 - [ORB-30082] — implemented the pilot-off waiver: admission without file locks, task warnings and drain history.
 - [ORB-21238] — made no-pilot an operator skip of ordinary pilot admission holds.
 - [ORB-21767] — kept current host-operational holds when no-pilot is added.
+- [ORB-40378] — reported running claimed leaves stalled on their memory limit for owner attention.
+- [ORB-42153] — repaired the interrupted-commit check and never-launched claim settlement retry.
+- [ORB-43641] — qualified owner landing retries when a persisted reservation has expired.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

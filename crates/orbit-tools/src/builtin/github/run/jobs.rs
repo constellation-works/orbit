@@ -11,16 +11,17 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use crate::TIMEOUT_DEFAULT_MS;
+use crate::builtin::github;
 
 /// The most jobs one listing returns; GitHub's own page ceiling.
 const JOBS_PAGE_SIZE: u32 = 100;
 
 /// `gh api repos/{owner}/{repo}/actions/runs/<run>/jobs`, newest attempt.
 pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
-    let run = crate::builtin::github::require_numeric_id(input, "run")?;
+    let run = github::require_numeric_id(input, "run")?;
     let endpoint = format!(
         "repos/{}/actions/runs/{run}/jobs",
-        crate::builtin::github::repository_path(input)?
+        github::repository_path(input)?
     );
     let args = vec![
         "api".to_string(),
@@ -30,11 +31,7 @@ pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
         "-F".to_string(),
         format!("per_page={JOBS_PAGE_SIZE}"),
     ];
-    Ok(crate::builtin::github::gh_exec_request(
-        args,
-        None,
-        TIMEOUT_DEFAULT_MS,
-    ))
+    Ok(github::gh_exec_request(args, None, TIMEOUT_DEFAULT_MS))
 }
 
 /// Each job's runner labels by job ID. A job reporting no labels is absent.

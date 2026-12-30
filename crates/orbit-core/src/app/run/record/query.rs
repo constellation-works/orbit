@@ -226,6 +226,7 @@ pub(crate) fn job_run_query(params: JobRunListParams) -> JobRunQuery {
         task_id: params.task_id,
         taskless_only: false,
         trigger_routine: None,
+        among_newest_of_job: None,
         state: params.state,
         states: params.states,
         terminal_only: params.terminal_only,

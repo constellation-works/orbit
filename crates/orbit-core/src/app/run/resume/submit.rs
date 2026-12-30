@@ -266,8 +266,8 @@ fn prepare_checkpoint_resume(
         && let Some(state) = plan.resume_state.as_mut()
         && let Some(pr_number) = state.pipeline["pr_open"]["pr_number"].as_str()
     {
-        // Quota can outlast the stopped watch's deadline. The new watch
-        // checks the durable reset and reuses the original review pins.
+        // The wait can outlast the stopped watch's deadline. The new watch
+        // asks again and reuses the original review pins.
         state.completion_deadlines.remove(pr_number);
     }
     Ok(plan)
@@ -304,6 +304,7 @@ pub(super) fn submit_planned_resume(
 ) -> Result<PipelineInvokeResult, OrbitError> {
     // Before anything is inserted or any task is readmitted.
     plan.refuse_missing_reused_worktree()?;
+    plan.refuse_blocked_task_readmission(rt.stored())?;
     let job_id = plan.source.job_id.clone();
     // Settle orphans first: a lineage run whose worker died (a host reboot)
     // still reads as running and would otherwise refuse the resume that

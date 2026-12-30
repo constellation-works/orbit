@@ -62,6 +62,8 @@ mod relations;
 mod repair_gate;
 #[path = "allocation_admission/reservation_grants.rs"]
 mod reservation_grants;
+#[path = "publication/restore_relation.rs"]
+mod restore_relation;
 #[path = "task_mutations/row_cache.rs"]
 mod row_cache;
 #[path = "publication/shared_repo.rs"]

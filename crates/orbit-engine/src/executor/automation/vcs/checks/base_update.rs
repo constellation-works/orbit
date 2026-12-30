@@ -5,11 +5,45 @@ use orbit_types::plugin::is_full_commit_id;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::{git_command_success, git_output};
 use crate::executor::automation::vcs::pr::DeliveryPin;
 use crate::executor::automation::vcs::pr::PrMergeState;
 use crate::executor::automation::vcs::pr::PullRequestStatus;
 use crate::executor::automation::vcs::pr::classify_pr_state;
+
+/// Why verifying a pull request head against an accepted handoff failed.
+#[derive(Debug, thiserror::Error)]
+pub enum HandoffHeadVerificationError {
+    /// The pull request head, merge commit, or lineage was read and proven
+    /// not to be the accepted candidate plus clean base merges.
+    #[error("provider base update refused: {0}")]
+    Mismatch(String),
+    /// Verification could not fetch or read the required Git or forge state.
+    #[error("{0}")]
+    Failed(#[from] OrbitError),
+}
+
+impl HandoffHeadVerificationError {
+    fn detail(self) -> String {
+        match self {
+            Self::Mismatch(reason) => reason,
+            Self::Failed(OrbitError::Execution(detail)) => detail,
+            Self::Failed(error) => error.to_string(),
+        }
+    }
+}
+
+impl From<HandoffHeadVerificationError> for OrbitError {
+    fn from(error: HandoffHeadVerificationError) -> Self {
+        match error {
+            HandoffHeadVerificationError::Mismatch(reason) => {
+                OrbitError::InvalidInput(format!("provider base update refused: {reason}"))
+            }
+            HandoffHeadVerificationError::Failed(error) => error,
+        }
+    }
+}
 
 /// A pull request the forge reports merged, and the head its stopped
 /// delivery published.
@@ -29,14 +63,81 @@ pub struct MergedBaseRefresh<'a> {
     pub merge_commit: &'a str,
 }
 
+fn wrap_read_error(context: String, error: OrbitError) -> OrbitError {
+    match error {
+        OrbitError::Execution(detail) => OrbitError::Execution(format!("{context}: {detail}")),
+        OrbitError::ExecutionTimeout {
+            timeout_ms,
+            message,
+        } => OrbitError::ExecutionTimeout {
+            timeout_ms,
+            message: format!("{context}: {message}"),
+        },
+        other => other,
+    }
+}
+
+/// Check `git merge-base --is-ancestor`, distinguishing a proven non-ancestor
+/// (exit 1) from a Git read error or timeout (any other exit status), which
+/// names the unanswered `question`.
+fn is_ancestor_checked(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    ancestor: &str,
+    descendant: &str,
+    question: &str,
+) -> Result<bool, OrbitError> {
+    let unanswered =
+        |error| wrap_read_error(format!("provider base update refused: {question}"), error);
+    git::is_ancestor_checked(process_env, workspace, ancestor, descendant).map_err(unanswered)
+}
+
+/// Run `git merge-tree --write-tree`, distinguishing a merge conflict (exit 1,
+/// proven mismatch) from a Git read error or timeout (any other exit status).
+fn merge_tree_write_tree(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    left: &str,
+    right: &str,
+    conflict_context: &str,
+) -> Result<String, HandoffHeadVerificationError> {
+    let args = ["merge-tree", "--write-tree", left, right];
+    let outcome = git::git_run(process_env, workspace, &args)?;
+    if outcome.timed_out {
+        return Err(HandoffHeadVerificationError::Failed(
+            git::git_timeout_error(workspace, &args, outcome.timeout_ms, &outcome.stderr),
+        ));
+    }
+    if outcome.success {
+        return Ok(outcome.stdout.trim().to_string());
+    }
+    if outcome.exit_code == Some(1) {
+        let stderr = outcome.stderr.trim();
+        let detail = if stderr.is_empty() {
+            outcome.stdout.trim()
+        } else {
+            stderr
+        };
+        let reason = if detail.is_empty() {
+            conflict_context.to_string()
+        } else {
+            format!("{conflict_context}: {detail}")
+        };
+        return Err(HandoffHeadVerificationError::Mismatch(reason));
+    }
+    Err(HandoffHeadVerificationError::Failed(wrap_read_error(
+        format!("provider base update refused: {conflict_context}"),
+        git::git_failure_error(workspace, &args, outcome.exit_code, &outcome.stderr),
+    )))
+}
+
 pub(super) fn contains(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
     ancestor: &str,
     descendant: &str,
 ) -> bool {
-    crate::executor::automation::vcs::git::is_ancestor(process_env, workspace, ancestor, descendant)
-        .unwrap_or(false)
+    git::is_ancestor(process_env, workspace, ancestor, descendant).unwrap_or(false)
 }
 
 /// Whether `head` is a provider branch update of the validated `candidate`:
@@ -49,7 +150,7 @@ pub(in crate::executor::automation::vcs) fn verified_base_update(
     candidate: &str,
     head: &str,
     landing_ref: &str,
-) -> Result<(), String> {
+) -> Result<(), HandoffHeadVerificationError> {
     let mut current = head.to_string();
     while current != candidate {
         let parents = git_output(
@@ -57,36 +158,51 @@ pub(in crate::executor::automation::vcs) fn verified_base_update(
             workspace,
             &["rev-list", "--parents", "-n", "1", &current],
         )
-        .map_err(|error| format!("head {current} cannot be read: {error}"))?;
+        .map_err(|error| {
+            HandoffHeadVerificationError::Failed(wrap_read_error(
+                format!("provider base update refused: head {current} cannot be read"),
+                error,
+            ))
+        })?;
         let parents: Vec<&str> = parents.split_whitespace().skip(1).collect();
         let [previous, base_side] = parents.as_slice() else {
-            return Err(format!(
+            return Err(HandoffHeadVerificationError::Mismatch(format!(
                 "head {current} is not a two-parent base merge of candidate {candidate}"
-            ));
+            )));
         };
-        if !contains(process_env, workspace, base_side, landing_ref) {
-            return Err(format!(
-                "head {current} merges {base_side}, which landing ref '{landing_ref}' does not contain"
-            ));
-        }
-        let merged = git_output(
+        if !is_ancestor_checked(
             process_env,
             workspace,
-            &["merge-tree", "--write-tree", previous, base_side],
-        )
-        .map_err(|error| {
-            format!("head {previous} does not merge cleanly with {base_side}: {error}")
-        })?;
+            base_side,
+            landing_ref,
+            &format!("base parent {base_side} cannot be verified on '{landing_ref}'"),
+        )? {
+            return Err(HandoffHeadVerificationError::Mismatch(format!(
+                "head {current} merges {base_side}, which landing ref '{landing_ref}' does not contain"
+            )));
+        }
+        let merged = merge_tree_write_tree(
+            process_env,
+            workspace,
+            previous,
+            base_side,
+            &format!("head {previous} does not merge cleanly with {base_side}"),
+        )?;
         let tree = git_output(
             process_env,
             workspace,
             &["rev-parse", &format!("{current}^{{tree}}")],
         )
-        .map_err(|error| format!("head {current} has no readable tree: {error}"))?;
+        .map_err(|error| {
+            HandoffHeadVerificationError::Failed(wrap_read_error(
+                format!("provider base update refused: head {current} has no readable tree"),
+                error,
+            ))
+        })?;
         if merged.lines().next().map(str::trim) != Some(tree.trim()) {
-            return Err(format!(
+            return Err(HandoffHeadVerificationError::Mismatch(format!(
                 "head {current} changes more than the merge of {previous} with {base_side}"
-            ));
+            )));
         }
         current = (*previous).to_string();
     }
@@ -118,12 +234,8 @@ pub fn verify_refreshed_head_from_base(
     let has_remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])
         .unwrap_or(false);
     let landing_ref = if has_remote {
-        crate::executor::automation::vcs::git::fetch_remote_base(
-            process_env,
-            workspace,
-            base_branch,
-        )
-        .map_err(|error| format!("could not fetch base branch '{base_branch}': {error}"))?;
+        git::fetch_remote_base(process_env, workspace, base_branch)
+            .map_err(|error| format!("could not fetch base branch '{base_branch}': {error}"))?;
         format!("origin/{base_branch}")
     } else {
         base_branch.to_string()
@@ -185,6 +297,7 @@ pub fn verify_refreshed_head_from_base(
         ));
     }
     verified_base_update(process_env, workspace, reviewed_head, head, &landing_ref)
+        .map_err(HandoffHeadVerificationError::detail)
 }
 
 /// Shared owner retry/landing proof for a provider base-only update. A cached
@@ -195,13 +308,17 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
     workspace: &Path,
     candidate: &orbit_types::workflow::handoff::HandoffCandidate,
     status: &PullRequestStatus,
-) -> Result<(), OrbitError> {
-    let refuse =
-        |reason: String| OrbitError::Execution(format!("provider base update refused: {reason}"));
+) -> Result<(), HandoffHeadVerificationError> {
+    let mismatch = |reason: String| HandoffHeadVerificationError::Mismatch(reason);
+    let read_failed = |reason: &str| {
+        HandoffHeadVerificationError::Failed(OrbitError::Execution(format!(
+            "provider base update refused: {reason}"
+        )))
+    };
     let orbit_types::workflow::handoff::HandoffDelivery::PullRequest { number } =
         candidate.delivery
     else {
-        return Err(refuse("published delivery required".into()));
+        return Err(mismatch("published delivery required".into()));
     };
     DeliveryPin::pinned(
         &candidate.source_branch,
@@ -216,30 +333,33 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
                 candidate.repository
             ))
     {
-        return Err(refuse("repository or PR changed".into()));
+        return Err(mismatch("repository or PR changed".into()));
     }
     let head = status
         .head_sha
         .as_deref()
-        .ok_or_else(|| refuse("head unavailable".into()))?;
+        .ok_or_else(|| read_failed("head unavailable"))?;
     if !is_full_commit_id(head) {
-        return Err(refuse(
+        return Err(mismatch(
             "provider head is not an exact commit identity".into(),
         ));
     }
     let remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])?;
     let landing_ref = if remote {
-        crate::executor::automation::vcs::git::fetch_remote_base(
-            process_env,
-            workspace,
-            &candidate.landing_branch,
-        )?;
+        git::fetch_remote_base(process_env, workspace, &candidate.landing_branch)?;
         format!("origin/{}", candidate.landing_branch)
     } else {
         candidate.landing_branch.clone()
     };
-    if !contains(process_env, workspace, &candidate.base.commit, &landing_ref) {
-        return Err(refuse("landing base rewound or unrelated".into()));
+    let accepted_base = &candidate.base.commit;
+    if !is_ancestor_checked(
+        process_env,
+        workspace,
+        accepted_base,
+        &landing_ref,
+        &format!("accepted base {accepted_base} cannot be verified on '{landing_ref}'"),
+    )? {
+        return Err(mismatch("landing base rewound or unrelated".into()));
     }
     if remote {
         fetch_provider_head(
@@ -256,8 +376,7 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
         &candidate.candidate.commit,
         head,
         &landing_ref,
-    )
-    .map_err(refuse)?;
+    )?;
     if head != candidate.candidate.commit {
         let parents = git_output(
             process_env,
@@ -267,16 +386,27 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
         let base_side = parents
             .split_whitespace()
             .nth(2)
-            .ok_or_else(|| refuse("base parent unavailable".into()))?;
-        if !contains(process_env, workspace, &candidate.base.commit, base_side)
-            || contains(
-                process_env,
-                workspace,
-                base_side,
-                &candidate.candidate.commit,
-            )
-        {
-            return Err(refuse(
+            .ok_or_else(|| mismatch("base parent unavailable".into()))?;
+        if !is_ancestor_checked(
+            process_env,
+            workspace,
+            accepted_base,
+            base_side,
+            &format!(
+                "base parent {base_side} cannot be verified to descend from accepted base \
+                 {accepted_base}"
+            ),
+        )? || is_ancestor_checked(
+            process_env,
+            workspace,
+            base_side,
+            &candidate.candidate.commit,
+            &format!(
+                "base parent {base_side} cannot be verified to have advanced past candidate {}",
+                candidate.candidate.commit
+            ),
+        )? {
+            return Err(mismatch(
                 "provider base parent is rewound, unrelated or has not advanced".into(),
             ));
         }
@@ -285,13 +415,13 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
         let merge = status
             .merge_commit
             .as_deref()
-            .ok_or_else(|| refuse("merge commit unavailable".into()))?;
+            .ok_or_else(|| read_failed("merge commit unavailable"))?;
         if !is_full_commit_id(merge) {
-            return Err(refuse(
+            return Err(mismatch(
                 "provider merge is not an exact commit identity".into(),
             ));
         }
-        merge_delivers_head(process_env, workspace, merge, head, &landing_ref).map_err(refuse)?;
+        merge_delivers_head(process_env, workspace, merge, head, &landing_ref)?;
     } else if remote {
         let actual = git_output(
             process_env,
@@ -304,7 +434,7 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
             ],
         )?;
         if actual.split_whitespace().next() != Some(head) {
-            return Err(refuse("remote/provider head lease changed".into()));
+            return Err(mismatch("remote/provider head lease changed".into()));
         }
     }
     Ok(())
@@ -313,6 +443,23 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
 /// Fetch a provider head the checkout cannot read yet: first its source
 /// branch, then the pull request's retained ref. Fetch failures are not
 /// answers; the caller's later reads refuse an object still missing.
+/// Bring a merged pull request's commits into `workspace`: its base branch
+/// and its head. A workspace with no `origin` already holds what it can.
+pub(in crate::executor::automation::vcs) fn fetch_merged_pull(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    head: &str,
+    head_branch: &str,
+    number: u64,
+) -> Result<(), OrbitError> {
+    if git_command_success(process_env, workspace, &["remote", "get-url", "origin"])? {
+        git::fetch_remote_base(process_env, workspace, base_branch)?;
+        fetch_provider_head(process_env, workspace, head, head_branch, number);
+    }
+    Ok(())
+}
+
 fn fetch_provider_head(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
@@ -354,35 +501,56 @@ fn merge_delivers_head(
     merge: &str,
     head: &str,
     landing_ref: &str,
-) -> Result<String, String> {
-    if !contains(process_env, workspace, merge, landing_ref) {
-        return Err("reported merge is absent from the fetched landing base".into());
+) -> Result<String, HandoffHeadVerificationError> {
+    if !is_ancestor_checked(
+        process_env,
+        workspace,
+        merge,
+        landing_ref,
+        &format!("merge {merge} cannot be verified on '{landing_ref}'"),
+    )? {
+        return Err(HandoffHeadVerificationError::Mismatch(
+            "reported merge is absent from the fetched landing base".into(),
+        ));
     }
     let parents = git_output(
         process_env,
         workspace,
         &["rev-list", "--parents", "-n", "1", merge],
     )
-    .map_err(|error| format!("merge {merge} cannot be read: {error}"))?;
+    .map_err(|error| {
+        HandoffHeadVerificationError::Failed(wrap_read_error(
+            format!("provider base update refused: merge {merge} cannot be read"),
+            error,
+        ))
+    })?;
     let parent = parents
         .split_whitespace()
         .nth(1)
-        .ok_or_else(|| "merge parent unavailable".to_string())?
+        .ok_or_else(|| HandoffHeadVerificationError::Mismatch("merge parent unavailable".into()))?
         .to_string();
-    let clean = git_output(
+    let clean = merge_tree_write_tree(
         process_env,
         workspace,
-        &["merge-tree", "--write-tree", head, &parent],
-    )
-    .map_err(|error| format!("head {head} does not merge cleanly onto {parent}: {error}"))?;
+        head,
+        &parent,
+        &format!("head {head} does not merge cleanly onto {parent}"),
+    )?;
     let tree = git_output(
         process_env,
         workspace,
         &["rev-parse", &format!("{merge}^{{tree}}")],
     )
-    .map_err(|error| format!("merge {merge} has no readable tree: {error}"))?;
+    .map_err(|error| {
+        HandoffHeadVerificationError::Failed(wrap_read_error(
+            format!("provider base update refused: merge {merge} has no readable tree"),
+            error,
+        ))
+    })?;
     if clean.lines().next().map(str::trim) != Some(tree.trim()) {
-        return Err("reported merge tree does not deliver this provider head".into());
+        return Err(HandoffHeadVerificationError::Mismatch(
+            "reported merge tree does not deliver this provider head".into(),
+        ));
     }
     Ok(parent)
 }
@@ -402,11 +570,14 @@ pub fn verify_merged_base_refresh(
     workspace: &Path,
     refresh: &MergedBaseRefresh<'_>,
 ) -> Result<(), OrbitError> {
-    let refuse = |reason: String| {
-        OrbitError::Execution(format!(
-            "merged head {} is not the published head {} plus base merges: {reason}",
-            refresh.merged_head, refresh.published_head
-        ))
+    let context = format!(
+        "merged head {} is not the published head {} plus base merges",
+        refresh.merged_head, refresh.published_head
+    );
+    let refuse = |reason: String| OrbitError::Execution(format!("{context}: {reason}"));
+    let map_verification = |error: HandoffHeadVerificationError| match error {
+        HandoffHeadVerificationError::Mismatch(reason) => refuse(reason),
+        HandoffHeadVerificationError::Failed(error) => wrap_read_error(context.clone(), error),
     };
     for commit in [
         refresh.published_head,
@@ -419,11 +590,7 @@ pub fn verify_merged_base_refresh(
     }
     let remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])?;
     let landing_ref = if remote {
-        crate::executor::automation::vcs::git::fetch_remote_base(
-            process_env,
-            workspace,
-            refresh.landing_branch,
-        )?;
+        git::fetch_remote_base(process_env, workspace, refresh.landing_branch)?;
         fetch_provider_head(
             process_env,
             workspace,
@@ -442,7 +609,7 @@ pub fn verify_merged_base_refresh(
         refresh.merged_head,
         &landing_ref,
     )
-    .map_err(refuse)?;
+    .map_err(&map_verification)?;
     verified_base_update(
         process_env,
         workspace,
@@ -450,5 +617,5 @@ pub fn verify_merged_base_refresh(
         refresh.merged_head,
         &onto,
     )
-    .map_err(refuse)
+    .map_err(map_verification)
 }

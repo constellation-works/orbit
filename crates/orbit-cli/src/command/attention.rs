@@ -8,6 +8,7 @@ use orbit_core::app::attention::{self, Command as AttentionAppCommand, Input, Ou
 
 use super::operation_args::{Invocation, augment_operation_args, input_from_matches};
 use super::{CommandOut, ExecuteCore};
+use crate::output;
 
 /// The timing of `orbit attention wait`.
 pub struct AttentionWait {
@@ -32,8 +33,10 @@ impl Args for AttentionCommand {
             .long_about(
                 "Block until the attention delta since --since is non-empty or its degraded set \
                  changes, or the timeout passes.\n\nThe caller needs a grant from a session: call \
-                 orbit.attention with wait_grant true over MCP and export the returned token as \
-                 ORBIT_ATTENTION_WAIT_TOKEN. Without one the wait is refused.\n\nExit codes: 0 \
+                 orbit_attention with wait_grant true over MCP from a session bound to the intended \
+                 host's workspace (a federated fan-out read refuses wait_grant) \
+                 and export the returned token as ORBIT_ATTENTION_WAIT_TOKEN. Without one the wait \
+                 is refused.\n\nExit codes: 0 \
                  changed items (printed with the next cursor), 3 timeout with no change, 4 degraded \
                  set changed, 5 the final read failed: either every read failed, or only the last \
                  one failed after earlier reads succeeded. Exit 5 prints no envelope; the `wait` \
@@ -97,8 +100,8 @@ impl ExecuteCore for AttentionCommand {
             None => AttentionAppCommand::Query(Input::new(self.query.input)),
         };
         match attention::exec(core, command)? {
-            Outcome::Envelope(value) => crate::output::attention::envelope_output(value),
-            Outcome::Waited(outcome) => crate::output::attention::wait_output(outcome),
+            Outcome::Envelope(value) => output::attention::envelope_output(value),
+            Outcome::Waited(outcome) => output::attention::wait_output(outcome),
             Outcome::NextPress(_) => Err(orbit_common::OrbitError::Execution(
                 "attention command answered with a dashboard press outcome".to_string(),
             )),

@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-23
+updated_date: 2026-12-28
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 2 is built ([ORB-34927] no-task raise and `acts.host_workspace` routing; [ORB-34928] `act_open` attention items, one-line act-raise refusals and embedded skill updates), stage 3's `script` acts are built ([ORB-34929]), stage 4's `free_form` acts are built in core, on the command line and on the dashboard ([ORB-34930], [ORB-34931]), stage 5's pre-approved lines are built: the list, its matcher and `orbit act check` ([ORB-34932]), and the settled raise and its run with no shell ([ORB-34933]), stage 7's approval table and floor ([ORB-34937]) and its council ([ORB-34938]) are built, stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
+**Status.** Accepted. The owner approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), stage 2 is built ([ORB-34927] no-task raise and `acts.host_workspace` routing; [ORB-34928] `act_open` attention items, one-line act-raise refusals and embedded skill updates), stage 3's `script` acts are built ([ORB-34929]), stage 4's `free_form` acts are built in core, on the command line and on the dashboard ([ORB-34930], [ORB-34931]), stage 5's pre-approved lines are built: the list, its matcher and `orbit act check` ([ORB-34932]), and the settled raise and its run with no shell ([ORB-34933]), stage 7's approval table and floor ([ORB-34937]) and its council ([ORB-34938]) are built, stage 6's "why stuck" buttons are built ([ORB-34939]), and stage 8's Doctor page buttons are built ([ORB-34940]); §9 says what stands and where the build stops short of this text. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
@@ -153,7 +153,10 @@ An approval names the request and the option. Under the holder's write lock core
 target fresh. If a binding has moved, the answer is refused as `request_superseded`, naming what
 changed, and nothing is applied. A backlog return is judged again the same way, on the task as it
 stands then, since no binding records what held it at the raise. A hold that arrived after the
-raise supersedes the request before any act is called, so no earlier act applies alone. An approval
+raise supersedes the request before any act is called, so no earlier act applies alone. For the
+operator's own answer, core also asks whether each call can still be made as approved, just before
+the lock: the tool admits it, and a script's or line's card (§4) names no refusal. If one cannot,
+the answer is refused the same way, with the reason, and the request stays open. An approval
 is for those bytes, once (STD-05 §R21).
 
 ### 3.4 What an approval does
@@ -230,8 +233,8 @@ widens a grant.
 "Grant and run" is a grant, so it is the operator's under any table (§5, rule 1). It is a
 standing grant, as every script grant is, and the card says so. The raise binds that offer
 into the act digest. The card and the press both check whether the script still needs a
-grant. If that answer changes, including through revocation or expiry, the act reports
-`grant_changed`. It writes no grant and starts no run. Raise a new request to review the
+grant. If that answer changes, including through revocation or expiry, the operator's answer is
+refused; a change after that check makes the act report `grant_changed`. It writes no grant and starts no run. Raise a new request to review the
 current offer. Older requests retain their run-only digest and cannot write a grant.
 
 **Default approval.** The operator's press, as for every kind while machine approval is off.
@@ -245,7 +248,7 @@ act after [ORB-38938]), and a job may contain a granted script step
 **What runs.** The script step, unchanged: the snapshot of the bytes, the digest check, the
 script profile, the JSON on stdin and stdout, the capped log, and the `script_execution` entry
 on the run. The act's apply row gains the run id and the script's output. A refusal by the
-step, such as `grant_stale` when the bytes changed between the raise and the press, is the row's
+step, such as `grant_stale` when the bytes changed after the press was checked, is the row's
 `failed` code.
 
 ### 4.2 `free_form` acts
@@ -361,7 +364,8 @@ approvers could approve each other into anything.
    command, a setting, an external or plugin tool, and a name that resolves to none. A new tool
    therefore starts with the operator, and an entry joins the list only once its call is traced
    to its end. The operator-only code floor stands ahead of the list, so a listed call that
-   carries `granted_tools` or `expected_enabled` is the operator's too, and a card names the
+   carries `granted_tools`, `expected_enabled` or `waive_batch`, or that does anything to a
+   review Orbit ships but switch it on, is the operator's too, and a card names the
    exact reason where there is one: granting rights, `acts.*`, `resident.*` and credential
    settings, a `resident_authority` answer, script grants, the apply-tool allowlist, channel
    registration, and plugin install and enable.
@@ -577,7 +581,8 @@ approval mechanism:
 
 **What keeps the raiser from approving its own act.** A ballot is admitted only from the broker
 of a live council run started for that request. The broker checks kernel peer credentials
-against the sandbox the host started (`crates/orbit-runtime/src/host/plugin/broker/peer.rs`), so
+against the sandbox the host started (`cw_sandbox::broker`, anchored in
+`crates/orbit-runtime/src/host/plugin/broker/mod.rs`), so
 a caller cannot claim to be a member by setting a value. The raiser's run is not a council run.
 An interactive session has no broker at all. A member on the raiser's crew sits out.
 
@@ -602,7 +607,7 @@ needs no resident right. What bounds a raiser:
 |---|---|
 | An identity | A raise without an identified filer is refused, as today |
 | A count | Five open requests for a filer and twenty for a workspace, the existing caps (`raise.rs`). An interactive session's label is its own claim (STD-05 §R2), so the cap also counts by MCP session |
-| The same ask twice | The same acts from the same filer return the open request |
+| The same ask twice | A holder-less raise returns a current exact match (same filer, ordered act digests and target bindings) before it considers stale requests; a stale request with the same filer and act digests can remain open. If no current exact match exists and only bindings moved, a raise naming a holder replaces stale requests there only when every open agent-raised request on it is a stale act request from the same filer with the same ordered act digests. Without `task_id`, Orbit supersedes matching stale requests only on holders it filed itself; stale requests on other tasks stay open. It does this before checking caps and the configured-human-crew requirement for a new holder, so admission can refuse after retirement and leave no new holder |
 | The raise checks | §3.2 for a call; for a line, `cwd` and each `env` name |
 | No effect of its own | A raiser cannot approve, run, edit or withdraw into effect. It can only withdraw |
 | Shown as itself | The card names the raiser, and marks a session's label as a claim |
@@ -700,7 +705,7 @@ other points stand short of the text above:
 
 A row whose writing process is gone reads `unknown`; a row has no deadline of its own.
 
-Stage 2 raise ([ORB-34927]): `orbit.decision` action `raise` no longer requires `task_id` when an option carries `acts`, and accepts `host`. Core files one human-crew holder task (`decision_holder_params`, tagged `act-request`, `related_to` the target tasks the acts name), completes it on operator approval, and archives it once an unanswered request expires or is superseded. A single-option act raise gains a core-written `"Leave it"` second option. Same-acts raises by the same filer deduplicate across the workspace before filing a holder, unidentified filers (`unknown`) are refused, and open requests are also bounded per MCP session (`filer_session`, cap 5). `[acts]` is read from global `~/.orbit/config.toml` only, refused in a workspace `config.toml`, and placed on the operator-only code and resident config floor; `acts.host_workspace` names an owned local workspace for host-targeted or replica raises without a target task, and raises needing it when unset are refused naming `acts.host_workspace`.
+Stage 2 raise ([ORB-34927]): `orbit.decision` action `raise` no longer requires `task_id` when an option carries `acts`, and accepts `host`. Core files one human-crew holder task (`decision_holder_params`, tagged `act-request`, `related_to` the target tasks the acts name), completes it on operator approval, and archives it once an unanswered request expires or is superseded. A single-option act raise gains a core-written `"Leave it"` second option. A holder-less raise returns a current exact match (same filer, ordered act digests and target bindings) before considering stale requests, so a stale request with the same filer and digests can remain open. If no current exact match exists and only bindings moved, an explicit-holder raise replaces stale requests only when every open agent-raised request there is a stale act request from the same filer with the same ordered digests. A holder-less raise supersedes matching stale requests only on auto-filed holders and leaves stale requests on other tasks open; this pass precedes caps and the configured-human-crew requirement, which can refuse a new holder after the stale requests have been superseded. Unidentified filers (`unknown`) are refused, and open requests are also bounded per MCP session (`filer_session`, cap 5). `[acts]` is read from global `~/.orbit/config.toml` only, refused in a workspace `config.toml`, and placed on the operator-only code and resident config floor; `acts.host_workspace` names an owned local workspace for host-targeted or replica raises without a target task, and raises needing it when unset are refused naming `acts.host_workspace`.
 
 Stage 2 surfaces ([ORB-34928]): `orbit attention` / `orbit.attention` adds the task-level kind `act_open`, emitting one high-severity item per open `act_request` on every registered workspace owner (never duplicated as `decision_open`), carrying `refs.decision_id` (and preferring it in CLI output), `detail.gate`, `detail.act_count`, optional `detail.filer`, and `next` pointing to `orbit.decision` action `show` (`orbit --workspace '<ws>' decision show <id>`); items drop once answered, superseded or expired. `AuthorizationDenial::remedy` tells refused agent callers (`AgentEnvelope` and `SessionOnly`) in one line to raise the refused call as an `orbit` act (or a `script` act for `script grant`) via `orbit.decision` (`action: "raise"`), naming the exact callable tool or family action and omitting reads, decision callbacks and inactive operations. Embedded skill docs under `crates/orbit-core/assets/skills/` (synced to `plugin/skills/`) document `act_open`, direct agents to raise acts instead of relaying operator commands, and cover attaching concrete previewed acts on the first escalation when the denied tool and targets are already known.
 
@@ -726,9 +731,13 @@ Stage 4 in core and on the command line ([ORB-34930]), and on the dashboard ([OR
 raise binds `cwd` to its physical path and refuses one outside every checkout and linked
 worktree registered on the host: the workspace the request lives in, and each checkout in the
 host's workspace registry. It refuses an `env` name that is not in the global `acts.env_pass`,
-and any `ORBIT_*` name. The approval starts one run of `decision_act_pipeline`, bound as a
-`script` act's is. The step loads the line from the approved request and checks the binding,
-the directory, `acts.env_pass` and `at_head` again; a failed check is the row's `failed` code
+and any `ORBIT_*` name. An operator's press is checked before anything is recorded: a task
+or setting binding that moved, or a call this host can no longer make as approved — a checkout
+off `at_head`, a directory that is gone, an `env` name no longer in `acts.env_pass` — refuses
+the approval with nothing applied and the request still open. The approval then starts one run
+of `decision_act_pipeline`, bound as a `script` act's is. The step loads the line from the
+approved request and checks the binding, the directory, `acts.env_pass` and `at_head` again;
+a change that lands only after the press-time check fails as the row's `failed` code
 (`script_act_unavailable`, `script_root_unavailable`, `script_act_head_moved`) and nothing runs.
 The line then runs as `/bin/sh -c <line>` under no profile, in its own session with no stdin,
 with the allowlisted baseline and the act's `env` names and every `ORBIT_*` name removed. The
@@ -941,8 +950,10 @@ word, and doctor runs again.
 - an agent caller approving an act request is refused on the command line and on the dashboard;
 - a raise naming an unknown tool, a read, an input with an unknown field or a directory outside
   a registered checkout is refused;
-- a `script` act on a granted script runs once with its input and records the output, and one
-  whose bytes changed after the raise fails as `grant_stale` with nothing run;
+- a `script` act on a granted script runs once with its input and records the output; one
+  whose bytes changed after the raise is refused at the operator's press, with nothing
+  recorded and the request still open, and one whose bytes change only after that check fails
+  as `grant_stale` with nothing run;
 - "Grant and run" writes a grant with the operator as grantor, and a council cannot approve it;
 - an approved line runs once in its directory with only the named environment, and a killed
   worker leaves the request `unknown` with no second run;

@@ -20,7 +20,7 @@ use std::ffi::OsStr;
 
 use crate::command::operation::DispatchContext;
 use crate::command::operation_args::Invocation;
-use crate::command::{CommandOut, Payload};
+use crate::command::{CommandOut, Payload, locks};
 
 /// `orbit task add`'s CLI-only flags, carried to the handler as its CLI
 /// options under the names it reads.
@@ -158,7 +158,7 @@ fn prepare(
                 .shift_remove("ttl")
                 .and_then(|value| value.as_str().map(ToOwned::to_owned))
                 .unwrap_or_else(|| "30m".into());
-            let seconds = crate::command::locks::reservation_ttl_seconds(&raw)?;
+            let seconds = locks::reservation_ttl_seconds(&raw)?;
             input.insert("ttl_seconds".into(), json!(seconds));
             Ok(ListView::default())
         }
@@ -384,12 +384,17 @@ fn unroutable_update_refusals(input: &Map<String, Value>, id: &str, host_ssh: &s
     let set = |name: &str| input.get(name) == Some(&Value::Bool(true));
     if set("approve") {
         let mut remote = format!("orbit task update {id} --approve");
-        if let Some(note) = input.get("note").and_then(Value::as_str) {
-            // SSH hands the remote shell one string: quote the note for it,
-            // then the whole command for the local shell.
-            let note = orbit_common::process::shell::quote_posix_arg(note);
-            remote =
-                orbit_common::process::shell::quote_posix_arg(&format!("{remote} --note {note}"));
+        let bare = remote.len();
+        for (flag, field) in [("--note", "note"), ("--lands-nothing", "lands_nothing")] {
+            if let Some(text) = input.get(field).and_then(Value::as_str) {
+                let text = orbit_common::process::shell::quote_posix_arg(text);
+                remote.push_str(&format!(" {flag} {text}"));
+            }
+        }
+        // SSH hands the remote shell one string: the texts are quoted for it,
+        // then the whole command for the local shell.
+        if remote.len() > bare {
+            remote = orbit_common::process::shell::quote_posix_arg(&remote);
         }
         refusals.push(format!(
             "--approve cannot be routed to the host that holds task {id}: approval is a human \
@@ -469,10 +474,8 @@ fn render(
         TaskVerb::ArtifactGet => {
             super::artifact::render_get(answer(outcome)?, view.artifact_out.as_deref())
         }
-        TaskVerb::LocksReserve => crate::command::locks::render(verb, outcome.into_reservation()?),
-        TaskVerb::LocksList | TaskVerb::LocksRelease => {
-            crate::command::locks::render(verb, answer(outcome)?)
-        }
+        TaskVerb::LocksReserve => locks::render(verb, outcome.into_reservation()?),
+        TaskVerb::LocksList | TaskVerb::LocksRelease => locks::render(verb, answer(outcome)?),
         TaskVerb::List => super::list::render(input, answer(outcome)?, view),
         TaskVerb::Eligible => super::eligible::render(input, answer(outcome)?),
         TaskVerb::Show => super::show::render(input, outcome),

@@ -1,24 +1,29 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::notice::NoticeVerb;
-use orbit_core::app::task::TaskArtifactRead;
+use orbit_core::app::task::{TaskArtifactRead, TaskWriteMetadata};
 use orbit_registry::hosts::HostEntry;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-use crate::command::task::open_decisions_error_text;
+use crate::command::task::output::warn_task_write;
+use crate::command::task::review_reset::REVIEW_RESET_TEXT;
+use crate::command::task::{open_decisions_error_text, operation, reconcile_review};
 use crate::command::tool::{self};
-use crate::command::{Block, CommandOut, Payload};
+use crate::command::{Block, CommandOut, Payload, decision, task};
+use crate::output::notice;
 
 pub(super) enum Render {
     TaskShow { fields: Vec<String> },
-    TaskWrite { verb: &'static str },
+    TaskUpdate,
+    ArtifactPut,
     ArtifactGet { out: Option<PathBuf> },
     Notice { verb: NoticeVerb },
     DecisionRaise,
     ReviewReset,
     Requeue,
     Reconcile,
-    Pilot,
+    Document,
+    DocumentWithHost,
     ToolRun(tool::ToolRunShape),
 }
 
@@ -34,12 +39,17 @@ fn with_host(mut value: Value, holder: &HostEntry) -> Value {
     value
 }
 
+/// A routed write's acknowledgement over the holder's record.
+fn write_output(verb: &str, value: Value, holder: &HostEntry) -> CommandOut {
+    let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+    let text = format!("{verb} task '{id}' on host '{}'", holder.name);
+    Ok(Payload::detail(with_host(value, holder), text).into())
+}
+
 pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> CommandOut {
     match render {
-        Render::Notice { verb } => Ok(crate::output::notice::render_notice(verb, value).into()),
-        Render::DecisionRaise => {
-            crate::command::decision::render_routed_raise(with_host(value, holder))
-        }
+        Render::Notice { verb } => Ok(notice::render_notice(verb, value).into()),
+        Render::DecisionRaise => decision::render_routed_raise(with_host(value, holder)),
         Render::TaskShow { fields } => {
             // The CLI's single-field JSON is the bare value. A current host
             // keys a `fields` projection by field name, so unwrap that key;
@@ -79,24 +89,24 @@ pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> Comman
             // Prose, like the local `task show`: a terminal word-wraps it.
             Ok(Payload::blocks(doc, vec![Block::prose(text)]).into())
         }
-        Render::TaskWrite { verb } => {
-            let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
-            let text = format!("{verb} task '{id}' on host '{}'", holder.name);
-            Ok(Payload::detail(with_host(value, holder), text).into())
+        Render::TaskUpdate => {
+            // The holder's answer already carries the write's advisories.
+            warn_task_write(&TaskWriteMetadata::from_tool_answer(&value), &value);
+            write_output("Updated", value, holder)
         }
+        Render::ArtifactPut => write_output("Stored an artifact on", value, holder),
         Render::ArtifactGet { out } => artifact_output(value, out, holder),
-        Render::ReviewReset => Ok(Payload::detail(
-            with_host(value, holder),
-            crate::command::task::review_reset::REVIEW_RESET_TEXT,
-        )
-        .into()),
+        Render::ReviewReset => {
+            Ok(Payload::detail(with_host(value, holder), REVIEW_RESET_TEXT).into())
+        }
         Render::Requeue => {
-            let text = crate::command::task::operation::requeue_text(&value);
+            let text = operation::requeue_text(&value);
             Ok(Payload::detail(with_host(value, holder), text).into())
         }
-        Render::Pilot => Ok(Payload::document(with_host(value, holder)).into()),
+        Render::Document => Ok(Payload::document(value).into()),
+        Render::DocumentWithHost => Ok(Payload::document(with_host(value, holder)).into()),
         Render::Reconcile => {
-            let text = crate::command::task::reconcile_review::reconciliation_text(&value);
+            let text = reconcile_review::reconciliation_text(&value);
             Ok(Payload::detail(with_host(value, holder), text).into())
         }
         Render::ToolRun(shape) => shape.render_tool_run_output(value),
@@ -156,27 +166,24 @@ fn task_summary(task: &Value, holder: &HostEntry) -> String {
         lines.push(format!("Tags: {}", tags.join(", ")));
     }
     if let Some(next) = task.get("next_step") {
-        lines.push(format!(
-            "Next: {}",
-            crate::command::task::next_step_text(next)
-        ));
+        lines.push(format!("Next: {}", task::next_step_text(next)));
     }
     if let Some(record) = task.get("final_recovery") {
         lines.push(format!(
             "Final Recovery: {}",
-            crate::command::task::final_recovery_text(record)
+            task::final_recovery_text(record)
         ));
     }
     if let Some(hold) = task.get("completion_hold") {
         lines.push(format!(
             "Completion Hold: {}",
-            crate::command::task::completion_hold_text(hold)
+            task::completion_hold_text(hold)
         ));
     }
     if let Some(owed) = task.get("owed_criteria") {
         lines.push("Owed After Deploy:".into());
         lines.extend(
-            crate::command::task::owed_criteria_lines(owed)
+            task::owed_criteria_lines(owed)
                 .into_iter()
                 .map(|line| format!("  {line}")),
         );

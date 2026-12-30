@@ -19,7 +19,7 @@ use super::requeue_count::recent_requeues;
 use super::revision::FinalRecoveryTaskRevision;
 use super::verify::verify_on_base;
 use crate::app::port::TaskJob;
-use crate::app::task::{self, TaskPublicationPort};
+use crate::app::task::{self, PipelineWaitPublication, TaskPublicationPort};
 use crate::runtime::Run;
 
 pub(super) fn plan(
@@ -183,7 +183,23 @@ pub(super) fn plan(
                     )
                 } else {
                     let publication = TaskJob(rt).pipeline_wait_publication(task)?;
-                    RaisedDecision::review_wait_decision(publication, &summary, waits, task)
+                    let resumable =
+                        matches!(publication, Some(PipelineWaitPublication::Unresumable(_))).then(
+                            || {
+                                let run_id = task.job_run_id.as_deref().unwrap_or(&request.run_id);
+                                (
+                                    run_id,
+                                    TaskJob(rt).observe_run_resumable_for_final_recovery(run_id),
+                                )
+                            },
+                        );
+                    RaisedDecision::review_wait_decision(
+                        publication,
+                        resumable,
+                        &summary,
+                        waits,
+                        task,
+                    )
                 }
                 .with_finding(&limit);
                 Plan::escalated_with_decision(

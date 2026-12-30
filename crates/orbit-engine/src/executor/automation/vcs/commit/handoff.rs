@@ -1,7 +1,7 @@
 use chrono::Utc;
-use orbit_common::OrbitError;
+use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::task::{Task, TaskComment, TaskStatus};
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, github_quota_reset_text};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -70,6 +70,13 @@ pub(in crate::executor::automation::vcs) fn failed_handoff_operation_id(
     phase: FailedHandoffPhase,
 ) -> String {
     format!("pr-handoff-failed:{batch_id}:{}", phase.label())
+}
+
+/// Idempotency key for one executing attempt's local GraphQL PR lookup
+/// quota refusal comment, distinct from generic lookup failures so an earlier
+/// lookup error cannot suppress the refusal and its reset.
+fn pr_lookup_quota_operation_id(run_id: &str, phase: FailedHandoffPhase) -> String {
+    format!("pr-handoff-failed:{run_id}:{}:graphql-quota", phase.label())
 }
 
 /// Whether a once-per-key comment carrying `operation_id` is already on the
@@ -266,10 +273,7 @@ pub(in crate::executor::automation::vcs) fn load_handoff_context<H: RunLifecycle
                 task.id, batch_id
             )));
         }
-        if !matches!(
-            task.status,
-            TaskStatus::InProgress | TaskStatus::Review | TaskStatus::Done
-        ) {
+        if !task.status.accepts_delivery_handoff() {
             let message = format!(
                 "{action}: task '{}' is not promotable from status '{}'",
                 task.id, task.status
@@ -295,9 +299,7 @@ pub(in crate::executor::automation::vcs) fn load_handoff_context<H: RunLifecycle
     })
 }
 
-pub(in crate::executor::automation::vcs) fn completed_task_ids_from_input(
-    input: &Value,
-) -> Option<Vec<String>> {
+pub(crate) fn completed_task_ids_from_input(input: &Value) -> Option<Vec<String>> {
     let ids = input
         .get("completed_task_ids")?
         .as_array()?
@@ -319,9 +321,11 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
     phase: FailedHandoffPhase,
     error: &OrbitError,
 ) -> Result<(), OrbitError> {
-    if let Some(executing_run_id) = input_string_field(input, "run_id") {
-        ensure_executing_run_not_terminal(host, &executing_run_id, "record_failed_handoff")?;
+    let executing_run_id = input_string_field(input, "run_id");
+    if let Some(executing_run_id) = executing_run_id.as_deref() {
+        ensure_executing_run_not_terminal(host, executing_run_id, "record_failed_handoff")?;
     }
+    let lookup_run_id = executing_run_id.as_deref().unwrap_or(&context.batch_id);
     let header = format!(
         "pr handoff failed [run={}] [phase={}]",
         context.batch_id,
@@ -347,10 +351,47 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
             FailedHandoffPhase::StaleReviewGate => "the review no longer matches the candidate",
         }
     };
-    let message = format!(
-        "Pull request handoff failed because {reason}; inspect `orbit run show {} --json` before retrying.",
-        context.batch_id
+    // A local GraphQL lookup refusal may occur on a branch that does not stop
+    // the job; only the top-level run hold records held-handoff and resume
+    // guidance. Record the lookup refusal and reset here without claiming a hold.
+    let local_graphql_pr_list_quota = host.worker_claim().is_none().then(|| {
+        error.private_vcs_failure().filter(|failure| {
+            failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
+        })
+    });
+    let local_graphql_pr_list_quota = local_graphql_pr_list_quota.flatten();
+    let held = matches!(
+        error,
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::ForgeObservationUnavailable,
+            ..
+        }
     );
+    let message = if held {
+        format!(
+            "Pull request handoff is held because the pull request could not be read; inspect `orbit run show {} --json` for when reads resume.",
+            context.batch_id
+        )
+    } else if let Some(failure) = local_graphql_pr_list_quota {
+        match failure
+            .read_throttle
+            .as_ref()
+            .and_then(|throttle| throttle.reset_epoch_seconds)
+            .map(github_quota_reset_text)
+        {
+            Some(reset) => format!(
+                "Pull request lookup was refused locally on GitHub `graphql` quota (`graphql` resets at {reset}); inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
+            ),
+            None => format!(
+                "Pull request lookup was refused locally on GitHub `graphql` quota; inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
+            ),
+        }
+    } else {
+        format!(
+            "Pull request handoff failed because {reason}; inspect `orbit run show {} --json` before retrying.",
+            context.batch_id
+        )
+    };
     // A claimed worker must not set Blocked here. That write, with or without
     // a summary, settles the claim, and the leaf's later Candidate-class Fail
     // then finds the claim already finished. The comment is enough: the owner
@@ -360,6 +401,10 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
     let (operation_id, legacy_prefix) = match repair.as_deref().and_then(review_repair_comment_key)
     {
         Some((key, prefix)) => (key, prefix),
+        None if local_graphql_pr_list_quota.is_some() => (
+            pr_lookup_quota_operation_id(lookup_run_id, phase),
+            message.clone(),
+        ),
         None => (
             failed_handoff_operation_id(&context.batch_id, phase),
             header.clone(),

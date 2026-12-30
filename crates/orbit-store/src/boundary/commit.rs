@@ -22,6 +22,7 @@ use crate::driver::file::task_bundle::{
     jsonl_valid_prefix_len, truncate_jsonl_file, validate_log_bound,
 };
 use crate::repository;
+use crate::repository::task_bundle;
 use crate::repository::task_bundle::{TaskBundleV2, next_sequence, tags_changed_event};
 use crate::repository::task_commit_journal::JournalCommitOutcome;
 
@@ -387,6 +388,8 @@ impl TaskCommitBoundary {
         let target_status = params.status.unwrap_or(current_status);
         let transition =
             (target_status != current_status).then_some((current_status, target_status));
+        // A claim's own status change is never the operator's answer.
+        task_bundle::guard_reopened(&params.task_id, &bundle.events, transition.is_some(), false)?;
 
         let mut next_event = next_sequence(&bundle.events, "EV-");
         let mut events = Vec::new();
@@ -481,7 +484,7 @@ impl TaskCommitBoundary {
         bundle: &TaskBundleV2,
         actor: &str,
     ) -> Result<(), OrbitError> {
-        let (sealed, event) = crate::repository::task_bundle::make_creation_grant(
+        let (sealed, event) = task_bundle::make_creation_grant(
             bundle,
             &intent.events,
             &intent.envelope.context_files,

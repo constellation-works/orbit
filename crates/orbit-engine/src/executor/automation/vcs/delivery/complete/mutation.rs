@@ -3,15 +3,17 @@
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use orbit_types::workflow::{
-    DeliveryRefusal, POST_HANDOFF_EVIDENCE_FIELD, PR_COMPLETION_MUTATION_STARTED_EVENT,
-    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance,
+    DeliveryRefusal, HeldStepCause, POST_HANDOFF_EVIDENCE_FIELD,
+    PR_COMPLETION_MUTATION_STARTED_EVENT, RunCompletion, is_claimed_run,
+    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance, run_completion,
 };
 use serde_json::{Value, json};
 
-use super::merge_quota::record_unsent_merge;
+use super::merge_quota::{record_refused_merge, record_unsent_merge};
 use super::poll::state::DriveScope;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::merge_clearance::clear_merge;
 use crate::executor::automation::vcs::commit::handoff::load_handoff_context;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::gate::LostBaseRead;
@@ -25,6 +27,11 @@ use crate::executor::automation::vcs::operations::{
 };
 use crate::executor::automation::vcs::pr::answer::ReviewedMergeOutcome;
 use crate::executor::automation::vcs::pr::{self, ReadView};
+
+const FORGE_OBSERVATION_HOLD_SUFFIX: &str = concat!(
+    "; no merge or auto-merge request was sent; the task stays in review and resuming the held ",
+    "run reads the forge again",
+);
 
 /// The provider response from a merge request plus any preflight Bubblewrap
 /// coverage verified for that exact head.
@@ -61,9 +68,11 @@ enum CompletionHistory {
 /// authenticated retry, holds the run as
 /// [`DeliveryRefusal::ForgeObservationUnavailable`]: no merge was
 /// requested on the forge, so the held run can read again once the forge
-/// answers. A merge or auto-merge mutation in this invocation or recorded
-/// write-ahead merge-mutation provenance keeps the failure, as does every other
-/// failure class.
+/// answers. An exhausted local `graphql` refusal of a read-only `gh pr view`
+/// with a nonzero reset holds immediately under the same no-merge-provenance
+/// rule, since quota exhaustion outlasts the short retry. A merge or auto-merge
+/// mutation in this invocation or recorded write-ahead merge-mutation
+/// provenance keeps the failure, as does every other failure class.
 pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
@@ -75,7 +84,28 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     let Some(failure) = error.private_vcs_failure() else {
         return error;
     };
-    if mutated || failure.class != PrivateVcsFailureClass::TransientObservation {
+    if mutated {
+        return error;
+    }
+    if failure.class == PrivateVcsFailureClass::LocalGraphqlPrViewQuotaRefused
+        && failure
+            .read_throttle
+            .as_ref()
+            .and_then(|throttle| throttle.reset_epoch_seconds)
+            .is_some_and(|reset| reset > 0)
+    {
+        return match completion_history(host, input) {
+            Ok(CompletionHistory::ReadOnly | CompletionHistory::Repaired) => {
+                OrbitError::DeliveryRefused {
+                    cause: Some(HeldStepCause::CompletionQuotaObservation),
+                    refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                    message: forge_observation_hold_message(&error.to_string()),
+                }
+            }
+            Ok(CompletionHistory::Mutated) | Err(_) => error,
+        };
+    }
+    if failure.class != PrivateVcsFailureClass::TransientObservation {
         return error;
     }
     match completion_history(host, input) {
@@ -96,6 +126,40 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
         }
         Ok(CompletionHistory::Mutated) | Err(_) => error,
     }
+}
+
+/// Keep an exhausted local core read after a repair as a forge observation
+/// hold. Merge provenance and unreadable history remain failures.
+pub(super) fn repaired_quota_failure<H: RunLifecycle + ?Sized>(
+    host: &H,
+    input: &Value,
+    error: OrbitError,
+) -> OrbitError {
+    if run_completion(input) != Some(RunCompletion::Done) || is_claimed_run(input) {
+        return error;
+    }
+    let Some(throttle) = error
+        .private_vcs_failure()
+        .and_then(|failure| failure.read_throttle.as_ref())
+    else {
+        return error;
+    };
+    if !throttle
+        .local_core_hold
+        .as_ref()
+        .is_some_and(|hold| hold.fallback.is_none())
+        || !matches!(
+            completion_history(host, input),
+            Ok(CompletionHistory::Repaired)
+        )
+    {
+        return error;
+    }
+    operations::process::carry_read_hold(
+        Some(throttle),
+        OrbitError::Execution(forge_observation_hold_message(&error.to_string())),
+        DeliveryRefusal::ForgeObservationUnavailable,
+    )
 }
 
 /// [ORB-21766] A transient required-checks read failure routed through
@@ -162,16 +226,46 @@ pub(super) fn base_read_failure<H: RunLifecycle + ?Sized>(
     }
     match completion_history(host, input) {
         Ok(CompletionHistory::ReadOnly | CompletionHistory::Repaired) => {
-            operations::process::carry_read_hold(
+            let has_reset = throttle
+                .and_then(|throttle| throttle.reset_epoch_seconds)
+                .is_some_and(|reset| reset > 0);
+            let error = operations::process::carry_read_hold(
                 throttle,
                 OrbitError::Execution(forge_observation_hold_message(&format!(
                     "completion_observation_unavailable: {error}"
                 ))),
                 DeliveryRefusal::ForgeObservationUnavailable,
-            )
+            );
+            match error {
+                OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal,
+                    message,
+                } if has_reset => OrbitError::DeliveryRefused {
+                    cause: Some(HeldStepCause::CompletionQuotaObservation),
+                    refusal,
+                    message,
+                },
+                other => other,
+            }
         }
         Ok(CompletionHistory::Mutated) | Err(_) => error,
     }
+}
+
+fn source_repair_hold_suffix(run_id: &str, after_reset: bool) -> String {
+    let recovery = if after_reset {
+        "after the reset, inspect and submit a new explicit source-repair request"
+    } else {
+        "inspect and submit a new explicit source-repair request"
+    };
+    format!(
+        "; no merge or auto-merge request was sent; the task stays in review; generic \
+         `orbit job resume {run_id}` is refused because operator source-repair authority covers \
+         one attempt only; {recovery} (if this attempt published a new head), review and merge \
+         the pull request and run `orbit task settle-merged <task-id>`, or discard it back to \
+         backlog"
+    )
 }
 
 /// [ORB-19430] The diagnostic of a run held because completion's read-only
@@ -179,11 +273,42 @@ pub(super) fn base_read_failure<H: RunLifecycle + ?Sized>(
 /// failure's original text.
 pub(crate) fn forge_observation_hold_message(cause: &str) -> String {
     format!(
-        "{}: completion could not read the forge before sending a merge or auto-merge request ({cause}); \
-         no merge or auto-merge request was sent; the task stays in review and resuming the held run \
-         reads the forge again",
+        "{}: completion could not read the forge before sending a merge or auto-merge request ({cause}){FORGE_OBSERVATION_HOLD_SUFFIX}",
         DeliveryRefusal::ForgeObservationUnavailable.error_code()
     )
+}
+
+/// The diagnostic of an explicit source-repair run held because completion
+/// could not read the forge before sending a merge or auto-merge request;
+/// `cause` is the failure's original text. Generic resume rejects
+/// `SOURCE_REPAIR_KEY` before examining the hold, so this names one-attempt
+/// recovery guidance instead of promising resume. Set `after_reset` only when
+/// a quota guard with a reset caused the hold.
+pub(crate) fn source_repair_forge_observation_hold_message(
+    run_id: &str,
+    cause: &str,
+    after_reset: bool,
+) -> String {
+    format!(
+        "{}: completion could not read the forge before sending a merge or auto-merge request ({cause}){}",
+        DeliveryRefusal::ForgeObservationUnavailable.error_code(),
+        source_repair_hold_suffix(run_id, after_reset),
+    )
+}
+
+/// Replace [`forge_observation_hold_message`]'s generic-resume guidance with
+/// one-attempt source-repair guidance when the step input did not carry
+/// `SOURCE_REPAIR_KEY`. Set `after_reset` only when a quota guard with a reset
+/// caused the hold.
+pub(crate) fn adapt_forge_observation_hold_for_source_repair(
+    run_id: &str,
+    message: String,
+    after_reset: bool,
+) -> String {
+    match message.strip_suffix(FORGE_OBSERVATION_HOLD_SUFFIX) {
+        Some(prefix) => format!("{prefix}{}", source_repair_hold_suffix(run_id, after_reset)),
+        None => message,
+    }
 }
 
 /// Read reservations after pre-observation repair adoption/publication as well
@@ -290,13 +415,6 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
     if let Some(preflight) = &preflight_bubblewrap {
         mutation_note[POST_HANDOFF_EVIDENCE_FIELD] = json!([&preflight.evidence]);
     }
-    let send_merge = pr::merger(host)?;
-    append_completion_history(
-        host,
-        &context.tasks,
-        PR_COMPLETION_MUTATION_STARTED_EVENT,
-        mutation_note.to_string(),
-    )?;
     let mut request = json!({
         "pr": pr_number,
         "strategy": strategy.as_str(),
@@ -319,7 +437,23 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
             pr_number,
         )?);
     }
-    let response = match send_merge(request) {
+    let send_merge = pr::merger(host)?;
+    append_completion_history(
+        host,
+        &context.tasks,
+        PR_COMPLETION_MUTATION_STARTED_EVENT,
+        mutation_note.to_string(),
+    )?;
+    // The last read before the send: everything the request needs is ready.
+    let clearance = match clear_merge(host, &task_ids) {
+        Ok(clearance) => clearance,
+        Err(error) => {
+            return Err(record_refused_merge(
+                host, &context, attempt_id, pr_number, error,
+            ));
+        }
+    };
+    let response = match send_merge(request, clearance) {
         Ok(response) => response,
         Err(error) => {
             return Err(record_unsent_merge(
@@ -348,7 +482,7 @@ pub(super) fn resolved_capabilities(
                 "pr_complete: could not resolve a permitted merge method for pull request \
              #{pr_number}: {error}; the task stays in review"
             ));
-            crate::executor::automation::vcs::operations::carry_class(&error, wrapper)
+            operations::carry_class(&error, wrapper)
         })?;
     *selected = Some(capabilities.clone());
     Ok(capabilities)

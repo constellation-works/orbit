@@ -32,6 +32,7 @@ mod admission;
 mod automation_port;
 mod candidate_size_port;
 mod cargo_target;
+mod certificate_meaning;
 mod coverage;
 pub(crate) mod crew;
 mod dashboard;

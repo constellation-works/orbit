@@ -1,5 +1,7 @@
 use super::FIXTURE_STEP_DEADLINE;
 use crate::env_vars;
+use crate::fs::io::create_private_dir;
+use crate::process::{BoundedRunError, identity};
 
 /// A `ps` run from a test: its output, or why the sandbox refused to start it.
 #[derive(Debug)]
@@ -72,9 +74,23 @@ pub fn host_load() -> String {
 /// unavailable (ORB-15293). The assessment outlives this run, so the timed
 /// call starts at once. Configure `command` the way the stub needs to exit
 /// cleanly, without touching state the fixture asserts on.
+///
+/// A spawn that Linux reports as busy (`ExecutableFileBusy`, the parallel
+/// `fork` race in [`crate::test_process`]) retries within that helper's
+/// bound; nothing ran on such a failure, so the priming run cannot repeat
+/// its side effects. Every other error fails at once.
 pub fn prime_executable(command: &mut std::process::Command) {
     let started = std::time::Instant::now();
-    let primed = crate::process::run_bounded_capped(command, FIXTURE_STEP_DEADLINE, 64 * 1024);
+    let primed = crate::test_process::retry_executable_busy_when(
+        || crate::process::run_bounded_capped_typed(command, FIXTURE_STEP_DEADLINE, 64 * 1024),
+        |error| {
+            matches!(
+                error,
+                BoundedRunError::Spawn(error)
+                    if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+            )
+        },
+    );
     assert!(
         primed.is_ok(),
         "priming {command:?} failed after {:.1?} ({}): {primed:?}",
@@ -128,6 +144,35 @@ pub fn harden_dir(path: &std::path::Path) {
 #[cfg(not(unix))]
 pub fn harden_dir(_path: &std::path::Path) {}
 
+/// Pin `root`, a fixture's own temporary directory, and every directory of
+/// `below` under it to `0o700`, creating the missing ones.
+///
+/// A trust check that walks a path's ancestors, such as the plugin broker's,
+/// refuses a group-writable one, which `umask 002` makes of every directory a
+/// fixture creates. Nothing above `root` is touched: `below` may name only
+/// plain components, and none of them may be a symlink.
+pub fn harden_dir_chain(root: &std::path::Path, below: &str) {
+    harden_dir(root);
+    let mut dir = root.to_path_buf();
+    for part in std::path::Path::new(below).components() {
+        let std::path::Component::Normal(part) = part else {
+            panic!("fixture path `{below}` must stay below its root");
+        };
+        dir.push(part);
+        if let Err(error) = create_private_dir(&dir)
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            panic!("create fixture dir {}: {error}", dir.display());
+        }
+        assert!(
+            std::fs::symlink_metadata(&dir).is_ok_and(|metadata| metadata.is_dir()),
+            "fixture path {} is not a directory",
+            dir.display()
+        );
+        harden_dir(&dir);
+    }
+}
+
 /// Why this process cannot derive its own process-start identity token, when
 /// it cannot. `None` means the probe works and a test may rely on it.
 ///
@@ -144,7 +189,7 @@ pub fn harden_dir(_path: &std::path::Path) {}
 /// the code under test. The message carries the probe error so the skip is
 /// attributable from a log line.
 pub fn start_identity_probe_blocker() -> Option<String> {
-    crate::process::identity::self_start_identity_probe_blocker()
+    identity::self_start_identity_probe_blocker()
 }
 
 /// Run `ps -o lstart= -p <pid>` under the UTC / C locale that persisted owner
@@ -183,8 +228,8 @@ fn ps_field_utc(pid: u32, field: &str) -> PsRun {
             stdout: captured.stdout,
             stderr: captured.stderr,
         }),
-        Err(crate::process::BoundedRunError::Spawn(error)) => Err(error),
-        Err(crate::process::BoundedRunError::Run(error)) => panic!("run ps: {error}"),
+        Err(BoundedRunError::Spawn(error)) => Err(error),
+        Err(BoundedRunError::Run(error)) => panic!("run ps: {error}"),
     };
     super::classify_ps(spawned)
 }

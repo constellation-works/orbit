@@ -5,6 +5,8 @@ use orbit_types::plugin::PluginPinFile;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::base::config;
+
 /// Where a plugin lives on this host: `<global>/plugins/<ns>/<version>`.
 pub fn plugin_install_root(global_root: &Path) -> PathBuf {
     global_root.join("plugins")
@@ -87,13 +89,12 @@ pub fn read_pin_file(orbit_dir: &Path) -> Result<Option<PluginPinFile>, OrbitErr
 /// `None` means the root does not exist.
 fn validated_pin_file_path(orbit_dir: &Path) -> Result<Option<PathBuf>, OrbitError> {
     let requested_pin_path = orbit_dir.join(orbit_types::plugin::PIN_FILE_NAME);
-    let Some(root) =
-        crate::base::config::validated_existing_config_root(orbit_dir).map_err(|error| {
-            OrbitError::Io(format!(
-                "cannot resolve plugin pin file {}: {error}",
-                requested_pin_path.display()
-            ))
-        })?
+    let Some(root) = config::validated_existing_config_root(orbit_dir).map_err(|error| {
+        OrbitError::Io(format!(
+            "cannot resolve plugin pin file {}: {error}",
+            requested_pin_path.display()
+        ))
+    })?
     else {
         return Ok(None);
     };

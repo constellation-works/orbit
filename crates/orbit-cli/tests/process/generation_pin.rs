@@ -231,7 +231,7 @@ fn reporting_commands_join_a_foreign_generation_without_recording_an_image_diges
         &["workspace", "publication", "show"],
         &["task", "export", "--output", export.to_str().unwrap()],
         &["task", "locks", "contention"],
-        &["log", "tail"],
+        &["log"],
         &["task", "artifact", "get", &task_id, "note.md"],
     ] {
         workspace.ok(args);
@@ -835,7 +835,7 @@ fn a_log_tail_that_cannot_start_under_a_pending_migration_writes_one_error_objec
         &["--path", missing_split, "--json"],
         &["--path", directory, "--json"],
     ] {
-        let args = [&["log", "tail"], args].concat();
+        let args = [&["log"], args].concat();
         let output = workspace.output(&workspace.repo, &args);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "orbit {args:?}: {stderr}");
@@ -855,13 +855,7 @@ fn a_log_tail_that_starts_under_a_pending_migration_warns_on_stderr() {
     let log = workspace.temp.path().join("feed.jsonl");
     let record = "{\"message\":\"kept\"}\n";
     fs::write(&log, record).expect("log feed");
-    let args = [
-        "log",
-        "tail",
-        "--path",
-        log.to_str().expect("UTF-8 path"),
-        "--json",
-    ];
+    let args = ["log", "--path", log.to_str().expect("UTF-8 path"), "--json"];
 
     let output = workspace.output(&workspace.repo, &args);
     let stderr = String::from_utf8_lossy(&output.stderr);

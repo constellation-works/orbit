@@ -30,6 +30,7 @@ use super::compare::{
 };
 use super::selection::failing_tests_selection;
 use crate::context::{HostEnvironment, VcsEnvironment};
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::{BaseSyncMode, resolve_worktree_start_point};
 use crate::executor::automation::vcs::validation::command::{
     Command, VALIDATION_TIMEOUT_MS, ValidationSummary, hold_failures, normalize_output,
@@ -656,12 +657,7 @@ pub fn verify_claimed_known_red_base(
         .strip_prefix("refs/heads/")
         .or_else(|| tip.strip_prefix("refs/remotes/"))
         .unwrap_or(&tip);
-    match crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace_path,
-        base_sha,
-        &tip,
-    ) {
+    match git::is_ancestor(process_env, workspace_path, base_sha, &tip) {
         Ok(true) => Ok(()),
         Ok(false) => Err(Inconclusive(format!(
             "base {base_sha} is not in the history of this owner's {shown}, so its failures are \

@@ -89,6 +89,7 @@ When the host owns one active workspace, it opens automatically. If a sole owned
 
 | Rail | Shows |
 |---|---|
+| **[For you](#for-you)** | What only you, the operator, can settle, across the selected host and its registered remote hosts. |
 | **[Tasks](/how-to/dashboard/tasks/#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, **[Notices](#notices)**, **[Residents](/how-to/dashboard/runs/#residents)**, and a live **Log**. |
 | **Attention** | What [needs attention](/how-to/attention/) in the selected scope, including other registered hosts: the `orbit attention` items. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
@@ -104,6 +105,30 @@ When the host owns one active workspace, it opens automatically. If a sole owned
 **Jobs** counts pending and running job runs, plus an **N failing** pill when recent runs failed in a row. **Health** counts doctor errors, warnings, and failing routines.
 
 The rail foot shows live load, memory, and disk readings for the host. The top bar shows one chip per provider with its usage, such as `claude 13% ×1.09`. Hover or click a chip for usage windows, reset times, and crew gates.
+
+## For you
+
+**For you** is the first item in the **Work** group of the rail, at `#for-you`. At 760px or narrower it is the first slot in the bottom bar and the start page when the address names no view; wider screens still start on **Tasks**. Its rail and bar counts appear once the first read lands.
+
+It lists only what waits for the operator (`awaits: operator`) — the same choice as `orbit attention --awaits operator` — across the selected host and its registered remote hosts. The page sends `GET /api/attention?workspace=<scope>&awaits=operator`; the endpoint fans the read out to registered remote hosts when configured, with the workspace scope deciding which workspaces each host contributes. In aggregate view, or when it needs the other workspaces on a multi-workspace host, **For you** requests `workspace=all`. With one workspace selected on a multi-workspace host, it reads that workspace first and then reads `all`; on a single-workspace host, it requests the selected workspace ID. Selecting one workspace on a multi-workspace host therefore does not narrow the list to that workspace alone. Items that wait for an agent or are held on purpose stay off the list; the closing line at the foot says how many there are and links to **Attention**. An item from an older Orbit with no `awaits` value counts as waiting for the operator. See [Choose scope and filter](/how-to/attention/#choose-scope-and-filter) for the terminal filter and [what kinds `orbit attention` reports](/how-to/attention/#what-kinds-it-reports).
+
+Work through it from the top. One entry is open as a card, and the others are a few words each: what they ask, the task, the workspace and how long they wait. What stands still comes first, then single decisions, then what one press answers for several. Entries that ask the same are one step. Once you answer an entry, a line says what became of it and the next one opens.
+
+The open card says why the entry is here. Beside each answer stands what it does and whether you can undo it. An answer that cannot be undone, or that does not say so, asks once more. **Recommended** marks only an answer that Orbit has just checked; an agent's suggestion is named as one below the answers. An answer that Orbit refuses stays on the card with the reason. If somebody else answered first, a line says so and yours changes nothing.
+
+| Entry | What you can do |
+| --- | --- |
+| A task whose run stopped | **Try again** goes on with the saved work. **Start over** begins from nothing and closes its pull request. |
+| A pull request a rule leaves to you | Open it and merge it yourself, or **Send it back…** with your words. The card says whether the review and the checks passed, and when Orbit looked. |
+| A change that needs your approval | **Approve for landing**, or **Send it back…**. |
+| A merged task that is still open | **Close it as it is**, or **Send it back…**. After closing it, **Reopen it** takes the close back. |
+| Several proposals whose checks passed | Untick those you do not want and start the rest with one press. |
+| An agent that asks to act in your name | **Allow it…** or **Refuse**. **See exactly what would run** shows the whole call. |
+| A host that must sign in | Run the command the card shows on that host, then **Check again**. |
+
+Other entries link to where they are settled. “Nothing needs you” appears only over a complete read. If a host or workspace could not be read whole, the gaps are named above the list with **Read it again**. After a failed read the page keeps the last entries, with nothing to press.
+
+Those presses and answers are **Attention**'s own. Decision answers without [operator capability](/how-to/dashboard/access/#authorization) are disabled with a reason. Presses forwarded to a remote host are disabled with a reason when that remote host is selected in the host switcher (`/api/on/<host>`) and the serving host lacks `--operator`. Remote-host presses forwarded by machine ID (`/api/on-id/<machine_id>`), such as from the serving host or another selected host, remain clickable; when the serving host lacks `--operator`, submitting one is refused with `authorization_denied` (HTTP 403 from the serving host when on the serving host, or client-side when another read-only remote host is selected). Decision cards for the selected remote host use `/api/on/<host>` and are disabled when the target host lacks operator capability or the serving host lacks `--operator`. Decision cards for a non-selected remote host use `/api/on-id/<machine_id>` and are disabled only when the target host's session lacks operator capability; if the target has operator capability while the serving host lacks `--operator`, they remain clickable and submitting one is refused with `authorization_denied` (HTTP 403 from the serving host when on the serving host, or client-side when another read-only remote host is selected). A local next-step press remains clickable without `--operator`; submitting it is refused with HTTP 403 (`authorization_denied`). Browser enrollment is checked at submission, so an otherwise enabled write control stays clickable in an unenrolled browser and its submission is refused with HTTP 403 (`press_token_required`). See [enrol a browser](#enrol-a-browser) before submitting writes.
 
 ## Notices
 

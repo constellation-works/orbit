@@ -20,7 +20,7 @@ use orbit_types::task::{
     TASK_ARTIFACT_SCHEMA_VERSION, TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus,
     TaskType,
 };
-use orbit_types::workflow::{JobRunState, PipelineState};
+use orbit_types::workflow::{DeliveryRefusal, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::process::Command;
 use std::sync::Arc;
@@ -33,6 +33,19 @@ const LOCAL_MACHINE: &str = "hm_local_resume";
 const FOREIGN_MACHINE: &str = "hm_9ca6004473492f06";
 
 const FOREIGN_NAME: &str = "Daniels-Mac-mini.local";
+
+/// Which run of the split-set lineage is resumed, and how far it delivered.
+#[derive(Clone, Copy, PartialEq)]
+enum SplitSetResume {
+    /// The held run itself.
+    HeldSource,
+    /// A failed descendant that never finished `pr_open`.
+    DescendantHeldStepPending,
+    /// A failed descendant that finished `pr_open` but not `pr_promote`.
+    DescendantPromotionPending,
+    /// A failed descendant whose only unfinished step delivers nothing.
+    DescendantHoldResolved,
+}
 
 fn run_isolated_test(test_name: &str) -> bool {
     const CHILD: &str = "ORBIT_TEST_RESUME_OWNERSHIP_CHILD";
@@ -112,6 +125,83 @@ impl Fixture {
         }
     }
 
+    /// Replace the fixture job's steps with the given `(id, action)` pairs.
+    /// The substitute worker never runs them; resume planning reads them.
+    fn set_job_steps(&self, steps: &[(&str, &str)]) {
+        let steps: String = steps
+            .iter()
+            .map(|(id, action)| {
+                format!(
+                    "    - id: {id}\n      spec:\n        type: deterministic\n        \
+                     action: {action}\n"
+                )
+            })
+            .collect();
+        std::fs::write(
+            self._root
+                .path()
+                .join(format!("home/.orbit/resources/jobs/{JOB}.yaml")),
+            format!(
+                "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {JOB}\nspec:\n  \
+                 state: enabled\n  steps:\n{steps}"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// Settle a running run as held on the `pr_open` quota.
+    fn hold_run(&self, run: &str) {
+        self.hold_run_for(run, DeliveryRefusal::ForgeObservationUnavailable);
+    }
+
+    /// Settle a running run as held on `refusal`.
+    fn hold_run_for(&self, run: &str, refusal: DeliveryRefusal) {
+        let now = Utc::now();
+        self.jobs
+            .complete_job_run_step(
+                run,
+                &orbit_store::contract::JobRunStepParams {
+                    lock_wait_ms: None,
+                    step_index: 1,
+                    target_type: orbit_types::workflow::JobTargetType::Activity,
+                    target_id: "diagnostic".into(),
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: Some(1),
+                    exit_code: None,
+                    agent_response_json: None,
+                    state: JobRunState::Held,
+                    error_code: Some(refusal.error_code().into()),
+                    error_message: Some("held by the fixture".into()),
+                },
+            )
+            .unwrap();
+        self.jobs
+            .finalize_job_run(run, JobRunState::Held, now, None)
+            .unwrap();
+    }
+
+    fn corrupt_run_state(&self, run: &str) {
+        let workspace = self.runtime.base().workspace_id().unwrap();
+        self.runtime
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .with_transaction(|tx| {
+                let changed = tx
+                    .connection()
+                    .execute(
+                        "UPDATE job_run_states SET pipeline_state_json='{' \
+                         WHERE workspace_id=?1 AND run_id=?2",
+                        rusqlite::params![workspace, run],
+                    )
+                    .map_err(|error| OrbitError::Store(error.to_string()))?;
+                assert_eq!(changed, 1, "{run} has a checkpoint to damage");
+                Ok(())
+            })
+            .unwrap();
+    }
+
     fn located(&self, location: ExecutionLocation) -> Arc<JobRuns> {
         self.jobs.with_execution_location(Some(location))
     }
@@ -149,6 +239,32 @@ impl Fixture {
 
     /// A failed run whose reused worktree checkpoint and stored input name `batch`.
     fn failed_run(&self, jobs: &JobRuns, task: &str, batch: &str, parent: Option<&str>) -> String {
+        let run = self.running_run(jobs, task, batch, parent);
+        jobs.finalize_job_run(&run, JobRunState::Failed, Utc::now(), Some(1u64))
+            .unwrap();
+        run
+    }
+
+    /// Every run id, and the task with its history.
+    fn runs_and_task(&self, task: &str) -> (Vec<String>, String) {
+        let runs = orbit_core::app::run::list_job_runs(&self.runtime, Default::default())
+            .unwrap()
+            .into_iter()
+            .map(|run| run.run_id)
+            .collect();
+        let stored = self.runtime.stored();
+        (
+            runs,
+            format!(
+                "{:?} {:?}",
+                task::get_task(stored, task).unwrap(),
+                task::get_task_history(stored, task).unwrap()
+            ),
+        )
+    }
+
+    /// The same run before it stops.
+    fn running_run(&self, jobs: &JobRuns, task: &str, batch: &str, parent: Option<&str>) -> String {
         let input = json!({
             "task_ids": [task],
             "job_run_id": batch,
@@ -179,8 +295,6 @@ impl Fixture {
         state.record_pipeline_output("worktree", worktree);
         jobs.write_run_state(&run.run_id, &state).unwrap();
         jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
-            .unwrap();
-        jobs.finalize_job_run(&run.run_id, JobRunState::Failed, Utc::now(), Some(1u64))
             .unwrap();
         run.run_id
     }
@@ -745,6 +859,7 @@ fn resume_handoff_admission_cases() {
                     status_decision: (note_kind == "typed").then(|| {
                         orbit_types::task::TaskDecision::RunTransition {
                             run_id: source.clone(),
+                            failure: None,
                         }
                     }),
                     ..Default::default()
@@ -1057,6 +1172,7 @@ fn resume_coupling_decodes_typed_and_legacy_history_and_governs_cleanup_ownershi
                 Some(valid_note),
                 Some(TaskDecision::RunTransition {
                     run_id: "retry".into(),
+                    failure: None,
                 }),
             )],
         ),
@@ -1360,4 +1476,840 @@ fn resume_coupling_decodes_typed_and_legacy_history_and_governs_cleanup_ownershi
         TaskStatus::Review,
         "review tasks remain untouched on resumed run failure"
     );
+}
+
+#[test]
+fn resume_refuses_blocked_task_overlapping_execution_claim_until_holder_finishes() {
+    if run_isolated_test(
+        "resume_ownership::resume_refuses_blocked_task_overlapping_execution_claim_until_holder_finishes",
+    ) {
+        return;
+    }
+    use orbit_store::contract::{
+        AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase,
+        ExecutionLocation as ClaimLocation,
+    };
+
+    let fx = Fixture::new();
+    let repo = fx._root.path().join("repo");
+    std::fs::write(repo.join("shared.rs"), "fn shared() {}\n").unwrap();
+    let holder = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Claim holder".into(),
+            description: "Holds a live execution claim on shared.rs.".into(),
+            acceptance_criteria: vec!["Holder completes.".into()],
+            plan: "1. Hold shared.rs.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::InProgress),
+            context_files: vec!["file:shared.rs".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let blocked_task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Blocked resume candidate".into(),
+            description: "Blocked by its own failed lineage run.".into(),
+            acceptance_criteria: vec!["Resumes after overlap clears.".into()],
+            plan: "1. Resume once holder finishes.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::Backlog),
+            context_files: vec!["file:shared.rs".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+
+    let local_jobs = fx.located(fx.local.clone());
+    let source = fx.failed_run(&local_jobs, &blocked_task, "placeholder", None);
+    let source_input = json!({
+        "task_ids": [blocked_task],
+        "job_run_id": source,
+        "completion": "done",
+    });
+    fx.stamp_input(&source, &source_input);
+    let mut source_state = PipelineState::new(source.clone(), JOB.into(), source_input);
+    let worktree = fx._root.path().join("worktree");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let worktree_output = json!({
+        "job_run_id": source,
+        "batch_id": source,
+        "workspace_path": worktree,
+        "task_ids": [blocked_task],
+    });
+    source_state.record_step(0, JobRunState::Success, Some(worktree_output.clone()), None);
+    source_state.record_pipeline_output("worktree", worktree_output);
+    fx.jobs.write_run_state(&source, &source_state).unwrap();
+    fx.bind(&blocked_task, &source);
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &blocked_task,
+            orbit_engine::TaskAutomationUpdate {
+                status: Some(TaskStatus::Blocked),
+                status_event: Some("pr_failure_handoff".into()),
+                status_note: Some(resume_handoff_note("pr_failure_handoff", &source)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    // Insert a live execution claim owned by another task on the same file.
+    let holder_run_id = "jrun-holder-overlap";
+    let claim = ExecutionClaim {
+        claim_id: "claim-resume-overlap".into(),
+        task_id: holder.id.clone(),
+        request_id: "req-resume-overlap".into(),
+        executed_on: ClaimLocation {
+            machine_id: LOCAL_MACHINE.into(),
+            machine_name: None,
+        },
+        run_context: AdmissionRunContext {
+            run_id: holder_run_id.into(),
+            job_name: JOB.into(),
+            machine_name: None,
+        },
+        footprint: vec!["file:shared.rs".into()],
+        reservation_id: "res-resume-overlap".into(),
+        reservation_expires_at: (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+        phase: ExecutionClaimPhase::Running,
+        repair: None,
+    };
+    let workspace_id = fx.runtime.base().workspace_id().unwrap();
+    let db_path = fx.runtime.base().global_root().join("orbit.db");
+    let connection = rusqlite::Connection::open(&db_path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
+             VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
+            rusqlite::params![
+                workspace_id,
+                claim.claim_id,
+                serde_json::to_string(&claim).unwrap(),
+                Utc::now().to_rfc3339()
+            ],
+        )
+        .unwrap();
+    drop(connection);
+
+    let runs_before = fx.jobs.list_job_runs(JOB).unwrap();
+    let source_state_before = fx.jobs.read_run_state(&source).unwrap().unwrap();
+    let task_before = task::get_task(fx.runtime.stored(), &blocked_task).unwrap();
+    let history_before = task::get_task_history(fx.runtime.stored(), &blocked_task).unwrap();
+    let artifacts_before = task::get_task_artifacts(fx.runtime.stored(), &blocked_task).unwrap();
+
+    // 1. Blocked task overlapping the live claim is refused before any run starts.
+    let error =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+            .expect_err("resume must refuse when a blocked task cannot be readmitted");
+    let OrbitError::JobValidation(message) = error else {
+        panic!("expected JobValidation refusal before run insert: {error}");
+    };
+    assert!(message.contains(&blocked_task), "{message}");
+    assert!(message.contains(&holder.id), "{message}");
+    assert!(message.contains(holder_run_id), "{message}");
+    assert!(
+        message.contains("Wait for the holding run to finish"),
+        "refusal must say what clears the overlap: {message}"
+    );
+    assert_eq!(
+        fx.jobs.list_job_runs(JOB).unwrap().len(),
+        runs_before.len(),
+        "no resumed or recovery run is inserted"
+    );
+    assert_eq!(
+        fx.jobs.read_run_state(&source).unwrap().unwrap(),
+        source_state_before,
+        "source run state is unchanged"
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &blocked_task).unwrap(),
+        task_before,
+        "task status and binding are unchanged"
+    );
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), &blocked_task).unwrap(),
+        history_before,
+        "task history is unchanged"
+    );
+    assert_eq!(
+        task::get_task_artifacts(fx.runtime.stored(), &blocked_task).unwrap(),
+        artifacts_before,
+        "task artifacts are unchanged"
+    );
+
+    // 2. A task already in `in_progress` (accepted by delivery steps) still
+    //    resumes even when the overlapping claim blocks recoupling/restamp.
+    let in_progress_task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Already in-progress resume candidate".into(),
+            description: "Already in a delivery-accepted status.".into(),
+            acceptance_criteria: vec!["Still resumes with overlap warning.".into()],
+            plan: "1. Resume while overlap exists.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::Backlog),
+            context_files: vec!["file:shared.rs".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let ip_source = fx.failed_run(&local_jobs, &in_progress_task, "placeholder", None);
+    let ip_input = json!({
+        "task_ids": [in_progress_task],
+        "job_run_id": ip_source,
+        "completion": "done",
+    });
+    fx.stamp_input(&ip_source, &ip_input);
+    let mut ip_state = PipelineState::new(ip_source.clone(), JOB.into(), ip_input);
+    let ip_worktree = json!({
+        "job_run_id": ip_source,
+        "batch_id": ip_source,
+        "workspace_path": worktree,
+        "task_ids": [in_progress_task],
+    });
+    ip_state.record_step(0, JobRunState::Success, Some(ip_worktree.clone()), None);
+    ip_state.record_pipeline_output("worktree", ip_worktree);
+    fx.jobs.write_run_state(&ip_source, &ip_state).unwrap();
+    fx.bind(&in_progress_task, &ip_source);
+    let ip_resumed =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &ip_source, Some("operator"), None)
+            .expect("an already in-progress task still resumes when overlap blocks reconciliation");
+    assert_eq!(
+        fx.jobs
+            .get_job_run(&ip_resumed.run_id)
+            .unwrap()
+            .unwrap()
+            .retry_source_run_id,
+        Some(ip_source),
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &in_progress_task)
+            .unwrap()
+            .status,
+        TaskStatus::InProgress
+    );
+
+    // 3. Once the holder claim clears, the exact same resume succeeds and
+    //    readmits the blocked task.
+    let connection = rusqlite::Connection::open(&db_path).unwrap();
+    connection
+        .execute(
+            "DELETE FROM task_coordination_rows WHERE workspace_id = ?1 AND row_id = ?2",
+            rusqlite::params![workspace_id, claim.claim_id],
+        )
+        .unwrap();
+    drop(connection);
+    let resumed =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+            .expect("resume succeeds once the holding execution claim finishes");
+    assert_eq!(
+        fx.jobs
+            .get_job_run(&resumed.run_id)
+            .unwrap()
+            .unwrap()
+            .retry_source_run_id,
+        Some(source.clone()),
+    );
+    let readmitted = task::get_task(fx.runtime.stored(), &blocked_task).unwrap();
+    assert_eq!(readmitted.status, TaskStatus::InProgress);
+    assert_eq!(readmitted.job_run_id.as_deref(), Some(source.as_str()));
+}
+
+#[test]
+fn resume_refuses_blocked_split_set_quota_hold_delivery_task_overlapping_execution_claim() {
+    if run_isolated_test(
+        "resume_ownership::resume_refuses_blocked_split_set_quota_hold_delivery_task_overlapping_execution_claim",
+    ) {
+        return;
+    }
+    split_set_quota_hold_resume(SplitSetResume::HeldSource);
+}
+
+#[test]
+fn resume_failed_descendant_readmits_split_set_quota_delivery_task() {
+    if run_isolated_test(
+        "resume_ownership::resume_failed_descendant_readmits_split_set_quota_delivery_task",
+    ) {
+        return;
+    }
+    split_set_quota_hold_resume(SplitSetResume::DescendantHeldStepPending);
+}
+
+#[test]
+fn resume_failed_descendant_keeps_the_quota_delivery_task_while_promotion_is_pending() {
+    if run_isolated_test(
+        "resume_ownership::resume_failed_descendant_keeps_the_quota_delivery_task_while_promotion_is_pending",
+    ) {
+        return;
+    }
+    split_set_quota_hold_resume(SplitSetResume::DescendantPromotionPending);
+}
+
+#[test]
+fn resume_after_checkpointed_pr_open_ignores_the_resolved_quota_hold() {
+    if run_isolated_test(
+        "resume_ownership::resume_after_checkpointed_pr_open_ignores_the_resolved_quota_hold",
+    ) {
+        return;
+    }
+    split_set_quota_hold_resume(SplitSetResume::DescendantHoldResolved);
+}
+
+/// Every run of a lineage goes back to the same delivery. So once one of them
+/// stopped at a task's hold, no other is resumed: not an earlier one, not a
+/// later one, not one beside it. A replay of the held run is a retry child
+/// too: it may run from the start, but it is not resumed either. A lineage
+/// that stopped for another reason is resumed as before.
+#[test]
+fn a_stop_at_a_task_hold_ends_the_resume_of_its_whole_lineage() {
+    if run_isolated_test(
+        "resume_ownership::a_stop_at_a_task_hold_ends_the_resume_of_its_whole_lineage",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    for refusal in [
+        DeliveryRefusal::TaskHeld,
+        DeliveryRefusal::ForgeObservationUnavailable,
+    ] {
+        let task = fx.task();
+        let first = fx.failed_run(&fx.jobs, &task, "batch", None);
+        let second = fx.failed_run(&fx.jobs, &task, "batch", Some(&first));
+        let held = fx.running_run(&fx.jobs, &task, "batch", Some(&second));
+        fx.hold_run_for(&held, refusal);
+        let after = fx.failed_run(&fx.jobs, &task, "batch", Some(&held));
+        let beside = fx.failed_run(&fx.jobs, &task, "batch", Some(&first));
+        fx.bind(&task, &after);
+        for source in [&first, &second, &held, &after, &beside] {
+            let observed =
+                orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, source);
+            if refusal == DeliveryRefusal::TaskHeld {
+                let before = fx.runs_and_task(&task);
+                let submitted = orbit_core::app::run::submit_resume_run(
+                    &fx.runtime,
+                    source,
+                    Some("operator"),
+                    None,
+                )
+                .expect_err("a run of a lineage that met a hold is not resumed")
+                .to_string();
+                assert_eq!(fx.runs_and_task(&task), before, "a refusal writes nothing");
+                for message in [observed.expect_err("the check says so too"), submitted] {
+                    assert!(
+                        message.contains(&held)
+                            && message.contains("cannot be resumed")
+                            && message.contains("--approve"),
+                        "{source}: {message}"
+                    );
+                }
+            } else {
+                observed.unwrap_or_else(|error| panic!("{source} stays resumable: {error}"));
+            }
+        }
+        if refusal != DeliveryRefusal::TaskHeld {
+            orbit_core::app::run::submit_resume_run(&fx.runtime, &first, Some("operator"), None)
+                .expect("a lineage that never met a hold is resumed");
+        }
+    }
+
+    // The later run stops after the resume of the first one was planned: the
+    // insert reads the lineage again and writes nothing.
+    for refusal in [
+        DeliveryRefusal::TaskHeld,
+        DeliveryRefusal::ForgeObservationUnavailable,
+    ] {
+        let task = fx.task();
+        let first = fx.failed_run(&fx.jobs, &task, "batch", None);
+        let later = fx.running_run(&fx.jobs, &task, "batch", Some(&first));
+        fx.bind(&task, &later);
+        let insert = |reuses_delivery| {
+            fx.jobs.insert_resume_job_run(
+                JOB,
+                2,
+                Utc::now(),
+                Some(json!({"task_ids": [task]})),
+                &first,
+                reuses_delivery,
+            )
+        };
+        assert!(matches!(
+            insert(true),
+            Err(OrbitError::ResumeRunInFlight { .. })
+        ));
+        fx.hold_run_for(&later, refusal);
+        let before = fx.runs_and_task(&task);
+        let planned = insert(true);
+        if refusal == DeliveryRefusal::TaskHeld {
+            let message = planned.expect_err("a stale plan is refused").to_string();
+            assert!(message.contains(&later), "{message}");
+            assert_eq!(fx.runs_and_task(&task), before, "a refusal writes nothing");
+            insert(false).expect("a source repair is a new delivery");
+        } else {
+            planned.expect("a stop for another reason stays resumable");
+        }
+    }
+
+    // A run that is gone may have been the one that stopped at the hold.
+    let task = fx.task();
+    let gone = fx.failed_run(&fx.jobs, &task, "batch", None);
+    let left = fx.failed_run(&fx.jobs, &task, "batch", Some(&gone));
+    fx.bind(&task, &left);
+    fx.jobs.delete_job_run(&gone).unwrap();
+    let refused =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &left, Some("operator"), None)
+            .expect_err("an incomplete lineage cannot rule out a hold")
+            .to_string();
+    assert!(
+        refused.contains(&gone) && refused.contains("has no record"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn resume_reads_an_unreadable_ancestor_only_when_it_may_hold_the_delivery() {
+    if run_isolated_test(
+        "resume_ownership::resume_reads_an_unreadable_ancestor_only_when_it_may_hold_the_delivery",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.set_job_steps(&[("worktree", "worktree_setup"), ("pr_open", "pr_open")]);
+
+    // A failed ancestor's row rules out a hold, so its checkpoint is not needed.
+    let task = fx.task();
+    let ancestor = fx.failed_run(&fx.jobs, &task, "batch-failed", None);
+    let descendant = fx.failed_run(&fx.jobs, &task, "batch-failed", Some(&ancestor));
+    fx.bind(&task, &descendant);
+    fx.corrupt_run_state(&ancestor);
+    orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, &descendant)
+        .expect("an unneeded unreadable ancestor keeps the check available");
+    orbit_core::app::run::submit_resume_run(&fx.runtime, &descendant, Some("operator"), None)
+        .expect("an unneeded unreadable ancestor does not block the resume");
+
+    // A held ancestor may record the delivery this resume still has to make.
+    let held_task = fx.task();
+    let held = fx
+        .jobs
+        .insert_job_run(
+            JOB,
+            1,
+            Utc::now(),
+            Some(json!({"task_ids": [held_task]})),
+            None,
+        )
+        .unwrap()
+        .run_id;
+    fx.jobs
+        .write_run_state(
+            &held,
+            &PipelineState::new(held.clone(), JOB.into(), json!({})),
+        )
+        .unwrap();
+    fx.jobs
+        .mark_job_run_running(&held, Utc::now(), std::process::id())
+        .unwrap();
+    fx.hold_run(&held);
+    let retry = fx.failed_run(&fx.jobs, &held_task, "batch-held", Some(&held));
+    fx.bind(&held_task, &retry);
+    fx.corrupt_run_state(&held);
+    let reason = orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, &retry)
+        .expect_err("a needed unreadable hold makes the check fail");
+    let error =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &retry, Some("operator"), None)
+            .expect_err("a needed unreadable hold refuses the resume");
+    for message in [reason, error.to_string()] {
+        assert!(message.contains(&held), "{message}");
+        assert!(message.contains("invalid pipeline_state_json"), "{message}");
+    }
+}
+
+fn split_set_quota_hold_resume(case: SplitSetResume) {
+    use orbit_store::contract::{
+        AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase,
+        ExecutionLocation as ClaimLocation,
+    };
+    use orbit_types::workflow::PrOpenGraphqlQuotaHold;
+
+    let fx = Fixture::new();
+    let last_step = match case {
+        SplitSetResume::DescendantPromotionPending => ("promote_tasks", "pr_promote"),
+        _ => ("notify", "sleep"),
+    };
+    fx.set_job_steps(&[
+        ("worktree", "worktree_setup"),
+        ("pr_open", "pr_open"),
+        last_step,
+    ]);
+    let repo = fx._root.path().join("repo");
+    std::fs::write(repo.join("shared.rs"), "fn shared() {}\n").unwrap();
+    std::fs::write(repo.join("sibling.rs"), "fn sibling() {}\n").unwrap();
+    let holder = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Claim holder".into(),
+            description: "Holds a live execution claim on shared.rs.".into(),
+            acceptance_criteria: vec!["Holder completes.".into()],
+            plan: "1. Hold shared.rs.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::InProgress),
+            context_files: vec!["file:shared.rs".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let input_task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Split-set input task".into(),
+            description: "Task named in input.task_ids on a split-set run.".into(),
+            acceptance_criteria: vec!["Untouched on pre-insert refusal.".into()],
+            plan: "1. Stay blocked until delivery overlap clears.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::Backlog),
+            context_files: vec!["file:sibling.rs".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let delivery_task = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Split-set delivery task".into(),
+            description: "Recorded only in pr_open_graphql_quota_hold.delivery_task_ids.".into(),
+            acceptance_criteria: vec!["Refused pre-insert while claim overlaps.".into()],
+            plan: "1. Readmit cleanly once claim clears.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::Backlog),
+            context_files: vec!["file:shared.rs".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+
+    // 1. Create held split-set Run 1 whose input names only `input_task` while
+    //    `pr_open_graphql_quota_hold.delivery_task_ids` carries `delivery_task`.
+    //    Insert through `fx.jobs` so Run 1 and resumed Run 2 share the runtime's
+    //    execution location (`task_coupled_to_run` matches machine IDs).
+    let now = Utc::now();
+    let reset_at = now + chrono::Duration::hours(1);
+    let source = fx
+        .jobs
+        .insert_job_run(JOB, 1, now, Some(json!({"task_ids": [input_task]})), None)
+        .unwrap()
+        .run_id;
+    let source_input = json!({
+        "task_ids": [input_task],
+        "job_run_id": source,
+        "completion": "done",
+    });
+    fx.stamp_input(&source, &source_input);
+    let worktree = fx._root.path().join("worktree");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let mut source_state = PipelineState::new(source.clone(), JOB.into(), source_input);
+    let worktree_output = json!({
+        "job_run_id": source,
+        "batch_id": source,
+        "workspace_path": worktree,
+        "task_ids": [input_task, delivery_task],
+    });
+    source_state.record_step(0, JobRunState::Success, Some(worktree_output.clone()), None);
+    source_state.record_pipeline_output("worktree", worktree_output);
+    source_state.pull_drain.pr_open_graphql_quota_hold = Some(PrOpenGraphqlQuotaHold {
+        reset_epoch_seconds: u64::try_from(reset_at.timestamp()).unwrap(),
+        held_at: now,
+        delivery_task_ids: vec![delivery_task.clone()],
+    });
+    fx.jobs.write_run_state(&source, &source_state).unwrap();
+    fx.jobs
+        .mark_job_run_running(&source, now, std::process::id())
+        .unwrap();
+    fx.hold_run(&source);
+    fx.bind(&input_task, &source);
+    fx.bind(&delivery_task, &source);
+
+    // 2. Resume Run 1 as Run 2 (recoupling both tasks to Run 2), then fail Run 2
+    //    so both tasks become `blocked` by Run 2 while `job_run_id` stays Run 1.
+    let child =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+            .expect("initial split-set quota-hold resume succeeds");
+    let delivery_after_child_resume =
+        task::get_task_history(fx.runtime.stored(), &delivery_task).unwrap();
+    assert_eq!(
+        delivery_after_child_resume.last().unwrap().decision,
+        Some(TaskDecision::ResumeCoupling {
+            owner_run_id: source.clone(),
+            resumed_run_id: child.run_id.clone(),
+        }),
+        "Run 2 must recouple the split-set delivery task"
+    );
+    // A worker seeds the reused checkpoints while clearing the old hold.
+    let mut child_state = source_state.clone();
+    child_state.run_id = child.run_id.clone();
+    child_state.pull_drain.pr_open_graphql_quota_hold = None;
+    if matches!(
+        case,
+        SplitSetResume::DescendantPromotionPending | SplitSetResume::DescendantHoldResolved
+    ) {
+        let pr_open = json!({"pr_number": "41"});
+        child_state.record_step(1, JobRunState::Success, Some(pr_open.clone()), None);
+        child_state.record_pipeline_output("pr_open", pr_open);
+    }
+    fx.jobs
+        .write_run_state(&child.run_id, &child_state)
+        .unwrap();
+    fx.jobs
+        .mark_job_run_running(&child.run_id, Utc::now(), std::process::id())
+        .unwrap();
+    orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+        &fx.runtime,
+        &child.run_id,
+        JobRunState::Failed,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .unwrap();
+    for tid in [&input_task, &delivery_task] {
+        let t = task::get_task(fx.runtime.stored(), tid).unwrap();
+        assert_eq!(t.status, TaskStatus::Blocked, "{tid}");
+        assert_eq!(t.job_run_id.as_deref(), Some(source.as_str()), "{tid}");
+        let hist = task::get_task_history(fx.runtime.stored(), tid).unwrap();
+        assert_eq!(
+            hist.iter()
+                .rev()
+                .find(|entry| entry.to_status == Some(TaskStatus::Blocked))
+                .and_then(TaskHistoryEntry::transition_run_id),
+            Some(child.run_id.as_str()),
+            "{tid} must be blocked by descendant Run 2"
+        );
+    }
+
+    // A lineage-owned task absent from the delivery hold must stay untouched.
+    let unrelated = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
+            title: "Unrelated lineage task".into(),
+            description: "Not admitted by this delivery.".into(),
+            acceptance_criteria: vec!["Remain unchanged.".into()],
+            plan: "1. Remain outside the delivery.".into(),
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Bug),
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    fx.bind(&unrelated, &source);
+    let unrelated_before = task::get_task(fx.runtime.stored(), &unrelated).unwrap();
+    let unrelated_history = task::get_task_history(fx.runtime.stored(), &unrelated).unwrap();
+    let holder_before = task::get_task(fx.runtime.stored(), &holder.id).unwrap();
+
+    // 3. Insert a live execution claim overlapping only `delivery_task`'s footprint.
+    let holder_run_id = "jrun-holder-split-overlap";
+    let claim = ExecutionClaim {
+        claim_id: "claim-resume-split-overlap".into(),
+        task_id: holder.id.clone(),
+        request_id: "req-resume-split-overlap".into(),
+        executed_on: ClaimLocation {
+            machine_id: LOCAL_MACHINE.into(),
+            machine_name: None,
+        },
+        run_context: AdmissionRunContext {
+            run_id: holder_run_id.into(),
+            job_name: JOB.into(),
+            machine_name: None,
+        },
+        footprint: vec!["file:shared.rs".into()],
+        reservation_id: "res-resume-split-overlap".into(),
+        reservation_expires_at: (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+        phase: ExecutionClaimPhase::Running,
+        repair: None,
+    };
+    let workspace_id = fx.runtime.base().workspace_id().unwrap();
+    let db_path = fx.runtime.base().global_root().join("orbit.db");
+    let connection = rusqlite::Connection::open(&db_path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
+             VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
+            rusqlite::params![
+                workspace_id,
+                claim.claim_id,
+                serde_json::to_string(&claim).unwrap(),
+                Utc::now().to_rfc3339()
+            ],
+        )
+        .unwrap();
+    drop(connection);
+
+    let runs_before = fx.jobs.list_job_runs(JOB).unwrap();
+    let source_state_before = fx.jobs.read_run_state(&source).unwrap().unwrap();
+    let delivery_before = task::get_task(fx.runtime.stored(), &delivery_task).unwrap();
+    let delivery_history_before =
+        task::get_task_history(fx.runtime.stored(), &delivery_task).unwrap();
+    let delivery_artifacts_before =
+        task::get_task_artifacts(fx.runtime.stored(), &delivery_task).unwrap();
+    let input_before = task::get_task(fx.runtime.stored(), &input_task).unwrap();
+    let input_history_before = task::get_task_history(fx.runtime.stored(), &input_task).unwrap();
+    let input_artifacts_before =
+        task::get_task_artifacts(fx.runtime.stored(), &input_task).unwrap();
+
+    let resume_source = if case == SplitSetResume::HeldSource {
+        &source
+    } else {
+        &child.run_id
+    };
+    if case == SplitSetResume::DescendantHoldResolved {
+        // The claim covers only a task no remaining step delivers.
+        orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, resume_source)
+            .expect("a resolved hold leaves the run resumable");
+        let resumed = orbit_core::app::run::submit_resume_run(
+            &fx.runtime,
+            resume_source,
+            Some("operator"),
+            None,
+        )
+        .expect("a resolved hold's delivery footprint does not block the retry");
+        assert_eq!(
+            task::get_task(fx.runtime.stored(), &delivery_task).unwrap(),
+            delivery_before
+        );
+        assert_eq!(
+            task::get_task_history(fx.runtime.stored(), &delivery_task).unwrap(),
+            delivery_history_before
+        );
+        let readmitted = task::get_task(fx.runtime.stored(), &input_task).unwrap();
+        assert_eq!(readmitted.status, TaskStatus::InProgress);
+        assert_eq!(
+            task::get_task_history(fx.runtime.stored(), &input_task)
+                .unwrap()
+                .last()
+                .unwrap()
+                .decision,
+            Some(TaskDecision::ResumeCoupling {
+                owner_run_id: source.clone(),
+                resumed_run_id: resumed.run_id,
+            })
+        );
+        return;
+    }
+    // Refuse before insertion while the delivery footprint is claimed.
+    let error =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, resume_source, Some("operator"), None)
+            .expect_err(
+                "resume must refuse pre-insert when quota-hold delivery task overlaps claim",
+            );
+    let OrbitError::JobValidation(message) = error else {
+        panic!("expected JobValidation refusal before run insert: {error}");
+    };
+    assert!(message.contains(&delivery_task), "{message}");
+    assert!(message.contains(&holder.id), "{message}");
+    assert!(message.contains(holder_run_id), "{message}");
+    assert!(
+        message.contains("Nothing was changed."),
+        "refusal must happen pre-insert: {message}"
+    );
+    assert!(
+        message.contains("Wait for the holding run to finish"),
+        "{message}"
+    );
+    assert_eq!(
+        fx.jobs.list_job_runs(JOB).unwrap().len(),
+        runs_before.len(),
+        "no spurious run is inserted"
+    );
+    assert_eq!(
+        fx.jobs.read_run_state(&source).unwrap().unwrap(),
+        source_state_before,
+        "source run state is unchanged"
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &delivery_task).unwrap(),
+        delivery_before
+    );
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), &delivery_task).unwrap(),
+        delivery_history_before
+    );
+    assert_eq!(
+        task::get_task_artifacts(fx.runtime.stored(), &delivery_task).unwrap(),
+        delivery_artifacts_before
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &input_task).unwrap(),
+        input_before,
+        "sibling task must not be readmitted before the pre-insert guard rejects delivery task"
+    );
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), &input_task).unwrap(),
+        input_history_before
+    );
+    assert_eq!(
+        task::get_task_artifacts(fx.runtime.stored(), &input_task).unwrap(),
+        input_artifacts_before
+    );
+
+    // 5. Once the overlapping claim clears, resuming Run 1 succeeds and readmits both tasks.
+    let connection = rusqlite::Connection::open(&db_path).unwrap();
+    connection
+        .execute(
+            "DELETE FROM task_coordination_rows WHERE workspace_id = ?1 AND row_id = ?2",
+            rusqlite::params![workspace_id, claim.claim_id],
+        )
+        .unwrap();
+    drop(connection);
+    let resumed =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, resume_source, Some("operator"), None)
+            .expect("resume succeeds once the holding execution claim clears");
+    assert_eq!(
+        fx.jobs
+            .get_job_run(&resumed.run_id)
+            .unwrap()
+            .unwrap()
+            .retry_source_run_id,
+        Some(resume_source.clone()),
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &unrelated).unwrap(),
+        unrelated_before
+    );
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), &unrelated).unwrap(),
+        unrelated_history
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &holder.id).unwrap(),
+        holder_before
+    );
+    for tid in [&input_task, &delivery_task] {
+        let readmitted = task::get_task(fx.runtime.stored(), tid).unwrap();
+        assert_eq!(readmitted.status, TaskStatus::InProgress, "{tid}");
+        assert_eq!(
+            readmitted.job_run_id.as_deref(),
+            Some(source.as_str()),
+            "{tid}"
+        );
+        let hist = task::get_task_history(fx.runtime.stored(), tid).unwrap();
+        assert_eq!(
+            hist.last().unwrap().decision,
+            Some(TaskDecision::ResumeCoupling {
+                owner_run_id: source.clone(),
+                resumed_run_id: resumed.run_id.clone(),
+            }),
+            "{tid}"
+        );
+    }
 }

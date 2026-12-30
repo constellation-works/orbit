@@ -3,6 +3,7 @@ use orbit_engine::PrConfig;
 use orbit_types::identity::Crew;
 
 use crate::base::actor::ActorIdentity;
+use crate::base::config::unlocked::UnlockedContextPaths;
 
 /// Minutes before a scheduled shutdown when new unattended admissions hold:
 /// long enough for work admitted now to finish, short enough that a reboot
@@ -77,7 +78,7 @@ pub(crate) struct DeliveryRuntimeSettings {
 
 /// Workspace path filters, context-lock modes and generated paths.
 pub(crate) struct PathPolicySettings {
-    pub(crate) unlocked_context_paths: crate::base::config::unlocked::UnlockedContextPaths,
+    pub(crate) unlocked_context_paths: UnlockedContextPaths,
     pub(crate) footprint_lock_modes: orbit_common::fs::lock_mode::FootprintLockModes,
     pub(crate) unlocked_path_validation_commands: Vec<String>,
     pub(crate) post_sync_check_commands: Vec<String>,
@@ -176,7 +177,7 @@ pub struct OrbitRuntimeSettings {
     tag_label_requirements: orbit_types::task::TagLabelRequirements,
     /// `workflow.unlocked_context_paths`: declared context that takes no
     /// context lock.
-    unlocked_context_paths: crate::base::config::unlocked::UnlockedContextPaths,
+    unlocked_context_paths: UnlockedContextPaths,
     /// `workflow.lock_modes`: the paths where a footprint overlap is shared
     /// rather than blocking.
     footprint_lock_modes: orbit_common::fs::lock_mode::FootprintLockModes,
@@ -372,7 +373,7 @@ impl OrbitRuntimeSettings {
         &self.review_skip_tags
     }
 
-    pub fn unlocked_context_paths(&self) -> &crate::base::config::unlocked::UnlockedContextPaths {
+    pub fn unlocked_context_paths(&self) -> &UnlockedContextPaths {
         &self.unlocked_context_paths
     }
 

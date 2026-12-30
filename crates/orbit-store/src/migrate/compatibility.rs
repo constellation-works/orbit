@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::driver::sqlite::host::ledger;
 use crate::driver::sqlite::task_index;
+use crate::migrate::layout;
 
 /// What upgrade admission compares against the live participants: the store
 /// schema, task registry and workspace layout ledgers, and every feature
@@ -20,7 +21,7 @@ pub fn compiled_compatibility() -> CompatibilityIdentity {
     CompatibilityIdentity {
         store_schema: ledger::schema_compatibility(),
         task_registry: task_index::registry_compatibility(),
-        workspace_layout: crate::migrate::layout::layout_compatibility(),
+        workspace_layout: layout::layout_compatibility(),
         features,
         feature_floors,
     }

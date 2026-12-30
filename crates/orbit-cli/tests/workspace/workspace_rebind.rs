@@ -17,6 +17,8 @@ use std::path::Path;
 use std::process::Output;
 use tempfile::tempdir;
 
+use crate::git_repo::SeededRepo;
+
 const WORKSPACE: &str = "rebind-observe";
 
 const RECOVERY: &str = "interrupted checkout rebind needs recovery";
@@ -33,9 +35,7 @@ fn observational_open_refuses_a_pending_checkout_rebind_until_recovery() {
     let home = temp.path().join("home");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&repo)
-        .readme("# rebind observe\n")
-        .build();
+    SeededRepo::new(&repo).readme("# rebind observe\n").build();
     crate::git_repo::run(&repo, &["config", "maintenance.auto", "false"]);
     crate::git_repo::run(
         &repo,
@@ -208,7 +208,7 @@ fn torn_rebind_retry_survives_registry_normalization() {
     let home = temp.path().join("home");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&repo)
+    SeededRepo::new(&repo)
         .readme("# rebind normalization\n")
         .build();
     crate::git_repo::run(&repo, &["config", "maintenance.auto", "false"]);
@@ -413,7 +413,7 @@ fn rebind_falls_back_to_legacy_worktree_listing_on_old_git() {
     let home = temp.path().join("home");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&repo)
+    SeededRepo::new(&repo)
         .readme("# rebind legacy git\n")
         .build();
     crate::git_repo::run(&repo, &["config", "maintenance.auto", "false"]);
@@ -591,9 +591,7 @@ fn rebind_preserves_worktree_listing_timeout_error_class() {
     let home = temp.path().join("home");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&home).expect("home");
-    crate::git_repo::SeededRepo::new(&repo)
-        .readme("# rebind timeout\n")
-        .build();
+    SeededRepo::new(&repo).readme("# rebind timeout\n").build();
     crate::git_repo::run(&repo, &["config", "maintenance.auto", "false"]);
     crate::git_repo::run(
         &repo,

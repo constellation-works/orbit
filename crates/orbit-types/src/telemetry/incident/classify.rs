@@ -508,6 +508,18 @@ fn is_delivery_outcome(message: &str) -> bool {
             || is_required_check
             || is_owed_hosted_check_requeue(reason, CANDIDATE_OUTCOME, REQUEUE_OUTCOME);
     }
+    // [ORB-42892] A source repair whose retained local branch moved is an
+    // operator decision: `candidate_resume` holds the run
+    // (`DeliveryRefused` with `SourceRepairDecision`) and the audit row keeps
+    // only this refusal text. Match the whole reason, not a prefix, so other
+    // `source repair refused:` integrity or authority failures, and this text
+    // with extra detail, stay unexpected.
+    const RETAINED_BRANCH_MOVED_REASON: &str = "source repair refused: retained local branch moved";
+    if anchored_refusal(message, "candidate_resume")
+        .is_some_and(|reason| reason.trim_end() == RETAINED_BRANCH_MOVED_REASON)
+    {
+        return true;
+    }
     let Some(reason) = refusal(message, "pr_complete") else {
         return false;
     };
@@ -550,8 +562,12 @@ fn is_delivery_outcome(message: &str) -> bool {
 /// anchored at the refusal's start (past the `execution failed: ` wrapper), so
 /// the sentence quoted inside another failure's text does not match. Recovery may
 /// append the original error, or a CI retry diagnostic, after the sentence; the
-/// hold stands either way.
+/// hold stands either way. Also matches the wrapped `handoff_land` `failed:`
+/// shape emitted before `CompletionBudgetExpired` propagated past `stop_on`.
 fn is_completion_deadline_hold(message: &str) -> bool {
+    if is_handoff_land_completion_deadline_failure(message) {
+        return true;
+    }
     let message = message.trim_start();
     let message = message
         .strip_prefix("execution failed: ")
@@ -572,6 +588,34 @@ fn is_completion_deadline_hold(message: &str) -> bool {
                     || tail.starts_with("; original error before recovery: ")
                     || tail.starts_with("; ci retry diagnostic: ")
             })
+}
+
+/// True when `message` is the anchored `handoff_land` `failed:` wrapper over
+/// `CompletionBudgetExpired` (past leading `execution failed: ` /
+/// `v2 job dispatch: ` wrappers only), with or without backticks around
+/// `handoff_land`. Quoted copies after another failure's prefix or inside
+/// `stderr tail:` stay unexpected.
+fn is_handoff_land_completion_deadline_failure(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    while let Some(tail) = rest
+        .strip_prefix("execution failed: ")
+        .or_else(|| rest.strip_prefix("v2 job dispatch: "))
+    {
+        rest = tail.trim_start();
+    }
+    let Some(failure) = rest.strip_prefix("deterministic action ") else {
+        return false;
+    };
+    let Some((action, reason)) = failure.split_once(" failed: ") else {
+        return false;
+    };
+    if !matches!(action, "handoff_land" | "`handoff_land`") {
+        return false;
+    }
+    reason
+        .trim_start()
+        .strip_prefix("execution failed: handoff_land: execution failed: ")
+        .is_some_and(|tail| tail.trim() == COMPLETION_DEADLINE_REASON)
 }
 
 /// True when the message is the deferred-footprint hold: a resumed published

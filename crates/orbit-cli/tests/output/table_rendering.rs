@@ -20,8 +20,9 @@
 //! pipe — and the one-line-per-record invariant is the same in both.
 
 use assert_cmd::cargo::cargo_bin_cmd;
+use chrono::{Duration, Utc};
 use orbit_common::test_env;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use serde_json::{Value, json};
 use std::io::Write as _;
 use std::process::Output;
@@ -29,6 +30,7 @@ use std::process::Output;
 use crate::output::attention;
 use crate::output::common::color;
 use crate::output::common::render;
+use crate::output::common::timestamp::short_utc_str;
 use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
 use crate::task_workspace::{TaskSeed, TestWorkspace};
 
@@ -222,6 +224,96 @@ fn shortened_cli_tables_print_a_hint_only_in_terminal_table_mode() {
     );
     assert_has("writable stderr", &stdout, &["Terminal tables"]);
     assert_lacks("writable stderr", &stdout, &[SHORTENING_HINT]);
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_failure_table_keeps_recorded_at_and_json_keeps_the_full_stamp() {
+    let workspace = workspace();
+    let recorded_at = Utc::now() - Duration::days(400);
+    let task_id = "TASK-FIXTURE-TIMESTAMP";
+    let check = "CI / Test (shard 1)";
+    let signature = concat!(
+        "the integration test failed while collecting ",
+        "a long diagnostic record"
+    );
+    let mut seed = workspace.task_seed("CI failure timestamp fixture");
+    seed.history.push(TaskHistoryEntry {
+        actor: None,
+        at: recorded_at,
+        by: "fixture".into(),
+        event: "ci_failure_recorded".into(),
+        note: Some(
+            json!({
+                "schema_version": 1,
+                "task_id": task_id,
+                "head_sha": "a".repeat(40),
+                "pr_number": null,
+                "producing_run_id": null,
+                "check": check,
+                "signature": signature,
+                "class": "unknown",
+                "landing_class": "unknown",
+                "evidence": "the rerun passed"
+            })
+            .to_string(),
+        ),
+        from_status: None,
+        to_status: None,
+        operation_id: None,
+        decision: None,
+        surface: None,
+        caller: None,
+    });
+    seed.history.push(TaskHistoryEntry {
+        actor: None,
+        at: recorded_at + Duration::minutes(1),
+        by: "fixture".into(),
+        event: "ci_failure_reclassified".into(),
+        note: Some(
+            json!({
+                "schema_version": 1,
+                "head_sha": "a".repeat(40),
+                "check": check,
+                "from": "unknown",
+                "to": "infrastructure",
+                "evidence": "the base branch failed the same check"
+            })
+            .to_string(),
+        ),
+        from_status: None,
+        to_status: None,
+        operation_id: None,
+        decision: None,
+        surface: None,
+        caller: None,
+    });
+    workspace.seed_tasks(&[seed]);
+
+    let json = document(&workspace, "agent ci-failures --window 500d --json");
+    let raw = recorded_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    assert_eq!(json["records"][0]["recorded_at"], raw);
+    assert_eq!(json["records"][0]["class"], "infrastructure");
+
+    let (table, _) = terminal(
+        &workspace,
+        "agent ci-failures --window 500d --format table",
+        "80",
+    );
+    let row = table
+        .lines()
+        .find(|line| line.contains(task_id))
+        .expect("CI failure row");
+    let short = short_utc_str(&raw);
+    assert!(row.trim_start().starts_with(&short), "{row:?}");
+    assert!(
+        row.contains('…'),
+        "wide flexible columns were not squeezed: {row:?}"
+    );
+    assert!(
+        !row.contains(&raw),
+        "raw timestamp leaked into table: {row:?}"
+    );
 }
 
 /// Attention keeps its repair command beside the reason at narrow terminal
@@ -847,7 +939,7 @@ fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
 }
 
 /// Narrow terminals drop per-term counts (then interval and crews) from
-/// `orbit agents scorecard` while keeping every row's model and effort intact
+/// `orbit agent scorecard` while keeping every row's model and effort intact
 /// and distinguishable; plain, JSON and NDJSON retain the full payload.
 #[test]
 fn agents_scorecard_keeps_row_names_visible_at_narrow_terminal_widths() {
@@ -1267,7 +1359,7 @@ fn enveloped_lists_format_ndjson_streams_one_record_per_row() {
         ("run profiles", &["profiles"]),
         ("decision list", &["requests"]),
         ("experiment list", &["experiments"]),
-        ("agents ci-failures", &["records"]),
+        ("agent ci-failures", &["records"]),
         ("resident list", &["mandates", "seats"]),
         ("task locks list", &["by_task", "by_reservation"]),
         ("tool list --role agent", &["tools"]),
@@ -1687,7 +1779,7 @@ fn render_attention_ref_priority_child() {
         "cursor": {"next": "atc1.x"},
         "degraded": []
     });
-    let output = crate::output::attention::envelope_output(envelope).expect("envelope");
+    let output = attention::envelope_output(envelope).expect("envelope");
     writeln!(std::io::stdout(), "BEGIN_ATTENTION_REF").expect("start marker");
     render::emit(output, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stdout(), "END_ATTENTION_REF").expect("end marker");
@@ -1820,7 +1912,7 @@ fn render_overflow_child() {
 }
 
 /// The scorecard fixture's `(stdout, stderr)` rendered through the production
-/// `agents scorecard` table builder at the requested mode or width.
+/// `agent scorecard` table builder at the requested mode or width.
 fn render_scorecard_fixture(case: &str) -> (String, String) {
     let output = run_child(
         "table_rendering::render_scorecard_child",

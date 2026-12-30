@@ -8,8 +8,9 @@ use super::support::{complete_list, unreadable};
 use super::workflow::gate_passed;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
-use crate::executor::automation::vcs::operations::failed_workflow;
 use crate::executor::automation::vcs::operations::input::{number, required_string, text};
+use crate::executor::automation::vcs::operations::read_reset::SnapshotWaits;
+use crate::executor::automation::vcs::operations::{failed_workflow, read_reset};
 
 /// Observe the reserved attempt and all current gates before any completion.
 /// A missing gate is never inferred to pass from the PR's CLEAN state.
@@ -21,18 +22,15 @@ pub(in crate::executor::automation::vcs::operations) fn observe(
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let deadline = Deadline::from_input(input)?;
-    crate::executor::automation::vcs::operations::read_reset::read_through_throttles(
-        process_env,
-        deadline,
-        workspace,
-        |pass| observe_once(process_env, input, pass),
-    )
+    read_reset::read_through_throttles(process_env, deadline, workspace, |pass| {
+        observe_once(process_env, input, pass)
+    })
 }
 
 fn observe_once(
     process_env: &dyn VcsEnvironment,
     input: &Value,
-    pass: &crate::executor::automation::vcs::operations::read_reset::SnapshotWaits,
+    pass: &SnapshotWaits,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let evidence: PrInfrastructureEvidence = serde_json::from_value(input["evidence"].clone())

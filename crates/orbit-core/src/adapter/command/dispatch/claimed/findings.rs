@@ -46,7 +46,7 @@ pub(super) fn execute_findings_read(
     path: &str,
     session: ToolSessionContext,
 ) -> Result<Value, OrbitError> {
-    owner::accept_task_fields(object, &["id", "path", "model"])?;
+    owner::accept_artifact_get_fields(object)?;
     require_claimed_task(object, binding)?;
     if object.get("path").and_then(Value::as_str) != Some(path) {
         return Err(denied(&format!(

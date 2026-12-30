@@ -3,6 +3,7 @@ use orbit_core::Core;
 use orbit_core::app::config::{Command, Outcome, exec};
 
 use crate::command::{CommandOut, ExecuteCore};
+use crate::output::config;
 
 #[derive(Args)]
 pub struct ConfigKeysArgs {}
@@ -12,6 +13,6 @@ impl ExecuteCore for ConfigKeysArgs {
         let Outcome::Keys(catalog) = exec(core, Command::Keys)? else {
             unreachable!("config keys returned an unrelated outcome");
         };
-        Ok(crate::output::config::keys_payload(catalog).into())
+        Ok(config::keys_payload(catalog).into())
     }
 }

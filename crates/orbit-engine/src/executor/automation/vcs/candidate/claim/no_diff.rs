@@ -30,6 +30,7 @@ use crate::executor::automation::vcs::commit::{
     NO_DIFF_EXPECTED_SKIP, claimed_clean_base_checkpoint, verify_clean_tree_handoff,
     verify_clean_tree_handoff_at_revision,
 };
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::revision;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, git_output, resolve_worktree_start_point,
@@ -284,7 +285,7 @@ pub fn observe_no_diff_candidate<H: RunLifecycle + HostEnvironment + ?Sized>(
         workspace,
         &base_ref,
     )?;
-    let contained = crate::executor::automation::vcs::git::is_ancestor(
+    let contained = git::is_ancestor(
         &host.run_settings().execution.delivery,
         workspace,
         &submitted.base.commit,

@@ -87,7 +87,9 @@ lifecycle:
 - `in-progress` — actively being worked on.
 - `review` — implementation complete; awaiting review/merge.
 - `done` — accepted and closed. Terminal: reopening requires a human
-  operator to use `task update --force`.
+  operator to use `task update --force`, or `POST /api/tasks/{id}/reopen` to
+  take back their own dashboard close (which returns it to `review` and holds
+  it until their next status change).
 - `blocked` — temporarily paused (waiting on a dependency or decision).
 - `archived` — soft-deleted. Terminal: restoration requires a human
   operator to use `task update --force`.
@@ -135,9 +137,23 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
   `review` -> `done`. The transition is chosen from the current status, so it
   cannot be combined with field edits or an explicit `--status`; `--note` is
   recorded on that status history entry.
+- A task in `review` closes as `done` only when something landed for it: a
+  landing record in its history, a linked pull request merged into its landing
+  branch, or a commit on that branch, as last fetched, that names the task.
+  Otherwise the write is refused, and says whether nothing landed or the
+  landing is not known because the forge or the branch could not be read.
+  - Land the change first. If the task lands nothing, give the reason with
+    `--lands-nothing <reason>` (`lands_nothing` on `orbit.task.update`); it also
+    goes with `--approve` and `--force`, and task history keeps it.
+  - Not asked: `no-diff-expected` tasks, records tagged `orchestration` or
+    `resident`, decision and act requests, and Orbit's own completions.
+  - A guarded review with `complete` and `orbit task recover-claim --status
+    done` take no reason. Record the verdict without `complete`, or recover the
+    claim to `review`, then close the task with the reason.
+  - The dashboard asks in its close dialog instead, and records the answer.
 - `--status` on a task assigned to a human crew takes any status directly, with
   no plan, evidence or review and no `--force`; task history records it as a
-  human-crew bypass. Such a task needs `--force` only to leave `done` or
+  human-crew bypass. Closing it from `review` still needs a landing or a reason. Such a task needs `--force` only to leave `done` or
   `archived`. For a target other than `done`, a run-owned refusal can be retried
   with `--force`; the dashboard asks before retrying.
   - That retry records a normal `forced` event, without the human-crew bypass
@@ -158,9 +174,15 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
 - `--delivery-pr <number>` with `--delivery-head <full commit>` links a pull
   request opened by hand as the task's delivery, alone or with
   `--status review`. `orbit.task.update` takes the same `delivery_pr` and
-  `delivery_head`. Only an operator may link: their own command, or a session
-  served with `orbit mcp serve --operator`; any other caller gets
-  `capability_denied`.
+  `delivery_head`; `delivery_reading` records where that head's reading is.
+- Only an operator may link (their own command, or a session served with
+  `orbit mcp serve --operator`), or, where the owner host sets
+  `machine.delivery.agent_link`, an agent session that reports its agent and
+  model, which gains nothing else. Any other caller gets `capability_denied`.
+- A session's link is no review and never replaces an operator's. Its merge
+  closes the task only when the link was written while the pull request was
+  open (else `not_approved`), and no `completion.hold` rule, task hold, open
+  decision or missing required review stands (else `approval_insufficient`).
 - An update that links cannot also set the description, acceptance criteria or
   `job_run_id`, or attach artifacts: Orbit refuses it and writes nothing. Make
   that change first, then link in a second update.

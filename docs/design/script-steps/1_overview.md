@@ -139,7 +139,7 @@ bullet was rechecked at `d10fae79b`).
 
 ### The gap
 
-Daniel wants routines to run scripts, and wants a job to mix script steps with agent
+The owner wants routines to run scripts, and wants a job to mix script steps with agent
 and deterministic steps so that one job can be a whole pipeline (2026-10-27). Example:
 an agent step builds something, `package.sh` packages it, and a deterministic step
 uploads the result, with outputs flowing from step to step.

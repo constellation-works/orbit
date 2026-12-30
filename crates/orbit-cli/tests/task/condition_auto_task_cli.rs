@@ -90,9 +90,8 @@ fn a_task_edge_files_one_stamped_task_and_explain_tracks_it() {
 
     let preview = fixture.json(&[
         "auto-task",
-        "toggle",
+        "enable",
         "release-followup",
-        "on",
         "--dry-run",
         "--json",
     ]);
@@ -104,7 +103,7 @@ fn a_task_edge_files_one_stamped_task_and_explain_tracks_it() {
         "a dry run enables nothing: {shown}"
     );
 
-    fixture.json(&["auto-task", "toggle", "release-followup", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "release-followup", "--json"]);
     let first = tick(&fixture, "release-followup");
     assert_eq!(first["action"], "condition", "{first}");
     assert!(minted(&fixture, "release-followup").is_empty());
@@ -150,9 +149,9 @@ fn a_task_edge_files_one_stamped_task_and_explain_tracks_it() {
     assert_eq!(matched["arm"], "fired");
 
     // Disabling and re-enabling keeps `self` and the subject's fired state.
-    fixture.json(&["auto-task", "toggle", "release-followup", "off", "--json"]);
+    fixture.json(&["auto-task", "disable", "release-followup", "--json"]);
     tick(&fixture, "release-followup");
-    fixture.json(&["auto-task", "toggle", "release-followup", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "release-followup", "--json"]);
     tick(&fixture, "release-followup");
     assert_eq!(minted(&fixture, "release-followup").len(), 1);
     let explained = fixture.json(&["automation", "explain", "release-followup", "--json"]);
@@ -182,7 +181,7 @@ fn excess_matches_refuse_enable_and_a_storm_stall_clears_only_by_an_operator() {
         tag(&fixture, id, "storm");
     }
     fixture
-        .command(&["auto-task", "toggle", "storm", "on", "--json"])
+        .command(&["auto-task", "enable", "storm", "--json"])
         .assert()
         .failure();
     let shown = fixture.json(&["auto-task", "show", "storm", "--json"]);
@@ -191,7 +190,7 @@ fn excess_matches_refuse_enable_and_a_storm_stall_clears_only_by_an_operator() {
     for id in &tasks {
         tag(&fixture, id, "calm");
     }
-    fixture.json(&["auto-task", "toggle", "storm", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "storm", "--json"]);
     tick(&fixture, "storm");
     for id in &tasks {
         tag(&fixture, id, "storm");
@@ -257,7 +256,7 @@ fn explain_uses_durable_subjects_beyond_tracking_sample() {
         "tracked-sample",
         json!({"scope": "task", "when": "'tracked' in task.tags", "max_matches": 21, "for_minutes": 60}),
     );
-    fixture.json(&["auto-task", "toggle", "tracked-sample", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "tracked-sample", "--json"]);
     tick(&fixture, "tracked-sample");
 
     let db = rusqlite::Connection::open(fixture.root.join("orbit.db")).unwrap();

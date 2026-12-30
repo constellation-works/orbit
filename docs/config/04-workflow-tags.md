@@ -54,7 +54,7 @@ That is the default list. A tag applies only while every path the candidate chan
 
 ### Who can set the tags
 
-Only filing a task, or an operator update, can add either tag. An agent's update is refused when it adds one, including the implementer's own update during its run. So is an update from a caller that Orbit cannot identify as the operator, such as a script without `ORBIT_OPERATOR=1` or a dashboard without an operator session. Removing a tag is always allowed.
+Only filing a task, or an operator update, can add either tag. An agent's update is refused when it adds one, including the implementer's own update during its run. So is an update from a caller that Orbit cannot identify as the operator, such as a script without `ORBIT_OPERATOR=1` or a dashboard without an operator session. These tags do not by themselves restrict removal. If either is also listed in `workflow.approval_hold_tags`, that setting still prevents a non-operator from removing it while the task is proposed; see [Hold proposals for a person](#hold-proposals-for-a-person).
 
 Orbit treats each of these as that agent, even when the server process has no agent environment:
 
@@ -144,7 +144,7 @@ Mapped tags match trimmed and ignoring case. A workspace mapping overrides the g
 
 ### Who can set a mapped tag
 
-The same rule as `skip-review` holds. Only filing a task, including an auto-task definition, or an operator update may add one. An agent's update that adds one is refused. Removal is always allowed.
+The same rule as `skip-review` holds. Only filing a task, including an auto-task definition, or an operator update may add one. An agent's update that adds one is refused, even if the tag is also listed in `workflow.approval_hold_tags`. The review-skip rule by itself does not restrict removal. If the tag is also an approval hold, a non-operator cannot remove it from a proposed task; see [Hold proposals for a person](#hold-proposals-for-a-person).
 
 The built-in `skip-review` and `skip-validation` tags keep their behaviour and cannot be remapped.
 
@@ -445,13 +445,21 @@ Approve it. The tag can stay: a task in the backlog is not affected, and a drain
 
 Any approval that does not come from a drain, a CI sweep, a resident or an act council works as before.
 
+### Add a listed tag
+
+The approval-hold setting itself does not restrict adding a listed tag. If that tag is also a built-in light-delivery tag or a mapped review-skip tag, the separate review-skip rule refuses an agent update that adds it. Filing a task and operator updates can add it.
+
+### Remove a listed tag
+
+Only an operator can remove a listed tag from a `proposed` task, with an operator task update or on the dashboard. Every non-operator write is refused if it removes the tag, replaces the tag list without it or combines removal with a start. This still applies when the tag is also a built-in or mapped review-skip tag: those rules do not weaken the proposal hold. In other task statuses, the approval-hold removal guard does not apply.
+
 ### What the hold does
 
 - **Reported by name.** `orbit run readiness` and the drain's report hold the task as `approval_hold_tag`, with the tag and what releases it. Another hold can be reported instead: an open plugin decision (`decision_pending`), a human crew (`human_crew`), or the `no-drain` or `no-auto-approve` opt-out (the tag's name).
 - **Still assessed.** A drain sends no pilot for a held proposal. The task-pilot routine and an explicit pilot assess it as usual.
 - **Low in `orbit attention`.** A pilot warning on a held proposal has `detail.held: true`.
 - **Outside every resident right.** A resident cannot approve or start the proposal or remove the tag, even with `promote_held`. A task with a listed tag also keeps its `accept_shortfall` and `archive_superseded` with the operator. `security` and `design` stay excluded there when the list is empty.
-- **Yours as an act.** An [act](13-operations.md#the-approval-table) that would approve the proposal, move it elsewhere or remove the tag waits for your press, whatever the approval table says. This holds for `no-drain` and `no-auto-approve` too.
+- **Yours as an act.** An [act](13-operations.md#the-approval-table) that would approve the proposal or move it elsewhere waits for your press, whatever the approval table says. An act that would remove a listed tag is refused, even after the press: remove it with `orbit task update` or on the dashboard. A proposal held by `no-drain` or `no-auto-approve` waits for your press the same way, and so does an act that would remove either of them.
 - **Short in the pull request.** The PR carries the title, the execution summary and the check results, not the description, the criteria or the review's findings. See [Keep a held task's text off the pull request](12-delivery.md#keep-a-held-tasks-text-off-the-pull-request).
 - **Not closed on its own.** Orbit archives a verified-as-fixed finding only when no listed tag is on it.
 
@@ -499,6 +507,21 @@ To read the hold, use `orbit task show`, or `orbit.task.show`. `orbit.task.list`
 - **Outside resident held promotion.** The `promote_held` right applies to eligible `no-auto-approve` proposals. A `no-drain` proposal, or one [held by its tag](#hold-proposals-for-a-person), stays outside that right.
 - **Explicit dispatch still works.** `orbit run ship <id>` runs it. An agent or human can also claim it to `in-progress` and deliver it by hand.
 
+### What a hold does to a delivery that already runs
+
+A recorded hold, one with a reason and a release condition, also stops the merge. A bare `no-drain` tag does not.
+
+- **The work goes on until its merge.** Orbit prepares the merge, then reads the hold one last time, directly before it sends the merge or moves the base branch. This holds for a run's own completion, the owner's landing, `orbit.workflow` land, a landing answer to a decision request, and local delivery. A batch waits when any of its tasks is held.
+- **Nobody is exempt.** A person who lands the task is refused too. The refusal names the reason, the release condition, who set the hold and the command that releases it.
+- **The wait has no end of its own.** The run or landing stops as [`delivery_task_held`](30-validation-holds.md#delivery_task_held) and spends no retry.
+- **The answer tells you what still moves.** Setting a hold on a task with a live run, an open claim or a delivery in review returns a warning that names it.
+- **Under an execution claim, only the operator can set or release the hold.** No agent and no MCP call can, so an agent asks the operator. Change nothing else in the same command, because a claimed or handed-off task refuses every other write. The claim, its handoff and its review stay as they are. A bare `no-drain` tag cannot be released there, because it is no hold.
+- **A release is not an approval.** It ends this hold only. On the owner's pass, an open decision request, a recorded completion hold or a missing required review still stops the merge. An [unmet criterion](11-review.md#unmet-criteria-hold) still keeps the task in `review`. A [held batch or local delivery](30-validation-holds.md#delivery_task_held) is finished by a person.
+
+That last read is the limit: a hold set after it comes too late for that merge. A hold also does not reach a merge that someone makes on the forge itself, such as GitHub's automatic merge. Switch that off on the pull request.
+
+The reason and the release condition stay in the task's history. A workspace that [publishes its tasks](../runbooks/RB-19-task-publication.md) exports them with it, so write nothing there that its readers should not see.
+
 ### How `orbit attention` reports a hold
 
 Orbit leaves the hold in place until a writer releases it. To wait for a date, use `not_before`. To wait for other tasks, use dependencies.
@@ -513,7 +536,7 @@ A `no-drain` task that sits in `review` or `in-progress` for two hours can also 
 
 ### Release the hold
 
-Removing the tag releases the hold. Any of these clears the record and removes the exclusion on the next admission pass:
+Removing the tag releases the hold. Any of these clears the record, removes the exclusion on the next admission pass and ends the wait of a [held delivery](30-validation-holds.md#delivery_task_held):
 
 - Send `hold: {}` on update.
 - Use `orbit task update --release-hold`.

@@ -210,7 +210,7 @@ stable id until a federated list observes it.
 
 ## The host registry is operator configuration, not a fleet control plane
 
-**Recorded:** 2026-10-07 · [ORB-14448] · decided by Daniel during on-call ORB-14441.
+**Recorded:** 2026-10-07 · [ORB-14448] · decided by the owner during on-call ORB-14441.
 
 **Context.** V1 refused host register, list and retire so that the dead fleet-registry
 tables, with their presence, publication and placement paths, would not come back. Remote

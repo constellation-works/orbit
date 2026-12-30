@@ -1,4 +1,4 @@
-//! The read-only agent scorecard operations behind `orbit agents` and the
+//! The read-only agent scorecard operations behind `orbit agent` and the
 //! `orbit.agents.*` tools: one role's ranking by crew and model, one row's
 //! terms with the tasks behind each count, and the required-check failures
 //! recorded by cause that the model ranking reads.
@@ -7,12 +7,12 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
-    ToolOnlyRegistration, UnknownFields, both, defaulted, operation_registry, required,
+    Redaction, ToolOnlyRegistration, UnknownFields, both, defaulted, operation_registry, required,
 };
 
 /// The agents noun's shared declaration.
 pub const AGENTS: NounSpec<AgentsVerb> = NounSpec {
-    cli_name: "agents",
+    cli_name: "agent",
     tool_prefix: "orbit.agents",
     tool_only_registration: ToolOnlyRegistration::Inactive,
     cli_about: "Score agents by model and recorded effort",
@@ -47,6 +47,7 @@ const ROLE: &[ParamSpec] = &[required(both(
     "The agent role to score: implementers, reviewers or pilots.",
     CliArgKind::flag("role"),
     "Agent role to score",
+    Redaction::None,
 ))];
 
 pub(crate) const EXECUTIONS: &[EnumValue] = &[
@@ -64,6 +65,7 @@ const SELECTION: &[ParamSpec] = &[
             "Counts work in this period ending now: 1h, 24h, 7d, 30d, 90d or all (served as 90d, the scan's reach), or over the newest delivery attempts the scan holds: last50, last200, last500 or last1000. Default: 30d.",
             CliArgKind::flag("window"),
             "Period or newest attempts to count",
+            Redaction::None,
         ),
         "30d",
     ),
@@ -74,6 +76,7 @@ const SELECTION: &[ParamSpec] = &[
             "Units of the role's work a row needs before it is ranked, at least 1; rows below it are listed last without a rank. Default: 10.",
             CliArgKind::flag("min-support"),
             "Units of work a row needs to be ranked",
+            Redaction::None,
         ),
         "10",
     ),
@@ -84,6 +87,7 @@ const SELECTION: &[ParamSpec] = &[
             "Which tasks implementer counts read, by how each was executed (derived from its runs): managed (a job worked its final implementation attempt), all (managed and interactive) or interactive (reached review or done in an interactive session, without a job) as a separate series. Tasks neither yet are in none. Cost and run time count managed tasks whatever this says. Other roles ignore it. Default: managed.",
             CliArgKind::flag("execution"),
             "Which tasks to count",
+            Redaction::None,
         ),
         "managed",
     ),
@@ -93,6 +97,7 @@ const SELECTION: &[ParamSpec] = &[
         "End the window at this RFC 3339 instant, or this long ago (for example 30d; units m, h, d or w). The window is then [until - window, until). A count window (last50 and the other lastN values) takes the newest that many attempts before until. Omitted, the window ends now. A future instant is refused. Reviewer provisional counts stay measured against now.",
         CliArgKind::flag("until"),
         "End the window at this instant or duration ago (for example 30d)",
+        Redaction::None,
     ),
 ];
 
@@ -103,6 +108,7 @@ const BY_TYPE: &[ParamSpec] = &[both(
     "Split implementers into (crew, model, tier, type) cells using workflow.task_types, with two-level shrinkage; implementers only.",
     CliArgKind::flag("by-type"),
     "Show implementers split by task type within each tier",
+    Redaction::None,
 )];
 
 /// The per-task evidence export, implementers only.
@@ -112,6 +118,7 @@ const PER_TASK: &[ParamSpec] = &[both(
     "Export one row per implemented task for offline analysis, with its crew, model, tier, configured type, tags, context-file path prefixes and per-term counts; implementers only, and not with by_type.",
     CliArgKind::flag("per-task"),
     "Export one row per implemented task for offline analysis",
+    Redaction::None,
 )];
 
 const SCORECARD: OperationSpec<AgentsVerb> = OperationSpec {
@@ -121,11 +128,12 @@ const SCORECARD: OperationSpec<AgentsVerb> = OperationSpec {
     tool_description: "Rank one agent role's models by recorded reasoning effort over the window by weighted outcome rate per 100 units of work. `by_type` and `per_task` switch the output. Scoring rules, switches and cost: the orbit skill's references/tool-surface-scorecards.md, section `Agent scorecards`.",
     cli_about: "Show one role's scorecard rows by model and recorded effort",
     cli_help: CliHelp {
-        long_about: Some(
-            "Show one role's scorecard rows by model and recorded effort.\n\nThe table shows each row's units, score and term counts; --json carries every rate per 100 units and the term definitions. Follow a row to its tasks with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`, using the row's model and effort and this scorecard's window.\n\n`--per-task` (implementers only) exports one row per implemented task for offline analysis; use --json for the machine-readable export.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
-        ),
+        long_about: Some(concat!(
+            "Show one role's scorecard rows by model and recorded effort. ",
+            "Details: the installed orbit skill reference `cli-command-details.md`."
+        )),
         after_help: Some(
-            "Follow a row with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.",
+            "Follow a row with `orbit agent show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.",
         ),
         flag_order: &[],
         constraints: &[],
@@ -149,6 +157,7 @@ const ROW: &[ParamSpec] = &[
         "The row's crew.",
         CliArgKind::flag("crew"),
         "The row's crew",
+        Redaction::None,
     )),
     both(
         "row_effort",
@@ -163,6 +172,7 @@ const ROW: &[ParamSpec] = &[
             multiple: false,
         },
         "Recorded effort; optional when crew and model name one row",
+        Redaction::None,
     ),
     both(
         "row_model",
@@ -177,6 +187,7 @@ const ROW: &[ParamSpec] = &[
             multiple: false,
         },
         "The row's model; optional when the crew has one row",
+        Redaction::None,
     ),
 ];
 
@@ -213,6 +224,7 @@ const CI_FAILURE_SELECTION: &[ParamSpec] = &[
             "Failures first recorded in this period ending at until: all, or a duration such as 14d (units m, h, d or w). Default: 30d.",
             CliArgKind::flag("window"),
             "Failures first recorded in this period: all or e.g. 14d",
+            Redaction::None,
         ),
         "30d",
     ),
@@ -222,6 +234,7 @@ const CI_FAILURE_SELECTION: &[ParamSpec] = &[
         "End the window at this RFC 3339 instant, or this long ago (for example 7d). Omitted, the window ends now. A future instant is refused.",
         CliArgKind::flag("until"),
         "End the window at this instant or duration ago (for example 7d)",
+        Redaction::None,
     ),
     both(
         "task",
@@ -229,13 +242,15 @@ const CI_FAILURE_SELECTION: &[ParamSpec] = &[
         "Only this task's failures.",
         CliArgKind::flag("task"),
         "Only this task's failures",
+        Redaction::None,
     ),
     both(
         "class",
         ParamType::Enum(CI_FAILURE_CLASSES),
-        "Filter by current failure class (definitions: Orbit skill `references/tool-surface-scorecards.md`). Classes: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
+        "Filter by current failure class (definitions: Orbit skill `references/tool-surface-scorecards.md`). Classes: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, a provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the whole failed set, or a base that fails the same check) or unknown (no cause established).",
         CliArgKind::flag("class"),
         "Only this class",
+        Redaction::None,
     ),
 ];
 
@@ -247,7 +262,7 @@ const CI_FAILURES: OperationSpec<AgentsVerb> = OperationSpec {
     cli_about: "List required-check failures on candidate heads by cause",
     cli_help: CliHelp {
         long_about: Some(
-            "List required-check failures on candidate heads by cause.\n\nClasses: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) and unknown. --json carries each record's evidence and its audited class changes.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
+            "List required-check failures on candidate heads by cause.\n\nClasses: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, a provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the whole failed set, or a base that fails the same check) and unknown.\n\n--json carries each record's evidence and its audited class changes.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
         ),
         after_help: Some("Use --json to inspect evidence and audited class changes."),
         flag_order: &[],

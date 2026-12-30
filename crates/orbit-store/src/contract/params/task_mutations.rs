@@ -2,8 +2,8 @@ use chrono::{DateTime, Utc};
 use orbit_types::identity::OrbitId;
 use orbit_types::task::{
     CrewSource, ExternalRef, OrchestratorModelSource, TaskArtifact, TaskComment, TaskComplexity,
-    TaskDecision, TaskHistoryEntry, TaskHoldText, TaskOrigin, TaskPriority, TaskRelation,
-    TaskStatus, TaskType, TaskWriteProvenance,
+    TaskDecision, TaskHistoryEntry, TaskHoldInput, TaskHoldText, TaskOrigin, TaskPriority,
+    TaskRelation, TaskStatus, TaskType, TaskWriteProvenance,
 };
 use serde::{Deserialize, Serialize};
 
@@ -104,7 +104,7 @@ pub struct TaskDocumentUpdateParams {
     pub relations: Option<Vec<TaskRelation>>,
     pub tags: Option<Vec<String>>,
     /// Set or replace the hold. Removing its tag releases it in the same write.
-    pub hold: Option<TaskHoldText>,
+    pub hold: Option<TaskHoldInput>,
     /// Replacement operator-granted tools; an empty list clears the grant.
     /// The caller authorizes the change and records its history entry.
     pub granted_tools: Option<Vec<String>>,
@@ -139,6 +139,11 @@ pub struct TaskDocumentUpdateParams {
     /// `context_files` changes: grants for kept selectors survive, these are
     /// added, and grants for removed selectors are revoked.
     pub context_creation: Vec<String>,
+    /// Set only by `orbit-core` for a hold change it authorized as a human
+    /// operator's. While an execution claim protects the task, the store
+    /// admits such a write only when its sole effect is setting or releasing
+    /// the hold; every other unscoped write stays refused.
+    pub operator_hold: bool,
     /// Surface and caller provenance stamped onto human-attributed document events.
     pub write_provenance: Option<TaskWriteProvenance>,
 }
@@ -168,6 +173,10 @@ pub struct TaskHistoryUpdateParams {
     /// `post_deploy_recorded` entry for an owed criterion while the claim is
     /// `handed_off` [ORB-40870]; every other unscoped write stays refused.
     pub operator_comment: bool,
+    /// Set only by `orbit-core` for a status change it authorized as the
+    /// operator's. Any other status change of a task the operator reopened is
+    /// refused.
+    pub answers_reopening: bool,
     /// Attribution published in this write's own commit, so a transition that
     /// also records who did the work costs one durable commit, not two.
     pub planned_by: Option<Option<String>>,

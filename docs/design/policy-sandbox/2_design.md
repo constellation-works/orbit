@@ -148,7 +148,7 @@ Activity-scoped `proc.spawn` uses `NoSandbox` at this seam. The runtime still su
 - **Orbit SSH control sockets.** macOS and Linux mask `~/.orbit/ssh/` from sandboxed
   agents so they cannot use Orbit's authenticated SSH masters. Host-side remote and
   federated sessions retain access.
-- **Linux Landlock and new files.** Landlock rules bind to existing inodes. A wildcard
+- **Linux Landlock and new files (plugin boundary).** Landlock rules bind to existing inodes. A wildcard
   read exclusion covers matches present when the ruleset is compiled. A matching file
   created afterward can remain readable under a granted directory. Exact-path and
   subtree exclusions also cover paths created after launch.
@@ -163,12 +163,12 @@ A managed CLI worker configured for an OS wrapper must still pass that wrapper's
 
 #### The plugin backend boundary
 
-A plugin backend has no Bubblewrap wrapper: the operator granted concrete paths at `orbit plugin enable`, so `linux_landlock` compiles those grants into its own boundary (`LandlockBoundary`, `spawn_under_linux_landlock_boundary`). Unlike `proc.spawn`, this backend still applies a separate child ruleset for reads, writes, and TCP:
+A plugin backend has no Bubblewrap wrapper: the operator granted concrete paths at `orbit plugin enable`, so `linux_landlock` turns those grants into its own boundary (`LandlockBoundary`, `spawn_under_linux_landlock_boundary`). The shared crate `cw-sandbox` compiles the boundary, builds the ruleset and applies it; Orbit supplies the host paths and the child environment. Unlike `proc.spawn`, this backend still applies a separate child ruleset for reads, writes, and TCP:
 
 - **Writes require ABI 3.** This plugin boundary requests write confinement and refuses to spawn when the kernel is below Landlock ABI 3, which is required to enforce `TRUNCATE`; the right is not masked off on older kernels. Read-only Landlock scopes remain supported from ABI 2. Once admitted, the ruleset handles `WRITE_FILE | REMOVE_* | MAKE_* | TRUNCATE`, so a path without a write grant is read-only to the backend and its descendants. There is no second write answer to reconcile — a plugin backend never runs inside the mount namespace of §7.1, which exists for CLI-backed agents: an agent's plugin calls go to its run's broker, which spawns the backend on the host, and a nested `orbit` inside the masked namespace refuses a call it cannot forward rather than spawn one there.
 - **`network: none` is held at the kernel.** `ACCESS_NET_BIND_TCP | ACCESS_NET_CONNECT_TCP` are handled with no rule, refusing every TCP endpoint. That needs ABI 4; an older kernel fails closed rather than running the backend with the network open. Landlock has no address filter, so `loopback` and `any` both leave TCP open and the filesystem grants remain the boundary the design claims.
 
-A backend the host spawns on an agent's behalf ([plugins agent call broker §5](../plugins/specs/agent-call-broker.md#5-confinement-of-a-brokered-backend)) also carries the agent's read exclusions (`LandlockBoundary::read_exclusions`). The plugin boundary carves these out beneath every read root and every host runtime or tool-state grant: their directory stays listable, and a read root at or beneath one gets no grant. A wildcard exclusion is expanded whenever its literal prefix meets any of those grants, so one that names only a host tool-state path is still carved. The host trees in `read_denies` keep no granted ancestor at all. Write roots the agent may not write never reach the boundary, because the profile is compiled down before spawn. A write root that remains includes read rights, except over a `read_denies` entry or a caller read exclusion at or beneath it: that subtree stays writable (a read deny is not a modify deny) but the write rule carries no read right, and no readable ancestor is granted over it. A name created inside that subtree after spawn stays unreadable. A write root or `write_files` entry inside a `read_denies` entry or a caller read exclusion carries write rights only, unless it is at or beneath a read root the boundary names inside the deny: the plugin's own state under `state/plugins`, which stays read-write. [ORB-20350]
+A backend the host spawns on an agent's behalf ([plugins agent call broker §5](../plugins/specs/agent-call-broker.md#5-confinement-of-a-brokered-backend)) also carries the agent's read exclusions (`LandlockBoundary::read_exclusions`). The plugin boundary carves these out beneath every read root and every host runtime or tool-state grant: their directory stays listable, and a read root at or beneath one gets no grant. A wildcard exclusion is expanded whenever its literal prefix meets any of those grants, so one that names only a host tool-state path is still carved. The host trees in `read_denies` keep no granted ancestor at all. Write roots the agent may not write never reach the boundary, because the profile is compiled down before spawn. A write root that remains includes read rights, except over a `read_denies` entry or a caller read exclusion at or beneath it: that subtree stays writable (a read deny is not a modify deny) but the write rule carries no read right, and no readable ancestor is granted over it. A name created inside that subtree after spawn stays unreadable. A write root or `write_files` entry inside a `read_denies` entry or a caller read exclusion carries write rights only, unless it is at or beneath a nested read root strictly inside a `read_denies` entry and no intervening deny or caller read exclusion covers it. In that case the plugin's own state under `state/plugins` stays read-write. A nested read root never re-allows a write root or file under a caller read exclusion. A relative path anywhere in the boundary refuses the spawn, also one that comes from `HOME`, `XDG_CONFIG_HOME`, `TMPDIR` or another single-path tool-state variable. `PATH`, `NODE_PATH` and `SSL_CERT_DIR` are lists: relative entries are skipped. A bare program name in `ORBIT_BIN` grants nothing. A bare program to start is found once, in the absolute `PATH` entries, and that file is granted and started; a relative program path is refused. `PATH` directories and tool state are judged on the resolved path: one that resolves to the filesystem root, `$HOME` or an ancestor of it gets no grant. [ORB-20350] [ORB-38925]
 
 **`orbit plugin test` inside a macOS worker.** A conformance run spawns its backend directly, not through the broker, so inside a macOS worker the backend's `sandbox-exec` would be a second Seatbelt profile, which Darwin refuses (exit 71, `sandbox_apply: Operation not permitted`). Running the backend under the worker's profile instead would be weaker containment than the plugin declared, so the run never starts a confined backend there. It probes `sandbox-exec` once before any case and, on that refusal, either defers or refuses. A run given `ORBIT_VALIDATION_SUMMARY` (with `ORBIT_VALIDATION_GATE` and `ORBIT_VALIDATION_BASE`) defers every case: it prints one `SKIP: sandbox-exec cannot apply a profile: <plugin>/<case>: <reason>` line per case, exits 0, certifies nothing and writes the gate summary. The implementer hands that summary off as a deferred sandbox validation, and the claim host replays the gate outside the worker sandbox, where each case runs under the plugin's own profile. That replay is the validation evidence, and a replay that still defers holds the candidate ([development guide](../../development/deferred-sandbox-validation.md#how-orbit-replays-the-gate)). Any other run, or one with `ORBIT_REQUIRE_SANDBOX_EXEC=1`, fails with the typed `[validation_route_unavailable]` marker. Recovery reads that marker as a validation-environment failure, so the failure handoff keeps the candidate and a claimed leaf releases its claim instead of escalating to a human. An agent that declares `validation_route_unavailable` gets the same marker. A `backend.sandbox: none` backend and Linux, where Landlock nests inside the worker's sandbox, are unaffected. A macOS worker therefore needs no host-only entry for `orbit plugin test`. [ORB-19224]
 
@@ -176,7 +176,11 @@ No grant gives a backend an Orbit store. `orbit_tools` adds read roots only, and
 
 Granted write roots are created before the child spawns, because a rule binds to an inode: a grant naming a directory that does not exist yet would otherwise silently grant nothing. `/dev/null` and the other write-side character devices are always granted, so an ordinary `>/dev/null` in a backend script is not a denial. The full manifest-to-profile mapping, including the macOS half, is in [plugins §4.3](../plugins/2_design.md#43-sandboxing). [ORB-12736]
 
-**Evidence.** `crates/orbit-exec/tests/sandbox/linux_landlock.rs` exercises the retained Landlock read primitive against the real kernel, although `proc.spawn` no longer calls it. The same file tests the active plugin boundary: an outside-root write does not reach disk, a granted one does, a write root above a read deny or caller read exclusion does not make the excluded file readable, nor does a write root or file nested inside one unless a read root re-allows it there, a wildcard caller exclusion is carved out of a host tool-state grant, and a `deny_tcp` child cannot connect to a live loopback listener. These kernel tests report a skip where the required ABI is unavailable; `crates/orbit-exec/src/linux_landlock/tests/` covers grant compilation deterministically on any platform.
+**Evidence.** `crates/orbit-exec/tests/sandbox/linux_landlock.rs` mixes kernel integration tests with compile-only grant tests. The kernel integration tests spawn real children through `spawn_under_linux_landlock_boundary` against the running kernel (`proc.spawn` does not call it; `proc.spawn` inherits its worker's sandbox — §7.3): an outside-root write does not reach disk, a granted one does, a write root above a read deny or caller read exclusion does not make the excluded file readable, on a supported ABI a deny_tcp child cannot connect to a live loopback listener, and `/proc/self` and other processes' `/proc/<pid>` entries are withheld while machine-wide `/proc` files stay readable. A standalone truncate outside the write roots is refused. `a_bounded_child_with_deny_tcp_cannot_connect` distinguishes three branches: it skips (returns) when `probe_landlock()` reports Landlock unavailable; on a usable probe below `NETWORK_LANDLOCK_ABI` it asserts that spawning fails closed instead of spawning; and only at or above that ABI does it check that the child cannot connect, skipping that connection half when `python3` is not on the child's PATH. The kernel-spawned `a_write_root_inside_a_read_deny_reads_only_where_a_read_root_reallows_it` exercises one `read_denies` entry (`state/plugins`) with an empty caller-exclusion vector: its explicitly re-allowed `state/plugins/own` read/write root stays readable, while its denied sibling `state/plugins/other` — a write root with no read re-allow — stays unreadable but writable. That test does not exercise an intervening deny or a caller read exclusion. Those limits are the separate production rule documented on `LandlockBoundary::write` in `crates/orbit-exec/src/linux_landlock/boundary.rs` (a write root stays write-only when another deny stands between the re-allowed read entry and the root, or when a caller exclusion covers it, and a caller exclusion is never re-allowed); the caller-exclusion half is separately exercised by `a_write_root_inside_a_caller_read_exclusion_cannot_read_the_excluded_tree` and `a_write_file_inside_a_caller_read_exclusion_cannot_read_that_file`, and a write root above a read deny or caller read exclusion, and a write file at a read deny, not bypassing it are exercised by `a_write_root_above_a_read_deny_cannot_read_the_denied_file`, `a_write_root_above_a_caller_read_exclusion_cannot_read_the_excluded_file`, and `a_write_file_at_a_read_deny_cannot_read_that_file`. `a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants` spawns a child to check a wildcard caller exclusion against a host tool-state grant.
+
+Other cases in `linux_landlock.rs` only compile grants and assert on their contents or on `OrbitError::InvalidInput`; they neither spawn a child nor skip for an unavailable Landlock ABI. These include `a_read_deny_is_carved_out_of_the_host_tool_state_grants` and the wildcard edge cases `a_wildcard_read_exclusion_through_a_symlink_prefix_is_carved`, `a_linked_wildcard_exclusion_walks_its_resolved_directory_as_a_path`, `a_wildcard_read_exclusion_beneath_a_regular_file_has_no_matches`, `a_wildcard_read_exclusion_beneath_a_symlink_loop_is_refused`, `a_wildcard_read_exclusion_without_slash_before_wildcard_is_refused`, and `a_wildcard_exclusion_covers_backslash_and_non_utf8_names_and_tells_siblings_apart`.
+
+These tests are distinct from the shared-crate ruleset tests in `crates/orbit-exec/src/linux_landlock/tests/ruleset.rs` (Linux only), which open a `cw-sandbox` `Ruleset` directly from Orbit-compiled grants — a vanished enumerated grant is skipped, a missing named grant is refused, and shared-`TMPDIR` siblings stay readable while a denied store beneath a granted root stays unreadable — and from the host-grant tests in `crates/orbit-exec/src/linux_landlock/tests/host.rs` (any platform), which prove a tool-state variable naming `$HOME` or an ancestor cannot widen `host_read_grants` to the home directory. `crates/orbit-exec/tests/sandbox/crate_parity.rs` holds the crate's reading of a glob and of a path equal to Orbit's.
 
 `ExecutionResult { success, timed_out, stdout, stderr, exit_code, duration_ms, output }` is defined in `orbit-types/src/tool/definition.rs` and re-exported from `orbit_types::tool`. Captured bytes use `String::from_utf8_lossy`, so non-UTF-8 output becomes replacement characters instead of failing the call.
 
@@ -607,17 +611,58 @@ not beside the implementations they guard ([T20260509-7]):
   exceptions intersect profile authority, workspace exceptions cannot exceed
   the host surface, and later workspace denies still win ([ORB-10560]).
   The traversal cases live in `crates/orbit-policy/tests/policy/admission.rs`.
-- `crates/orbit-exec/src/linux_landlock/tests/` and
-  `crates/orbit-exec/tests/sandbox/linux_landlock.rs` — grant compilation decides the
-  workspace and host tables without applying a ruleset, while the integration
-  suite applies the real ruleset to real children: a host sentinel and a
-  `denyRead` match are withheld from a `git` shell alias, a denied file survives
-  neither an in-place rename nor a move into a readable directory, a generated
-  file stays readable, another process's `environ` is not, declared tool state
-  is readable while its publish token is not, and `git` / `rg` / `cargo` /
-  `make` / `gh` still run. These exercise the retained Landlock primitive,
-  not the `proc.spawn` boundary (§7.3).
-  `crates/orbit-tools/tests/tools/proc_spawn_lockdown.rs` exercises the public
+- `crates/orbit-exec/tests/sandbox/linux_landlock.rs` — both kernel-spawned
+  integration tests and compile-only grant tests for the plugin boundary.
+  Kernel-spawned cases exercise writes (and a standalone truncate), `/proc`
+  isolation, TCP denial, and read-deny/caller-exclusion behavior through
+  `spawn_under_linux_landlock_boundary`; they skip when the required ABI is
+  unavailable. `a_bounded_child_with_deny_tcp_cannot_connect` distinguishes
+  three branches: it returns (skips) when `probe_landlock()` reports
+  Landlock unavailable; on a usable probe below `NETWORK_LANDLOCK_ABI` it
+  asserts that spawning fails closed instead of spawning; and only at or
+  above that ABI does it check the loopback connection, skipping that half
+  when `python3` is not on the child's PATH. The kernel-spawned
+  `a_write_root_inside_a_read_deny_reads_only_where_a_read_root_reallows_it`
+  exercises one `read_denies` entry (`state/plugins`) with an empty caller
+  exclusion vector: the explicitly re-allowed `state/plugins/own`
+  read/write root stays readable, while its denied sibling
+  `state/plugins/other`, a write root with no read re-allow, stays
+  unreadable but writable. It does not exercise an intervening deny or a
+  caller read exclusion; those limits are the separate production rule
+  documented on `LandlockBoundary::write` in
+  `crates/orbit-exec/src/linux_landlock/boundary.rs`, and the
+  caller-exclusion half is separately exercised by
+  `a_write_root_inside_a_caller_read_exclusion_cannot_read_the_excluded_tree`
+  and `a_write_file_inside_a_caller_read_exclusion_cannot_read_that_file`.
+  The `a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants`
+  case spawns a child to check a wildcard caller exclusion against a host
+  tool-state grant.
+
+  Compile-only cases inspect compiled grants or expect
+  `OrbitError::InvalidInput`; they do not spawn a child or skip for ABI
+  availability. They include `a_read_deny_is_carved_out_of_the_host_tool_state_grants`
+  and the wildcard tests `a_wildcard_read_exclusion_through_a_symlink_prefix_is_carved`,
+  `a_linked_wildcard_exclusion_walks_its_resolved_directory_as_a_path`,
+  `a_wildcard_read_exclusion_beneath_a_regular_file_has_no_matches`,
+  `a_wildcard_read_exclusion_beneath_a_symlink_loop_is_refused`,
+  `a_wildcard_read_exclusion_without_slash_before_wildcard_is_refused`, and
+  `a_wildcard_exclusion_covers_backslash_and_non_utf8_names_and_tells_siblings_apart`.
+  They do not exercise a `proc.spawn` read boundary: `proc.spawn` inherits its
+  enclosing worker's Bubblewrap/Seatbelt sandbox (§7.3), and the
+  `proc_spawn_lockdown.rs` entry below covers that surface.
+- `crates/orbit-exec/src/linux_landlock/tests/ruleset.rs` — the shared-crate
+  ruleset tests (Linux only). They open a `cw-sandbox` `Ruleset` directly
+  from grants compiled by `linux_landlock_boundary_grants`: a vanished
+  enumerated grant is skipped when the ruleset opens, a missing named grant
+  is refused, and shared-`TMPDIR` siblings found by walking the directory
+  are readable while a denied store beneath a granted root stays unreadable
+  to a confined child.
+- `crates/orbit-exec/src/linux_landlock/tests/host.rs` — the host-grant
+  tests (any platform). Grant compilation decides the host table without
+  applying a ruleset: a tool-state variable naming `$HOME` itself or an
+  ancestor (`/`) cannot widen `host_read_grants` so that, for example,
+  `~/.ssh/id_ed25519` becomes readable.
+- `crates/orbit-tools/tests/tools/proc_spawn_lockdown.rs` — the public
   tool registry: program-policy refusals, explicit environment admission,
   Git configuration-write refusals, and inherited parent reads. Without an
   enclosing OS mask, its children can read a benign host file, a `denyRead`
@@ -671,7 +716,7 @@ database/lock and asserts 100 collision-free dense IDs per artifact kind ([ORB-1
 10. **Glob syntax is narrow.** Character classes, brace expansion, and POSIX bracket expressions are unsupported.
 11. **Empty rule sets are safe but opaque.** A profile with only deny rules reports `matched_rule = "[]"` when none matches; a matching deny reports its pattern (§3).
 12. **Signal handling is process-global.** SIGINT/SIGTERM dispositions are shared across concurrent waits (refcounted install, lock-free pgid fan-out). Every waiter reads the shared `PENDING_FORWARD` state without consuming it, so a waiter that cannot claim a pgid slot or starts after the signal still runs the ordinary termination path on its next poll.
-13. **Linux `denyRead` has no generic child read boundary.** Linux Bubblewrap masks selected paths but does not enforce arbitrary unbounded `denyRead` globs for `proc.spawn`. A child can read a matching path if its enclosing worker can read it (§7.3). The retained Landlock primitive's name and inode limits apply only to callers that explicitly choose it, not to this tool.
+13. **Linux `denyRead` has no generic child read boundary.** Linux Bubblewrap masks selected paths but does not enforce arbitrary unbounded `denyRead` globs for `proc.spawn`. A child can read a matching path if its enclosing worker can read it (§7.3). Landlock's name and inode limits apply to the explicit plugin boundary, which chooses Landlock, not to `proc.spawn`, which inherits its worker's sandbox.
 14. **Workspace canonicalization errors collapse to denial.** A missing workspace root can surface as `PolicyDenied("path is outside workspace")` rather than a clearer root-missing error.
 
 ---

@@ -47,7 +47,18 @@ impl TestWorkspace {
             ],
             "to review",
         );
-        self.run(&["task", "update", id, "--status", "done"], "to done");
+        self.run(
+            &[
+                "task",
+                "update",
+                id,
+                "--status",
+                "done",
+                "--lands-nothing",
+                "fixture",
+            ],
+            "to done",
+        );
     }
 
     /// Selectors the task's latest creation grant names, `null` for none.
@@ -93,6 +104,12 @@ fn update_status_reopens_terminal_tasks_only_with_an_explicit_force(workspace: &
         "the refusal must name the pair: {refusal}"
     );
 
+    if crate::confined_answer::defer_confined_answer(
+        "task_trimmed_surface::governed_status_transitions (reopen terminal task)",
+    ) {
+        return;
+    }
+
     let reopened = workspace.task_json_as_operator(&[
         "task", "update", &id, "--status", "rejected", "--force", "--json",
     ]);
@@ -127,6 +144,12 @@ fn update_status_restores_an_archived_task_with_force(workspace: &TestWorkspace)
         !refused.status.success(),
         "archived must not restore silently"
     );
+
+    if crate::confined_answer::defer_confined_answer(
+        "task_trimmed_surface::governed_status_transitions (restore archived task)",
+    ) {
+        return;
+    }
 
     let restored = workspace.task_json_as_operator(&[
         "task", "update", &id, "--status", "backlog", "--force", "--json",
@@ -208,6 +231,8 @@ fn update_status_refuses_completion_without_review_and_evidence(workspace: &Test
         "did it",
         "--status",
         "done",
+        "--lands-nothing",
+        "nothing to deliver",
         "--json",
     ]);
     assert_eq!(done["status"], json!("done"));
@@ -231,6 +256,12 @@ fn update_discard_candidate_records_the_discard_unless_a_run_is_active(workspace
         ],
         "start",
     );
+
+    if crate::confined_answer::defer_confined_answer(
+        "task_trimmed_surface::candidate_and_context_updates (discard candidate)",
+    ) {
+        return;
+    }
 
     let refused = crate::task_workspace::run_orbit(
         &workspace.work,

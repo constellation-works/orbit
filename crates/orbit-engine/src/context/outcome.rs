@@ -1,8 +1,11 @@
 //! Workflow-failure / interruption status events and history-note helpers.
 
 use orbit_common::text::floor_char_boundary;
-use orbit_types::task::{TaskDecision, TaskStatus};
-use orbit_types::workflow::{BASELINE_RED_HOLD_EVENT, BaselineRedHold};
+use orbit_types::task::{RunFailureBlock, TaskDecision, TaskStatus, missing_launcher_in};
+use orbit_types::workflow::{
+    BASELINE_RED_HOLD_EVENT, BaselineRedHold, HeldFailure, ReviewGateRefusal, StepFailureCode,
+    TASK_AUTO_PIPELINE_JOB, TASK_GATE_PIPELINE_JOB,
+};
 
 use super::hosts::TaskAutomationUpdate;
 
@@ -29,49 +32,63 @@ pub const WORKFLOW_RUN_INTERRUPTED_EVENT: &str = "workflow_run_interrupted";
 /// (3.6%) — the genuine bulk only. [ORB-10343]
 pub const MAX_NOTE_ERROR_BYTES: usize = 1_000;
 
-pub fn workflow_failure_note(
-    job_id: &str,
-    run_id: &str,
-    error_code: Option<&str>,
-    error_message: Option<&str>,
-) -> String {
-    workflow_run_note("failed", job_id, run_id, error_code, error_message)
-}
-
-/// Note for a task blocked by an interrupted run. Same shape as
-/// [`workflow_failure_note`], so readers parsing `run_id=` keep working, but
-/// it names the interruption and the command that recovers it.
-pub fn workflow_interruption_note(
-    job_id: &str,
-    run_id: &str,
-    error_code: Option<&str>,
-    error_message: Option<&str>,
-) -> String {
-    let note = workflow_run_note("interrupted", job_id, run_id, error_code, error_message);
-    format!("{note}; resume with `orbit job resume {run_id}`")
-}
-
-fn workflow_run_note(
+fn workflow_run_outcome(
     outcome: &str,
     job_id: &str,
     run_id: &str,
     error_code: Option<&str>,
     error_message: Option<&str>,
-) -> String {
+) -> (String, RunFailureBlock) {
+    // The typed block is persisted as built, so its text is redacted here.
+    let note_job_id = orbit_common::security::redaction::redact_all(job_id);
     let error_code = error_code
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or("-");
+        .map(recorded_failure_code);
+    let note_error_code = error_code.as_deref().unwrap_or("-");
     let error_message = error_message
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or("-");
-    let error_message = orbit_common::security::redaction::redact_all(error_message);
-    let error_message = elide_note_error(run_id, &error_message);
+    let redacted_error = orbit_common::security::redaction::redact_all(error_message);
+    let missing_launcher = missing_launcher_in(&redacted_error);
+    let elided_error = elide_note_error(run_id, &redacted_error);
 
-    format!(
-        "workflow run {outcome}: job={job_id}, run_id={run_id}, error_code={error_code}, error={error_message}"
-    )
+    let note = format!(
+        "workflow run {outcome}: job={note_job_id}, run_id={run_id}, error_code={note_error_code}, error={elided_error}"
+    );
+    let failure = RunFailureBlock {
+        job_id: recorded_job_id(job_id),
+        error_code: error_code.filter(|value| value != "-"),
+        missing_launcher,
+    };
+    (note, failure)
+}
+
+/// The job id as it is recorded. Recovery tells a gate failure from a run
+/// failure by these two built-in ids; any other id is free text.
+fn recorded_job_id(job_id: &str) -> String {
+    if [TASK_AUTO_PIPELINE_JOB, TASK_GATE_PIPELINE_JOB].contains(&job_id) {
+        job_id.to_string()
+    } else {
+        orbit_common::security::redaction::redact_all(job_id)
+    }
+}
+
+/// The code as it is recorded. One Orbit defines is a constant, not a secret,
+/// and its readers need it exact, while redaction also replaces a sensitive
+/// value found inside a longer word. Any other code is free text.
+fn recorded_failure_code(code: &str) -> String {
+    let held = HeldFailure::of_local(Some(code), None)
+        .or_else(|| HeldFailure::of_claimed_leaf(Some(code), None));
+    let defined = held.is_some_and(|held| held.error_code() == code)
+        || ReviewGateRefusal::from_error_code(code).is_some()
+        || !matches!(StepFailureCode::parse(code), StepFailureCode::Other(_));
+    if defined {
+        code.to_string()
+    } else {
+        orbit_common::security::redaction::redact_all(code)
+    }
 }
 
 /// Keep the head of an oversized `error_message` and replace the tail with the
@@ -104,40 +121,39 @@ pub fn blocked_workflow_failure_update(
     error_code: Option<&str>,
     error_message: Option<&str>,
 ) -> TaskAutomationUpdate {
+    let (note, failure) = workflow_run_outcome("failed", job_id, run_id, error_code, error_message);
     TaskAutomationUpdate {
         status: Some(TaskStatus::Blocked),
         status_event: Some(WORKFLOW_RUN_FAILED_EVENT.to_string()),
-        status_note: Some(workflow_failure_note(
-            job_id,
-            run_id,
-            error_code,
-            error_message,
-        )),
+        status_note: Some(note),
         status_decision: Some(TaskDecision::RunTransition {
             run_id: run_id.to_string(),
+            failure: Some(failure),
         }),
         ..TaskAutomationUpdate::default()
     }
 }
 
-/// Block for a run that held on recorded owner approval
-/// (`owner_signoff_required`). The run did not fail; its task waits for the
-/// operator's sign-off, so the note says `held`, not `failed`. [ORB-23967]
-pub fn blocked_workflow_owner_signoff_update(
+/// Block for a run that held for the operator: on recorded owner approval
+/// (`owner_signoff_required`) or on a refused source repair. The run did not
+/// fail; its task waits for that decision, so the note says `held`, not
+/// `failed`. [ORB-23967] [ORB-42769]
+pub fn blocked_workflow_held_update(
     job_id: &str,
     run_id: &str,
     error_code: Option<&str>,
     error_message: Option<&str>,
 ) -> TaskAutomationUpdate {
+    let (note, failure) = workflow_run_outcome("held", job_id, run_id, error_code, error_message);
     TaskAutomationUpdate {
-        status_note: Some(workflow_run_note(
-            "held",
-            job_id,
-            run_id,
-            error_code,
-            error_message,
-        )),
-        ..blocked_workflow_failure_update(job_id, run_id, error_code, error_message)
+        status: Some(TaskStatus::Blocked),
+        status_event: Some(WORKFLOW_RUN_FAILED_EVENT.to_string()),
+        status_note: Some(note),
+        status_decision: Some(TaskDecision::RunTransition {
+            run_id: run_id.to_string(),
+            failure: Some(failure),
+        }),
+        ..TaskAutomationUpdate::default()
     }
 }
 
@@ -147,17 +163,15 @@ pub fn blocked_workflow_interruption_update(
     error_code: Option<&str>,
     error_message: Option<&str>,
 ) -> TaskAutomationUpdate {
+    let (note, failure) =
+        workflow_run_outcome("interrupted", job_id, run_id, error_code, error_message);
     TaskAutomationUpdate {
         status: Some(TaskStatus::Blocked),
         status_event: Some(WORKFLOW_RUN_INTERRUPTED_EVENT.to_string()),
-        status_note: Some(workflow_interruption_note(
-            job_id,
-            run_id,
-            error_code,
-            error_message,
-        )),
+        status_note: Some(format!("{note}; resume with `orbit job resume {run_id}`")),
         status_decision: Some(TaskDecision::RunTransition {
             run_id: run_id.to_string(),
+            failure: Some(failure),
         }),
         ..TaskAutomationUpdate::default()
     }

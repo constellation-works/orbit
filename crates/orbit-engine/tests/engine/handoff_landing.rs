@@ -10,6 +10,7 @@
 //! unreadable evidence spends nothing, branch updates verify against the merged
 //! base [ORB-15970], and cached heads require a fresh base fetch [ORB-15976].
 
+mod held_task;
 mod log_read;
 
 use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
@@ -23,10 +24,11 @@ use orbit_engine::{
     HandoffLandingUpdate, HostEnvironment, PrConfig, ReviewGate, RunLifecycle,
     TaskAutomationUpdate, dispatch_error_to_orbit, execute_job_with_resume, observe_candidate,
 };
-use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::automation::DirectLandingRequest;
 use orbit_types::workflow::handoff::{
-    HandoffArtifactRef, HandoffDelivery, LANDING_WAITING_FOR_BASE_EVENT,
+    HandoffArtifactRef, HandoffDelivery, LANDING_WAITING_FOR_BASE_EVENT, LandingWaitGate,
+    OwnerLandingRefusal,
 };
 use orbit_types::workflow::{
     CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CI_FAILURE_RECLASSIFIED_EVENT, CI_FAILURE_RECORDED_EVENT,
@@ -41,11 +43,13 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_fixture::LocalIntegration;
+use crate::held_fixture::{self, LastRead};
+use crate::pr_landing::host;
 
 macro_rules! scenario_family {
     ($(#[$attr:meta])* $name:ident: $($row:ident),+ $(,)?) => {
@@ -102,6 +106,10 @@ struct LandingHost {
     record_errors: Mutex<VecDeque<RecordError>>,
     /// Errors the owner returns, in order, for the next context reads.
     context_errors: Mutex<VecDeque<OrbitError>>,
+    held: AtomicBool,
+    unreadable: AtomicBool,
+    /// Found by the reads that follow the next recorded landing intent.
+    at_intent: Mutex<Option<LastRead>>,
 }
 
 impl LandingHost {
@@ -137,12 +145,36 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for LandingHost {
+        fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
+            if self.unreadable.load(Ordering::SeqCst) {
+                return Err(OrbitError::Store("task record is damaged".into()));
+            }
+            Ok(held_fixture::task(id, self.held.load(Ordering::SeqCst)))
+        }
+
+        fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(Vec::new())
+        }
+
         fn record_direct_landing_intent(
             &self,
             req: &DirectLandingRequest,
         ) -> Result<(), OrbitError> {
             let tip = git_rev(&self.repo, "main");
             self.intents.lock().unwrap().push((req.clone(), tip));
+            match self.at_intent.lock().unwrap().take() {
+                Some(LastRead::Held) => self.held.store(true, Ordering::SeqCst),
+                Some(LastRead::Unreadable) => self.unreadable.store(true, Ordering::SeqCst),
+                None => {}
+            }
+            Ok(())
+        }
+
+        fn withdraw_direct_landing_intent(
+            &self,
+            req: &DirectLandingRequest,
+        ) -> Result<(), OrbitError> {
+            self.intents.lock().unwrap().retain(|(kept, _)| kept != req);
             Ok(())
         }
     }
@@ -180,7 +212,17 @@ impl_test_host! { impl HostEnvironment for StaleEvidenceHost {} }
 
 impl_test_host! { impl RuntimeHostRunSettings for StaleEvidenceHost {} }
 
-impl_test_host! { impl RunLifecycle for StaleEvidenceHost {} }
+impl_test_host! {
+    impl RunLifecycle for StaleEvidenceHost {
+        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
+            Ok(unheld_task())
+        }
+
+        fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(Vec::new())
+        }
+    }
+}
 
 impl_test_host! {
     impl ReviewGate for StaleEvidenceHost {
@@ -227,7 +269,17 @@ impl_test_host! {
 
 impl_test_host! { impl RuntimeHostRunSettings for ReconciliationHost {} }
 
-impl_test_host! { impl RunLifecycle for ReconciliationHost {} }
+impl_test_host! {
+    impl RunLifecycle for ReconciliationHost {
+        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
+            Ok(unheld_task())
+        }
+
+        fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(Vec::new())
+        }
+    }
+}
 
 impl_test_host! {
     impl ReviewGate for ReconciliationHost {
@@ -355,7 +407,17 @@ impl_test_host! { impl Dispatch for OpenPullRequestHost {} }
 
 impl_test_host! { impl Recovery for OpenPullRequestHost {} }
 
-impl_test_host! { impl RunLifecycle for OpenPullRequestHost {} }
+impl_test_host! {
+    impl RunLifecycle for OpenPullRequestHost {
+        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
+            Ok(unheld_task())
+        }
+
+        fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(Vec::new())
+        }
+    }
+}
 
 impl_test_host! {
     impl ReviewGate for OpenPullRequestHost {
@@ -399,6 +461,10 @@ enum UpdateShape {
 #[derive(Default)]
 struct ForgeState {
     head: String,
+    held: bool,
+    task_unreadable: bool,
+    /// Found by the reads that follow the next recorded merge intent.
+    at_intent: Option<LastRead>,
     merged: bool,
     merge_in_progress: Option<bool>,
     /// When set, the Nth `pr.status` after the in-progress merge response
@@ -410,6 +476,9 @@ struct ForgeState {
     /// When set, the in-progress merge answer moves the landing clock to this
     /// value, so tests can model the response consuming the landing budget.
     in_progress_clock: Option<(Arc<AtomicU64>, u64)>,
+    /// Reading the task history moves the landing clock to this value, so
+    /// tests can model an attempt spent by the time it reads a reservation.
+    history_clock: Option<(Arc<AtomicU64>, u64)>,
     merge_commit: Option<String>,
     jobs: HashMap<String, FakeJob>,
     job_times: HashMap<u64, (String, String)>,
@@ -418,6 +487,7 @@ struct ForgeState {
     unreadable: Vec<String>,
     log_timeouts: HashMap<u64, u64>,
     after_rerun: Option<FakeJob>,
+    rerun_replies: VecDeque<Result<(), String>>,
     rerun_plan_error: Option<&'static str>,
     queued_rerun: bool,
     after_update: Option<FakeJob>,
@@ -430,6 +500,7 @@ struct ForgeState {
     extra_unanswered_check: bool,
     observations: VecDeque<Value>,
     policies: VecDeque<Value>,
+    rest_policy: Option<Value>,
     gates: VecDeque<Value>,
     /// Scripted transient `pr.required_checks` read failures remaining [ORB-29163].
     required_check_transients: u32,
@@ -620,6 +691,14 @@ impl_test_host! {
                 .push((op.to_string(), input.clone()));
             let mut s = self.state.lock().unwrap();
             let c = &self.context.candidate;
+            let job_st = |commit: &str, queued: bool, jobs: &HashMap<String, FakeJob>| {
+                match jobs.get(commit).map(|j| j.conclusion) {
+                    None if queued => ("COMPLETED", "FAILURE"),
+                    None => ("IN_PROGRESS", ""),
+                    Some("success") => ("COMPLETED", "SUCCESS"),
+                    Some(_) => ("COMPLETED", "FAILURE"),
+                }
+            };
             match op {
                 "ci.rerun_plan" => {
                     if s.real_rerun_plan {
@@ -637,33 +716,29 @@ impl_test_host! {
                     if job.event != "pull_request" {
                         return Err(OrbitError::Execution("foreign retry event".into()));
                     }
-                    let v = json!({
-                        "plan": CiRerunPlan {
-                            schema_version: 1,
-                            repository: c.repository.clone(),
-                            repository_id: 1,
-                            pr_number: "42".into(),
-                            head_sha: s.head.clone(),
-                            head_branch: c.source_branch.clone(),
-                            base_branch: c.base_branch.clone(),
-                            accepted_base: c.base.commit.clone(),
-                            run_id: job.run_id,
-                            run_attempt: job.run_attempt,
-                            workflow_id: 1,
-                            roots: serde_json::from_value(input["roots"].clone()).unwrap(),
-                            failed_jobs: vec![json!({
-                                "id": job.job_id,
-                                "name": "clippy",
-                                "started_at": "2026-10-26T14:00:00Z",
-                                "completed_at": "2026-10-26T14:01:00Z",
-                            })],
-                            authentication: json!({}),
-                        },
+                    let failed_job = json!({
+                        "id": job.job_id,
+                        "name": "clippy",
+                        "started_at": "2026-10-26T14:00:00Z",
+                        "completed_at": "2026-10-26T14:01:00Z",
                     });
-                    Ok(v)
+                    Ok(json!({"plan": CiRerunPlan {
+                        schema_version: 1, repository: c.repository.clone(), repository_id: 1,
+                        pr_number: "42".into(), head_sha: s.head.clone(),
+                        head_branch: c.source_branch.clone(), base_branch: c.base_branch.clone(),
+                        accepted_base: c.base.commit.clone(), run_id: job.run_id,
+                        run_attempt: job.run_attempt, workflow_id: 1,
+                        roots: serde_json::from_value(input["roots"].clone()).unwrap(),
+                        failed_jobs: vec![failed_job],
+                        authentication: json!({}),
+                    }}))
                 }
                 "ci.current_gates" => {
                     if !s.gates.is_empty() {
+                        if s.gates.front() == Some(&json!("budget_expired")) {
+                            pop_keep_last(&mut s.gates);
+                            return Err(budget_expired());
+                        }
                         return pop_or_auth(&mut s.gates);
                     }
                     Ok(json!({"gates_passed":true,"required":[],"missing":[]}))
@@ -678,12 +753,7 @@ impl_test_host! {
                     }
                     let scripted =
                         (!s.merge_states.is_empty()).then(|| pop_keep_last(&mut s.merge_states));
-                    let (status, conc) = match s.jobs.get(&s.head).map(|j| j.conclusion) {
-                        None if s.queued_rerun => ("COMPLETED", "FAILURE"),
-                        None => ("IN_PROGRESS", ""),
-                        Some("success") => ("COMPLETED", "SUCCESS"),
-                        Some(_) => ("COMPLETED", "FAILURE"),
-                    };
+                    let (status, conc) = job_st(&s.head, s.queued_rerun, &s.jobs);
                     let ms = scripted.unwrap_or(match conc {
                         _ if s.aggregate.is_some() => "BLOCKED",
                         "SUCCESS" => "CLEAN",
@@ -697,19 +767,20 @@ impl_test_host! {
                     if s.extra_unanswered_check {
                         rollup.push(check_run("optional", "Extra", "COMPLETED", "FAILURE"));
                     }
+                    let merge_commit = s.merged.then(|| {
+                        json!({"oid": s.merge_commit.as_deref().unwrap_or("provider-merge")})
+                    });
                     let mut pr = json!({
-                        "number":42,
-                        "url":"https://github.com/owner/repository/pull/42",
-                        "state":pick(s.merged,"MERGED","OPEN"),
-                        "headRefName":c.source_branch,
-                        "baseRefName":c.base_branch,
-                        "headRefOid":s.head,
-                        "mergeStateStatus":ms,
-                        "reviewDecision":s.review_decision.unwrap_or(""),
-                        "mergeCommit": s.merged.then(|| json!({
-                            "oid": s.merge_commit.as_deref().unwrap_or("provider-merge"),
-                        })),
-                        "statusCheckRollup":rollup,
+                        "number": 42,
+                        "url": "https://github.com/owner/repository/pull/42",
+                        "state": pick(s.merged, "MERGED", "OPEN"),
+                        "headRefName": c.source_branch,
+                        "baseRefName": c.base_branch,
+                        "headRefOid": s.head,
+                        "mergeStateStatus": ms,
+                        "reviewDecision": s.review_decision.unwrap_or(""),
+                        "mergeCommit": merge_commit,
+                        "statusCheckRollup": rollup,
                     });
                     if !s.merged && !s.observations.is_empty() {
                         let patch = s.observations.front().unwrap().as_object().unwrap().clone();
@@ -733,7 +804,7 @@ impl_test_host! {
                     if s.budget_expired_policy_read == Some(s.required_policy_reads) {
                         return Err(budget_expired());
                     }
-                    Ok(no_branch_policy())
+                    Ok(s.rest_policy.clone().unwrap_or_else(no_branch_policy))
                 }
                 "pr.required_checks" => {
                     s.required_graphql_reads += 1;
@@ -742,35 +813,49 @@ impl_test_host! {
                     }
                     if s.required_check_transients > 0 {
                         s.required_check_transients -= 1;
-                        return Err(OrbitError::PrivateVcs(Box::new(
-                            orbit_common::PrivateVcsFailure {
-                                operation: "pr.required_checks".into(),
-                                class: orbit_common::PrivateVcsFailureClass::TransientObservation,
-                                message: "gh: Something went wrong while executing your query"
-                                    .into(),
-                                read_throttle: None,
-                            },
-                        )));
+                        return Err(transient_vcs_err("pr.required_checks"));
                     }
                     if !s.policies.is_empty() {
                         let moved = s.base_moved;
-                        return pop_or_auth(&mut s.policies).map(|policy| {
-                            let policy = mirror_rollup(policy, &s.last_rollup);
-                            report_base(policy, &c.base_branch, moved)
+                        return pop_or_auth(&mut s.policies).map(|p| {
+                            report_base(mirror_rollup(p, &s.last_rollup), &c.base_branch, moved)
                         });
                     }
-                    let st = pick(s.jobs.contains_key(&s.head), "COMPLETED", "IN_PROGRESS");
+                    let rc = s.last_rollup.as_array().and_then(|xs| {
+                        xs.iter()
+                            .find(|i| i.get("name").and_then(Value::as_str) == Some("clippy"))
+                    });
+                    let (st, conc) = rc.map_or_else(
+                        || job_st(&s.head, s.queued_rerun, &s.jobs),
+                        |e| {
+                            (
+                                e.get("status")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("COMPLETED"),
+                                e.get("conclusion")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default(),
+                            )
+                        },
+                    );
                     let mut policy = pending_policy(&s.head, st, true);
+                    policy_first(&mut policy)["conclusion"] = json!(conc);
+                    let nodes = policy_nodes(&mut policy).as_array_mut().unwrap();
                     if s.aggregate.is_some() {
-                        policy_nodes(&mut policy).as_array_mut().unwrap().push(json!({
-                            "__typename":"CheckRun",
-                            "name":"CodeQL",
-                            "status":"COMPLETED",
-                            "conclusion":"FAILURE",
-                            "isRequired":true,
-                            "databaseId":7001,
-                            "checkSuite":{"app":{"databaseId":57789},"workflowRun":null},
+                        nodes.push(json!({
+                            "__typename": "CheckRun",
+                            "name": "CodeQL",
+                            "status": "COMPLETED",
+                            "conclusion": "FAILURE",
+                            "isRequired": true,
+                            "databaseId": 7001,
+                            "checkSuite": {"app": {"databaseId": 57789}, "workflowRun": null},
                         }));
+                    }
+                    if s.extra_unanswered_check {
+                        let node =
+                            check_node_wf("optional", "Extra", "COMPLETED", "FAILURE", false);
+                        nodes.push(node);
                     }
                     Ok(report_base(
                         mirror_rollup(policy, &s.last_rollup),
@@ -782,61 +867,48 @@ impl_test_host! {
                     let path = s.aggregate.expect("an aggregate was scripted");
                     let got = (&input["check_run_id"], &input["app_id"], &input["head_sha"]);
                     assert_eq!(got, (&json!(7001), &json!(57789), &json!(s.head)));
+                    let blob = format!(
+                        "https://github.com/owner/repository/blob/{}/{path}",
+                        s.head
+                    );
                     let ann = json!({
-                        "path":path,
-                        "start_line":1,
-                        "end_line":1,
-                        "blob_href": format!(
-                            "https://github.com/owner/repository/blob/{}/{path}",
-                            s.head,
-                        ),
-                        "annotation_level":"failure",
-                        "title":"Uncontrolled data used in path expression",
-                        "message":"This path depends on a user-provided value.",
+                        "path": path,
+                        "start_line": 1,
+                        "end_line": 1,
+                        "blob_href": blob,
+                        "annotation_level": "failure",
+                        "title": "Uncontrolled data used in path expression",
+                        "message": "This path depends on a user-provided value.",
                     });
-                    let v = json!({
-                        "repository":"owner/repository",
-                        "pr":42,
-                        "head_sha":s.head,
+                    Ok(json!({
+                        "repository": "owner/repository",
+                        "pr": 42,
+                        "head_sha": s.head,
                         "check_run": {
-                            "id": 7001,
-                            "name": "CodeQL",
-                            "app_id": 57789,
-                            "conclusion": "failure",
-                            "annotations_count": 1,
+                            "id": 7001, "name": "CodeQL", "app_id": 57789,
+                            "conclusion": "failure", "annotations_count": 1,
                         },
-                        "annotations":[ann],
-                    });
-                    Ok(v)
+                        "annotations": [ann],
+                    }))
                 }
                 "ci.commit_check_runs" => {
                     let commit = input["commit"].as_str().unwrap();
-                    let (status, conclusion) = match s.jobs.get(commit).map(|j| j.conclusion) {
+                    let (st, conc) = match s.jobs.get(commit).map(|j| j.conclusion) {
                         None if s.queued_rerun => ("completed", Some("failure")),
                         None => ("in_progress", None),
-                        Some(conc) => ("completed", Some(conc)),
+                        Some(c) => ("completed", Some(c)),
                     };
                     let mut runs = vec![json!({
-                        "id": 1,
-                        "name": "clippy",
-                        "status": status,
-                        "conclusion": conclusion,
-                        "head_sha": commit,
+                        "id": 1, "name": "clippy", "status": st,
+                        "conclusion": conc, "head_sha": commit,
                     })];
                     if s.aggregate.is_some() {
                         runs.push(json!({
-                            "id": 2,
-                            "name": "CodeQL",
-                            "status": "completed",
-                            "conclusion": "failure",
-                            "head_sha": commit,
+                            "id": 2, "name": "CodeQL", "status": "completed",
+                            "conclusion": "failure", "head_sha": commit,
                         }));
                     }
-                    Ok(json!({
-                        "commit": commit,
-                        "total_count": runs.len(),
-                        "check_runs": runs,
-                    }))
+                    Ok(json!({"commit": commit, "total_count": runs.len(), "check_runs": runs}))
                 }
                 "ci.commit_jobs" => {
                     if s.base_push_provider && input["base_push_tip"].is_string() {
@@ -851,43 +923,42 @@ impl_test_host! {
                         let msg = "gh api failed: HTTP 401: Bad credentials";
                         return Err(OrbitError::Execution(msg.into()));
                     }
-                    let jobs: Vec<Value> = s.jobs.iter().filter(|(sha, _)| {
-                        match input["base_push_tip"].as_str() {
-                            Some(tip) => git(&self.repo, &["merge-base", commit, sha]) == commit
-                                && git(&self.repo, &["merge-base", sha, tip]) == **sha,
+                    let jobs: Vec<Value> = s
+                        .jobs
+                        .iter()
+                        .filter(|(sha, _)| match input["base_push_tip"].as_str() {
+                            Some(tip) => {
+                                git(&self.repo, &["merge-base", commit, sha]) == commit
+                                    && git(&self.repo, &["merge-base", sha, tip]) == **sha
+                            }
                             None => *sha == commit,
-                        }
-                    }).map(|(sha, j)| {
-                        let mut v = json!({
-                            "run_id":j.run_id,
-                            "job_id":j.job_id,
-                            "workflow":"CI",
-                            "workflow_id":1,
-                            "started_at":"2026-10-26T14:00:00Z",
-                            "completed_at":"2026-10-26T14:01:00Z",
-                            "name":"clippy",
-                            "status":"completed",
-                            "conclusion":j.conclusion,
-                            "failed_step":(j.conclusion=="failure").then_some("Run clippy"),
-                            "run_attempt":j.run_attempt,
-                            "event":j.event,
-                            "pull_requests":[{"number":42}],
-                            "pull_request_numbers":[42],
-                            "head_sha":sha,
-                            "head_branch":c.source_branch,
-                            "repository_id":1,
-                            "repository":c.repository,
-                        });
-                        if let Some((start, end)) = s.job_times.get(&j.job_id) {
-                            (
-                                v["started_at"],
-                                v["completed_at"],
-                                v["run_started_at"],
-                                v["run_status"],
-                            ) = (json!(start), json!(end), json!(start), json!("completed"));
-                        }
-                        v
-                    }).collect();
+                        })
+                        .map(|(sha, j)| {
+                            let mut v = json!({
+                                "run_id": j.run_id, "job_id": j.job_id,
+                                "workflow": "CI", "workflow_id": 1,
+                                "started_at": "2026-10-26T14:00:00Z",
+                                "completed_at": "2026-10-26T14:01:00Z",
+                                "name": "clippy", "status": "completed",
+                                "conclusion": j.conclusion,
+                                "failed_step": (j.conclusion == "failure").then_some("Run clippy"),
+                                "run_attempt": j.run_attempt, "event": j.event,
+                                "pull_requests": [{"number": 42}],
+                                "pull_request_numbers": [42],
+                                "head_sha": sha, "head_branch": c.source_branch,
+                                "repository_id": 1, "repository": c.repository,
+                            });
+                            if let Some((start, end)) = s.job_times.get(&j.job_id) {
+                                (
+                                    v["started_at"],
+                                    v["completed_at"],
+                                    v["run_started_at"],
+                                    v["run_status"],
+                                ) = (json!(start), json!(end), json!(start), json!("completed"));
+                            }
+                            v
+                        })
+                        .collect();
                     Ok(json!({"commit": commit, "jobs": jobs}))
                 }
                 "ci.job_log" => {
@@ -896,31 +967,16 @@ impl_test_host! {
                         && *rem > 0
                     {
                         *rem -= 1;
-                        let v = json!({
-                            "log":"",
-                            "fallback_error":"process timed out after 15000ms: gh run view --log",
-                        });
-                        return Ok(v);
+                        let err = "process timed out after 15000ms: gh run view --log";
+                        return Ok(json!({"log": "", "fallback_error": err}));
                     }
-                    let log = s
-                        .jobs
-                        .values()
-                        .find(|j| j.job_id == job_id)
-                        .expect("log")
-                        .log;
-                    match log {
+                    match s.jobs.values().find(|j| j.job_id == job_id).expect("log").log {
                         FakeLog::Text(log) => {
-                            Ok(json!({"log":log,"truncated":false,"fallback_error":null}))
+                            Ok(json!({"log": log, "truncated": false, "fallback_error": null}))
                         }
                         FakeLog::Unrecovered => {
-                            let v = json!({
-                                "log":"",
-                                "truncated":false,
-                                "fallback_error": format!(
-                                    "job {job_id} (`clippy`) returned no log text",
-                                ),
-                            });
-                            Ok(v)
+                            let err = format!("job {job_id} (`clippy`) returned no log text");
+                            Ok(json!({"log": "", "truncated": false, "fallback_error": err}))
                         }
                         FakeLog::Unreadable => Err(OrbitError::Execution(
                             "gh api job logs failed: HTTP 502".into(),
@@ -928,6 +984,9 @@ impl_test_host! {
                     }
                 }
                 "ci.rerun_failed" => {
+                    if let Some(Err(message)) = s.rerun_replies.pop_front() {
+                        return Err(OrbitError::Execution(message));
+                    }
                     let head = s.head.clone();
                     if s.queued_rerun {
                         s.jobs.remove(&head);
@@ -964,38 +1023,24 @@ impl_test_host! {
                     }
                     if s.merge_capabilities_transients > 0 {
                         s.merge_capabilities_transients -= 1;
-                        return Err(OrbitError::PrivateVcs(Box::new(
-                            orbit_common::PrivateVcsFailure {
-                                operation: "pr.merge_capabilities".into(),
-                                class: orbit_common::PrivateVcsFailureClass::TransientObservation,
-                                message: "gh: Something went wrong while executing your query"
-                                    .into(),
-                                read_throttle: None,
-                            },
-                        )));
+                        return Err(transient_vcs_err("pr.merge_capabilities"));
                     }
-                    let v = json!({
-                        "repository": {
-                            "name_with_owner": c.repository,
-                            "base_branch": c.base_branch,
-                            "allow_squash_merge": true,
-                            "allow_rebase_merge": false,
-                            "allow_merge_commit": false,
-                            "allow_auto_merge": false,
-                            "requires_linear_history": false,
-                        },
-                    });
-                    Ok(v)
+                    Ok(json!({"repository": {
+                        "name_with_owner": c.repository, "base_branch": c.base_branch,
+                        "allow_squash_merge": true, "allow_rebase_merge": false,
+                        "allow_merge_commit": false, "allow_auto_merge": false,
+                        "requires_linear_history": false,
+                    }}))
                 }
                 "pr.merge" => {
                     assert_eq!(input["reviewed_head_sha"], s.head.as_str());
                     if std::mem::take(&mut s.merge_not_sent) {
                         assert_eq!(input["report_merge_not_sent"], true);
-                        let diagnostic = concat!(
+                        let diag = concat!(
                             "Put \"https://api.github.com/repos/a/b/pulls/42/merge\": ",
-                            "net/http: TLS handshake timeout"
+                            "net/http: TLS handshake timeout",
                         );
-                        return Ok(json!({"merge_not_sent": diagnostic}));
+                        return Ok(json!({"merge_not_sent": diag}));
                     }
                     if let Some((merged, message)) = s.merge_errors.pop_front() {
                         if merged {
@@ -1011,12 +1056,11 @@ impl_test_host! {
                         if s.in_progress_merged_on_read.is_none() {
                             s.merged = merged;
                         }
-                        let v = json!({
-                            "merged":false,
-                            "refusal":"merge_in_progress",
-                            "stderr":"gh: Merge already in progress (HTTP 405)",
-                        });
-                        return Ok(v);
+                        return Ok(json!({
+                            "merged": false,
+                            "refusal": "merge_in_progress",
+                            "stderr": "gh: Merge already in progress (HTTP 405)",
+                        }));
                     }
                     s.merged = true;
                     Ok(json!({"landed_commit": "provider-merge"}))
@@ -1044,6 +1088,14 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for FakeForge {
+        fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
+            let state = self.state.lock().unwrap();
+            if state.task_unreadable {
+                return Err(OrbitError::Store("task record is damaged".into()));
+            }
+            Ok(held_fixture::task(id, state.held))
+        }
+
         fn apply_task_automation_update(
             &self,
             _: &str,
@@ -1054,6 +1106,9 @@ impl_test_host! {
         }
 
         fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            if let Some((clock, now_ms)) = &self.state.lock().unwrap().history_clock {
+                clock.store(*now_ms, Ordering::SeqCst);
+            }
             Ok(self.history.lock().unwrap().clone())
         }
     }
@@ -1113,7 +1168,15 @@ impl_test_host! {
                 self.push_history(history_row("owner-landing", "claim_merge_intent", Some(note)));
             };
             match &update.step {
-                PublishIntent { intent_id } => record_intent(intent_id, false),
+                PublishIntent { intent_id } => {
+                    record_intent(intent_id, false);
+                    let mut state = self.state.lock().unwrap();
+                    match state.at_intent.take() {
+                        Some(LastRead::Held) => state.held = true,
+                        Some(LastRead::Unreadable) => state.task_unreadable = true,
+                        None => {}
+                    }
+                }
                 ResolveIntent { intent_id, .. } => record_intent(intent_id, true),
                 _ => {}
             }
@@ -1136,6 +1199,7 @@ impl_test_host! {
             let allowed = matches!(
                 ev,
                 "ci_check_rerun"
+                    | "ci_check_rerun_send_failed"
                     | "ci_base_suspect"
                     | "ci_infrastructure_retry_backoff"
                     | "ci_infrastructure_retry_exhausted"
@@ -1151,6 +1215,11 @@ impl_test_host! {
             Ok(())
         }
     }
+}
+
+/// The task a landing reads its holds from: under review, with none.
+fn unheld_task() -> Task {
+    host::task(TaskStatus::Review)
 }
 
 /// The branch policy answer for a base that neither rulesets nor classic
@@ -1347,11 +1416,15 @@ fn owner_checkout(repo: &Path) -> LandingHost {
             automatic_retries_spent: false,
             operator_approved: false,
             owner_distributed_completion_done: false,
+            earlier_recorded_pull_requests: Vec::new(),
         },
         steps: Mutex::default(),
         intents: Mutex::default(),
         record_errors: Mutex::default(),
         context_errors: Mutex::default(),
+        held: AtomicBool::default(),
+        unreadable: AtomicBool::default(),
+        at_intent: Mutex::default(),
     }
 }
 
@@ -1588,6 +1661,191 @@ fn rm_key(v: &mut Value, k: &str) {
     v.as_object_mut().unwrap().remove(k);
 }
 
+fn transient_vcs_err(op: &str) -> OrbitError {
+    OrbitError::PrivateVcs(Box::new(orbit_common::PrivateVcsFailure {
+        operation: op.into(),
+        class: orbit_common::PrivateVcsFailureClass::TransientObservation,
+        message: "gh: Something went wrong while executing your query".into(),
+        read_throttle: None,
+    }))
+}
+
+fn passed_forge() -> (TempDir, FakeForge, String, String) {
+    let (sb, forge, head, base) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    (sb, forge, head, base)
+}
+
+fn owner_base_fixture() -> (TempDir, LandingHost, String) {
+    let (sb, host) = owner_fixture();
+    let base = git_rev(&host.repo, "main");
+    (sb, host, base)
+}
+
+fn obs(ms: &str, rollup: Value) -> Value {
+    json!({"mergeStateStatus": ms, "statusCheckRollup": rollup})
+}
+
+fn check_node_wf(name: &str, wf: &str, st: &str, conc: &str, required: bool) -> Value {
+    json!({"__typename":"CheckRun","name":name,"status":st,"conclusion":conc,"isRequired":required,
+           "checkSuite":{"workflowRun":{"workflow":{"name":wf}}}})
+}
+
+fn policy_with_nodes(head: &str, nodes: Vec<Value>) -> Value {
+    json!({"pull_request":{"headRefOid":head,"commits":{"nodes":[{"commit":{
+        "oid":head,
+        "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":nodes}},
+    }}]}}})
+}
+
+fn rest_classic_policy(checks: &[(&str, Option<u64>)]) -> Value {
+    let checks: Vec<_> = checks
+        .iter()
+        .map(|(c, a)| json!({"context": c, "app_id": a}))
+        .collect();
+    json!({"effective_rules":[],"classic_protection":{"required_status_checks":{"checks":checks}}})
+}
+
+fn assert_delivery_refused<'a>(
+    error: &'a OrbitError,
+    expected: DeliveryRefusal,
+    label: &str,
+) -> &'a str {
+    let OrbitError::DeliveryRefused {
+        refusal, message, ..
+    } = error
+    else {
+        panic!("{label}: expected DeliveryRefused({expected:?}), got {error:?}");
+    };
+    assert_eq!(*refusal, expected, "{label}: {message}");
+    message
+}
+
+fn assert_refused_has(error: &OrbitError, expected: DeliveryRefusal, parts: &[&str], label: &str) {
+    assert_contains(
+        assert_delivery_refused(error, expected, label),
+        parts,
+        label,
+    );
+}
+
+fn owner_refusal(forge: &FakeForge) -> OwnerLandingRefusal {
+    serde_json::from_str(&forge.last_evidence()).unwrap()
+}
+
+fn assert_waiting_gate(
+    forge: &FakeForge,
+    gate: Option<LandingWaitGate>,
+    label: &str,
+) -> OwnerLandingRefusal {
+    let refusal = owner_refusal(forge);
+    assert_eq!(refusal.waiting_gate, gate, "{label}");
+    refusal
+}
+
+fn land_with_clock<T>(clock: &Arc<AtomicU64>, step: bool, f: impl FnOnce() -> T) -> (T, Vec<u64>) {
+    let (now, wc, waits) = (
+        clock.clone(),
+        clock.clone(),
+        Rc::new(RefCell::new(Vec::new())),
+    );
+    let cap = waits.clone();
+    let out = with_prerequisite_clock(
+        move || now.load(Ordering::SeqCst),
+        |_, _| {},
+        || {
+            with_vcs_retry_wait(
+                move |d| {
+                    cap.borrow_mut().push(d.as_secs());
+                    if step {
+                        wc.fetch_add(d.as_millis() as u64, Ordering::SeqCst);
+                    }
+                },
+                f,
+            )
+        },
+    );
+    let recorded = waits.borrow().clone();
+    (out, recorded)
+}
+
+fn complete_evidence(forge: &FakeForge) -> String {
+    forge
+        .updates
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|u| u.step == Complete)
+        .unwrap()
+        .evidence
+        .clone()
+}
+
+fn publish_intent_id(forge: &FakeForge) -> String {
+    forge
+        .updates
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|u| match &u.step {
+            PublishIntent { intent_id } => Some(intent_id.clone()),
+            _ => None,
+        })
+        .expect("publish intent recorded before merge")
+}
+
+fn assert_bubblewrap_settled(forge: &FakeForge, case: &str) {
+    let seen = orbit_types::workflow::ObservedEvidence::from_completion_evidence(
+        &complete_evidence(forge),
+    );
+    let settlement =
+        orbit_types::workflow::UnmetCriteriaReport::settle(&forge.history.lock().unwrap(), &seen);
+    assert!(settlement.hold.is_none(), "{case}: {settlement:?}");
+    let met = settlement.met.expect("criterion met by pipeline");
+    assert!(
+        met.criteria.len() == 1 && met.criteria[0].criterion == 1,
+        "{case}: {met:?}"
+    );
+    assert_eq!(
+        met.criteria[0].owed_to,
+        orbit_types::workflow::PostHandoffEvidence::BubblewrapTests,
+        "{case}"
+    );
+}
+
+fn check_names(section: &Value) -> Vec<(String, String)> {
+    section["items"]
+        .as_array()
+        .expect("check category items")
+        .iter()
+        .map(|i| {
+            (
+                i["name"]["value"].as_str().expect("check name").to_string(),
+                i["state"].as_str().expect("check state").to_string(),
+            )
+        })
+        .collect()
+}
+
+fn assert_check_categories(
+    checks: &Value,
+    req: &[(&str, &str)],
+    owed: &[(&str, &str)],
+    opt: &[(&str, &str)],
+    label: &str,
+) {
+    let ck = |k: &str, rows: &[(&str, &str)]| {
+        let exp: Vec<_> = rows
+            .iter()
+            .map(|(n, s)| ((*n).into(), (*s).into()))
+            .collect();
+        assert_eq!(check_names(&checks[k]), exp, "{label}: {checks}");
+    };
+    ck("required", req);
+    ck("review_owed", owed);
+    ck("optional", opt);
+}
+
 fn a_local_candidate_landing_names_its_task_before_the_branch_moves() {
     let (_sb, host) = owner_fixture();
     let base = git_rev(&host.repo, "main");
@@ -1672,48 +1930,24 @@ fn is_resolve(step: &HandoffLandingStep) -> bool {
 }
 
 fn a_task_boundary_timeout_before_any_write_holds_the_landing_and_retries_once() {
-    let (_sb, host) = owner_fixture();
-    let base = git_rev(&host.repo, "main");
-    let candidate = host.context.candidate.candidate.commit.clone();
+    let (_sb, host, base) = owner_base_fixture();
     host.record_errors
         .lock()
         .unwrap()
         .push_back((is_publish, task_boundary_busy()));
-
     let held = land(&host).expect_err("the busy boundary stops the first attempt");
-
-    assert!(
-        matches!(
-            &held,
-            OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::ForgeObservationUnavailable,
-                message,
-                ..
-            } if message.contains("stays in review")
-                && message.contains("acquiring task commit boundary")
-        ),
-        "held, not failed: {held}"
+    assert_refused_has(
+        &held,
+        DeliveryRefusal::ForgeObservationUnavailable,
+        &["stays in review", "acquiring task commit boundary"],
+        "busy boundary",
     );
     assert_eq!(
         *host.steps.lock().unwrap(),
         vec![STOP],
         "one stop, no intent"
     );
-    assert_eq!(git_rev(&host.repo, "main"), base, "nothing landed");
-
-    land(&host).expect("the retry lands once the boundary is free");
-
-    assert_eq!(git_rev(&host.repo, "main"), candidate);
-    let steps = host.steps.lock().unwrap().clone();
-    assert_eq!(
-        steps
-            .iter()
-            .filter(|s| matches!(s, PublishIntent { .. }))
-            .count(),
-        1,
-        "{steps:?}"
-    );
-    assert_eq!(steps.last(), Some(&Complete));
+    assert_held_then_retry_lands_once(&host, &held, &base);
 }
 
 fn an_unrelated_record_error_still_fails_the_landing() {
@@ -1722,9 +1956,7 @@ fn an_unrelated_record_error_still_fails_the_landing() {
         is_publish,
         OrbitError::Store("journal rejected the handoff".into()),
     ));
-
     let failed = land(&host).expect_err("a permanent store error fails the run");
-
     assert!(
         matches!(&failed, OrbitError::Execution(m) if m.contains("the landing run failed")),
         "{failed}"
@@ -1734,25 +1966,18 @@ fn an_unrelated_record_error_still_fails_the_landing() {
 
 /// A held landing records no intent and moves nothing; the retry then lands once.
 fn assert_held_then_retry_lands_once(host: &LandingHost, held: &OrbitError, base: &str) {
-    assert!(
-        matches!(
-            held,
-            OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::ForgeObservationUnavailable,
-                message,
-                ..
-            } if message.contains("stays in review")
-        ),
-        "held, not failed: {held}"
+    assert_refused_has(
+        held,
+        DeliveryRefusal::ForgeObservationUnavailable,
+        &["stays in review"],
+        "held",
     );
     assert_eq!(git_rev(&host.repo, "main"), base, "nothing landed");
     assert!(
         !host.steps.lock().unwrap().iter().any(is_publish),
         "no intent published"
     );
-
     land(host).expect("the retry lands once the boundary is free");
-
     let candidate = host.context.candidate.candidate.commit.clone();
     assert_eq!(git_rev(&host.repo, "main"), candidate);
     let steps = host.steps.lock().unwrap().clone();
@@ -1765,18 +1990,14 @@ fn assert_held_then_retry_lands_once(host: &LandingHost, held: &OrbitError, base
 }
 
 fn a_task_boundary_timeout_while_loading_the_context_holds_the_landing() {
-    let (_sb, host) = owner_fixture();
-    let base = git_rev(&host.repo, "main");
+    let (_sb, host, base) = owner_base_fixture();
     host.context_errors
         .lock()
         .unwrap()
         .push_back(task_boundary_busy());
-
     let held = land(&host).expect_err("the busy boundary stops the context read");
-
     assert!(
-        matches!(&held, OrbitError::DeliveryRefused { message, .. }
-            if message.contains("acquiring task commit boundary")),
+        held.to_string().contains("acquiring task commit boundary"),
         "{held}"
     );
     assert!(host.steps.lock().unwrap().is_empty(), "no stop to record");
@@ -1785,25 +2006,23 @@ fn a_task_boundary_timeout_while_loading_the_context_holds_the_landing() {
 }
 
 fn a_task_boundary_that_stays_busy_through_the_stop_still_holds_the_landing() {
-    let (_sb, host) = owner_fixture();
-    let base = git_rev(&host.repo, "main");
-    {
-        let mut injected = host.record_errors.lock().unwrap();
-        injected.push_back((is_publish, task_boundary_busy()));
-        injected.push_back((is_stop, task_boundary_busy()));
-    }
-
+    let (_sb, host, base) = owner_base_fixture();
+    let mut injected = host.record_errors.lock().unwrap();
+    injected.push_back((is_publish, task_boundary_busy()));
+    injected.push_back((is_stop, task_boundary_busy()));
+    drop(injected);
     let held = land(&host).expect_err("the busy boundary stops the attempt and its stop");
-
     assert!(
         host.record_errors.lock().unwrap().is_empty(),
         "both injected errors were consumed"
     );
-    let message = held.to_string();
-    assert!(
-        message.contains("no stop or waiting gate was recorded")
-            && message.contains("`orbit task retry-handoff`"),
-        "the hold names the recovery that exists without a stop: {message}"
+    assert_contains(
+        &held.to_string(),
+        &[
+            "no stop or waiting gate was recorded",
+            "`orbit task retry-handoff`",
+        ],
+        "missing stop",
     );
     assert!(
         host.steps.lock().unwrap().is_empty(),
@@ -1818,9 +2037,7 @@ fn a_permanent_context_error_still_fails_the_landing() {
         .lock()
         .unwrap()
         .push_back(OrbitError::Store("handoff record is corrupt".into()));
-
     let failed = land(&host).expect_err("a permanent store error fails the run");
-
     assert!(matches!(&failed, OrbitError::Store(_)), "{failed}");
 }
 
@@ -1831,9 +2048,7 @@ fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutati
         .lock()
         .unwrap()
         .push_back((is_resolve, task_boundary_busy()));
-
     let error = land(&host).expect_err("the fast-forward ran but its resolution was not recorded");
-
     assert!(error.is_lock_busy(), "kept as the failure it is: {error}");
     assert_eq!(git_rev(&host.repo, "main"), candidate, "the write happened");
     assert!(
@@ -1843,7 +2058,6 @@ fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutati
         ),
         "no stop past an open intent"
     );
-
     let mut context = host.context.clone();
     context.unresolved_merge_intent = Some("handoff-1:local".into());
     let next = LandingHost {
@@ -1853,9 +2067,11 @@ fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutati
         intents: Mutex::default(),
         record_errors: Mutex::default(),
         context_errors: Mutex::default(),
+        held: AtomicBool::default(),
+        unreadable: AtomicBool::default(),
+        at_intent: Mutex::default(),
     };
     land(&next).expect("the next attempt reconciles the landed candidate");
-
     assert!(
         next.intents.lock().unwrap().is_empty(),
         "no further mutation"
@@ -1874,9 +2090,7 @@ fn a_candidate_that_cannot_fast_forward_records_no_landing_intent() {
         "another landing\n",
         "another landing",
     );
-
     land(&host).expect_err("a diverged landing branch stops the attempt");
-
     assert!(host.intents.lock().unwrap().is_empty());
     assert_eq!(host.last_step(), Some(Stop { repairable: true }));
 }
@@ -1885,29 +2099,23 @@ fn an_already_landed_landing_holds_when_its_evidence_went_stale() {
     let (_sb, host) = owner_fixture();
     let mut ctx = host.context;
     ctx.candidate.candidate = ctx.candidate.base.clone();
-    let ev_ref = HandoffArtifactRef {
-        path: "checkpoint.json".into(),
-        sha256: "0".repeat(64),
+    ctx.candidate.delivery = HandoffDelivery::NoDiff {
+        evidence: HandoffArtifactRef {
+            path: "checkpoint.json".into(),
+            sha256: "0".repeat(64),
+        },
     };
-    ctx.candidate.delivery = HandoffDelivery::NoDiff { evidence: ev_ref };
     let host = StaleEvidenceHost {
         context: ctx,
         steps: Mutex::default(),
         stops: Mutex::default(),
     };
-
     let err = land(&host).expect_err("stale evidence cannot complete the landing");
-    assert!(
-        matches!(
-            &err,
-            OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::EvidenceStale,
-                message,
-                ..
-            } if message.contains("scope.relations")
-                && message.contains("the candidate stays in review")
-        ),
-        "the landing is held, not a failed run: {err:?}"
+    assert_refused_has(
+        &err,
+        DeliveryRefusal::EvidenceStale,
+        &["scope.relations", "the candidate stays in review"],
+        "stale evidence",
     );
     assert_eq!(
         *host.steps.lock().unwrap(),
@@ -2110,8 +2318,7 @@ fn pending_forge(
     obs: Vec<Value>,
     make_policies: impl FnOnce(&str) -> Vec<Value>,
 ) -> (TempDir, FakeForge, String) {
-    let (sandbox, forge, head, _) = forge_fixture(false, false);
-    forge.job(&head, passed(1, 11));
+    let (sandbox, forge, head, _) = passed_forge();
     let policies = make_policies(&head);
     forge.with_state(|s| {
         s.observations = obs.into();
@@ -2121,7 +2328,10 @@ fn pending_forge(
 }
 
 fn blocked_aggregate() -> Value {
-    json!({"mergeStateStatus":"BLOCKED","statusCheckRollup":[{"__typename":"CheckRun","name":"CodeQL","status":"COMPLETED","conclusion":"NEUTRAL"}]})
+    obs(
+        "BLOCKED",
+        json!([check_run("CodeQL", "", "COMPLETED", "NEUTRAL")]),
+    )
 }
 
 fn unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets() {
@@ -2423,22 +2633,23 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
     const ZERO_READS: &str = "review review_failed draft_failed contradiction_failed \
         missing_state changes_requested unknown_review unreadable_rollup contradiction bounded_reason";
     let secret = format!("ghp_{}", "a".repeat(36));
+    let clippy_chk = |st: &str, conc: &str| json!([check_run("clippy", "CI", st, conc)]);
     for case in CASES.split_whitespace() {
         eprintln!("pending evidence control: {case}");
-        let (_sb, mut forge, head) = pending_forge(vec![blocked_aggregate()], |_| vec![]);
-        let (mut patch, mut policy) = (
+        let (_sb, mut f, head) = pending_forge(vec![blocked_aggregate()], |_| vec![]);
+        let (mut patch, mut pol) = (
             blocked_aggregate(),
             pending_policy(&head, "IN_PROGRESS", true),
         );
-        let (mut after, mut next_pol, mut exp_waits, mut merges, mut reason) =
+        let (mut after, mut next_pol, mut exp_w, mut merges, mut reason) =
             (None, None, 0, false, "cannot be merged");
         match case {
             "empty_contexts" => {
                 patch["statusCheckRollup"] = json!([]);
-                *policy_nodes(&mut policy) = json!([]);
+                *policy_nodes(&mut pol) = json!([]);
             }
-            "null_contexts" => policy_commit(&mut policy)["statusCheckRollup"] = Value::Null,
-            "missing_contexts" => rm_key(policy_commit(&mut policy), "statusCheckRollup"),
+            "null_contexts" => policy_commit(&mut pol)["statusCheckRollup"] = Value::Null,
+            "missing_contexts" => rm_key(policy_commit(&mut pol), "statusCheckRollup"),
             "bounded_reason" => {
                 (patch["mergedAt"], reason) = (
                     json!(format!("{secret}{}", "界".repeat(5000))),
@@ -2449,26 +2660,34 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
                 let big = format!("{secret} {}", "界".repeat(800));
                 // NEUTRAL keeps this redaction case an immediate blocked refusal [ORB-22350].
                 let mk = |c, req: Option<bool>| {
-                    (0..40).map(|_| if let Some(r) = req { json!({"name":big,"status":"COMPLETED","conclusion":c,"isRequired":r}) } else { json!({"name":big,"status":"COMPLETED","conclusion":c}) }).collect::<Vec<_>>()
+                    (0..40)
+                        .map(|_| {
+                            req.map_or_else(
+                    || json!({"name":big,"status":"COMPLETED","conclusion":c}),
+                    |r| json!({"name":big,"status":"COMPLETED","conclusion":c,"isRequired":r}),
+                )
+                        })
+                        .collect::<Vec<_>>()
                 };
                 patch["statusCheckRollup"] = json!(mk("NEUTRAL", None));
-                policy["transcript"] = json!("untrusted-raw-payload-sentinel");
-                *policy_nodes(&mut policy) = json!(mk("SUCCESS", Some(true)));
+                pol["transcript"] = json!("untrusted-raw-payload-sentinel");
+                *policy_nodes(&mut pol) = json!(mk("SUCCESS", Some(true)));
             }
             "optional" => {
-                policy = pending_policy(&head, "IN_PROGRESS", false);
+                pol = pending_policy(&head, "IN_PROGRESS", false);
                 patch["statusCheckRollup"] = json!([{"name":"optional","status":"QUEUED"}]);
-                (exp_waits, reason) = (2, "within 10s");
+                (exp_w, reason) = (2, "within 10s");
             }
             "optional_failed_required_pending" => {
                 patch["statusCheckRollup"] = json!([{"name":"clippy","workflowName":"CI","status":"IN_PROGRESS"},{"name":"coverage","status":"COMPLETED","conclusion":"FAILURE"}]);
+                (exp_w, reason) = (2, "within 10s");
             }
-            "administrative" => policy = pending_policy(&head, "COMPLETED", true),
+            "administrative" => pol = pending_policy(&head, "COMPLETED", true),
             "review" => patch["reviewDecision"] = json!("REVIEW_REQUIRED"),
             "missing_state" => (patch["state"], reason) = (Value::Null, "unavailable"),
             "review_failed" | "draft_failed" | "contradiction_failed" => {
-                forge.context.owed_hosted_checks = vec!["CI / clippy".into()];
-                patch["statusCheckRollup"] = json!([{"name":"clippy","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE"}]);
+                f.context.owed_hosted_checks = vec!["CI / clippy".into()];
+                patch["statusCheckRollup"] = clippy_chk("COMPLETED", "FAILURE");
                 match case {
                     "review_failed" => patch["reviewDecision"] = json!("REVIEW_REQUIRED"),
                     "draft_failed" => patch["mergeStateStatus"] = json!("DRAFT"),
@@ -2480,10 +2699,9 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
             }
             "changes_requested" => patch["reviewDecision"] = json!("CHANGES_REQUESTED"),
             "unknown_review" => patch["reviewDecision"] = json!(42),
-            // [ORB-30362] A null rollup is a head with no check reported yet:
-            // the pending required check keeps the wait within its budget.
+            // [ORB-30362] A null rollup is a head with no check reported yet.
             "null_rollup" => {
-                (patch["statusCheckRollup"], exp_waits, reason) = (Value::Null, 2, "within 10s")
+                (patch["statusCheckRollup"], exp_w, reason) = (Value::Null, 2, "within 10s")
             }
             "unreadable_rollup" => {
                 (patch["statusCheckRollup"], reason) = (
@@ -2491,29 +2709,29 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
                     "status check rollup is unreadable",
                 )
             }
-            "auth" => (policy, reason) = (json!("auth"), "HTTP 401"),
+            "auth" => (pol, reason) = (json!("auth"), "HTTP 401"),
             "foreign_policy" => {
-                (policy, reason) = (pending_policy("foreign", "QUEUED", true), "current head")
+                (pol, reason) = (pending_policy("foreign", "QUEUED", true), "current head")
             }
             "foreign_commit" => {
-                (policy_commit(&mut policy)["oid"], reason) = (json!("foreign"), "current head")
+                (policy_commit(&mut pol)["oid"], reason) = (json!("foreign"), "current head")
             }
-            "missing_policy" => (policy, reason) = (json!({}), "no pull request"),
+            "missing_policy" => (pol, reason) = (json!({}), "no pull request"),
             "required_neutral" | "required_skipped" => {
-                policy = pending_policy(&head, "COMPLETED", true);
-                let c = pick(case == "required_neutral", "NEUTRAL", "SKIPPED");
-                policy_first(&mut policy)["conclusion"] = json!(c);
+                pol = pending_policy(&head, "COMPLETED", true);
+                policy_first(&mut pol)["conclusion"] =
+                    json!(pick(case == "required_neutral", "NEUTRAL", "SKIPPED"));
             }
             "missing_policy_head" => {
-                rm_key(&mut policy["pull_request"], "headRefOid");
+                rm_key(&mut pol["pull_request"], "headRefOid");
                 reason = "current head";
             }
             "truncated" => {
-                policy_contexts(&mut policy)["pageInfo"]["hasNextPage"] = json!(true);
+                policy_contexts(&mut pol)["pageInfo"]["hasNextPage"] = json!(true);
                 reason = "truncated";
             }
             "unknown_check" => {
-                policy_first(&mut policy)["status"] = json!("UNRECOGNIZED");
+                policy_first(&mut pol)["status"] = json!("UNRECOGNIZED");
                 reason = "unreadable";
             }
             "contradiction" => {
@@ -2521,122 +2739,138 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
             }
             "head_changed" | "base_changed" => {
                 let k = pick(case == "head_changed", "headRefOid", "baseRefName");
-                (after, exp_waits, reason) =
-                    (Some(json!({k: "foreign"})), 1, "delivery_evidence_stale");
+                (after, exp_w, reason) =
+                    (Some(json!({ k: "foreign" })), 1, "delivery_evidence_stale");
             }
             "policy_changed" => {
-                (next_pol, exp_waits) = (Some(pending_policy(&head, "QUEUED", false)), 1)
+                (next_pol, exp_w) = (Some(pending_policy(&head, "QUEUED", false)), 1)
             }
             "timeout" | "changing_checks_timeout" => {
-                (exp_waits, reason) = (2, "within 10s");
+                (exp_w, reason) = (2, "within 10s");
                 if case == "changing_checks_timeout" {
-                    let mut next = pending_policy(&head, "QUEUED", true);
-                    policy_first(&mut next)["name"] = json!("another required job");
-                    next_pol = Some(next);
+                    let mut n = pending_policy(&head, "QUEUED", true);
+                    policy_first(&mut n)["name"] = json!("another required job");
+                    next_pol = Some(n);
                 }
             }
             "cancelled" => {
-                (after, exp_waits, reason) =
+                (after, exp_w, reason) =
                     (Some(json!({"error":"execution cancelled"})), 1, "cancelled")
             }
             "owed" | "neutral" | "skipped" | "owed_absent" | "owed_foreign" => {
-                forge.context.owed_hosted_checks = vec!["CI / clippy".into()];
-                policy = pending_policy(&head, "IN_PROGRESS", false);
+                f.context.owed_hosted_checks = vec!["CI / clippy".into()];
+                pol = pending_policy(&head, "IN_PROGRESS", false);
                 if case == "owed_foreign" {
                     patch["statusCheckRollup"] =
                         json!([{"name":"clippy","workflowName":"Foreign","status":"QUEUED"}]);
-                    (exp_waits, reason) = (2, "within 10s");
+                    (exp_w, reason) = (2, "within 10s");
                 } else if case != "owed_absent" {
-                    let st = pick(case == "owed", "QUEUED", "COMPLETED");
-                    let conc = pick(case == "neutral", "NEUTRAL", "SKIPPED");
-                    patch["statusCheckRollup"] = json!([{"name":"clippy","workflowName":"CI","status":st,"conclusion":conc}]);
+                    patch["statusCheckRollup"] = clippy_chk(
+                        pick(case == "owed", "QUEUED", "COMPLETED"),
+                        pick(case == "neutral", "NEUTRAL", "SKIPPED"),
+                    );
                 }
                 if case == "owed" {
-                    (after, exp_waits, merges) =
-                        (Some(json!({"mergeStateStatus":"CLEAN"})), 1, true);
-                    // The head-bound read of the clean head sees the check finish too.
+                    (after, exp_w, merges) = (Some(json!({"mergeStateStatus":"CLEAN"})), 1, true);
                     next_pol = Some(pending_policy(&head, "COMPLETED", false));
                 }
             }
             _ => unreachable!(),
         }
-        forge.with_state(|s| {
+        f.with_state(|s| {
             s.observations = [Some(patch), after].into_iter().flatten().collect();
-            s.policies = [Some(policy), next_pol].into_iter().flatten().collect();
+            s.policies = [Some(pol), next_pol].into_iter().flatten().collect();
         });
-        let (result, waits) = land_poll(&forge, 10, 5);
-        assert_eq!(waits.len(), exp_waits, "{case}: {result:?}");
-        forge.assert_none(NO_RERUN_OR_UPDATE, case);
-        let jobs_n = usize::from(case == "optional_failed_required_pending");
-        forge.assert_sent("ci.commit_jobs", jobs_n, case);
-        forge.assert_sent("pr.merge", usize::from(merges), case);
+        let (res, waits) = land_poll(&f, 10, 5);
+        assert_eq!(waits.len(), exp_w, "{case}: {res:?}");
+        f.assert_none(NO_RERUN_OR_UPDATE, case);
+        f.assert_sent("ci.commit_jobs", 0, case);
+        f.assert_sent("pr.merge", usize::from(merges), case);
         if merges {
-            assert_landed(result, case);
+            assert_landed(res, case);
             continue;
         }
-        let err = result.unwrap_err().to_string();
+        let err = res.unwrap_err().to_string();
         assert!(err.contains(reason), "{case}: {err}");
         if case == "cancelled" {
             continue;
         }
-        let (raw, ev) = check_pending_refusal(&forge, case, &head, reason, &err);
-        let (obs, req) = (&ev["observation"], &ev["observation"]["required_checks"]);
+        let (raw, ev) = check_pending_refusal(&f, case, &head, reason, &err);
+        let (o, req) = (&ev["observation"], &ev["observation"]["required_checks"]);
         match case {
             "empty_contexts" => {
-                assert_eq!(obs["pr"]["rollup"]["original_count"], 0);
-                assert_eq!(req["contexts"]["original_count"], 0);
-                assert_eq!(req["outcome"], "parsed");
-                let want = "blocked: required reviews or checks are not satisfied";
-                assert_eq!(obs["classification"]["value"], want);
+                assert_eq!(o["pr"]["rollup"]["original_count"], 0, "{case}");
+                assert_eq!(req["contexts"]["original_count"], 0, "{case}");
+                assert_eq!(req["outcome"], "parsed", "{case}");
+                assert_eq!(
+                    o["classification"]["value"],
+                    "blocked: required reviews or checks are not satisfied",
+                    "{case}"
+                );
             }
             "null_contexts" | "missing_contexts" => {
-                assert_eq!(req["outcome"], "parsed");
-                assert_eq!(req["contexts"]["state"], "missing");
-                let want = pick(case == "null_contexts", "null", "missing");
-                assert_eq!(req["rollup_state"], want, "{case}");
+                assert_eq!(req["outcome"], "parsed", "{case}");
+                assert_eq!(req["contexts"]["state"], "missing", "{case}");
+                assert_eq!(
+                    req["rollup_state"],
+                    pick(case == "null_contexts", "null", "missing"),
+                    "{case}"
+                );
             }
             "timeout" | "changing_checks_timeout" => {
-                assert_eq!(req["outcome"], "parsed");
-                assert_eq!(req["contexts"]["items"][0]["state"], "Pending");
-                assert_eq!(obs["classification"]["value"], "pending");
+                assert_eq!(req["outcome"], "parsed", "{case}");
+                assert_eq!(req["contexts"]["items"][0]["state"], "Pending", "{case}");
+                assert_eq!(o["classification"]["value"], "pending", "{case}");
             }
             "review" => {
-                assert_eq!(obs["pr"]["review"]["value"], "REVIEW_REQUIRED");
-                assert_eq!(req["state"], "not_collected");
+                assert_eq!(o["pr"]["review"]["value"], "REVIEW_REQUIRED", "{case}");
+                assert_eq!(req["state"], "not_collected", "{case}");
             }
             "optional_failed_required_pending" => {
-                assert_eq!(obs["pr"]["rollup"]["items"][1]["state"], "Failed");
-                assert_eq!(req["outcome"], "parsed");
+                assert_eq!(o["pr"]["rollup"]["items"][1]["state"], "Failed", "{case}");
+                assert_eq!(req["outcome"], "parsed", "{case}");
+                assert_eq!(o["classification"]["value"], "pending", "{case}");
+                assert_eq!(o["checks"]["state"], "collected", "{case}");
+                assert_eq!(o["checks"]["policy"], "branch_rules", "{case}");
+                assert_eq!(o["checks"]["review_owed"]["original_count"], 0, "{case}");
+                assert_check_categories(
+                    &o["checks"],
+                    &[("clippy", "Pending")],
+                    &[],
+                    &[("coverage", "Failed")],
+                    case,
+                );
             }
-            "auth" => assert_eq!(req["outcome"], "read_error"),
-            "missing_policy" | "truncated" => assert_eq!(req["outcome"], "parse_error"),
+            "auth" => assert_eq!(req["outcome"], "read_error", "{case}"),
+            "missing_policy" | "truncated" => assert_eq!(req["outcome"], "parse_error", "{case}"),
             "foreign_policy" | "foreign_commit" | "missing_policy_head" => {
-                assert_eq!(req["outcome"], "head_mismatch")
+                assert_eq!(req["outcome"], "head_mismatch", "{case}")
             }
             "unknown_check" => {
-                assert_eq!(req["outcome"], "unreadable_state");
+                assert_eq!(req["outcome"], "unreadable_state", "{case}");
                 assert_eq!(
                     req["contexts"]["items"][0]["provider_status"]["value"], "UNRECOGNIZED",
                     "{case}"
                 );
             }
             "null_rollup" => {
-                assert_eq!(obs["pr"]["rollup"]["state"], "null");
-                assert_eq!(req["outcome"], "parsed");
-                assert_eq!(req["contexts"]["items"][0]["state"], "Pending");
-                assert_eq!(obs["classification"]["value"], "pending");
+                assert_eq!(o["pr"]["rollup"]["state"], "null", "{case}");
+                assert_eq!(req["outcome"], "parsed", "{case}");
+                assert_eq!(req["contexts"]["items"][0]["state"], "Pending", "{case}");
+                assert_eq!(o["classification"]["value"], "pending", "{case}");
             }
             "unreadable_rollup" => {
-                assert_eq!(obs["pr"]["rollup"]["state"], "unreadable");
-                assert_eq!(req["state"], "not_collected");
+                assert_eq!(o["pr"]["rollup"]["state"], "unreadable", "{case}");
+                assert_eq!(req["state"], "not_collected", "{case}");
             }
             "bounded_reason" => {
                 let r = &ev["reason"];
-                assert_eq!(r["truncated"], true);
-                assert!(r["original_chars"].as_u64().unwrap() > 5000);
                 let human = r["value"].as_str().unwrap();
-                assert_eq!(human.chars().count(), 4096);
-                assert!(human.ends_with("landing needs an unambiguous merged state"));
+                assert!(r["truncated"] == true && r["original_chars"].as_u64().unwrap() > 5000);
+                assert!(
+                    human.chars().count() == 4096
+                        && human.ends_with("landing needs an unambiguous merged state")
+                );
                 assert!(!raw.contains(&secret), "{case}");
             }
             "bounded_redacted" => {
@@ -2644,18 +2878,18 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
                     !raw.contains(&secret) && !raw.contains("untrusted-raw-payload-sentinel"),
                     "{case}"
                 );
-                for e in [&obs["pr"]["rollup"], &req["contexts"]] {
-                    assert_eq!(
-                        (&e["original_count"], &e["truncated"]),
-                        (&json!(40), &json!(true))
-                    );
-                    assert_eq!(e["items"].as_array().unwrap().len(), 32);
+                for e in [&o["pr"]["rollup"], &req["contexts"]] {
                     let n = &e["items"][0]["name"];
-                    assert_eq!(
-                        (&n["original_chars"], &n["truncated"]),
-                        (&json!(841), &json!(true))
+                    assert!(
+                        e["original_count"] == 40
+                            && e["truncated"] == true
+                            && e["items"].as_array().unwrap().len() == 32
                     );
-                    assert_eq!(n["value"].as_str().unwrap().chars().count(), 512);
+                    assert!(
+                        n["original_chars"] == 841
+                            && n["truncated"] == true
+                            && n["value"].as_str().unwrap().chars().count() == 512
+                    );
                 }
                 assert!(raw.len() < 160_000);
             }
@@ -2664,12 +2898,12 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
         let reads = match case {
             c if ZERO_READS.split_whitespace().any(|z| z == c) => 0,
             "timeout" | "changing_checks_timeout" | "null_rollup" | "optional" | "owed_foreign" => {
-                exp_waits
+                exp_w
             }
-            "head_changed" | "base_changed" => 1,
-            _ => exp_waits + 1,
+            "head_changed" | "base_changed" | "optional_failed_required_pending" => 1,
+            _ => exp_w + 1,
         };
-        forge.assert_sent("pr.required_checks", reads, case);
+        f.assert_sent("pr.required_checks", reads, case);
     }
 }
 
@@ -2726,22 +2960,30 @@ fn passed(run_id: u64, job_id: u64) -> FakeJob {
 
 /// ORB-19342: fresh base pass warrants a flake rerun before repair, including spent/shared/transient cases.
 fn untouched_failure_reruns_once_after_fresh_base_pass() {
-    const CASES: &str = "pass repeat repair_spent repeat_spent shared_budget transient_after_flake";
-    for case in CASES.split_whitespace() {
+    for case in [
+        "pass",
+        "repeat",
+        "repair_spent",
+        "repeat_spent",
+        "shared_budget",
+        "transient_after_flake",
+    ] {
         let spent = matches!(case, "repair_spent" | "repeat_spent");
+        let shared = case == "shared_budget";
         let (_sb, mut forge, head, base) = forge_fixture(true, spent);
         if case == "transient_after_flake" {
             forge.ci_retry_policy.max_attempts = 1;
         }
-        let shared = case == "shared_budget";
         forge.job(
             &head,
             failed(1, 11, pick(shared, NETWORK_FLAKE, UNTOUCHED_TEST_FAILURE)),
         );
         forge.job(&base, passed(2, 21));
         let (bs, be) = pick(shared, ("14:06", "14:07"), ("14:02", "14:03"));
-        let ts = [(11, "14:00", "14:01"), (21, bs, be), (12, "14:04", "14:05")];
-        set_times(&forge, &ts);
+        set_times(
+            &forge,
+            &[(11, "14:00", "14:01"), (21, bs, be), (12, "14:04", "14:05")],
+        );
         forge.set_after_rerun(match case {
             "pass" | "repair_spent" => passed(1, 12),
             "transient_after_flake" => failed(1, 12, NETWORK_FLAKE),
@@ -2753,11 +2995,17 @@ fn untouched_failure_reruns_once_after_fresh_base_pass() {
         if matches!(case, "pass" | "repair_spent") {
             assert_landed(outcome, case);
             assert_eq!(forge.steps().last(), Some(&Complete));
-            assert!(!forge.steps().iter().any(|s| matches!(s, Stop { .. })));
+            assert!(!forge.steps().iter().any(is_stop));
         } else {
             outcome.expect_err(case);
-            let rep = matches!(case, "repeat" | "repeat_spent");
-            forge.assert_step(pick(rep, StopForRequeue, STOP), case);
+            forge.assert_step(
+                pick(
+                    matches!(case, "repeat" | "repeat_spent"),
+                    StopForRequeue,
+                    STOP,
+                ),
+                case,
+            );
             let parts: &[&str] = match case {
                 "transient_after_flake" => &[
                     "ci_infrastructure_retry_exhausted",
@@ -2772,22 +3020,23 @@ fn untouched_failure_reruns_once_after_fresh_base_pass() {
         let reruns = forge.history_notes("ci_check_rerun");
         assert_eq!(reruns.len(), 1, "{case}: record the rerun once");
         let r = &reruns[0];
-        assert_eq!((&r["head"], &r["run_id"]), (&json!(head), &json!(1)));
-        assert_eq!(
-            (&r["jobs"][0]["job_id"], &r["jobs"][0]["check"]),
-            (&json!(11), &json!("CI / clippy"))
+        assert!(
+            r["head"] == head
+                && r["run_id"] == 1
+                && r["jobs"][0]["job_id"] == 11
+                && r["jobs"][0]["check"] == "CI / clippy",
+            "{case}: {r}"
         );
     }
 }
 
 /// Only a verified same-PR same-run later-attempt rerun releases a `ci_base_suspect` hold.
 fn suspicion_only_history_cannot_admit_repair_from_a_non_pr_run() {
-    let rows = [
+    for (case, run_id, job_id, attempt, event) in [
         ("push_other_run", 3, 31, 1, "push"),
         ("dispatch_other_run", 3, 31, 1, "workflow_dispatch"),
         ("valid_pr_rerun", 1, 12, 2, "pull_request"),
-    ];
-    for (case, run_id, job_id, attempt, event) in rows {
+    ] {
         let (_sb, forge, head, base) = forge_fixture(true, false);
         let mut current = failed(run_id, job_id, UNTOUCHED_TEST_FAILURE);
         (current.run_attempt, current.event) = (attempt, event);
@@ -2832,12 +3081,11 @@ fn untouched_failure_uses_a_fresh_pass_behind_the_moving_tip() {
             ("14:02", "14:03"),
         );
         set_times(&forge, &[(11, "14:00", "14:01"), (21, bs, be)]);
-        let after = pick(
+        forge.set_after_rerun(pick(
             case == "stale_middle",
             failed(1, 12, UNTOUCHED_TEST_FAILURE),
             passed(1, 12),
-        );
-        forge.set_after_rerun(after);
+        ));
         let outcome = land_now(&forge);
         forge.assert_sent("ci.rerun_failed", 1, case);
         if case == "stale_middle" {
@@ -2856,8 +3104,9 @@ fn untouched_failure_uses_a_fresh_pass_behind_the_moving_tip() {
 
 #[cfg(unix)]
 fn untouched_failure_checks_push_history_through_the_real_adapter() {
-    const CASES: &str = "fresh stale_job stale_run pull_request other_branch foreign_commit pending cancelled wrong_job";
     const GH: &str = "#!/bin/sh\nset -eu\ncase \"$*\" in\n *'/actions/runs/2/jobs'*) cat ci-jobs.json ;;\n *'/actions/runs') exit 1 ;;\n *'/actions/runs '*)\n  case \"$*\" in\n   *head_sha=*) printf '%s' '{\"total_count\":0,\"workflow_runs\":[]}' ;;\n   *event=push*branch=main*) cat ci-runs.json ;;\n   *) exit 1 ;;\n  esac ;;\n *) exit 1 ;;\nesac\n";
+    const CASES: &str = "fresh stale_job stale_run pull_request other_branch foreign_commit \
+        pending cancelled wrong_job";
     for case in CASES.split_whitespace() {
         let (_sb, forge, head, base) = forge_fixture(true, false);
         let middle = fix_base(&forge.repo);
@@ -2881,7 +3130,6 @@ fn untouched_failure_checks_push_history_through_the_real_adapter() {
         fs::write(forge.repo.join("ci-runs.json"), runs.to_string()).unwrap();
         fs::write(forge.repo.join("ci-jobs.json"), jobs.to_string()).unwrap();
         let _env = install_fake_gh(&forge.repo, GH);
-
         let outcome = land_now(&forge);
         if matches!(case, "fresh" | "stale_job" | "stale_run") {
             assert_landed(outcome, case);
@@ -2903,18 +3151,16 @@ fn a_check_failure_inherited_from_the_base_updates_the_branch_and_lands() {
     let fixed = fix_base(&forge.repo);
     inherited_jobs(&forge, &cand, &base, &fixed, passed(3, 31));
     forge.set_after_update(passed(4, 41));
-
     assert_landed(land_now(&forge), "the update lands");
     forge.assert_sent("pr.update_branch", 1, "inherited");
     forge.assert_none(&["ci.rerun_failed"], "inherited");
     assert_eq!(ledger_classes(&forge), [CiFailureClass::Infrastructure]);
     let head = head_of(&forge);
-    let parents = git(
-        &forge.repo,
-        &["rev-parse", &format!("{head}^1"), &format!("{head}^2")],
-    );
     assert_eq!(
-        parents,
+        git(
+            &forge.repo,
+            &["rev-parse", &format!("{head}^1"), &format!("{head}^2")]
+        ),
         format!("{cand}\n{fixed}"),
         "merged head has candidate + fixed base"
     );
@@ -2923,21 +3169,27 @@ fn a_check_failure_inherited_from_the_base_updates_the_branch_and_lands() {
         head.as_str()
     );
     let steps = forge.steps();
-    assert_eq!(steps.last(), Some(&Complete), "{steps:?}");
-    assert!(!steps.iter().any(|s| matches!(s, Stop { .. })), "{steps:?}");
-    let updates = forge.updates.lock().unwrap().clone();
-    let kept = updates
-        .iter()
-        .filter_map(|u| u.observed.as_ref())
-        .all(|o| o.candidate.commit == cand);
     assert!(
-        kept,
-        "the owner observes the validated candidate, never the merged head"
+        steps.last() == Some(&Complete) && !steps.iter().any(is_stop),
+        "{steps:?}"
+    );
+    assert!(
+        forge
+            .updates
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|u| u.observed.as_ref())
+            .all(|o| o.candidate.commit == cand),
+        "owner observes validated candidate"
     );
     let ev = evidence_of(&forge);
     assert_eq!(ev["updated_head"], head.as_str(), "{ev}");
-    let rec = ev["check_recovery"][0].as_str().unwrap();
-    assert_contains(rec, &["inherited", &fixed], "check_recovery");
+    assert_contains(
+        ev["check_recovery"][0].as_str().unwrap(),
+        &["inherited", &fixed],
+        "check_recovery",
+    );
 }
 
 fn inherited_landing_waits_for_a_later_passing_base_and_updates_again() {
@@ -3009,10 +3261,14 @@ fn an_inherited_failure_that_survives_the_branch_update_gets_one_repair() {
         );
         let (_sb, forge, cand, base) = forge_fixture(true, spent);
         let fixed = fix_base(&forge.repo);
-        let tip = pick(tip_ok, passed(3, 31), failed(3, 31, CLIPPY_DEAD_CODE));
-        inherited_jobs(&forge, &cand, &base, &fixed, tip);
+        inherited_jobs(
+            &forge,
+            &cand,
+            &base,
+            &fixed,
+            pick(tip_ok, passed(3, 31), failed(3, 31, CLIPPY_DEAD_CODE)),
+        );
         forge.set_after_update(failed(4, 41, after));
-
         let err = land_now(&forge).expect_err("the surviving failure stops the landing");
         if spent && tip_ok {
             assert_candidate_requeue_held(&err, &forge, &cand, label);
@@ -3024,25 +3280,37 @@ fn an_inherited_failure_that_survives_the_branch_update_gets_one_repair() {
         }
         forge.assert_sent("pr.update_branch", 1, label);
         forge.assert_none(&["ci.rerun_failed", "pr.merge"], label);
-        let step = pick(spent && tip_ok, StopForRequeue, Stop { repairable: rep });
-        forge.assert_step(step, label);
+        forge.assert_step(
+            pick(spent && tip_ok, StopForRequeue, Stop { repairable: rep }),
+            label,
+        );
         let r = forge.stop_reason();
-        let ex = "Process completed with exit code 101";
-        assert_contains(&r, &["CI / clippy", sig, ex], label);
+        assert_contains(
+            &r,
+            &["CI / clippy", sig, "Process completed with exit code 101"],
+            label,
+        );
         if rep {
             assert!(
                 r.contains("automatic repair") && !r.contains("stays in review"),
                 "{label}: {r}"
             );
         } else if spent {
-            let p = [
-                "automatic repair is already spent",
-                "returns the task to the backlog",
-            ];
-            assert_contains(&r, &p, label);
+            assert_contains(
+                &r,
+                &[
+                    "automatic repair is already spent",
+                    "returns the task to the backlog",
+                ],
+                label,
+            );
         } else {
-            let ok = r.contains("base never recovered") && r.contains("stays in review");
-            assert!(ok && !r.contains("automatic repair"), "{label}: {r}");
+            assert!(
+                r.contains("base never recovered")
+                    && r.contains("stays in review")
+                    && !r.contains("automatic repair"),
+                "{label}: {r}"
+            );
         }
         assert!(err.to_string().contains(sig), "{label}: {err}");
     };
@@ -3071,13 +3339,17 @@ fn a_candidate_caused_check_failure_requeues_the_candidate() {
         if base_ran {
             forge.job(&base, passed(2, 21));
         }
-
         let err = land_now(&forge).expect_err("the candidate's failure stops the landing");
         assert_candidate_requeue_held(&err, &forge, &cand, "candidate-caused");
         forge.assert_step(StopForRequeue, "candidate-caused");
-        let sig = "cannot find value `delivered` in this scope";
-        let ex = "Process completed with exit code 101";
-        forge.assert_reason("candidate-caused", &["classified `candidate`", sig, ex]);
+        forge.assert_reason(
+            "candidate-caused",
+            &[
+                "classified `candidate`",
+                "cannot find value `delivered` in this scope",
+                "Process completed with exit code 101",
+            ],
+        );
         assert!(err.to_string().contains("classified `candidate`"), "{err}");
         forge.assert_none(NO_MERGE_OR_UPDATE, "candidate failure");
         forge.assert_sent("ci.rerun_failed", 1, "candidate failure");
@@ -3085,10 +3357,13 @@ fn a_candidate_caused_check_failure_requeues_the_candidate() {
         let [e] = ledger.as_slice() else {
             panic!("one recorded failure, got {ledger:?}");
         };
-        assert_eq!(e.record.class, CiFailureClass::Unknown);
-        assert_eq!(e.class, CiFailureClass::Code);
-        assert_eq!(e.record.head_sha, cand);
-        assert_eq!(e.changes.len(), 1, "candidate failure: {e:?}");
+        assert!(
+            e.record.class == CiFailureClass::Unknown
+                && e.class == CiFailureClass::Code
+                && e.record.head_sha == cand
+                && e.changes.len() == 1,
+            "{e:?}"
+        );
     }
 }
 
@@ -3096,9 +3371,9 @@ fn untouched_failure_requires_the_same_signature_unchanged_head_rerun() {
     const UNTOUCHED: &str = "error[vulnerability]: allocator shim corrupts memory\n    ┌─ /home/runner/work/repo/repo/README.md:365:1\n";
     const CHANGED: &str = "error[vulnerability]: allocator shim corrupts memory\n    ┌─ /home/runner/work/repo/repo/work.txt:365:1\n";
     const UNCHANGED_GH: &str = "error[workflow]: invalid action pin\n    ┌─ /home/runner/work/repo/repo/.github/workflows/ci.yml:12:1\n";
-    const CASES: &str =
-        "stale changed fresh_green fresh_red github_stale github_changed stale_pass";
-    for case in CASES.split_whitespace() {
+    for case in "stale changed fresh_green fresh_red github_stale github_changed stale_pass"
+        .split_whitespace()
+    {
         let (_sb, mut forge, orig, base) = forge_fixture(false, false);
         let cand = if case == "github_changed" {
             change_candidate_workflow(&mut forge)
@@ -3113,33 +3388,47 @@ fn untouched_failure_requires_the_same_signature_unchanged_head_rerun() {
         };
         let reruns = matches!(case, "fresh_green" | "stale" | "github_stale");
         forge.job(&cand, failed(1, 11, log));
-        let bjob = pick(
-            case == "fresh_red",
-            failed(2, 21, CLIPPY_DEAD_CODE),
-            passed(2, 21),
+        forge.job(
+            &base,
+            pick(
+                case == "fresh_red",
+                failed(2, 21, CLIPPY_DEAD_CODE),
+                passed(2, 21),
+            ),
         );
-        forge.job(&base, bjob);
         if reruns {
-            let rlog = pick(case == "github_stale", UNCHANGED_GH, UNTOUCHED);
-            forge.set_after_rerun(failed(1, 12, rlog));
+            forge.set_after_rerun(failed(
+                1,
+                12,
+                pick(case == "github_stale", UNCHANGED_GH, UNTOUCHED),
+            ));
         } else if case == "stale_pass" {
             forge.set_after_rerun(passed(1, 12));
         }
         set_times(&forge, &[(11, "14:00", "14:01"), (21, "12:00", "12:01")]);
         let (cap, ref_base) = (forge.clone(), base.clone());
-        let input = json!({"max_wait_seconds": 60, "poll_interval_seconds": 30});
         let outcome = with_vcs_retry_wait(
             move |_| {
                 if case.starts_with("fresh_") {
                     cap.with_state(|s| {
-                        let fg = case == "fresh_green";
-                        let j = pick(fg, passed(3, 31), failed(3, 31, UNTOUCHED));
-                        s.jobs.insert(ref_base.clone(), j);
+                        s.jobs.insert(
+                            ref_base.clone(),
+                            pick(
+                                case == "fresh_green",
+                                passed(3, 31),
+                                failed(3, 31, UNTOUCHED),
+                            ),
+                        );
                         s.job_times.insert(31, (at("14:02"), at("14:03")));
                     });
                 }
             },
-            || land_with(forge.as_ref(), input),
+            || {
+                land_with(
+                    forge.as_ref(),
+                    json!({"max_wait_seconds": 60, "poll_interval_seconds": 30}),
+                )
+            },
         );
         if case == "stale_pass" {
             assert_landed(outcome, "a passing same-head rerun clears the failure");
@@ -3170,9 +3459,13 @@ fn untouched_failure_requires_the_same_signature_unchanged_head_rerun() {
                 1,
                 "{case}: suspect once"
             );
-            let cj = forge.sent("ci.commit_jobs");
             assert!(
-                cj.iter().filter(|i| i["commit"] == base).count() >= 2,
+                forge
+                    .sent("ci.commit_jobs")
+                    .iter()
+                    .filter(|i| i["commit"] == base)
+                    .count()
+                    >= 2,
                 "{case}"
             );
             assert_eq!(case, "fresh_red");
@@ -3421,39 +3714,32 @@ fn an_unreadable_log_and_a_spent_transient_rerun_hold_the_landing() {
     let (_sb, forge, cand, _) = forge_fixture(false, false);
     forge.job(&cand, failed_reading(1, 11, FakeLog::Unreadable));
     let err = land_now(&forge).expect_err("an unreadable log stays resumable in review");
-    let is_unavail = matches!(
-        err,
-        OrbitError::DeliveryRefused {
-            refusal: DeliveryRefusal::ForgeObservationUnavailable,
-            ..
-        }
+    assert_refused_has(
+        &err,
+        DeliveryRefusal::ForgeObservationUnavailable,
+        &[
+            "the failure was not classified",
+            "the log of 'CI / clippy' could not be read",
+        ],
+        "unreadable log",
     );
-    assert!(is_unavail, "unreadable log: {err}");
-    let p1 = [
-        "the failure was not classified",
-        "the log of 'CI / clippy' could not be read",
-    ];
-    assert_contains(&err.to_string(), &p1, "unreadable log");
     forge.assert_step(STOP, "unreadable log");
     forge.assert_none(NO_RERUN_UPDATE_OR_MERGE, "unreadable log");
 
-    let (_sb, forge, cand, _) = forge_fixture(false, false);
+    let (_sb, mut forge, cand, _) = forge_fixture(false, false);
+    forge.context.owed_hosted_checks = vec!["Extra / optional".into()];
     forge.job(&cand, failed(1, 11, NETWORK_FLAKE));
     forge.with_state(|s| s.extra_unanswered_check = true);
     let err = land_now(&forge).expect_err("a spent transient rerun stays in review");
-    let is_inc = matches!(
-        err,
-        OrbitError::DeliveryRefused {
-            refusal: DeliveryRefusal::CheckEvidenceInconclusive,
-            ..
-        }
+    assert_refused_has(
+        &err,
+        DeliveryRefusal::CheckEvidenceInconclusive,
+        &[
+            "classified `transient`",
+            "it failed again after its one rerun, so the candidate stays in review",
+        ],
+        "spent transient",
     );
-    assert!(is_inc, "spent transient: {err}");
-    let p2 = [
-        "classified `transient`",
-        "it failed again after its one rerun, so the candidate stays in review",
-    ];
-    assert_contains(&err.to_string(), &p2, "spent transient");
     forge.assert_step(STOP, "spent transient");
     forge.assert_none(NO_RERUN_UPDATE_OR_MERGE, "spent transient");
 }
@@ -3874,6 +4160,7 @@ scenario_family! {
         owner_landing_pending_evidence_never_extends_refusal_or_merge_authority,
         cached_pending_reused_poll_applies_not_owed_pending,
         landing_poll_uses_the_completion_clock_for_elapsed_provider_time,
+        optional_check_failure_is_consistent_across_event_orders_and_preserves_gating_checks,
 }
 
 scenario_family! {
@@ -3891,40 +4178,161 @@ scenario_family! {
         uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head,
         a_base_that_moves_before_the_owner_merge_refuses_it,
         a_final_base_read_deadline_expiry_holds_budget_expired_not_stale,
+        a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping,
+        a_spent_attempt_with_a_live_reservation_stays_retryable,
+        a_reservation_that_retries_on_its_own_is_never_diagnosed_as_an_absent_check,
+}
+
+/// An expired persisted base-update reservation in `refresh_base` holds as
+/// `CompletionBudgetExpired` with no waiting gate, while a fresh attempt
+/// deadline expiring in `wait_for_current_gates` propagates to `settle_failure`
+/// and holds behind `ForgeObservationUnavailable`.
+fn a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping() {
+    // 1. refresh_base: expired non-skipped base-update reservation.
+    let (_sb, forge, head, base) = passed_forge();
+    push_reservation(&forge, "absent_emission", head, base, 1);
+    let err = land_now(&forge).expect_err("refresh_base expired reservation holds");
+    assert_delivery_refused(
+        &err,
+        DeliveryRefusal::CompletionBudgetExpired,
+        "refresh_base",
+    );
+    let refusal = assert_waiting_gate(&forge, None, "refresh_base");
+    assert_eq!(refusal.observation["base_update_reservation_expired"], true);
+    assert_eq!(refusal.observation["reservation_deadline_ms"], 1);
+    assert_eq!(refusal.observation["reservation_cause"], "absent_emission");
+    assert_contains(
+        &refusal.reason.value,
+        &[
+            "persisted base-update reservation",
+            "absent_emission",
+            "will not retry automatically",
+        ],
+        "refresh_base expired reservation reason",
+    );
+    forge.assert_none(&["pr.merge"], "refresh_base expiry");
+
+    // 2. wait_for_current_gates: adopted branch update hits expired ci.current_gates.
+    let (remote, _sb, forge, cand, _) = published_forge(false, false);
+    let updated = provider_update(remote.path(), &cand, UpdateShape::CleanMerge);
+    forge.with_state(|s| {
+        s.head = updated.clone();
+        s.gates = vec![json!("budget_expired")].into();
+    });
+    forge.job(&updated, passed(1, 11));
+    let err = land_now(&forge).expect_err("wait_for_current_gates expiry holds");
+    assert_delivery_refused(
+        &err,
+        DeliveryRefusal::ForgeObservationUnavailable,
+        "wait_for_current_gates",
+    );
+    let refusal = assert_waiting_gate(
+        &forge,
+        Some(LandingWaitGate::ForgeObservationUnavailable),
+        "wait_for_current_gates",
+    );
+    assert_eq!(refusal.observation["completion_budget_expired"], true);
+    forge.assert_none(&["pr.merge"], "wait_for_current_gates expiry");
+}
+
+/// A reservation that is still running does not turn a spent attempt into an
+/// expired reservation: the stop stays behind the forge gate and is retried.
+fn a_spent_attempt_with_a_live_reservation_stays_retryable() {
+    let (_sb, forge, head, base) = passed_forge();
+    push_reservation(&forge, "absent_emission", head, base, 10_000_000);
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    // Past the attempt's budget, well inside the reservation's.
+    forge.with_state(|s| s.history_clock = Some((clock.clone(), 2_000_000)));
+    let now = clock.clone();
+    let err = with_prerequisite_clock(
+        move || now.load(Ordering::SeqCst),
+        |_, _| {},
+        || land_with(&forge, json!({"max_wait_seconds": 30})),
+    )
+    .expect_err("a spent attempt holds");
+    assert_delivery_refused(
+        &err,
+        DeliveryRefusal::ForgeObservationUnavailable,
+        "spent attempt",
+    );
+    assert_waiting_gate(
+        &forge,
+        Some(LandingWaitGate::ForgeObservationUnavailable),
+        "spent attempt",
+    );
+    forge.assert_none(&["pr.merge"], "spent attempt");
+}
+
+/// A reservation that manages its own retries is not a missing one: only a
+/// pull request with no reservation is diagnosed for an absent check.
+fn a_reservation_that_retries_on_its_own_is_never_diagnosed_as_an_absent_check() {
+    for cause in ["base_inherited_refresh", "inherited", "auto_fix_landed"] {
+        let (_sb, forge, head, base) = passed_forge();
+        // Blocked on a required check this head has never reported.
+        let unreported = json!([{"context": "unreported", "app_id": null}]);
+        forge.with_state(|s| {
+            s.merge_states = ["BLOCKED"].into();
+            s.review_decision = Some("APPROVED");
+            s.gates =
+                vec![json!({"gates_passed":false,"required":unreported,"missing":unreported})]
+                    .into();
+        });
+        push_reservation(&forge, cause, head, base, 1);
+        let clock = Arc::new(AtomicU64::new(1_000_000));
+        land_with_clock(&clock, true, || {
+            land_with(
+                &forge,
+                json!({"max_wait_seconds": 10, "poll_interval_seconds": 5}),
+            )
+        })
+        .0
+        .expect_err("a blocked pull request holds");
+        // The hold comes from watching the pull request's required checks,
+        // not from a failure before the gates were read.
+        assert_waiting_gate(&forge, Some(LandingWaitGate::RequiredChecksPending), cause);
+        forge.assert_none(&["ci.emission_evidence", "pr.merge"], cause);
+    }
+}
+
+fn push_reservation(forge: &FakeForge, cause: &str, head: String, base: String, deadline_ms: u64) {
+    let c = &forge.context.candidate;
+    let res = PrBaseUpdateReservation {
+        execution: "handoff-0".into(),
+        repository: c.repository.clone(),
+        pr_number: "42".into(),
+        head_sha: head,
+        head_branch: c.source_branch.clone(),
+        base_branch: c.base_branch.clone(),
+        base_sha: base,
+        deadline_ms,
+        evidence: json!({ "cause": cause }),
+    };
+    forge.push_history(history_row(
+        "system",
+        PR_BASE_UPDATE_RESERVED_EVENT,
+        Some(serde_json::to_string(&res).unwrap()),
+    ));
 }
 
 /// The owner's merge rereads the base the verdict judged. A retarget or a
 /// tip advance while merge capabilities resolve refuses as stale evidence,
 /// with no merge intent and no merge request.
 fn a_base_that_moves_before_the_owner_merge_refuses_it() {
-    for moved in ["retarget", "advance"] {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
+    for (moved, why) in [
+        ("retarget", "now targets base 'other-base'"),
+        ("advance", "moved from base-tip to moved-tip"),
+    ] {
+        let (_sb, forge, _, _) = passed_forge();
         forge.with_state(|s| s.base_move = Some(moved));
-        let error = land_now(&forge).expect_err(moved);
-        let message = error.to_string();
-        assert!(
-            matches!(
-                error,
-                OrbitError::DeliveryRefused {
-                    refusal: DeliveryRefusal::EvidenceStale,
-                    ..
-                }
-            ),
-            "{moved}: {message}"
+        assert_refused_has(
+            &land_now(&forge).expect_err(moved),
+            DeliveryRefusal::EvidenceStale,
+            &[why, "no merge was sent"],
+            moved,
         );
-        let why = if moved == "retarget" {
-            "now targets base 'other-base'"
-        } else {
-            "moved from base-tip to moved-tip"
-        };
-        assert_contains(&message, &[why, "no merge was sent"], moved);
         forge.assert_none(&["pr.merge"], moved);
         assert!(
-            !forge
-                .steps()
-                .iter()
-                .any(|step| matches!(step, PublishIntent { .. })),
+            !forge.steps().iter().any(is_publish),
             "{moved}: no merge intent"
         );
     }
@@ -3939,8 +4347,7 @@ fn a_final_base_read_deadline_expiry_holds_budget_expired_not_stale() {
         ("base reread", "base could not be read again"),
         ("policy reread", "base policy could not be read again"),
     ] {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
+        let (_sb, forge, _, _) = passed_forge();
         forge.with_state(|s| {
             if case == "base reread" {
                 s.budget_expired_graphql_read = Some(2);
@@ -3949,19 +4356,10 @@ fn a_final_base_read_deadline_expiry_holds_budget_expired_not_stale() {
             }
         });
         let (result, waits) = land_poll(&forge, 30, 5);
-        let error = result.expect_err(case);
-        assert!(
-            matches!(
-                error,
-                OrbitError::DeliveryRefused {
-                    refusal: DeliveryRefusal::CompletionBudgetExpired,
-                    ..
-                }
-            ),
-            "{case}: expected CompletionBudgetExpired hold, got {error:?}"
-        );
-        assert_contains(
-            &error.to_string(),
+        let err = result.expect_err(case);
+        assert_refused_has(
+            &err,
+            DeliveryRefusal::CompletionBudgetExpired,
             &[
                 "delivery_completion_budget_expired",
                 needle,
@@ -3970,16 +4368,13 @@ fn a_final_base_read_deadline_expiry_holds_budget_expired_not_stale() {
             case,
         );
         assert!(
-            !error.to_string().contains("delivery_evidence_stale"),
-            "{case}: {error}"
+            !err.to_string().contains("delivery_evidence_stale"),
+            "{case}: {err}"
         );
         assert!(waits.is_empty(), "{case}: expiry refuses without repolling");
         forge.assert_sent("pr.merge", 0, case);
         assert!(
-            !forge
-                .steps()
-                .iter()
-                .any(|step| matches!(step, PublishIntent { .. })),
+            !forge.steps().iter().any(is_publish),
             "{case}: no merge intent"
         );
         forge.assert_step(STOP, case);
@@ -3987,63 +4382,45 @@ fn a_final_base_read_deadline_expiry_holds_budget_expired_not_stale() {
 }
 
 fn unsent_merge_holds_and_next_attempt_lands() {
-    let (_sb, forge, head, _) = forge_fixture(false, false);
-    forge.job(&head, passed(1, 11));
+    // 1. Unsent merge with failing Stop write holds and reopens outbox on retry.
+    let (_sb, forge, _, _) = passed_forge();
     forge.with_state(|s| s.merge_not_sent = true);
     *forge.fail_stop.lock().unwrap() = true;
-    let error = land_now(&forge).expect_err("unrecorded stop holds");
-    let message = error.to_string();
-    assert!(
-        matches!(
-            error,
-            OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::ForgeObservationUnavailable,
-                ..
-            }
-        ),
-        "{message}"
+    let err = land_now(&forge).expect_err("unrecorded stop holds");
+    assert_refused_has(
+        &err,
+        DeliveryRefusal::ForgeObservationUnavailable,
+        &[
+            "candidate stays in review",
+            "no stop or waiting gate was recorded",
+            "owner's landing outbox reopens",
+            "`orbit task retry-handoff`",
+        ],
+        "unrecorded stop",
     );
-    assert!(message.contains("candidate stays in review"), "{message}");
-    assert!(
-        message.contains("no stop or waiting gate was recorded"),
-        "{message}"
-    );
-    assert!(
-        message.contains("owner's landing outbox reopens"),
-        "{message}"
-    );
-    assert!(message.contains("`orbit task retry-handoff`"), "{message}");
-    let steps = forge.steps();
     assert!(matches!(
-        steps.as_slice(),
+        forge.steps().as_slice(),
         [PublishIntent { .. }, ResolveIntent { merged: false, .. }]
     ));
     let before = forge.ops.lock().unwrap().len();
     assert_landed(land_now(&forge), "retry after unrecorded stop");
     let ops = forge.ops.lock().unwrap();
     let retry = &ops[before..];
-    let status = retry.iter().position(|(op, _)| op == "pr.status").unwrap();
-    let merge = retry.iter().position(|(op, _)| op == "pr.merge").unwrap();
     assert!(
-        status < merge,
+        retry.iter().position(|(op, _)| op == "pr.status").unwrap()
+            < retry.iter().position(|(op, _)| op == "pr.merge").unwrap(),
         "retry rechecks candidate before merging: {retry:?}"
     );
     drop(ops);
     forge.assert_sent("pr.merge", 2, "one unsent merge and one retry");
 
-    let (_sb, forge, head, _) = forge_fixture(false, false);
-    forge.job(&head, passed(1, 11));
+    // 2. Unsent merge with recorded Stop resolves unmerged and retries cleanly.
+    let (_sb, forge, _, _) = passed_forge();
     forge.with_state(|s| s.merge_not_sent = true);
-    let error = land_now(&forge).expect_err("unsent merge holds");
-    assert!(
-        matches!(
-            error,
-            OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::ForgeObservationUnavailable,
-                ..
-            }
-        ),
-        "{error}"
+    assert_delivery_refused(
+        &land_now(&forge).expect_err("unsent merge holds"),
+        DeliveryRefusal::ForgeObservationUnavailable,
+        "unsent merge",
     );
     let updates = forge.updates.lock().unwrap().clone();
     assert!(matches!(updates[0].step, PublishIntent { .. }));
@@ -4061,8 +4438,8 @@ fn unsent_merge_holds_and_next_attempt_lands() {
     assert_landed(land_now(&forge), "retry after unsent merge");
     forge.assert_sent("pr.merge", 2, "one retry after the unsent request");
 
-    let (_sb, mut forge, head, _) = forge_fixture(false, false);
-    forge.job(&head, passed(1, 11));
+    // 3. Uncertain merge after send reconciles without resending.
+    let (_sb, mut forge, _, _) = passed_forge();
     forge.with_state(|s| s.merge_errors = vec![(true, "timeout after send".into())].into());
     assert!(
         land_now(&forge)
@@ -4070,19 +4447,8 @@ fn unsent_merge_holds_and_next_attempt_lands() {
             .to_string()
             .contains("timeout after send")
     );
-    let updates = forge.updates.lock().unwrap().clone();
-    let intent = updates
-        .iter()
-        .find_map(|u| match &u.step {
-            PublishIntent { intent_id } => Some(intent_id.clone()),
-            _ => None,
-        })
-        .unwrap();
-    assert!(
-        !updates
-            .iter()
-            .any(|u| matches!(u.step, ResolveIntent { .. }))
-    );
+    let intent = publish_intent_id(&forge);
+    assert!(!forge.steps().iter().any(is_resolve));
     forge.context.unresolved_merge_intent = Some(intent);
     assert_landed(land_now(&forge), "reconcile uncertain merge");
     forge.assert_sent("pr.merge", 1, "uncertain merge is never resent");
@@ -4125,6 +4491,7 @@ scenario_family! {
         a_transient_check_failure_respects_the_configured_retry_limit,
         a_check_failure_whose_evidence_cannot_be_read_spends_nothing,
         a_required_aggregate_failure_is_classified_from_its_source_annotations,
+        a_failed_rerun_request_records_error_and_settles_without_blaming_base,
 }
 
 #[cfg(unix)]
@@ -4192,65 +4559,53 @@ fn landing_poll_uses_the_completion_clock_for_elapsed_provider_time() {
 }
 
 fn owner_landing_waits_for_unknown_then_clean_and_retains_expired_or_blocked_evidence() {
+    let run = |name: &str, states: &[&'static str], review: &'static str, why: &str, cls: &str| {
+        let (_sb, forge, _, _) = passed_forge();
+        forge.with_state(|s| {
+            s.merge_states = states.iter().copied().collect();
+            s.review_decision = Some(review);
+        });
+        let max = pick(name == "settles", 15, 0);
+        let res = land_with(
+            &forge,
+            json!({"max_wait_seconds": max, "poll_interval_seconds": 5}),
+        );
+        if name == "settles" {
+            assert_landed(res, name);
+            forge.assert_sent("pr.merge", 1, name);
+            forge.assert_sent("pr.status", 4, name);
+        } else {
+            assert!(res.is_err(), "{name}");
+            forge.assert_sent("pr.status", 1, name);
+            forge.assert_none(&["pr.merge"], name);
+            forge.assert_step(STOP, name);
+            assert!(owner_refusal(&forge).reason.value.contains(why), "{name}");
+            let seen = evidence_of(&forge);
+            assert_eq!(
+                seen["observation"]["pr"]["merge_state"]["value"], states[0],
+                "{name}"
+            );
+            assert_eq!(
+                seen["observation"]["classification"]["value"], cls,
+                "{name}"
+            );
+        }
+    };
     with_vcs_retry_wait(
         |_| {},
         || {
-            let run = |case: &str, states: &[&'static str], review: &'static str| {
-                let (_sb, forge, head, _) = forge_fixture(false, false);
-                forge.job(&head, passed(1, 11));
-                forge.with_state(|s| {
-                    s.merge_states = states.iter().copied().collect();
-                    s.review_decision = Some(review);
-                });
-                let max = pick(case == "settles", 15, 0);
-                let res = land_with(
-                    &forge,
-                    json!({"max_wait_seconds": max, "poll_interval_seconds": 5}),
-                );
-                if case == "settles" {
-                    assert_landed(res, case);
-                    forge.assert_sent("pr.merge", 1, case);
-                    forge.assert_sent("pr.status", 4, case);
-                } else {
-                    assert!(res.is_err(), "{case}");
-                    forge.assert_sent("pr.status", 1, case);
-                    forge.assert_none(&["pr.merge"], case);
-                    forge.assert_step(STOP, case);
-                    let evidence = forge.last_evidence();
-                    let orbit_types::workflow::handoff::LandingStopEvidence::OwnerRefusal(ev) =
-                        orbit_types::workflow::handoff::LandingStopEvidence::parse(&evidence)
-                    else {
-                        panic!("{case}: stop evidence is the owner landing refusal: {evidence}");
-                    };
-                    let (reason, merge_state, class) = match case {
-                        "expires" => ("did not reach a merged state", "UNKNOWN", "pending"),
-                        "review" => (
-                            "review is required (REVIEW_REQUIRED)",
-                            "BLOCKED",
-                            "required_check_refusal",
-                        ),
-                        _ => ("did not reach a merged state", "BLOCKED", "pending"),
-                    };
-                    assert!(
-                        ev.reason.value.contains(reason),
-                        "{case}: {}",
-                        ev.reason.value
-                    );
-                    let seen: Value = serde_json::from_str(&evidence).unwrap();
-                    assert_eq!(
-                        seen["observation"]["pr"]["merge_state"]["value"], merge_state,
-                        "{case}: {evidence}"
-                    );
-                    assert_eq!(
-                        seen["observation"]["classification"]["value"], class,
-                        "{case}: {evidence}"
-                    );
-                }
-            };
-            run("settles", &["UNKNOWN", "PENDING", "CLEAN"], "");
-            run("expires", &["UNKNOWN"], "");
-            run("review", &["BLOCKED"], "REVIEW_REQUIRED");
-            run("administrative", &["BLOCKED"], "");
+            let wait = "did not reach a merged state";
+            run("settles", &["UNKNOWN", "PENDING", "CLEAN"], "", "", "");
+            run("expires", &["UNKNOWN"], "", wait, "pending");
+            let rev = "review is required (REVIEW_REQUIRED)";
+            run(
+                "review",
+                &["BLOCKED"],
+                "REVIEW_REQUIRED",
+                rev,
+                "required_check_refusal",
+            );
+            run("administrative", &["BLOCKED"], "", wait, "pending");
         },
     );
 }
@@ -4335,15 +4690,14 @@ fn externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref() {
 }
 
 fn approved_handoff_with_bubblewrap_partial_lands() {
-    let report = json!({"run_id": "run-1", "criteria": [
+    let report = json!({"run_id":"run-1","criteria":[
         {"criterion": 1, "status": "partial", "reason": "deferred",
          "owed_to": "bubblewrap_tests", "bubblewrap_tests": ["orbit-engine example::test"]},
-        {"criterion": 2, "status": "unmet", "reason": "operator accepted"}
+        {"criterion":2,"status":"unmet","reason":"operator accepted"}
     ]});
     for (approved, blocked) in [(true, false), (false, false), (true, true)] {
-        let (_sb, mut forge, head, _) = forge_fixture(false, false);
+        let (_sb, mut forge, _, _) = passed_forge();
         forge.context.operator_approved = approved;
-        forge.job(&head, passed(1, 11));
         forge.push_history(history_row(
             "system",
             UNMET_CRITERIA_REPORTED_EVENT,
@@ -4396,8 +4750,7 @@ fn bubblewrap_coverage_evidence(
 fn bubblewrap_partial_lands_when_second_artifact_read_fails() {
     let test_id = "orbit-engine example::test";
     for case in ["synchronous", "in_progress"] {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
+        let (_sb, forge, head, _) = passed_forge();
         forge.push_history(bubblewrap_partial_report(test_id));
         forge.with_state(|s| {
             s.policies = vec![completed_check_policy(&head, "SUCCESS", Some(&[]))].into();
@@ -4418,40 +4771,20 @@ fn bubblewrap_partial_lands_when_second_artifact_read_fails() {
             case,
         );
         forge.assert_sent("pr.merge", 1, case);
-        let updates = forge.updates.lock().unwrap().clone();
-        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
-        let seen =
-            orbit_types::workflow::ObservedEvidence::from_completion_evidence(&complete.evidence);
-        let settlement = orbit_types::workflow::UnmetCriteriaReport::settle(
-            &forge.history.lock().unwrap(),
-            &seen,
-        );
-        assert!(settlement.hold.is_none(), "{case}: {settlement:?}");
-        let met = settlement.met.expect("criterion met by pipeline");
-        assert_eq!(met.criteria.len(), 1, "{case}: {met:?}");
-        assert_eq!(met.criteria[0].criterion, 1, "{case}");
-        assert_eq!(
-            met.criteria[0].owed_to,
-            orbit_types::workflow::PostHandoffEvidence::BubblewrapTests,
-            "{case}"
-        );
+        assert_bubblewrap_settled(&forge, case);
         assert_eq!(
             forge.state.lock().unwrap().bubblewrap_calls,
             vec![(42, head)],
-            "{case}: verified preflight head once without failing on second read"
+            "{case}: verified preflight head once"
         );
     }
 }
 
 fn uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head() {
     let test_id = "orbit-engine example::test";
-
-    // Matching verified head: Attempt 1 fails uncertainly after PublishIntent and
-    // remote merge; Attempt 2 reconciles with a failing second artifact read and
-    // settles the Bubblewrap partial once.
+    // Matching verified head: uncertain merge reconciles using persisted preflight.
     {
-        let (_sb, mut forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
+        let (_sb, mut forge, head, _) = passed_forge();
         forge.push_history(bubblewrap_partial_report(test_id));
         forge.with_state(|s| {
             s.policies = vec![completed_check_policy(&head, "SUCCESS", Some(&[]))].into();
@@ -4462,62 +4795,32 @@ fn uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head() {
             .into();
             s.merge_errors = vec![(true, "connection reset after merge".into())].into();
         });
-
-        let first_err = land_now(&forge).expect_err("first attempt stops on uncertain merge");
         assert!(
-            first_err
+            land_now(&forge)
+                .expect_err("first attempt stops on uncertain merge")
                 .to_string()
-                .contains("connection reset after merge"),
-            "{first_err}"
+                .contains("connection reset after merge")
         );
-        let intent_id = forge
-            .updates
-            .lock()
-            .unwrap()
-            .iter()
-            .find_map(|u| match &u.step {
-                PublishIntent { intent_id } => Some(intent_id.clone()),
-                _ => None,
-            })
-            .expect("publish intent recorded before merge");
+        let intent_id = publish_intent_id(&forge);
         forge.updates.lock().unwrap().clear();
-        forge.context.unresolved_merge_intent = Some(intent_id.clone());
-
+        forge.context.unresolved_merge_intent = Some(intent_id);
         assert_landed(
             land_now(&forge),
             "uncertain merge recovery at verified head",
         );
         forge.assert_sent("pr.merge", 1, "reconciliation never sends another merge");
-        let updates = forge.updates.lock().unwrap().clone();
         assert!(
-            matches!(updates[0].step, ResolveIntent { merged: true, .. }),
+            matches!(forge.steps()[0], ResolveIntent { merged: true, .. }),
             "reconciled intent resolved merged first"
         );
-        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
-        let seen =
-            orbit_types::workflow::ObservedEvidence::from_completion_evidence(&complete.evidence);
-        let settlement = orbit_types::workflow::UnmetCriteriaReport::settle(
-            &forge.history.lock().unwrap(),
-            &seen,
-        );
-        assert!(settlement.hold.is_none(), "{settlement:?}");
-        let met = settlement.met.expect("criterion met once");
-        assert_eq!(met.criteria.len(), 1, "{met:?}");
-        assert_eq!(met.criteria[0].criterion, 1);
-        assert_eq!(
-            met.criteria[0].owed_to,
-            orbit_types::workflow::PostHandoffEvidence::BubblewrapTests
-        );
+        assert_bubblewrap_settled(&forge, "matching verified head");
         assert_eq!(
             forge.state.lock().unwrap().bubblewrap_calls,
             vec![(42, head)],
             "recovery consumes persisted preflight for matching head"
         );
     }
-
-    // Head mismatch: Attempt 1 verified `cand` in PublishIntent, then a clean
-    // base update moved the PR to `new_head` and merged `new_head` while
-    // hosted_bubblewrap_tests fails. Preflight for `cand` must not settle `new_head`.
+    // Head mismatch: preflight for old head must not settle merged new_head.
     {
         let (remote, _sb, mut forge, cand, _) = published_forge(false, false);
         let new_head = provider_update(remote.path(), &cand, UpdateShape::CleanMerge);
@@ -4528,7 +4831,6 @@ fn uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head() {
             remote.path(),
             &["update-ref", "refs/pull/42/head", &new_head],
         );
-
         forge.push_history(bubblewrap_partial_report(test_id));
         let intent_id = "handoff-1:42".to_string();
         let proof = json!({
@@ -4553,17 +4855,15 @@ fn uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head() {
             s.policies = vec![completed_check_policy(&new_head, "SUCCESS", Some(&[]))].into();
             s.bubblewrap = vec![Err("transient artifact read failure".into())].into();
         });
-
         assert_landed(land_now(&forge), "head mismatch reconciliation");
         forge.assert_none(&["pr.merge"], "no merge sent during reconciliation");
-        let updates = forge.updates.lock().unwrap().clone();
-        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
-        let seen =
-            orbit_types::workflow::ObservedEvidence::from_completion_evidence(&complete.evidence);
+        let seen = orbit_types::workflow::ObservedEvidence::from_completion_evidence(
+            &complete_evidence(&forge),
+        );
         assert!(
-            !seen.iter().any(|ev| {
-                ev.kind == orbit_types::workflow::PostHandoffEvidence::BubblewrapTests
-            }),
+            !seen
+                .iter()
+                .any(|e| e.kind == orbit_types::workflow::PostHandoffEvidence::BubblewrapTests),
             "preflight for old head must not apply to new_head: {seen:?}"
         );
         let settlement = orbit_types::workflow::UnmetCriteriaReport::settle(
@@ -4571,10 +4871,9 @@ fn uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head() {
             &seen,
         );
         assert!(
-            settlement.hold.is_some(),
+            settlement.hold.is_some() && settlement.met.is_none(),
             "missing coverage for new_head keeps criterion held: {settlement:?}"
         );
-        assert!(settlement.met.is_none(), "{settlement:?}");
         assert_eq!(
             forge.state.lock().unwrap().bubblewrap_calls,
             vec![(42, new_head)],
@@ -4658,672 +4957,1006 @@ fn check_node(name: &str, app_id: Option<u64>, required: bool, conclusion: &str)
     })
 }
 
-/// Recovering a merge intent whose pull request merged carries the post-handoff
-/// evidence the ordinary route does, so a partial owed to the merge or to the
-/// required checks is met only by what the recovery observed.
 fn recovered_merge_intent_carries_post_handoff_evidence() {
-    // (label, required-checks answer, whether the checks partial is met)
-    type ChecksAnswer = fn(&str) -> Value;
-    let rows: [(&str, ChecksAnswer, bool); 27] = [
-        (
-            "successful rerun after failure",
-            |head| completed_check_policy(head, "SUCCESS", Some(&["clippy"])),
-            true,
-        ),
-        (
-            "pending",
-            |head| pending_policy(head, "IN_PROGRESS", true),
-            false,
-        ),
-        (
-            "other head",
-            |_| {
-                pending_policy(
-                    "0000000000000000000000000000000000000000",
-                    "COMPLETED",
-                    true,
-                )
-            },
-            false,
-        ),
-        ("unreadable", |_| json!("auth"), false),
-        (
-            "unrelated workflow",
-            |head| {
-                let mut p = completed_check_policy(head, "SKIPPED", Some(&["clippy"]));
-                let suite = &mut p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"]
-                    ["nodes"][0];
-                suite["workflowRun"]["workflow"]["databaseId"] = json!(11);
+    #[derive(Clone, Copy)]
+    enum Pol {
+        Done(&'static str, Option<&'static [&'static str]>, u8),
+        Pending(&'static str, &'static str),
+        Auth,
+        Multi(u8, u8, u8, bool),
+        TruncRules,
+    }
+    const B: u8 = 1;
+    const T: u8 = 2;
+    const BT: u8 = 3;
+    const ER: u8 = 4;
+    let nodes = |k: u8| {
+        let b = check_node("Build", Some(1), true, "SUCCESS");
+        match k {
+            0 => vec![b],
+            1 => vec![b, check_node("Test", Some(1), false, "SUCCESS")],
+            2 => vec![b, check_node("Test", Some(1), true, "SUCCESS")],
+            3 => vec![b, check_node("Test", Some(1), false, "FAILURE")],
+            _ => vec![b, check_node("Test", Some(2), false, "SUCCESS")],
+        }
+    };
+    let pairs = |mask: u8| -> Vec<(&'static str, u64)> {
+        let mut out = Vec::new();
+        if mask & B != 0 {
+            out.push(("Build", 1));
+        }
+        if mask & T != 0 {
+            out.push(("Test", 1));
+        }
+        out
+    };
+    let build = |hd: &str, pol: Pol| -> Value {
+        match pol {
+            Pol::Auth => json!("auth"),
+            Pol::Pending(target, st) => {
+                pending_policy(if target.is_empty() { hd } else { target }, st, true)
+            }
+            Pol::Done(conc, hist, m) => {
+                let mut p = completed_check_policy(hd, conc, hist);
+                match m {
+                    1 => {
+                        policy_commit(&mut p)["checkSuites"]["nodes"][0]["workflowRun"]["workflow"]
+                            ["databaseId"] = json!(11)
+                    }
+                    2 => {
+                        policy_commit(&mut p)["checkSuites"]["nodes"][0]["app"]["databaseId"] =
+                            json!(2)
+                    }
+                    3 => policy_commit(&mut p)["checkSuites"]["nodes"][0]["app"] = Value::Null,
+                    4 => policy_first(&mut p)["checkSuite"]["app"] = Value::Null,
+                    5 => {
+                        policy_commit(&mut p)["checkSuites"]["pageInfo"]["hasNextPage"] =
+                            json!(true)
+                    }
+                    6 => policy_first(&mut p)["checkSuite"] = Value::Null,
+                    7 => p["pull_request"]["baseRef"] = Value::Null,
+                    _ => {}
+                }
                 p
-            },
-            true,
-        ),
-        (
-            "unrelated app",
-            |head| {
-                let mut p = completed_check_policy(head, "NEUTRAL", Some(&["clippy"]));
-                p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"]["nodes"][0]["app"]
-                    ["databaseId"] = json!(2);
-                p
-            },
-            true,
-        ),
-        (
-            "unresolved failed identity",
-            |head| {
-                let mut p = completed_check_policy(head, "SKIPPED", Some(&["clippy"]));
-                let suite = &mut p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"]
-                    ["nodes"][0];
-                suite["app"] = Value::Null;
-                p
-            },
-            false,
-        ),
-        (
-            "unresolved required identity",
-            |head| {
-                let mut p = completed_check_policy(head, "NEUTRAL", Some(&[]));
-                p["pull_request"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
-                    ["nodes"][0]["checkSuite"]["app"] = Value::Null;
-                p
-            },
-            false,
-        ),
-        (
-            "truncated history",
-            |head| {
-                let mut p = completed_check_policy(head, "SKIPPED", Some(&[]));
-                let suites = &mut p["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"];
-                suites["pageInfo"]["hasNextPage"] = json!(true);
-                p
-            },
-            false,
-        ),
-        (
-            "success with unresolved identity",
-            |head| {
-                let mut p = completed_check_policy(head, "SUCCESS", None);
-                p["pull_request"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
-                    ["nodes"][0]["checkSuite"] = Value::Null;
-                p
-            },
-            true,
-        ),
-        (
-            "skipped after failure",
-            |head| completed_check_policy(head, "SKIPPED", Some(&["clippy"])),
-            false,
-        ),
-        (
-            "neutral after failure",
-            |head| completed_check_policy(head, "NEUTRAL", Some(&["clippy"])),
-            false,
-        ),
-        (
-            "skipped with inconclusive history",
-            |head| completed_check_policy(head, "SKIPPED", None),
-            false,
-        ),
-        (
-            "neutral with inconclusive history",
-            |head| completed_check_policy(head, "NEUTRAL", None),
-            false,
-        ),
-        (
-            "skipped with complete never-failed history",
-            |head| completed_check_policy(head, "SKIPPED", Some(&[])),
-            true,
-        ),
-        (
-            "classic policy missing configured check from head rollup",
-            |head| {
-                multi_check_policy(
-                    head,
-                    vec![check_node("Build", Some(1), true, "SUCCESS")],
-                    Some(vec![
-                        json!({"context": "Build", "app": {"databaseId": 1}}),
-                        json!({"context": "Test", "app": {"databaseId": 1}}),
-                    ]),
-                    Some(json!([])),
-                )
-            },
-            false,
-        ),
-        (
-            "ruleset policy missing configured check from head rollup",
-            |head| {
-                multi_check_policy(
-                    head,
-                    vec![check_node("Build", Some(1), true, "SUCCESS")],
-                    None,
+            }
+            Pol::Multi(nd, cl, rs, rest) => {
+                let c_v = (cl & BT != 0).then(|| {
+                    pairs(cl)
+                        .into_iter()
+                        .map(|(c, a)| json!({"context":c,"app":{"databaseId":a}}))
+                        .collect()
+                });
+                let r_v = if rs & BT != 0 {
+                    let xs: Vec<_> = pairs(rs)
+                        .into_iter()
+                        .map(|(c, a)| json!({"context":c,"integration_id":a}))
+                        .collect();
                     Some(json!([{
                         "type": "required_status_checks",
-                        "parameters": {
-                            "required_status_checks": [
-                                {"context": "Build", "integration_id": 1},
-                                {"context": "Test", "integration_id": 1}
-                            ]
-                        }
-                    }])),
-                )
-            },
-            false,
-        ),
-        (
-            "configured check answered only by wrong app",
-            |head| {
-                multi_check_policy(
-                    head,
-                    vec![
-                        check_node("Build", Some(1), true, "SUCCESS"),
-                        check_node("Test", Some(2), false, "SUCCESS"),
-                    ],
-                    Some(vec![
-                        json!({"context": "Build", "app": {"databaseId": 1}}),
-                        json!({"context": "Test", "app": {"databaseId": 1}}),
-                    ]),
-                    Some(json!([])),
-                )
-            },
-            false,
-        ),
-        (
-            "classic and ruleset configured checks both covered",
-            |head| {
-                multi_check_policy(
-                    head,
-                    vec![
-                        check_node("Build", Some(1), true, "SUCCESS"),
-                        check_node("Test", Some(1), true, "SUCCESS"),
-                    ],
-                    Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
-                    Some(json!([{
-                        "type": "required_status_checks",
-                        "parameters": {
-                            "required_status_checks": [
-                                {"context": "Test", "integration_id": 1}
-                            ]
-                        }
-                    }])),
-                )
-            },
-            true,
-        ),
-        (
-            "unknown classic policy (baseRef null)",
-            |head| {
-                let mut p = completed_check_policy(head, "SUCCESS", Some(&[]));
-                p["pull_request"]["baseRef"] = Value::Null;
+                        "parameters": {"required_status_checks": xs},
+                    }]))
+                } else {
+                    (rs & ER != 0).then(|| json!([]))
+                };
+                let mut p = multi_check_policy(hd, nodes(nd), c_v, r_v);
+                if rest {
+                    p["classic_protection"] = json!({
+                        "required_status_checks": {
+                            "checks": [{"context": "Test", "app_id": 1}],
+                        },
+                    });
+                }
                 p
-            },
-            false,
-        ),
-        (
-            "unknown ruleset policy (effective_rules omitted)",
-            |head| {
-                multi_check_policy(
-                    head,
-                    vec![check_node("Build", Some(1), true, "SUCCESS")],
-                    Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
-                    None,
-                )
-            },
-            false,
-        ),
-        (
-            "truncated ruleset policy",
-            |head| {
-                let rules: Vec<_> = (0..100)
-                    .map(|_| json!({"type": "non_fast_forward"}))
+            }
+            Pol::TruncRules => {
+                let rs: Vec<_> = (0..100)
+                    .map(|_| json!({"type":"non_fast_forward"}))
                     .collect();
                 multi_check_policy(
-                    head,
-                    vec![check_node("Build", Some(1), true, "SUCCESS")],
-                    Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
-                    Some(Value::Array(rules)),
+                    hd,
+                    nodes(0),
+                    Some(vec![json!({"context":"Build","app":{"databaseId":1}})]),
+                    Some(Value::Array(rs)),
                 )
-            },
-            false,
-        ),
-        (
-            "REST classic protection requires an unreported check",
-            |head| {
-                let mut policy = multi_check_policy(
-                    head,
-                    vec![check_node("Build", Some(1), true, "SUCCESS")],
-                    None,
-                    Some(json!([{
-                        "type": "required_status_checks",
-                        "parameters": {
-                            "required_status_checks": [
-                                {"context": "Build", "integration_id": 1}
-                            ]
-                        }
-                    }])),
-                );
-                policy["classic_protection"] = json!({
-                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
-                });
-                policy
-            },
-            false,
-        ),
-        (
-            // Formation's shape: admins are not enforced, so GitHub flags the
-            // classic check optional to the admin token that reads it.
-            "REST classic check passes unflagged",
-            |head| {
-                let mut policy = multi_check_policy(
-                    head,
-                    vec![
-                        check_node("Build", Some(1), true, "SUCCESS"),
-                        check_node("Test", Some(1), false, "SUCCESS"),
-                    ],
-                    None,
-                    Some(json!([{
-                        "type": "required_status_checks",
-                        "parameters": {
-                            "required_status_checks": [
-                                {"context": "Build", "integration_id": 1}
-                            ]
-                        }
-                    }])),
-                );
-                policy["classic_protection"] = json!({
-                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
-                });
-                policy
-            },
-            true,
-        ),
-        (
-            // Formation's shape: admins are not enforced, so GitHub flags the
-            // classic check optional to the admin token that reads it.
-            "REST classic check fails unflagged",
-            |head| {
-                let mut policy = multi_check_policy(
-                    head,
-                    vec![
-                        check_node("Build", Some(1), true, "SUCCESS"),
-                        check_node("Test", Some(1), false, "FAILURE"),
-                    ],
-                    None,
-                    Some(json!([{
-                        "type": "required_status_checks",
-                        "parameters": {
-                            "required_status_checks": [
-                                {"context": "Build", "integration_id": 1}
-                            ]
-                        }
-                    }])),
-                );
-                policy["classic_protection"] = json!({
-                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
-                });
-                policy
-            },
-            false,
-        ),
-        (
-            // Formation's shape: admins are not enforced, so GitHub flags the
-            // classic check optional to the admin token that reads it.
-            "REST classic check passes from another app",
-            |head| {
-                let mut policy = multi_check_policy(
-                    head,
-                    vec![
-                        check_node("Build", Some(1), true, "SUCCESS"),
-                        check_node("Test", Some(2), false, "SUCCESS"),
-                    ],
-                    None,
-                    Some(json!([{
-                        "type": "required_status_checks",
-                        "parameters": {
-                            "required_status_checks": [
-                                {"context": "Build", "integration_id": 1}
-                            ]
-                        }
-                    }])),
-                );
-                policy["classic_protection"] = json!({
-                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
-                });
-                policy
-            },
-            false,
-        ),
-        (
-            "empty branch policy",
-            |head| {
-                multi_check_policy(
-                    head,
-                    vec![check_node("Build", Some(1), true, "SUCCESS")],
-                    None,
-                    Some(json!([])),
-                )
-            },
-            false,
-        ),
-    ];
-    for (label, policy, checks_met) in rows {
-        let (_sb, mut forge, head, _) = forge_fixture(false, false);
-        forge.context.unresolved_merge_intent = Some("handoff-1:42".into());
-        forge.push_history(owed_report(&["merged", "required_checks"]));
-        let policy = policy(&head);
-        forge.with_state(|s| {
-            s.merged = true;
-            s.policies = vec![policy].into();
-        });
-        assert_landed(land_now(&forge), label);
-        forge.assert_none(&["pr.merge"], label);
-        let updates = forge.updates.lock().unwrap().clone();
-        assert!(
-            matches!(updates[0].step, ResolveIntent { merged: true, .. }),
-            "{label}: the recovered intent resolves merged first"
-        );
-        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
-        let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
-        let kinds: Vec<&str> = evidence["post_handoff_evidence"]
+            }
+        }
+    };
+    let check_kinds = |f: &FakeForge, l: &str, exp: &[&str]| {
+        let ev: Value = serde_json::from_str(&complete_evidence(f)).unwrap();
+        let arr = ev["post_handoff_evidence"]
             .as_array()
-            .unwrap_or_else(|| panic!("{label}: no post-handoff evidence: {evidence}"))
-            .iter()
-            .map(|seen| seen["kind"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            kinds,
-            if checks_met {
-                vec!["merged", "required_checks"]
-            } else {
-                vec!["merged"]
-            },
-            "{label}"
-        );
-        forge.assert_sent("pr.required_checks", 1, label);
-    }
-
-    // Nothing owed to the checks: they are not read at all.
-    let (_sb, mut forge, _, _) = forge_fixture(false, false);
-    forge.context.unresolved_merge_intent = Some("handoff-1:42".into());
-    forge.push_history(owed_report(&["merged"]));
-    forge.with_state(|s| s.merged = true);
-    assert_landed(land_now(&forge), "merge-only partial");
-    forge.assert_none(&["pr.merge", "pr.required_checks"], "merge-only partial");
-    let updates = forge.updates.lock().unwrap().clone();
-    let complete = updates.iter().find(|u| u.step == Complete).unwrap();
-    let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
-    assert_eq!(evidence["post_handoff_evidence"][0]["kind"], "merged");
-
-    // Ordinary already-merged settlement (without unresolved merge intent) uses
-    // the same configured-check coverage check.
-    for (label, policy, checks_met) in [
-        (
-            "already-merged settle_merged with missing configured check",
-            (|head: &str| {
-                multi_check_policy(
-                    head,
-                    vec![check_node("Build", Some(1), true, "SUCCESS")],
-                    Some(vec![
-                        json!({"context": "Build", "app": {"databaseId": 1}}),
-                        json!({"context": "Test", "app": {"databaseId": 1}}),
-                    ]),
-                    Some(json!([])),
-                )
-            }) as ChecksAnswer,
-            false,
-        ),
-        (
-            "already-merged settle_merged with all configured checks covered",
-            (|head: &str| {
-                multi_check_policy(
-                    head,
-                    vec![
-                        check_node("Build", Some(1), true, "SUCCESS"),
-                        check_node("Test", Some(1), true, "SUCCESS"),
-                    ],
-                    Some(vec![
-                        json!({"context": "Build", "app": {"databaseId": 1}}),
-                        json!({"context": "Test", "app": {"databaseId": 1}}),
-                    ]),
-                    Some(json!([])),
-                )
-            }) as ChecksAnswer,
-            true,
-        ),
-    ] {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.push_history(owed_report(&["merged", "required_checks"]));
-        let policy = policy(&head);
-        forge.with_state(|s| {
+            .unwrap_or_else(|| panic!("{l}: {ev}"));
+        let got: Vec<_> = arr.iter().map(|s| s["kind"].as_str().unwrap()).collect();
+        assert_eq!(got, exp, "{l}");
+    };
+    let run = |l: &str, unr: bool, pol: Pol, met: bool| {
+        let (_sb, mut f, h, _) = forge_fixture(false, false);
+        if unr {
+            f.context.unresolved_merge_intent = Some("handoff-1:42".into());
+        }
+        f.push_history(owed_report(&["merged", "required_checks"]));
+        let p = build(&h, pol);
+        f.with_state(|s| {
             s.merged = true;
-            s.policies = vec![policy].into();
+            s.policies = vec![p].into();
         });
-        assert_landed(land_now(&forge), label);
-        forge.assert_none(&["pr.merge"], label);
-        let updates = forge.updates.lock().unwrap().clone();
-        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
-        let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
-        let kinds: Vec<&str> = evidence["post_handoff_evidence"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|seen| seen["kind"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            kinds,
-            if checks_met {
-                vec!["merged", "required_checks"]
+        assert_landed(land_now(&f), l);
+        f.assert_none(&["pr.merge"], l);
+        if unr {
+            assert!(
+                matches!(f.steps()[0], ResolveIntent { merged: true, .. }),
+                "{l}"
+            );
+            f.assert_sent("pr.required_checks", 1, l);
+        }
+        check_kinds(
+            &f,
+            l,
+            if met {
+                &["merged", "required_checks"]
             } else {
-                vec!["merged"]
+                &["merged"]
             },
-            "{label}"
         );
-    }
+    };
+    let r = |l: &str, pol: Pol, met: bool| run(l, true, pol, met);
+    let rd = |l: &str, c: &'static str, h: Option<&'static [&'static str]>, m: u8, met: bool| {
+        r(l, Pol::Done(c, h, m), met)
+    };
+    let rm = |l: &str, nd: u8, cl: u8, rs: u8, rest: bool, met: bool| {
+        r(l, Pol::Multi(nd, cl, rs, rest), met)
+    };
+    let (cl, emp): (Option<&[&str]>, Option<&[&str]>) = (Some(&["clippy"]), Some(&[]));
+    rd("successful rerun after failure", "SUCCESS", cl, 0, true);
+    r("pending", Pol::Pending("", "IN_PROGRESS"), false);
+    r(
+        "other head",
+        Pol::Pending("0000000000000000000000000000000000000000", "COMPLETED"),
+        false,
+    );
+    r("unreadable", Pol::Auth, false);
+    rd("unrelated workflow", "SKIPPED", cl, 1, true);
+    rd("unrelated app", "NEUTRAL", cl, 2, true);
+    rd("unresolved failed identity", "SKIPPED", cl, 3, false);
+    rd("unresolved required identity", "NEUTRAL", emp, 4, false);
+    rd("truncated history", "SKIPPED", emp, 5, false);
+    rd("success with unresolved identity", "SUCCESS", None, 6, true);
+    rd("skipped after failure", "SKIPPED", cl, 0, false);
+    rd("neutral after failure", "NEUTRAL", cl, 0, false);
+    rd(
+        "skipped with inconclusive history",
+        "SKIPPED",
+        None,
+        0,
+        false,
+    );
+    rd(
+        "neutral with inconclusive history",
+        "NEUTRAL",
+        None,
+        0,
+        false,
+    );
+    rd(
+        "skipped with complete never-failed history",
+        "SKIPPED",
+        emp,
+        0,
+        true,
+    );
+    rm("classic missing configured check", 0, BT, ER, false, false);
+    rm("ruleset missing configured check", 0, 0, BT, false, false);
+    rm("configured check wrong app", 4, BT, ER, false, false);
+    rm("classic and ruleset both covered", 2, B, T, false, true);
+    rd(
+        "unknown classic policy (baseRef null)",
+        "SUCCESS",
+        emp,
+        7,
+        false,
+    );
+    rm(
+        "unknown ruleset (effective_rules omitted)",
+        0,
+        B,
+        0,
+        false,
+        false,
+    );
+    r("truncated ruleset policy", Pol::TruncRules, false);
+    rm("REST classic unreported check", 0, 0, B, true, false);
+    // Formation's shape: admins are not enforced, so GitHub flags the
+    // classic check optional to the admin token that reads it.
+    rm("REST classic check passes unflagged", 1, 0, B, true, true);
+    rm("REST classic check fails unflagged", 3, 0, B, true, false);
+    rm("REST classic check passes other app", 4, 0, B, true, false);
+    rm("empty branch policy", 0, 0, ER, false, false);
+
+    let (_sb, mut f, _, _) = forge_fixture(false, false);
+    f.context.unresolved_merge_intent = Some("handoff-1:42".into());
+    f.push_history(owed_report(&["merged"]));
+    f.with_state(|s| s.merged = true);
+    assert_landed(land_now(&f), "merge-only partial");
+    f.assert_none(&["pr.merge", "pr.required_checks"], "merge-only partial");
+    check_kinds(&f, "merge-only partial", &["merged"]);
+    run(
+        "already-merged settle_merged with missing configured check",
+        false,
+        Pol::Multi(0, BT, ER, false),
+        false,
+    );
+    run(
+        "already-merged settle_merged with all configured checks covered",
+        false,
+        Pol::Multi(2, BT, ER, false),
+        true,
+    );
 }
 
 fn handoff_merge_in_progress_contracts() {
-    let input = json!({"max_wait_seconds": 30, "poll_interval_seconds": 5});
-
-    // The first observation already reports the same pinned head merged.
-    {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
-        forge.with_state(|s| s.merge_in_progress = Some(true));
-        let (result, waits) = counted_land(&forge, input.clone());
-        let landed = result.expect("first read merged");
-        assert_eq!(landed["phase"], "landed");
-        assert_eq!(landed["evidence"]["delivery"]["head_sha"], head);
-        assert!(
-            waits.is_empty(),
-            "a merged first read does not poll: {waits:?}"
-        );
-        forge.assert_sent("pr.merge", 1, "no second mutation");
-        forge.assert_sent("pr.status", 2, "poll plus one observation");
-        assert!(
-            forge
-                .steps()
-                .iter()
-                .any(|step| matches!(step, ResolveIntent { merged: true, .. })),
-            "merged evidence resolves the intent"
-        );
-    }
-
-    // A later read of the same pinned head completes the landing.
-    {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
-        forge.with_state(|s| {
-            s.merge_in_progress = Some(false);
-            s.in_progress_merged_on_read = Some(3);
+    let run_case = |l: &str,
+                    max_w: u64,
+                    m: bool,
+                    on: Option<u32>,
+                    ts: Option<u64>,
+                    ew: &[u64],
+                    rd: usize,
+                    rm: bool,
+                    out: Option<&str>| {
+        let (_sb, f, head, _) = passed_forge();
+        let clock = Arc::new(AtomicU64::new(1_000_000));
+        f.with_state(|s| {
+            s.merge_in_progress = Some(m);
+            s.in_progress_merged_on_read = on;
+            s.in_progress_clock = ts.map(|t| (clock.clone(), t));
         });
-        let (result, waits) = counted_land(&forge, input.clone());
-        let landed = result.expect("third read merged");
-        assert_eq!(landed["phase"], "landed");
-        assert_eq!(landed["evidence"]["delivery"]["head_sha"], head);
-        assert_eq!(
-            waits,
-            vec![5, 5],
-            "two ordinary polls before the merged read: {waits:?}"
-        );
-        forge.assert_sent("pr.merge", 1, "no second mutation");
-        forge.assert_sent("pr.status", 4, "poll plus three observations");
-    }
-
-    // The first read is not merged, and later reads stay unmerged. The
-    // ceiling holds the run and does not send another merge.
-    {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
-        forge.with_state(|s| s.merge_in_progress = Some(false));
-        let (result, waits) = counted_land(&forge, input);
-        let err = result.expect_err("observation ceiling holds");
-        match err {
-            OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::MergeInProgress,
-                message,
-                ..
-            } => {
-                assert!(message.contains("already in progress"), "{message}");
-                assert!(message.contains("read-only observations"), "{message}");
-                assert!(!message.contains("one re-read"), "{message}");
+        let inp = json!({"max_wait_seconds": max_w, "poll_interval_seconds": 5});
+        let (res, waits) = if ts.is_some() {
+            land_with_clock(&clock, false, || land_with(&f, inp))
+        } else {
+            counted_land(&f, inp)
+        };
+        match out {
+            None => {
+                let landed = res.expect(l);
+                assert!(
+                    landed["phase"] == "landed"
+                        && landed["evidence"]["delivery"]["head_sha"] == head,
+                    "{l}: {landed}"
+                );
             }
-            other => panic!("expected a merge-in-progress hold, got {other}"),
+            Some("ceiling") => {
+                let err = res.expect_err(l);
+                assert_refused_has(
+                    &err,
+                    DeliveryRefusal::MergeInProgress,
+                    &["already in progress", "read-only observations"],
+                    l,
+                );
+                assert!(
+                    !err.to_string().contains("one re-read") && f.steps().contains(&STOP),
+                    "{l}: {err}"
+                );
+            }
+            Some(exp) => assert!(
+                res.expect_err(l).to_string().contains(exp) && f.steps().contains(&STOP),
+                "{l}"
+            ),
         }
-        assert_eq!(
-            waits,
-            vec![5, 5],
-            "two polls between three reads: {waits:?}"
-        );
-        forge.assert_sent("pr.merge", 1, "no second mutation");
-        forge.assert_sent("pr.status", 4, "poll plus three observations");
-        assert!(forge.steps().contains(&STOP));
+        assert_eq!(waits, ew, "{l}: {waits:?}");
+        f.assert_sent("pr.merge", 1, l);
+        f.assert_sent("pr.status", rd, l);
         assert!(
-            forge
-                .steps()
+            f.steps()
                 .iter()
-                .any(|step| matches!(step, ResolveIntent { merged: false, .. })),
-            "the ceiling resolves the intent as unmerged before the hold"
+                .any(|s| matches!(s, ResolveIntent { merged, .. } if *merged == rm)),
+            "{l}: ResolveIntent(merged={rm})"
         );
-    }
+    };
+    let tm = Some("did not reach a merged state within 5s");
+    let ok = |l: &str, m: bool, on: Option<u32>, ew: &[u64], rd: usize| {
+        run_case(l, 30, m, on, None, ew, rd, true, None)
+    };
+    let timeout =
+        |l: &str, ts: Option<u64>, ew: &[u64]| run_case(l, 5, false, None, ts, ew, 2, false, tm);
+    ok("first read merged", true, None, &[], 2);
+    ok("third read merged", false, Some(3), &[5, 5], 4);
+    run_case(
+        "observation ceiling holds",
+        30,
+        false,
+        None,
+        None,
+        &[5, 5],
+        4,
+        false,
+        Some("ceiling"),
+    );
+    timeout("deadline ends observations", None, &[5]);
+    timeout("partial budget wait", Some(1_004_000), &[1]);
+    timeout("past deadline reads once", Some(2_000_000), &[]);
+}
 
-    // The landing deadline arrives before the observation ceiling. The first
-    // read is unmerged and the poll wait spends the budget: the intent resolves
-    // as unmerged after that read, the existing timeout stops the run, and no
-    // second merge is sent.
-    {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
-        forge.with_state(|s| s.merge_in_progress = Some(false));
-        let (result, waits) = counted_land(
-            &forge,
-            json!({"max_wait_seconds": 5, "poll_interval_seconds": 5}),
-        );
-        let err = result
-            .expect_err("the landing deadline ends the observations")
-            .to_string();
-        assert!(
-            err.contains("did not reach a merged state within 5s"),
-            "{err}"
-        );
-        assert_eq!(waits, vec![5], "one poll spends the budget: {waits:?}");
-        forge.assert_sent("pr.merge", 1, "no second mutation");
-        forge.assert_sent("pr.status", 2, "poll plus one observation");
-        assert!(forge.steps().contains(&STOP));
-        assert!(
-            forge
-                .steps()
-                .iter()
-                .any(|step| matches!(step, ResolveIntent { merged: false, .. })),
-            "the deadline resolves the intent only after an unmerged read"
-        );
-    }
-
-    // The merge response uses four seconds of the five-second budget. The
-    // remaining poll wait is one second, then the intent resolves as unmerged.
-    {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
-        let clock = Arc::new(AtomicU64::new(1_000_000));
-        forge.with_state(|s| {
-            s.merge_in_progress = Some(false);
-            s.in_progress_clock = Some((clock.clone(), 1_004_000));
+/// Replays both observed Formation event orders under fixed head, base and
+/// branch policy (`ci (ubuntu-latest)` and `ci (macos-latest)` required,
+/// `Test evidence / evidence` optional), verifies identical landing treatment
+/// regardless of check completion order (including lagging BLOCKED and
+/// admin-token classic protection), distinguishes optional, required and
+/// review-owed checks in landing records, and preserves required/owed failure
+/// refusal and single-rerun recovery.
+fn optional_check_failure_is_consistent_across_event_orders_and_preserves_gating_checks() {
+    let sc = |k: char| match k {
+        'P' => ("COMPLETED", "SUCCESS"),
+        'R' => ("IN_PROGRESS", ""),
+        _ => ("COMPLETED", "FAILURE"),
+    };
+    let cr = |n: &str, w: &str, k: char| {
+        let (st, co) = sc(k);
+        check_run(n, w, st, co)
+    };
+    let cn = |n: &str, w: &str, k: char, r: bool| {
+        let (st, co) = sc(k);
+        check_node_wf(n, w, st, co, r)
+    };
+    let ub = |k| cr("ci (ubuntu-latest)", "CI", k);
+    let mc = |k| cr("ci (macos-latest)", "CI", k);
+    let cl = |k| cr("clippy", "CI", k);
+    let ev = || cr("evidence", "Test evidence", 'F');
+    let fp = |h: &str, u: char, m: char, e: char, r: bool| {
+        policy_with_nodes(
+            h,
+            vec![
+                cn("ci (ubuntu-latest)", "CI", u, r),
+                cn("ci (macos-latest)", "CI", m, r),
+                cn("evidence", "Test evidence", e, false),
+            ],
+        )
+    };
+    let fr = || rest_classic_policy(&[("ci (ubuntu-latest)", None), ("ci (macos-latest)", None)]);
+    let um_ok = &[
+        ("ci (ubuntu-latest)", "Passed"),
+        ("ci (macos-latest)", "Passed"),
+    ];
+    let ev_opt = &[("evidence", "Failed")];
+    let seed = |f: &FakeForge, os: Vec<Value>, ps: Vec<Value>, rs: Option<Value>| {
+        f.with_state(|s| {
+            s.observations = os.into();
+            s.policies = ps.into();
+            s.rest_policy = rs;
         });
-        let now = clock.clone();
-        let (result, waits) = with_prerequisite_clock(
-            move || now.load(Ordering::SeqCst),
-            |_, _| {},
-            || {
-                counted_land(
-                    &forge,
-                    json!({"max_wait_seconds": 5, "poll_interval_seconds": 5}),
-                )
-            },
+    };
+    let f_obs = |ms: &str, u: char, m: char| obs(ms, json!([ub(u), mc(m), ev()]));
+
+    // 1. Event-order consistency.
+    let order = |label: &str, os: Vec<Value>, ps: Vec<(char, char)>| {
+        let (_sb, f, h, _) = forge_fixture(false, false);
+        seed(
+            &f,
+            os,
+            ps.into_iter()
+                .map(|(u, m)| fp(&h, u, m, 'F', true))
+                .collect(),
+            Some(fr()),
         );
-        let err = result
-            .expect_err("the remaining budget ends the observations")
-            .to_string();
+        let landed = land_poll(&f, 30, 5)
+            .0
+            .unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+        assert_eq!(landed["phase"], "landed", "{label}");
+        f.assert_none(
+            &["ci.commit_jobs", "ci.rerun_failed", "pr.update_branch"],
+            label,
+        );
+        f.assert_sent("pr.merge", 1, label);
+        let ck = &landed["evidence"]["checks"];
         assert!(
-            err.contains("did not reach a merged state within 5s"),
-            "{err}"
+            ck["state"] == "collected" && ck["policy"] == "branch_rules",
+            "{label}: {ck}"
         );
+        assert_check_categories(ck, um_ok, &[], ev_opt, label);
+    };
+    order(
+        "optional_fails_before_required_finish",
+        vec![
+            f_obs("BLOCKED", 'R', 'R'),
+            f_obs("BLOCKED", 'P', 'R'),
+            f_obs("UNSTABLE", 'P', 'P'),
+        ],
+        vec![('R', 'R'), ('P', 'P')],
+    );
+    order(
+        "optional_fails_after_required_pass_clean",
+        vec![f_obs("CLEAN", 'P', 'P')],
+        vec![('P', 'P')],
+    );
+    order(
+        "required_finishes_between_the_two_reads",
+        vec![f_obs("UNSTABLE", 'P', 'R')],
+        vec![('P', 'P')],
+    );
+    order(
+        "lagging_blocked_after_required_pass_beside_optional_failure",
+        vec![f_obs("BLOCKED", 'P', 'P'), f_obs("CLEAN", 'P', 'P')],
+        vec![('P', 'P'), ('P', 'P')],
+    );
+
+    // 2. Admin-token classic protection.
+    {
+        let label = "admin_token_classic_protection_optional_failure";
+        let (_sb, f, h, _) = forge_fixture(false, false);
+        seed(
+            &f,
+            vec![f_obs("BLOCKED", 'R', 'R'), f_obs("CLEAN", 'P', 'P')],
+            vec![fp(&h, 'R', 'R', 'F', false), fp(&h, 'P', 'P', 'F', false)],
+            Some(fr()),
+        );
+        f.with_state(|s| {
+            s.gates = vec![json!({
+                "gates_passed": false,
+                "required": [
+                    {"context": "ci (ubuntu-latest)"},
+                    {"context": "ci (macos-latest)"},
+                ],
+                "missing": [],
+                "checks": [
+                    {"name": "ci (ubuntu-latest)", "status": "in_progress", "conclusion": null},
+                    {"name": "ci (macos-latest)", "status": "in_progress", "conclusion": null},
+                    {"name": "evidence", "status": "completed", "conclusion": "failure"},
+                ],
+            })]
+            .into();
+        });
+        let (res, waits) = land_poll(&f, 30, 5);
+        let landed = res.unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+        assert!(landed["phase"] == "landed" && waits.len() == 1, "{label}");
+        f.assert_none(
+            &["ci.commit_jobs", "ci.rerun_failed", "pr.update_branch"],
+            label,
+        );
+        f.assert_sent("pr.merge", 1, label);
+        assert_check_categories(&landed["evidence"]["checks"], um_ok, &[], ev_opt, label);
+    }
+
+    // 3. Persistently BLOCKED PR with only an optional failure stops without recovery.
+    {
+        let label = "persistently_blocked_optional_only_failure";
+        let (_sb, f, h, _) = forge_fixture(false, false);
+        seed(
+            &f,
+            vec![f_obs("BLOCKED", 'P', 'P')],
+            vec![fp(&h, 'P', 'P', 'F', true)],
+            Some(fr()),
+        );
+        let (res, waits) = land_poll(&f, 60, 5);
+        assert_delivery_refused(
+            &res.expect_err(label),
+            DeliveryRefusal::RequirementsUnsatisfied,
+            label,
+        );
+        assert_eq!(waits.len(), 4, "{label}: bounded lagging grace then stop");
+        f.assert_none(
+            &[
+                "ci.commit_jobs",
+                "ci.rerun_failed",
+                "pr.update_branch",
+                "pr.merge",
+            ],
+            label,
+        );
+        f.assert_step(STOP, label);
+        let e = evidence_of(&f);
+        assert_contains(
+            e["reason"]["value"].as_str().unwrap(),
+            &["only optional check(s) failed: Test evidence / evidence"],
+            label,
+        );
+        assert_check_categories(&e["observation"]["checks"], um_ok, &[], ev_opt, label);
+    }
+
+    // Reused required-check answer keeps newer status read for check states.
+    {
+        let label = "a_reused_required_read_is_the_older_one";
+        let (_sb, f, h, _) = forge_fixture(false, false);
+        seed(
+            &f,
+            vec![
+                obs("BLOCKED", json!([ub('R'), mc('R')])),
+                obs("BLOCKED", json!([ub('P'), mc('R')])),
+            ],
+            vec![fp(&h, 'R', 'R', 'P', true)],
+            Some(fr()),
+        );
+        land_poll(&f, 10, 5)
+            .0
+            .expect_err("a check that stays pending ends the wait");
+        f.assert_sent("pr.required_checks", 1, label);
+        let o = evidence_of(&f)["observation"].clone();
+        assert_eq!(o["required_checks"]["reused"], true, "{label}: {o}");
         assert_eq!(
-            waits,
-            vec![1],
-            "the first status read leaves only one second in the budget: {waits:?}"
-        );
-        forge.assert_sent("pr.merge", 1, "no second mutation");
-        forge.assert_sent("pr.status", 2, "poll plus one observation");
-        assert!(forge.steps().contains(&STOP));
-        assert!(
-            forge
-                .steps()
-                .iter()
-                .any(|step| matches!(step, ResolveIntent { merged: false, .. })),
-            "the deadline resolves the intent after the unmerged read"
+            check_names(&o["checks"]["required"]),
+            vec![
+                ("ci (ubuntu-latest)".into(), "Passed".into()),
+                ("ci (macos-latest)".into(), "Pending".into())
+            ],
+            "{label}: {}",
+            o["checks"]
         );
     }
 
-    // The merge answer arrives after the landing deadline has passed. The first
-    // observation is still read before the intent resolves, so the unmerged
-    // record rests on a read, and the run stops without waiting or merging again.
+    // Two apps report a check under one name; only app 1 is required.
+    for (label, apps) in [
+        ("same_name_from_an_optional_app", true),
+        ("same_name_with_apps_only_in_the_required_read", false),
+    ] {
+        let (_sb, f, h, _) = forge_fixture(false, false);
+        let rep = |a: u64, c: &str| {
+            let mut r = check_run("Test", "CI", "COMPLETED", c);
+            if apps {
+                r["checkSuite"] = json!({"app": {"databaseId": a}});
+            }
+            r
+        };
+        seed(
+            &f,
+            vec![obs(
+                "UNSTABLE",
+                json!([rep(1, "SUCCESS"), rep(2, "FAILURE")]),
+            )],
+            vec![policy_with_nodes(
+                &h,
+                vec![
+                    check_node("Test", Some(1), true, "SUCCESS"),
+                    check_node("Test", Some(2), false, "FAILURE"),
+                ],
+            )],
+            Some(rest_classic_policy(&[("Test", Some(1))])),
+        );
+        let landed = land_poll(&f, 30, 5)
+            .0
+            .unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+        let ck = &landed["evidence"]["checks"];
+        for (cat, a, st) in [("required", 1, "Passed"), ("optional", 2, "Failed")] {
+            let es = ck[cat]["items"].as_array().expect("entries");
+            assert!(
+                es.len() == 1 && es[0]["app_id"] == a && es[0]["state"] == st,
+                "{label} {cat}: {ck}"
+            );
+        }
+        f.assert_sent("pr.merge", 1, label);
+    }
+
+    // Same disambiguation on a lagging BLOCKED status that names no app.
+    for (label, rc) in [
+        ("optional_app_failed_on_a_blocked_head", "SUCCESS"),
+        ("required_app_failed_on_a_blocked_head", "FAILURE"),
+    ] {
+        let (_sb, f, h, base) = forge_fixture(false, false);
+        f.job(&h, failed(1, 11, CANDIDATE_ERROR));
+        f.job(&base, passed(2, 21));
+        f.set_after_rerun(failed(1, 12, CANDIDATE_ERROR));
+        let ro = |ms: &str| {
+            obs(
+                ms,
+                json!([
+                    check_run("Test", "CI", "COMPLETED", rc),
+                    cr("Test", "CI", 'F')
+                ]),
+            )
+        };
+        seed(
+            &f,
+            vec![ro("BLOCKED"), ro("UNSTABLE")],
+            vec![policy_with_nodes(
+                &h,
+                vec![
+                    check_node("Test", Some(1), true, rc),
+                    check_node("Test", Some(2), false, "FAILURE"),
+                ],
+            )],
+            Some(rest_classic_policy(&[("Test", Some(1))])),
+        );
+        let (res, _) = land_poll(&f, 30, 5);
+        if rc == "SUCCESS" {
+            res.unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+            f.assert_none(NO_RERUN_OR_UPDATE, label);
+            f.assert_sent("pr.merge", 1, label);
+        } else {
+            assert!(
+                res.expect_err(label).to_string().contains("Test"),
+                "{label}"
+            );
+            f.assert_none(&["pr.merge"], label);
+        }
+    }
+
+    // 4 & 5. Still-failing required or review-owed check beside an optional failure.
+    let gating = |label: &str, owed: bool, ms: &str| {
+        let (_sb, mut f, h, base) = forge_fixture(false, false);
+        if owed {
+            f.context.owed_hosted_checks = vec!["CI / clippy".into()];
+        }
+        f.job(&h, failed(1, 11, CANDIDATE_ERROR));
+        f.job(&base, passed(2, 21));
+        f.set_after_rerun(failed(1, 12, CANDIDATE_ERROR));
+        let (ro, nd) = if owed {
+            (
+                json!([ub('P'), cl('F'), ev()]),
+                vec![
+                    cn("ci (ubuntu-latest)", "CI", 'P', true),
+                    cn("clippy", "CI", 'F', false),
+                    cn("evidence", "Test evidence", 'F', false),
+                ],
+            )
+        } else {
+            (
+                json!([cl('F'), ev()]),
+                vec![
+                    cn("clippy", "CI", 'F', true),
+                    cn("evidence", "Test evidence", 'F', false),
+                ],
+            )
+        };
+        seed(&f, vec![obs(ms, ro)], vec![policy_with_nodes(&h, nd)], None);
+        assert_delivery_refused(
+            &land_now(&f).expect_err(label),
+            DeliveryRefusal::LandingRepairRequeue,
+            label,
+        );
+        f.assert_sent("ci.rerun_failed", 1, label);
+        f.assert_none(&["pr.merge", "pr.update_branch"], label);
+        f.assert_step(StopForRequeue, label);
+        let ck = &evidence_of(&f)["observation"]["checks"];
+        if owed {
+            assert_check_categories(
+                ck,
+                &[("ci (ubuntu-latest)", "Passed")],
+                &[("clippy", "Failed")],
+                ev_opt,
+                label,
+            );
+        } else {
+            assert_check_categories(ck, &[("clippy", "Failed")], &[], ev_opt, label);
+        }
+    };
+    gating(
+        "still_failing_required_check_beside_optional_failure",
+        false,
+        "BLOCKED",
+    );
+    gating(
+        "owed_check_failure_beside_optional_BLOCKED",
+        true,
+        "BLOCKED",
+    );
+    gating("owed_check_failure_beside_optional_CLEAN", true, "CLEAN");
+
+    // 6. Successful single-rerun recovery beside an optional failure.
+    for owed_only in [false, true] {
+        let label = pick(
+            owed_only,
+            "successful_owed_recovery_beside_optional_failure",
+            "successful_required_recovery_beside_optional_failure",
+        );
+        let (_sb, mut f, h, _) = forge_fixture(false, false);
+        if owed_only {
+            f.context.owed_hosted_checks = vec!["CI / clippy".into()];
+        }
+        f.job(&h, failed(1, 11, NETWORK_FLAKE));
+        f.set_after_rerun(passed(1, 12));
+        let pol = |ck: char| {
+            policy_with_nodes(
+                &h,
+                vec![
+                    cn("ci (ubuntu-latest)", "CI", 'P', true),
+                    cn("clippy", "CI", ck, !owed_only),
+                    cn("evidence", "Test evidence", 'F', false),
+                ],
+            )
+        };
+        seed(
+            &f,
+            vec![
+                obs(
+                    pick(owed_only, "CLEAN", "BLOCKED"),
+                    json!([ub('P'), cl('F'), ev()]),
+                ),
+                obs("UNSTABLE", json!([ub('P'), cl('P'), ev()])),
+            ],
+            vec![pol('F'), pol('P')],
+            None,
+        );
+        let landed = land_poll(&f, 30, 5)
+            .0
+            .unwrap_or_else(|e| panic!("{label}: recovery must merge: {e}"));
+        assert_eq!(landed["phase"], "landed", "{label}");
+        f.assert_sent("ci.rerun_failed", 1, label);
+        f.assert_sent("pr.merge", 1, label);
+        f.assert_none(&["pr.update_branch"], label);
+        assert!(
+            landed["evidence"]["check_recovery"]
+                .as_array()
+                .is_some_and(|a| a.len() == 1),
+            "{label}: {landed}"
+        );
+        let ck = &landed["evidence"]["checks"];
+        assert_eq!(ck["state"], "collected", "{label}: {ck}");
+        if owed_only {
+            assert_check_categories(
+                ck,
+                &[("ci (ubuntu-latest)", "Passed")],
+                &[("clippy", "Passed")],
+                ev_opt,
+                label,
+            );
+        } else {
+            assert_check_categories(
+                ck,
+                &[("ci (ubuntu-latest)", "Passed"), ("clippy", "Passed")],
+                &[],
+                ev_opt,
+                label,
+            );
+        }
+    }
+}
+
+fn land_with_logical_clock(
+    forge: &FakeForge,
+    max_wait_seconds: u64,
+    poll_interval_seconds: u64,
+    on_wait: impl Fn(u64) + 'static,
+) -> (Result<Value, OrbitError>, u64) {
+    let clock = Rc::new(Cell::new(1_000_000_u64));
+    let waited = Rc::new(Cell::new(0_u64));
+    let now_clock = Rc::clone(&clock);
+    let wait_clock = Rc::clone(&clock);
+    let waited_acc = Rc::clone(&waited);
+    let input = json!({
+        "max_wait_seconds": max_wait_seconds,
+        "poll_interval_seconds": poll_interval_seconds,
+    });
+    let outcome = with_prerequisite_clock(
+        move || {
+            let current = now_clock.get();
+            now_clock.set(current.saturating_add(1));
+            current
+        },
+        |_, _| {},
+        || {
+            with_vcs_retry_wait(
+                move |dur| {
+                    let ms = u64::try_from(dur.as_millis()).unwrap_or(u64::MAX);
+                    wait_clock.set(wait_clock.get().saturating_add(ms));
+                    let total = waited_acc.get().saturating_add(ms);
+                    waited_acc.set(total);
+                    on_wait(total / 1000);
+                },
+                || land_with(forge, input),
+            )
+        },
+    );
+    (outcome, waited.get() / 1000)
+}
+
+fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
+    let secret = "super-secret-rerun-token-123456";
+    let padding = "x".repeat(700);
+    let raw_error =
+        format!("gh run rerun failed: Authorization: Bearer {secret}\nHTTP 502 {padding}");
+    let assert_recorded_failure = |forge: &FakeForge, expected_attempts: &[u32], label: &str| {
+        let notes = forge.history_notes("ci_check_rerun_send_failed");
+        assert_eq!(notes.len(), expected_attempts.len(), "{label}: {notes:?}");
+        for (note, attempt) in notes.iter().zip(expected_attempts) {
+            assert_eq!(
+                note["attempt"].as_u64(),
+                Some(u64::from(*attempt)),
+                "{label}: {note}"
+            );
+            assert_eq!(note["run_id"].as_u64(), Some(1), "{label}: {note}");
+            assert_eq!(note["run_attempt"].as_u64(), Some(1), "{label}: {note}");
+            assert_eq!(note["pr_number"].as_u64(), Some(42), "{label}: {note}");
+            let err = note["error"].as_str().expect("redacted error text");
+            assert!(
+                !err.contains(secret),
+                "{label}: secret leaked in recorded error: {err}"
+            );
+            assert!(
+                err.len() <= 512,
+                "{label}: recorded error exceeded bound ({} bytes): {err}",
+                err.len()
+            );
+            assert!(
+                err.contains("gh run rerun failed"),
+                "{label}: error header missing: {err}"
+            );
+        }
+    };
+
+    // 1a. Failed request that DID start the rerun (attempt rises to 2 and passes).
     {
-        let (_sb, forge, head, _) = forge_fixture(false, false);
-        forge.job(&head, passed(1, 11));
-        let clock = Arc::new(AtomicU64::new(1_000_000));
+        let label = "failed_request_started_and_passed";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
         forge.with_state(|s| {
-            s.merge_in_progress = Some(false);
-            s.in_progress_clock = Some((clock.clone(), 2_000_000));
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
         });
-        let now = clock.clone();
-        let (result, waits) = with_prerequisite_clock(
-            move || now.load(Ordering::SeqCst),
-            |_, _| {},
-            || {
-                counted_land(
-                    &forge,
-                    json!({"max_wait_seconds": 5, "poll_interval_seconds": 5}),
-                )
-            },
-        );
-        let err = result
-            .expect_err("the landing deadline ends the observations")
-            .to_string();
+        let observer = Rc::clone(&forge);
+        let head_copy = head.clone();
+        let (outcome, _waited) = land_with_logical_clock(forge.as_ref(), 300, 15, move |secs| {
+            if secs == 15 {
+                observer.with_state(|s| {
+                    let mut started = passed(1, 12);
+                    started.run_attempt = 2;
+                    started.event = "pull_request";
+                    s.job_times.insert(12, (at("14:02"), at("14:03")));
+                    s.jobs.insert(head_copy.clone(), started);
+                });
+            }
+        });
+        assert_landed(outcome, label);
+        forge.assert_sent("ci.rerun_failed", 1, label);
+        assert_eq!(forge.history_count("ci_check_rerun_reserved"), 1, "{label}");
+        assert_eq!(forge.history_count("ci_check_rerun"), 0, "{label}");
+        assert_recorded_failure(&forge, &[1], label);
+    }
+
+    // 1b. Failed request that DID start the rerun (attempt rises to 2 and fails again):
+    // even past the retry wait, the higher attempt prevents any resend.
+    {
+        let label = "failed_request_started_and_failed_at_attempt_2";
+        let (_sb, forge, head, base) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, UNTOUCHED_TEST_FAILURE));
+        forge.job(&base, passed(2, 21));
+        set_times(&forge, &[(11, "14:00", "14:01"), (21, "14:02", "14:03")]);
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+        });
+        let observer = Rc::clone(&forge);
+        let head_copy = head.clone();
+        let (outcome, _waited) = land_with_logical_clock(forge.as_ref(), 90, 30, move |secs| {
+            if secs == 30 {
+                observer.with_state(|s| {
+                    let mut started = failed(1, 12, UNTOUCHED_TEST_FAILURE);
+                    started.run_attempt = 2;
+                    started.event = "pull_request";
+                    s.job_times.insert(12, (at("14:04"), at("14:05")));
+                    s.jobs.insert(head_copy.clone(), started);
+                });
+            }
+        });
+        outcome.expect_err(label);
+        forge.assert_sent("ci.rerun_failed", 1, label);
+        assert_eq!(forge.history_count("ci_check_rerun_reserved"), 1, "{label}");
+        assert_recorded_failure(&forge, &[1], label);
+    }
+
+    // 2. Failed request that did NOT start: stays completed at attempt 1,
+    // waits the short window without resending, then sends exactly once more
+    // within the same reservation and budget and lands.
+    {
+        let label = "failed_request_did_not_start_retries_once";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.set_after_rerun(passed(1, 12));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let observer = Rc::clone(&forge);
+        let (outcome, waited) = land_with_logical_clock(forge.as_ref(), 300, 15, move |secs| {
+            if secs < 60 {
+                observer.assert_sent("ci.rerun_failed", 1, "must wait before resending");
+            }
+        });
+        assert_landed(outcome, label);
         assert!(
-            err.contains("did not reach a merged state within 5s"),
-            "{err}"
+            waited >= 60,
+            "{label}: expected short wait before retry, got {waited}s"
+        );
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        assert_eq!(
+            forge.history_count("ci_check_rerun_reserved"),
+            1,
+            "{label}: retry spends no further budget"
+        );
+        assert_eq!(forge.history_count("ci_check_rerun"), 1, "{label}");
+        assert_recorded_failure(&forge, &[1], label);
+    }
+
+    // The second request can start the run even though its reply is lost.
+    {
+        let label = "second_failed_request_started_and_passed";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        let forge = Rc::new(forge);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let observer = Rc::clone(&forge);
+        let head_copy = head.clone();
+        let (outcome, waited) = land_with_logical_clock(forge.as_ref(), 300, 15, move |secs| {
+            if secs == 75 {
+                observer.assert_sent("ci.rerun_failed", 2, label);
+                observer.with_state(|s| {
+                    let mut started = passed(1, 12);
+                    started.run_attempt = 2;
+                    started.event = "pull_request";
+                    s.job_times.insert(12, (at("14:02"), at("14:03")));
+                    s.jobs.insert(head_copy.clone(), started);
+                });
+            }
+        });
+        assert_landed(outcome, label);
+        assert!(waited >= 75, "{label}: {waited}");
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        assert_recorded_failure(&forge, &[1, 2], label);
+    }
+
+    // Two unanswered requests remain unknown after the observation window.
+    {
+        let label = "two_failed_rerun_requests_stop_unknown_after_observation";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.rerun_replies
+                .push_back(Err(format!("gh run rerun second failure: Bearer {secret}")));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let (outcome, waited) = land_with_logical_clock(&forge, 3600, 15, |_| {});
+        let err = outcome.expect_err(label);
+        assert!(
+            (120..3600).contains(&waited),
+            "{label}: must observe after the second request before stopping (waited {waited}s)"
+        );
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        forge.assert_none(NO_MERGE_OR_UPDATE, label);
+        forge.assert_step(STOP, label);
+        assert_eq!(
+            forge.history_count("ci_check_rerun_reserved"),
+            1,
+            "{label}: no further budget spent"
+        );
+        assert_eq!(forge.history_count("ci_check_rerun"), 0, "{label}");
+        let notes = forge.history_notes("ci_check_rerun_send_failed");
+        assert_eq!(notes.len(), 2, "{label}: {notes:?}");
+        for (note, attempt) in notes.iter().zip([1_u64, 2_u64]) {
+            assert_eq!(note["attempt"].as_u64(), Some(attempt), "{label}: {note}");
+            let msg = note["error"].as_str().unwrap();
+            assert!(!msg.contains(secret), "{label}: secret leaked: {msg}");
+            assert!(msg.len() <= 512, "{label}: unbounded error: {msg}");
+        }
+        let reason = forge.stop_reason();
+        assert_contains(
+            &reason,
+            &[
+                "rerun",
+                "run 1",
+                "attempt 1",
+                "unknown outcome",
+                "before retrying",
+                "may have started",
+                "next step",
+                "gh run rerun second failure",
+            ],
+            label,
         );
         assert!(
-            waits.is_empty(),
-            "no wait starts past the deadline: {waits:?}"
+            !reason.to_ascii_lowercase().contains("base"),
+            "{label}: stop reason must not mention the base: {reason}"
         );
-        forge.assert_sent("pr.merge", 1, "no second mutation");
-        forge.assert_sent("pr.status", 2, "the first observation is read");
-        assert!(forge.steps().contains(&STOP));
         assert!(
-            forge
-                .steps()
-                .iter()
-                .any(|step| matches!(step, ResolveIntent { merged: false, .. })),
-            "the intent resolves as unmerged after that read"
+            !reason.contains(secret),
+            "{label}: secret leaked in stop: {reason}"
+        );
+        assert!(
+            !err.to_string().to_ascii_lowercase().contains("base"),
+            "{label}: error must not mention the base: {err}"
         );
     }
 }

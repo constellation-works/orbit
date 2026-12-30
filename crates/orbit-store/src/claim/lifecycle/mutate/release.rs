@@ -11,7 +11,7 @@ use orbit_types::workflow::{
     UpgradeReadmissionEpisode, upgrade_attempt_token,
 };
 
-use super::decide::{ClaimDecision, leaf_run_evidence_row, stale_claim};
+use super::decide::{ClaimDecision, leaf_invocations_row, leaf_run_evidence_row, stale_claim};
 use crate::claim::TaskCoordination;
 use crate::claim::lifecycle::codec::{
     OWNER_BUSY_RELEASE_ALLOWANCE, RELEASE_BUDGET, RELEASE_BUDGET_WINDOW_HOURS,
@@ -258,6 +258,11 @@ impl TaskCoordination {
             claim,
             state,
             value.leaf_run.as_ref(),
+        )?);
+        params.rows.extend(leaf_invocations_row(
+            claim,
+            state,
+            &auth.attribution.invocations,
         )?);
         state.preserved_candidate = self.preserve_candidate(&claim.task_id, value)?;
         params.append_history.extend(Self::kept_candidate_entry(

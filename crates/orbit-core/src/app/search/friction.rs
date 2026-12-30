@@ -1,10 +1,11 @@
 use orbit_common::OrbitError;
 use orbit_common::text::unicode_lower;
 use orbit_store::contract::FrictionListFilter;
+use orbit_types::record::FrictionStatus;
 
-use super::GlobalSearchHit;
 use super::candidate::BranchContext;
 use super::filter::ExcludeTags;
+use super::{GlobalSearchHit, GlobalSearchParams};
 use crate::runtime::Stored;
 use crate::runtime::stored::friction::store_for;
 use crate::unit::friction::ReadScope;
@@ -41,11 +42,13 @@ pub(super) fn friction_branch(
         .collect();
     let folded: Vec<String> = tags.iter().map(|tag| unicode_lower(tag)).collect();
     let listing = params.is_friction_listing();
-    let status = status_filters
+    let statuses = status_filters
         .friction
-        .or((!params.all && !listing).then_some(orbit_types::record::FrictionStatus::Open));
+        .or((!params.all && !listing).then_some(FrictionStatus::Open))
+        .into_iter()
+        .collect();
     let mut filter = FrictionListFilter {
-        statuses: status.into_iter().collect(),
+        statuses,
         q: query.map(str::to_string),
         limit: Some(limit + 1),
         ..FrictionListFilter::default()
@@ -119,6 +122,27 @@ pub(super) fn friction_branch(
         }
         filter.offset += page_len;
     }
+}
+
+/// Whether the page `ctx` asks for holds a record once `all` widens it past
+/// the default `open` status. The page offset counts records of every status,
+/// so probing only the hidden ones would skip past them.
+pub(super) fn friction_widened_page_has_match(
+    rt: &Stored,
+    ctx: BranchContext<'_>,
+    scope: Option<(&ReadScope, usize)>,
+) -> Result<bool, OrbitError> {
+    let widened = GlobalSearchParams {
+        all: true,
+        ..ctx.params.clone()
+    };
+    let probe = BranchContext {
+        params: &widened,
+        limit: 1,
+        ..ctx
+    };
+    let (hits, _) = friction_branch(rt, probe, scope)?;
+    Ok(!hits.is_empty())
 }
 
 fn shared_hits(

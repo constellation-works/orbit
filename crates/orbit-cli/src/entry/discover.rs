@@ -3,11 +3,12 @@ use orbit_common::{Env, env_vars};
 use std::ffi::OsStr;
 
 use super::host_ssh::host_ssh_command;
+use super::old_name;
 use super::output_args::{install_output_args, plain_header, requested_output};
 use super::resolved::generation_root;
 use crate::command;
 use crate::help;
-use crate::output::common::sink::FormatArg;
+use crate::output::common::sink::{FormatArg, OutputMode, OutputSink};
 use crate::plugin_cli;
 use crate::usage_error;
 
@@ -19,11 +20,13 @@ pub(super) struct ParsedCli {
     pub requested_format: Option<FormatArg>,
     pub legacy_json: bool,
     pub header: bool,
+    /// What to warn when the command was typed under an old name.
+    pub old_name_warning: Option<String>,
 }
 
 /// Repoint clap's default "pass it after `--`" tip when the rejected flag is
-/// `--crew` on `orbit run job` / `orbit job run` (matched by the `<JOB_ID>`
-/// usage, unique to [`crate::command::run::JobRunArgs`]).
+/// `--crew` on `orbit run job` (matched by the `<JOB_ID>`
+/// usage, unique to [`crate::command::run::job::JobRunArgs`]).
 ///
 /// That default tip is actively wrong here: a job run has no positional slot
 /// a trailing `--crew` could land in, so following it just produces a second,
@@ -133,8 +136,7 @@ pub(super) fn cli_command(
     // deterministic. The width comes from the sink, the only place that
     // queries terminal state (`check-terminal-state-guard.sh`); `main` still
     // resolves its own sink after parsing for rendering.
-    let term_width =
-        crate::output::common::sink::OutputSink::from_process(env, None, false).width();
+    let term_width = OutputSink::from_process(env, None, false).width();
     cli_command_with_width(groups, term_width)
 }
 
@@ -221,6 +223,23 @@ fn exit_parse_error(err: clap::error::Error, args: &[std::ffi::OsString], env: &
     usage_error::exit(err, requested, legacy, env)
 }
 
+/// Report a parse failure of a command typed under an old name. Help and a
+/// human-mode error follow the warning; a machine-mode error stays the one
+/// JSON object stderr may carry (STD-01 R19).
+fn exit_renamed_parse_error(
+    error: clap::error::Error,
+    warning: &str,
+    args: &[std::ffi::OsString],
+    env: &Env,
+) -> ! {
+    let (requested, legacy) = usage_error::pre_parse_format(args);
+    let mode = OutputSink::from_process(env, requested, legacy).mode();
+    if !matches!(mode, OutputMode::Json | OutputMode::Ndjson) || !error.use_stderr() {
+        eprintln!("warning: {warning}");
+    }
+    exit_parse_error(error, args, env)
+}
+
 /// The canonical command path as typed (for example `orbit task locks list`),
 /// taken from clap's parsed subcommand chain.
 fn typed_command_path(matches: &clap::ArgMatches) -> String {
@@ -237,15 +256,32 @@ fn typed_command_path(matches: &clap::ArgMatches) -> String {
 /// inputs to mode resolution, and whether `--header` asked for a plain-form
 /// header row.
 pub(super) fn parse_cli(env: &Env) -> ParsedCli {
-    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let mut args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let mut old_name_warning = None;
     // Try the built-in tree first: a successful parse cannot be a plugin
     // group, so it pays no plugin discovery. A plugin namespace equal to a
     // built-in command is refused during discovery and never becomes a
-    // group, so the built-in winning here is the outcome today too. Any
+    // group, so the built-in winning here is the outcome today too. A
+    // command typed under an old name is parsed once more under its new one;
+    // that name is a built-in's, so plugins have no say in it. Any other
     // failure (help/version display, unknown subcommand, usage error)
     // falls through to discovery and a reparse against the augmented
     // tree, so help, suggestions and errors keep their current wording.
-    let (groups, matches) = match cli_command(&[], env).try_get_matches_from(&args) {
+    let mut root = cli_command(&[], env);
+    let parsed = root.try_get_matches_from_mut(&args).or_else(|error| {
+        let Some(renamed) = old_name::rewrite(&root, &args) else {
+            return Err(error);
+        };
+        args = renamed.args;
+        match root.try_get_matches_from_mut(&args) {
+            Ok(matches) => {
+                old_name_warning = Some(renamed.warning);
+                Ok(matches)
+            }
+            Err(error) => exit_renamed_parse_error(error, &renamed.warning, &args, env),
+        }
+    });
+    let (groups, matches) = match parsed {
         Ok(matches) => (Vec::new(), matches),
         Err(built_in_error) => {
             let groups = plugin_cli_groups(env);
@@ -279,5 +315,6 @@ pub(super) fn parse_cli(env: &Env) -> ParsedCli {
         requested_format,
         legacy_json,
         header: plain_header(&matches),
+        old_name_warning,
     }
 }

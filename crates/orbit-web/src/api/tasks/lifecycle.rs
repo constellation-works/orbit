@@ -36,6 +36,7 @@ pub(in crate::api) async fn approve_task_action(
             id,
             note: body.note,
             comment: body.comment,
+            lands_nothing: body.lands_nothing,
         },
     )
     .await
@@ -87,7 +88,11 @@ pub(super) fn recovery_refusal(error: orbit_common::OrbitError, code: &'static s
             })),
         )
             .into_response(),
-        orbit_common::OrbitError::InvalidInput(message) => (
+        orbit_common::OrbitError::InvalidInput(message)
+        | orbit_common::OrbitError::ClaimRefused {
+            kind: orbit_common::ClaimRefusalKind::FootprintOverlap,
+            message,
+        } => (
             StatusCode::CONFLICT,
             Json(json!({ "error": message, "code": code })),
         )
@@ -241,6 +246,40 @@ pub(in crate::api) async fn close_task_action(
     .await
     {
         Ok(value) => Json(value).into_response(),
+        Err(response) => *response,
+    }
+}
+
+/// Take back a close the operator made here.
+pub(in crate::api) async fn reopen_task_action(
+    State(state): State<DashboardState>,
+    caller: WebWriteCaller,
+    WsCore(core): WsCore,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match validate_id(&id) {
+        Ok(id) => id.to_string(),
+        Err(message) => {
+            return writes::governed_bad_request(
+                &state,
+                &core,
+                DashboardOperation::Reopen,
+                &id,
+                bad_request(message),
+            )
+            .await;
+        }
+    };
+    let mut meta = WebTaskMutationMeta::new(caller, "reopen", Some(id.clone()), json!({}));
+    meta.origin = dashboard_caller(&state, None, "");
+    let result = helpers::blocking_join("task reopening", move || {
+        run_audited_web_task_mutation(&core, meta, DashboardAction::Reopen { id })
+            .and_then(Outcome::into_answer)
+    })
+    .await;
+    match result {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(e)) => recovery_refusal(e, "reopen_refused"),
         Err(response) => *response,
     }
 }

@@ -28,7 +28,7 @@ fn mcp_toolsets_load_with_logs(roots: &ConfigRoots) -> (ResolvedConfig, String) 
 }
 
 #[test]
-fn retired_agent_invoke_toolset_is_ignored_with_a_warning() {
+fn mcp_toolsets_retired_agent_invoke_toolset_is_ignored_with_a_warning() {
     let global = tempfile::tempdir().expect("global directory");
     let workspace = tempfile::tempdir().expect("workspace directory");
     let roots = ConfigRoots::new(global.path(), workspace.path());
@@ -55,7 +55,7 @@ fn retired_agent_invoke_toolset_is_ignored_with_a_warning() {
 }
 
 #[test]
-fn retired_agent_invoke_direct_parse_names_the_removal() {
+fn mcp_toolsets_retired_agent_invoke_direct_parse_names_the_removal() {
     let error = "agent-invoke"
         .parse::<orbit_types::tool::McpToolset>()
         .expect_err("a direct parse names the removal instead of unknown toolset");
@@ -67,7 +67,7 @@ fn retired_agent_invoke_direct_parse_names_the_removal() {
 }
 
 #[test]
-fn retired_agent_invoke_toolset_mixed_with_a_live_toolset_keeps_the_live_one() {
+fn mcp_toolsets_retired_agent_invoke_toolset_mixed_with_a_live_toolset_keeps_the_live_one() {
     let global = tempfile::tempdir().expect("global directory");
     let workspace = tempfile::tempdir().expect("workspace directory");
     let roots = ConfigRoots::new(global.path(), workspace.path());
@@ -82,5 +82,28 @@ fn retired_agent_invoke_toolset_mixed_with_a_live_toolset_keeps_the_live_one() {
         config.snapshot.machine_mcp_toolsets,
         vec!["leases".to_string()],
         "only the live entry survives ({logs})"
+    );
+}
+
+// [ORB-42423] A stored `local` entry keeps loading as a valid name: the
+// selection drops it (Local never serves), but existing configs must not fail.
+// The `mcp_toolsets_` prefix keeps this file's tests selectable by name: it is
+// `include!`d at the config binary's root, so there is no module path to filter on.
+#[test]
+fn mcp_toolsets_local_name_stays_loadable_in_config() {
+    let global = tempfile::tempdir().expect("global directory");
+    let workspace = tempfile::tempdir().expect("workspace directory");
+    let roots = ConfigRoots::new(global.path(), workspace.path());
+    mcp_toolsets_write_global(
+        global.path(),
+        "[machine.mcp]\ntoolsets = [\"local\", \"runs\"]\n",
+    );
+    mcp_toolsets_write_workspace(workspace.path(), "");
+
+    let (config, logs) = mcp_toolsets_load_with_logs(&roots);
+    assert_eq!(
+        config.snapshot.machine_mcp_toolsets,
+        vec!["local".to_string(), "runs".to_string()],
+        "a stored local entry is kept as written ({logs})"
     );
 }

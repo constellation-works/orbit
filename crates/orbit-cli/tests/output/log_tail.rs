@@ -10,6 +10,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::git_repo::WorkCheckout;
+
 /// How long a follower may take to emit an appended record. The wait ends as
 /// soon as the record arrives; the ceiling only bounds a missing one. A fixed
 /// five seconds was exceeded by the CLI's own startup on a saturated host.
@@ -117,7 +119,7 @@ fn append(path: &Path, bytes: &[u8]) {
         .unwrap();
 }
 
-/// `orbit log tail --path <path>` in an isolated home, with no streaming flags.
+/// `orbit log --path <path>` in an isolated home, with no streaming flags.
 fn tail_command(fixture: &crate::git_repo::WorkCheckout, path: &Path) -> Command {
     let mut command = Command::new(assert_cmd::cargo::cargo_bin!("orbit"));
     test_env::clear_inherited_authority(|name| {
@@ -130,7 +132,7 @@ fn tail_command(fixture: &crate::git_repo::WorkCheckout, path: &Path) -> Command
         .env_remove("ORBIT_FORMAT")
         .env_remove("ORBIT_LOG_PATH")
         .env("NO_COLOR", "1")
-        .args(["log", "tail"])
+        .args(["log"])
         .arg("--path")
         .arg(path);
     command
@@ -139,7 +141,7 @@ fn tail_command(fixture: &crate::git_repo::WorkCheckout, path: &Path) -> Command
 #[test]
 fn follow_rotation_drains_archive_then_preserves_filters_and_partial_records() {
     for json in [true, false] {
-        let fixture = crate::git_repo::WorkCheckout::new();
+        let fixture = WorkCheckout::new();
         let path = fixture.work.join("orbit.jsonl");
         fs::write(&path, format!("{}\n", event("ready", "WARN", "orbit.test"))).unwrap();
         let follower = Follower::start(&fixture, &path, json);
@@ -189,7 +191,7 @@ fn follow_truncation_resets_offset_and_discards_the_previous_partial_record() {
     // The formatted follower stays covered by
     // `follow_rotation_drains_archive_then_preserves_filters_and_partial_records`.
     let json = true;
-    let fixture = crate::git_repo::WorkCheckout::new();
+    let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     let ready = "r".repeat(1024);
     fs::write(&path, format!("{}\n", event(&ready, "WARN", "orbit.test"))).unwrap();
@@ -212,7 +214,7 @@ fn one_shot_tail(fixture: &crate::git_repo::WorkCheckout, path: &Path) -> Output
     tail_command(fixture, path)
         .arg("--json")
         .output()
-        .expect("log tail output")
+        .expect("log output")
 }
 
 fn padded_event(message: &str, bytes: usize) -> String {
@@ -222,7 +224,7 @@ fn padded_event(message: &str, bytes: usize) -> String {
 
 #[test]
 fn history_skips_oversized_records_and_bounds_delimiter_free_zero_history() {
-    let fixture = crate::git_repo::WorkCheckout::new();
+    let fixture = WorkCheckout::new();
     // Exercise both the single-file and merged-feed entrypoints.
     for name in ["custom.jsonl", "orbit.jsonl"] {
         let path = fixture.work.join(name);
@@ -252,7 +254,7 @@ fn history_skips_oversized_records_and_bounds_delimiter_free_zero_history() {
             ]);
             let started = std::time::Instant::now();
             let output = command.output().unwrap();
-            test_env::assert_step_finished("log tail", started.elapsed(), &output.status);
+            test_env::assert_step_finished("log", started.elapsed(), &output.status);
             assert!(output.status.success(), "stderr: {:?}", output.stderr);
             let records: Vec<Value> = String::from_utf8(output.stdout)
                 .unwrap()
@@ -279,7 +281,7 @@ fn follow_discards_oversized_initial_and_growing_partials_through_the_delimiter(
         ("custom.jsonl", RECORD_LIMIT / 2),
         ("orbit.jsonl", RECORD_LIMIT + 1),
     ] {
-        let fixture = crate::git_repo::WorkCheckout::new();
+        let fixture = WorkCheckout::new();
         let path = fixture.work.join(name);
         fs::write(
             &path,
@@ -326,7 +328,7 @@ fn follow_discards_oversized_initial_and_growing_partials_through_the_delimiter(
 #[test]
 fn follow_rotation_and_truncation_reset_oversized_partial_discard_state() {
     for rotate in [true, false] {
-        let fixture = crate::git_repo::WorkCheckout::new();
+        let fixture = WorkCheckout::new();
         let path = fixture.work.join("orbit.jsonl");
         fs::write(
             &path,
@@ -360,7 +362,7 @@ fn follow_rotation_and_truncation_reset_oversized_partial_discard_state() {
 
 #[test]
 fn one_shot_tail_with_neither_split_feed_fails_naming_the_operational_path() {
-    let fixture = crate::git_repo::WorkCheckout::new();
+    let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     let output = one_shot_tail(&fixture, &path);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -377,7 +379,7 @@ fn one_shot_tail_with_neither_split_feed_fails_naming_the_operational_path() {
 
 #[test]
 fn one_shot_tail_reads_the_agent_feed_when_the_operational_feed_is_absent() {
-    let fixture = crate::git_repo::WorkCheckout::new();
+    let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     fs::write(
         fixture.work.join("orbit-agent.jsonl"),
@@ -396,7 +398,7 @@ fn one_shot_tail_reads_the_agent_feed_when_the_operational_feed_is_absent() {
 
 #[test]
 fn tail_merges_agent_history_and_follows_both_feeds() {
-    let fixture = crate::git_repo::WorkCheckout::new();
+    let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     let agent = fixture.work.join("orbit-agent.jsonl");
     fs::write(
@@ -442,7 +444,7 @@ fn tail_merges_agent_history_and_follows_both_feeds() {
 
 #[test]
 fn one_shot_tail_renders_supervisor_agent_output_with_provider_source() {
-    let fixture = crate::git_repo::WorkCheckout::new();
+    let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     // The target and fields the supervisor emits per agent output line
     // (`orbit-engine`'s `cli_runner/supervisor/output.rs`).
@@ -460,7 +462,7 @@ fn one_shot_tail_renders_supervisor_agent_output_with_provider_source() {
     });
     fs::write(&path, format!("{record}\n")).unwrap();
     let mut command = tail_command(&fixture, &path);
-    let output = command.output().expect("log tail output");
+    let output = command.output().expect("log output");
     assert!(
         output.status.success(),
         "stderr: {}",
@@ -478,7 +480,7 @@ fn one_shot_tail_renders_supervisor_agent_output_with_provider_source() {
 
 #[test]
 fn one_shot_tail_labels_a_double_colon_target_by_its_last_segment() {
-    let fixture = crate::git_repo::WorkCheckout::new();
+    let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     let record = event(
         "qualified",
@@ -486,9 +488,7 @@ fn one_shot_tail_labels_a_double_colon_target_by_its_last_segment() {
         "orbit_engine::activity_job::step_runner",
     );
     fs::write(&path, format!("{record}\n")).unwrap();
-    let output = tail_command(&fixture, &path)
-        .output()
-        .expect("log tail output");
+    let output = tail_command(&fixture, &path).output().expect("log output");
     assert!(
         output.status.success(),
         "stderr: {}",

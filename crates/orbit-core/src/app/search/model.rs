@@ -5,6 +5,12 @@ use std::str::FromStr;
 use super::{DEFAULT_LIMIT, MAX_LIMIT};
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
+const DEFAULT_STATUS_FILTER_PREFIX: &str = "default status filter (";
+
+const DEFAULT_STATUS_FILTER_TOOL_SUFFIX: &str = "; pass `all: true` to include every status.";
+
+const DEFAULT_STATUS_FILTER_CLI_SUFFIX: &str = "; pass `--all` to include every status.";
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GlobalSearchKind {
@@ -205,4 +211,33 @@ pub(crate) fn whitespace_query_note(query: &str, results_empty: bool) -> Option<
     Some(format!(
         "query {trimmed:?}: {outcome}; retry one distinctive term (matching rules: the orbit skill's search reference)."
     ))
+}
+
+/// Note telling a caller that a default status filter hid matching records.
+pub(super) fn default_status_filter_note(hidden_defaults: &[&str]) -> Option<String> {
+    if hidden_defaults.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{DEFAULT_STATUS_FILTER_PREFIX}{}) hid matching record(s){DEFAULT_STATUS_FILTER_TOOL_SUFFIX}",
+        hidden_defaults.join("; ")
+    ))
+}
+
+/// Rewrite a default-status-filter note from tool phrasing (`all: true`) to
+/// CLI phrasing (`--all`), leaving every other note untouched.
+pub fn default_status_filter_note_for_cli(note: &str) -> std::borrow::Cow<'_, str> {
+    let body_start = note
+        .strip_prefix('[')
+        .and_then(|rest| rest.find("] ").map(|idx| idx + 3))
+        .unwrap_or(0);
+    let (prefix, body) = note.split_at(body_start);
+    if let Some(head) = body.strip_suffix(DEFAULT_STATUS_FILTER_TOOL_SUFFIX)
+        && head.starts_with(DEFAULT_STATUS_FILTER_PREFIX)
+    {
+        return std::borrow::Cow::Owned(format!(
+            "{prefix}{head}{DEFAULT_STATUS_FILTER_CLI_SUFFIX}"
+        ));
+    }
+    std::borrow::Cow::Borrowed(note)
 }

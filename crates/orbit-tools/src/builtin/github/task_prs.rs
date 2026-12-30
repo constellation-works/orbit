@@ -226,12 +226,37 @@ pub fn review_delivery(number: u64, owner: &str, name: &str) -> ExecRequest {
 
 /// The base ref's current check rollup and classic branch protection.
 pub fn base_check_rollup(branch: &str) -> ExecRequest {
-    let query = "query($owner:String!,$repo:String!,$ref:String!){\
-        repository(owner:$owner,name:$repo){\
-        ref(qualifiedName:$ref){branchProtectionRule{requiredStatusChecks{context}} \
-        target{... on Commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} \
-        nodes{__typename ... on CheckRun{name status conclusion} \
-        ... on StatusContext{context state}}}}}}}}}";
+    base_ref_query(
+        branch,
+        "oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} \
+         nodes{__typename ... on CheckRun{name status conclusion} \
+         ... on StatusContext{context state}}}}",
+    )
+}
+
+/// The check rollups of the base ref's newest `commits` commits, each with
+/// its first parent, and classic branch protection.
+pub fn base_check_history(branch: &str, commits: usize) -> ExecRequest {
+    base_ref_query(
+        branch,
+        &format!(
+            "oid history(first:{commits}){{nodes{{oid parents(first:1){{nodes{{oid}}}} \
+             statusCheckRollup{{contexts(first:100){{pageInfo{{hasNextPage}} \
+             nodes{{__typename ... on CheckRun{{name status conclusion}} \
+             ... on StatusContext{{context state}}}}}}}}}}}}"
+        ),
+    )
+}
+
+/// Read `selection` of the commit `branch` points at, beside the branch's
+/// classic protection.
+fn base_ref_query(branch: &str, selection: &str) -> ExecRequest {
+    let query = format!(
+        "query($owner:String!,$repo:String!,$ref:String!){{\
+         repository(owner:$owner,name:$repo){{\
+         ref(qualifiedName:$ref){{branchProtectionRule{{requiredStatusChecks{{context}}}} \
+         target{{... on Commit{{{selection}}}}}}}}}}}"
+    );
     super::gh_exec_request(
         vec![
             "api".into(),
@@ -343,6 +368,56 @@ pub fn close_pull_request(number: u64, comment: &str) -> ExecRequest {
         None,
         TIMEOUT_SLOW_MS,
     )
+}
+
+/// Add one label to a pull request, beside the labels it already has.
+pub fn add_pull_request_label(number: u64, label: &str) -> ExecRequest {
+    super::gh_exec_request(
+        vec![
+            "api".into(),
+            format!("repos/{{owner}}/{{repo}}/issues/{number}/labels"),
+            "--method".into(),
+            "POST".into(),
+            "--silent".into(),
+            "--raw-field".into(),
+            format!("labels[]={label}"),
+        ],
+        None,
+        TIMEOUT_SLOW_MS,
+    )
+}
+
+/// Take one label off a pull request. GitHub answers 404 when it is not there.
+///
+/// Refuses a name that would not stay one segment of the path: without a name
+/// the same request takes every label off, and encoding a dot segment does not
+/// stop a URL parser from resolving it.
+pub fn remove_pull_request_label(number: u64, label: &str) -> Result<ExecRequest, OrbitError> {
+    if matches!(label.trim(), "" | "." | "..") || label.chars().any(char::is_control) {
+        return Err(OrbitError::InvalidInput(format!(
+            "{label:?} is not a label that can be taken off a pull request"
+        )));
+    }
+    let encoded: String = label
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    Ok(super::gh_exec_request(
+        vec![
+            "api".into(),
+            format!("repos/{{owner}}/{{repo}}/issues/{number}/labels/{encoded}"),
+            "--method".into(),
+            "DELETE".into(),
+            "--silent".into(),
+        ],
+        None,
+        TIMEOUT_SLOW_MS,
+    ))
 }
 
 /// Rerun the failed jobs of one workflow run.

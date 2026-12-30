@@ -1,8 +1,11 @@
 // Orbit dashboard task detail: the detail body, its tabs and the runs tab.
 
-import { captureWorkspaceVisit, el, elapsedDurationInfo, fetchJson, fmtDuration, formatDateTime, isAggregateView, makeDisclosure, makeToggleRow, stateCell } from './common.js';
+import { captureWorkspaceVisit, el, elapsedDurationInfo, fetchJson, fmtDuration, isAggregateView, makeDisclosure, makeToggleRow, stateCell } from './common.js';
 import { absTimeNode, canMutateTask, isSmallViewport, pullRequestLink, refreshTasks, rerender, bindTaskRunLink, taskState, taskWorkspacePath, GITHUB_PR_REF_SYSTEM, taskDispatchIdentity } from './task-shared.js';
-import { buildAttentionCallout, buildDeliveryPanel, buildDeliveryProgress, claimAttention, deliverySteps, lastKnownClaims } from './distributed.js';
+import { lastKnownConsole } from './distributed.js';
+import { buildDeliveryPanel } from './delivery-panel.js';
+import { buildDeliveryWarning } from './delivery-section.js';
+import { currentClaim, deliveryShowsHold } from './delivery-state.js';
 import { buildTaskMeta, buildStageStrip } from './task-lifecycle.js';
 import { buildActionsRow } from './task-actions.js';
 import { forgetTaskDetailLoad, taskDetailState } from './task-data.js';
@@ -234,30 +237,73 @@ export function buildTaskDetail(task, context, drain = null) {
   const showsEditor = (field) =>
     canMutateTask(task) || taskFields.taskFieldHasValue(task, taskFields.TASK_FIELD_EDITORS[field]);
 
-  // What needs the operator, and how far the delivery has come, sit above the
-  // tabs. Both come from the claim read the Delivery block makes, which lands
-  // after the detail is built; until then the last read for this task (if any)
-  // paints them, so a rebuilt detail neither flashes nor shifts. They repaint
-  // only when what they show changes.
+  // What the delivery needs from the operator sits above the tabs, except on
+  // Delivery, whose section says it. It comes from the claim read that section
+  // makes, which lands after the detail is built; until then the last read for
+  // this task (if any) paints it, so a rebuilt detail neither flashes nor
+  // shifts. It repaints only when the read changes.
   const pullRequest = pullRequestLink(task);
   const attentionSlot = el("div", { class: "task-attention-slot" });
-  const progressSlot = el("div", { class: "delivery-progress-slot" });
+  const holdRow = { node: null, note: null };
   let deliverySignature = null;
-  const paintDelivery = (claims) => {
-    const attention = claimAttention(claims);
-    const steps = deliverySteps(claims);
-    const signature = JSON.stringify([
-      attention ? [attention.kind, attention.headline, attention.body, attention.retry, attention.claim.claim_id, attention.evidence && attention.evidence.raw] : null,
-      steps,
-    ]);
+  const known = lastKnownConsole(task.id);
+  let lastConsole = known;
+  let claimReadState = known ? "ready" : "pending";
+  const paintHoldRow = (console, state = claimReadState) => {
+    if (!holdRow.node) return;
+    const runId = task.completion_hold?.run_id || "?";
+    if (state === "pending") {
+      holdRow.node.hidden = false;
+      holdRow.note.textContent = `Hold recorded on run ${runId}. Reading delivery state…`;
+      return;
+    }
+    if (state === "failed") {
+      holdRow.node.hidden = false;
+      holdRow.note.textContent = `Hold recorded on run ${runId}. Delivery state could not be read; see Delivery to retry.`;
+      return;
+    }
+    if (!console?.ownerRead) {
+      holdRow.node.hidden = false;
+      holdRow.note.textContent = `Hold recorded on run ${runId}. Check delivery state in the owner workspace.`;
+      return;
+    }
+    const claims = console?.claims || [];
+    holdRow.node.hidden = deliveryShowsHold(claims, task.completion_hold, { completion: console?.completion ?? null });
+    const claim = currentClaim(claims);
+    const openClaim = Boolean(claim && (claim.unsettled === true || (claim.phase === "handed_off" && claim.unsettled !== false)));
+    holdRow.note.textContent = openClaim
+      ? `Hold recorded on run ${runId}. See Delivery for the current attempt.`
+      : `Run ${runId} was authorized to complete this task; approve it to finish.`;
+  };
+  const paintDelivery = (console) => {
+    claimReadState = "ready";
+    lastConsole = console;
+    // Hide the Overview hold row only when Delivery shows this same hold, and
+    // point to Delivery instead of ordinary approval while a claim is open.
+    paintHoldRow(console, "ready");
+    // The age grows with every read and is shown nowhere.
+    const signature = JSON.stringify(console, (key, value) => (key === "age_seconds" ? undefined : value));
     if (signature === deliverySignature) return;
     deliverySignature = signature;
-    const callout = buildAttentionCallout(attention, { pullRequest, onRetry: (claim) => taskWhyStuck.goToLandingRetry(detail, claim) });
-    attentionSlot.replaceChildren(...(callout ? [callout] : []));
-    const progress = buildDeliveryProgress(steps);
-    progressSlot.replaceChildren(...(progress ? [progress] : []));
+    const warning = buildDeliveryWarning(console.claims, {
+      ...console, pullRequest, hold: task.completion_hold,
+      onAction: (action) => taskWhyStuck.pressDeliveryAction(detail, action),
+    });
+    attentionSlot.replaceChildren(...(warning ? [warning] : []));
   };
-  const known = lastKnownClaims(task.id);
+  // A read that failed, or with `reading` the retry of it that is in flight.
+  const paintDeliveryUnread = (error, reading = false) => {
+    claimReadState = reading ? "pending" : "failed";
+    paintHoldRow(null, claimReadState);
+    if (!lastConsole) return;
+    // Clear so a subsequent successful reread repaints even with the same payload.
+    deliverySignature = null;
+    const warning = buildDeliveryWarning(lastConsole.claims, {
+      ...lastConsole, pullRequest, hold: task.completion_hold, readError: error || "unknown error", reading,
+      onAction: (action) => taskWhyStuck.pressDeliveryAction(detail, action),
+    });
+    attentionSlot.replaceChildren(...(warning ? [warning] : []));
+  };
   if (known) paintDelivery(known);
 
   if (showsEditor("acceptance_criteria")) {
@@ -327,10 +373,12 @@ export function buildTaskDetail(task, context, drain = null) {
   // in review, with what it matched and the run it held.
   if (task.completion_hold && typeof task.completion_hold === "object") {
     const hold = task.completion_hold;
-    addField(disclosures, "Held for review", el("div", { class: "completion-hold" }, [
+    holdRow.note = el("p", { class: "muted" });
+    holdRow.node = addField(disclosures, "Held for review", el("div", { class: "completion-hold" }, [
       el("p", { text: taskHistory.completionHoldSummary(hold) }),
-      el("p", { class: "muted", text: `Run ${hold.run_id || "?"} was authorized to complete this task; approve it to finish.` }),
+      holdRow.note,
     ]), true, false);
+    paintHoldRow(known);
   }
   if (Array.isArray(task.owed_criteria) && task.owed_criteria.length) {
     const hasOutstandingCriteria = task.owed_criteria.some((entry) => entry.state !== "met");
@@ -414,7 +462,7 @@ export function buildTaskDetail(task, context, drain = null) {
       available: showsEditor("context_files"),
       content: showsEditor("context_files") ? el("div", { class: "field-block context-files-block" }, [editor("context_files", contextFilesEditSlot)]) : null,
     },
-    { name: "delivery", label: "Delivery", content: delivery, available: Boolean(known && known.length) },
+    { name: "delivery", label: "Delivery", content: delivery, available: Boolean(known && known.claims.length) },
     { name: "history", label: "History", count: history.count, content: history.node },
     { name: "runs", label: "Runs", count: taskRunCount(task), content: runs },
     {
@@ -431,8 +479,7 @@ export function buildTaskDetail(task, context, drain = null) {
     },
   ], context);
   // Everything above the tab content shares one band. The task's stage strip
-  // closes it after the metadata, callouts and delivery progress, just above
-  // the tab strip.
+  // closes it after the metadata and callouts, just above the tab strip.
   const [tabStrip, ...tabPanels] = sections;
   const band = el("div", { class: "detail-band" });
   // What the operator is asked leads; the task it is about follows.
@@ -451,7 +498,6 @@ export function buildTaskDetail(task, context, drain = null) {
   const deliveryAttentionBanner = taskReadiness.buildDeliveryAttentionBanner(task);
   if (deliveryAttentionBanner) band.appendChild(deliveryAttentionBanner);
   band.appendChild(attentionSlot);
-  band.appendChild(progressSlot);
   const stageStrip = buildStageStrip(task);
   if (stageStrip) band.appendChild(stageStrip);
   band.appendChild(tabStrip);
@@ -461,9 +507,11 @@ export function buildTaskDetail(task, context, drain = null) {
   placeTaskHold(detail);
   delivery.appendChild(buildDeliveryPanel(task.id, {
     onTaskChanged: () => refreshTasks(context),
-    onClaims: paintDelivery,
+    onConsole: paintDelivery,
+    onConsoleError: (error) => paintDeliveryUnread(error),
+    onConsoleRetry: (error) => paintDeliveryUnread(error, true),
     onContent: (rendered) => detail.setTabAvailable("delivery", rendered),
-    formatTime: (value) => formatDateTime(value),
+    hold: task.completion_hold,
     pullRequest,
   }));
   renderTaskRuns(runs, task, context);
@@ -529,6 +577,7 @@ function buildDetailTabs(task, detail, tabs, context) {
       panels.get(key).hidden = !on;
     }
     for (const footer of detail.querySelectorAll(".task-action-footer")) footer.hidden = footer.dataset.footerTab !== next;
+    for (const slot of detail.querySelectorAll(".task-attention-slot")) slot.hidden = next === "delivery";
     syncTabLayout();
     if (focus) buttons.get(next).focus();
     if (next === "runs") loadTaskRuns(task, context, runsNode);

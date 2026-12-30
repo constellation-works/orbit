@@ -3,14 +3,16 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::executor::automation::vcs::checks::failure_ledger::FailureLedger;
+use crate::executor::automation::vcs::checks::read_wait::ThrottledRead;
+use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::pr::{CheckState, PullRequestStatus};
 
 /// What this landing attempt has already done about failed checks.
 #[derive(Default)]
 pub(in crate::executor::automation::vcs) struct CheckRecovery {
     pub(super) rerun: bool,
-    pub(in crate::executor::automation::vcs) rerun_diagnostic:
-        Option<crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic>,
+    pub(in crate::executor::automation::vcs) rerun_diagnostic: Option<CiRerunDiagnostic>,
     /// Untouched failures whose same-check base pass authorized a rerun.
     /// The rerun's later completion must not demand yet another base pass.
     /// Repeated base-evidence observations keyed by unchanged head, check and signature.
@@ -42,8 +44,7 @@ pub(in crate::executor::automation::vcs) struct CheckRecovery {
     /// Latest required-check read during failure classification; diagnostics only.
     pub(in crate::executor::automation::vcs) required_observation: Option<Value>,
     /// [model ranking §5.1] The task's recorded failures by cause.
-    pub(in crate::executor::automation::vcs) failures:
-        crate::executor::automation::vcs::checks::failure_ledger::FailureLedger,
+    pub(in crate::executor::automation::vcs) failures: FailureLedger,
 }
 
 impl CheckRecovery {
@@ -99,7 +100,7 @@ pub(in crate::executor::automation::vcs) enum CheckRecoveryStep {
     HoldInReview(String),
     /// The provider rate-limited a job or log read: wait for its reset and
     /// read again, without classifying around the missing evidence.
-    ReadDeferred(crate::executor::automation::vcs::checks::read_wait::ThrottledRead),
+    ReadDeferred(ThrottledRead),
     /// No readable failed-job log decided the failure: back off and read again,
     /// then retain a waiting gate if the bounded reads still fail.
     LogsUnavailable(String),

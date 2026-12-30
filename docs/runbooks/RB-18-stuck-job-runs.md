@@ -128,7 +128,7 @@ When `delivery_completion_budget_expired` occurs, the pull request may have merg
 - a pushed head that is not the reviewed publication head, or a retained local branch that moved; or
 - a source that is not an exact owner-local single-task execution, or is live, discarded, changed, or lacks an applied requeue.
 
-The refusal message is unchanged and names that next step. The task stays as the refusing action left it: the hold does not requeue, discard, or resume.
+The refusal message is unchanged and names that next step. A task the run left `in-progress` is blocked under that message; a task in any other status stays as the refusing action left it. The blocked-task recovery backstop does not act on that block. The hold does not requeue, discard, or resume.
 
 Untrusted publication preservation, a missing operator reservation, a changed remote or pull-request identity, and `source repair refused: local identity missing` still fail the run.
 
@@ -136,7 +136,7 @@ The task keeps the state the refusing action left it in, and gate or auto parent
 
 ### Forge-read and check-evidence holds
 
-In auto-fix, a permanent required-check evidence read failure, including a credential or permission refusal, holds as `delivery_check_evidence_inconclusive` before or after a completion mutation. It admits neither a repair agent nor a merge.
+In auto-fix's primary observation, a permanent required-check evidence read failure, including a credential or permission refusal, holds as `delivery_check_evidence_inconclusive` before or after a completion mutation. It admits neither a repair agent nor a merge. A credential or permission refusal on the auto-fix base-tip or repair-admission recheck of required checks is instead an unheld `auto_fix_stopped` failure.
 
 Permanent forge-read failures at other boundaries, including non-transport subprocess timeouts, remain failures. Eligible transient transport failures may use the [read-only recovery](./RB-26-resume-and-replay-runs.md#an-unchanged-published-completion-observation).
 
@@ -144,7 +144,7 @@ Completion's primary read transport failures that outlast its bounded retries ho
 
 In completion's primary observation, after a merge mutation in this invocation, or recorded merge, auto-merge, or unclassified completion-mutation provenance, a transient auto-fix required-check read holds as `delivery_check_evidence_inconclusive`. Failures at other post-merge-mutation observation boundaries remain failures.
 
-The auto-fix base-tip comparison and repair-admission recheck of required checks is a separate route. A read that persists through the provider's bounded retries holds as `delivery_check_evidence_inconclusive` with or without mutation provenance. No in-run observation retry follows, and the next auto-fix pass hands it back to completion.
+The auto-fix base-tip comparison and repair-admission recheck of required checks is a separate route. A transient transport error or throttle that persists through the provider's bounded retries holds as `delivery_forge_observation_unavailable`, keeping a local `core` quota hold when one applies, with or without mutation provenance. An empty, truncated or unparsed answer that persists holds as `delivery_check_evidence_inconclusive`. No in-run observation retry follows, and the next auto-fix pass hands it back to completion.
 
 ### Resume eligibility across holds
 
@@ -294,6 +294,7 @@ Each settlement's typed `accounting` (`outcome`, `counts_as_failure`, `reason`) 
 | `upgrade_paused` | `false` | `upgrade_quiesce`: an Orbit upgrade paused the leaf. |
 | `delivery_hold` | `false` | `delivery_stale_branch`: `worktree_setup` left a retained stale branch or untouched owner base checkout for inspection; `no_diff_expected_changed`: a tagged claim retained changes for operator correction. |
 | `provider_limit_hold` | `false` | `provider_limit`: a provider release recorded a usage-limit root cause. |
+| `provider_unavailable_hold` | `false` | `provider_unavailable`: a `provider` `release` with `evidence: provider_unavailable` and no `provider_limit` root code. |
 | `git_object_link_hold` | `false` | `git_object_link_escape`: a `transient` release whose leaf recorded an external hard link in the executor's Git object store. |
 | `policy_decision_hold` | `false` | `unresolved_policy_decision`: failed `candidate` whose `task_blocked_by_agent` root parses as that blocker kind with nonempty evidence. |
 | `baseline_red` | `false` | `baseline_red`: a `release` with `failure_class` `baseline_red` and `evidence` `baseline_red`. |
@@ -305,7 +306,7 @@ Baseline-red evidence on any other settlement (a failed one, or one with a missi
 
 ## A submitted run outlives its command
 
-`orbit run job <job_id>` / `orbit job run <job_id>` submit the run to a detached worker and return as soon as it is durable [ORB-10801].
+`orbit run job <job_id>` submits the run to a detached worker and returns as soon as it is durable [ORB-10801].
 
 A zero exit means validation, persistence, and worker startup succeeded. It says nothing about the run's eventual outcome, which is why every submission prints the run id and the inspection commands above.
 

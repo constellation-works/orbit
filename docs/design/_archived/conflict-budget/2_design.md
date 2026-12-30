@@ -127,10 +127,10 @@ be explained later.
 
 ### 5. Optimistic, symbol-level admission
 
-Daniel (2026-11-02) asked for optimistic locking: "since now we are locking at file and symbol
-level, as long as no two symbols are overlapping or that symbol hasn't been updated in any of the
-tasks in "review state"". He asked for it to be recorded here and parked: "we don't have to
-implement this now. something to pick up on when we have free time".
+The owner (2026-11-02) asked for optimistic locking: now that locking is at file and symbol
+level, allow it as long as no two symbols overlap or the symbol has not been updated in any of the
+tasks in the review state. The owner asked for it to be recorded here and parked: it need not be
+implemented now, and is something to pick up when there is free time.
 
 **Today's lock is pessimistic, and file-grained even for symbols.** Admission defers any candidate
 whose footprint overlaps a held claim, reservation or wave member. A `symbol:` selector locks its

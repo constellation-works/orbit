@@ -6,14 +6,14 @@ last_validated: 2026-12-08
 
 # Orbit — agent guide
 
-Orbit is a local-first Rust coding-agent runtime. `CLAUDE.md` imports this file; for lifecycle work, invoke the `orbit` skill.
+Orbit is a local-first Rust coding-agent runtime. `CLAUDE.md` imports it; use the `orbit` skill for lifecycle work.
 
 ## Rules
 
 - Stay in scope. In managed activities, the pipeline owns commits and delivery transitions. Implementation and PR requests don't authorize merges.
 - Use `orbit.task.add` for IDs and `orbit.task.update` for edits. Never invent IDs or edit task files.
 - Don't add cross-crate deps without updating [`ARCHITECTURE.md`](ARCHITECTURE.md).
-- Historical ADRs are not an authority; judge from current code, tests and requirements.
+- Judge from current code, tests and requirements, not historical ADRs.
 - Don't touch `CHANGELOG.md`; compiled at release time ([`RELEASING.md`](RELEASING.md)).
 - For [breaking changes](RELEASING.md#versioning), tag the task `breaking-change` and add one execution-summary line `Breaking: <x removed → use y>`; the reviewer confirms both.
 - Update affected docs in the code PR. Stale docs block review. Document new features separately.
@@ -29,9 +29,9 @@ Reserve `main` for releases and hotfixes. Task PRs target `agent-main`; hotfixes
 
 ## Gates
 
-- Required PR checks (Check/Clippy/Test, Test shards 1–3) cover format, lint, goldens and the full suite. Fix failures in the PR. Don't run `make ci`, `ci-fast`, `ci-lint`, `goldens` or `ci-test-affected` as blanket gates. Run what the change needs: affected tests and `make goldens` when CLI help, MCP text or other golden surfaces change (`UPDATE=1` regenerates; review the diff). See [dev docs](docs/development/validation-and-ci.md#validation-and-ci).
+- Required PR checks (Check/Clippy/Test, Test shards 1–3) cover format, lint, goldens and full suite; fix PR failures. Don't run `make ci`, `ci-fast`, `ci-lint`, `goldens` or `ci-test-affected` as blanket gates. Run what the change needs: affected tests and `make goldens` when CLI help, MCP text or other golden surfaces change (`UPDATE=1` regenerates; review the diff). See [dev docs](docs/development/validation-and-ci.md#validation-and-ci).
 - Anchor focused `cargo test -p <crate> …` on `-p orbit-cli` to share one feature set and reuse the cached build.
-- Before handing off any diff, run `make ci-guards` and `cargo fmt --all -- --check`. Pre-handoff checks, the `docs/INDEX.md` rule and `no-diff-expected`: [gate rules, Gates](docs/agents/gate-rules.md#gates). Light-delivery tags: [workflow tags](docs/config/04-workflow-tags.md#light-delivery-skip-review-and-skip-validation).
+- Before handoff, run `make ci-guards`, `cargo fmt --all -- --check`, and `make ci-lint-affected` for changed root-workspace crates. Pre-handoff checks, the `docs/INDEX.md` rule and `no-diff-expected`: [gate rules, Gates](docs/agents/gate-rules.md#gates). Light-delivery tags: [workflow tags](docs/config/04-workflow-tags.md#light-delivery-skip-review-and-skip-validation).
 - Cargo gates sharing a target directory run sequentially; overlapping ones need separate `CARGO_TARGET_DIR`s; a rebuilt `orbit` binary in `target/debug/` breaks generation-bound fixtures (F2026-10-118).
 
 ## Code
@@ -60,14 +60,14 @@ Required only for CodeQL fixes, `security` or `security-review` tasks, or edits 
 
 This repository adopts these standards from the `constellation` canon, vendored read-only in `docs/standards/` (each a directory: `STD-nn.md` holds the rules, `why.md` and `checks.md` the reasons and gates):
 
-- `STD-01@8` — [STD-01.md](docs/standards/STD-01-cli-surface/STD-01.md): CLI surface — command grammar, inputs and effects, output modes, errors, help, and golden-tested public surfaces
+- `STD-01@9` — [STD-01.md](docs/standards/STD-01-cli-surface/STD-01.md): CLI surface — command grammar, inputs and effects, output modes, errors, help, and golden-tested public surfaces
 - `STD-02@21` — [STD-02.md](docs/standards/STD-02-architecture-and-errors/STD-02.md): Architecture and errors — layering, boundaries, typed errors, failure semantics, idiom and naming, logging, and test…
 - `STD-03@3` — [STD-03.md](docs/standards/STD-03-concurrency-and-process-safety/STD-03.md): Concurrency and process safety — locks, channels, durable writes, state evolution, subprocess lifecycles, destructive…
 - `STD-04@7` — [STD-04.md](docs/standards/STD-04-testing-and-verification/STD-04.md): Testing and verification — test design, hermetic tests, honest gates, docs as contracts, and evidence-based…
-- `STD-05@4` — [STD-05.md](docs/standards/STD-05-security-boundaries/STD-05.md): Security boundaries — authority, filesystem containment, child environments, redaction, local network surfaces, supply…
+- `STD-05@5` — [STD-05.md](docs/standards/STD-05-security-boundaries/STD-05.md): Security boundaries — authority, filesystem containment, child environments, redaction, local network surfaces, supply…
 - `STD-06@8` — [STD-06.md](docs/standards/STD-06-design-docs-and-feature-tracking/STD-06.md): Design docs and feature tracking — one folder per feature, a delivery stage separate from doc approval, a generated…
 - `STD-07@22` — [STD-07.md](docs/standards/STD-07-ui-ux/STD-07.md): UI and UX — consistent spacing, shared edges, one type scale, minimal words, show each thing once, honest charts…
-- `STD-09@8` — [STD-09.md](docs/standards/STD-09-project-docs/STD-09.md): Project docs — a shared structure for the README and common repository documentation
+- `STD-09@9` — [STD-09.md](docs/standards/STD-09-project-docs/STD-09.md): Project docs — a shared structure for the README and common repository documentation
 - `STD-11@7` — [STD-11.md](docs/standards/STD-11-agent-context/STD-11.md): Agent context — skills, instruction files, and any context an agent rereads
 - `STD-12@13` — [STD-12.md](docs/standards/STD-12-source-style/STD-12.md): Language and source style — names, layout and idiom, as a common core with one subgroup per language
 - `STD-16@3` — [STD-16.md](docs/standards/STD-16-release-engineering/STD-16.md): Release engineering

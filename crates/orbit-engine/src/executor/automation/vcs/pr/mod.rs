@@ -26,10 +26,11 @@ pub(in crate::executor::automation::vcs) use answer::{
     read_required_checks_observed,
 };
 pub(in crate::executor::automation::vcs) use check_run::{
-    PendingCheckTarget, PendingChecksVerdict, read_commit_check_runs,
+    CommitCheckRun, PendingCheckTarget, PendingChecksVerdict, read_commit_check_runs,
+    read_named_commit_check_runs,
 };
 pub(in crate::executor::automation::vcs) use merge_state::{PrMergeState, classify_pr_state};
 pub(in crate::executor::automation::vcs) use mutation::{merger, prepare_publication, publish};
 pub(in crate::executor::automation::vcs) use pin::{DeliveryEvidence, DeliveryPin};
-pub(in crate::executor::automation::vcs) use status::read_view;
+pub(in crate::executor::automation::vcs) use status::{HoldStatus, read_view};
 pub use status::{HostReader, ReadView};

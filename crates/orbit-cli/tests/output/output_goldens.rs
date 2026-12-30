@@ -89,6 +89,9 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.attention", Placement::Advertised),
     ("orbit.auto_task.delete", Placement::Unadvertised),
     ("orbit.auto_task.reset", Placement::Unadvertised),
+    // Checked by the handler: `orbit.auto_task` switching off a shipped review
+    // or waiving a batch.
+    ("orbit.auto_task.stop_review", Placement::Unadvertised),
     ("orbit.automation.clear_stall", Placement::Unadvertised),
     ("orbit.command.exec", Placement::Advertised),
     ("orbit.config.set", Placement::Advertised),
@@ -1363,7 +1366,7 @@ fn config_reference_qualifies_handoff_steps_log_free_shortcut() {
 /// `orbit doctor --fix-*` ([ORB-11597]). `orbit workspace init` now returns a
 /// payload through the renderer ([ORB-11622]).
 /// Converted families: task add/update/show `--fields`/artifact, tool run
-/// (including dry-run), config get, run job helpers, log tail, plus other
+/// (including dry-run), config get, run job helpers, log, plus other
 /// json/Silent forks without a separate owner (config keys, skill link/unlink,
 /// auto_task, doctor fs-access, docs index, lint/export/import/archive/start/
 /// reindex/artifacts, locks list, search reindex, audit
@@ -1591,7 +1594,6 @@ fn log_tail_format_ndjson_emits_three_event_lines() {
         &fixture.run(
             &[
                 "log",
-                "tail",
                 "-n",
                 "3",
                 "--path",
@@ -1601,7 +1603,7 @@ fn log_tail_format_ndjson_emits_three_event_lines() {
             ],
             &[],
         ),
-        "log tail -n 3 --format ndjson",
+        "log -n 3 --format ndjson",
     );
     assert_eq!(tailed.len(), 3);
     assert_eq!(tailed[2]["fields"]["message"], "event 2");

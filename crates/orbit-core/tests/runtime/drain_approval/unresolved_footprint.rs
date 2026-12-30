@@ -281,6 +281,7 @@ fn an_unread_warning_whose_predecessor_finishes_after_assessment_still_holds() {
     ws.edit_with(&predecessor, |params| {
         params.status = Some(TaskStatus::Done);
         params.execution_summary = Some("Predecessor completed.".into());
+        params.lands_nothing = Some("Fixture close".into());
     });
     assert_status(&ws, &predecessor, TaskStatus::Done);
 

@@ -15,6 +15,8 @@ use orbit_types::tool::{McpTransport, ToolSessionContext, tool_operation_name};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
+use crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS;
+use crate::command::task::support;
 use crate::command::{CommandOut, Payload};
 use crate::output::common::render::detail_text;
 
@@ -102,7 +104,7 @@ impl ToolRunArgs {
             operation_name: tool_operation_name(&self.name, execution_input).to_owned(),
             full: self.full,
             fields: self.fields.clone(),
-            fields_policy: TaskFieldsResultPolicy::for_call(&self.name, execution_input)?,
+            fields_policy: TaskFieldsResultPolicy::for_call(&self.name, execution_input),
             list_policy: TaskListResultPolicy::for_call(
                 &self.name,
                 execution_input,
@@ -121,15 +123,18 @@ impl ToolRunArgs {
     /// with the bootstrap error before `execute` can report the input error.
     pub(crate) fn bootstrap_route(&self, env: &Env) -> Result<ToolRunBootstrap, OrbitError> {
         let value = self.parsed_input()?;
-        if route_resident_workspace_write_to_broker(env, tool_operation_name(&self.name, &value)) {
+        if self.name == "orbit.attention"
+            || route_resident_workspace_write_to_broker(
+                env,
+                tool_operation_name(&self.name, &value),
+            )
+        {
             return Ok(ToolRunBootstrap::CwdWorkspace);
         }
         if let Some(selector) = trimmed_string_field(&value, "workspace") {
             return Ok(ToolRunBootstrap::SelectedWorkspace(selector));
         }
-        if crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS
-            .contains(&tool_operation_name(&self.name, &value))
-        {
+        if ID_RESOLVED_WORKSPACE_TOOLS.contains(&tool_operation_name(&self.name, &value)) {
             if value.get("id").is_some()
                 && value
                     .get(orbit_common::governance::task::TASK_ID_WIRE_ALIAS)
@@ -292,12 +297,8 @@ impl ToolRunArgs {
         )?
         .into_value()?;
         orbit_core::app::resident::take_failed_resident_action_key();
-        let output = crate::command::task::support::attach_bound_workspace_identity(
-            &self.name,
-            &input,
-            owner.as_ref(),
-            output,
-        )?;
+        let output =
+            support::attach_bound_workspace_identity(&self.name, &input, owner.as_ref(), output)?;
         shape.render_tool_run_output(output)
     }
 }
@@ -359,11 +360,15 @@ fn shape_tool_output(
         return Ok(output);
     }
 
+    if fields_policy.is_guarded_outcome(&output) {
+        return Ok(output);
+    }
+
     if !fields.is_empty() {
         // A bare single-field tool projection returns the raw value (a
         // `field`-alias `comments` → the comments array). CLI `--fields` is
         // an object-key filter, so re-wrap that value before selecting.
-        let output = wrap_single_field_value(output, fields, fields_policy.answers_bare_field());
+        let output = wrap_single_field_value(output, fields_policy.bare_field_name());
         let shaped = filter_top_level_fields(output, fields);
         fields_policy.ensure_selected_fields(fields, &shaped)?;
         return Ok(shaped);
@@ -374,15 +379,38 @@ fn shape_tool_output(
     ))
 }
 
-fn wrap_single_field_value(output: Value, fields: &[String], bare_field: bool) -> Value {
-    match fields {
-        [field] if bare_field || !matches!(output, Value::Object(_)) => {
+/// Key a bare field answer by its name. A committed write's `audit_warning`
+/// describes the call, not the field, so it stays beside that key.
+fn wrap_single_field_value(output: Value, bare_field: Option<&str>) -> Value {
+    match bare_field {
+        Some(field) => {
+            let (value, audit_warning) = split_audit_warning(output);
             let mut map = Map::new();
-            map.insert(field.clone(), output);
+            map.insert(field.to_string(), value);
+            if let Some(warning) = audit_warning {
+                map.insert("audit_warning".to_string(), warning);
+            }
             Value::Object(map)
         }
-        _ => output,
+        None => output,
     }
+}
+
+/// Undo how Core attaches `audit_warning` to a bare field value: an object
+/// gains the key, and any other JSON type moves under `value` beside it. No
+/// task field is an object whose only key is `value`.
+fn split_audit_warning(output: Value) -> (Value, Option<Value>) {
+    let Value::Object(mut map) = output else {
+        return (output, None);
+    };
+    let warning = map.remove("audit_warning");
+    if warning.is_some()
+        && map.len() == 1
+        && let Some(value) = map.remove("value")
+    {
+        return (value, warning);
+    }
+    (Value::Object(map), warning)
 }
 
 fn filter_top_level_fields(value: Value, fields: &[String]) -> Value {

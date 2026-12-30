@@ -152,8 +152,9 @@ pub fn init_process_redaction(env: &crate::Env) {
 ///
 /// "Sensitive" is matched against the var *name* — anything containing
 /// SECRET / TOKEN / PASSWORD / API_KEY / etc. See [`is_sensitive_env_name`].
-/// Env-derived values must pass `is_redactable_value`, so values under 4 bytes,
-/// ASCII decimal values under 12 digits, and the small compatibility set of
+/// Env-derived values must pass `is_redactable_value`, so values shorter
+/// than 4 bytes after trimming, ASCII decimal values under 12 digits, and
+/// the small compatibility set of
 /// ordinary words are left untouched.
 ///
 /// Each eligible value is also matched in its JSON-string body
@@ -283,8 +284,11 @@ fn proper_prefix_table(pat: &[u8]) -> Vec<usize> {
     table
 }
 
-/// Redact recognized sensitive environment values in JSON string values, preserving object keys
-/// and nonstrings.
+/// Redact sensitive values in JSON string values, preserving object keys
+/// and non-string scalars. Registered sensitive env values are replaced
+/// wherever they occur in a string; non-empty strings under a
+/// credential-named key (`authorization`, `api_key`, …), including inside
+/// arrays there, are replaced wholesale whether or not they are registered.
 pub fn redact_sensitive_env_json(value: Value) -> Value {
     redact_json_with(value, redact_sensitive_env_text)
 }
@@ -534,8 +538,9 @@ pub fn is_sensitive_env_name(name: &str) -> bool {
 ///
 /// A bare substring test also matches `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL`
 /// (ordinary git identity vars Orbit itself sets for child processes), which
-/// are not credentials. An exact `AUTH` segment would be too narrow and would miss
-/// `AUTH*` / `*AUTH` words other than `AUTHOR*`.
+/// are not credentials. An exact `AUTH` segment would be too narrow and
+/// would miss `AUTH*` / `*AUTH` words such as `AUTHORIZATION` or `OAUTH`;
+/// only the exact `AUTHOR`, `AUTHORS` and `AUTHORED` segments are excluded.
 fn contains_auth_word(upper: &str) -> bool {
     upper
         .split(|c: char| !c.is_ascii_alphanumeric())

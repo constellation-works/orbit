@@ -363,6 +363,7 @@ fn every_owned_block_source_gets_exactly_one_recovery_within_the_concurrency_bou
             .all(|input| input["task_id"] != json!(manual.id)),
         "a hand-set block is never recovered"
     );
+    assert_run_failure_block_typed_and_legacy_reads();
 }
 
 #[test]
@@ -1400,4 +1401,316 @@ fn complete_no_diff_needs_a_covering_commit_on_the_base() {
         ),
         "{outcome:?}"
     );
+}
+
+fn assert_run_failure_block_typed_and_legacy_reads() {
+    use crate::app::task::blocked_recovery::episode::{
+        BlockEpisode, BlockSource, read_run_failure_block,
+    };
+    use crate::app::task::transition::infra_blocked_in_rows;
+    use orbit_store::contract::TaskRow;
+    use orbit_types::task::{MissingLauncher, RunFailureBlock, missing_launcher_message};
+    use std::path::PathBuf;
+
+    let now = Utc::now();
+    let blocked_task = |job_run_id: Option<&str>| -> Task {
+        serde_json::from_value(json!({
+            "id": "ORB-99999",
+            "title": "Blocked fixture",
+            "description": "",
+            "context_files": [],
+            "status": "blocked",
+            "priority": "medium",
+            "task_type": "bug",
+            "job_run_id": job_run_id,
+            "created_at": now,
+            "updated_at": now,
+        }))
+        .expect("task fixture")
+    };
+    let blocked_entry =
+        |event: &str, note: Option<&str>, decision: Option<TaskDecision>| TaskHistoryEntry {
+            actor: None,
+            at: now,
+            by: "system".into(),
+            event: event.into(),
+            note: note.map(str::to_string),
+            from_status: Some(TaskStatus::InProgress),
+            to_status: Some(TaskStatus::Blocked),
+            operation_id: None,
+            decision,
+            surface: None,
+            caller: None,
+        };
+    let row = |task: Task, entry: TaskHistoryEntry| TaskRow {
+        task,
+        history: vec![entry],
+        comments: Vec::new(),
+        artifacts: Vec::new(),
+    };
+
+    // 1. Old-shape entries (RunTransition with failure: None, and decision: None)
+    //    keep the same block source, owner sign-off exemption, failed run and launcher requeue.
+    for old_decision in [
+        Some(TaskDecision::RunTransition {
+            run_id: "jrun-old-1".into(),
+            failure: None,
+        }),
+        None,
+    ] {
+        let gate_entry = blocked_entry(
+            "workflow_run_failed",
+            Some(
+                "workflow run failed: job=task_gate_pipeline, run_id=jrun-old-1, error_code=GATE, error=failed",
+            ),
+            old_decision.clone(),
+        );
+        assert_eq!(BlockSource::of(&gate_entry), Some(BlockSource::GateFailed));
+        let ep = BlockEpisode::current(&blocked_task(None), &[gate_entry]).expect("gate episode");
+        assert_eq!(ep.source, BlockSource::GateFailed);
+        assert_eq!(ep.failed_run_id.as_deref(), Some("jrun-old-1"));
+
+        let auto_entry = blocked_entry(
+            "workflow_run_failed",
+            Some(
+                "workflow run failed: job=task_auto_pipeline, run_id=jrun-old-1, error_code=AUTO, error=failed",
+            ),
+            old_decision.clone(),
+        );
+        assert_eq!(BlockSource::of(&auto_entry), Some(BlockSource::GateFailed));
+
+        let signoff_entry = blocked_entry(
+            "workflow_run_failed",
+            Some(
+                "workflow run held: job=task_pr_pipeline, run_id=jrun-old-1, error_code=owner_signoff_required, error=held",
+            ),
+            old_decision.clone(),
+        );
+        assert_eq!(
+            BlockEpisode::current(&blocked_task(None), &[signoff_entry]),
+            None,
+            "old-shape owner sign-off block stays exempt"
+        );
+
+        let launcher_note = format!(
+            "workflow run failed: job=task_pr_pipeline, run_id=jrun-old-1, error_code=STEP_FAILED, error={}",
+            missing_launcher_message("/opt/bin/codex", "codex")
+        );
+        let launcher_entry =
+            blocked_entry("workflow_run_failed", Some(&launcher_note), old_decision);
+        let found = infra_blocked_in_rows(
+            &[row(blocked_task(Some("jrun-old-1")), launcher_entry)],
+            &|program| Some(PathBuf::from(program)),
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].program, "/opt/bin/codex");
+        assert_eq!(found[0].provider, "codex");
+        assert_eq!(found[0].launcher, Some(PathBuf::from("/opt/bin/codex")));
+    }
+
+    // 2. Typed `RunFailureBlock` is authoritative over disagreeing or absent notes.
+    let typed_gate = blocked_entry(
+        "workflow_run_failed",
+        Some(
+            "workflow run failed: job=task_pr_pipeline, run_id=jrun-wrong, error_code=owner_signoff_required, error=plain",
+        ),
+        Some(TaskDecision::RunTransition {
+            run_id: "jrun-typed-gate".into(),
+            failure: Some(RunFailureBlock {
+                job_id: "task_gate_pipeline".into(),
+                error_code: Some("STEP_FAILED".into()),
+                missing_launcher: None,
+            }),
+        }),
+    );
+    assert_eq!(BlockSource::of(&typed_gate), Some(BlockSource::GateFailed));
+    let ep =
+        BlockEpisode::current(&blocked_task(None), &[typed_gate]).expect("typed overrides note");
+    assert_eq!(ep.source, BlockSource::GateFailed);
+    assert_eq!(ep.failed_run_id.as_deref(), Some("jrun-typed-gate"));
+
+    let typed_signoff = blocked_entry(
+        "workflow_run_failed",
+        None,
+        Some(TaskDecision::RunTransition {
+            run_id: "jrun-typed-signoff".into(),
+            failure: Some(RunFailureBlock {
+                job_id: "task_pr_pipeline".into(),
+                error_code: Some("owner_signoff_required".into()),
+                missing_launcher: None,
+            }),
+        }),
+    );
+    assert_eq!(
+        BlockEpisode::current(&blocked_task(None), &[typed_signoff]),
+        None,
+        "typed error_code=owner_signoff_required exempts without a note"
+    );
+
+    // Typed `missing_launcher: None` does not fall back to a note quoting a launcher.
+    let typed_no_launcher = blocked_entry(
+        "workflow_run_failed",
+        Some(&missing_launcher_message("/opt/bin/codex", "codex")),
+        Some(TaskDecision::RunTransition {
+            run_id: "jrun-no-launcher".into(),
+            failure: Some(RunFailureBlock {
+                job_id: "task_pr_pipeline".into(),
+                error_code: Some("STEP_FAILED".into()),
+                missing_launcher: None,
+            }),
+        }),
+    );
+    assert!(
+        infra_blocked_in_rows(&[row(blocked_task(None), typed_no_launcher)], &|program| {
+            Some(PathBuf::from(program))
+        },)
+        .is_empty()
+    );
+
+    // Typed `missing_launcher: Some(...)` wins even when the note is absent.
+    let typed_launcher = blocked_entry(
+        "workflow_run_failed",
+        None,
+        Some(TaskDecision::RunTransition {
+            run_id: "jrun-typed-launcher".into(),
+            failure: Some(RunFailureBlock {
+                job_id: "task_pr_pipeline".into(),
+                error_code: Some("STEP_FAILED".into()),
+                missing_launcher: Some(MissingLauncher {
+                    program: "/opt/bin/claude".into(),
+                    provider: "claude".into(),
+                }),
+            }),
+        }),
+    );
+    let typed_found = infra_blocked_in_rows(
+        &[row(
+            blocked_task(Some("jrun-typed-launcher")),
+            typed_launcher,
+        )],
+        &|program| Some(PathBuf::from(program)),
+    );
+    assert_eq!(typed_found.len(), 1);
+    assert_eq!(typed_found[0].program, "/opt/bin/claude");
+    assert_eq!(typed_found[0].provider, "claude");
+
+    // A launcher sentence past the 1,000-byte elision cutoff is captured by the
+    // writer into `decision.failure.missing_launcher` and leads to a requeue.
+    let long_error = format!(
+        "{} {}",
+        "e".repeat(1_200),
+        missing_launcher_message("/opt/bin/codex", "codex")
+    );
+    let elided_update = blocked_workflow_failure_update(
+        "task_pr_pipeline",
+        "jrun-elided-launcher",
+        Some("STEP_FAILED"),
+        Some(&long_error),
+    );
+    assert!(
+        !elided_update
+            .status_note
+            .as_deref()
+            .unwrap()
+            .contains("was not found")
+    );
+    let elided_entry = blocked_entry(
+        "workflow_run_failed",
+        elided_update.status_note.as_deref(),
+        elided_update.status_decision,
+    );
+    let elided_found = infra_blocked_in_rows(
+        &[row(
+            blocked_task(Some("jrun-elided-launcher")),
+            elided_entry,
+        )],
+        &|program| Some(PathBuf::from(program)),
+    );
+    assert_eq!(elided_found.len(), 1);
+    assert_eq!(elided_found[0].program, "/opt/bin/codex");
+    assert_eq!(elided_found[0].provider, "codex");
+
+    // A sensitive value inside a gate's job id does not turn its failure into
+    // a run failure. Any other job id stays masked.
+    {
+        let _env = orbit_common::test_env::scoped([("EXAMPLE_TOKEN", Some("pipeline"))]);
+        for (job_id, recorded, source) in [
+            (
+                "task_gate_pipeline",
+                "task_gate_pipeline",
+                BlockSource::GateFailed,
+            ),
+            (
+                "task_auto_pipeline",
+                "task_auto_pipeline",
+                BlockSource::GateFailed,
+            ),
+            (
+                "custom_pipeline",
+                "custom_[REDACTED_ENV]",
+                BlockSource::RunFailed,
+            ),
+        ] {
+            let update = blocked_workflow_failure_update(job_id, "jrun-written", None, None);
+            let entry = blocked_entry(
+                "workflow_run_failed",
+                update.status_note.as_deref(),
+                update.status_decision,
+            );
+            assert_eq!(BlockSource::of(&entry), Some(source), "{job_id}");
+            let block = read_run_failure_block(&entry).failure.expect("typed block");
+            assert_eq!(block.job_id, recorded);
+        }
+    }
+
+    // A sensitive value inside a defined code does not hide the operator's
+    // hold from recovery.
+    let _env = orbit_common::test_env::scoped([("EXAMPLE_TOKEN", Some("repair"))]);
+    let held = orbit_engine::blocked_workflow_held_update(
+        "task_pr_pipeline",
+        "jrun-held",
+        Some("delivery_source_repair_decision"),
+        None,
+    );
+    let held_entry = blocked_entry(
+        "workflow_run_failed",
+        held.status_note.as_deref(),
+        held.status_decision,
+    );
+    assert!(BlockEpisode::current(&blocked_task(Some("jrun-held")), &[held_entry]).is_none());
+
+    // 3. `claim_failed` reads run_id through `ClaimFailedNote::parse`, with
+    //    today's fallback only for notes that do not parse.
+    let parsed_claim = blocked_entry(
+        "claim_failed",
+        Some(
+            "claimed leaf failed: host=worker-1, run_id=jrun-leaf-7, evidence=failure, failure_class=candidate, failed_step=implement, error=boom",
+        ),
+        None,
+    );
+    let ep = BlockEpisode::current(&blocked_task(None), &[parsed_claim]).expect("parsed claim");
+    assert_eq!(ep.source, BlockSource::ClaimFailed);
+    assert_eq!(ep.failed_run_id.as_deref(), Some("jrun-leaf-7"));
+
+    let parsed_claim_no_run = blocked_entry(
+        "claim_failed",
+        Some(
+            "claimed leaf failed: host=worker-1, run_id=-, evidence=failure, failure_class=candidate, failed_step=-, error=mentions run_id=spurious",
+        ),
+        None,
+    );
+    let ep = BlockEpisode::current(
+        &blocked_task(Some("jrun-task-fallback")),
+        &[parsed_claim_no_run],
+    )
+    .expect("parsed claim without run id");
+    assert_eq!(ep.failed_run_id.as_deref(), Some("jrun-task-fallback"));
+
+    let unparsed_claim = blocked_entry(
+        "claim_failed",
+        Some("claim settlement failed: run_id=jrun-legacy-leaf"),
+        None,
+    );
+    let ep = BlockEpisode::current(&blocked_task(None), &[unparsed_claim]).expect("unparsed claim");
+    assert_eq!(ep.failed_run_id.as_deref(), Some("jrun-legacy-leaf"));
 }

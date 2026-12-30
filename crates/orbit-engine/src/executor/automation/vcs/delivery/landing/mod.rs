@@ -53,7 +53,6 @@
 mod intent;
 mod local;
 mod observe;
-mod poll_cadence;
 mod pull_request;
 mod record;
 mod review_watch;
@@ -62,4 +61,7 @@ mod wait_gate;
 
 pub(in crate::executor::automation) use review_watch::pr_checks_watch;
 pub use run::handoff_land;
-pub use wait_gate::landing_wait_gate_cleared;
+pub use wait_gate::{landing_merged_past_head, landing_wait_gate_cleared};
+
+#[cfg(test)]
+mod tests;

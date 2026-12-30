@@ -114,10 +114,10 @@ function coverageItems() {
     ...reviewItems,
     ...unreadableItems,
     ["uncovered_model", "Uncovered model", coverage.uncovered_model, "No sampled delivery has every run priced, so tokens are not forecast for these tasks."],
-    ["uncosted", "Uncosted", coverage.uncosted, "No sampled delivery has every run's provider cost, so cost is not forecast for these tasks."],
+    ["uncosted", "Uncosted", coverage.uncosted, "No sampled delivery has provider or derived cost for every run, so cost is not forecast for these tasks."],
     ...(["thin_tokens", "thin_cost"].some((key) => Object.prototype.hasOwnProperty.call(coverage, key)) ? [
       ["thin_tokens", "Thin token support", coverage.thin_tokens, `Some but fewer than ${forecastView.payload.inputs?.min_metric_samples ?? min} measured token samples in the sampled pool: the token range rests on very few measured deliveries (one sample gives the same p50 and p90). Counted separately from the time-sample count.`],
-      ["thin_cost", "Thin cost support", coverage.thin_cost, `Some but fewer than ${forecastView.payload.inputs?.min_metric_samples ?? min} measured provider-cost samples in the sampled pool: the cost range rests on very few measured deliveries (one sample gives the same p50 and p90). Counted separately from the time-sample count.`],
+      ["thin_cost", "Thin cost support", coverage.thin_cost, `Some but fewer than ${forecastView.payload.inputs?.min_metric_samples ?? min} provider or derived cost samples in the sampled pool: the cost range rests on very few measured deliveries (one sample gives the same p50 and p90). Counted separately from the time-sample count.`],
     ] : []),
     ["no_history", "No history", coverage.no_history, "Nothing to sample at all."],
     ["dependency_unforecastable", "Unforecastable dependency", coverage.dependency_unforecastable, "Depends on work the drain will not start (in review, blocked, someday, unapproved, elsewhere or missing), sits behind such work, or is on a dependency cycle. Left out of the full totals."],
@@ -131,7 +131,7 @@ function coverageItems() {
     ["phase_age_unknown", "Unknown elapsed time", coverage.phase_age_unknown, "Running or blocked, but the history does not say since when: treated as just started."],
     ...resourceItems,
     ["arrivals_missing_tokens", "Arrival history: missing tokens", arrivals.missing_tokens, "Deliveries missing normalized tokens across the full history lookback."],
-    ["arrivals_missing_usd", "Arrival history: missing cost", arrivals.missing_usd, "Deliveries missing provider cost across the full history lookback."],
+    ["arrivals_missing_usd", "Arrival history: missing cost", arrivals.missing_usd, "Deliveries missing both provider cost and derived cost across the full history lookback. Derived cost uses model pricing when provider cost is unavailable."],
   ];
 }
 
@@ -313,6 +313,117 @@ export function dataGapsPanelNodes() {
       forecastMoreSection("gaps-details", "Details", null, [...summaryNotes, unavailableNote(), partialHistoryNote(), ...coverageChecklist()]),
     ]),
   ];
+}
+
+// CSS columns cannot repeat a heading in the next column, so a group that
+// breaks there puts a row beside the other column's heading and the row lines
+// sit apart by that heading. A shared grid repeats the heading and puts both
+// columns' rows on the same lines. Equal groups, and a card only one column
+// wide, never take this path: they stay on the multicol above.
+const GAP_ALIGNED = "fc-gap-aligned";
+
+/// Line the open-gap columns up when one group runs into the second column.
+/// No-op until the container has a width, and a no-op again at the same width.
+export function layoutOpenGapColumns(container) {
+  if (!container?.isConnected) return;
+  const width = container.clientWidth;
+  if (!width) return;
+  if (container.dataset.gapWidth === String(width) && container.dataset.gapChecked === "1") return;
+  const realign = container.classList.contains(GAP_ALIGNED);
+  // Restoring the multicol to remeasure would flash the offset. Hide that
+  // pass; visibility keeps geometry, unlike display:none.
+  if (realign) container.style.visibility = "hidden";
+  try {
+    restoreGapColumns(container);
+    const split = gapGroupSplits(container);
+    container.dataset.gapWidth = String(width);
+    container.dataset.gapChecked = "1";
+    if (split) alignSplitGapColumns(container);
+  } finally {
+    if (realign) container.style.visibility = "";
+  }
+}
+
+function restoreGapColumns(container) {
+  container.classList.remove(GAP_ALIGNED);
+  for (const node of container.querySelectorAll(".fc-gap-title-repeat, .fc-gap-band-gap")) node.remove();
+  for (const node of container.querySelectorAll(".fc-sub-title, .fc-gap")) {
+    node.style.gridColumn = "";
+    node.style.gridRow = "";
+  }
+}
+
+function gapGroupSplits(container) {
+  for (const group of container.querySelectorAll(":scope > .fc-gap-group")) {
+    const rows = [...group.querySelectorAll(":scope > .fc-gaps > .fc-gap")];
+    if (rows.length < 2) continue;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const row of rows) {
+      const x = row.getBoundingClientRect().left;
+      if (x < min) min = x;
+      if (x > max) max = x;
+    }
+    // A second column is a full column plus the gap, not subpixel noise.
+    if (max - min > 8) return true;
+  }
+  return false;
+}
+
+function alignSplitGapColumns(container) {
+  const groups = [...container.querySelectorAll(":scope > .fc-gap-group")].flatMap((section) => {
+    const title = section.querySelector(":scope > .fc-sub-title:not(.fc-gap-title-repeat)");
+    const rows = [...section.querySelectorAll(":scope > .fc-gaps > .fc-gap")];
+    return title && rows.length ? [{ section, title, rows }] : [];
+  });
+  // Capture the multicol placement before changing any grid styles. A group
+  // that did not cross the break stays whole in its original column.
+  const firstColumn = Math.min(...groups.flatMap((group) => group.rows.map((row) => row.getBoundingClientRect().left)));
+  for (const group of groups) {
+    const positions = group.rows.map((row) => row.getBoundingClientRect().left);
+    group.split = Math.max(...positions) - Math.min(...positions) > 8;
+    group.column = positions[0] - firstColumn > 8 ? 2 : 1;
+  }
+  let gridRow = 1;
+  groups.forEach((group, index) => {
+    if (index > 0) {
+      const band = document.createElement("div");
+      band.className = "fc-gap-band-gap";
+      band.setAttribute("aria-hidden", "true");
+      band.style.gridRow = String(gridRow);
+      container.append(band);
+      gridRow += 1;
+    }
+    if (!group.split) {
+      placeGapCell(group.title, group.column, gridRow);
+      group.rows.forEach((row, i) => placeGapCell(row, group.column, gridRow + 1 + i));
+      gridRow += 1 + group.rows.length;
+      return;
+    }
+    // Column-major within the group: the first half down the left column,
+    // the rest down the right. An odd last cell stays empty so the next
+    // group's headings still share one grid row.
+    const leftCount = Math.ceil(group.rows.length / 2);
+    const rightCount = group.rows.length - leftCount;
+    placeGapCell(group.title, 1, gridRow);
+    if (rightCount > 0) {
+      const repeat = group.title.cloneNode(true);
+      repeat.classList.add("fc-gap-title-repeat");
+      repeat.setAttribute("aria-hidden", "true");
+      repeat.removeAttribute("id");
+      group.section.append(repeat);
+      placeGapCell(repeat, 2, gridRow);
+    }
+    for (let i = 0; i < leftCount; i++) placeGapCell(group.rows[i], 1, gridRow + 1 + i);
+    for (let i = 0; i < rightCount; i++) placeGapCell(group.rows[leftCount + i], 2, gridRow + 1 + i);
+    gridRow += 1 + leftCount;
+  });
+  container.classList.add(GAP_ALIGNED);
+}
+
+function placeGapCell(node, column, gridRow) {
+  node.style.gridColumn = String(column);
+  node.style.gridRow = String(gridRow);
 }
 
 function coverageChecklist() {

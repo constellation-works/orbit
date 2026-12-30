@@ -32,9 +32,9 @@ requires an operator grant; the review-prompt handoff remains pending. The curre
 therefore remains building. Open question 1 is answered by [ORB-19985]: a
 network-`none` script step cannot reach host loopback, so live-dashboard UI
 measurement waits for script steps' network phase; CLI and fixture-mode UI
-runs work. Daniel, 2026-10-29: "run a routine on periodic UI checks
-on a list of rules ... break it down into rules, and automate the validation", and the same
-for the CLI. The view manifest and capture settings it uses were originally defined by
+runs work. On 2026-10-29 the owner asked for a routine that runs periodic UI checks
+against a list of rules, with the checks broken down into rules and their validation automated,
+and the same for the CLI. The view manifest and capture settings it uses were originally defined by
 the visual review design, now archived ([visual review](../visual-review/1_scope.md));
 visual review was removed in [ORB-22807], and ux-rules keeps the manifest and capture driver.
 

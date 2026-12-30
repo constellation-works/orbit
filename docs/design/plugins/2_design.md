@@ -2,8 +2,8 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-23
-last_validated: 2026-12-09
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Accepted
 feature: plugins
 doc_role: design
@@ -436,7 +436,10 @@ root only inside the plugin's `{{plugin_state}}` (§4.3) [ORB-12778].
 
 - Grant and build witnesses use private files. The loader requires an owner-only regular file
   and host-owned, non-symlink directories beneath the global root. Reauthorization replaces
-  a regular witness with owner-only permissions.
+  a regular witness with owner-only permissions. When other users can write to one of
+  these directories, the refusal leaves its mode alone and names the directory and the `chmod`
+  that repairs it, and says to check what was written there meanwhile; both doctor commands show
+  the same text.
 - An enabled row with no witness is refused, even without grants. Witnesses are not back-filled
   from existing rows; re-run `orbit plugin enable <ns>` (with its required grants) to authorize
   a legacy installation. A new disabled install records a disabled, empty-grant witness.
@@ -445,6 +448,8 @@ root only inside the plugin's `{{plugin_state}}` (§4.3) [ORB-12778].
 - The witness also records the path each `requires.programs` entry resolved to at that
   consent (§4.3), along with the original PATH link for each program the operator chose to
   follow. These paths live in the host-owned witness itself.
+- The witness holds the digests of the code the grant covers: the plugin's folder and each
+  program it runs from outside it ("Files digest binding" below).
 
 **The row's install path is held to the install root.** The witness covers only `name`,
 `enabled` and grants (binding version or digest would refuse every upgrade), so a backend could
@@ -551,10 +556,36 @@ diagnostic naming both digests; recovery is `orbit plugin add <source> --force` 
 one. The comparison is meaningful only because `install_path` is first held to
 `~/.orbit/plugins/<ns>/` (§3) [ORB-12785].
 
-The digest covers only `plugin.yaml`, not the backend executable, Python shim, `uv.lock` or
-other files in the plugin tree. Changing one of those files without changing the manifest does
-not change the digest or by itself require grants to be reviewed again; a forced reinstall can
-therefore retain the plugin's existing enabled and grant state.
+That digest covers `plugin.yaml` alone; the files digest covers the rest of the folder.
+
+**Files digest binding.** A grant covers the code it was given for (STD-05 §R21). `add`,
+`upgrade` and `enable` record one `sha256` digest over every file in the plugin's folder in the
+grant witness. It covers each file's relative path, executable bit and bytes; a symbolic link or
+special file in the folder is a mismatch. Orbit compares the folder with it at every load, and
+again before each call: last before an `exec` child or an `mcp` server starts, and before each
+call to a running server [ORB-40900].
+
+- *Files changed outside `add` and `upgrade`.* The plugin is inactive and its diagnostic names
+  both digests. A runtime that already loaded it refuses the call the same way and ends its
+  `mcp` servers. `orbit plugin enable <ns>` grants the files as they are; when `plugin.yaml`
+  itself changed, reinstall first. The dashboard's re-enable refuses changed or explicitly ungranted files.
+- *Files changed by `add` or `upgrade`.* The command grants the new files when they
+  ask for no more permissions and the previous files were granted (or a legacy plugin without a
+  file record was enabled). It reports the change with both digests (`code_change` in JSON). A
+  widening or ungranted previous files leave the new files ungranted until `enable`. A running `mcp` server
+  started from the old files is replaced on the next call.
+- *Programs outside the folder*, such as one in `~/.cargo/bin`: a `requires.programs` entry or
+  an absolute `backend.command`. The witness records their digests at each consent. A changed
+  or unreadable one is reported by `orbit doctor` (`plugin-files`) and `orbit plugin doctor`,
+  and the plugin stays active. A followed program's removed version is not reported while its
+  link leads to a program the plugin may run. This is a recorded [deviation](./4_decisions.md#a-grant-covers-the-files-in-the-plugins-folder).
+- *Grants from before the digest was recorded.* The plugin keeps running and both doctors ask
+  for `orbit plugin enable <ns>`, which keeps the recorded permissions. The next `add` or
+  `upgrade` records the folder's digest too.
+
+A backend must not write in its own folder; durable files belong in `{{plugin_state}}`. The
+sandbox already refuses such writes. For an unconfined backend Orbit sets
+`PYTHONDONTWRITEBYTECODE=1`, so that Python does not add a bytecode cache there.
 
 **Write-root admission.** Every rendered `permissions.fs.write` root is normalized
 physically (kernel-resolved longest existing prefix plus the missing names), so a symlink
@@ -651,7 +682,7 @@ such as `ORBIT_OPERATOR` and `ORBIT_WORKSPACE_CLAIM_TOKEN` are excluded even if 
 manifest requests them. Orbit then sets:
 
 ```
-ORBIT_HOST_API=1  ORBIT_VERSION=…  ORBIT_PLUGIN=graph  ORBIT_PLUGIN_VERSION=…
+ORBIT_HOST_API=1  PYTHONDONTWRITEBYTECODE=1  ORBIT_VERSION=…  ORBIT_PLUGIN=graph  ORBIT_PLUGIN_VERSION=…
 ORBIT_PLUGIN_ROOT=…  ORBIT_PLUGIN_STATE=…  ORBIT_PLUGIN_CALLBACK=descriptor-required
 ORBIT_PLUGIN_CALLBACK_FD=3
 ORBIT_TOOL_NAME=graph.recommend  ORBIT_TOOL_CWD=…  ORBIT_WORKSPACE_ROOT=…
@@ -1298,7 +1329,7 @@ granting no ancestor of a denied path and granting each allowed sibling in its o
 
 ### 4.4 Audit and provenance
 
-- A plugin whose record is refused at load (grants, install path or build record) is audited
+- A plugin whose record is refused at load (grants, install path, build record or files) is audited
   as `plugin.load` / `denied` with the claimed grant set (§3). Only the load pass that first
   meets a refusal writes the row. Later passes in any process add to its count and last-seen
   time in `plugin_load_refusals`, whose `execution_id` names that row. Another plugin, check,
@@ -1465,7 +1496,9 @@ removed. A typed task field would do the same job as the tag but change the pers
   `orbit <word>`, including a host-disabled plugin's namespace, is clap's unknown-subcommand
   error. A plugin switched off in the current workspace keeps its group, and a call refuses
   through the audited dispatch with `plugin_disabled_in_workspace`.
-  `orbit --help` lists groups under `Plugins:`; `orbit <ns> --help` lists verbs. Those rows and
+  `orbit --help` lists groups under one `Plugins:` heading; with more than ten groups, the
+  heading splits into numbered sections, `Plugins 1:`, `Plugins 2:` and so on, each holding up
+  to ten [ORB-43305]. `orbit <ns> --help` lists verbs. Those rows and
   each `-h` line show only the first sentence of the manifest description, cut to one line; the
   full description is in `--help` and `orbit plugin show`. A flag's schema description is cut
   to fit its one help line of 100 columns; `orbit tool show <ns>.<verb> --parameter
@@ -1745,6 +1778,8 @@ after these four phases. Neither is pending phase-5 provider work.
 - [ORB-29536] — served plugin pages and their read-only tool calls.
 - [ORB-29537] — drew plugin pages as sub-tabs under Plugins.
 - [ORB-29538] — added the page parts route and wrote another host's page from it.
+- [ORB-40900] — bound a grant to a digest of every file in the plugin's folder.
+- [ORB-43305] — documented the numbered `Plugins` help sections when more than ten groups exist.
 - [ORB-29539] — added page actions behind consent and a dashboard-drawn confirmation.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

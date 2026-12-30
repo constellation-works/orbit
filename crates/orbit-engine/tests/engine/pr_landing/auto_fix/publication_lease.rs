@@ -42,6 +42,7 @@ fn bind_adopted_head(fx: &Fixture, host: &DeliveryHost, adopted: &str) {
         candidate_ref: None,
         retained_patch: None,
         base_only_merge: None,
+        held_resume_tip: None,
     });
 }
 
@@ -247,6 +248,39 @@ fn explicit_publication_lease_requires_the_runs_own_push_and_an_unmoved_remote()
             .expect_err(case);
             assert_lease_refused(&error, case);
             assert_eq!(fx.remote_tip(BRANCH), remote_before, "{case}");
+        },
+    );
+}
+
+/// A resumed run refreshes the base under its own id. The stopped owner of the
+/// checkout holds no push of the current head, so its id would lose the lease.
+#[test]
+fn resumed_run_leases_a_base_refresh_with_its_own_push() {
+    auto_fix_table(
+        "auto_fix::publication_lease::resumed_run_leases_a_base_refresh_with_its_own_push",
+        "resumed",
+        |case, row| {
+            let (fx, host) = auto_fix_resume_fixture(row);
+            bind_adopted_head(&fx, &host, &fx.base_sha);
+            record_push(&host, "jrun-resumed", BRANCH, &fx.candidate);
+            {
+                let mut states = host.run_states.lock().unwrap();
+                let state = states.remove(RUN_ID).unwrap();
+                states.insert("jrun-resumed".into(), state);
+            }
+            let log = "error[E0433]: cannot find module `broken_base`\n";
+            plant_commit_ci(&fx, &fx.candidate, 11, "failure", log);
+            fx.advance_base();
+            let tip = fx.local_tip(BASE);
+            plant_commit_ci(&fx, &tip, 31, "success", log);
+            fx.script_checks(&["failure", "success"]);
+            let mut input = waited_auto_fix_input(&fx, 15, Some(5));
+            input["run_id"] = json!("jrun-resumed");
+            input["job_run_id"] = json!(RUN_ID);
+            complete_with_logical_clock(&host, &input).expect(case);
+            let refreshed = fx.remote_tip(BRANCH);
+            assert_ne!(refreshed, fx.candidate, "{case}");
+            assert_eq!(git(&fx.repo, &["merge-base", &tip, &refreshed]), tip);
         },
     );
 }

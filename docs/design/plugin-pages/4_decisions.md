@@ -110,7 +110,7 @@ no defect to reproduce yet.
 
 ### Decision
 
-Daniel answered “Grant A” on 2026-11-27 (Scribe decision-74). [ORB-29538] may add public HTTP
+The owner granted option A on 2026-11-27 (Scribe decision-74). [ORB-29538] may add public HTTP
 integration coverage for exactly this scope, and no other new test:
 
 - the parts route for an existing page, a disabled page and an unknown page, and an inactive

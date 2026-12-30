@@ -12,6 +12,12 @@ export { el };
 // keeps its color on every chart of the page; past seven they fold into one.
 const ARM_COLORS = 7;
 const GUARDRAIL_LABELS = { ok: "ok", breached: "breached", straddles: "straddles", unknown: "unknown" };
+const GUARDRAIL_STATUS_HINTS = {
+  ok: "The point estimate of the difference from control and its interval are within the guardrail limit.",
+  breached: "The point estimate of the difference from control is beyond the guardrail limit.",
+  straddles: "The point estimate of the difference from control is within the limit, but its interval crosses it or is unavailable, so a breach cannot be ruled out.",
+  unknown: "There is no usable difference from control, so this guardrail cannot be classified.",
+};
 // ---- formatting -------------------------------------------------------------
 
 export function num(value) {
@@ -129,9 +135,13 @@ export function armCards(experiment, readout, primary, color) {
     const rails = guardrails.map((rail) => {
       const row = rail.arms?.find((entry) => entry.arm === arm.name);
       if (!row) return null;
+      const status = GUARDRAIL_LABELS[row.status] || row.status;
       return el("li", { class: `ex-rail ex-rail-${row.status}` }, [
-        el("span", { text: `${metricLabel(rail.metric)} ${rail.threshold}` }),
-        el("span", { class: "ex-rail-status", text: GUARDRAIL_LABELS[row.status] || row.status }),
+        el("span", { text: `${metricLabel(rail.metric)} limit: ${rail.threshold}` }),
+        el("span", { class: "ex-rail-status" }, [
+          status,
+          pinnedInfoHint(GUARDRAIL_STATUS_HINTS[row.status] || `Guardrail status: ${status}.`),
+        ]),
       ]);
     }).filter(Boolean);
     const estimateDifference = num(difference?.overall?.estimate);

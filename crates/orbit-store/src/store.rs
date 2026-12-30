@@ -55,7 +55,7 @@ use crate::repository::admission_load::AdmissionLoadRepository;
 use crate::repository::audit::event::{complete_reserved_at_path, reserve_at_path};
 use crate::repository::audit::{
     AuditCallKeyRepository, AuditEventRepository, AuditReservationRepository, AuditStepRepository,
-    CallerReportRepository, V2AuditRepository,
+    CallerReportRepository, V2AuditRepository, event,
 };
 use crate::repository::automation::AutomationRepository;
 use crate::repository::backlog_forecast::BacklogForecastRepository;
@@ -488,7 +488,7 @@ impl Store {
         params: &AuditEventInsertParams,
         invocation: AuditInvocationFields<'_>,
     ) -> Result<(), OrbitError> {
-        crate::repository::audit::event::append_at_path(path, params, invocation)
+        event::append_at_path(path, params, invocation)
     }
 
     /// Record a mutating tool call's audit reservation at `path` through the

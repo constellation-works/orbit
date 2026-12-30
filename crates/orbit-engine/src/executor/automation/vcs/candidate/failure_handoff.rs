@@ -3,6 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::activity_job::JobV2;
 use orbit_types::workflow::{FailureHandoffDecision, JobRunState, PipelineState};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,6 +25,64 @@ const RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS: u64 = 1;
 const RESUME_PRESERVATION_ERROR: &str = "resume_preservation_unverified";
 
 const RESUME_REFRESH_EXHAUSTED_ERROR: &str = "resume_checkpoint_refresh_exhausted";
+
+/// The durable `resume_refresh` receipt on a successful `prepare_branch`
+/// checkpoint: the one prior stale-delivery refresh, its provenance, and its
+/// bounded budget. Serialized in exactly the historical five-field shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum ResumePreparationRefreshReceipt {
+    StaleDeliveryCheckpoint {
+        source_run_id: String,
+        previous_base_sha: String,
+        attempt: u64,
+        max_attempts: u64,
+    },
+}
+
+impl ResumePreparationRefreshReceipt {
+    /// Decode a present receipt once, then apply the historical budget and
+    /// provenance rules to its typed fields.
+    fn decode(value: &Value) -> Result<Self, OrbitError> {
+        let receipt: Self = serde_json::from_value(value.clone()).map_err(|error| {
+            OrbitError::Execution(format!(
+                "prepare_branch resume_refresh is malformed: {error}"
+            ))
+        })?;
+        let Self::StaleDeliveryCheckpoint {
+            source_run_id,
+            previous_base_sha,
+            attempt,
+            max_attempts,
+        } = &receipt;
+        if *attempt == 0 {
+            return Err(OrbitError::Execution(
+                "prepare_branch resume_refresh requires a positive integer attempt".to_string(),
+            ));
+        }
+        if *max_attempts != RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS {
+            return Err(OrbitError::Execution(format!(
+                "prepare_branch resume_refresh recorded limit {max_attempts}, but this runtime requires the durable limit {RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS}"
+            )));
+        }
+        if *attempt > RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS {
+            return Err(OrbitError::Execution(format!(
+                "prepare_branch resume_refresh recorded attempt {attempt}, which exceeds the durable limit {RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS}"
+            )));
+        }
+        if source_run_id.trim().is_empty() {
+            return Err(OrbitError::InvalidInput(
+                "missing required input.source_run_id".to_string(),
+            ));
+        }
+        if previous_base_sha.trim().is_empty() {
+            return Err(OrbitError::InvalidInput(
+                "missing required input.previous_base_sha".to_string(),
+            ));
+        }
+        Ok(receipt)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResumePreparationRefresh {
@@ -54,16 +113,18 @@ impl ResumePreparationRefresh {
                 "refreshed prepare_branch returned a non-object checkpoint".to_string(),
             ))
         })?;
-        object.insert(
-            "resume_refresh".to_string(),
-            serde_json::json!({
-                "kind": "stale_delivery_checkpoint",
-                "source_run_id": self.source_run_id,
-                "previous_base_sha": self.previous_base_sha,
-                "attempt": self.attempt,
-                "max_attempts": self.max_attempts,
-            }),
-        );
+        let receipt = ResumePreparationRefreshReceipt::StaleDeliveryCheckpoint {
+            source_run_id: self.source_run_id.clone(),
+            previous_base_sha: self.previous_base_sha.clone(),
+            attempt: self.attempt,
+            max_attempts: self.max_attempts,
+        };
+        let receipt = serde_json::to_value(receipt).map_err(|error| {
+            resume_preservation_error(OrbitError::Execution(format!(
+                "failed to encode resume refresh receipt: {error}"
+            )))
+        })?;
+        object.insert("resume_refresh".to_string(), receipt);
         Ok(())
     }
 }
@@ -292,6 +353,11 @@ fn resumed_preparation_refresh(
     let expected_head_sha =
         required_input_string(prepared, "head_sha").map_err(resume_preservation_error)?;
     let previous_attempt = previous_refresh_attempt(prepared).map_err(resume_preservation_error)?;
+    let attempt = previous_attempt.checked_add(1).ok_or_else(|| {
+        resume_preservation_error(OrbitError::Execution(format!(
+            "prepare_branch resume_refresh recorded attempt {previous_attempt}, which cannot be incremented"
+        )))
+    })?;
     let source_run_id = required_input_string(&checkpoint.output, "handoff_run_id")
         .map_err(resume_preservation_error)?;
 
@@ -301,7 +367,7 @@ fn resumed_preparation_refresh(
         expected_head_sha: expected_head_sha.to_string(),
         source_run_id: source_run_id.to_string(),
         previous_base_sha: previous_base_sha.to_string(),
-        attempt: previous_attempt + 1,
+        attempt,
         max_attempts: RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS,
     }))
 }
@@ -310,35 +376,8 @@ fn previous_refresh_attempt(prepared: &Value) -> Result<u64, OrbitError> {
     let Some(refresh) = prepared.get("resume_refresh") else {
         return Ok(0);
     };
-    if required_input_string(refresh, "kind")? != "stale_delivery_checkpoint" {
-        return Err(OrbitError::Execution(
-            "prepare_branch resume_refresh has an unknown kind".to_string(),
-        ));
-    }
-    let attempt = refresh
-        .get("attempt")
-        .and_then(Value::as_u64)
-        .filter(|attempt| *attempt > 0)
-        .ok_or_else(|| {
-            OrbitError::Execution(
-                "prepare_branch resume_refresh requires a positive integer attempt".to_string(),
-            )
-        })?;
-    let max_attempts = refresh
-        .get("max_attempts")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| {
-            OrbitError::Execution(
-                "prepare_branch resume_refresh requires an integer max_attempts".to_string(),
-            )
-        })?;
-    if max_attempts != RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS {
-        return Err(OrbitError::Execution(format!(
-            "prepare_branch resume_refresh recorded limit {max_attempts}, but this runtime requires the durable limit {RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS}"
-        )));
-    }
-    required_input_string(refresh, "source_run_id")?;
-    required_input_string(refresh, "previous_base_sha")?;
+    let receipt = ResumePreparationRefreshReceipt::decode(refresh)?;
+    let ResumePreparationRefreshReceipt::StaleDeliveryCheckpoint { attempt, .. } = receipt;
     Ok(attempt)
 }
 

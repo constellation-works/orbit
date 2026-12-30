@@ -14,6 +14,7 @@ use orbit_types::task::{
     ContextWideningStep, ExternalRef, Task, TaskArtifact, TaskComment, TaskDecision,
     TaskHistoryEntry, TaskPriority, TaskStatus, push_external_ref_if_missing,
 };
+use orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT;
 use orbit_types::workflow::handoff::TaskHandoff;
 use orbit_types::workflow::{
     DeferralProbe, FLAKY_VALIDATION_EVENT, FlakyValidation, JobRun, NamespaceProbe,
@@ -30,6 +31,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{DeliveryHost, Res, locked};
+use crate::held_fixture::LastRead;
 use crate::pr_landing::{BASE, RUN_ID, TASK_ID, auto_fix, git};
 
 impl_test_host! {
@@ -103,6 +105,10 @@ impl_test_host! {
                 });
             }
             if let Some(output) = locked(&self.scripted).get(action).cloned() {
+                let hook = locked(&self.before_scripted).take_if(|(name, _)| *name == action);
+                if let Some((_, hook)) = hook {
+                    hook();
+                }
                 locked(&self.scripted_inputs).insert(action.to_string(), input.clone());
                 return Ok(output);
             }
@@ -167,6 +173,21 @@ impl_test_host! {
                 let before_merge = locked(&self.before_merge).take();
                 if let Some(before_merge) = before_merge {
                     before_merge();
+                }
+            }
+            // A scripted failure of the head-bound required-checks read, from
+            // call `at` on, or for that call alone with `only`.
+            if operation == "pr.required_checks"
+                && input["policy_rest_only"] != true
+                && let Some(script) = locked(&self.scripted).get("required_check_refusal").cloned()
+            {
+                let mut calls = locked(&self.scripted_inputs);
+                let seen = calls.get("required_check_calls")
+                    .and_then(Value::as_u64).unwrap_or(0) + 1;
+                calls.insert("required_check_calls".into(), json!(seen));
+                let at = script["at"].as_u64().unwrap_or(1);
+                if seen == at || (seen > at && script["only"] != true) {
+                    return unread_required_checks(operation, script["kind"].as_str().unwrap_or(""));
                 }
             }
             // A scripted branch-policy answer stands in for the provider's
@@ -264,6 +285,21 @@ impl_test_host! {
             Ok(locked(&self.run_states).get(run_id).cloned())
         }
 
+        fn recorded_push(&self, run_id: &str) -> Res<Option<(u32, Value)>> {
+            let states = locked(&self.run_states);
+            let Some(state) = states.get(run_id).filter(|state| state.run_id == run_id) else {
+                return Ok(None);
+            };
+            let Some(push) = state.pipeline.get("push") else {
+                return Ok(None);
+            };
+            Ok(state
+                .step_outputs
+                .iter()
+                .find(|(_, output)| *output == push)
+                .map(|(index, output)| (*index, output.clone())))
+        }
+
         fn widen_task_context_files(
             &self,
             task_id: &str,
@@ -307,6 +343,9 @@ impl_test_host! {
         }
 
         fn get_task(&self, task_id: &str) -> Res<Task> {
+            if *locked(&self.task_unreadable) {
+                return Err(OrbitError::Store("task record is damaged".into()));
+            }
             locked(&self.tasks)
                 .get(task_id)
                 .cloned()
@@ -378,6 +417,16 @@ impl_test_host! {
             let task = tasks
                 .get_mut(task_id)
                 .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, task_id.to_string()))?;
+            let intended = update
+                .append_history
+                .iter()
+                .any(|entry| entry.event == PR_COMPLETION_MUTATION_STARTED_EVENT);
+            if intended && let Some(last) = locked(&self.at_intent).take() {
+                match last {
+                    LastRead::Held => task.hold = Some(crate::held_fixture::hold()),
+                    LastRead::Unreadable => *locked(&self.task_unreadable) = true,
+                }
+            }
             if let Some(status) = update.status {
                 task.status = status;
             }
@@ -810,5 +859,43 @@ impl_test_host! {
                 .clone()
                 .unwrap_or(orbit_engine::StepRecoveryDecisionRead::Absent))
         }
+    }
+}
+
+/// The answers a required-checks read gives when the policy goes unread.
+fn unread_required_checks(operation: &str, kind: &str) -> Res<Value> {
+    use orbit_common::{PrivateVcsFailure, PrivateVcsFailureClass as Class};
+    let failed = |class, message: &str, read_throttle| {
+        Err(OrbitError::PrivateVcs(Box::new(PrivateVcsFailure {
+            operation: operation.into(),
+            class,
+            message: message.into(),
+            read_throttle,
+        })))
+    };
+    match kind {
+        "quota" => failed(
+            Class::Other,
+            "local core quota exhausted",
+            Some(orbit_common::ProviderReadThrottle {
+                local_core_hold: Some(orbit_common::GithubCoreQuotaHold {
+                    account: "test-account".into(),
+                    reset_epoch_seconds: 12345,
+                    fallback: None,
+                }),
+                ..Default::default()
+            }),
+        ),
+        "permission" => failed(Class::Permission, "policy permission denied", None),
+        "credential" => failed(Class::Credential, "bad credentials", None),
+        "eof" => failed(Class::Other, "gh: unexpected end of JSON input", None),
+        "invalid_json" => Err(OrbitError::Execution(format!(
+            "private automation VCS {operation} returned invalid JSON: EOF while parsing"
+        ))),
+        "truncated" => Ok(json!({"pull_request": {"commits": {"nodes": [{"commit": {
+            "oid": "0000000000000000000000000000000000000000",
+            "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": true}, "nodes": []}},
+        }}]}}})),
+        other => panic!("unknown required-checks answer {other}"),
     }
 }

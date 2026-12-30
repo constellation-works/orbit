@@ -7,6 +7,7 @@ use orbit_types::task::{CrewSource, Task, TaskHistoryEntry, TaskStatus};
 use crate::app::task::CreationCrewAssignment;
 use crate::app::task::decision::{ActAllows, ActCouncils};
 use crate::app::task::is_automation_actor;
+use crate::app::task::what_landed::TaskLanding;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateIdentity, TaskUpdateParams};
 use crate::runtime::Run;
 
@@ -58,6 +59,16 @@ pub(super) struct TaskUpdateContext {
     /// The write comes from the agent-callable tool surface, whose approval
     /// of a proposal is narrower than an operator's.
     pub(super) tool_surface: bool,
+    /// A close from review as done must show a landing or state a reason.
+    /// Set by the entry points a person or an agent closes a task through;
+    /// Orbit's own completions and answered decisions carry their evidence.
+    pub(super) asks_landing: bool,
+    /// Landing observed before an enclosing resident audit lock, including an absent observation.
+    pub(super) observed_landing: Option<Option<TaskLanding>>,
+    /// Published backlog-return preservation authenticated before an enclosing
+    /// task write lock (for decision answers), so no forge or remote Git call
+    /// runs under the lock.
+    pub(super) authenticated_backlog_preservation: Option<Option<TaskHistoryEntry>>,
 }
 
 /// What an applied update established for its caller.
@@ -91,6 +102,7 @@ pub(super) struct LockedTaskUpdate {
     pub(super) previous_status: TaskStatus,
     pub(super) status_note: Option<String>,
     pub(super) approval_warnings: Vec<String>,
+    pub(super) needs_search_index: bool,
 }
 
 pub(crate) struct ValidatedTaskFieldEdits {
@@ -142,6 +154,24 @@ impl ActCouncils<'_> {
             machine_act_holder_context(orbit_types::task::ACT_COUNCIL_ACTOR),
         )
     }
+
+    /// [`Self::write_holder`] for a caller holding the task's write lock,
+    /// returning post-lock side effects to run after the lock is released.
+    pub(crate) fn write_holder_deferring_effects(
+        &self,
+        id: &str,
+        params: TaskUpdateParams,
+    ) -> Result<(Task, super::locked::DeferredTaskUpdateEffects), OrbitError> {
+        let rt = self.0;
+        rt.stored().ensure_coordination_task_write_permitted()?;
+        let (applied, effects) = super::locked::update_task_applied_deferring_effects(
+            rt,
+            id,
+            params,
+            machine_act_holder_context(orbit_types::task::ACT_COUNCIL_ACTOR),
+        )?;
+        Ok((applied.task, effects))
+    }
 }
 
 impl ActAllows<'_> {
@@ -162,6 +192,24 @@ impl ActAllows<'_> {
             params,
             machine_act_holder_context(orbit_types::task::ACT_ALLOW_ACTOR),
         )
+    }
+
+    /// [`Self::write_holder`] for a caller holding the task's write lock,
+    /// returning post-lock side effects to run after the lock is released.
+    pub(crate) fn write_holder_deferring_effects(
+        &self,
+        id: &str,
+        params: TaskUpdateParams,
+    ) -> Result<(Task, super::locked::DeferredTaskUpdateEffects), OrbitError> {
+        let rt = self.0;
+        rt.stored().ensure_coordination_task_write_permitted()?;
+        let (applied, effects) = super::locked::update_task_applied_deferring_effects(
+            rt,
+            id,
+            params,
+            machine_act_holder_context(orbit_types::task::ACT_ALLOW_ACTOR),
+        )?;
+        Ok((applied.task, effects))
     }
 }
 
@@ -186,6 +234,32 @@ pub(crate) fn update_task(
 ) -> Result<Task, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     super::locked::update_task_with_context(rt, id, params, TaskUpdateContext::default())
+}
+
+/// Internal status transition that preserves the caller's operator identity
+/// (for example plain archival, which bypasses the lifecycle table while
+/// letting an operator end a reopening hold).
+pub(in crate::app::task) fn update_task_internal_with_identity(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    identity: TaskUpdateIdentity,
+) -> Result<Task, OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let operator = identity.is_operator();
+    super::locked::update_task_with_context(
+        rt,
+        id,
+        params,
+        TaskUpdateContext {
+            agent: identity.agent,
+            model: identity.model,
+            status_authority: StatusAuthority::Internal,
+            operator_decision_authority: operator,
+            unproven_caller: !operator,
+            ..Default::default()
+        },
+    )
 }
 
 /// Update a task for this process's own caller, held to the lifecycle.
@@ -224,6 +298,17 @@ pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
     identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
+    update_task_with_identity_and_note_observed(rt, id, params, identity, status_note, None)
+}
+
+pub(in crate::app::task) fn update_task_with_identity_and_note_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    identity: TaskUpdateIdentity,
+    status_note: Option<String>,
+    observed_landing: Option<Option<TaskLanding>>,
+) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let operator = identity.is_operator();
     super::locked::update_task_applied(
@@ -238,6 +323,8 @@ pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
             operator_decision_authority: operator,
             unproven_caller: !operator,
             guard_work_start: true,
+            asks_landing: true,
+            observed_landing,
             ..Default::default()
         },
     )
@@ -254,6 +341,35 @@ pub fn update_task_as_human(
     actor_label: String,
 ) -> Result<Task, OrbitError> {
     update_task_with_label(rt, id, params, actor_label, true)
+}
+
+/// [`update_task_as_human`] for a caller holding the task's write lock (a
+/// decision answer): uses `authenticated_backlog_preservation` when the caller
+/// already authenticated a published backlog return before the lock, and
+/// returns post-lock side effects (resolves and PR closure) to run after the
+/// caller releases the lock.
+pub(crate) fn update_task_as_human_deferring_effects(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    actor_label: String,
+    authenticated_backlog_preservation: Option<Option<TaskHistoryEntry>>,
+) -> Result<(Task, super::locked::DeferredTaskUpdateEffects), OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let (applied, effects) = super::locked::update_task_applied_deferring_effects(
+        rt,
+        id,
+        params,
+        TaskUpdateContext {
+            actor_override: Some(actor_label),
+            status_authority: StatusAuthority::Lifecycle,
+            operator_decision_authority: true,
+            unproven_caller: false,
+            authenticated_backlog_preservation,
+            ..Default::default()
+        },
+    )?;
+    Ok((applied.task, effects))
 }
 
 /// Comment on a task from the dashboard. The comment keeps its author's label
@@ -365,6 +481,17 @@ pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
     identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
+    force_update_task_with_identity_and_note_observed(rt, id, params, identity, status_note, None)
+}
+
+pub(in crate::app::task) fn force_update_task_with_identity_and_note_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    identity: TaskUpdateIdentity,
+    status_note: Option<String>,
+    observed_landing: Option<Option<TaskLanding>>,
+) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let operator = identity.is_operator();
     super::locked::update_task_applied(
@@ -378,6 +505,8 @@ pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
             status_authority: StatusAuthority::Forced,
             operator_decision_authority: operator,
             unproven_caller: !operator,
+            asks_landing: true,
+            observed_landing,
             ..Default::default()
         },
     )
@@ -416,6 +545,18 @@ pub(crate) fn update_task_with_owner(
     owner: Option<String>,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
+    update_task_with_owner_observed(rt, id, params, identity, status_note, owner, None)
+}
+
+pub(crate) fn update_task_with_owner_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    identity: TaskUpdateIdentity,
+    status_note: Option<String>,
+    owner: Option<String>,
+    observed_landing: Option<Option<TaskLanding>>,
+) -> Result<AppliedTaskUpdate, OrbitError> {
     let unproven_caller = !identity.is_operator();
     super::locked::update_task_applied(
         rt,
@@ -429,6 +570,8 @@ pub(crate) fn update_task_with_owner(
             status_authority: StatusAuthority::Lifecycle,
             unproven_caller,
             tool_surface: true,
+            asks_landing: true,
+            observed_landing,
             ..Default::default()
         },
     )

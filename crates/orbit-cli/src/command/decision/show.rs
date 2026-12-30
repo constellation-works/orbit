@@ -6,6 +6,7 @@ use super::card;
 use super::support::{apply_line, safe_json, safe_str, text};
 use crate::command::{CommandOut, Payload};
 use crate::output::common::payload::Block;
+use crate::output::common::record_actor;
 
 pub(super) fn render(outcome: Outcome) -> CommandOut {
     let value = outcome.into_answer()?;
@@ -30,7 +31,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         text(&value["risk_tier"]),
         text(&value["category"]),
     );
-    if let Some(actor) = crate::output::common::record_actor::read_actor(&value["actor"]) {
+    if let Some(actor) = record_actor::read_actor(&value["actor"]) {
         let _ = write!(out, "\nrequester: {}", safe_str(&actor.to_string()));
     }
     // A request whose options carry acts shows Orbit's account of each call
@@ -118,7 +119,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
             text(&resolution["answered_by"]),
             text(&resolution["answered_at"]),
         );
-        if let Some(actor) = crate::output::common::record_actor::read_actor(&resolution["actor"]) {
+        if let Some(actor) = record_actor::read_actor(&resolution["actor"]) {
             let _ = write!(out, "\nanswerer: {}", safe_str(&actor.to_string()));
         }
         if let Some(source) = consensus_source_label(value, resolution) {

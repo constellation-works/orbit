@@ -265,14 +265,27 @@ impl_test_host! {
     impl RunLifecycle for LifecycleHost {
         fn record_direct_landing_intent(
             &self,
-            _request: &orbit_types::workflow::automation::DirectLandingRequest,
+            request: &orbit_types::workflow::automation::DirectLandingRequest,
         ) -> Result<(), OrbitError> {
+            self.landing_intents.lock().unwrap().push(request.clone());
+            if std::mem::take(&mut *self.landing_hold.lock().unwrap()) {
+                self.tasks.lock().unwrap().get_mut("T-LAND").unwrap().hold =
+                    Some(crate::held_fixture::hold());
+            }
             if let Some(path) = self.landing_advance.lock().unwrap().take() {
                 commit_file(&path, "racing.txt", "later candidate\n");
         }
         if let Some((path, bytes)) = self.landing_write.lock().unwrap().take() {
             fs::write(path, bytes).unwrap();
         }
+        Ok(())
+    }
+
+    fn withdraw_direct_landing_intent(
+        &self,
+        request: &orbit_types::workflow::automation::DirectLandingRequest,
+    ) -> Result<(), OrbitError> {
+        self.landing_intents.lock().unwrap().retain(|kept| kept != request);
         Ok(())
     }
 

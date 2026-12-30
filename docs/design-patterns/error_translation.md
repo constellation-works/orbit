@@ -60,13 +60,16 @@ context, and choose the wire code according to the cause:
   `rusqlite::Error` with `.map_err(sqlite_store_error)`, or `sqlite_error` to
   add context; `OrbitError::Store(e.to_string())` drops the class.
 - `StorageLockBusy { layer, message }`: a SQLite `SQLITE_BUSY` or
-  `SQLITE_LOCKED` result, classified by the same `sqlite_error` helpers. It
-  reads and codes as the error named by `layer`: `io_error`, `store_error`, or
-  `migration_failed`. A Store-layer failure therefore still reports
-  `store_error` remotely. Query it with `is_lock_busy()`, which also covers
-  `FileLockTimeout`, `SqliteContention` and a remote `lock_busy` reply.
-- `ClaimRefused { kind, message }`: an owner claim or handoff refusal. It reads
-  and codes as `InvalidInput`. Query it with `claim_refusal()`.
+  `SQLITE_LOCKED` result, classified by the same `sqlite_error` helpers. CLI
+  and MCP report `lock_busy`, the same code as `FileLockTimeout` and
+  `SqliteContention`, whatever `layer` names. Its display and serialization keep
+  the form of the error named by `layer` (`Io`, `Store` or `Migration`), so a
+  Store-layer failure displays as a store error but reports `lock_busy`
+  remotely. Query it with `is_lock_busy()`, which also covers `FileLockTimeout`,
+  `SqliteContention` and a remote `lock_busy` reply.
+- `ClaimRefused { kind, message }`: an owner claim or handoff refusal, or a
+  work start whose footprint overlaps a live claim. It reads and codes as
+  `InvalidInput`. Query it with `claim_refusal()`.
 - `ExecutionTimeout { timeout_ms, message }`: an execution failure caused by a
   deadline. It reads and codes as `Execution`. Query it with `is_timeout()`,
   which also covers `ProcessTimeout`.

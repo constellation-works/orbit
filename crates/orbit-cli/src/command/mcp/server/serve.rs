@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::host::ServerMcpHost;
+#[cfg(unix)]
+use crate::command::mcp::claimed_owner::ClaimedOwnerBridge;
 
 /// Tools whose target is a machine-global primary key, and therefore whose
 /// default binding follows that ID instead of the session [ORB-10797]
@@ -19,10 +21,11 @@ use super::host::ServerMcpHost;
 /// `workspace` as an optional filter, and behavior must agree.
 ///
 /// `pub(crate)` and re-exported through `command::mcp` so the CLI path in
-/// `command/tool/run.rs`, `command/operation/registry.rs`'s task-artifact
-/// routing and `command/operation/spec.rs`'s registry-derived task verbs share
-/// this single list instead of keeping a second one that can drift
-/// [ORB-12263].
+/// `command/tool/run.rs`, the registry-derived task verbs in
+/// `command/operation/spec/declare.rs` (`task_operation`, reached from
+/// `command/operation/registry.rs` via `command/operation/task.rs`), and the
+/// MCP workspace resolver share this single list instead of keeping a second
+/// one that can drift [ORB-12263].
 pub(crate) const ID_RESOLVED_WORKSPACE_TOOLS: &[&str] =
     &["orbit.task.show", "orbit.task.artifact.get"];
 
@@ -347,7 +350,7 @@ fn with_claimed_owner_bridge(
 ) -> Arc<dyn McpHost> {
     #[cfg(unix)]
     if session_context.worker_invocation.is_some() {
-        return Arc::new(crate::command::mcp::claimed_owner::ClaimedOwnerBridge {
+        return Arc::new(ClaimedOwnerBridge {
             inner: host,
             global_root: global_root.to_path_buf(),
             process_machine_id: process_machine_id.to_string(),

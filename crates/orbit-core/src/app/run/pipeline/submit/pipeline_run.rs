@@ -111,7 +111,7 @@ pub(crate) enum SubmittedDefinition<'a> {
 }
 
 /// Submit a run for a catalog job id or a direct schemaVersion 2 job YAML
-/// path — the shared entry point behind `orbit run job` / `orbit job run`.
+/// path — the shared entry point behind `orbit run job`.
 ///
 /// [ORB-10801] Submission is one-shot: it validates the definition,
 /// persists the run, and hands it to a detached worker. A direct path is

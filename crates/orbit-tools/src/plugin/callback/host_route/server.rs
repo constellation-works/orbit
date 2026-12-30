@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::RunBindingRecheckDecision;
 use serde_json::Value;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixDatagram;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -104,8 +104,8 @@ impl HostRoute {
 
     /// The descriptor the child must receive as [`PLUGIN_HOST_ROUTE_FD`].
     /// Borrowed: the route owns it and outlives the spawn.
-    pub(in crate::plugin::callback) fn child_fd(&self) -> RawFd {
-        self.child_end.as_raw_fd()
+    pub(in crate::plugin::callback) fn child_fd(&self) -> BorrowedFd<'_> {
+        self.child_end.as_fd()
     }
 }
 

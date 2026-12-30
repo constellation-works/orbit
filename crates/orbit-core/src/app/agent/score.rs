@@ -155,6 +155,64 @@ pub(super) struct PeerResample {
     pub(super) bucket_entries: Vec<(usize, usize, f64)>,
 }
 
+/// The pools of one draw of whole peer rows, reused across draws so that
+/// resampling does no per-draw allocation.
+pub(super) struct PeerDraw {
+    counts: Vec<u32>,
+    all: EscapePool,
+    tiers: Vec<EscapePool>,
+    buckets: Vec<EscapePool>,
+}
+
+impl PeerDraw {
+    pub(super) fn new(peers: &PeerResample) -> Self {
+        Self {
+            counts: vec![0; peers.peers.len()],
+            all: (0, 0.0),
+            tiers: vec![(0, 0.0); peers.tier_count],
+            buckets: vec![(0, 0.0); peers.bucket_tiers.len()],
+        }
+    }
+
+    /// The expected escapes of one task in `bucket` under the drawn peers.
+    pub(super) fn rate(&self, peers: &PeerResample, bucket: usize) -> f64 {
+        let tier = peers.bucket_tiers[bucket];
+        escape_peer_rate(
+            [self.all, self.tiers[tier], self.buckets[bucket]],
+            peers.min_peer_tasks,
+        )
+    }
+
+    /// Draw as many whole rows as there are peers, with replacement, and
+    /// pool their observations. `pick` returns one peer's index.
+    pub(super) fn draw(&mut self, peers: &PeerResample, mut pick: impl FnMut() -> usize) {
+        self.counts.fill(0);
+        self.all = (0, 0.0);
+        self.tiers.fill((0, 0.0));
+        self.buckets.fill((0, 0.0));
+        for _ in 0..peers.peers.len() {
+            self.counts[pick()] += 1;
+        }
+        for (peer, &count) in peers.peers.iter().zip(&self.counts) {
+            if count == 0 {
+                continue;
+            }
+            let mult = count as usize;
+            let mult_f = f64::from(count);
+            self.all.0 += peer.all.0 * mult;
+            self.all.1 += peer.all.1 * mult_f;
+            for &(tier, units, escapes) in &peers.tier_entries[peer.tiers.clone()] {
+                self.tiers[tier].0 += units * mult;
+                self.tiers[tier].1 += escapes * mult_f;
+            }
+            for &(bucket, units, escapes) in &peers.bucket_entries[peer.buckets.clone()] {
+                self.buckets[bucket].0 += units * mult;
+                self.buckets[bucket].1 += escapes * mult_f;
+            }
+        }
+    }
+}
+
 /// The peer evidence behind an implementer row's escaped-regression
 /// expectation.
 pub(super) struct EscapeSupport {
@@ -670,15 +728,7 @@ fn resampled_interval(
         let term_index = terms.iter().position(|term| term.key == peers.term_key)?;
         Some((term_index, peers))
     });
-    let mut peer_counts = peer_resample
-        .map(|(_, peers)| vec![0u32; peers.peers.len()])
-        .unwrap_or_default();
-    let mut tier_pools = peer_resample
-        .map(|(_, peers)| vec![(0usize, 0.0); peers.tier_count])
-        .unwrap_or_default();
-    let mut bucket_pools = peer_resample
-        .map(|(_, peers)| vec![(0usize, 0.0); peers.bucket_tiers.len()])
-        .unwrap_or_default();
+    let mut peer_draw = peer_resample.map(|(_, peers)| PeerDraw::new(peers));
     let mut drawn_buckets = peer_resample
         .map(|(_, peers)| vec![0usize; peers.bucket_tiers.len()])
         .unwrap_or_default();
@@ -714,43 +764,16 @@ fn resampled_interval(
             }
         }
         if let Some((term_index, peers)) = peer_resample
+            && let Some(peer_draw) = peer_draw.as_mut()
             && !peers.peers.is_empty()
         {
-            peer_counts.fill(0);
-            tier_pools.fill((0, 0.0));
-            bucket_pools.fill((0, 0.0));
-            let mut all = (0usize, 0.0);
-            for _ in 0..peers.peers.len() {
-                peer_counts[rng.index(peers.peers.len())] += 1;
-            }
-            for (peer, &count) in peers.peers.iter().zip(&peer_counts) {
-                if count == 0 {
-                    continue;
-                }
-                let mult = count as usize;
-                let mult_f = count as f64;
-                all.0 += peer.all.0 * mult;
-                all.1 += peer.all.1 * mult_f;
-                for &(tier, units, escapes) in &peers.tier_entries[peer.tiers.clone()] {
-                    tier_pools[tier].0 += units * mult;
-                    tier_pools[tier].1 += escapes * mult_f;
-                }
-                for &(bucket, units, escapes) in &peers.bucket_entries[peer.buckets.clone()] {
-                    bucket_pools[bucket].0 += units * mult;
-                    bucket_pools[bucket].1 += escapes * mult_f;
-                }
-            }
+            peer_draw.draw(peers, || rng.index(peers.peers.len()));
             let mut expected = 0.0;
             for (bucket, &drawn) in drawn_buckets.iter().enumerate() {
                 if drawn == 0 {
                     continue;
                 }
-                let tier = peers.bucket_tiers[bucket];
-                let rate = escape_peer_rate(
-                    [all, tier_pools[tier], bucket_pools[bucket]],
-                    peers.min_peer_tasks,
-                );
-                expected += drawn as f64 * rate;
+                expected += drawn as f64 * peer_draw.rate(peers, bucket);
             }
             expected_sums[term_index] = expected;
         }

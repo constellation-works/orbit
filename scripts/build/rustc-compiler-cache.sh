@@ -145,7 +145,7 @@ if ! cache_bin="$(resolve_sccache)"; then
 fi
 
 if [[ ! -d "$cache_dir" ]]; then
-  if ! mkdir -p "$cache_dir" 2>/dev/null; then
+  if ! mkdir -p -- "$cache_dir" 2>/dev/null; then
     debug "cannot create $cache_dir; using rustc"
     exec "$@"
   fi
@@ -231,7 +231,8 @@ if [[ "$source_aliased" -eq 1 || "$target_aliased" -eq 1 ]]; then
   # absolute path would re-introduce unique prefixes into sccache's key.
   while IFS= read -r name; do
     case "$name" in
-      ""|PWD|OLDPWD) continue ;;
+      # Daemon endpoints are shared with the status command, not cache keys.
+      ""|PWD|OLDPWD|SCCACHE_SERVER_UDS|ORBIT_COMPILER_CACHE_SERVER_UDS) continue ;;
     esac
     value="${!name}"
     # Keep the sentinel through command substitution, then remove only it.
@@ -292,7 +293,9 @@ fi
 # sandboxes share the host network: one TCP daemon would compile through another
 # namespace's stable mounts.
 if [[ -z "${SCCACHE_SERVER_UDS:-}" && -z "${SCCACHE_SERVER_PORT:-}" ]]; then
-  SCCACHE_SERVER_UDS="$(default_server_uds "$cache_dir")"
+  # Keep the sentinel through command substitution so trailing LF bytes survive.
+  SCCACHE_SERVER_UDS="$(default_server_uds "$cache_dir" && printf '\001')"
+  SCCACHE_SERVER_UDS="${SCCACHE_SERVER_UDS%$'\n\001'}"
   export SCCACHE_SERVER_UDS
 fi
 

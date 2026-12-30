@@ -51,10 +51,14 @@ pub(crate) mod raise_checkpoint {
     }
 }
 
-pub use agent::{AgentDecisionRaise, raise_agent_decision_request};
+pub(in crate::app::task) use agent::ACT_REQUEST_DECISION_TAG;
+pub use agent::AgentDecisionRaise;
 pub(crate) use agent::{
     DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,
-    decision_human_crew,
+    decision_human_crew, raise_orbit_decision_request,
 };
 pub(super) use plugin::refresh_plugin_decision_states;
 pub(crate) use plugin::{has_open_plugin_decision, is_plugin_decision_holder};
+
+#[cfg(feature = "test-support")]
+pub use agent::raise_agent_decision_request;

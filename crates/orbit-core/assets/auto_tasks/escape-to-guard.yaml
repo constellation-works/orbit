@@ -51,19 +51,33 @@ template:
 
     ## Classify unclassified and absent escapes
 
-    Pin the scan timestamp before reading evidence. Build a complete link
-    ledger with
-    `orbit tool run orbit.task.list --input '{"fields":["id","created_at","relations","context_files","status"],"limit":200,"model":"<agent-family>"}'`.
-    The fields projection returns the requested task fields with the CLI's
-    default profile; `--full` is not needed for this read. Direct MCP callers
-    request the same fields without a CLI flag. Verify every returned
-    record has an ID, creation timestamp, status, and array-valued `relations`
-    and `context_files`; a missing field is a read failure, never zero links.
-    When `truncated` is true, repeat this same read with `limit` at least the
-    returned `total`, increasing it again if new tasks arrived. The default list view
-    has no pagination cursor or offset. Proceed only when `truncated` is false
-    and the number of records equals `total`. If a complete read is unavailable,
-    record the evidence gap and stop without claiming a no-regression no-op or
+    Pin the scan timestamp before reading evidence. First take an
+    unfiltered count with
+    `orbit tool run orbit.task.list --input '{"fields":["id"],"limit":1,"model":"<agent-family>"}'`
+    to record the unfiltered `total`. A full ledger read exceeds the
+    4 MiB broker response limit in large workspaces; the default list
+    view has no cursor or offset, and `view: "bounded"` rejects
+    `fields`. Instead, build the ledger from 144 disjoint
+    `orbit.task.list` slices across every `(status, type, priority)`
+    triple: statuses `proposed`, `backlog`, `in-progress`, `review`,
+    `done`, `blocked`, `archived`, `rejected`, `someday`; types
+    `feature`, `bug`, `refactor`, `chore`; priorities `low`, `medium`,
+    `high`, `critical`. Pass
+    `{"status":["<s>"],"type":"<t>","priority":"<p>","fields":["id","created_at","relations","context_files","status"],"limit":<N>,"model":"<agent-family>"}`
+    with `<N>` at least the unfiltered `total` (minimum `1`), raising it
+    and repeating if `truncated` is `true`. The fields projection works
+    with the CLI's default profile (`--full` is not needed), and direct
+    MCP callers send the same fields without a CLI flag. If a slice
+    exceeds the 4 MiB limit, split its fields into
+    `["id","created_at","relations","status"]` and `["id","context_files"]`,
+    confirm both have `truncated: false` and identical ID sets, and join
+    by `id`. Verify every record has an ID, creation timestamp, status,
+    and array-valued `relations` and `context_files`; a missing field is
+    a read failure, never zero links. Proceed only when every slice has
+    `truncated: false`, there are zero duplicate IDs across slices, and
+    the combined unique record count equals the unfiltered `total`. If
+    any slice cannot be read in full or the counts do not match, record
+    the evidence gap and stop without claiming a no-regression no-op or
     filing guards. Do not treat truncated rankings or lists as complete.
     Keep each `regression_from` link whose
     regression task's `created_at` lies in the pinned 30d window, including
@@ -272,7 +286,8 @@ template:
     then search one distinctive mechanism token and inspect every plausible
     hit in every status. Record covering task IDs instead of duplicates.
     Check rejected tasks too; refile only with materially changed evidence,
-    explaining the change. Exhaust truncated lists as for the link ledger.
+    explaining the change. Exhaust truncated lists by raising `limit` to
+    at least `total` (or slicing by status, type and priority if over 4 MiB).
 
     File each remedy (tool-created tasks start `proposed`) with
     `orbit tool run orbit.task.add --input '{"title":"Guard: <mechanism in one line>","description":"<markdown including remedy_metadata JSON>","acceptance_criteria":["<observable outcome>"],"context_files":["file:<verified path>"],"complexity":"medium","tags":["escape-to-guard","no-auto-approve","remedy:<chosen rung>"],"type":"feature","relations":[{"type":"spawned_from","target":"<this task ID>"}],"workspace":"<current workspace path>","model":"<agent-family>"}'`.

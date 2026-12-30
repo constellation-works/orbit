@@ -4,11 +4,12 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/codeql-rust-local.sh [--ram MB] [--toolchain VERSION] [--fresh] QUERY_OR_SUITE
+Usage: scripts/codeql-rust-local.sh [--ram MB] [--toolchain VERSION] [--fresh] [--run-scoped-toolchain] QUERY_OR_SUITE
 
 Run against this checkout using codeql and rustup already on PATH.
 Linux hosts only: elsewhere it exits 3 before preparing anything.
-Default: --ram 16384 --toolchain 1.99.0 (CodeQL 2.27.5 extractor).
+Default: --ram 16384; toolchain selected for CodeQL 2.27.1 or 2.27.5.
+Other bundles require --toolchain VERSION.
 On Linux, --ram is capped at 60% of /proc/meminfo MemTotal divided by slots,
 rounded down to MiB; a known-memory allocation below 2048 MiB is refused.
 Unreadable or invalid meminfo leaves the requested RAM unchanged.
@@ -16,12 +17,16 @@ QUERY_OR_SUITE is a CodeQL pack selector, .ql file, or .qls suite.
 Logs, database and SARIF stay in a new directory under $ORBIT_SCRATCH_DIR,
 or this checkout's .orbit/tmp when unset; a passing run then removes the
 database dataset and build scratch. Reuse is limited to non-path selectors and
-keys the checkout and CodeQL version, not resolved pack contents; use --fresh
-if those can change independently. Existing local .ql/.qls paths always run
+keys the checkout, CodeQL version, and toolchain selection mode, not resolved
+pack contents; use --fresh if those can change independently. Existing local .ql/.qls paths always run
 again because referenced queries and imported libraries are not fingerprinted.
 The pinned toolchain is installed once per host into ORBIT_CODEQL_CACHE_DIR
 (default ~/.orbit/cache/codeql-rust-local), or into the run directory when
-that cache is unusable. Extraction and analysis
+that cache is unusable or --run-scoped-toolchain is passed.
+--run-scoped-toolchain skips reading, verifying, and writing
+<cache>/rust-<version> even when the cache is cold and writable, and fails
+clearly if the run-scoped install is unavailable; host slot locks under
+<cache>/slots/ are still used when available. Extraction and analysis
 wait for one of ORBIT_CODEQL_SLOTS host slots (else <cache>/slot-count, default 2)
 and use ORBIT_CODEQL_THREADS threads (default: processors / slots).
 Locks stay under <cache>/slots/; a legacy count file there is migrated first.
@@ -35,9 +40,10 @@ fail() {
 }
 
 ram=16384
-toolchain=1.99.0
+toolchain=
 query=
 fresh=
+run_scoped_toolchain=
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ram|--toolchain)
@@ -46,6 +52,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --fresh) fresh=1; shift ;;
+    --run-scoped-toolchain) run_scoped_toolchain=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) fail "unknown option: $1" ;;
     *)
@@ -57,7 +64,6 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$query" ]] || { usage >&2; exit 2; }
 [[ "$ram" =~ ^[1-9][0-9]*$ ]] || fail "--ram must be a positive number of MiB"
-[[ "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[[:alnum:]-]+)?$ ]] || fail "--toolchain must name a pinned Rust version"
 
 # Production modules gated on target_os = "linux" are outside the active cfg on
 # any other host, so its extractor always skips their semantic analysis and no
@@ -70,6 +76,15 @@ if [[ "$host_os" != Linux ]]; then
 fi
 
 command -v codeql >/dev/null || fail "codeql is required on PATH (use an existing CodeQL bundle)"
+if [[ -z "$toolchain" ]]; then
+  bundle_version="$(codeql version --format=terse)" || fail "cannot determine CodeQL version; pass --toolchain VERSION"
+  case "$bundle_version" in
+    2.27.1) toolchain=1.97.0 ;;
+    2.27.5) toolchain=1.99.0 ;;
+    *) fail "unknown CodeQL version '$bundle_version'; pass --toolchain VERSION" ;;
+  esac
+fi
+[[ "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[[:alnum:]-]+)?$ ]] || fail "--toolchain must name a pinned Rust version"
 command -v rustup >/dev/null || fail "rustup is required on PATH to prepare Rust $toolchain"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -296,21 +311,23 @@ source_before="$(source_identity)" && [[ -n "$source_before" ]] \
 
 # Whether a run can be reused is a separate question from whether its sources
 # held still. The reuse key adds the query selector, the effective
-# configuration, the toolchain and CodeQL versions, and the environment that
-# configures CodeQL, Cargo or rustc, less what this script overrides. A passing
-# run records the key; an equal key later means the same database and SARIF, so
-# that run answers the invocation.
+# configuration, the toolchain version and selection mode, the CodeQL version,
+# and the environment that configures CodeQL, Cargo or rustc, less what this
+# script overrides. A passing run records the key; an equal key later means the
+# same database and SARIF, so that run answers the invocation.
 inputs_environment() {
   env -0 | { grep -zE '^(CODEQL_|RUSTFLAGS=|RUSTDOCFLAGS=|CARGO_(ENCODED_RUSTFLAGS=|BUILD_|PROFILE_|TARGET_|UNSTABLE_))' || [[ $? -eq 1 ]]; } \
     | { grep -zv '^CARGO_TARGET_DIR=' || [[ $? -eq 1 ]]; } | LC_ALL=C sort -z | sha256sum
 }
 
+toolchain_mode=default
+if [[ -n "$run_scoped_toolchain" ]]; then toolchain_mode=run-scoped; fi
 inputs=
 if [[ -e "$query" || -L "$query" ]]; then
   note "local query or suite path selected; referenced queries and imported libraries are not fingerprinted, so result reuse is disabled"
 elif codeql_version="$(codeql version --format=terse)" && environment_digest="$(inputs_environment)"; then
-  inputs="$(printf 'codeql-rust-local inputs 2\nquery %s\ntoolchain %s\ncodeql %s\nenvironment %s\n%s\nsources %s\n' \
-    "$query" "$toolchain" "$codeql_version" "$environment_digest" "$effective_config" "$source_before" \
+  inputs="$(printf 'codeql-rust-local inputs 3\nquery %s\ntoolchain %s\ntoolchain-mode %s\ncodeql %s\nenvironment %s\n%s\nsources %s\n' \
+    "$query" "$toolchain" "$toolchain_mode" "$codeql_version" "$environment_digest" "$effective_config" "$source_before" \
     | sha256sum | cut -d' ' -f1)" || inputs=
 fi
 if [[ -z "$inputs" ]]; then
@@ -330,7 +347,7 @@ elif [[ -z "$fresh" ]]; then
   done
   if [[ -n "$reusable" ]]; then
     echo "codeql-rust-local: run directory: $reusable" >&2
-    note "reusing the passing run in $reusable: its sources, configuration, query, toolchain and CodeQL version match this invocation byte for byte, so nothing was extracted or queried; pass --fresh to run again"
+    note "reusing the passing run in $reusable: its sources, configuration, query, toolchain, toolchain mode and CodeQL version match this invocation byte for byte, so nothing was extracted or queried; pass --fresh to run again"
     echo "codeql-rust-local: analysis completed; inspect rule and affected locations in $reusable/results.sarif"
     exit 0
   fi
@@ -446,15 +463,28 @@ use_cached_toolchain() {
   fi
 }
 
-: >"$run_dir/toolchain.log"
-if [[ -z "$cache_dir" ]] || ! use_cached_toolchain; then
-  note "host toolchain cache ${cache_dir:-(no HOME)} is unusable; installing Rust $toolchain for this run only"
+install_run_scoped_toolchain() {
   export RUSTUP_HOME="$run_dir/rustup"
-  mkdir -p "$RUSTUP_HOME"
+  mkdir -p "$RUSTUP_HOME" \
+    || fail "cannot prepare required Rust $toolchain with rust-src in $RUSTUP_HOME; no query was run (see $run_dir/toolchain.log)"
   if ! rustup_install; then
     cat "$run_dir/toolchain.log" >&2
     fail "cannot prepare required Rust $toolchain with rust-src in $RUSTUP_HOME; no query was run (see $run_dir/toolchain.log)"
   fi
+  if ! toolchain_is_pinned "$RUSTUP_HOME"; then
+    fail "rustup did not install Rust $toolchain with rust-src in $RUSTUP_HOME; no query was run (see $run_dir/toolchain.log)"
+  fi
+}
+
+: >"$run_dir/toolchain.log"
+if [[ -n "$run_scoped_toolchain" ]]; then
+  run_scoped_msg="run-scoped toolchain requested (--run-scoped-toolchain); installing Rust $toolchain with rust-src into $run_dir/rustup; host toolchain cache is unchanged"
+  echo "codeql-rust-local: $run_scoped_msg" >>"$run_dir/toolchain.log"
+  note "$run_scoped_msg"
+  install_run_scoped_toolchain
+elif [[ -z "$cache_dir" ]] || ! use_cached_toolchain; then
+  note "host toolchain cache ${cache_dir:-(no HOME)} is unusable; installing Rust $toolchain for this run only"
+  install_run_scoped_toolchain
 fi
 
 # CodeQL imports and evaluates on one thread unless told otherwise, which kept

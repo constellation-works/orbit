@@ -58,10 +58,8 @@
 }
 .split-layout.detail-overview:not(:has(> .detail-side)) { grid-template-columns: minmax(0, 1fr); }
 
-/* What needs the operator, above the tabs: a stopped landing, an uncertain
-   merge, invalidated authority. Empty slots take no room. */
-.task-attention-slot:empty,
-.delivery-progress-slot:empty { display: none; }
+/* What the delivery needs from the operator, above the other tabs. */
+.task-attention-slot:empty { display: none; }
 .task-attention {
   /* The icon belongs to the title row only: the title sits beside it while
      every row under it spans the full width, so body rows share the same
@@ -1187,6 +1185,8 @@
 /* Plan, execution summary and the other folded sections read as one group
    of disclosure rows, the chevron leading each. */
 .detail-disclosures { overflow: hidden; }
+/* Every section can be hidden, and then the card has nothing to frame. */
+.detail-disclosures:not(:has(> :not([hidden]))) { display: none; }
 .detail-disclosures > .field-block + .field-block { border-top: 1px solid var(--hair); }
 .detail-disclosures > .field-block > h4 {
   margin: 0;
@@ -2157,6 +2157,41 @@ input.field-editor-input {
   display: grid; justify-items: start; gap: var(--space-8);
   color: var(--fg-mute); font-size: var(--text-sm);
 }
+.decision-closed-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12);
+  color: var(--fg-soft);
+}
+.decision-closed-text { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.decision-resume-hint {
+  display: grid; gap: var(--space-4); min-width: 0;
+}
+.decision-resume-label {
+  color: var(--fg-dim); font-size: var(--text-xs); font-weight: 600;
+}
+.decision-resume-row {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-8); min-width: 0;
+}
+.decision-resume-row > code {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xs);
+  background: var(--bg-sunk);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+.decision-resume-row > .doctor-copy { flex: none; }
+.decision-resume-unavailable {
+  margin: 0;
+  color: var(--fg-soft);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.attention-dismiss-row { display: flex; align-items: center; gap: var(--space-8); }
 .decision-read-only { display: flex; align-items: center; gap: var(--space-6); color: var(--fg-mute); font-size: var(--text-sm); }
 .decision-pending .action-error { justify-self: stretch; margin: 0; font-family: var(--font-sans); }
 .decision-fields { display: grid; align-content: start; gap: var(--space-10); margin-top: var(--space-6); min-width: 0; }

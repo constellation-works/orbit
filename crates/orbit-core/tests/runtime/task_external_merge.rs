@@ -5,14 +5,19 @@
 
 mod auto_landing;
 #[cfg(unix)]
+mod awaiting_approval;
+#[cfg(unix)]
 mod base_ci_run;
 mod close_refusal;
+mod close_without_landing;
 mod landing_stop;
 mod manual_link;
 mod owed_evidence;
 #[cfg(unix)]
 mod pinned_source;
 mod pr_supersession;
+pub(crate) mod reopening;
+mod session_link;
 mod settlement_refusal;
 mod stopped_evidence;
 
@@ -103,7 +108,8 @@ crate::scenario_table!(
     a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command,
     a_claimed_shortfall_is_accepted_by_its_claim_recovery_not_refused_by_the_merge_path,
     a_revoked_handoff_owing_a_partial_to_the_merge_names_claim_recovery_first,
-    approving_a_task_held_for_unmet_criteria_reaches_done
+    approving_a_task_held_for_unmet_criteria_reaches_done,
+    merged_card_attention_items_name_their_pull_request_page
 );
 
 #[cfg(unix)]
@@ -120,7 +126,9 @@ crate::scenario_table!(
 
 crate::scenario_table!(
     stopped_handoff,
-    stopped_handoff_settles_a_deleted_branch_after_two_operator_updates
+    stopped_handoff_settles_a_deleted_branch_after_two_operator_updates,
+    stopped_handoff_verification_read_failures_stay_unexpected_execution_errors,
+    stopped_handoff_proven_branch_and_tree_differences_are_expected_mismatches
 );
 
 crate::scenario_table!(
@@ -2310,6 +2318,179 @@ fn approving_a_task_held_for_unmet_criteria_reaches_done() {
     fx.assert_done(&task, "operator approval");
 }
 
+fn merged_card_attention_items_name_their_pull_request_page() {
+    let query = |fx: &Fixture, kind: &str, task: &str| {
+        dispatch_tool(
+            &fx.runtime,
+            "orbit.attention",
+            json!({"kind": kind, "task": task}),
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            ToolSessionContext {
+                effective_capabilities: [McpCapability::Operator].into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .value
+    };
+    let attach_refs = |fx: &Fixture, task: &str, refs: Vec<ExternalRef>| {
+        EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                task,
+                TaskAutomationUpdate {
+                    external_refs: refs,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    let record_refusal = |fx: &Fixture, task: &str, pull_request: u64| {
+        let refusal = task::MergeSettlementRefusal {
+            code: task::MergeSettlementRefusalCode::UnmetCriteriaHeld,
+            pull_request,
+            head_sha: LAND_HEAD.into(),
+            merge_commit: Some(MERGE_COMMIT.into()),
+            reason: format!("PR #{pull_request} held for review: criterion 2 partial"),
+        };
+        append_history(
+            fx,
+            task,
+            task::MERGE_SETTLEMENT_REFUSED_EVENT,
+            serde_json::to_string(&refusal).unwrap(),
+        );
+    };
+
+    // Case 1: merge_settlement_refused populates pr_url for its own PR number
+    // and ignores a later non-PR external ref sharing the same numeric ID.
+    let fx = Fixture::new();
+    let matched = fx.add_task("Refused with PR URL", Review, &[]);
+    attach_refs(
+        &fx,
+        &matched,
+        vec![
+            ExternalRef::try_new(
+                "github-pr".into(),
+                "811".into(),
+                Some("https://forge.example/pull/811".into()),
+            )
+            .unwrap(),
+            ExternalRef::try_new(
+                "github-issue".into(),
+                "811".into(),
+                Some("https://forge.example/issues/811".into()),
+            )
+            .unwrap(),
+        ],
+    );
+    record_refusal(&fx, &matched, 811);
+    let resp = query(&fx, "merge_settlement_refused", &matched);
+    let item = &resp["items"][0];
+    assert_eq!(item["refs"]["pr_number"], "811", "{resp}");
+    assert_eq!(
+        item["refs"]["pr_url"], "https://forge.example/pull/811",
+        "{resp}"
+    );
+
+    // Case 2: merge_settlement_refused preserves the refusal's PR number and
+    // omits pr_url when only a different PR or a non-PR ref has a URL.
+    let mismatched = fx.add_task("Refused with other PR URL", Review, &[]);
+    attach_refs(
+        &fx,
+        &mismatched,
+        vec![
+            ExternalRef::try_new(
+                "github-issue".into(),
+                "811".into(),
+                Some("https://forge.example/issues/811".into()),
+            )
+            .unwrap(),
+            ExternalRef::try_new(
+                "github-pr".into(),
+                "999".into(),
+                Some("https://forge.example/pull/999".into()),
+            )
+            .unwrap(),
+        ],
+    );
+    record_refusal(&fx, &mismatched, 811);
+    let resp = query(&fx, "merge_settlement_refused", &mismatched);
+    let item = &resp["items"][0];
+    assert_eq!(item["refs"]["pr_number"], "811", "{resp}");
+    assert_eq!(item["refs"]["pr_url"], Value::Null, "{resp}");
+
+    // Case 3: unmet_criteria_held populates both pr_number and pr_url, ignoring
+    // a non-PR ref sharing the same numeric ID.
+    let held = fx.add_task("Held with PR URL", Review, &[]);
+    fx.report_partial_criterion(&held);
+    attach_refs(
+        &fx,
+        &held,
+        vec![
+            ExternalRef::try_new(
+                "github-pr".into(),
+                "812".into(),
+                Some("https://forge.example/pull/812".into()),
+            )
+            .unwrap(),
+            ExternalRef::try_new(
+                "github-issue".into(),
+                "812".into(),
+                Some("https://forge.example/issues/812".into()),
+            )
+            .unwrap(),
+        ],
+    );
+    append_history(
+        &fx,
+        &held,
+        UNMET_CRITERIA_HELD_EVENT,
+        "held for review: criterion 2 partial".into(),
+    );
+    let resp = query(&fx, "review_waiting", &held);
+    let item = &resp["items"][0];
+    assert_eq!(
+        item["detail"]["waiting_on"], "unmet_criteria_held",
+        "{resp}"
+    );
+    assert_eq!(item["refs"]["pr_number"], "812", "{resp}");
+    assert_eq!(
+        item["refs"]["pr_url"], "https://forge.example/pull/812",
+        "{resp}"
+    );
+
+    // Case 4: unmet_criteria_held omits non-http/https URLs while keeping pr_number.
+    let unsafe_url = fx.add_task("Held with unsafe URL", Review, &[]);
+    fx.report_partial_criterion(&unsafe_url);
+    attach_refs(
+        &fx,
+        &unsafe_url,
+        vec![
+            ExternalRef::try_new(
+                "github-pr".into(),
+                "813".into(),
+                Some("javascript:alert(1)".into()),
+            )
+            .unwrap(),
+        ],
+    );
+    append_history(
+        &fx,
+        &unsafe_url,
+        UNMET_CRITERIA_HELD_EVENT,
+        "held for review: criterion 2 partial".into(),
+    );
+    let resp = query(&fx, "review_waiting", &unsafe_url);
+    let item = &resp["items"][0];
+    assert_eq!(
+        item["detail"]["waiting_on"], "unmet_criteria_held",
+        "{resp}"
+    );
+    assert_eq!(item["refs"]["pr_number"], "813", "{resp}");
+    assert_eq!(item["refs"]["pr_url"], Value::Null, "{resp}");
+}
+
 fn clock_tick_forge_failure_does_not_fail_the_tick() {
     let fx = Fixture::new();
     let task = fx.add_task("Tick forge down", Blocked, &[621]);
@@ -2389,13 +2570,56 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
             let mut st = fx.forge.0.lock().unwrap();
             (st.recent[0].head_sha, st.recent[0].merge_commit) = (head.clone(), merge.clone());
         }
-        let result = fx.settle_all();
         if foreign {
+            use orbit_types::telemetry::AuditEventStatus;
+            use orbit_types::telemetry::incident::{FailureClass, classify_failure};
+
+            let (result, sweep_codes) = capture_sweep_refusal_codes(|| fx.settle_all());
             assert!(result.is_empty(), "foreign: settles nothing");
-            let error = fx.settle_err(&handoff.task, "foreign refuses");
-            assert!(error.contains("reconcile_review"), "{error}");
+            assert_eq!(
+                sweep_codes,
+                vec![(
+                    handoff.task.clone(),
+                    task::MergeSettlementRefusalCode::UnverifiedMergedHead
+                        .as_str()
+                        .to_string(),
+                )],
+                "sweep must still classify a proven mismatch as UnverifiedMergedHead"
+            );
+
+            let err = task::settle_externally_merged_task(&fx.runtime, &handoff.task)
+                .expect_err("foreign refuses");
+            let error = err.to_string();
+            assert!(
+                matches!(err, OrbitError::InvalidInput(_)),
+                "proven mismatch must return a typed input refusal: {err:?}"
+            );
+            assert_eq!(
+                classify_failure(
+                    "task settle-merged",
+                    AuditEventStatus::Failure,
+                    Some(&error),
+                ),
+                FailureClass::Expected,
+                "proven mismatch must classify as Expected: {error}"
+            );
+            assert_eq!(
+                error.matches("execution failed:").count(),
+                0,
+                "typed refusal should not carry execution failed: {error}"
+            );
+            has_all(
+                &error,
+                &[
+                    "reconcile_review is required",
+                    "is not a two-parent base merge of candidate",
+                ],
+                "foreign refusal names mismatch and recovery",
+            );
             review_handed_off(&fx, &handoff, "foreign stays review and handed off");
-            // Replay real refusal on a review task to exercise the public attention projection.
+            // Replay real refusal on an unclaimed review task to exercise the
+            // public attention projection (an active handed_off claim blocks
+            // unscoped history writes until ORB-40319 lands).
             let att = fx.add_task("Refusal projection", Review, &[]);
             let refusal = task::MergeSettlementRefusal {
                 code: task::MergeSettlementRefusalCode::UnverifiedMergedHead,
@@ -2442,6 +2666,7 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 "{item}"
             );
         } else {
+            let result = fx.settle_all();
             assert_eq!(result.len(), 1, "stopped settles one");
             fx.assert_done(&handoff.task, "stopped done");
             fx.assert_phase(&handoff.claim_id, Landed, "stopped landed");
@@ -2488,6 +2713,334 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 "legacy reader"
             );
         }
+    }
+}
+
+/// Capture `(task_id, code)` pairs logged by `orbit.core.external_merge`
+/// refusal warnings during a sweep.
+fn capture_sweep_refusal_codes<T>(run: impl FnOnce() -> T) -> (T, Vec<(String, String)>) {
+    use std::sync::{Arc, Mutex};
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::layer::{Context, Layer};
+    use tracing_subscriber::prelude::*;
+
+    #[derive(Default)]
+    struct Fields {
+        task_id: Option<String>,
+        code: Option<String>,
+    }
+
+    impl Visit for Fields {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            match field.name() {
+                "task_id" => self.task_id = Some(value.to_string()),
+                "code" => self.code = Some(value.to_string()),
+                _ => {}
+            }
+        }
+
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            let rendered = format!("{value:?}");
+            let trimmed = rendered.trim_matches('"');
+            match field.name() {
+                "task_id" if self.task_id.is_none() => self.task_id = Some(trimmed.to_string()),
+                "code" if self.code.is_none() => self.code = Some(trimmed.to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    struct Capture(Arc<Mutex<Vec<(String, String)>>>);
+
+    impl<S: tracing::Subscriber> Layer<S> for Capture {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            if event.metadata().target() != "orbit.core.external_merge" {
+                return;
+            }
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            if let (Some(task_id), Some(code)) = (fields.task_id, fields.code) {
+                self.0.lock().unwrap().push((task_id, code));
+            }
+        }
+    }
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Capture(Arc::clone(&captured)));
+    let result = tracing::subscriber::with_default(subscriber, run);
+    let codes = captured.lock().unwrap().clone();
+    (result, codes)
+}
+
+fn stopped_handoff_verification_read_failures_stay_unexpected_execution_errors() {
+    use orbit_types::telemetry::AuditEventStatus;
+    use orbit_types::telemetry::incident::{FailureClass, classify_failure};
+
+    const CFG: &str =
+        "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
+
+    let assert_unexpected_execution = |fx: &Fixture, handoff: &Handoff, case: &str| {
+        let err = task::settle_externally_merged_task(&fx.runtime, &handoff.task).expect_err(case);
+        let text = err.to_string();
+        assert!(
+            matches!(err, OrbitError::Execution(_)),
+            "{case}: read/fetch failure must remain Execution: {err:?}"
+        );
+        assert_eq!(
+            classify_failure("task settle-merged", AuditEventStatus::Failure, Some(&text)),
+            FailureClass::Unexpected,
+            "{case}: read/fetch failure must stay Unexpected: {text}"
+        );
+        assert_eq!(
+            text.matches("execution failed:").count(),
+            1,
+            "{case}: message must say execution failed at most once: {text}"
+        );
+        review_handed_off(fx, handoff, case);
+    };
+
+    // 1. Base-branch fetch failure (broken origin) stays Execution / Unexpected
+    //    and is not classified as UnverifiedMergedHead in the sweep.
+    {
+        let fx = Fixture::with_config(CFG);
+        let handoff = fx.handed_off(4941, Authority::Stopped);
+        let repo = fx.runtime.base().paths().repo_root.clone();
+        let missing_remote = fx._root.path().join("missing-remote.git");
+        settlement_git(
+            &repo,
+            &["remote", "add", "origin", missing_remote.to_str().unwrap()],
+        );
+        fx.merge(4941, &handoff.task, "alice", LANDING);
+        let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
+        assert!(settled.is_empty(), "broken origin: sweep empty");
+        assert!(
+            codes.is_empty(),
+            "broken origin must not emit UnverifiedMergedHead: {codes:?}"
+        );
+        assert_unexpected_execution(&fx, &handoff, "base fetch failure");
+    }
+
+    // 2. Missing PR head object on remote (head fetch yields nothing, so
+    //    rev-list cannot read the commit) stays Execution / Unexpected.
+    {
+        let fx = Fixture::with_config(CFG);
+        let handoff = fx.handed_off(4942, Authority::Stopped);
+        let repo = fx.runtime.base().paths().repo_root.clone();
+        let acc = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id).unwrap();
+        let cand = &acc.handoff.candidate;
+        let remote = fx._root.path().join("remote-no-head.git");
+        let rstr = remote.to_str().unwrap().to_string();
+        settlement_git(&repo, &["clone", "-q", "--bare", ".", &rstr]);
+        let base = commit_tree(
+            &remote,
+            &tree_of(&remote, LANDING),
+            &[LANDING],
+            "base advance",
+        );
+        update_ref(&remote, &format!("refs/heads/{LANDING}"), &base);
+        let tree = settlement_git(
+            &remote,
+            &["merge-tree", "--write-tree", &cand.candidate.commit, &base],
+        );
+        let head = commit_tree(
+            &remote,
+            &tree,
+            &[&cand.candidate.commit, &base],
+            "unfetched head",
+        );
+        let merge = commit_tree(
+            &remote,
+            &tree_of(&remote, &head),
+            &[LANDING],
+            "external merge",
+        );
+        update_ref(&remote, &format!("refs/heads/{LANDING}"), &merge);
+        // Delete the source branch and omit refs/pull/4942/head so the owner
+        // cannot fetch `head` while `origin/release-landing` still fetches.
+        settlement_git(
+            &remote,
+            &[
+                "update-ref",
+                "-d",
+                &format!("refs/heads/{}", cand.source_branch),
+            ],
+        );
+        settlement_git(&repo, &["remote", "add", "origin", &rstr]);
+        fx.merge(4942, &handoff.task, "alice", LANDING);
+        {
+            let mut st = fx.forge.0.lock().unwrap();
+            (st.recent[0].head_sha, st.recent[0].merge_commit) = (head, merge);
+        }
+        let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
+        assert!(settled.is_empty(), "unfetched head: sweep empty");
+        assert!(
+            codes.is_empty(),
+            "unfetched head must not emit UnverifiedMergedHead: {codes:?}"
+        );
+        assert_unexpected_execution(&fx, &handoff, "unfetched head read failure");
+    }
+
+    // 3. Forge read failure (forge unavailable, or incomplete forge merge
+    //    metadata with missing head/merge commit) stays Execution / Unexpected.
+    {
+        let fx = Fixture::with_config(CFG);
+        let handoff = fx.handed_off(4943, Authority::Stopped);
+        fx.merge(4943, &handoff.task, "alice", LANDING);
+
+        fx.set_forge_down(true);
+        assert_unexpected_execution(&fx, &handoff, "forge read error");
+        fx.set_forge_down(false);
+
+        {
+            let mut st = fx.forge.0.lock().unwrap();
+            st.recent[0].head_sha.clear();
+        }
+        let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
+        assert!(settled.is_empty(), "missing head_sha: sweep empty");
+        assert!(
+            codes.is_empty(),
+            "missing head_sha must not emit UnverifiedMergedHead: {codes:?}"
+        );
+        assert_unexpected_execution(&fx, &handoff, "forge missing head_sha");
+    }
+
+    // 4. A branch the forge did not report proves nothing. The settlement's own
+    //    delivery-naming gate precedes this, so ask the verifier directly.
+    {
+        let fx = Fixture::with_config(CFG);
+        let handoff = fx.handed_off(4944, Authority::Stopped);
+        let acc = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id).unwrap();
+        let cand = &acc.handoff.candidate;
+        let status = orbit_engine::PullRequestStatus::from_status_response(&json!({
+            "pull_request": {"number": 4944, "baseRefName": cand.base_branch}
+        }));
+        let unverified = orbit_engine::verify_handoff_pull_request_head(
+            fx.runtime.base().env(),
+            &fx.runtime.base().paths().repo_root,
+            cand,
+            &status,
+        )
+        .expect_err("unreported branch");
+        assert!(
+            matches!(
+                unverified,
+                orbit_engine::HandoffHeadVerificationError::Failed(_)
+            ),
+            "{unverified:?}"
+        );
+        has_all(
+            &unverified.to_string(),
+            &["execution failed:", "did not report headRefName"],
+            "unreported branch",
+        );
+    }
+
+    // 5. A failed ancestor read names the question it could not answer.
+    {
+        let fx = Fixture::with_config(CFG);
+        let handoff = fx.handed_off(4945, Authority::Stopped);
+        let repo = fx.runtime.base().paths().repo_root.clone();
+        let acc = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id).unwrap();
+        let cand = &acc.handoff.candidate;
+        settlement_git(
+            &repo,
+            &["update-ref", "-d", &format!("refs/heads/{LANDING}")],
+        );
+        fx.merge(4945, &handoff.task, "alice", LANDING);
+        fx.forge.0.lock().unwrap().recent[0].head_sha = cand.candidate.commit.clone();
+        let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
+        assert!(settled.is_empty() && codes.is_empty(), "{codes:?}");
+        assert_unexpected_execution(&fx, &handoff, "ancestor read failure");
+        has_all(
+            &fx.settle_err(&handoff.task, "ancestor read failure"),
+            &[&format!(
+                "accepted base {} cannot be verified on '{LANDING}'",
+                cand.base.commit
+            )],
+            "ancestor read names its check",
+        );
+    }
+}
+
+fn stopped_handoff_proven_branch_and_tree_differences_are_expected_mismatches() {
+    use orbit_types::telemetry::AuditEventStatus;
+    use orbit_types::telemetry::incident::{FailureClass, classify_failure};
+
+    const CFG: &str =
+        "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
+
+    for (number, case, difference) in [
+        (4951, "head branch", "pull request head branch is 'orbit/"),
+        (
+            4952,
+            "base branch",
+            "pull request base branch is 'release-landing', not the accepted",
+        ),
+        (4953, "candidate tree", "candidate commit"),
+        (4954, "base tree", "base commit"),
+    ] {
+        // A handoff accepted against another base than it lands on is the
+        // base difference the earlier landing-branch gate lets through.
+        let fx = match case {
+            "base branch" => Fixture::new(),
+            _ => Fixture::with_config(CFG),
+        };
+        let handoff = fx.handed_off(number, Authority::Stopped);
+        let repo = fx.runtime.base().paths().repo_root.clone();
+        let acc = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id).unwrap();
+        let cand = &acc.handoff.candidate;
+        let (head, base) = (&cand.candidate.commit, &cand.base.commit);
+        // Keep the commit id but read it with another tree than was accepted.
+        match case {
+            "candidate tree" => {
+                let other = commit_tree(&repo, &cand.base.tree, &[base], "other tree");
+                settlement_git(&repo, &["replace", head, &other]);
+            }
+            "base tree" => {
+                let other = commit_tree(&repo, &cand.candidate.tree, &[], "other tree");
+                settlement_git(&repo, &["replace", base, &other]);
+            }
+            _ => {}
+        }
+        let merge = commit_tree(&repo, &tree_of(&repo, head), &[base], "external merge");
+        update_ref(&repo, &format!("refs/heads/{LANDING}"), &merge);
+        fx.merge(number, &handoff.task, "alice", LANDING);
+        {
+            let mut st = fx.forge.0.lock().unwrap();
+            let pull = &mut st.recent[0];
+            (pull.head_sha, pull.merge_commit) = (head.clone(), merge);
+            if case == "head branch" {
+                // Still names the task, so the delivery-naming gate passes it.
+                pull.pull.head_branch = format!("orbit/{}-00000000", handoff.task);
+            }
+        }
+
+        let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
+        assert!(settled.is_empty(), "{case}: settles nothing");
+        assert_eq!(
+            codes,
+            vec![(
+                handoff.task.clone(),
+                task::MergeSettlementRefusalCode::UnverifiedMergedHead
+                    .as_str()
+                    .to_string(),
+            )],
+            "{case}"
+        );
+        let err = task::settle_externally_merged_task(&fx.runtime, &handoff.task).expect_err(case);
+        let text = err.to_string();
+        assert!(
+            matches!(err, OrbitError::InvalidInput(_)),
+            "{case}: {err:?}"
+        );
+        assert_eq!(
+            classify_failure("task settle-merged", AuditEventStatus::Failure, Some(&text)),
+            FailureClass::Expected,
+            "{case}: {text}"
+        );
+        has_all(&text, &["reconcile_review is required", difference], case);
+        has_none(&text, &["execution failed:"], case);
+        review_handed_off(&fx, &handoff, case);
     }
 }
 

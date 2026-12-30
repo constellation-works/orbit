@@ -10,6 +10,7 @@ use orbit_core::app::config::{
 use std::path::Path;
 
 use crate::command::{CommandOut, ExecuteCore};
+use crate::output::config;
 
 #[derive(Args)]
 pub struct ConfigSetArgs {
@@ -56,7 +57,7 @@ impl ExecuteCore for ConfigSetArgs {
             unreachable!("config set returned an unrelated outcome");
         };
         if let Some(request) = outcome.request.as_deref() {
-            return Ok(crate::output::config::set_requested_payload(
+            return Ok(config::set_requested_payload(
                 &self.key,
                 outcome.scope,
                 &outcome.path,
@@ -65,13 +66,7 @@ impl ExecuteCore for ConfigSetArgs {
             )
             .into());
         }
-        Ok(crate::output::config::set_payload(
-            &self.key,
-            outcome.scope,
-            &outcome.path,
-            &outcome.warnings,
-        )
-        .into())
+        Ok(config::set_payload(&self.key, outcome.scope, &outcome.path, &outcome.warnings).into())
     }
 }
 

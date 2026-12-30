@@ -4,11 +4,11 @@ use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::{
-    self, JobRun, PipelineState, RunCompletion, RunDeliveryObservation, is_claimed_run,
-    run_completion,
+    self, DeliveryRefusal, JobRun, PipelineState, RunCompletion, RunDeliveryObservation,
+    is_claimed_run, run_completion,
 };
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::TaskPort;
 #[cfg(unix)]
@@ -16,6 +16,7 @@ use crate::app::run::active_cancellation_request;
 use crate::app::run::delivery_attention;
 use crate::app::run::delivery_attention_map;
 use crate::app::run::escalation_triage_eligibility_json;
+use crate::app::run::footprint_held_adopted_source;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::handed_back_hold;
 use crate::app::run::held_refusal;
@@ -35,6 +36,7 @@ use crate::app::run::{RunOwnerLiveness, run_owner_liveness, running_run_has_veri
 use crate::app::task::{
     DeliveryAttentionRead, DeliveryCompletion, TaskPageRunReads, TaskRow, TaskRunReadPort,
 };
+use crate::runtime::run_input::carried_task_ids;
 
 impl TaskRunReadPort for TaskPort<'_> {
     fn observed_job_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {
@@ -115,7 +117,11 @@ impl TaskRunReadPort for TaskPort<'_> {
                 // whose read reports none required) reads as no blocker at
                 // all, which merged a held pull request before its CI ran.
                 needs_passed_check = true;
-                refusal.is_some_and(handed_back_hold)
+                // [`DeliveryRefusal::TaskHeld`]: the owner pass waits out the
+                // hold and then judges the pull request anew.
+                refusal.is_some_and(|refusal| {
+                    refusal == DeliveryRefusal::TaskHeld || handed_back_hold(refusal)
+                })
             }
             _ => false,
         };
@@ -147,6 +153,14 @@ impl TaskRunReadPort for TaskPort<'_> {
         Ok(live || authorized)
     }
 
+    fn delivery_run_task_ids(&self, task_id: &str) -> Result<BTreeSet<String>, OrbitError> {
+        let run = newest_delivery_run(self.0.stored(), task_id)?;
+        Ok(run
+            .and_then(|run| run.input)
+            .map(|input| carried_task_ids(&input).into_iter().collect())
+            .unwrap_or_default())
+    }
+
     fn pr_repairs_spent(
         &self,
         history: &[TaskHistoryEntry],
@@ -167,6 +181,18 @@ impl TaskRunReadPort for TaskPort<'_> {
         let Some(run) = jobs.get_job_run(run_id)? else {
             return Ok(None);
         };
+        let footprint_adopted = publisher.filter(|id| *id != run_id).is_some_and(|pub_id| {
+            footprint_held_adopted_source(self.0.host(), &run)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(pub_id)
+        });
+        let expected_newest = if footprint_adopted {
+            run_id
+        } else {
+            publisher.unwrap_or(run_id)
+        };
         // One indexed row per delivery job, including stopped successors
         // whose submission never changed the task's run binding.
         for job in workflow::DELIVERY_LEAF_JOBS {
@@ -181,7 +207,7 @@ impl TaskRunReadPort for TaskPort<'_> {
             if (*job == workflow::TASK_PR_PIPELINE_JOB && newest.is_empty())
                 || newest
                     .first()
-                    .is_some_and(|latest| latest.run_id != publisher.unwrap_or(run_id))
+                    .is_some_and(|latest| latest.run_id != expected_newest)
             {
                 return Ok(None);
             }

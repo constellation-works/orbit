@@ -1,10 +1,10 @@
 //! Read-only publication proof for recovery, desktop review and settlement.
 
-use orbit_types::workflow::{RunCompletion, is_claimed_run, run_completion};
-
-use super::observation::{
-    authenticated_checkpoint, auto_fix_advanced_head, republished_by_own_recovery,
+use orbit_types::workflow::{
+    RunCompletion, is_claimed_run, pr_auto_fix_head_chain, run_completion,
 };
+
+use super::observation::{authenticated_checkpoint, republished_by_own_recovery};
 use super::*;
 use crate::app::run::TaskPort;
 use crate::app::run::get_job_run_backend;
@@ -82,25 +82,46 @@ pub(crate) fn stopped_native_settlement_proof(
         return Ok(None);
     };
     let backlog = task.status == TaskStatus::Backlog;
-    if source.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
-        || source
-            .executed_on
-            .as_ref()
-            .is_none_or(|origin| origin.machine_id != machine.machine_id)
-        || source.input.as_ref().is_none_or(|input| {
-            (!backlog && run_completion(input) != Some(RunCompletion::Done))
-                || is_claimed_run(input)
-                || carried_task_ids(input) != BTreeSet::from([task.id.clone()])
-        })
-        || rt
-            .stored()
-            .stores()
-            .jobs()
-            .local_pull_for_run(run_id)?
-            .is_some()
-    {
+    let owner_local_single_task =
+        |run: &JobRun, check_completion: bool| -> Result<bool, OrbitError> {
+            Ok(run.job_id == orbit_types::workflow::TASK_PR_PIPELINE_JOB
+                && run
+                    .executed_on
+                    .as_ref()
+                    .is_some_and(|origin| origin.machine_id == machine.machine_id)
+                && run.input.as_ref().is_some_and(|input| {
+                    (!check_completion || run_completion(input) == Some(RunCompletion::Done))
+                        && !is_claimed_run(input)
+                        && carried_task_ids(input) == BTreeSet::from([task.id.clone()])
+                })
+                && rt
+                    .stored()
+                    .stores()
+                    .jobs()
+                    .local_pull_for_run(&run.run_id)?
+                    .is_none())
+        };
+    if !owner_local_single_task(&source, !backlog)? {
         return Ok(None);
     }
+    // A backlog task whose resumed delivery stopped held on a busy deferred
+    // footprint published nothing of its own; authenticate the preserved
+    // owner publication it adopted [ORB-24993].
+    let (run_id, source, adopted_through_footprint) = if backlog
+        && let Some(adopted_id) =
+            published_owner::footprint_held_adopted_source(rt.host(), &source)?
+    {
+        let Some(adopted) = get_job_run_backend(rt.stored(), &adopted_id)? else {
+            return Ok(None);
+        };
+        if !owner_local_single_task(&adopted, false)? {
+            return Ok(None);
+        }
+        (adopted_id, adopted, true)
+    } else {
+        (run_id.to_string(), source, false)
+    };
+    let run_id = run_id.as_str();
     let Some(state) = read_run_state(rt.stored(), run_id)?.filter(|state| {
         state
             .pipeline
@@ -136,28 +157,44 @@ pub(crate) fn stopped_native_settlement_proof(
     // task bound to `run_id`, yet its auto-fix pushes and its own
     // final-recovery republication are Orbit's publication of this pull
     // request [ORB-34198]. Judge the newest one through its lineage.
-    let (source, state, lineage) = match TaskPort(rt).newest_held_completion_retry(task, run_id)? {
-        Some((retry, lineage))
-            if retry.input.as_ref().is_some_and(|input| {
-                (backlog || run_completion(input) == Some(RunCompletion::Done))
-                    && !is_claimed_run(input)
-            }) && rt
-                .stored()
-                .stores()
-                .jobs()
-                .local_pull_for_run(&retry.run_id)?
-                .is_none() =>
+    let (source, state, lineage) = if adopted_through_footprint {
+        let lineage = if published_owner::held_for_review_decision(&source)
+            && let Some(owner_id) = state
+                .pipeline
+                .get("worktree")
+                .and_then(|worktree| worktree.get("job_run_id"))
+                .and_then(Value::as_str)
+                .filter(|owner| *owner != run_id)
         {
-            let retry_state = read_run_state(rt.stored(), &retry.run_id)?
-                .ok_or_else(|| refuse("held completion retry checkpoints missing"))?;
-            if retry_state.run_id != retry.run_id || retry_state.job_id != retry.job_id {
-                return Err(refuse(
-                    "publication does not belong to a stopped native delivery",
-                ));
+            held_completion_retry_lineage(rt.stored(), &source, task, Some(owner_id))?
+        } else {
+            None
+        };
+        (source, state, lineage)
+    } else {
+        match TaskPort(rt).newest_held_completion_retry(task, run_id)? {
+            Some((retry, lineage))
+                if retry.input.as_ref().is_some_and(|input| {
+                    (backlog || run_completion(input) == Some(RunCompletion::Done))
+                        && !is_claimed_run(input)
+                }) && rt
+                    .stored()
+                    .stores()
+                    .jobs()
+                    .local_pull_for_run(&retry.run_id)?
+                    .is_none() =>
+            {
+                let retry_state = read_run_state(rt.stored(), &retry.run_id)?
+                    .ok_or_else(|| refuse("held completion retry checkpoints missing"))?;
+                if retry_state.run_id != retry.run_id || retry_state.job_id != retry.job_id {
+                    return Err(refuse(
+                        "publication does not belong to a stopped native delivery",
+                    ));
+                }
+                (retry, retry_state, Some(lineage))
             }
-            (retry, retry_state, Some(lineage))
+            _ => (source, state, None),
         }
-        _ => (source, state, None),
     };
     let run_id = source.run_id.as_str();
     if let Some(digest) = state
@@ -407,8 +444,10 @@ pub(super) fn authenticate_publication_chain_with(
     let single_source = [source_id.to_string()];
     let push_lineage = held_retry_lineage.unwrap_or(&single_source);
     let history = task::given_or_read_history(rt.stored(), task_id, history)?;
-    let advanced = auto_fix_advanced_head(&history, push_lineage, number, head)?;
-    let head = advanced.as_str();
+    let chain = pr_auto_fix_head_chain(&history, number, head, |run_id| {
+        push_lineage.iter().any(|id| id == run_id)
+    })?;
+    let head = chain.last().map_or(head, String::as_str);
     // An incomplete before-landing review's failure handoff may have
     // pushed the reviewer's commit onto that head [ORB-25671]. Follow
     // only the push its own receipt attests; the remote, the pull request

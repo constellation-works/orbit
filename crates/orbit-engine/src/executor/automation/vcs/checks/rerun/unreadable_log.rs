@@ -141,7 +141,7 @@ pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironmen
     let now_ms = now_ms()?;
     match host.admit_ci_rerun(tasks, None, &plan, now_ms)? {
         CiRerunAdmission::Reserved => {
-            match send_reserved_rerun(host, workspace, tasks, None, pr, &plan, deadline_ms)? {
+            match send_reserved_rerun(host, workspace, tasks, None, &plan, deadline_ms, 1)? {
                 RerunSend::Answered => Ok(Some(CiRerunStep::Acted {
                     plan: Box::new(plan),
                     answered: true,

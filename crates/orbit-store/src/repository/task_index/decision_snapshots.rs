@@ -3,9 +3,11 @@
 
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::{is_lock_busy_sqlite_error, sqlite_store_error};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use std::collections::BTreeMap;
 
+use super::listing::{ID_CHUNK, push_placeholders};
 use super::partition_id::validate_partition_id;
 use super::store::TaskRegistryStore;
 use crate::contract::TaskDecisionSnapshot;
@@ -22,24 +24,30 @@ impl TaskRegistryStore {
             return Ok(BTreeMap::new());
         }
         let conn = self.read()?;
-        let mut stmt = conn.prepare_cached(
-            "SELECT s.task_id, s.snapshot FROM task_decision_snapshots s
-             JOIN task_bundle_bindings b ON b.task_id = s.task_id AND b.workspace_id = s.workspace_id
-             WHERE s.workspace_id = ?1",
-        ).map_err(sqlite_store_error)?;
-        let rows = stmt
-            .query_map([&partition_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(sqlite_store_error)?;
         let mut snapshots = BTreeMap::new();
-        for row in rows {
-            let (id, payload) = row.map_err(sqlite_store_error)?;
-            if let Ok(snapshot) = serde_json::from_str::<TaskDecisionSnapshot>(&payload)
-                && snapshot.task_id == id
-            {
-                snapshots.insert(id, snapshot);
-            }
+        collect_snapshots(&conn, "", &[Value::Text(partition_id)], &mut snapshots)?;
+        Ok(snapshots)
+    }
+
+    /// [`Self::task_decision_snapshots`] of the listed `ids` alone, by key.
+    pub(crate) fn task_decision_snapshots_for(
+        &self,
+        partition_id: &str,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, TaskDecisionSnapshot>, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        if self.db.ledger_version() < 3 {
+            return Ok(BTreeMap::new());
+        }
+        let conn = self.read()?;
+        let mut snapshots = BTreeMap::new();
+        for chunk in ids.chunks(ID_CHUNK) {
+            let mut listed = String::from(" AND s.task_id IN (");
+            push_placeholders(&mut listed, chunk.len());
+            listed.push(')');
+            let mut values = vec![Value::Text(partition_id.clone())];
+            values.extend(chunk.iter().cloned().map(Value::Text));
+            collect_snapshots(&conn, &listed, &values, &mut snapshots)?;
         }
         Ok(snapshots)
     }
@@ -100,13 +108,22 @@ impl TaskRegistryStore {
                      VALUES (?1, ?2, ?3) ON CONFLICT(request_id, task_id) DO UPDATE SET workspace_id = excluded.workspace_id",
                 ).map_err(sqlite_store_error)?;
                 for record in records {
-                    let payload = serde_json::to_string(record).map_err(|error| OrbitError::Store(error.to_string()))?;
-                    if upsert.execute(params![record.task_id, partition_id, payload]).map_err(sqlite_store_error)? == 0 {
+                    let payload = serde_json::to_string(record)
+                        .map_err(|error| OrbitError::Store(error.to_string()))?;
+                    if upsert
+                        .execute(params![record.task_id, partition_id, payload])
+                        .map_err(sqlite_store_error)?
+                        == 0
+                    {
                         continue;
                     }
-                    clear.execute(params![record.task_id, partition_id]).map_err(sqlite_store_error)?;
+                    clear
+                        .execute(params![record.task_id, partition_id])
+                        .map_err(sqlite_store_error)?;
                     for request in &record.requests {
-                        owner.execute(params![request.id, record.task_id, partition_id]).map_err(sqlite_store_error)?;
+                        owner
+                            .execute(params![request.id, record.task_id, partition_id])
+                            .map_err(sqlite_store_error)?;
                     }
                 }
             }
@@ -114,4 +131,35 @@ impl TaskRegistryStore {
             Ok(true)
         })
     }
+}
+
+/// Add the decodable snapshots of one partition that `listed` keeps. `values`
+/// binds the partition first, then what `listed` names.
+fn collect_snapshots(
+    conn: &Connection,
+    listed: &str,
+    values: &[Value],
+    snapshots: &mut BTreeMap<String, TaskDecisionSnapshot>,
+) -> Result<(), OrbitError> {
+    let mut stmt = conn
+        .prepare_cached(&format!(
+            "SELECT s.task_id, s.snapshot FROM task_decision_snapshots s
+             JOIN task_bundle_bindings b ON b.task_id = s.task_id AND b.workspace_id = s.workspace_id
+             WHERE s.workspace_id = ?{listed}"
+        ))
+        .map_err(sqlite_store_error)?;
+    let rows = stmt
+        .query_map(params_from_iter(values.iter()), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(sqlite_store_error)?;
+    for row in rows {
+        let (id, payload) = row.map_err(sqlite_store_error)?;
+        if let Ok(snapshot) = serde_json::from_str::<TaskDecisionSnapshot>(&payload)
+            && snapshot.task_id == id
+        {
+            snapshots.insert(id, snapshot);
+        }
+    }
+    Ok(())
 }

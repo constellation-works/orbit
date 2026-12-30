@@ -15,6 +15,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::paths::{CLOCK_HOLD, validated_generation_record_path, validated_generation_root};
+use crate::fs::io;
 use crate::text::floor_char_boundary;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
@@ -147,7 +148,7 @@ pub fn finish_clock_generation_hold(
 /// changing the record.
 pub fn clock_generation_hold(root: &Path) -> Result<Option<ClockGenerationHold>, OrbitError> {
     let path = validated_generation_record_path(root, CLOCK_HOLD)?;
-    let file = match crate::fs::io::open_read_only_no_follow(&path) {
+    let file = match io::open_read_only_no_follow(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(OrbitError::Io(format!("open clock hold record: {error}"))),
@@ -282,7 +283,7 @@ fn with_clock_hold<T>(
     let path = validated_generation_root(root)?.join(CLOCK_HOLD);
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
-    let mut file = crate::fs::io::open_private_file(&path, &mut options)
+    let mut file = io::open_private_file(&path, &mut options)
         .map_err(|error| OrbitError::Io(format!("open clock hold record: {error}")))?;
     FileExt::lock_exclusive(&file)
         .map_err(|error| OrbitError::Io(format!("lock clock hold record: {error}")))?;
@@ -298,7 +299,7 @@ fn with_clock_hold<T>(
         .map_err(|error| OrbitError::Io(format!("write clock hold record: {error}")))?;
     file.set_len(encoded.len() as u64)
         .map_err(|error| OrbitError::Io(format!("truncate clock hold record: {error}")))?;
-    crate::fs::io::sync_file_data(&file)
+    io::sync_file_data(&file)
         .map_err(|error| OrbitError::Io(format!("sync clock hold record: {error}")))?;
     Ok(result)
 }

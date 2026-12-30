@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{create_new_private_file, create_private_dir_all};
+#[cfg(unix)]
+use crate::fs::path;
 
 /// Set to `1` to make durability syncs no-ops in a debug build's test run.
 ///
@@ -294,7 +296,7 @@ pub fn write_private_bytes_beneath(
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
 
-    if !crate::fs::path::is_single_path_component(name) {
+    if !path::is_single_path_component(name) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "scratch artifact must be a single file name",

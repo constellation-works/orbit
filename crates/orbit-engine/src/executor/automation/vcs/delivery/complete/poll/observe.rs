@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use super::context::PollContext;
+use super::red_base_watch::{HoldPoll, RedBaseHold};
 use super::state::{DispatchFlow, ObserveFlow, ObservedPoll, PollDriver, RecoveryFlow};
 use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{CompletionPollWait, HostEnvironment, Recovery, ReviewGate, RunLifecycle};
@@ -26,7 +27,9 @@ use crate::executor::automation::vcs::delivery::complete::reviewed::{
 use crate::executor::automation::vcs::delivery::gate::{
     BlockedCheckWait, checked_pr_state, hold_for_owed_hosted_checks,
 };
+use crate::executor::automation::vcs::delivery::poll_cadence::PendingPollObservation;
 use crate::executor::automation::vcs::delivery::workflow_failure;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::StatusQuery;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{
@@ -69,10 +72,30 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         &mut self,
         base_red_reason: Option<&str>,
     ) -> Result<(), OrbitError> {
+        self.wait_unless_changed(base_red_reason, None)
+    }
+
+    /// [`Self::wait_for_next_poll`], waiting longer while `seen` stays what
+    /// the previous poll saw.
+    fn wait_unless_changed(
+        &mut self,
+        base_red_reason: Option<&str>,
+        seen: Option<&PendingPollObservation>,
+    ) -> Result<(), OrbitError> {
         if let Some(error) = self.expired(base_red_reason) {
             return Err(error);
         }
-        self.budget.sleep_poll();
+        // The reread cap only applies while the completion can still read in
+        // full. A reread at or past the deadline is no cap: a capped sleep is
+        // cut short of the deadline, so a sub-second cut can never land on the
+        // deadline with its last partial second uncharged.
+        let limit_ms = match (base_red_reason, self.checks.red_base_hold.as_ref()) {
+            (Some(_), Some(hold)) if hold.reread_at_ms() < self.budget.deadline_ms => {
+                Some(hold.reread_at_ms().saturating_sub(now_ms()?))
+            }
+            _ => None,
+        };
+        self.budget.sleep_unless_changed(seen, limit_ms);
         if let Some(error) = self.expired(base_red_reason) {
             return Err(error);
         }
@@ -81,12 +104,16 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
 
     /// Offer an operator the exact candidate during a check wait. The
     /// synchronous hook returns only after the worker can poll safely again.
-    fn wait_for_pending_checks(&mut self, status: &PullRequestStatus) -> Result<(), OrbitError>
+    fn wait_for_pending_checks(
+        &mut self,
+        status: &PullRequestStatus,
+        seen: Option<&PendingPollObservation>,
+    ) -> Result<(), OrbitError>
     where
         H: Recovery,
     {
         let [task_id] = self.scope.task_ids else {
-            return self.wait_for_next_poll(None);
+            return self.wait_unless_changed(None, seen);
         };
         let (
             Some(run_id),
@@ -104,7 +131,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             self.pin.base(),
         )
         else {
-            return self.wait_for_next_poll(None);
+            return self.wait_unless_changed(None, seen);
         };
         if status.number != Some(pr_number)
             || status.state.as_deref() != Some("OPEN")
@@ -129,11 +156,11 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 ),
             });
         }
-        if self.scope.watch_only
-            || self.merge.requested()
-            || status.auto_merge_enabled != Some(false)
-        {
+        if self.merge.requested() {
             return self.wait_for_next_poll(None);
+        }
+        if self.scope.watch_only || status.auto_merge_enabled != Some(false) {
+            return self.wait_unless_changed(None, seen);
         }
         if let Some(error) = self.expired(None) {
             return Err(error);
@@ -148,7 +175,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 head_sha,
                 base_branch,
             },
-            &mut || self.budget.sleep_poll(),
+            &mut || self.budget.sleep_unless_changed(seen, None),
         )?;
         if self.merge.operator_merge_pending {
             self.checks.pending_check_wait = None;
@@ -463,7 +490,9 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
     /// A commit's check runs can only justify another wait while the PR is
     /// still open on the same candidate. They cannot report a merge, closure
     /// or retargeting, even if the original check never finishes.
-    fn poll_pending_check_runs(&mut self) -> Result<Option<PullRequestStatus>, OrbitError>
+    fn poll_pending_check_runs(
+        &mut self,
+    ) -> Result<Option<(PullRequestStatus, PendingPollObservation)>, OrbitError>
     where
         H: RunLifecycle + HostEnvironment,
     {
@@ -495,7 +524,8 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             self.budget.observation_budget(),
         ) {
             Ok(runs) if matches!(target.assess(&runs), PendingChecksVerdict::Pending) => {
-                Ok(Some(status))
+                let seen = PendingPollObservation::from_check_runs(&target.head_sha, &runs);
+                Ok(Some((status, seen)))
             }
             Ok(_) => Ok(None),
             Err(error)
@@ -532,22 +562,51 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
     {
         loop {
-            if let Some(status) = self.poll_pending_check_runs()? {
-                self.wait_for_pending_checks(&status)?;
+            if let Some((status, seen)) = self.poll_pending_check_runs()? {
+                self.wait_for_pending_checks(&status, Some(&seen))?;
                 continue;
             }
-            let status = self.read_poll_status()?;
-            if self.merge.operator_merge_pending
-                && !matches!(
-                    classify_pr_state(&status),
-                    PrMergeState::Merged | PrMergeState::Closed | PrMergeState::Contradictory(_)
-                )
-            {
-                self.pin
-                    .ensure_pinned_candidate(&status, self.scope.pr_number)?;
-                self.wait_for_next_poll(None)?;
-                continue;
-            }
+            let (status, sight) = match self.poll_red_base_hold()? {
+                HoldPoll::Unchanged { reason, seen } => {
+                    self.wait_unless_changed(Some(&reason), Some(&seen))?;
+                    continue;
+                }
+                HoldPoll::ReadFull { status, sight } => {
+                    self.checks.red_base_hold = None;
+                    let status = match status {
+                        Some(status) => *status,
+                        None => self.read_poll_status()?,
+                    };
+                    (status, sight)
+                }
+                HoldPoll::Inactive => {
+                    let status = self.read_poll_status()?;
+                    if self.merge.operator_merge_pending
+                        && !matches!(
+                            classify_pr_state(&status),
+                            PrMergeState::Merged
+                                | PrMergeState::Closed
+                                | PrMergeState::Contradictory(_)
+                        )
+                    {
+                        self.pin
+                            .ensure_pinned_candidate(&status, self.scope.pr_number)?;
+                        self.wait_for_next_poll(None)?;
+                        continue;
+                    }
+                    // Look before the full read, so the evidence is never older
+                    // than the sight a later poll compares with.
+                    let sight = self.red_base_sight(&status);
+                    if let Some((reason, seen)) =
+                        self.unchanged_red_base(&status, sight.as_ref())?
+                    {
+                        self.wait_unless_changed(Some(&reason), Some(&seen))?;
+                        continue;
+                    }
+                    self.checks.red_base_hold = None;
+                    (status, sight)
+                }
+            };
             let mut observed = match self.observe_poll(status)? {
                 ObserveFlow::ContinuePoll => continue,
                 ObserveFlow::Ready(observed) => *observed,
@@ -570,6 +629,9 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                     .pending_check_target(&observed.status, &owed)
             })
             .flatten();
+            let hold_observation = sight.as_ref().map(|sight| {
+                PendingPollObservation::from_status(&observed.status, Some(sight.tip.clone()), &[])
+            });
             match self.dispatch_state(observed)? {
                 DispatchFlow::ContinuePoll => {
                     self.checks.pending_check_wait = None;
@@ -580,10 +642,14 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                     self.checks.pending_check_wait = (!self.merge.requested())
                         .then_some(next_pending_wait)
                         .flatten();
-                    self.wait_for_pending_checks(&status)?;
+                    self.wait_for_pending_checks(&status, None)?;
                 }
                 DispatchFlow::WaitPoll(base_red_reason) => {
                     self.checks.pending_check_wait = None;
+                    self.checks.red_base_hold = base_red_reason
+                        .clone()
+                        .map(|reason| RedBaseHold::new(reason, sight, hold_observation))
+                        .transpose()?;
                     self.wait_for_next_poll(base_red_reason.as_deref())?;
                 }
             }

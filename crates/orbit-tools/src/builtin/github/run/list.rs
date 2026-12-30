@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 
+use crate::builtin::github;
 use crate::builtin::github::{push_optional_flag, require_string_if_present, tool_param};
 use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
 
@@ -79,7 +80,7 @@ crate::builtin::github::gh_tool! {
     execution_kind: ReadOnly;
     request: |ctx, input| {
         build_exec_request(input)
-            .map(|request| crate::builtin::github::in_tool_workspace(request, ctx))
+            .map(|request| github::in_tool_workspace(request, ctx))
     }
     response: |_ctx, input, result| {
         if let Some(error) = workflow_resolution_error(input, result) {
@@ -87,7 +88,7 @@ crate::builtin::github::gh_tool! {
         }
         check_exec_result(result, "gh run list")?;
 
-        let runs = crate::builtin::github::parse_gh_json(&result.stdout, "gh run list")?;
+        let runs = github::parse_gh_json(&result.stdout, "gh run list")?;
         let runs: Vec<Value> = runs
             .as_array()
             .map(|entries| entries.iter().map(project_run).collect())
@@ -193,20 +194,13 @@ pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
     push_optional_flag(&mut args, input, "event", "--event")?;
     push_optional_flag(&mut args, input, "created", "--created")?;
     push_optional_flag(&mut args, input, "commit", "--commit")?;
-    crate::builtin::github::push_repo_flag(&mut args, input)?;
+    github::push_repo_flag(&mut args, input)?;
     args.push("--limit".to_string());
-    args.push(
-        crate::builtin::github::bounded_limit(input, "limit", DEFAULT_LIMIT, MAX_LIMIT)?
-            .to_string(),
-    );
+    args.push(github::bounded_limit(input, "limit", DEFAULT_LIMIT, MAX_LIMIT)?.to_string());
     args.push("--json".to_string());
     args.push(RUN_LIST_FIELDS.to_string());
 
-    Ok(crate::builtin::github::gh_exec_request(
-        args,
-        None,
-        TIMEOUT_DEFAULT_MS,
-    ))
+    Ok(github::gh_exec_request(args, None, TIMEOUT_DEFAULT_MS))
 }
 
 /// Reshape one `gh run list` entry into the tool's own field names.

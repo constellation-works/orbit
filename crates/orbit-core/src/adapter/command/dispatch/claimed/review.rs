@@ -262,7 +262,7 @@ pub(super) fn execute_brokered(
     if tool == PUT {
         owner::accept_task_fields(object, &["id", "path", "content_base64", "model"])?;
     } else {
-        owner::accept_task_fields(object, &["id", "path", "model"])?;
+        owner::accept_artifact_get_fields(object)?;
     }
     require_claimed_task(object, binding)?;
     if tool == PUT && path != REVIEW_REPORT_ARTIFACT {

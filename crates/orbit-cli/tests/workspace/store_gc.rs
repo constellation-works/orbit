@@ -226,6 +226,36 @@ fn audit_retention_plans_then_prunes_rows_and_unreferenced_blobs() {
     );
     assert!(paths.iter().all(|path| path.is_file()));
 
+    let audit_pty = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "audit"],
+        false,
+        true,
+        false,
+    );
+    assert!(
+        audit_pty.contains("Nothing was removed.")
+            && audit_pty.contains("2 unreferenced blobs")
+            && audit_pty.contains(" UTC")
+            && audit_pty.contains("orbit gc audit --confirm"),
+        "{audit_pty}"
+    );
+    // A one-off window is repeated in the printed apply command, so running
+    // it applies the window this plan previewed.
+    let windowed_audit = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "audit", "--older-than-days", "30"],
+        false,
+        true,
+        false,
+    );
+    assert!(
+        windowed_audit.contains("orbit gc audit --older-than-days 30 --confirm"),
+        "{windowed_audit}"
+    );
+
     fixture
         .orbit()
         .args(["gc", "audit", "--apply", "--json"])
@@ -274,6 +304,18 @@ fn audit_retention_plans_then_prunes_rows_and_unreferenced_blobs() {
     let again = fixture.json(&["gc", "audit", "--apply", "--json"]);
     assert_eq!(again["tables"][1]["rows_removed"], 0);
     assert_eq!(again["blobs"]["removed"], 0);
+    let applied_pty = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "audit", "--apply"],
+        true,
+        false,
+        false,
+    );
+    assert!(
+        applied_pty.contains("Nothing was removed.") && applied_pty.contains(" UTC"),
+        "{applied_pty}"
+    );
     fixture
         .orbit()
         .args(["gc", "audit", "--older-than-days", "0"])
@@ -287,7 +329,7 @@ fn audit_retention_plans_then_prunes_rows_and_unreferenced_blobs() {
     let output = fixture
         .orbit()
         .env("ORBIT_OPERATOR", "1")
-        .args(["job", "run", "store_gc_pipeline", "--wait", "--json"])
+        .args(["run", "job", "store_gc_pipeline", "--wait", "--json"])
         .output()
         .unwrap();
     let completed: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -316,7 +358,7 @@ fn audit_retention_plans_then_prunes_rows_and_unreferenced_blobs() {
     fixture
         .orbit()
         .env("ORBIT_OPERATOR", "1")
-        .args(["job", "run", "store_gc_pipeline", "--wait", "--json"])
+        .args(["run", "job", "store_gc_pipeline", "--wait", "--json"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("crew 'missing' is not defined"));
@@ -375,6 +417,35 @@ fn run_retention_drops_terminal_state_and_keeps_run_history() {
     assert_eq!(plan["runs"], 1, "only the old finished run");
     assert!(plan["state_bytes"].as_u64().unwrap() >= 2048);
     assert_eq!(fixture.count("SELECT COUNT(*) FROM job_run_states"), 3);
+
+    let runs_pty = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "runs"],
+        false,
+        true,
+        false,
+    );
+    assert!(
+        runs_pty.contains("Nothing was removed.")
+            && runs_pty.contains("1 terminal run state")
+            && runs_pty.contains("KiB")
+            && runs_pty.contains(" UTC")
+            && runs_pty.contains("orbit gc runs --confirm"),
+        "{runs_pty}"
+    );
+    let windowed_runs = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "runs", "--older-than-days", "180"],
+        false,
+        true,
+        false,
+    );
+    assert!(
+        windowed_runs.contains("orbit gc runs --older-than-days 180 --confirm"),
+        "{windowed_runs}"
+    );
 
     let applied = fixture.json(&["gc", "runs", "--apply", "--json"]);
     assert_eq!(applied["runs_archived"], 1);
@@ -622,8 +693,43 @@ fn journal_retention_plans_then_prunes_applied_rows() {
         .clone();
     let text = String::from_utf8(text).unwrap();
     assert!(
-        text.contains("rows=3") && !text.contains("commit-") && !text.contains("ORB-9000"),
+        text.contains("3 applied journal rows")
+            && text.contains("Nothing was removed.")
+            && text.contains("orbit gc journal --confirm")
+            && !text.contains("commit-")
+            && !text.contains("ORB-9000"),
         "the report names counts, not ids: {text}"
+    );
+    let journal_pty = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "journal"],
+        false,
+        true,
+        false,
+    );
+    assert!(
+        journal_pty.contains("3 applied journal rows")
+            && journal_pty.contains("KiB")
+            && journal_pty.contains(" UTC")
+            && !journal_pty.contains("commit-")
+            && !journal_pty.contains("ORB-9000"),
+        "{journal_pty}"
+    );
+    // The 35-day preview selects one row; its printed apply command must name
+    // the same window, not the configured 14 days.
+    let windowed_journal = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "journal", "--older-than-days", "35"],
+        false,
+        true,
+        false,
+    );
+    assert!(
+        windowed_journal.contains("1 applied journal row")
+            && windowed_journal.contains("orbit gc journal --older-than-days 35 --confirm"),
+        "{windowed_journal}"
     );
 
     fixture
@@ -834,6 +940,179 @@ fn legacy_workspace_rows_are_counted_and_removed_without_touching_registered_one
             "registered-old",
         ]
     );
+}
+
+fn orbit_process(work: &Path, home: &Path, args: &[&str], operator: bool) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command
+        .current_dir(work)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("RUST_LOG", "off")
+        .env("TERM", "xterm-256color")
+        .env_remove("COLUMNS")
+        .env_remove("NO_COLOR")
+        .env_remove("ORBIT_FORMAT")
+        .args(args);
+    if operator {
+        command.env("ORBIT_OPERATOR", "1");
+    }
+    command
+}
+
+fn run_on_pty(work: &Path, home: &Path, args: &[&str], operator: bool, columns: u16) -> String {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    use std::process::Stdio;
+
+    let mut master = -1;
+    let mut slave = -1;
+    let mut size = libc::winsize {
+        ws_row: 24,
+        ws_col: columns,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: openpty initializes both descriptors on success; the pointers
+    // are valid. macOS declares the winsize parameter as *mut and Linux as
+    // *const, and a *mut satisfies both.
+    let rc = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(size),
+        )
+    };
+    assert_eq!(rc, 0, "openpty: {}", std::io::Error::last_os_error());
+    // SAFETY: successful openpty returned owned, distinct file descriptors.
+    let mut master = unsafe { fs::File::from_raw_fd(master) };
+    // SAFETY: slave is the other owned end of the same openpty pair.
+    let slave = unsafe { fs::File::from_raw_fd(slave) };
+
+    let mut command = orbit_process(work, home, args, operator);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(slave))
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("spawn orbit on pty");
+    drop(command);
+    let mut stdout = Vec::new();
+    if let Err(error) = master.read_to_end(&mut stdout) {
+        // Linux PTY masters signal closure with EIO; other Unix systems return EOF.
+        assert_eq!(error.raw_os_error(), Some(libc::EIO), "read pty: {error}");
+    }
+    let status = child.wait().expect("wait for orbit on pty");
+    let mut stderr = Vec::new();
+    child
+        .stderr
+        .take()
+        .expect("captured stderr")
+        .read_to_end(&mut stderr)
+        .expect("read orbit stderr");
+    assert!(
+        status.success(),
+        "{args:?} on a {columns}-column terminal failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr),
+    );
+    String::from_utf8(stdout).expect("utf-8 pty stdout")
+}
+
+/// Run a GC report command on a PTY at one terminal width, assert width
+/// wrapping (paths excepted) and readable output without raw key=value tokens
+/// or full RFC 3339 timestamps, and return the flattened text.
+pub(super) fn assert_gc_pty_at_width(
+    work: &Path,
+    home: &Path,
+    args: &[&str],
+    operator: bool,
+    expect_confirm: bool,
+    allow_paths: bool,
+    columns: u16,
+) -> String {
+    let rfc3339 = regex::Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}").unwrap();
+    let output = run_on_pty(work, home, args, operator, columns).replace("\r\n", "\n");
+    for line in output.lines() {
+        if allow_paths && line.trim_start().starts_with('/') {
+            continue;
+        }
+        assert!(
+            line.chars().count() <= usize::from(columns),
+            "{args:?} line exceeded {columns} columns ({}): {line:?}\n{output}",
+            line.chars().count(),
+        );
+    }
+    assert!(
+        !rfc3339.is_match(&output),
+        "{args:?} printed a raw RFC 3339 timestamp:\n{output}"
+    );
+    for forbidden in [
+        "mode=plan",
+        "mode=confirm",
+        "mode=apply",
+        "table=",
+        "scope=",
+        "rows_removed=",
+        "bytes_reclaimable=",
+        "bytes_reclaimed=",
+        "store_bytes=",
+        "freelist_bytes=",
+        "audit_reservations",
+        "audit_events",
+        "v2_audit_events",
+        "caller_reports",
+        "job_run_states",
+        "task_commit_journal",
+        "run_resource_minutes",
+        "host_resource_minutes",
+        "admission_forecasts",
+        "backlog_forecasts",
+    ] {
+        assert!(
+            !output.contains(forbidden),
+            "{args:?} leaked raw token {forbidden:?}:\n{output}"
+        );
+    }
+    assert_eq!(
+        output.contains("--confirm"),
+        expect_confirm,
+        "{args:?} --confirm presence mismatch:\n{output}"
+    );
+    output.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Run a GC report command on a PTY at 60, 80 and 120 columns, assert width
+/// wrapping (paths excepted) and readable output without raw key=value tokens
+/// or full RFC 3339 timestamps, and return the flattened 80-column text.
+pub(super) fn assert_gc_pty(
+    work: &Path,
+    home: &Path,
+    args: &[&str],
+    operator: bool,
+    expect_confirm: bool,
+    allow_paths: bool,
+) -> String {
+    let mut at_80 = String::new();
+    for columns in [60u16, 80, 120] {
+        let flat = assert_gc_pty_at_width(
+            work,
+            home,
+            args,
+            operator,
+            expect_confirm,
+            allow_paths,
+            columns,
+        );
+        if columns == 80 {
+            at_80 = flat;
+        }
+    }
+    at_80
 }
 
 fn find_check<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {

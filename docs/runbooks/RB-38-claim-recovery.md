@@ -1,7 +1,7 @@
 ---
 id: RB-38-claim-recovery
 type: runbook
-summary: Recover a stuck or interrupted distributed drain claim: list claims on the owner, resolve a refused claimed-run resume, a dead leaf and its pull request, or an interrupted review.
+summary: "Recover a stuck or interrupted distributed drain claim: list claims on the owner, resolve a refused claimed-run resume, a dead leaf and its pull request, or an interrupted review."
 reader: "an operator whose follower claim is stuck, whose leaf died, or whose claimed run refuses to resume"
 question: "how do I inspect a claim and recover it by hand?"
 tags: [operations, distributed-drain, multi-host, recovery]
@@ -77,6 +77,7 @@ These outcomes are held, not failed:
 | `upgrade_paused` | A `transient` settlement whose leaf recorded `upgrade_quiesce`. |
 | `delivery_hold` | An `environment` settlement whose leaf recorded `delivery_stale_branch` or `no_diff_expected_changed`. |
 | `provider_limit_hold` | A `provider` release with `provider_unavailable` evidence and a recorded `provider_limit` root code. |
+| `provider_unavailable_hold` | A `provider` release with `provider_unavailable` evidence and no `provider_limit` root code. Incompatible kinds or classes, absent typed evidence, and legacy records without a settlement record stay counted as failures. |
 | `git_object_link_hold` | A `transient` release whose leaf recorded `git_object_link_escape`: the executor's Git object store has an external hard link. The claim is released, and the pull drain stops claiming on that host for the rest of its window. |
 | `baseline_red` | A `release` with `failure_class: baseline_red` and `evidence: baseline_red`. The base is red, and the owner holds the task until it passes. |
 | `complete_no_diff` | A failed `candidate` settlement with `evidence: final_recovery` whose owning task history recorded an owner-verified `final_recovery_completed` transition for the claim's bound leaf run id (`reason: final_recovery_completed`). |
@@ -227,11 +228,13 @@ Deliberate recovery is operator-driven. Do not admit a second attempt by shippin
 1. Inspect the claim, run, branch, and any PR or local candidate.
 2. Reconcile an uncertain merge intent **before** reassignment. Database revocation cannot cancel a request already sent to GitHub.
 3. Revoke the old claim, invalidate pending landing authority, release only that reservation, and choose the task transition in one authorized recovery. Use either route:
-   - On the owner's dashboard, use **Recover claim** and pick the target status. The picker lists only valid targets, and `done` only when the task meets the ordinary completion gates.
+   - On the owner's dashboard, use **End this attempt** and pick the target status. The picker lists only valid targets, and `done` only when the task meets the ordinary completion gates.
    - Or run the operator command `orbit task recover-claim <claim-id> --phase <phase> --status blocked --reason <reason> --request <key>`. The operator tool is `orbit.task.recover` action `recover_claim`.
 4. A sleeping worker that returns receives `stale_claim`. Its local compute and an in-flight GitHub write cannot be undone. Its old candidate cannot become authoritative.
 
 The target status is `blocked` to diagnose, `backlog` to retry, or another status the task lifecycle allows from where the claim holds the task (`review`, `done`, `archived`, `rejected`, `someday`).
+
+`done` also needs a landing: a landing record, a merged linked pull request, or a commit on the landing branch that names the task. If the task lands nothing, recover the claim to `review`, then run `orbit task update <task-id> --status done --lands-nothing <reason>`.
 
 Both routes require a reason and the phase you were shown. They refuse if the claim moved on or the target is not allowed, naming the rule. They replay when the same request key is resubmitted with the same input.
 

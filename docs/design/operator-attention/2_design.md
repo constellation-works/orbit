@@ -2,7 +2,7 @@
 title: Operator Attention — Design
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-20
+updated_date: 2026-12-28
 last_validated: 2026-12-05
 status: Draft
 feature: operator-attention
@@ -145,6 +145,45 @@ reads the same feed.
   orchestrator or on-call session (skill docs are edited under
   `crates/orbit-core/assets/skills/` and synced, per the workspace guide).
 
+### Which entries wait for the operator
+
+Every item says who it waits for in `awaits`: `operator`, `agent` or `held`. **For you** reads
+the `operator` items alone. An item waits for the operator when:
+
+- settling it needs operator authority, or a decision for the operator is open on it;
+- a person must act outside Orbit, such as a sign-in or a host no one serves;
+- a host condition asks for a sign-in (`detail.sign_in_needed`) or leaves work standing
+  (`detail.work_stopped`), below;
+- Orbit cannot classify it. A gap in a read that cannot be judged counts the same way.
+
+Otherwise an agent or Orbit settles it, or someone holds it on purpose. The rule for each kind is
+in [attention-item](./specs/attention-item.md#who-an-item-waits-for).
+
+A host warning that needs nobody stays in the attention list with `awaits: agent` and on
+**Health**; **For you** neither lists nor counts it. Work stands still when:
+
+| Host condition | Work stands still |
+|---|---|
+| a doctor check | it errors, or it is `pull-protocol` (the pull drain ended on a protocol skew) or `pull-settlements` (nothing delivers them on a timer) |
+| a host that could not be read | it owns a workspace the read covers |
+| a host on another build | it and this host are owner and follower of a covered workspace, and they do not report the same pull protocol |
+
+The transport does not type an SSH sign-in failure apart from a host that is down, and the rule
+never reads the words of a reason. Such a host that owns nothing is not listed on **For you**,
+though the page still names it as not answering.
+
+A read that selects `awaits` also says what it left to the others: `others.by_kind` counts them,
+and `others.incidents` carries the open incident notices. The dashboard passes `awaits` through
+`GET /api/attention` and reads up to the largest public page, 500. When even that cuts,
+`counts.cut_places` names the workspaces or hosts of the items left out. A host that predates
+`awaits` refuses the tool input, so the federated aggregator never sends it there and filters the
+merged items itself. An older dashboard ignores the query and returns every item, which **For you**
+filters.
+
+A `decision_open` item about a proposal carries `detail.listed_start` with the task's `version` when
+one answer for several proposals would start it now. The list's own conditions decide that
+(`may_start_in_a_list`), and they are read again when the answer is given.
+
 ## 5. Configuration
 
 The bounds below were an `[attention]` table of optional keys. [ORB-22808] fixed each at its
@@ -159,7 +198,7 @@ default; the keys were deprecated and ignored until 2026-12-08 and are now ordin
 | `ci_cache_seconds` | `60` | Provider-read cache per workspace |
 | `source_timeout_seconds` | `10` | Per-source read bound |
 | `fanout_budget_seconds` | `20` | Outer deadline for a cross-host call |
-| `per_workspace_item_cap` | `200` | Items kept per workspace |
+| `per_workspace_item_cap` | `200` | Items kept per workspace; a candidate read also retains operator items past position 200 up to the workspace's first 200 operator items overall |
 
 The eight former keys are now fixed constants in code (for example `ATTENTION_CURSOR_TTL_HOURS` in `crates/orbit-common/src/governance/attention/cursor.rs` and the `ATTENTION_*` constants in `crates/orbit-core/src/app/attention/query.rs`); [ORB-22808] left each key deprecated and ignored until 2026-12-08; they are now ordinary unknown settings. No setting is changed by querying attention, and there is no supported `attention.<key>` readback of an effective value.
 
@@ -170,7 +209,7 @@ counts as a condition; those are code and spec, so two operators' lists mean the
 
 ## 6. Slices
 
-[ORB-21164] designed the feed and filed its slices. Each slice ships a usable feed. Daniel dropped the session hook; [ORB-21165] is archived and is not a dependency or deliverable. Dependencies run top to bottom. Task ids are in Task
+[ORB-21164] designed the feed and filed its slices. Each slice ships a usable feed. The owner dropped the session hook; [ORB-21165] is archived and is not a dependency or deliverable. Dependencies run top to bottom. Task ids are in Task
 References below; all four implementation tasks are done.
 
 1. **Done — tool, CLI, filters and cursor over the task-level kinds** ([ORB-21168]). Item types and schema;

@@ -15,13 +15,13 @@ tags: [explore-brief, task-pilot, task-artifacts, explore, implement-prompt]
 
 # Scope: explore briefs from task-pilot
 
-Retired in [ORB-22805] (2026-11-07): Daniel removed the explore brief while simplifying Orbit's
+Retired in [ORB-22805] (2026-11-07): the owner removed the explore brief while simplifying Orbit's
 configuration. The pilot no longer returns a brief, no implement dispatch receives one, and the
 brief-accuracy endpoint is gone. `workflow.explore_brief.*` loads with a deprecation warning and is
 ignored until 2026-12-07. Stored `explore-brief.json` artifacts and `activity.explore_brief_applied`
 audit rows stay readable. The text below is the record of the design as it stood.
 
-Status: building. Designed in [ORB-18363]. Direction approved by Daniel on 2026-10-25. S1 is
+Status: building. Designed in [ORB-18363]. Direction approved by the owner on 2026-10-25. S1 is
 implemented: the dashboard map landed ([ORB-18463]). S2 is implemented: the pilot
 produces and stores briefs in shadow ([ORB-18539]). S3 is implemented: owner runs receive a
 fresh or drifted brief ([ORB-18540]). S4 captures the current brief and its pilot policy at
@@ -390,7 +390,7 @@ The trial runs three arms in parallel over the same period, next to the explore-
 cell the readout draws a conclusion for. Cells below that are shown and marked, but not
 concluded. The trial runs until every arm reaches its minimum or for four weeks, whichever
 comes first. If an arm is short at four weeks, the readout says so and concludes nothing for
-it. **Adoption bar,** proposed for Daniel to confirm: in the `medium` and `hard` cells, the
+it. **Adoption bar,** proposed for the owner to confirm: in the `medium` and `hard` cells, the
 brief arm's median implement-only tokens per task is at least 15% below control, its
 all-invocation median is lower too, and its delivery pass rate is no more than 5 points below
 control. Meeting the bar makes `tags = []` (every task) the recommended setting, which is a
@@ -458,7 +458,7 @@ config change only.
    building, or do they stay excluded?
 4. **Pilot partition size for brief tasks?** If phase 2 shows timeouts or slow partitions,
    either cap brief-requested tasks at two per partition or raise the pilot timeout for them.
-   Which does Daniel prefer?
+   Which does the owner prefer?
 5. **Adoption bar?** Is 15% fewer implement tokens with no more than a 5-point pass-rate loss
    the right bar?
 

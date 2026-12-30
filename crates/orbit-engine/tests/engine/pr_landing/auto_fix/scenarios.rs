@@ -2,6 +2,8 @@
 
 #[path = "publication_lease.rs"]
 mod publication_lease;
+#[path = "red_base_wait.rs"]
+mod red_base_wait;
 
 use orbit_engine::HostEnvironment;
 use orbit_types::workflow::{
@@ -6460,6 +6462,52 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
                 assert_eq!(repair_attempts(&host).len(), 1, "{case}");
                 assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
             }
+        },
+    );
+}
+
+/// The failed-head policy read goes unread. A quota refusal keeps its local
+/// hold, an answer that cannot be read stays held as inconclusive, and only a
+/// permission or credential refusal stops unheld.
+#[test]
+fn auto_fix_required_policy_read_preserves_quota_hold() {
+    auto_fix_table(
+        "auto_fix::auto_fix_required_policy_read_preserves_quota_hold",
+        "quota permission credential eof invalid_json truncated",
+        |case, row| {
+            let (fx, host) = failed_checks_without_prerequisite(row);
+            host.script("required_check_refusal", json!({"at": 4, "kind": case}));
+            let error = action(&host, "pr_complete", &auto_fix_input(&fx)).unwrap_err();
+            match case {
+                "quota" => {
+                    let hold = error
+                        .private_vcs_failure()
+                        .and_then(|failure| failure.read_throttle.as_ref())
+                        .and_then(|throttle| throttle.local_core_hold.as_ref())
+                        .expect("local quota hold must survive auto-fix");
+                    assert_eq!(hold.reset_epoch_seconds, 12345);
+                    assert_eq!(
+                        hold.fallback,
+                        Some(DeliveryRefusal::ForgeObservationUnavailable)
+                    );
+                }
+                "permission" | "credential" => {
+                    assert!(matches!(error, OrbitError::Execution(_)), "{case}: {error}");
+                }
+                _ => assert!(
+                    matches!(
+                        error,
+                        OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::CheckEvidenceInconclusive,
+                            ..
+                        }
+                    ),
+                    "{case}: {error:?}"
+                ),
+            }
+            assert!(error.to_string().contains("auto_fix_stopped"), "{error}");
+            assert!(repair_attempts(&host).is_empty());
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
         },
     );
 }

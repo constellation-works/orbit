@@ -14,6 +14,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
+use crate::git_repo::SeededRepo;
+
 #[test]
 fn workspace_init_seeds_a_loadable_state_task_pilot_bound_to_this_host() {
     let temp = tempdir().expect("tempdir");
@@ -22,7 +24,7 @@ fn workspace_init_seeds_a_loadable_state_task_pilot_bound_to_this_host() {
     let root = temp.path().join("root");
     fs::create_dir_all(&home).expect("create home");
     fs::create_dir_all(&repo).expect("create repo");
-    crate::git_repo::SeededRepo::new(&repo)
+    SeededRepo::new(&repo)
         .branch("trunk")
         .readme("# state seed test\n")
         .build();

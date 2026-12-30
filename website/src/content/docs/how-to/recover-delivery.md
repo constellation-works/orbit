@@ -345,6 +345,7 @@ not failed.
 | `delivery_check_runs_absent` | The head reported no workflow run for five minutes, after one automatic re-request of checks. Confirm the forge runs workflows, then start the checks by hand or push a new head. |
 | `delivery_completion_budget_expired` | The completion deadline passed with the pull request unmerged. Check the forge: forge auto-merge that was already enabled, or another actor, may have merged it since; completion newly requests no auto-merge. |
 | `delivery_merge_in_progress` | GitHub already has a merge in flight. Check the pull request and do not send another merge. |
+| `delivery_task_held` | A task of the delivery is held, or could not be read directly before the merge. Release the hold. A delivery of one task through a pull request, or an accepted handoff, then goes on by itself. A person finishes any other delivery: review and merge the pull request (then run `git fetch`) or the local run's branch, move a local delivery's task to `review`, and run `orbit task update <task-id> --approve` for each task. |
 | `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge before it was sent. |
 | `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` | Check or pull request status could not be read conclusively. |
 | `delivery_runner_or_network` | A failed job's log shows the runner or the network failed, not the candidate. No repair runs. The next auto-fix pass rereads the job. |
@@ -354,13 +355,23 @@ not failed.
 | `delivery_source_repair_decision`, `review_budget_exhausted` | A published candidate needs an operator decision: inspect source repair or discard the candidate, or reset the spent review budget. |
 
 Resolve the named refusal before you start a new delivery attempt. Generic
-`orbit job resume <run>` works only for `delivery_forge_observation_unavailable`,
-`delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
+`orbit job resume <run>` works only for `delivery_forge_observation_unavailable`
+(except for an explicit source-repair run, whose authority covers one attempt
+only), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
 `base_chase_exhausted`, and a local `review_budget_exhausted` after a
-review reset; the other holds do not enable it. An `--auto-fix` drain pass or
-the dashboard's **Fix PR** hands several of these back to completion on its own
-once a fresh read clears them. A stopped owner landing follows its own rules;
-see [Stopped owner landings](#stopped-owner-landings).
+review reset; the other holds do not enable it. For a completion hold after a
+declined local `core` quota record, the reason names the reset and stores no
+quota record: an ordinary local publication resumes with
+`orbit job resume <run>` after the reset, while an explicit source-repair run
+refuses generic resume (and replaying its `request_key` returns the stopped
+run). After the reset, inspect the held source-repair run and submit a new
+explicit request if it published a new head, review and merge the pull request
+and run `orbit task settle-merged <task-id>`, or discard it with
+`orbit task update <task-id> --status backlog --discard-candidate`. An
+`--auto-fix` drain pass or the dashboard's **Fix PR** hands several of these
+back to completion on its own once a fresh read clears them. A stopped owner
+landing follows its own rules; see
+[Stopped owner landings](#stopped-owner-landings).
 
 For the full detail and the codes not listed here, see
 [validation holds and failure handling](https://github.com/constellation-works/orbit/blob/main/docs/config/30-validation-holds.md).
@@ -368,9 +379,10 @@ For the full detail and the codes not listed here, see
 ### Stopped owner landings
 
 The owner sweep retries a stopped owner landing without an operator only when
-the stop records a typed `waiting_gate` and that gate has cleared. Any other
-stop waits for an operator, even when the forge is green now. A stop recorded
-before the gate field existed has none, so it waits too.
+the stop records a typed `waiting_gate`, that gate has cleared, and no expired
+bounding base-update reservation parks the pull request. Any other stop waits
+for an operator, even when the forge is green now. A stop recorded before the
+gate field existed has none, so it waits too.
 
 The sweep retries a stop only when all of these hold:
 
@@ -385,12 +397,25 @@ The sweep retries a stop only when all of these hold:
   opens attempts 2 to 4: at most three retries. Each retry waits at least 60
   seconds after attempt 1 stops, 120 seconds after attempt 2 stops, and 240
   seconds after attempt 3 stops.
+- **No expired bounding base-update reservation parks the pull request.** A
+  persisted base-update reservation that bounds later attempts (such as
+  `absent_emission`; inherited and `auto_fix_landed` / `base_inherited_refresh`
+  reservations keep their own retry rules) keeps its original absolute
+  deadline. Once that deadline passes, or when the reservation history cannot
+  be read, the sweep skips waiting-gate retries regardless of which
+  `waiting_gate` the stop recorded. The one exception is a pull request whose
+  readable forge status shows it merged at a head past the reserved head: the
+  sweep can still open a readback attempt to verify and settle that delivery.
+  An unmerged pull request or a merge of the unchanged reserved head stays
+  parked in `review` with its attempt and automatic retry budget intact;
+  inspect the pull request and reservation before explicit recovery with
+  `orbit task recover-claim`.
 - **A fresh forge read clears the gate.** The read only observes and changes
   nothing on the forge. It checks the gate the stop recorded, so a green forge
   alone releases no other stop. Once the gate clears, the landing job still
   rechecks the candidate and every gate before it merges.
 
-Explicit retries count toward the same three. **Retry landing** and
+Explicit retries count toward the same three. **Try landing again** and
 `orbit task retry-handoff` each open the next attempt, and the sweep stops once
 attempt 4 exists. An explicit retry from attempt 1 therefore leaves the sweep
 two retries. An explicit retry stays available after the sweep's retries are
@@ -398,7 +423,7 @@ spent.
 
 For any other stop, such as a conflict, a candidate failure or a review refusal,
 the sweep does not retry. Resolve the cause the stop names, then retry with
-**Retry landing** or `orbit task retry-handoff`. The retry names the attempt,
+**Try landing again** or `orbit task retry-handoff`. The retry names the attempt,
 candidate and base commits accepted for that handoff. The request must match
 that exact stopped attempt and those immutable commit pins. Before reserving the
 retry, Orbit reads the pull request's current forge head again. That head may
@@ -407,7 +432,140 @@ verifies that each merge is clean and contains no source changes, it can resume
 the same accepted handoff with the original pins. The landing attempt still
 runs every check again. If the current head includes unreviewed source changes,
 repair and validate them, then create a fresh handoff. Use the same retry route
-for a waiting stop once its retries are spent, or to run it sooner.
+for a waiting stop once its retries are spent, or to run it sooner. An expired
+bounding reservation keeps its original deadline, so use the inspection and
+`orbit task recover-claim` recovery path above instead of expecting a retry to
+clear it.
+
+### Review budgets, baseline dispositions, and revoked handoffs
+
+Three operator-only decisions sit behind a stopped delivery. Run them on the
+task's owner workspace with trusted operator authority; a managed run is
+refused. Each records an audited reason, so name the evidence you relied on,
+not just the outcome you want.
+
+**Reset a spent review budget.** Use this when a delivery stops with
+`review_budget_exhausted` (see [Delivery refusals](#delivery-refusals)) and
+the candidate still deserves a fresh review attempt, but its review lineage
+has spent the budget captured for it. Copy the exact lineage key from the
+refusal or the review manifest; the task must belong to that lineage.
+
+```bash
+TASK_ID='task-id-from-review-refusal'
+LINEAGE_KEY='exact-lineage-key-from-refusal-or-manifest'
+REASON='Why this lineage gets a renewed budget'
+orbit task review-reset "$TASK_ID" --lineage "$LINEAGE_KEY" --reason "$REASON"
+```
+
+The reset closes any open review attempt without a verdict, records the
+decision with the previous budget and consumption, preserves every earlier
+attempt, and zeroes the consumption of that one lineage. By default the
+renewed budget is the budget captured for the lineage. Add
+`--adopt-configured-budget` only when you deliberately want the current
+configured limits instead:
+
+```bash
+TASK_ID='task-id-from-review-refusal'
+LINEAGE_KEY='exact-lineage-key-from-refusal-or-manifest'
+REASON='Adopt the configured review limits'
+orbit task review-reset "$TASK_ID" --lineage "$LINEAGE_KEY" \
+  --reason "$REASON" --adopt-configured-budget
+```
+
+Resetting approves nothing and touches no other lineage. After a local
+`review_budget_exhausted` hold, the held run resumes with
+`orbit job resume <run>` once the reset is recorded. A lost reply has no replay
+key. If the task has a settled review projection for this lineage, the task
+show reads the current ledger's remaining budget:
+
+```bash
+TASK_ID='task-id-from-review-refusal'
+orbit task show "$TASK_ID" --json | jq '.review | {lineage_key, remaining, attempts}'
+```
+
+Confirm the `lineage_key` matches and the remaining budget is restored. The
+projection is absent until review evidence exists, so it cannot confirm every
+reset. If it is absent or the outcome is still unclear, the CLI cannot confirm
+the decision. Keep the run held and have the owner verify the ledger before
+deciding whether to retry: a second successful call appends another audited
+decision and resets the lineage again.
+
+**Accept a baseline failure during reconciliation.** Use this only inside a
+review reconciliation that is already waiting for a baseline disposition —
+for a recovered follower delivery whose pull request merged, first run
+`inspect` and `submit`, then read the outcome (see
+[Attention](/how-to/attention/), which names the same steps for an
+unverified merged head). `status` returns the reconciliation record. Its
+`record.outcome.commands` lists the baseline failures originally awaiting
+disposition, while `record.dispositions[].command` lists failures already
+disposed. After one of several failures is accepted, subtract those disposed
+command values from the original list to see what remains; the status record
+keeps the original list intact.
+
+```bash
+TASK_ID='task-id-from-the-reconciliation'
+RECONCILIATION_ID='reconciliation-id-from-status'
+orbit task reconcile-review status "$TASK_ID" --reconciliation "$RECONCILIATION_ID"
+```
+
+Choose a command from `record.outcome.commands` that is not already in
+`record.dispositions[].command`:
+
+```bash
+TASK_ID='task-id-from-the-reconciliation'
+RECONCILIATION_ID='reconciliation-id-from-status'
+COMMAND='exact command from record.outcome.commands'
+REMEDIATION_COMMIT='full-remediation-commit'
+REASON='Why this pre-existing failure is accepted'
+orbit task reconcile-review accept-baseline "$TASK_ID" \
+  --reconciliation "$RECONCILIATION_ID" --command "$COMMAND" \
+  --remediation "$REMEDIATION_COMMIT" --reason "$REASON"
+```
+
+The command must be one the reconciliation is waiting on, with its failure
+recorded as reproduced on the base. The remediation must be a commit Orbit
+can read in the owner checkout, on the landing branch, that contains the
+commit the provider reports the pull request landed as — for a squash
+landing that is the landed commit, not the pull request head — and is not
+already part of the merged head. Orbit reruns the same command at that
+remediation. If it passes, the disposition is recorded with your reason;
+if it fails, no disposition is recorded, and the failed check and its log
+stay on the reconciliation for you to inspect before landing a fix and
+naming its commit. When every waiting command is disposed, the
+reconciliation is accepted with disposition and the task can complete from
+review; validation of the merged head itself stays recorded as incomplete.
+Repeating the same command with the same remediation returns the recorded
+disposition, while a different remediation for an already disposed command
+is refused. If the reconciliation predates binding the landed commit, or
+the delivery changed since it was observed, submit a new reconciliation
+with a new request key and dispose its failures instead.
+
+**Revoke an accepted handoff.** Use this when an accepted follower handoff
+must no longer be allowed to land — its pending landing authority is
+cancelled before any landing job acts on it. Name the accepted handoff and
+the exact candidate and base commits it was accepted with, plus a durable
+request key:
+
+```bash
+HANDOFF_ID='accepted-handoff-id'
+CANDIDATE_COMMIT='full-candidate-commit'
+BASE_COMMIT='full-base-commit'
+REASON='Why landing authority is withdrawn'
+REQUEST_KEY='operator-chosen-durable-key'
+orbit task revoke-handoff "$HANDOFF_ID" --candidate "$CANDIDATE_COMMIT" \
+  --base "$BASE_COMMIT" --reason "$REASON" --request "$REQUEST_KEY"
+```
+
+The expected commits must match the accepted handoff; a mismatch is refused
+rather than revoking a different handoff. An unresolved merge intent must be
+reconciled first, and a handoff whose landing already completed is refused,
+not revoked after the fact. A successful revocation invalidates that
+handoff's completion authority and leaves the task in `review` — the owner
+sweep never retries a revoked handoff. It does not by itself move the task
+or settle the claim; use `orbit task recover-claim` for that (see
+[Stop, cancel, and settle](/how-to/distributed-drain/#stop-cancel-and-settle)).
+Reuse the same request key with the same inputs to replay the revocation
+after a lost reply.
 
 ## If the blocked task offers Approve and land
 
@@ -586,9 +744,24 @@ delivery. Until you link yours, `orbit task settle-merged` refuses with
    Leave out `--status review` when the task is already `blocked` or
    `in-progress`. `--delivery-head` takes the full 40-character commit.
 
-Only an operator can link a pull request. Run the command yourself, or use an
-MCP session the operator started with operator authority. Agent sessions,
-managed runs and automation are refused.
+By default, only an operator can link a pull request. Run the command
+yourself, or use an MCP session the operator started with operator authority
+that identifies its agent. Managed runs, follower workers, routines, plugin
+backends, automation, unattributed callers, and — by default — agent sessions
+are refused.
+
+When the operator turns on
+[`machine.delivery.agent_link`](https://github.com/constellation-works/orbit/blob/main/docs/config/02-machine.md#let-agent-sessions-link-pull-requests)
+on the task's owning host (`false` by default; only the operator's own
+`orbit config set --global machine.delivery.agent_link true` changes it), an
+identified agent session that holds `agent` authority (not `operator`), reports
+its agent and model, is bound to no run, and is not a follower worker, routine
+or plugin backend may also link with `orbit.task.update` (`delivery_pr` and
+`delivery_head`). The setting opens that one operation and nothing else. A
+session's link never replaces an operator's link, and it must be written while
+the pull request is open for the merge to settle on it; see
+[When the linked task settles](#when-the-linked-task-settles) and
+[the settlement runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#a-session-the-host-lets-link).
 
 The link checks these before it writes:
 
@@ -603,12 +776,14 @@ The link checks these before it writes:
 
 The same command cannot also change the task's description, acceptance
 criteria or run, or attach artifacts. Make those changes in an earlier update,
-then link in a second one. Linking the same head again records nothing only
-when the existing link is unchanged and still stands. If the link has gone
-stale — for example, the description or acceptance criteria changed since it
-was recorded — linking the same head again records a new link. Linking
-another head or pull request likewise records a new link and names the one it
-replaces.
+then link in a second one. Linking the same head again records nothing only when the existing link is
+unchanged and still stands. An agent session repeating a link for the same pull
+request and head after the merge also records nothing when its earlier link was
+written while open and still stands, so that earlier link is kept. If the link
+has gone stale — for example, the description or acceptance criteria changed
+since it was recorded — linking the same head again records a new link.
+Linking another head or pull request likewise records a new link and names the
+one it replaces.
 
 ### When the linked task settles
 
@@ -639,6 +814,25 @@ The task settles only when all of these hold:
   head was reviewed does not count.
 - No completion hold or open decision request stands. Unmet acceptance criteria
   and post-deploy criteria still hold the task, as they do for any task.
+
+An agent session's link is narrower than an operator's — it does not approve
+the head — and leaves the task open with a recorded `merge_settlement_refused`
+when:
+
+- the link was not written while the pull request was open (`not_approved`,
+  including when the merge time is not after the link time — the operator must
+  read and link the merged head);
+- a [`completion.hold`](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md#completionhold--keep-risky-completions-in-review)
+  rule matches the linked diff (`approval_insufficient` — the operator must
+  read and link the merged head);
+- a hold is recorded on the task, a decision request is open, or a required
+  review does not cover the head (`approval_insufficient` — those apply to an
+  operator's link too).
+
+If Orbit cannot read what a session's link is held to (such as the pull
+request's diff), it records nothing and retries on a later pass. See
+[A session the host lets link](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#a-session-the-host-lets-link)
+for the full settlement conditions and mixed-version compatibility note.
 
 ### When Orbit may close a pull request you opened
 

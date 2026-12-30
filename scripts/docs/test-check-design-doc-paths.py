@@ -137,6 +137,32 @@ class CheckDesignDocPathsTests(unittest.TestCase):
             self.assertIn(manifest, malformed.stderr)
             self.assertIn("invalid JSON", malformed.stderr)
 
+    def test_duplicate_website_page_keys_are_rejected(self) -> None:
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            doc = "website/src/content/docs/reference/resident.md"
+            first_source = "crates/resident/src/lib.rs"
+            second_source = "crates/other/src/lib.rs"
+            manifest = "scripts/docs/website-doc-paths.json"
+            write_file(repo, doc, "# Resident\n")
+            write_file(repo, first_source, "first\n")
+            write_file(repo, second_source, "second\n")
+            write_file(
+                repo,
+                manifest,
+                '{\n'
+                f'  {json.dumps(doc)}: ["crates/resident/**"],\n'
+                f'  {json.dumps(doc)}: ["crates/other/**"]\n'
+                '}\n',
+            )
+            base = commit_all(repo, "base with duplicate website page key")
+
+            result = run_checker(repo, "--base", base)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn(manifest, result.stderr)
+            self.assertIn(doc, result.stderr)
+            self.assertIn("duplicate website page key", result.stderr)
+
     def test_dead_path_exact_and_glob_exit_nonzero(self) -> None:
         with self._temp_repo() as directory:
             repo = init_repo(directory)

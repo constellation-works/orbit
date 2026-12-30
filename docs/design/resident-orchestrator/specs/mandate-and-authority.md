@@ -94,7 +94,7 @@ the history is already the task's append-only audit trail. Folded, it reads:
   "rights": ["dispatch", "promote"],
   "workspaces": ["orbit-office"],
   "granted": [
-    {"revision": 1, "at": "2026-11-02T10:00:00Z", "by": "human:daniel", "via": "decision:DR-…", "added": ["dispatch", "promote"], "workspaces_added": ["orbit-office"], "quote": "you may dispatch and promote in orbit-office, not merge", "relay": {"by": "claude", "crew": "opus", "model": "claude", "session_id": "…"}}
+    {"revision": 1, "at": "2026-11-02T10:00:00Z", "by": "human:owner", "via": "decision:DR-…", "added": ["dispatch", "promote"], "workspaces_added": ["orbit-office"], "quote": "you may dispatch and promote in orbit-office, not merge", "relay": {"by": "claude", "crew": "opus", "model": "claude", "session_id": "…"}}
   ],
   "narrowed": []
 }

@@ -14,6 +14,8 @@ pub struct DesktopTaskMutationParams {
     pub crew_source: Option<Option<CrewSource>>,
     pub comment: Option<String>,
     pub status: Option<TaskStatus>,
+    /// Whether the operator answers a reopening hold with this status change.
+    pub answers_reopening: bool,
     /// History committed with the receipt, before it: work the application
     /// must finish after the write even if its first attempt never runs.
     pub append_history: Vec<TaskHistoryEntry>,

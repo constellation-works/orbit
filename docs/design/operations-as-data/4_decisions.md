@@ -609,12 +609,12 @@ condition audit.
 **Experiment delete ([ORB-20370]).** `orbit.experiment.delete` is governed
 `operator` and unadvertised (`mcp_scope: None`), and `GOVERNED_TOOL_PLACEMENT`
 records it: deleting an experiment removes its record and event log for good,
-and Daniel asked for no MCP tool, so it is reached only through
+and the owner asked for no MCP tool, so it is reached only through
 `orbit experiment delete` (and `orbit tool run`). It deletes only a draft,
 concluded or abandoned experiment with no live arm assignment and no
 concluded arm, so nothing a task or promotion task cites goes away.
 
-**Agent invocation and explorer removed ([ORB-20383]).** Daniel's
+**Agent invocation and explorer removed ([ORB-20383]).** The owner's
 2026-11-07 direction, recorded in the on-call brief on [ORB-22604], approved
 the breaking changes and asked to remove `agent_invoke` and the explorer,
 including skills, config and dashboard surfaces. Experiment `exp-2b6d910d`
@@ -658,6 +658,13 @@ overrides are audited under its id like any other row.
 the task's delivery ([RB-33](../../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand)).
 The update handler records its one decision, and both fields stay with the
 operator under any `[acts]` table.
+`orbit.auto_task.stop_review` covers `orbit.auto_task` `add`, `update`,
+`toggle` and `delete` when they add, switch off, loosen or remove a review Orbit
+ships, and `update` when it carries `waive_batch`.
+Which definitions are reviews is read from the shipped bodies (a template tag
+ending in `code-review` or `security-review`), so the auto-task handler decides
+it instead of the chokepoint. A council releases no change to a shipped review
+except switching it on, and no waiver.
 
 The measured differences against the pre-migration CLI, from an isolated
 fixture run of every verb with and without `ORBIT_OPERATOR=1`:

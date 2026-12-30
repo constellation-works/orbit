@@ -37,13 +37,77 @@ use crate::app::task::transition::{
     ensure_status_change_not_run_owned, refuse_resident_comment_in_transition,
     run_ownership_recovery_for_caller,
 };
+use crate::app::task::update::hold_notice::claimed_hold_refusal;
+use crate::app::task::what_landed::{TaskLanding, admit_done, observe_for_done};
 use crate::app::task::{
-    SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort, TaskRecordUpdateParams,
-    TaskRecords, TaskResidentPort, TaskReviewPort, TaskRunReadPort, TaskUpdateParams,
-    assemble_task_attribution, build_task_comments, describe_optional_field_value,
+    ClaimAdmittedEffect, SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort,
+    TaskRecordUpdateParams, TaskRecords, TaskResidentPort, TaskReviewPort, TaskRunReadPort,
+    TaskUpdateParams, assemble_task_attribution, build_task_comments,
+    describe_optional_field_value,
 };
 use crate::runtime::Run;
 use crate::runtime::context::trusted_write_identity;
+
+/// What an update read from the forge before it took the task lock.
+#[derive(Default)]
+pub(super) struct ForgeObservations {
+    manual_delivery: Option<task::ObservedManualDelivery>,
+    landing: Option<TaskLanding>,
+    asks_landing: bool,
+}
+
+/// Post-lock side effects of a task update: lexical search indexing,
+/// cascading resolves bookkeeping, and pull-request closure on terminal or
+/// requeue transitions.
+#[must_use = "a task update's deferred effects must run after the caller's task lock"]
+pub(crate) struct DeferredTaskUpdateEffects {
+    previous_status: TaskStatus,
+    task: Task,
+    status_note: Option<String>,
+    attributed_requeue: bool,
+    discarded: bool,
+    needs_search_index: bool,
+}
+
+/// Run the side effects a task update deferred until its caller released the
+/// task's write lock and partition commit boundary.
+pub(crate) fn run_deferred_task_update_effects(rt: &Run, effects: DeferredTaskUpdateEffects) {
+    let DeferredTaskUpdateEffects {
+        previous_status,
+        task: updated,
+        status_note,
+        attributed_requeue,
+        discarded,
+        needs_search_index,
+    } = effects;
+    // Search indexing (and any lock-busy clock probe) runs outside the task
+    // bundle lock, seat admission, and task-commit boundary so SQLite
+    // contention or native clock-manager probes never stall same-partition
+    // admissions.
+    if needs_search_index {
+        rt.stored().stores().task_records().index_task(&updated);
+    }
+    // Cascading friction/task resolution touches *other* records, so it
+    // stays outside this task's lock.
+    task::record_resolves_side_effects(rt, previous_status, &updated);
+    // So does the forge round trip that closes the task's PRs.
+    task::close_task_prs_after_transition(
+        rt.host(),
+        previous_status,
+        &updated,
+        status_note.as_deref(),
+    );
+    if attributed_requeue {
+        task::close_task_prs_after_requeue(
+            rt.host(),
+            previous_status,
+            &updated,
+            status_note.as_deref(),
+            discarded,
+            false,
+        );
+    }
+}
 
 /// Apply an update, holding the task's write lock across the whole
 /// read-modify-write.
@@ -73,6 +137,20 @@ pub(super) fn update_task_applied(
     params: TaskUpdateParams,
     context: TaskUpdateContext,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
+    let (applied, effects) = update_task_applied_deferring_effects(rt, id, params, context)?;
+    run_deferred_task_update_effects(rt, effects);
+    Ok(applied)
+}
+
+/// [`update_task_applied`], returning post-lock side effects (resolves and PR
+/// closure) to its caller so a caller holding an outer task write lock can run
+/// them only after releasing that lock.
+pub(super) fn update_task_applied_deferring_effects(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    context: TaskUpdateContext,
+) -> Result<(AppliedTaskUpdate, DeferredTaskUpdateEffects), OrbitError> {
     // An operator's or agent's own move back to backlog or someday may
     // also close the task's undelivered PRs; Orbit's own holds and
     // requeues keep them for the run that continues the candidate.
@@ -88,6 +166,22 @@ pub(super) fn update_task_applied(
             task::observe_manual_delivery(rt, id, bind)
         })
         .transpose()?;
+    // So does the check of what landed. A resident's accepted shortfall was
+    // admitted by an audit that proved the landed commit.
+    let asks_landing = context.asks_landing && params.shortfall_acceptance.is_none();
+    let landing = if asks_landing {
+        match context.observed_landing.clone() {
+            Some(observed) => observed,
+            None => observe_for_done(rt, id, params.status)?,
+        }
+    } else {
+        None
+    };
+    let forge = ForgeObservations {
+        manual_delivery,
+        landing,
+        asks_landing,
+    };
     let mut provenance = task::current_task_write_provenance().unwrap_or_default();
     if provenance.actor.is_none() {
         let actor = match context.calling_run_id.as_deref() {
@@ -100,7 +194,9 @@ pub(super) fn update_task_applied(
                 && context.agent.is_none()
                 && context.model.is_none()
                 && !context.system_writer
-                && actor.actor_kind == RecordActorKind::Human)
+                && (actor.actor_kind == RecordActorKind::Human
+                    || actor.actor_kind == RecordActorKind::Routine
+                    || actor.os_user.is_some()))
         {
             provenance.actor = Some(Box::new(actor));
         }
@@ -109,12 +205,15 @@ pub(super) fn update_task_applied(
     // post-deploy measurement record under a `handed_off` claim) may land under
     // an execution claim. Its lock admits the claim; the write itself is
     // re-classified below and by the store, which refuses anything more.
-    let operator_comment = context.operator_decision_authority
+    // Setting or releasing the hold alone is admitted the same way: a held
+    // delivery would otherwise merge, or wait for a release nobody can give.
+    let changes_hold = params.hold.is_some();
+    let claim_admitted = context.operator_decision_authority
         && !context.system_writer
         && context.agent.is_none()
         && context.model.is_none()
         && !agent_context_declared(&orbit_common::Env::capture())
-        && params.is_comment_only();
+        && params.claim_admitted_effect().is_some();
     // A write that can publish a live mandate takes the seat admission
     // boundary before the task lock: the seat check scans other tasks'
     // bundles, which must never happen while waiting on a writer that holds
@@ -126,13 +225,13 @@ pub(super) fn update_task_applied(
     });
     let write = move || {
         task::with_task_write_provenance(provenance, || {
-            if operator_comment {
+            if claim_admitted {
                 task::with_task_comment_write_locked(rt.stored(), id, || {
-                    update_task_locked(rt, id, params, context, manual_delivery)
+                    update_task_locked(rt, id, params, context, forge)
                 })
             } else {
                 task::with_task_write_locked(rt.stored(), id, || {
-                    update_task_locked(rt, id, params, context, manual_delivery)
+                    update_task_locked(rt, id, params, context, forge)
                 })
             }
         })
@@ -150,7 +249,13 @@ pub(super) fn update_task_applied(
             OrbitError::Execution("seat admission did not run the task update".into())
         })?
     } else {
-        write()?
+        write().map_err(|error| {
+            if changes_hold {
+                claimed_hold_refusal(rt.stored(), id, error)
+            } else {
+                error
+            }
+        })?
     };
     let LockedTaskUpdate {
         task: updated,
@@ -158,28 +263,9 @@ pub(super) fn update_task_applied(
         previous_status,
         status_note,
         approval_warnings,
+        needs_search_index,
     } = locked;
 
-    // Cascading friction/task resolution touches *other* records, so it
-    // stays outside this task's lock.
-    task::record_resolves_side_effects(rt, previous_status, &updated);
-    // So does the forge round trip that closes the task's PRs.
-    task::close_task_prs_after_transition(
-        rt.host(),
-        previous_status,
-        &updated,
-        status_note.as_deref(),
-    );
-    if attributed_requeue {
-        task::close_task_prs_after_requeue(
-            rt.host(),
-            previous_status,
-            &updated,
-            status_note.as_deref(),
-            discarded,
-            false,
-        );
-    }
     // A status change can append history after this lock (resolves, pull
     // request closure). Keep the in-memory row only while that cannot
     // have happened, so a full response does not serve a stale sidecar.
@@ -188,11 +274,22 @@ pub(super) fn update_task_applied(
     } else {
         None
     };
-    Ok(AppliedTaskUpdate {
-        task: updated,
-        row,
-        approval_warnings,
-    })
+    let effects = DeferredTaskUpdateEffects {
+        previous_status,
+        task: updated.clone(),
+        status_note,
+        attributed_requeue,
+        discarded,
+        needs_search_index,
+    };
+    Ok((
+        AppliedTaskUpdate {
+            task: updated,
+            row,
+            approval_warnings,
+        },
+        effects,
+    ))
 }
 
 /// Whether `params` may reach the seat check in [`update_task_locked`]: a
@@ -303,7 +400,7 @@ pub(super) fn update_task_locked(
     id: &str,
     mut params: TaskUpdateParams,
     context: TaskUpdateContext,
-    manual_delivery: Option<task::ObservedManualDelivery>,
+    forge: ForgeObservations,
 ) -> Result<LockedTaskUpdate, OrbitError> {
     let TaskUpdateContext {
         status_note,
@@ -320,7 +417,15 @@ pub(super) fn update_task_locked(
         system_writer,
         guard_work_start,
         tool_surface,
+        asks_landing: _,
+        observed_landing: _,
+        authenticated_backlog_preservation,
     } = context;
+    let ForgeObservations {
+        manual_delivery,
+        landing,
+        asks_landing,
+    } = forge;
     let (canonical_agent, canonical_model) = match actor_override.as_ref() {
         Some(_) => trusted_write_identity(agent.as_deref(), model.as_deref()),
         None => rt
@@ -349,7 +454,7 @@ pub(super) fn update_task_locked(
     if !tool_approval {
         ensure_seat_admitted(&TaskResident(rt), id, &task, &params)?;
     }
-    let comment_only = params.is_comment_only();
+    let claim_admitted = params.claim_admitted_effect();
     if params.review_settlement.is_some() && (!system_writer || params.comment.is_none()) {
         return Err(OrbitError::PolicyDenied(
             "review settlement metadata requires a system verdict comment".to_string(),
@@ -553,8 +658,13 @@ pub(super) fn update_task_locked(
         && !system_writer
         && !params.discard_candidate
     {
-        let preview = super::publication_preview(&task, &params, &crew_source);
-        task::authenticate_published_backlog_return(rt, &preview)?
+        match authenticated_backlog_preservation {
+            Some(pre_authenticated) => pre_authenticated,
+            None => {
+                let preview = super::publication_preview(&task, &params, &crew_source);
+                task::authenticate_published_backlog_return(rt, &preview)?
+            }
+        }
     } else {
         None
     };
@@ -704,6 +814,15 @@ pub(super) fn update_task_locked(
     {
         append_history.push(result);
     }
+    if asks_landing {
+        append_history.extend(admit_done(
+            &task,
+            requested_status,
+            landing.as_ref(),
+            params.lands_nothing.as_deref(),
+            &effective_label,
+        )?);
+    }
     if let Some(observed) = &manual_delivery {
         append_history.extend(task::manual_delivery_link_entry(
             rt,
@@ -829,33 +948,39 @@ pub(super) fn update_task_locked(
         (Some(crew), None) => Some(format!("{HUMAN_CREW_BYPASS_NOTE} '{crew}'")),
         (None, note) => note,
     };
+    let operator_alone = operator_write && !agent_context_declared(&orbit_common::Env::capture());
     // Read before the write, so an unreadable assessment refuses it.
     let approval_warnings = if approves_proposal {
         approval_blocker_warnings(rt.stored(), id)?
     } else {
         Vec::new()
     };
-    let row = rt.stored().stores().task_records().update_returning_row(
-        id,
-        TaskRecordUpdateParams {
-            artifact_owner_run_id: artifact_owner.clone(),
-            artifact_writer,
-            actor: effective_label.clone(),
-            planned_by: attribution.planned_by.clone(),
-            implemented_by: attribution.implemented_by.clone(),
-            crew_source: crew_source.clone(),
-            status_event: status_event.clone(),
-            status_note,
-            status_decision,
-            append_history: append_history.clone(),
-            append_comments: append_comments.clone(),
-            expected_status: expected_status.map(|status| vec![status]),
-            operator_comment: comment_only
-                && operator_write
-                && !agent_context_declared(&orbit_common::Env::capture()),
-            ..TaskRecordUpdateParams::from(params)
-        },
-    )?;
+    let (row, has_changes) = rt
+        .stored()
+        .stores()
+        .task_records()
+        .commit_update_returning_row(
+            id,
+            TaskRecordUpdateParams {
+                artifact_owner_run_id: artifact_owner.clone(),
+                artifact_writer,
+                actor: effective_label.clone(),
+                planned_by: attribution.planned_by.clone(),
+                implemented_by: attribution.implemented_by.clone(),
+                crew_source: crew_source.clone(),
+                status_event: status_event.clone(),
+                status_note,
+                status_decision,
+                append_history: append_history.clone(),
+                append_comments: append_comments.clone(),
+                expected_status: expected_status.map(|status| vec![status]),
+                operator_comment: operator_alone
+                    && claim_admitted == Some(ClaimAdmittedEffect::Comment),
+                operator_hold: operator_alone && claim_admitted == Some(ClaimAdmittedEffect::Hold),
+                answers_reopening: operator_alone,
+                ..TaskRecordUpdateParams::from(params)
+            },
+        )?;
     let mut updated = row.task.clone();
     let mut row = Some(row);
 
@@ -872,6 +997,7 @@ pub(super) fn update_task_locked(
         previous_status,
         status_note: written_note,
         approval_warnings,
+        needs_search_index: has_changes,
     })
 }
 

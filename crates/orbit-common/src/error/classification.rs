@@ -14,6 +14,12 @@ use super::{
 /// not have run, whose answer was lost.
 pub const OUTCOME_UNKNOWN_ERROR_CODE: &str = "outcome_unknown";
 
+/// The JSON-RPC invalid-request code.
+pub const JSON_RPC_INVALID_REQUEST_CODE: i64 = -32600;
+
+/// The JSON-RPC method-not-found code.
+pub const JSON_RPC_METHOD_NOT_FOUND_CODE: i64 = -32601;
+
 /// The JSON-RPC invalid-params code. An owner whose internal drain
 /// registry predates an operation answers it with this code.
 pub const JSON_RPC_INVALID_PARAMS_CODE: i64 = -32602;
@@ -173,9 +179,9 @@ impl OrbitError {
             // [ORB-15088] Retryable, unlike `internal_error`: a pull follower
             // retries an owner read that lost only to a lock-wait deadline and
             // never mistakes it for a failure of its candidate.
-            OrbitError::FileLockTimeout(_) | OrbitError::SqliteContention(_) => {
-                LOCK_BUSY_ERROR_CODE
-            }
+            OrbitError::FileLockTimeout(_)
+            | OrbitError::SqliteContention(_)
+            | OrbitError::StorageLockBusy { .. } => LOCK_BUSY_ERROR_CODE,
             OrbitError::WorkspaceError(_) => "workspace_error",
             OrbitError::WorkspaceRebindHostStoreRequired { .. } => {
                 "workspace_rebind_host_store_required"
@@ -183,7 +189,6 @@ impl OrbitError {
             OrbitError::Io(_) => "io_error",
             OrbitError::Migration(_) => "migration_failed",
             OrbitError::StorageAccessDenied { .. } => "storage_access_denied",
-            OrbitError::StorageLockBusy { layer, .. } => layer.error_code(),
             OrbitError::CallbackWorkspaceOutsideSandbox(_) => "callback_workspace_outside_sandbox",
             OrbitError::WorkerContainmentUnavailable { .. } => "worker_containment_unavailable",
             OrbitError::TmpGcActiveRuns { .. } => "tmp_gc_active_runs",
@@ -292,7 +297,7 @@ impl OrbitError {
             .unwrap_or_default();
         let code = match rpc_code {
             Some(JSON_RPC_INVALID_PARAMS_CODE) => RemoteToolCode::InvalidInput,
-            Some(-32601) => RemoteToolCode::NotFound,
+            Some(JSON_RPC_METHOD_NOT_FOUND_CODE) => RemoteToolCode::NotFound,
             Some(other) => RemoteToolCode::Other(format!("json_rpc_{other}")),
             None => RemoteToolCode::Other("json_rpc_error".to_string()),
         };
@@ -510,6 +515,7 @@ impl OrbitError {
                 message: message.into(),
                 did_you_mean,
                 unknown_config_key: false,
+                unknown_crew: None,
             }
         }
     }
@@ -903,14 +909,47 @@ impl OrbitError {
     }
 }
 
+/// Build the JSON-RPC 2.0 reply to a server-initiated peer request.
+///
+/// `"ping"` is answered with an empty result object; any other string method
+/// receives [`JSON_RPC_METHOD_NOT_FOUND_CODE`] with `unsupported_message`; any
+/// non-string method receives [`JSON_RPC_INVALID_REQUEST_CODE`] with
+/// `"Invalid request"`.
+pub fn json_rpc_peer_request_response(
+    id: &serde_json::Value,
+    method: &serde_json::Value,
+    unsupported_message: impl FnOnce(&str) -> String,
+) -> serde_json::Value {
+    match method.as_str() {
+        Some("ping") => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+        Some(other) => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": JSON_RPC_METHOD_NOT_FOUND_CODE,
+                "message": unsupported_message(other),
+            },
+        }),
+        None => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": JSON_RPC_INVALID_REQUEST_CODE,
+                "message": "Invalid request",
+            },
+        }),
+    }
+}
+
 /// Whether an error's text says it lost only to a lock-wait deadline, for an
 /// error that reached this process as text rather than as a typed
 /// [`OrbitError`]: SQLite's own `database is locked` / `database is busy` /
 /// `database table is locked`, which a store error quotes; the text of a
 /// `SQLITE_BUSY` that carried no message (`The database file is locked`);
 /// the `code=DatabaseBusy` / `code=DatabaseLocked` markers a store error's
-/// detail carries; or the display of [`OrbitError::SqliteContention`] or
-/// [`OrbitError::FileLockTimeout`].
+/// detail carries; or the display of [`OrbitError::SqliteContention`],
+/// [`OrbitError::FileLockTimeout`] (bare or prefixed), or a saturated SQLite
+/// reader pool (`database readers stayed busy`).
 ///
 /// The one place such text is recognised, so the patterns change together
 /// with the displays they match.
@@ -924,8 +963,11 @@ pub fn is_lock_busy_message(message: &str) -> bool {
         || message.contains("code=databaselocked")
         // `OrbitError::SqliteContention`.
         || message.contains("remained locked during")
-        // `FileLockTimeout`: "timed out after {ms}ms acquiring {label} lock '{path}'".
-        || (message.starts_with("timed out after ")
+        // `ReadPool::readers_busy`.
+        || message.contains("database readers stayed busy")
+        // `FileLockTimeout`: "timed out after {ms}ms acquiring {label} lock '{path}'",
+        // bare or wrapped with a layer prefix such as "store error: ".
+        || (message.contains("timed out after ")
             && message.contains("ms acquiring ")
             && message.contains(" lock '"))
 }

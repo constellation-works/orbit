@@ -29,9 +29,10 @@ use super::nested_operations::{
 use super::write_operations::{ADD, UPDATE};
 use crate::OrbitError;
 use crate::governance::operation::{
-    CliArgKind, CliGroup, CliHelp, Description, Effect, EnumValue, NounSpec, OperationSpec,
-    ParamSpec, ParamType, RETIRED_AGENT_FIELD, RetiredField, ToolOnlyRegistration, UnknownFields,
-    aliased, both, cli_only, defaulted, mcp_only, operation_registry, preserve_empty,
+    CliArgKind, CliBinding, CliGroup, CliHelp, Description, Effect, EnumValue, NounSpec,
+    OperationSpec, ParamSpec, ParamType, RETIRED_AGENT_FIELD, Redaction, RetiredField,
+    ToolOnlyRegistration, UnknownFields, aliased, both, cli_only, defaulted, mcp_only,
+    operation_registry, preserve_empty,
 };
 use crate::protocol::tool_input::required_string;
 
@@ -59,6 +60,7 @@ pub const TASK: NounSpec<TaskVerb> = NounSpec {
                     multiple: false,
                 },
                 TASK_HOST_HELP,
+                Redaction::None,
             )],
         },
         CliGroup {
@@ -149,6 +151,14 @@ const BOUNDED_VIEW_PARAM: ParamSpec = mcp_only(
     "view",
     ParamType::String,
     "Requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`.",
+    Redaction::None,
+);
+
+/// The route for a text filter `orbit.task.list` does not take: `query` and its
+/// `q` shorthand are the `orbit.search` names.
+const LIST_TEXT_SEARCH_HINT: &str = concat!(
+    "use `view: \"bounded\"` with `workspace` and `search` for key or title filtering, ",
+    "or `orbit.search` with `query` for full-text search",
 );
 
 const LIST: TaskOperation = TaskOperation {
@@ -200,6 +210,7 @@ const LIST: TaskOperation = TaskOperation {
                 multiple: false,
             },
             "Filter by one or more statuses (comma-separated)",
+            Redaction::None,
         ),
         aliased(
             both(
@@ -208,6 +219,7 @@ const LIST: TaskOperation = TaskOperation {
                 "Parent ID.",
                 CliArgKind::flag("parent"),
                 "Filter to subtasks belonging to a parent task",
+                Redaction::None,
             ),
             &["parent", "parentId"],
         ),
@@ -225,6 +237,7 @@ const LIST: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "Filter by task type",
+                Redaction::None,
             ),
             &["task_type", "taskType"],
         ),
@@ -234,6 +247,7 @@ const LIST: TaskOperation = TaskOperation {
             "Future schedules, soonest first.",
             CliArgKind::flag("scheduled"),
             "List future-scheduled tasks soonest first, proposed ones included",
+            Redaction::None,
         ),
         preserve_empty(both(
             "not_before_from",
@@ -241,6 +255,7 @@ const LIST: TaskOperation = TaskOperation {
             "Min `not_before` (RFC 3339).",
             CliArgKind::flag("not-before-from"),
             "Inclusive lower schedule bound (RFC 3339 with an offset)",
+            Redaction::None,
         )),
         preserve_empty(both(
             "not_before_until",
@@ -248,6 +263,7 @@ const LIST: TaskOperation = TaskOperation {
             "Max `not_before` (RFC 3339).",
             CliArgKind::flag("not-before-until"),
             "Latest scheduled start (RFC 3339 with an offset)",
+            Redaction::None,
         )),
         both(
             "origin",
@@ -255,6 +271,7 @@ const LIST: TaskOperation = TaskOperation {
             "Origin.",
             CliArgKind::flag("origin"),
             "Filter by origin; tasks without one never match",
+            Redaction::None,
         ),
         both(
             "job_run_id",
@@ -262,6 +279,7 @@ const LIST: TaskOperation = TaskOperation {
             "Job run ID.",
             CliArgKind::flag("job-run-id"),
             "Filter by job run ID",
+            Redaction::None,
         ),
         aliased(
             both(
@@ -277,6 +295,7 @@ const LIST: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "Filter by tag. Repeat for AND semantics",
+                Redaction::None,
             ),
             &["tags"],
         ),
@@ -290,6 +309,7 @@ const LIST: TaskOperation = TaskOperation {
             "Host OS.",
             CliArgKind::flag("runs-on"),
             "Filter by host OS; unrestricted tasks match",
+            Redaction::None,
         ),
         both(
             "pilot_warnings",
@@ -297,6 +317,7 @@ const LIST: TaskOperation = TaskOperation {
             "Only pilot-warned proposed.",
             CliArgKind::flag("pilot-warnings"),
             "Keep proposed tasks held by pilot warning findings",
+            Redaction::None,
         ),
         both(
             "ready",
@@ -304,6 +325,7 @@ const LIST: TaskOperation = TaskOperation {
             "Only satisfied dependencies.",
             CliArgKind::flag("ready"),
             "Keep only tasks whose dependencies are already satisfied",
+            Redaction::None,
         ),
         both(
             "path",
@@ -311,6 +333,7 @@ const LIST: TaskOperation = TaskOperation {
             "Matching context path.",
             CliArgKind::flag("path"),
             "Filter to tasks whose `context_files` selectors apply to this path",
+            Redaction::None,
         ),
         defaulted(
             both(
@@ -319,6 +342,7 @@ const LIST: TaskOperation = TaskOperation {
                 "Max tasks (default 50).",
                 CliArgKind::flag("limit"),
                 "Maximum tasks to return, at least 1",
+                Redaction::None,
             ),
             "50",
         ),
@@ -326,20 +350,33 @@ const LIST: TaskOperation = TaskOperation {
             "fields",
             ParamType::StringList,
             "Name fields, or fetch one task with `orbit.task.show`; rows match `orbit tool run orbit.task.list`.",
+            Redaction::None,
         ),
         mcp_only(
             "view",
             ParamType::String,
             "Bounded view; requires `workspace`; rejects `fields` and filters beyond status, priority, search, offset, limit. Only value: `bounded`.",
+            Redaction::None,
         ),
-        mcp_only("offset", ParamType::Integer, "Bounded offset."),
-        mcp_only("search", ParamType::String, "Bounded key/title filter."),
+        mcp_only(
+            "offset",
+            ParamType::Integer,
+            "Bounded offset.",
+            Redaction::None,
+        ),
+        mcp_only(
+            "search",
+            ParamType::String,
+            "Bounded key/title filter.",
+            Redaction::None,
+        ),
         both(
             "priority",
             ParamType::Enum(TASK_PRIORITY_VALUES),
             "Priority.",
             CliArgKind::flag("priority"),
             "Filter by priority level",
+            Redaction::None,
         ),
         both(
             "external_ref",
@@ -347,6 +384,7 @@ const LIST: TaskOperation = TaskOperation {
             "External ref (`system:id`).",
             CliArgKind::flag("ref"),
             "Filter by exact external reference in `system:id` form",
+            Redaction::None,
         ),
         both(
             "has_ref",
@@ -354,24 +392,28 @@ const LIST: TaskOperation = TaskOperation {
             "Has ref in system.",
             CliArgKind::flag("has-ref"),
             "Filter by external reference system",
+            Redaction::None,
         ),
         cli_only(
             "all",
             ParamType::Switch,
             CliArgKind::flag("all"),
             "Deprecated no-op; accepted and ignored",
+            Redaction::None,
         ),
         cli_only(
             "ops",
             ParamType::Switch,
             CliArgKind::flag("ops"),
             "Compact JSON: id, parent_id, title, type, status, priority, complexity",
+            Redaction::None,
         ),
         cli_only(
             "full",
             ParamType::Switch,
             CliArgKind::flag("full"),
             "Show all table columns in text output",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -381,6 +423,8 @@ const LIST: TaskOperation = TaskOperation {
             "all",
             "omit `status` to list every status, or use `orbit.search` with `all: true`",
         ),
+        RetiredField::unknown_field("query", LIST_TEXT_SEARCH_HINT),
+        RetiredField::unknown_field("q", LIST_TEXT_SEARCH_HINT),
     ],
     unknown_fields: UnknownFields::Refuse,
     additional_properties: false,
@@ -419,6 +463,7 @@ const ELIGIBLE: TaskOperation = TaskOperation {
                 multiple: false,
             },
             "Candidate statuses (default: both)",
+            Redaction::None,
         ),
         both(
             "path",
@@ -426,6 +471,7 @@ const ELIGIBLE: TaskOperation = TaskOperation {
             "Match `context_files` path.",
             CliArgKind::flag("path"),
             "Only candidates whose `context_files` apply to this path",
+            Redaction::None,
         ),
         defaulted(
             both(
@@ -434,6 +480,7 @@ const ELIGIBLE: TaskOperation = TaskOperation {
                 "Max tasks (default 50, >=1).",
                 CliArgKind::flag("limit"),
                 "Maximum eligible tasks to list, at least 1",
+                Redaction::None,
             ),
             "50",
         ),
@@ -443,6 +490,7 @@ const ELIGIBLE: TaskOperation = TaskOperation {
             "Also return `conflicting`.",
             CliArgKind::flag("explain"),
             "Also list held-back candidates with the overlapping file and its holder",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -484,12 +532,14 @@ const SHOW: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 TASK_HOST_HELP,
+                Redaction::None,
             ),
             TASK_ID_PARAM,
             mcp_only(
                 "snapshot",
                 ParamType::Boolean,
                 "Bounded versioned snapshot; requires `workspace`, rejects `run_id`, `view`, offsets; snapshot grants no authority.",
+                Redaction::None,
             ),
         ],
         &[
@@ -500,11 +550,11 @@ const SHOW: TaskOperation = TaskOperation {
                 required: false,
                 preserve_empty: false,
                 default: None,
-                redact: crate::governance::operation::Redaction::None,
+                redact: Redaction::None,
                 mcp_description: Some(Description::Static(
-                    "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit = full task. `snapshot: true`: snapshot fields (`revision`, `task`); omit = snapshot envelope. Rejects `view`, claimed pagination.",
+                    "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit caps `history`. `snapshot: true`: snapshot fields (`revision`, `task`); omit = envelope. Rejects `view`, claimed pagination.",
                 )),
-                cli: Some(crate::governance::operation::CliBinding {
+                cli: Some(CliBinding {
                     kind: CliArgKind::Flag {
                         long: "fields",
                         delimiter: Some(','),
@@ -523,36 +573,42 @@ const SHOW: TaskOperation = TaskOperation {
                 "field",
                 ParamType::String,
                 "Single-field alias for `fields` (e.g. `\"artifacts\"`). Rejects `view`, claimed pagination.",
+                Redaction::None,
             ),
             ParamSpec {
                 mcp_description: Some(Description::Computed(show_run_id_description)),
-                ..mcp_only("run_id", ParamType::String, "")
+                ..mcp_only("run_id", ParamType::String, "", Redaction::None)
             },
             mcp_only(
                 "workspace",
                 ParamType::String,
                 "Optional workspace filter by registered name, ID or path; task `id` is resolved globally by default.",
+                Redaction::None,
             ),
             BOUNDED_VIEW_PARAM,
             mcp_only(
                 "limit",
                 ParamType::Integer,
                 "Claimed/bounded page size; no projections, except `snapshot` (ignores it, noted).",
+                Redaction::None,
             ),
             mcp_only(
                 "comments_offset",
                 ParamType::Integer,
                 "Comment page offset; not with `snapshot` or projections.",
+                Redaction::None,
             ),
             mcp_only(
                 "history_offset",
                 ParamType::Integer,
                 "History page offset; not with `snapshot` or projections.",
+                Redaction::None,
             ),
             mcp_only(
                 "artifacts_offset",
                 ParamType::Integer,
                 "Artifact page offset; not with `snapshot` or projections.",
+                Redaction::None,
             ),
         ],
     ],
@@ -588,6 +644,7 @@ const LINT: TaskOperation = TaskOperation {
             "Task ID. Omit to sweep the active tasks for `context_files` that need repair.",
             CliArgKind::Positional,
             "Task ID. Omit to sweep all active tasks for `context_files` that need repair",
+            Redaction::None,
         )),
         both(
             "restore_pruned",
@@ -595,6 +652,7 @@ const LINT: TaskOperation = TaskOperation {
             "When true, re-declare `context_files` entries that an earlier prune recorded in task history.",
             CliArgKind::flag("restore-pruned"),
             "Re-declare `context_files` entries that an earlier prune recorded",
+            Redaction::None,
         ),
         both(
             "status",
@@ -609,6 +667,7 @@ const LINT: TaskOperation = TaskOperation {
                 multiple: false,
             },
             "Only tasks in this status (repeatable)",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -638,6 +697,7 @@ const TASK_ID_PARAM: ParamSpec = ParamSpec {
         "Globally unique task ID.",
         CliArgKind::Positional,
         "Task ID",
+        Redaction::None,
     ))
 };
 

@@ -13,6 +13,7 @@ use crate::activity_job::job_executor::{
 };
 use crate::context::retry_wait::fixed_wait;
 use crate::context::{CompletionObservationAdmission, FinalRecoveryApplication};
+use crate::executor::automation::vcs;
 
 /// What the card says when a repair final recovery made was not admitted.
 const REPAIR_REFUSED: &str = "Orbit repaired this run, but the repair was not accepted.";
@@ -128,7 +129,6 @@ fn conclude_infrastructure(attempt: &Attempt<'_, '_>) -> Option<types::FinalReco
 /// leaf's task is its owner's, as above.
 fn conclude_rate_limit(attempt: &Attempt<'_, '_>) -> Option<types::FinalRecoveryVerdict> {
     let rate_limited = match attempt.error {
-        DispatchError::PrOpenGraphqlQuota { .. } => true,
         DispatchError::DeterministicActionFailed { action, message } => {
             orbit_types::workflow::is_github_rate_limit_failure(action, message)
         }
@@ -536,7 +536,7 @@ fn refused_repair_escalation(
     } else {
         format!("recovery-uncommitted-{}.patch", ctx.run_id)
     };
-    let saved_diff = match crate::executor::automation::vcs::persist_uncommitted_diff_artifact(
+    let saved_diff = match vcs::persist_uncommitted_diff_artifact(
         ctx.host,
         &attempt.task_id,
         std::path::Path::new(&attempt.worktree.workspace_path),

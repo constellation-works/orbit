@@ -3,7 +3,7 @@ title: Auto-tasks — Overview
 id: DS-15
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-24
+updated_date: 2026-12-28
 last_validated: 2026-11-15
 status: Accepted
 stage: shipped
@@ -136,11 +136,13 @@ missing file as `enabled: false`, including `host-health`;
 re-init does not overwrite a workspace-authored definition of the same name.
 
 - `qa-sweep` — hands-on validation of recent changes (ORB-10148, embedded by ORB-10550).
-- `host-health` — disabled-by-default weekly review of host doctor findings, Orbit service logs, and read-only version, update and migration checks, with actionable operator resolution steps. Enable it with `orbit auto-task toggle host-health on`.
+- `host-health` — disabled-by-default weekly review of host doctor findings, Orbit service logs, and read-only version, update and migration checks, with actionable operator resolution steps. Enable it with `orbit auto-task enable host-health`.
 - `friction-curation` — disabled-by-default daily evidence-first pass that deduplicates open
   friction records, re-verifies survivors against current behavior, resolves
   records that no longer reproduce, and files non-duplicate fix tasks for
-  verified-real issues (ORB-10440, embedded by ORB-10549).
+  verified-real issues (ORB-10440, embedded by ORB-10549). Records Canon's Orbit adapter keeps,
+  including ones whose `canoninbox` block is damaged, are left unchanged and reported for owner
+  action unless the owner authorized a Canon transition for the run.
 - `security-review` — disabled-by-default weekly evidence-backed review pinned
   to one clean commit (`source_revision`), evaluating five calibrated trust
   boundaries (`role-and-room-authorization`,
@@ -530,12 +532,12 @@ demotion proposal when the evidence is missing.
 ### Disabled by default: host-health
 
 `host-health` ships disabled, like every other shipped default: its bundled
-body is `enabled: false` (Daniel's direction of 2026-11-14, reversing the
+body is `enabled: false` (the owner's direction of 2026-11-14, reversing the
 earlier ORB-21401 direction delivered by ORB-21596) [ORB-24934].
 `ENABLED_BY_DEFAULT_AUTO_TASKS` in `crates/orbit-core/src/app/auto_task/mod.rs`
 is empty, and workspace sync refuses a bundled body whose `enabled` disagrees
 with that list, so no default ships enabled. Turn it on in a workspace with
-`orbit auto-task toggle host-health on`. Its earlier yield evidence is the
+`orbit auto-task enable host-health`. Its earlier yield evidence is the
 `ws_orbit` `auto-task-yield.json` of ORB-20991 (30 days to
 2026-11-01): 2 runs, no no-op runs, 4 filed tasks that all landed, and no
 duplicate or invalid rejections.
@@ -547,7 +549,7 @@ Existing workspaces follow the "no operator has configured it" rule:
 - `orbit workspace sync` and `orbit workspace init` refresh a managed body that
   still holds the bytes an earlier release wrote, so a never-edited, enabled
   `host-health` becomes disabled there.
-- Once an operator has set the flag with `orbit auto-task toggle`, the
+- Once an operator has set the flag with `orbit auto-task enable` or `disable`, the
   settings-table value decides, across sync and re-init. A body an operator
   edited is a fork and keeps its bytes, and its own `enabled` value.
 
@@ -737,7 +739,7 @@ encode this repository's branches and gates. Re-init preserves them:
   re-search before a retried filing.
 - [ORB-20991] — ran the auto-task yield review whose 30-day
   `auto-task-yield.json` is host-health's yield evidence.
-- [ORB-21401] — recorded Daniel's direction to make host-health a default
+- [ORB-21401] — recorded the owner's direction to make host-health a default
   auto-task (on-call, 2026-11-02).
 - [ORB-21596] — shipped host-health enabled by default, through
   `ENABLED_BY_DEFAULT_AUTO_TASKS` (superseded by ORB-24934).

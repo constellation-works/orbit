@@ -13,9 +13,9 @@ mod stdout_preview;
 mod supervisor;
 
 pub use auth_probe::{AuthProbeOutcome, auth_credential_source, run_auth_probe};
-pub(super) use envelope::task_id_from_input;
+pub(super) use envelope::{task_id_from_input, task_ids_from_input};
 pub use inspection::is_source_inspection_checkout;
-pub use launcher::{MissingLauncher, locate_provider_launcher, missing_launcher_in};
+pub use launcher::locate_provider_launcher;
 pub use orchestrator::{
     CLAUDE_WORKER_CREDENTIAL_REMEDY, activity_tool_policy_env, claude_worker_credential_held,
     record_direct_provider_usage, run_cli_backend,

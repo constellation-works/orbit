@@ -2,7 +2,7 @@
 type: context
 summary: Audits and metrics look like work you will not need, then save you at moments you did not plan for; keep them for the what-ifs and as the material improvements are made from.
 created_date: 2026-12-06
-last_validated: 2026-12-06
+last_validated: 2026-12-28
 ---
 
 # L06. Audits and metrics pay off at unexpected moments

@@ -8,8 +8,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
@@ -42,6 +44,82 @@ def load_soak():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+PARTIAL_ANNOUNCEMENT = b"http://127.0.0.1:"
+
+
+def startup_mode_action(mode: str) -> str:
+    """Return the fixture backend code executed after the release wait.
+
+    For ``partial``, every byte of ``PARTIAL_ANNOUNCEMENT`` is written to
+    stdout before ``entered_path`` is recorded, so an announcement timeout
+    between release and a completed write cannot leave a ``partial`` marker.
+    The marker does not show that the reader got the bytes before its
+    deadline; ``assert_startup_mode`` takes that from the timeout message.
+    """
+    if mode == "partial":
+        return (
+            f"partial = memoryview({PARTIAL_ANNOUNCEMENT!r})\n"
+            "while partial:\n"
+            "    written = os.write(1, partial)\n"
+            "    if written <= 0:\n"
+            "        raise OSError('partial startup write made no progress')\n"
+            "    partial = partial[written:]\n"
+            "entered_path.write_text('partial')\n"
+            "signal.pause()\n"
+        )
+    body = f"entered_path.write_text({mode!r})\n"
+    if mode == "invalid":
+        body += "os.write(1, b'not an announcement\\n')\n"
+    if mode == "exited":
+        body += "stop()\n"
+    else:
+        body += "signal.pause()\n"
+    return body
+
+
+def assert_startup_mode(mode: str, stderr: str, entered: str | None) -> None:
+    """Prove *mode* ran and produced its own startup failure.
+
+    ``entered`` is the marker the fixture backend writes after the release
+    wait. For ``silent``, ``invalid``, and ``exited`` it is written before the
+    mode action; for ``partial`` it is written only after every intended
+    unterminated byte has been written to stdout, so a deadline firing before
+    release (or before the partial write completes) leaves it absent. A
+    timeout is the correct failure only for ``silent``/``partial`` (with the
+    marker present); it must never stand in for an invalid announcement or a
+    child exit (STD-04 §R5). The backend can still finish writing after the
+    deadline and before it is stopped, so ``partial`` also requires the
+    timeout to name every intended byte as received by the reader.
+    """
+    if entered != mode:
+        raise AssertionError(
+            f"mode {mode!r} never entered (marker: {entered!r}); stderr: {stderr!r}"
+        )
+    if mode in ("silent", "partial"):
+        if "timed out" not in stderr:
+            raise AssertionError(f"mode {mode!r} did not time out; stderr: {stderr!r}")
+        if mode == "partial" and f"(received {PARTIAL_ANNOUNCEMENT!r})" not in stderr:
+            raise AssertionError(
+                f"partial bytes not received before the timeout; stderr: {stderr!r}"
+            )
+    elif mode == "invalid":
+        if "'not an announcement'" not in stderr or "timed out" in stderr:
+            raise AssertionError(
+                f"invalid announcement not observed (timeout must not substitute); stderr: {stderr!r}"
+            )
+    elif mode == "exited":
+        # The real announcement loop reads EOF ("stdout closed") ahead of
+        # its exit check when the leader exits and its child dies with it;
+        # a fake leader surfaces "exited 0" instead. Both name the exit;
+        # a timeout names neither.
+        if ("exited 0" not in stderr and "stdout closed" not in stderr) or "timed out" in stderr:
+            raise AssertionError(
+                f"child exit not observed (timeout must not substitute); stderr: {stderr!r}"
+            )
+    else:
+        raise AssertionError(f"unknown startup mode {mode!r}")
 
 
 class WebMemorySoakCliTests(unittest.TestCase):
@@ -126,10 +204,17 @@ class WebMemorySoakCliTests(unittest.TestCase):
                     (work / name).mkdir()
                 (work / "fixture.json").write_text(json.dumps({"counts": {}}))
                 record = work / "pids.json"
+                release = work / "release"
+                entered = work / "entered"
                 backend = work / "idle-backend"
+                # The backend publishes its PID record by renaming a finished
+                # temporary file into place, then waits for the release file
+                # before its mode action. A reader therefore never sees a
+                # partial record, and the soak cannot stop the backend before
+                # its record and SIGTERM handler are in place.
                 backend.write_text(
                     f"#!{sys.executable}\n"
-                    "import json, os, signal\n"
+                    "import json, os, signal, time\n"
                     "from pathlib import Path\n"
                     "child = os.fork()\n"
                     "if child == 0:\n"
@@ -142,27 +227,60 @@ class WebMemorySoakCliTests(unittest.TestCase):
                     "signal.signal(signal.SIGTERM, stop)\n"
                     "def start_time(pid):\n"
                     "    return int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19])\n"
-                    f"Path({str(record)!r}).write_text(json.dumps({{'pids': [os.getpid(), child], 'start_times': [start_time(os.getpid()), start_time(child)]}}))\n"
-                    + ("os.write(1, b'http://127.0.0.1:')\n" if mode == "partial" else "")
-                    + ("os.write(1, b'not an announcement\\n')\n" if mode == "invalid" else "")
-                    + ("stop()\n" if mode == "exited" else "signal.pause()\n")
+                    f"record_path = Path({str(record)!r})\n"
+                    f"release_path = Path({str(release)!r})\n"
+                    f"entered_path = Path({str(entered)!r})\n"
+                    "payload = json.dumps({'pids': [os.getpid(), child], 'start_times': [start_time(os.getpid()), start_time(child)]})\n"
+                    "tmp_path = record_path.with_name(record_path.name + '.tmp')\n"
+                    "tmp_path.write_text(payload)\n"
+                    "os.replace(tmp_path, record_path)\n"
+                    "wait_deadline = time.monotonic() + 30\n"
+                    "while not release_path.exists() and time.monotonic() < wait_deadline:\n"
+                    "    time.sleep(0.01)\n"
+                    # Record entry after the release wait; for partial, after
+                    # all unterminated bytes are written (see
+                    # startup_mode_action).
+                    + startup_mode_action(mode)
                 )
                 backend.chmod(0o755)
                 process = subprocess.Popen(
                     [sys.executable, "-B", str(SOAK), "--bin", str(backend),
-                     "--work-dir", str(work), "--startup-timeout", "0.3"],
+                     "--work-dir", str(work), "--startup-timeout", "10"],
                     cwd=work, env={**os.environ, "HOME": str(work / "home")},
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                     start_new_session=True,
                 )
                 try:
-                    stdout, stderr = process.communicate(timeout=10)
+                    # Release the backend only once its complete record is in
+                    # place (exists() implies complete after the rename), so
+                    # a loaded host's startup speed no longer decides whether
+                    # the backend is stopped before or while it publishes.
+                    deadline = time.monotonic() + 30
+                    while not record.exists() and process.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if record.exists():
+                        release.write_text("")
+                    stdout, stderr = process.communicate(timeout=30)
                     self.assertTrue(record.exists(), stdout + stderr)
+                    # Atomic publish completed: the rename consumed the
+                    # temporary file and the record parses as a whole.
+                    self.assertFalse(
+                        record.with_name(record.name + ".tmp").exists(),
+                        stdout + stderr,
+                    )
                     pids = json.loads(record.read_text())["pids"]
                     self.assertEqual(process.returncode, 1, stdout + stderr)
                     self.assertIn("did not announce its address", stderr)
-                    if mode in ("silent", "partial"):
-                        self.assertIn("timed out", stderr)
+                    # The specific failure must be this mode's own: its
+                    # marker was written after release (and after the partial
+                    # write completes for partial) and its stderr names the
+                    # timeout, invalid line, or exit it produced. A deadline
+                    # that fired before release leaves no marker, and one that
+                    # fired before the reader got every partial byte does not
+                    # name them, so the helper rejects the timeout instead of
+                    # passing vacuously.
+                    entered_mode = entered.read_text() if entered.exists() else None
+                    assert_startup_mode(mode, stderr, entered_mode)
                     self.assertNotIn("Traceback", stderr)
                     for pid in pids:
                         self.assertFalse(Path(f"/proc/{pid}").exists(), f"backend PID {pid} not reaped")
@@ -330,6 +448,208 @@ class ServerOwnershipTests(unittest.TestCase):
             [(signal.SIGTERM, False), (signal.SIGKILL, False)],
             f"constructor cleanup must signal before reaping: {events}",
         )
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "announcement uses /proc-era waitid")
+    def test_timeout_before_release_cannot_stand_in_for_a_mode(self):
+        # Deterministic release/deadline ordering, no backend subprocess:
+        # drive the real Server.announcement with a fake leader whose pipe
+        # stays open. When the deadline expires before release, the fixture
+        # never entered its mode (no marker), so the guard must reject the
+        # timeout for every mode — above all invalid/exited, where the old
+        # generic assertions passed on the timeout alone. For partial, execute
+        # the real fixture mode action so a release followed by an aborted or
+        # incomplete write also leaves no marker and is rejected.
+        soak = load_soak()
+        partial_code = compile(startup_mode_action("partial"), "<partial-fixture>", "exec")
+
+        class _Paused(Exception):
+            pass
+
+        class _Interrupted(Exception):
+            pass
+
+        def announcement_stderr(
+            pipe_bytes, returncode, timeout, *, before_announcement=None, before_shutdown=None
+        ):
+            read_fd, write_fd = os.pipe()
+            try:
+                if before_announcement is not None:
+                    before_announcement(write_fd)
+                if pipe_bytes:
+                    os.write(write_fd, pipe_bytes)
+                fake = _FakeProcess([], stdout=os.fdopen(read_fd, "rb"))
+                read_fd = -1
+                fake.returncode = returncode
+                server = self.make_server(soak, fake)
+                try:
+                    try:
+                        line = server.announcement(timeout=timeout)
+                    except RuntimeError as error:
+                        if before_shutdown is not None:
+                            before_shutdown(write_fd, fake.stdout.fileno())
+                        return f"web-memory-soak: {error}"
+                    # Server.__init__ rejects a line with no http:// address.
+                    self.assertNotIn("http://", line)
+                    return f"web-memory-soak: dashboard did not announce its address: {line!r}"
+                finally:
+                    fake.stdout.close()
+            finally:
+                if read_fd != -1:
+                    os.close(read_fd)
+                os.close(write_fd)
+
+        def run_partial_action(entered_path, write_fn):
+            def pause():
+                raise _Paused()
+
+            namespace = {
+                "os": SimpleNamespace(write=write_fn),
+                "signal": SimpleNamespace(pause=pause),
+                "entered_path": entered_path,
+            }
+            exec(partial_code, namespace)
+
+        with self.subTest(ordering="deadline before release"):
+            timeout_stderr = announcement_stderr(b"", None, timeout=0.3)
+            self.assertIn("timed out after 0.3s", timeout_stderr)
+            for mode in ("silent", "partial", "invalid", "exited"):
+                with self.subTest(mode=mode, entered=None):
+                    with self.assertRaises(AssertionError):
+                        assert_startup_mode(mode, timeout_stderr, None)
+            # Even with a marker, a timeout is not an invalid announcement
+            # or a child exit.
+            for mode in ("invalid", "exited"):
+                with self.subTest(mode=mode, entered="marker-but-timeout"):
+                    with self.assertRaises(AssertionError):
+                        assert_startup_mode(mode, timeout_stderr, mode)
+            assert_startup_mode("silent", timeout_stderr, "silent")
+
+        with self.subTest(ordering="release before partial write"), tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as tmp:
+            entered = Path(tmp) / "entered"
+
+            def abort_before_write(write_fd):
+                def write(fd, data):
+                    self.assertEqual(fd, 1)
+                    raise _Interrupted()
+
+                with self.assertRaises(_Interrupted):
+                    run_partial_action(entered, write)
+
+            timeout_stderr = announcement_stderr(
+                b"", None, timeout=0.3, before_announcement=abort_before_write
+            )
+            self.assertIn("timed out after 0.3s", timeout_stderr)
+            entered_mode = entered.read_text() if entered.exists() else None
+            self.assertIsNone(entered_mode)
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("partial", timeout_stderr, entered_mode)
+
+        with self.subTest(ordering="release before partial write completes"), tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as tmp:
+            entered = Path(tmp) / "entered"
+            calls = []
+
+            def abort_after_short_write(write_fd):
+                def write(fd, data):
+                    self.assertEqual(fd, 1)
+                    calls.append(bytes(data))
+                    if len(calls) == 1:
+                        return os.write(write_fd, bytes(data)[:7])
+                    raise _Interrupted()
+
+                with self.assertRaises(_Interrupted):
+                    run_partial_action(entered, write)
+
+            timeout_stderr = announcement_stderr(
+                b"", None, timeout=0.3, before_announcement=abort_after_short_write
+            )
+            self.assertEqual(len(calls), 2)
+            self.assertIn("timed out after 0.3s", timeout_stderr)
+            entered_mode = entered.read_text() if entered.exists() else None
+            self.assertIsNone(entered_mode)
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("partial", timeout_stderr, entered_mode)
+
+        with self.subTest(ordering="partial write makes no progress"), tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as tmp:
+            entered = Path(tmp) / "entered"
+
+            def zero_progress(write_fd):
+                def write(fd, data):
+                    self.assertEqual(fd, 1)
+                    return 0
+
+                with self.assertRaises(OSError):
+                    run_partial_action(entered, write)
+
+            timeout_stderr = announcement_stderr(
+                b"", None, timeout=0.3, before_announcement=zero_progress
+            )
+            self.assertIn("timed out after 0.3s", timeout_stderr)
+            entered_mode = entered.read_text() if entered.exists() else None
+            self.assertIsNone(entered_mode)
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("partial", timeout_stderr, entered_mode)
+
+        with self.subTest(ordering="partial bytes then deadline"), tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as tmp:
+            entered = Path(tmp) / "entered"
+            written_bytes = bytearray()
+
+            def write_in_chunks(write_fd):
+                def write(fd, data):
+                    self.assertEqual(fd, 1)
+                    chunk = bytes(data)[:7]
+                    count = os.write(write_fd, chunk)
+                    written_bytes.extend(chunk[:count])
+                    return count
+
+                with self.assertRaises(_Paused):
+                    run_partial_action(entered, write)
+
+            partial_stderr = announcement_stderr(
+                b"", None, timeout=0.3, before_announcement=write_in_chunks
+            )
+            self.assertEqual(bytes(written_bytes), PARTIAL_ANNOUNCEMENT)
+            self.assertNotIn(b"\n", written_bytes)
+            self.assertIn("timed out after 0.3s", partial_stderr)
+            entered_mode = entered.read_text() if entered.exists() else None
+            self.assertEqual(entered_mode, "partial")
+            assert_startup_mode("partial", partial_stderr, entered_mode)
+
+        with self.subTest(ordering="partial write after deadline"), tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as tmp:
+            entered = Path(tmp) / "entered"
+            unread = []
+
+            def write_late(write_fd, read_fd):
+                def write(fd, data):
+                    self.assertEqual(fd, 1)
+                    return os.write(write_fd, data)
+
+                with self.assertRaises(_Paused):
+                    run_partial_action(entered, write)
+                unread.append(os.read(read_fd, 4096))
+
+            late_stderr = announcement_stderr(b"", None, timeout=0.3, before_shutdown=write_late)
+            self.assertEqual(unread, [PARTIAL_ANNOUNCEMENT])
+            self.assertIn("timed out after 0.3s", late_stderr)
+            self.assertEqual(entered.read_text(), "partial")
+            with self.assertRaisesRegex(AssertionError, "not received before the timeout"):
+                assert_startup_mode("partial", late_stderr, entered.read_text())
+
+        with self.subTest(ordering="invalid announcement"):
+            invalid_stderr = announcement_stderr(b"not an announcement\n", None, timeout=5)
+            assert_startup_mode("invalid", invalid_stderr, "invalid")
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("invalid", invalid_stderr, None)
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("exited", invalid_stderr, "exited")
+
+        with self.subTest(ordering="child exit"):
+            exited_stderr = announcement_stderr(b"", 0, timeout=5)
+            self.assertIn("exited 0", exited_stderr)
+            assert_startup_mode("exited", exited_stderr, "exited")
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("exited", exited_stderr, None)
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("invalid", exited_stderr, "invalid")
 
 
 if __name__ == "__main__":

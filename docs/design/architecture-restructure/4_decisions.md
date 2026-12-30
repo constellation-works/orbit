@@ -17,7 +17,7 @@ related_artifacts: [ORB-28318, ORB-27886, ORB-15932, ORB-28427]
 
 # Architecture Restructure — Decisions
 
-Daniel approved the design as proposed on 2026-11-25: "let's take it easy and go with your current design. design approved" [ORB-28318]. Each entry below is one or more of the eleven decisions in [1_overview.md](1_overview.md); the options that were not chosen are in [3_vision.md §1](3_vision.md#1-open-questions). An entry recorded by a later task was decided while building, from the code.
+The owner approved the design as proposed on 2026-11-25, choosing to take it easy and go with the current design [ORB-28318]. Each entry below is one or more of the eleven decisions in [1_overview.md](1_overview.md); the options that were not chosen are in [3_vision.md §1](3_vision.md#1-open-questions). An entry recorded by a later task was decided while building, from the code.
 
 - **[Surfaces hold an opaque `Core` and call one `exec`](#surfaces-hold-an-opaque-core-and-call-one-exec)** — Accepted.
 - **[Operations are functions in one app per subject](#operations-are-functions-in-one-app-per-subject)** — Accepted.
@@ -39,7 +39,7 @@ Daniel approved the design as proposed on 2026-11-25: "let's take it easy and go
 
 ### Context
 
-`OrbitRuntime` is named in 132 files of `orbit-cli`, 56 of `orbit-web` and 31 of `orbit-cmd`, and the same operation is reached by three paths. Daniel's direction: "runtime is used in orbit-core, not orbit-cli".
+`OrbitRuntime` is named in 132 files of `orbit-cli`, 56 of `orbit-web` and 31 of `orbit-cmd`, and the same operation is reached by three paths. The owner's direction: the runtime is used in `orbit-core`, not `orbit-cli`.
 
 ### Decision
 
@@ -76,16 +76,16 @@ An operation is a function in `orbit-core/src/app/<subject>/`, reached through t
 
 ### Context
 
-The kernel is one struct for every kind of process: 14 of its 34 fields are optional, and code asks whether it is a worker at 109 places. Daniel's direction: "I think we need layers of runtime. the lowest level runtime will encompass all operations. […] each layer can be thought of as bestowing certain capabilities to operations", with a crate structure "clear enough to suggest this layers of runtime".
+The kernel is one struct for every kind of process: 14 of its 34 fields are optional, and code asks whether it is a worker at 109 places. The owner's direction: the runtime needs layers, with the lowest level encompassing all operations and each layer bestowing certain capabilities on operations, in a crate structure clear enough to suggest those layers.
 
 ### Decision
 
-The runtime is `Base`, `Stored`, `Host` and `Run`, each a concrete struct that holds the one below, in one crate laid out as those four directories. A flow takes the lowest layer it needs. The process's role is resolved once in `Base`, and `Stored` is built for it. Search, the recovery authority and plugins are side capabilities a layer hands out, not layers. A group inside a layer (the forge, the resource monitor) is its own module and struct, opened on first use behind an accessor; it is not a parameter of each flow. Asked whether that finer form was worth its complexity, Daniel chose the current design (decision 3).
+The runtime is `Base`, `Stored`, `Host` and `Run`, each a concrete struct that holds the one below, in one crate laid out as those four directories. A flow takes the lowest layer it needs. The process's role is resolved once in `Base`, and `Stored` is built for it. Search, the recovery authority and plugins are side capabilities a layer hands out, not layers. A group inside a layer (the forge, the resource monitor) is its own module and struct, opened on first use behind an accessor; it is not a parameter of each flow. Asked whether that finer form was worth its complexity, the owner chose the current design (decision 3).
 
 ### Consequences
 
 - A flow's first parameter says what it can reach. A flow that needs only `Base` opens no store.
-- **Clarified 2026-12-13 by the chief under Daniel's delegation [ORB-28455].** The file read for a scoped configuration view is the database-free example. Effective `orbit config show` must retain the persisted automation state, task records and review health shown by `review_switches_view`. It may request those capabilities on demand. Invocation auditing is a separate operation and retains its store access for both views.
+- **Clarified 2026-12-13 by the chief under the owner's delegation [ORB-28455].** The file read for a scoped configuration view is the database-free example. Effective `orbit config show` must retain the persisted automation state, task records and review health shown by `review_switches_view`. It may request those capabilities on demand. Invocation auditing is a separate operation and retains its store access for both views.
 - A group can later become a parameter for one case without changing the others.
 - Cost: nothing stops a flow from taking a higher layer than it needs, and folding the role checks changes code paths that drains depend on, so that step is not a pure move.
 
@@ -364,7 +364,7 @@ Routed tool calls do not go through the task access. `Run::claim_owner()` return
 
 ### Context
 
-The CLI entry read the worker binding itself (`OrbitRuntime::current_worker_invocation`) to choose which workspace to open: a claimed worker's owner call opens the worker's bound checkout, not the selected one. [ORB-28647] kept that read lazy under two roots, global for claimed-owner calls, bootstrap and host routing, generation for MCP. [ORB-28390] gives the role to `Base` after a workspace opens, so requiring an opened `Core` first would be circular, and a new public runtime accessor or crate edge would choose architecture. Asked "should orbit-cmd composition own the worker-binding read before a workspace opens?", Daniel answered "Yes, option A" in the chief's chat on 2026-11-26 at about 00:36Z, relayed on [ORB-28675].
+The CLI entry read the worker binding itself (`OrbitRuntime::current_worker_invocation`) to choose which workspace to open: a claimed worker's owner call opens the worker's bound checkout, not the selected one. [ORB-28647] kept that read lazy under two roots, global for claimed-owner calls, bootstrap and host routing, generation for MCP. [ORB-28390] gives the role to `Base` after a workspace opens, so requiring an opened `Core` first would be circular, and a new public runtime accessor or crate edge would choose architecture. Asked "should orbit-cmd composition own the worker-binding read before a workspace opens?", the owner chose option A in the chief's chat on 2026-11-26 at about 00:36Z, relayed on [ORB-28675].
 
 ### Decision
 
@@ -418,19 +418,19 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
   not the digest of Orbit's checker at the time of the later path move. The checker was
   subsequently extended for STD-12@6 R12 and R27. Immediately before relocation, it was
   already 60,736 bytes with SHA-256
-  `f3345970f23a40f83690325b87295d7d37998ed9220ecfe14bcfa5cbd1284b10`. Until
+  `f3345970f23a40f83690325b87295d7d37998ed9220ecfe14bcfa5cbd1284b10`. At
+  [ORB-34369] (`ff1c667b1e`) it was 60,749 bytes with SHA-256
+  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`. Until
   [ORB-39956] (`fa6ecc964c`) split the checker into rule modules under
-  `scripts/rust-style/source_style/`, it was 60,749 bytes with SHA-256
-  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`. The live pin is
-  `scripts/rust-style/check-source-style.py`, 18,695 bytes with SHA-256
-  `f1a784ccfaff25fc6600ff823d4736c844dbec5f3af351549e9cb4f23d736dc3` (its R1
-  `ALLOWED_SINGULARS` gained `pass`, `process`, `access`, `progress`, `address` and `alias`
-  under [ORB-41404], and the pin moved with that edit);
-  `scripts/rust-style/check-source-style-diff.py` verifies it and the six
-  `source_style/` modules. The wrapper also pins
-  `rustfmt.toml` and `desktop/rustfmt.toml` at SHA-256
-  `a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3` and fails if any
-  pinned file changes.
+  `scripts/rust-style/source_style/`, it was 71,717 bytes with SHA-256
+  `68604f24a524d6feb9208667f0859c93d7a442087dbe84407c9657c2a51cf3c8`. The live pins
+  are listed in the `PINNED` table in `scripts/rust-style/check-source-style-diff.py`;
+  the wrapper fails if any listed file changes. The table covers
+  `scripts/rust-style/check-source-style.py`, seven Python modules in
+  `source_style/` (`__init__.py`, `fix.py`, `lex.py`, `order.py`, `units.py`,
+  `use_order.py` and `syntax.py`), `parse-rust.cjs`, and the vendored parser package
+  manifests, lockfile, licenses and tree-sitter runtime assets. It also pins
+  `rustfmt.toml` and `desktop/rustfmt.toml`.
 - `scripts/rust-style/check-source-style-diff.py` runs the checker's `names` (R1) and `style` (R12, R13, R16, R19, R21, R22, R26) modes on this checkout and on the merge base of HEAD and `origin/agent-main`, or of `CI_TEST_BASE`. It fails on each finding this checkout adds. A finding's identity is its file (followed across a rename), its rule, its message and its line text, except that the R12 module-documentation boundary finding (`no blank line after the module documentation`) omits line text. That finding names the line after the module documentation, so reordering the imports below it would change the text without changing the finding. The merge base's findings with the same identity are recorded debt.
 - The checker's rules are per file and per path, and a run over this repository lexes all 4,985 Rust files. So the wrapper runs the checker on a snapshot that keeps every path and `Cargo.toml` but carries text only for the files that differ from the merge base and for untouched files whose text contains `@generated`. Recorded debt in other untouched files cancels out. The whole-tree rules in `WHOLE_TREE_RULES` read every file, so the full gate took 43 s on this checkout on 2026-12-09 (see [R16 is retired on the whole tree](#r16-is-retired-on-the-whole-tree)).
 - A file whose leading comment says `@generated` is exempt, as STD-12 allows. The checker enforces it, and the wrapper inherits it on both sides. An empty placeholder would drop that exemption: the base would report `R1` for a generated-only directory, and the head's `R1` for its first handwritten source would cancel against that base finding as recorded debt. The wrapper carries generated text so that case stays a new finding.
@@ -605,7 +605,7 @@ The baseline for `orbit_runtime_ref_param_fns` is 1524, up from 1171 before [ORB
 
 Other phase 5 landings also raised the count by hand; `git log -p -- scripts/architecture/architecture-ratchet-baseline.json` lists each step. The +69 is the landing's share, not the current rise.
 
-**Approved source.** Daniel approved the design as proposed on 2026-11-25 [ORB-28318]. The design does not name a count rise. The rise follows from decision 2 above, "Operations are functions in one app per subject", and Pass A as approved. The formation chief's audit receipt 104 judged that the temporary increase fits that approval.
+**Approved source.** The owner approved the design as proposed on 2026-11-25 [ORB-28318]. The design does not name a count rise. The rise follows from decision 2 above, "Operations are functions in one app per subject", and Pass A as approved. The formation chief's audit receipt 104 judged that the temporary increase fits that approval.
 
 **Retirement.** Phase 5, Pass B: [ORB-28451] to [ORB-28454] changed each `&OrbitRuntime` parameter to the lowest layer it reaches (`&Base`, `&Stored`, `&Host` or `&Run`). Phase 7, [ORB-28455] (`b8fa69bd54`), deleted the wrapper, and [ORB-28456] (`bad6e4e869`) removed both zeroed counts from the ratchet.
 
@@ -681,7 +681,7 @@ No command, tool or HTTP output, grant, audit row shape or audit-row count is in
 
 ## Task References
 
-- [ORB-28318] — carried the proposal to Daniel's approval.
+- [ORB-28318] — carried the proposal to the owner's approval.
 - [ORB-31016] — designed the app tiers and carried them to the operator's approval.
 - [ORB-27886] — recorded the STD-02 deviations this restructure answers.
 - [ORB-28969] — adopted the STD-12 declaration and literal order gate with a shrinking root baseline.
@@ -693,7 +693,7 @@ No command, tool or HTTP output, grant, audit row shape or audit-row count is in
 - [ORB-28392] — chose coordination writes from the role.
 - [ORB-28393] — folded the remaining worker-role checks and decided where routed tool calls belong.
 - [ORB-28407] — moved pre-open routing into composition.
-- [ORB-28675] — carried the pre-open routing question to Daniel.
+- [ORB-28675] — carried the pre-open routing question to the owner.
 - [ORB-28647] — resolved the root, worker invocation and actor once in the CLI entry.
 - [ORB-28390] — resolved the process role once in `Base`.
 - [ORB-28417] — closed `orbit-core`'s exports to `app`, `Core` and `Error`.

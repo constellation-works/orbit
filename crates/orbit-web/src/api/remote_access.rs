@@ -15,6 +15,7 @@ use std::time::Duration;
 use super::blocking;
 use crate::state::{
     ACTIVE_WINDOW_MINUTES, DashboardState, REFUSAL_WINDOW_HOURS, RemoteAccess, TailscaleReading,
+    TrustedHosts,
 };
 
 /// How long a `tailscale serve status` reading is reused.
@@ -64,7 +65,7 @@ fn remote_access_json(state: &DashboardState) -> Value {
             Err(error) => (None, Some(error.to_string())),
         };
     let configured_policy_error = configured.as_ref().and_then(|web| {
-        crate::state::TrustedHosts::new(web.trusted_hosts.clone(), web.trusted_logins.clone())
+        TrustedHosts::new(web.trusted_hosts.clone(), web.trusted_logins.clone())
             .err()
             .map(|error| error.to_string())
     });

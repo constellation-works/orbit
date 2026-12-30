@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use super::ledger::read_pr_ledger_note;
 use crate::task::{TaskDecision, TaskHistoryEntry};
-use crate::workflow::PrLedgerError;
+use crate::workflow::{DeliveryRefusal, PrLedgerError};
 
 /// Written before a completion merge, auto-merge, local rebase or local
 /// base-refresh merge is attempted. Only a matching local refusal before
@@ -21,6 +21,50 @@ pub const PR_COMPLETION_MUTATION_UNSENT_EVENT: &str = "pr_completion_mutation_un
 /// Written before a drain resumes a completion whose merge the local quota
 /// guard refused, so the resumed worker never acts unaudited.
 pub const MERGE_QUOTA_RECOVERY_EVENT: &str = "pr_merge_quota_recovered";
+
+/// Task event recording one check re-trigger for a pull request head,
+/// written before the forge is asked.
+pub const PR_CHECKS_RETRIGGER_EVENT: &str = "pr_checks_retrigger_requested";
+
+/// One check re-trigger requested for a pull request head, recorded on
+/// [`PR_CHECKS_RETRIGGER_EVENT`] as [`TaskDecision::PrChecksRetrigger`]
+/// beside the same fields as a JSON note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrChecksRetrigger {
+    /// Pull request number whose checks were re-triggered.
+    pub pr_number: String,
+    /// Head commit SHA that was re-triggered.
+    pub head_sha: String,
+    /// Unix epoch milliseconds when the re-trigger was recorded.
+    pub requested_at_ms: u64,
+    /// The run that requested the re-trigger, or `None` when absent.
+    pub run_id: Option<String>,
+}
+
+impl PrChecksRetrigger {
+    /// Decode a [`PR_CHECKS_RETRIGGER_EVENT`] history entry; `Ok(None)` for
+    /// another event.
+    ///
+    /// A [`TaskDecision::PrChecksRetrigger`] is authoritative even when the
+    /// note disagrees. The JSON note is read only from an entry with no
+    /// decision, written before the decision existed. Any other decision is
+    /// not a re-trigger record.
+    ///
+    /// # Errors
+    ///
+    /// The entry is this event with no decision and no readable note: the
+    /// re-trigger it recorded is unknown.
+    pub fn from_ledger_entry(entry: &TaskHistoryEntry) -> Result<Option<Self>, PrLedgerError> {
+        if entry.event != PR_CHECKS_RETRIGGER_EVENT {
+            return Ok(None);
+        }
+        match &entry.decision {
+            Some(TaskDecision::PrChecksRetrigger(record)) => Ok(Some(record.clone())),
+            Some(_) => Ok(None),
+            None => read_pr_ledger_note(entry).map(Some),
+        }
+    }
+}
 
 /// A drain's resume of a merge-quota-held completion, recorded on
 /// [`MERGE_QUOTA_RECOVERY_EVENT`] as [`TaskDecision::MergeQuotaRecovery`]
@@ -75,7 +119,7 @@ impl MergeQuotaRecoveryRecord {
     }
 }
 
-/// Quota evidence that discharges one write-ahead merge attempt.
+/// Evidence that discharges one write-ahead merge attempt: it was never sent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrCompletionMutationUnsent {
     /// The unique attempt identifier written before invoking the operation.
@@ -84,10 +128,40 @@ pub struct PrCompletionMutationUnsent {
     pub run_id: String,
     /// The pull request selector passed to the operation.
     pub pr_number: String,
-    /// The exhausted GitHub quota bucket.
-    pub resource: String,
-    /// Unix seconds at which the exhausted window ends.
-    pub reset_epoch_seconds: u64,
+    /// Why the merge was not sent.
+    #[serde(flatten)]
+    pub cause: UnsentMergeCause,
+}
+
+impl PrCompletionMutationUnsent {
+    /// The exhausted quota bucket and its reset, or `None` for another cause.
+    pub fn quota(&self) -> Option<(&str, u64)> {
+        match &self.cause {
+            UnsentMergeCause::Quota {
+                resource,
+                reset_epoch_seconds,
+            } => Some((resource, *reset_epoch_seconds)),
+            UnsentMergeCause::Refused { .. } => None,
+        }
+    }
+}
+
+/// What kept a recorded merge attempt from being sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum UnsentMergeCause {
+    /// The host's quota guard refused the request.
+    Quota {
+        /// The exhausted GitHub quota bucket.
+        resource: String,
+        /// Unix seconds at which the exhausted window ends.
+        reset_epoch_seconds: u64,
+    },
+    /// The last read before the send refused the delivery.
+    Refused {
+        /// The refusal the run ended with.
+        refusal: DeliveryRefusal,
+    },
 }
 
 /// Write-ahead records paired with any later system proof that the exact
@@ -107,8 +181,9 @@ pub fn pr_completion_mutation_attempts(
             if proof.attempt_id.is_empty()
                 || proof.run_id.is_empty()
                 || proof.pr_number.is_empty()
-                || !matches!(proof.resource.as_str(), "core" | "graphql")
-                || proof.reset_epoch_seconds == 0
+                || proof.quota().is_some_and(|(resource, reset)| {
+                    !matches!(resource, "core" | "graphql") || reset == 0
+                })
             {
                 return None;
             }

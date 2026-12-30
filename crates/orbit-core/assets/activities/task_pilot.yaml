@@ -401,7 +401,7 @@ spec:
                       holds_promotion:
                         type: boolean
                       hold:
-                        enum: [sandboxed_git_metadata, footprint_unresolved]
+                        enum: [sandboxed_git_metadata, claimed_decision_route, footprint_unresolved]
             surface_warnings:
               description: >
                 Findings with explicit admission severity. Advisory observations
@@ -920,6 +920,18 @@ spec:
       criterion as an operator handoff even when it names no tool: return a
       `utility_warnings` object with `holds_promotion: true` that names the
       criterion and the definition. Never recommend relaxing the disallow list.
+
+    - **Claimed-leaf decision routing.** When the description or criteria
+      require or conditionally delegate raising an owner decision (e.g.
+      `orbit.decision`, `orbit.decision.raise`, or asking to open/request one),
+      note that `orbit.decision` is outside `CLAIMED_OWNER_TOOLS` and claimed
+      writes without an owner route are refused. Emit `utility_warnings` with
+      `hold: claimed_decision_route` and `holds_promotion: true` naming the
+      inaccessible action and asking for an authorized owner handoff or task
+      rewrite splitting the owner action from portable work. Do not broaden
+      grants or fabricate a decision. Exclude already-resolved or linked
+      decisions with portable work, doc/test mentions, expected refusals, and
+      past-failure narratives.
     <!-- pilot-feasibility-rules:end -->
 
     - **Tool feasibility.** A criterion is infeasible when it needs a tool over
@@ -1020,9 +1032,9 @@ spec:
       to untagged tasks only when the description explicitly declares a
       stable-tier breaking change in prose. For untagged tasks, treat a clear
       statement that the change is additive as an exclusion, skip experimental or internal crates,
-      and do not hold on the word "stable" alone. Check comments for an
-      explicit operator/human sign-off (`operator`, `human`, `human:<name>`;
-      never agent, system or task-pilot). Without one, return a
+      and do not hold on "stable" alone. Check comments for operator sign-off
+      (`operator`, `human`, `human:<name>`; never agent, system, task-pilot,
+      `program:<name>` or `unidentified`). Without one, return a
       `utility_warnings` object with `holds_promotion: true` naming the guide's
       stable-tier sign-off rule and file, citing the description, and asking an
       operator to record owner sign-off before promotion. Do not claim an agent
@@ -1080,6 +1092,10 @@ spec:
       permitted edits and authority boundaries. Derive these rules from that
       workspace, never from Orbit-specific ownership assumptions. Selectors
       alone neither forbid a needed companion edit nor grant a reserved edit.
+      Where those guides state where code belongs, in layout rules or an
+      architecture map, check the place the task names for new code against
+      them, and if it contradicts them, report an `evidence_gaps` entry citing
+      the rule instead of confirming those paths.
       Walk direct and transitive predecessors, visiting each task once with
       `orbit.task.show` and inspecting its description, criteria, plan,
       selectors, status and own predecessors. Read `blocked_by` predecessors

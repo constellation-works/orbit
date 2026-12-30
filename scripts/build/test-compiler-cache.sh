@@ -53,6 +53,13 @@ printf '%s\n' "$@" > "${FAKE_SCCACHE_LOG}"
 if [[ -n "${FAKE_SCCACHE_ARGS0:-}" ]]; then
   printf '%s\0' "$@" > "$FAKE_SCCACHE_ARGS0"
 fi
+if [[ -n "${FAKE_SCCACHE_SERVER_UDS_RAW:-}" ]]; then
+  if [[ -n "${SCCACHE_SERVER_UDS+x}" ]]; then
+    printf '%s' "$SCCACHE_SERVER_UDS" > "$FAKE_SCCACHE_SERVER_UDS_RAW"
+  else
+    rm -f "$FAKE_SCCACHE_SERVER_UDS_RAW"
+  fi
+fi
 {
   printf 'SCCACHE_DIR=%s\n' "${SCCACHE_DIR-}"
   printf 'SCCACHE_CACHE_SIZE=%s\n' "${SCCACHE_CACHE_SIZE-}"
@@ -161,6 +168,67 @@ rm "$HOME/.cargo/bin/sccache"
 unset ORBIT_COMPILER_CACHE SCCACHE_DIR
 export ORBIT_COMPILER_CACHE_BIN="$TMP/sccache"
 
+# Status with a cache folder that cannot be written: the wrapper falls back to
+# rustc, so status names that fallback, omits the daemon stats note and asks
+# sccache only for its version.
+assert_status_unusable() {
+  local label="$1" log="$TMP/status-unusable.log"
+  rm -f "$FAKE_SCCACHE_LOG"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$log"
+  grep -Fq 'sccache present but cache not usable; wrapper falls back to rustc' "$log" \
+    || fail "$label: status must report the cache as not usable"
+  grep -Fq 'daemon stats:' "$log" && fail "$label: status must omit the daemon stats note"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--version' "$label: status must invoke only --version"
+}
+
+# Fresh relative measurement paths use the writable current directory without
+# status creating the cache. Both spellings must query the configured daemon.
+mkdir -p "$TMP/status-relative"
+for relative_dir in fresh-cache ./fresh-cache; do
+  export FAKE_SCCACHE_LOG="$TMP/status-relative-sccache.log"
+  (
+    cd "$TMP/status-relative"
+    ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$relative_dir" SCCACHE_SERVER_UDS="$TMP/status.sock" \
+      "$ROOT/scripts/build/compiler-cache.sh" status > "$TMP/status-relative.log"
+  )
+  grep -Fq 'effective:          enabled' "$TMP/status-relative.log" \
+    || fail "$relative_dir: status must report the cache enabled"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "$relative_dir: status must query stats"
+  [[ ! -e "$TMP/status-relative/fresh-cache" ]] || fail "$relative_dir: status created the cache"
+done
+
+# A cache path that starts with a dash is a path, not an option: status reports
+# it enabled without creating it, then the wrapper creates it and runs sccache.
+for dash_dir in -fresh -nested/sub; do
+  export FAKE_SCCACHE_LOG="$TMP/status-dash-sccache.log"
+  rm -f "$FAKE_SCCACHE_LOG"
+  (
+    cd "$TMP/status-relative"
+    export ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$dash_dir" SCCACHE_SERVER_UDS="$TMP/status.sock"
+    "$ROOT/scripts/build/compiler-cache.sh" status > "$TMP/status-dash.log"
+    grep -Fq 'effective:          enabled' "$TMP/status-dash.log" \
+      || fail "$dash_dir: status must report the cache enabled"
+    assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "$dash_dir: status must query stats"
+    [[ ! -e "./$dash_dir" ]] || fail "$dash_dir: status created the cache"
+    assert_starts sccache "wrapper with a cache folder at $dash_dir"
+    [[ -d "./$dash_dir" ]] || fail "$dash_dir: wrapper must create the cache"
+  )
+done
+
+# A dangling link, or a path below one, cannot become a folder: status reports
+# the fallback the wrapper takes.
+ln -s "$TMP/status-relative/absent" "$TMP/status-relative/broken-link"
+for broken_dir in broken-link ./broken-link broken-link/ broken-link/sub "$TMP/status-relative/broken-link"; do
+  (
+    cd "$TMP/status-relative"
+    export ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$broken_dir"
+    export FAKE_SCCACHE_LOG="$TMP/status-broken-sccache.log"
+    assert_status_unusable "dangling link as $broken_dir"
+    assert_starts rustc "wrapper with a dangling link as $broken_dir"
+    [[ ! -e absent ]] || fail "$broken_dir: the link target was created"
+  )
+done
+
 # 3c. A worker's view: the Orbit folder is read-only and the cache below it is
 # not. Unwritable cache dir -> rustc, not sccache. Root ignores directory mode
 # bits, so neither can be staged there (containers and cloud sessions).
@@ -172,8 +240,15 @@ else
   grep -Fxq "SCCACHE_DIR=$HOME/.orbit/cache/compiler" "$FAKE_SCCACHE_ENV" || fail "a worker must use the shared cache folder"
   grep -Fxq 'SCCACHE_SERVER_UDS=/tmp/orbit-sccache.sock' "$FAKE_SCCACHE_ENV" || fail "a worker must default to a private /tmp UDS"
   ORBIT_COMPILER_CACHE_BIN="$HOME/.orbit/cache/bin/sccache" assert_starts rustc "worker with a program in the shared folder"
+  rm -f "$FAKE_SCCACHE_LOG"
   "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-worker.log"
   grep -Fq 'effective:          enabled' "$TMP/status-worker.log" || fail "status in a worker must report the cache"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status in a worker must query its own daemon's stats"
+  grep -Fxq 'SCCACHE_SERVER_UDS=/tmp/orbit-sccache.sock' "$FAKE_SCCACHE_ENV" || fail "a worker's status must query its private /tmp UDS"
+  rm -f "$FAKE_SCCACHE_LOG"
+  ORBIT_COMPILER_CACHE=0 "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-worker-off.log"
+  grep -Fq 'disabled by ORBIT_COMPILER_CACHE=0' "$TMP/status-worker-off.log" || fail "an opted-out worker must report the opt-out"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--version' "an opted-out worker's status must not query stats"
   chmod a-w "$HOME/.orbit/cache/compiler"
   export FAKE_SCCACHE_LOG="$TMP/sccache-unwritable.log"
   export FAKE_RUSTC_LOG="$TMP/rustc-unwritable.log"
@@ -181,8 +256,23 @@ else
   "$WRAPPER" "$TMP/bin/rustc" --emit metadata
   [[ -f "$FAKE_RUSTC_LOG" ]] || fail "unwritable cache did not exec rustc"
   [[ ! -f "$FAKE_SCCACHE_LOG" ]] || fail "unwritable cache must not exec sccache"
+  assert_status_unusable "worker with an unwritable cache"
   chmod u+w "$HOME/.orbit/cache/compiler"
+  # A worker whose default cache folder is a dangling link.
+  mv "$HOME/.orbit/cache/compiler" "$TMP/default-cache-aside"
+  ln -s "$TMP/absent-default-cache" "$HOME/.orbit/cache/compiler"
+  assert_status_unusable "worker with a dangling default cache link"
+  assert_starts rustc "worker with a dangling default cache link"
+  rm "$HOME/.orbit/cache/compiler"
+  mv "$TMP/default-cache-aside" "$HOME/.orbit/cache/compiler"
   chmod u+w "$HOME/.orbit"
+  # A measurement outside a sandbox whose SCCACHE_DIR cannot be written.
+  unwritable_measure="$TMP/unwritable-measure-cache"
+  mkdir -p "$unwritable_measure"
+  chmod a-w "$unwritable_measure"
+  ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$unwritable_measure" \
+    assert_status_unusable "measurement with an unwritable SCCACHE_DIR"
+  chmod u+w "$unwritable_measure"
 fi
 
 # Status outside a sandbox says that builds there are not cached, starts no
@@ -227,8 +317,12 @@ assert_status_env() {
   done
 }
 cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+rm -f "$FAKE_SCCACHE_LOG"
 ORBIT_COMPILER_CACHE=0 "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-disabled.log"
 grep -Fq 'disabled by ORBIT_COMPILER_CACHE=0' "$TMP/status-disabled.log" || fail "status must identify the opt-out"
+# The stub keeps only its last invocation, so this is the disabled call's own record.
+assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--version' "disabled status must probe only the version, not the stats"
+rm -f "$FAKE_SCCACHE_LOG"
 "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-default.log"
 assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status must query sccache stats"
 assert_status_env
@@ -254,6 +348,76 @@ grep -Fq "Max cache size $default_size" "$TMP/status-default.log" || fail "statu
   cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
   "$ROOT/scripts/build/compiler-cache.sh" status >/dev/null
   assert_status_env
+)
+
+# A stable source alias must not change the endpoint used by status. The
+# override is under the checkout even when this suite's scratch is elsewhere.
+(
+  ln -s "$ROOT" "$TMP/stable-source"
+  export ORBIT_COMPILER_CACHE_STABLE_SRC="$TMP/stable-source"
+  export ORBIT_COMPILER_CACHE_SERVER_UDS="$ROOT/cache-override.sock"
+  unset SCCACHE_SERVER_UDS SCCACHE_SERVER_PORT
+  "$WRAPPER" "$TMP/bin/rustc" --crate-name alias_socket
+  cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+  grep -Fxq "SCCACHE_SERVER_UDS=$ORBIT_COMPILER_CACHE_SERVER_UDS" "$wrapper_env" \
+    || fail "wrapper must preserve the socket override under a stable alias"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-alias.log"
+  assert_status_env
+  export SCCACHE_SERVER_UDS="$ROOT/explicit.sock"
+  "$WRAPPER" "$TMP/bin/rustc" --crate-name alias_explicit_socket
+  cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+  grep -Fxq "SCCACHE_SERVER_UDS=$SCCACHE_SERVER_UDS" "$wrapper_env" \
+    || fail "wrapper must preserve an explicit socket under a stable alias"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-alias-explicit.log"
+  assert_status_env
+  # Trailing LF bytes in ORBIT_COMPILER_CACHE_SERVER_UDS are part of the socket
+  # pathname on Linux and must survive command substitution in both consumers.
+  unset SCCACHE_SERVER_UDS SCCACHE_SERVER_PORT
+  for suffix in $'cache-override-lf\n' $'cache-override-lf\n\n'; do
+    export ORBIT_COMPILER_CACHE_SERVER_UDS="$ROOT/$suffix"
+    printf '%s' "$ORBIT_COMPILER_CACHE_SERVER_UDS" > "$TMP/uds-lf.expected"
+    export FAKE_SCCACHE_SERVER_UDS_RAW="$TMP/uds-lf-wrapper.actual"
+    rm -f "$FAKE_SCCACHE_SERVER_UDS_RAW" "$FAKE_SCCACHE_LOG"
+    "$WRAPPER" "$TMP/bin/rustc" --crate-name alias_socket_lf
+    cmp "$TMP/uds-lf.expected" "$FAKE_SCCACHE_SERVER_UDS_RAW" \
+      || fail "wrapper must preserve trailing LF bytes in ORBIT_COMPILER_CACHE_SERVER_UDS"
+    export FAKE_SCCACHE_SERVER_UDS_RAW="$TMP/uds-lf-status.actual"
+    rm -f "$FAKE_SCCACHE_SERVER_UDS_RAW" "$FAKE_SCCACHE_LOG"
+    "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-alias-lf.log"
+    assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status LF check must query stats"
+    cmp "$TMP/uds-lf.expected" "$FAKE_SCCACHE_SERVER_UDS_RAW" \
+      || fail "status must preserve trailing LF bytes in ORBIT_COMPILER_CACHE_SERVER_UDS"
+  done
+  # With an LF-ending ORBIT_COMPILER_CACHE_SERVER_UDS still set, an explicit
+  # SCCACHE_SERVER_UDS takes precedence and SCCACHE_SERVER_PORT suppresses UDS.
+  export ORBIT_COMPILER_CACHE_SERVER_UDS="$ROOT/"$'cache-override-lf\n'
+  export SCCACHE_SERVER_UDS="$ROOT/"$'explicit-lf\n'
+  printf '%s' "$SCCACHE_SERVER_UDS" > "$TMP/uds-explicit-lf.expected"
+  export FAKE_SCCACHE_SERVER_UDS_RAW="$TMP/uds-explicit-lf-wrapper.actual"
+  rm -f "$FAKE_SCCACHE_SERVER_UDS_RAW" "$FAKE_SCCACHE_LOG"
+  "$WRAPPER" "$TMP/bin/rustc" --crate-name alias_explicit_socket_lf
+  cmp "$TMP/uds-explicit-lf.expected" "$FAKE_SCCACHE_SERVER_UDS_RAW" \
+    || fail "wrapper must prefer explicit SCCACHE_SERVER_UDS over ORBIT_COMPILER_CACHE_SERVER_UDS"
+  export FAKE_SCCACHE_SERVER_UDS_RAW="$TMP/uds-explicit-lf-status.actual"
+  rm -f "$FAKE_SCCACHE_SERVER_UDS_RAW" "$FAKE_SCCACHE_LOG"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-alias-explicit-lf.log"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status explicit LF check must query stats"
+  cmp "$TMP/uds-explicit-lf.expected" "$FAKE_SCCACHE_SERVER_UDS_RAW" \
+    || fail "status must prefer explicit SCCACHE_SERVER_UDS over ORBIT_COMPILER_CACHE_SERVER_UDS"
+  unset SCCACHE_SERVER_UDS
+  export SCCACHE_SERVER_PORT=4333
+  export FAKE_SCCACHE_SERVER_UDS_RAW="$TMP/uds-tcp-wrapper.actual"
+  rm -f "$FAKE_SCCACHE_SERVER_UDS_RAW" "$FAKE_SCCACHE_LOG"
+  "$WRAPPER" "$TMP/bin/rustc" --crate-name alias_tcp_override
+  [[ ! -e "$FAKE_SCCACHE_SERVER_UDS_RAW" ]] \
+    || fail "wrapper must leave SCCACHE_SERVER_UDS unset when SCCACHE_SERVER_PORT is set"
+  export FAKE_SCCACHE_SERVER_UDS_RAW="$TMP/uds-tcp-status.actual"
+  rm -f "$FAKE_SCCACHE_SERVER_UDS_RAW" "$FAKE_SCCACHE_LOG"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-alias-tcp.log"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status TCP override check must query stats"
+  [[ ! -e "$FAKE_SCCACHE_SERVER_UDS_RAW" ]] \
+    || fail "status must leave SCCACHE_SERVER_UDS unset when SCCACHE_SERVER_PORT is set"
+  unset FAKE_SCCACHE_SERVER_UDS_RAW
 )
 
 # Installer failures must reject a local archive before extraction, preserve an

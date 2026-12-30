@@ -38,7 +38,19 @@ impl TaskRegistryStore {
         &self,
         partition_id: &str,
     ) -> Result<BTreeMap<String, IndexedTaskRow>, OrbitError> {
+        self.indexed_task_rows(partition_id, &[])
+    }
+
+    /// The index rows of a workspace whose status is one of `statuses`, or
+    /// every row when it is empty. The status index selects them, so a
+    /// narrowed read never walks the rows it leaves out.
+    pub(crate) fn indexed_task_rows(
+        &self,
+        partition_id: &str,
+        statuses: &[TaskStatus],
+    ) -> Result<BTreeMap<String, IndexedTaskRow>, OrbitError> {
         let partition_id = validate_partition_id(partition_id)?;
+        let (status_predicate, values) = indexed_status_sql(&partition_id, statuses);
         let conn = self.read()?;
         let task_type = self.task_type_projection(&conn, "i")?;
         // The unary `+` keeps the planner off `(workspace_id, tag, task_id)`
@@ -51,11 +63,11 @@ impl TaskRegistryStore {
                  FROM task_bundle_index i
                  LEFT JOIN task_bundle_tags t ON t.task_id = i.task_id AND +t.workspace_id = i.workspace_id
                  LEFT JOIN task_bundle_relations r ON r.source_task_id = i.task_id AND r.relation_type = 'child_of'
-                 WHERE i.workspace_id = ?1"
+                 WHERE i.workspace_id = ?{status_predicate}"
             ))
             .map_err(sqlite_store_error)?;
         let rows = stmt
-            .query_map([&partition_id], |row| {
+            .query_map(params_from_iter(values.iter()), |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     IndexedTaskRow {
@@ -141,66 +153,6 @@ impl TaskRegistryStore {
         hold_step("index query", || {
             self.select_indexed_tasks(partition_id, filter, terminal_last, limit)
         })
-    }
-
-    fn select_indexed_tasks(
-        &self,
-        partition_id: &str,
-        filter: &TaskIndexFilter,
-        terminal_last: bool,
-        limit: Option<usize>,
-    ) -> Result<TaskIndexSelection, OrbitError> {
-        let partition_id = validate_partition_id(partition_id)?;
-        let (predicate, mut values) = index_filter_sql(&partition_id, filter);
-        let conn = self.read()?;
-
-        let total = match limit {
-            Some(_) => {
-                let count: i64 = conn
-                    .query_row(
-                        &format!("SELECT COUNT(*) FROM task_bundle_index WHERE {predicate}"),
-                        params_from_iter(values.iter()),
-                        |row| row.get(0),
-                    )
-                    .map_err(sqlite_store_error)?;
-                Some(usize::try_from(count).map_err(|e| OrbitError::Store(e.to_string()))?)
-            }
-            None => None,
-        };
-
-        let mut sql = format!(
-            "SELECT task_id, created_at, status FROM task_bundle_index WHERE {predicate} ORDER BY "
-        );
-        if terminal_last {
-            sql.push_str("(status IN (");
-            push_placeholders(&mut sql, TERMINAL_STATUSES.len());
-            sql.push_str(")) ASC, ");
-            values.extend(
-                TERMINAL_STATUSES
-                    .iter()
-                    .map(|status| Value::Text(status.to_string())),
-            );
-        }
-        sql.push_str("created_at DESC, task_id ASC");
-        if let Some(limit) = limit {
-            sql.push_str(" LIMIT ?");
-            values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-        }
-        let mut stmt = conn.prepare(&sql).map_err(sqlite_store_error)?;
-        let rows = stmt
-            .query_map(params_from_iter(values.iter()), |row| {
-                Ok(TaskIndexKey {
-                    task_id: row.get(0)?,
-                    created_at: row.get(1)?,
-                    status: row.get(2)?,
-                })
-            })
-            .map_err(sqlite_store_error)?;
-        let rows = rows
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(sqlite_store_error)?;
-        let total = total.unwrap_or(rows.len());
-        Ok(TaskIndexSelection { rows, total })
     }
 
     /// Status projection for one listing: every indexed task in
@@ -296,6 +248,66 @@ impl TaskRegistryStore {
         }
         Ok(statuses)
     }
+
+    fn select_indexed_tasks(
+        &self,
+        partition_id: &str,
+        filter: &TaskIndexFilter,
+        terminal_last: bool,
+        limit: Option<usize>,
+    ) -> Result<TaskIndexSelection, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let (predicate, mut values) = index_filter_sql(&partition_id, filter);
+        let conn = self.read()?;
+
+        let total = match limit {
+            Some(_) => {
+                let count: i64 = conn
+                    .query_row(
+                        &format!("SELECT COUNT(*) FROM task_bundle_index WHERE {predicate}"),
+                        params_from_iter(values.iter()),
+                        |row| row.get(0),
+                    )
+                    .map_err(sqlite_store_error)?;
+                Some(usize::try_from(count).map_err(|e| OrbitError::Store(e.to_string()))?)
+            }
+            None => None,
+        };
+
+        let mut sql = format!(
+            "SELECT task_id, created_at, status FROM task_bundle_index WHERE {predicate} ORDER BY "
+        );
+        if terminal_last {
+            sql.push_str("(status IN (");
+            push_placeholders(&mut sql, TERMINAL_STATUSES.len());
+            sql.push_str(")) ASC, ");
+            values.extend(
+                TERMINAL_STATUSES
+                    .iter()
+                    .map(|status| Value::Text(status.to_string())),
+            );
+        }
+        sql.push_str("created_at DESC, task_id ASC");
+        if let Some(limit) = limit {
+            sql.push_str(" LIMIT ?");
+            values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+        }
+        let mut stmt = conn.prepare(&sql).map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(params_from_iter(values.iter()), |row| {
+                Ok(TaskIndexKey {
+                    task_id: row.get(0)?,
+                    created_at: row.get(1)?,
+                    status: row.get(2)?,
+                })
+            })
+            .map_err(sqlite_store_error)?;
+        let rows = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)?;
+        let total = total.unwrap_or(rows.len());
+        Ok(TaskIndexSelection { rows, total })
+    }
 }
 
 impl TaskRegistryStore {
@@ -322,6 +334,27 @@ impl TaskRegistryStore {
         self.change_stamps
             .change_stamps_for(&self.db, &partition_id)
     }
+}
+
+/// `AND i.status IN (...)` for `statuses`, empty for none, with the values a
+/// statement binds: the workspace first, then the statuses.
+pub(super) fn indexed_status_sql(
+    partition_id: &str,
+    statuses: &[TaskStatus],
+) -> (String, Vec<Value>) {
+    let mut sql = String::new();
+    let mut values = vec![Value::Text(partition_id.to_owned())];
+    if !statuses.is_empty() {
+        sql.push_str(" AND i.status IN (");
+        push_placeholders(&mut sql, statuses.len());
+        sql.push(')');
+        values.extend(
+            statuses
+                .iter()
+                .map(|status| Value::Text(status.to_string())),
+        );
+    }
+    (sql, values)
 }
 
 /// `WHERE` predicate and its bound values for `filter` within one workspace.
@@ -393,7 +426,7 @@ fn index_filter_sql(partition_id: &str, filter: &TaskIndexFilter) -> (String, Ve
     (sql, values)
 }
 
-fn push_placeholders(sql: &mut String, count: usize) {
+pub(super) fn push_placeholders(sql: &mut String, count: usize) {
     for index in 0..count {
         if index > 0 {
             sql.push_str(", ");

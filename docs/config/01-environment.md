@@ -128,7 +128,7 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `ORBIT_ACTIVITY_TOOLS` | Comma-separated callable tools stamped by the managed dispatcher. | Unset when no list is stamped. | — |
 | `ORBIT_ACTIVITY_TOOLS_DENY` | Comma-separated disallowed tools used with managed deny-mode tool policy. | Unset. The dispatcher allowlist supplies the fallback policy. | — |
 | `ORBIT_ACTIVITY_TOOL_POLICY` | Managed tool policy marker. `deny` selects the deny policy when its list is present. | The managed dispatcher allowlist. | — |
-| `ORBIT_ACTOR` | Identity label used for attribution when supplied by the process. | Derived from the caller identity. | — |
+| `ORBIT_ACTOR` | Identity label used for attribution when supplied by the process. Values prefixed with `program:` (such as `program:weekly-drain`) record a program actor; other non-empty values record a named human actor. | At an interactive terminal, `human:<user>`; without a terminal and without another name, `unidentified` with the operating system user kept as a detail. | — |
 | `ORBIT_ADOPT_PIPELINE_RUN` | Identifies the pipeline run a replacement worker adopts during handover. | Unset. | — |
 | `ORBIT_AGENT_CREW` | Resolved activity crew stamped by Orbit for managed record attribution. | Unset. | — |
 | `ORBIT_AGENT_MODEL` | Model label stamped for agent attribution. | Unset. | Explicit attribution flags such as `orbit tool run --model` take precedence. |
@@ -152,7 +152,7 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `ORBIT_INSTALL_REPO` | GitHub repository from which `orbit update` fetches releases. | `constellation-works/orbit`. | — |
 | `ORBIT_JOB_DIR` | Colon-separated extra job catalog directories. | `ORBIT_V2_JOB_DIR`, then the normal catalog paths. | — |
 | `ORBIT_LENT_GENERATION_FENCE` | Generation fence inherited by a child during an update. | Unset. | — |
-| `ORBIT_LOG_PATH` | Path read by `orbit log tail` and the dashboard. | The global Orbit JSONL log. | Overridden by `orbit log tail --path`. |
+| `ORBIT_LOG_PATH` | Path read by `orbit log` and the dashboard. | The global Orbit JSONL log. | Overridden by `orbit log --path`. |
 | `ORBIT_MANAGED_RUN_CONTEXT` | Marks a process launched by the managed dispatcher. Some consumers also require a run or session identity. | Unset. | — |
 | `ORBIT_MCP_RESUME` | Resume descriptor passed to a replacement stdio MCP session during handover. | Unset. The server starts a fresh stdio session. | — |
 | `ORBIT_OPERATOR` | Explicit, audited operator authority override for a local caller. Ignored inside an agent envelope (agent name or model set, a managed run, or `ORBIT_TASK_ACTOR_KIND=agent`): that caller keeps agent authority only. A plugin backend's calls ignore it too. | Unset. Normal caller capability rules apply. | — |
@@ -218,10 +218,10 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `PATHEXT` | Windows executable extensions tried when searching for programs. | `.COM;.EXE;.BAT;.CMD`. | — |
 | `PLAYWRIGHT_BROWSERS_PATH` | Directory of the headless browser kit's browsers, which Playwright reads. | Unset. Orbit sets it for a worker whose host has a verified kit. Host setup also sets it for the Chromium download, and the kit's `env.sh`, which smoke verification sources, exports it whether or not the kit is verified. | — |
 | `PLAYWRIGHT_MODULE` | The headless browser kit's Playwright ES module, which a check imports `chromium` from. | Unset. Orbit sets it for a worker whose host has a verified kit. The kit's `env.sh`, which host setup writes and smoke verification sources, exports it whether or not the kit is verified. | — |
-| `PYTHONDONTWRITEBYTECODE` | Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it. | Orbit sets `1` for validation commands. | — |
+| `PYTHONDONTWRITEBYTECODE` | Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it, and always for a plugin backend. | Orbit sets `1` for validation commands and plugin backends. | — |
 | `RUSTUP_HOME` | Rustup installation and toolchain cache root forwarded to plugin builds. | Unset. | — |
 | `RUSTUP_TOOLCHAIN` | Rust toolchain selection forwarded to plugin builds. | Unset. | — |
-| `RUST_LOG` | Tracing directives for Orbit logging. | `warn` for CLI stderr, except `orbit.core.actor` and `orbit.friction.reported`, which stay off there but still reach the CLI JSONL log at `warn`. That log also keeps provider supervision and MCP configuration at `info`. An explicit valid value overrides both the stderr and JSONL filters. | — |
+| `RUST_LOG` | Tracing directives for Orbit logging. | `warn` for CLI stderr, except `orbit.core.actor`, `orbit.friction.reported` and `orbit.common.sqlite.observation`, which stay off there but still reach the CLI JSONL log at `warn`. That log also keeps provider supervision and MCP configuration at `info`. An explicit valid value overrides both the stderr and JSONL filters. | — |
 | `SHELL` | Login shell location forwarded to host-side Git and GitHub CLI children. | Unset if the OS or launcher does not supply it. | — |
 | `SSH_AUTH_SOCK` | SSH agent socket forwarded to host-side Git children. | Unset. | — |
 | `SSH_CONNECTION` | OpenSSH connection metadata from which Orbit extracts the caller IP. | Unset. | — |

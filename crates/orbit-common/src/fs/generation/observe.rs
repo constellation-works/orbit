@@ -12,6 +12,7 @@ use super::identity::{Access, CompatibilityIdentity};
 use super::paths::{GENERATION_LOCK, validated_generation_record_path, validated_generation_root};
 use super::records::{read_compat, read_generation};
 use super::registry::{self, PendingSwitch, observe_pending_switch};
+use crate::fs::io;
 
 /// What stands between an Orbit binary and the authority it would join.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +56,7 @@ fn barrier(root: &Path, candidate: &CompatibilityIdentity) -> Result<Option<Stri
     if !path.starts_with(&root) {
         return Err("the generation record path escapes the root".to_string());
     }
-    let mut file = match crate::fs::io::open_read_only_no_follow(&path) {
+    let mut file = match io::open_read_only_no_follow(&path) {
         Ok(file) => file,
         // No generation was ever recorded: no participant holds one.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

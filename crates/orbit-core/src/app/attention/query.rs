@@ -7,9 +7,9 @@ use orbit_common::governance::attention::page::{
 };
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
-    AttentionCounts, AttentionCursor, AttentionCursorStatus, AttentionDegraded, AttentionEnvelope,
-    AttentionHost, AttentionItem, AttentionKind, AttentionWorkspace, McpCapability,
-    ToolSessionContext,
+    AttentionAwaits, AttentionCounts, AttentionCursor, AttentionCursorStatus, AttentionDegraded,
+    AttentionEnvelope, AttentionHost, AttentionItem, AttentionKind, AttentionOthers,
+    AttentionWorkspace, McpCapability, ToolSessionContext,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use super::partial::ReadProgress;
 use super::{awaited_party, host, provider, runtime_source, source};
+use crate::app::resident::ResidentAttentionScope;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
@@ -52,6 +53,9 @@ pub(super) const ATTENTION_SOURCE_TIMEOUT_SECONDS: u64 = 10;
 ///
 /// The former `attention.per_workspace_item_cap` default, fixed when the key was removed [ORB-22808].
 const ATTENTION_PER_WORKSPACE_ITEM_CAP: usize = 200;
+
+/// The degraded code of a workspace cut at [`ATTENTION_PER_WORKSPACE_ITEM_CAP`].
+const ITEM_CAP: &str = "item_cap";
 
 /// Workspaces one attention read reads at once.
 ///
@@ -105,10 +109,16 @@ impl ResidentDueAttention<'_> {
         if let Some(object) = input.as_object_mut() {
             object.insert("candidate_read".into(), Value::Bool(true));
         }
+        // A due check reads items to decide a wake; it calls none of their
+        // steps, so it is offered no claim inspection.
+        let scope = ResidentAttentionScope {
+            workspaces: covered_workspaces.clone(),
+            reads_claims: false,
+        };
         AttentionQueryExec(self.0).envelope(
             input,
             &ToolSessionContext::default(),
-            Some(covered_workspaces),
+            Some(&scope),
             source::ProviderRead::CacheOnly,
             AttentionReadBounds {
                 workspace_read_timeout: Duration::from_secs(
@@ -136,7 +146,7 @@ impl AttentionQueryExec<'_> {
         &self,
         input: Value,
         session_context: &ToolSessionContext,
-        resident_scope: Option<&BTreeSet<String>>,
+        resident_scope: Option<&ResidentAttentionScope>,
         workspace_read_timeout: Duration,
         ci_source_timeout: Duration,
     ) -> Result<Value, OrbitError> {
@@ -161,7 +171,7 @@ impl AttentionQueryExec<'_> {
         &self,
         input: Value,
         session_context: &ToolSessionContext,
-        resident_scope: Option<&BTreeSet<String>>,
+        resident_scope: Option<&ResidentAttentionScope>,
         provider_read: source::ProviderRead,
         bounds: AttentionReadBounds<'_>,
         now: DateTime<Utc>,
@@ -265,6 +275,7 @@ impl AttentionQueryExec<'_> {
         let mut source_costs = BTreeMap::new();
         let mut matching_before_cap = 0usize;
         let mut capped = false;
+        let mut others = filter.others();
         let mut stale_selectors = Vec::new();
         let targets = if matches!(scope, WorkspaceScope::Current) {
             vec![current_target()?]
@@ -354,7 +365,8 @@ impl AttentionQueryExec<'_> {
             runtime: runtime.clone(),
             current: current.clone(),
             session_context: session_context.clone(),
-            resident_scope: resident_scope.cloned(),
+            resident_workspaces: resident_scope.map(|scope| scope.workspaces.clone()),
+            resident_reads_claims: resident_scope.is_some_and(|scope| scope.reads_claims),
             host: host.clone(),
             filter: filter.clone(),
             now,
@@ -432,7 +444,9 @@ impl AttentionQueryExec<'_> {
             for item in &mut candidates.items {
                 item.awaits = awaited_party::attention_awaits(item);
             }
-            candidates.items.retain(|item| filter.matches(item));
+            candidates
+                .items
+                .retain(|item| filter.matches_but_awaits(item));
             // A lookup by id drops the rest first, so no cap can cut it.
             candidates
                 .items
@@ -441,25 +455,17 @@ impl AttentionQueryExec<'_> {
             candidates.items.retain(|item| {
                 item.kind != AttentionKind::NoticeOpen || seen_notice_items.insert(item.id.clone())
             });
+            if let Some(others) = others.as_mut() {
+                filter.set_apart_others(&mut candidates.items, others);
+            }
             matching_before_cap += candidates.items.len();
             attention_order(&mut candidates.items);
-            let cap = ATTENTION_PER_WORKSPACE_ITEM_CAP;
-            if candidates.items.len() > cap {
-                let dropped = candidates.items[cap..]
-                    .iter()
-                    .map(|item| item.kind.as_str())
-                    .collect::<BTreeSet<_>>();
-                for kind in dropped {
-                    candidates.degraded.push(source::workspace_degraded(
-                        &workspace,
-                        kind,
-                        "item_cap",
-                        format!("Per-workspace candidate cap {cap} reached"),
-                    ));
-                }
-                candidates.items.truncate(cap);
-                capped = true;
+            for entry in &mut candidates.degraded {
+                entry.awaits = awaited_party::gap_awaits(entry);
             }
+            let cut = cap_workspace_items(&mut candidates.items, &workspace, filter.candidate_read);
+            capped |= !cut.is_empty();
+            candidates.degraded.extend(cut);
             items.extend(candidates.items.into_iter().map(|mut item| {
                 item.next.name_tool_family();
                 item
@@ -502,16 +508,28 @@ impl AttentionQueryExec<'_> {
             echoed.remove("wait_grant");
         }
         echoed["workspace"] = serde_json::json!(workspaces);
+        // A cap entry already names whose items it cut.
         for entry in &mut degraded {
-            entry.awaits = awaited_party::gap_awaits(entry);
+            if entry.code != ITEM_CAP {
+                entry.awaits = awaited_party::gap_awaits(entry);
+            }
         }
         let response = if filter.candidate_read {
-            attention_candidate_envelope(echoed, items, degraded, matching_before_cap, capped, now)
+            attention_candidate_envelope(
+                echoed,
+                items,
+                others,
+                degraded,
+                matching_before_cap,
+                capped,
+                now,
+            )
         } else {
             attention_public_page(
                 AttentionPageInput {
                     filters: echoed,
                     items,
+                    others,
                     degraded,
                     hosts: Vec::new(),
                     acknowledged,
@@ -546,7 +564,8 @@ struct WorkspaceRead {
     /// The call's own checkout, read through `runtime` without reopening it.
     current: Option<AttentionWorkspace>,
     session_context: ToolSessionContext,
-    resident_scope: Option<BTreeSet<String>>,
+    resident_workspaces: Option<BTreeSet<String>>,
+    resident_reads_claims: bool,
     host: AttentionHost,
     filter: AttentionFilter,
     now: chrono::DateTime<Utc>,
@@ -560,11 +579,18 @@ struct WorkspaceRead {
 impl WorkspaceRead {
     /// Whether the runtime kinds and host health of `target` may be read.
     fn reads_runtime(&self, target: &FederatedWorkspaceTarget) -> bool {
-        self.operator
-            || self
-                .resident_scope
-                .as_ref()
-                .is_some_and(|covered| covered.contains(&target.workspace_id))
+        self.operator || self.resident_covers(target)
+    }
+
+    /// Whether the caller may call `orbit.drain.claims` on `target`.
+    fn reads_claims(&self, target: &FederatedWorkspaceTarget) -> bool {
+        self.operator || (self.resident_reads_claims && self.resident_covers(target))
+    }
+
+    fn resident_covers(&self, target: &FederatedWorkspaceTarget) -> bool {
+        self.resident_workspaces
+            .as_ref()
+            .is_some_and(|covered| covered.contains(&target.workspace_id))
     }
 
     fn read(
@@ -576,11 +602,12 @@ impl WorkspaceRead {
             runtime,
             current,
             session_context,
-            resident_scope: _,
+            resident_workspaces: _,
+            resident_reads_claims: _,
             host,
             filter,
             now,
-            operator: _,
+            operator,
             provider_read,
             workspace_deadline,
             ci_source_timeout,
@@ -628,6 +655,7 @@ impl WorkspaceRead {
             session_context,
             *provider_read,
             progress,
+            *operator,
         ) {
             Ok(candidates) => candidates,
             // Only the shared task listing fails the whole read; what was
@@ -667,6 +695,7 @@ impl WorkspaceRead {
         runtime_source::read_runtime_attention(
             &source_context,
             reads_runtime,
+            self.reads_claims(target),
             &mut candidates,
             &open_tasks,
         );
@@ -708,6 +737,51 @@ impl WorkspaceRead {
             reads_runtime,
         }
     }
+}
+
+/// Cut one workspace's ordered items to the cap, returning one degraded entry
+/// per kind that lost an item, each naming whose items it lost.
+///
+/// A candidate read also keeps operator items past the cap until the workspace
+/// has [`ATTENTION_PER_WORKSPACE_ITEM_CAP`] operator items in total (counting
+/// from position 1): the aggregator applies `awaits` to what arrives, so other
+/// parties' items must not push the operator's out.
+fn cap_workspace_items(
+    items: &mut Vec<AttentionItem>,
+    workspace: &AttentionWorkspace,
+    candidate_read: bool,
+) -> Vec<AttentionDegraded> {
+    let cap = ATTENTION_PER_WORKSPACE_ITEM_CAP;
+    let mut operator_items = 0;
+    let mut position = 0;
+    let mut dropped = BTreeMap::new();
+    items.retain(|item| {
+        let operator = item.awaits == AttentionAwaits::Operator;
+        operator_items += usize::from(operator);
+        position += 1;
+        let kept = position <= cap || (candidate_read && operator && operator_items <= cap);
+        if !kept {
+            // Operator sorts over agent, and agent over held.
+            let party = dropped.entry(item.kind).or_insert(item.awaits);
+            if operator || *party == AttentionAwaits::Held {
+                *party = item.awaits;
+            }
+        }
+        kept
+    });
+    dropped
+        .into_iter()
+        .map(|(kind, awaits)| {
+            let mut entry = source::workspace_degraded(
+                workspace,
+                kind.as_str(),
+                ITEM_CAP,
+                format!("Per-workspace candidate cap {cap} reached"),
+            );
+            entry.awaits = awaits;
+            entry
+        })
+        .collect()
 }
 
 fn workspace_unavailable_degraded(
@@ -754,13 +828,13 @@ fn attention_local_workspace(runtime: &Stored) -> Result<AttentionWorkspace, Orb
 ///
 /// The runtime kinds and host health need the Operator capability, except
 /// that a live resident cycle reads them, read-only, for the workspaces in
-/// `resident_scope` (canonical workspace IDs its mandate covers). The session
-/// gains no capability: every write stays operator-only.
+/// `resident_scope` (those its mandate covers). The session gains no
+/// capability: every write stays operator-only.
 pub(crate) fn attention_query(
     runtime: &Run,
     input: Value,
     session_context: &ToolSessionContext,
-    resident_scope: Option<&BTreeSet<String>>,
+    resident_scope: Option<&ResidentAttentionScope>,
 ) -> Result<Value, OrbitError> {
     AttentionQueryExec(runtime).query_json(
         input,
@@ -837,6 +911,7 @@ pub fn query_with_timeouts_for_test(
 fn attention_candidate_envelope(
     filters: Value,
     mut items: Vec<AttentionItem>,
+    others: Option<AttentionOthers>,
     degraded: Vec<AttentionDegraded>,
     matching: usize,
     truncated: bool,
@@ -861,6 +936,7 @@ fn attention_candidate_envelope(
             by_kind,
             by_severity,
             unchanged: None,
+            cut_places: Vec::new(),
         },
         cursor: AttentionCursor {
             next: cursor::encode_attention_cursor(now.timestamp().max(0) as u64, &[]),
@@ -869,6 +945,7 @@ fn attention_candidate_envelope(
         },
         message: format!("{} candidate items", items.len()),
         items,
+        others,
         hosts: Vec::new(),
         acknowledged: Vec::new(),
         degraded,

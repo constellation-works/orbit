@@ -1,7 +1,7 @@
 //! Attribution and correlation of the source records behind the intervention count.
 
 use chrono::{DateTime, Utc};
-use orbit_types::identity::{RecordActor, RecordActorKind};
+use orbit_types::identity::{RecordActor, RecordActorKind, is_same_caller, is_same_session};
 use orbit_types::task::{TaskComment, TaskDecision, TaskHistoryEntry, TaskWriteSurface};
 use orbit_types::workflow::ResidentComment;
 use serde::Serialize;
@@ -219,7 +219,9 @@ impl<'a> Candidate<'a> {
                         )
                     })
                     && control.is_some_and(|control| {
-                        control.human_actor && control.by == entry.by && control.by != "unknown"
+                        control.human_actor
+                            && control.by == entry.by
+                            && !orbit_types::identity::is_unattributed_actor(&control.by)
                     }) =>
             {
                 Attribution::Human
@@ -293,6 +295,7 @@ fn attribution(actor: Option<&RecordActor>, surface: Option<TaskWriteSurface>) -
     match (actor.map(|actor| actor.actor_kind), surface) {
         (Some(RecordActorKind::AgentSession | RecordActorKind::JobRun), _) => Attribution::Agent,
         (Some(RecordActorKind::Routine), _) => Attribution::Automation,
+        (Some(RecordActorKind::Unknown), _) => Attribution::Uncertain,
         (Some(RecordActorKind::Human), Some(TaskWriteSurface::Web)) => Attribution::Human,
         (_, Some(TaskWriteSurface::Cli)) => Attribution::OwnerCli,
         _ => Attribution::Uncertain,
@@ -348,13 +351,19 @@ fn compatible_writers(comment: &Event, action: &Event) -> bool {
         && (comment.surface.is_none()
             || action.surface.is_none()
             || comment.surface == action.surface)
-        && (comment.caller.is_none() || action.caller.is_none() || comment.caller == action.caller)
+        && match (&comment.caller, &action.caller) {
+            (Some(comment), Some(action)) => is_same_caller(comment, action),
+            _ => true,
+        }
         && match (&comment.actor, &action.actor) {
             (Some(comment), Some(action)) => {
                 comment.actor_kind == action.actor_kind
                     && comment.label == action.label
                     && comment.job_run_id == action.job_run_id
-                    && comment.session_id == action.session_id
+                    && match (&comment.session_id, &action.session_id) {
+                        (Some(comment), Some(action)) => is_same_session(comment, action),
+                        (comment, action) => comment == action,
+                    }
             }
             _ => true,
         }

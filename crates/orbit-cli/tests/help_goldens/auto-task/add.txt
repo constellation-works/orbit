@@ -58,3 +58,5 @@ Global options (see 'orbit --help' for descriptions):
   --header
 
 Minted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.
+
+Without a terminal, name the caller with `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.

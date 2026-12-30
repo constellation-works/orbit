@@ -53,6 +53,12 @@ fn archive_of_a_run_owned_task_requires_explicit_force() {
     assert_eq!(error["run_id"], run.run_id);
     assert_eq!(fixture.json(&["task", "show", id, "--json"]), before);
 
+    if crate::confined_answer::defer_confined_answer(
+        "live_run_status::archive_of_a_run_owned_task_requires_explicit_force",
+    ) {
+        return;
+    }
+
     let archived = fixture.json_as_operator(&["task", "archive", id, "--force", "--json"]);
     assert_eq!(archived["id"], id);
     assert_eq!(archived["status"], "archived");
@@ -171,6 +177,12 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     );
     let before = fixture.json(&["task", "show", &id, "--json"]);
     let input = json!({"id": id, "status": "someday", "comment": "must not persist"}).to_string();
+    if crate::confined_answer::defer_confined_answer(
+        "live_run_status::status_changes_respect_local_run_ownership_and_explicit_force",
+    ) {
+        return;
+    }
+
     for (args, expect_force) in [
         (vec!["task", "update", &id, "--status", "someday"], true),
         (
@@ -327,7 +339,15 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     )
     .unwrap();
     assert_eq!(
-        fixture.json(&["task", "update", &id, "--approve", "--json"])["status"],
+        fixture.json(&[
+            "task",
+            "update",
+            &id,
+            "--approve",
+            "--lands-nothing",
+            "Fixture close",
+            "--json"
+        ])["status"],
         "done"
     );
 

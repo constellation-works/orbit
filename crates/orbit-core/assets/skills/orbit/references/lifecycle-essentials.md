@@ -6,10 +6,30 @@ starting `proposed`, `someday`, or `blocked` work also needs authorization.
 Completion evidence applies to an ordinary move to `done`, which is reachable
 only from `review`; approving a `review` task completes it without that check.
 
+A move from `review` to `done` also checks what landed: a landing record in
+the task's history, a linked pull request merged into its landing branch, or
+a commit on that branch, as last fetched, that names the task. Otherwise the
+write is refused and says whether nothing landed or the landing is not known
+because the forge or the branch could not be read.
+
+Land the change first. If the task lands nothing, close it with
+`--lands-nothing <reason>` on `orbit task update` (`lands_nothing` on
+`orbit.task.update`), including with `--approve` or `--force`. Task history
+keeps the reason, and the field is refused when a landing is found. The
+dashboard does not take that field: its close dialog shows the question and
+records the confirmation.
+
+Not asked: a task tagged `no-diff-expected`, `orchestration`, `resident` or
+`act-request`, a human crew's decision or act request, a plugin request, a
+workspace checkout that is not a git repository, and Orbit's own completions
+and answered decisions.
+
 The
 lifecycle table does not reopen `done` or `archived`; file a regression as a
-new task with a `regression_from` relation. Only an operator's
-`orbit task update <id> --status <status> --force` restores them.
+new task with a `regression_from` relation. An operator can restore them with
+`orbit task update <id> --status <status> --force`, or take back their own
+close from the dashboard with `POST /api/tasks/{id}/reopen` (which returns the
+task to `review` and holds it for the operator until their next status change).
 
 `orbit task archive <id>` and the UI archive action are not table moves:
 they archive a task in any status, including `done` and `rejected`,
@@ -26,10 +46,14 @@ The transition table governs `task update
 A task assigned to a human crew
 (`[crews.<name>] kind = "human"`) is operator work: the operator's own
 `orbit task update --status` or dashboard status control sets any status from
-`proposed` to `done` with no plan, review, evidence or `--force`, and task
-history records it as a `forced` entry naming the human-crew bypass. Agents and
-MCP stay on the normal lifecycle for that task, and leaving `done` or
-`archived` still needs `--force`.
+`proposed` to `done` with no plan, review, completion evidence or `--force`,
+and task history records it as a `forced` entry naming the human-crew bypass.
+
+Agents and MCP stay on the normal lifecycle for that task. Leaving `done` or
+`archived` still needs `--force`. Closing from `review` still needs a landing
+or `--lands-nothing <reason>` (`lands_nothing` on `orbit.task.update`); the
+dashboard asks and records the confirmation. Every other human-crew move is
+unchanged.
 
 When you need a person to choose between known options (sign-off, price, policy
 fork), raise `orbit.decision` action `raise` on a human-crew task instead of a

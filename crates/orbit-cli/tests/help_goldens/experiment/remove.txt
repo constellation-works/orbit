@@ -1,0 +1,17 @@
+Remove an eligible draft, concluded or abandoned experiment with its arms, event log and assignments. Refused if it ran live and assigned tasks, or concluded with an arm (even shadow). Details: the installed orbit skill reference `tool-surface-registry.md`, section `Experiment tools`.
+
+Usage: orbit experiment remove [OPTIONS] --reason <REASON> <ID>
+
+Arguments:
+  <ID>  The experiment's id or name
+
+Options:
+      --reason <REASON>  Why, recorded on the event
+  -h, --help             Print help (-h prints a summary)
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

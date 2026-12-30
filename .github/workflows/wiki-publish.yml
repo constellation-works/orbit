@@ -1,0 +1,44 @@
+name: wiki-publish
+
+# Copies wiki/ to the repository wiki with the shared wiki-publish action.
+# Started by hand only, and a dry run unless `publish` is ticked, so merging this
+# file publishes nothing.
+#
+# The wiki describes a released version. The run is refused unless the release
+# named on Home.md's "This guide follows" line is published. That line cannot
+# show that the rest of the page is released: text about the next version stays
+# out of wiki/ until that release is out.
+#
+# The wiki may hold the history up to `adopted` plus this workflow's own
+# commits. After someone edits the wiki by hand, the run stops: copy the edit
+# into wiki/ and move `adopted` to that wiki commit in a reviewed pull
+# request.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Push to the wiki (unticked: show the difference only)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: wiki-publish
+
+jobs:
+  wiki:
+    name: Copy wiki/ to the wiki
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: constellation-works/.github/wiki-publish@7fbf7c6da85a6492e0e10670a55b5cf1767d8b4c # agent-main
+        with:
+          adopted: 08b74b460dc2cdf7fb41f22868ceb795ed545a44
+          publish: ${{ inputs.publish }}

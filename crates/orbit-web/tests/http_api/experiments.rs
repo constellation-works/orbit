@@ -244,8 +244,8 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
             };
             use orbit_core::app::task::TaskAddParams;
             use orbit_core::test_support::fixture_store::contract::{
-                DiffClassCounts, ExperimentAssignment, LandedDiffSource, LandedDiffStats,
-                ReviewableLines,
+                DiffClassCounts, ExperimentAssignment, ExperimentEventRow, ExperimentWrite,
+                ExperimentWriteOutcome, LandedDiffSource, LandedDiffStats, ReviewableLines,
             };
             use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
             use orbit_types::telemetry::{InvocationTrace, TokenUsage};
@@ -278,10 +278,26 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
             .unwrap();
             experiment::change_experiment(runtime, &experiment.id, ExperimentChange::Start, actor)
                 .unwrap();
+            let readout_path = route(&format!("/{}/readout", experiment.id));
+            let server = fixture.server(false);
+            let running = json_ok(server.get(&readout_path));
+            let running_until = chrono::DateTime::parse_from_rfc3339(
+                running["cumulative"]["window"]["until"]
+                    .as_str()
+                    .expect("running cumulative window end"),
+            )
+            .unwrap();
+            assert!(
+                chrono::Utc::now() - running_until.with_timezone(&chrono::Utc)
+                    < chrono::Duration::seconds(30),
+                "running cumulative window should end at now: {running}"
+            );
 
             let mut seq = 0u64;
+            let history_start = chrono::Utc::now() - chrono::Duration::weeks(3);
             let mut measured = |arm: &str, cost: f64, lines: u64| {
                 seq += 1;
+                let assigned_at = history_start + chrono::Duration::hours((seq - 1) as i64 * 8);
                 let task = task::add_task(
                     runtime,
                     TaskAddParams {
@@ -317,7 +333,7 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                                     arm: Some(arm.into()),
                                     segment: Some(1),
                                     digest: Some(arm_row.overlay_digest.clone()),
-                                    assigned_at: chrono::Utc::now(),
+                                    assigned_at,
                                     forced: false,
                                     exclusion_reason: None,
                                 }])
@@ -397,7 +413,6 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
             measured("treatment", 9.0, 30);
             measured("control", 99.0, 0);
 
-            let server = fixture.server(false);
             let body = json_ok(server.get(&route(&format!("/{}/readout", experiment.id))));
             let cumulative = &body["cumulative"];
             assert_eq!(cumulative["metric"], json!("cost_per_line"), "{body}");
@@ -416,6 +431,152 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                 let value = last["value"].as_f64().expect("non-null cumulative value");
                 assert!((value - want).abs() < 1e-9, "{arm}: {value} != {want}");
             }
+
+            experiment::change_experiment(
+                runtime,
+                &experiment.id,
+                ExperimentChange::Pause,
+                ExperimentActor {
+                    actor: "cumulative-window-test".into(),
+                    reason: None,
+                },
+            )
+            .unwrap();
+            let paused = json_ok(server.get(&readout_path));
+            let paused_until = chrono::DateTime::parse_from_rfc3339(
+                paused["cumulative"]["window"]["until"]
+                    .as_str()
+                    .expect("paused cumulative window end"),
+            )
+            .unwrap();
+            assert!(
+                chrono::Utc::now() - paused_until.with_timezone(&chrono::Utc)
+                    < chrono::Duration::seconds(30),
+                "paused cumulative window should end at now: {paused}"
+            );
+            experiment::change_experiment(
+                runtime,
+                &experiment.id,
+                ExperimentChange::Resume,
+                ExperimentActor {
+                    actor: "cumulative-window-test".into(),
+                    reason: None,
+                },
+            )
+            .unwrap();
+
+            let conclusion_at = history_start + chrono::Duration::hours(48);
+            let store = fixture.runtime.stored().sqlite_store().unwrap();
+            let snapshot = store.read().unwrap();
+            let record = snapshot
+                .experiment()
+                .get("ws_http_fixture", &experiment.id)
+                .unwrap()
+                .expect("running experiment record");
+            let mut concluded = record.experiment.clone();
+            concluded.status = "concluded".into();
+            concluded.revision += 1;
+            concluded.updated_at = conclusion_at;
+            let write = ExperimentWrite {
+                experiment: concluded.clone(),
+                arms: None,
+                event: ExperimentEventRow {
+                    seq: concluded.revision,
+                    kind: "concluded".into(),
+                    from_status: Some(record.experiment.status.clone()),
+                    to_status: Some("concluded".into()),
+                    segment: concluded.segment,
+                    actor: "cumulative-window-test".into(),
+                    at: conclusion_at,
+                    reason: None,
+                    detail_json: "{}".into(),
+                },
+                expected_revision: Some(record.experiment.revision),
+                running_limit: None,
+            };
+            drop(snapshot);
+            assert_eq!(
+                store
+                    .write(|tx| experiment::write_experiment(tx, &write))
+                    .unwrap(),
+                ExperimentWriteOutcome::Written
+            );
+
+            let historical = json_ok(server.get(&readout_path));
+            let terminal_at = chrono::DateTime::parse_from_rfc3339(
+                historical["experiment"]["terminal_at"]
+                    .as_str()
+                    .expect("historical terminal timestamp"),
+            )
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+            assert!(
+                (terminal_at - conclusion_at).num_milliseconds().abs() <= 1,
+                "{historical}"
+            );
+            let until = chrono::DateTime::parse_from_rfc3339(
+                historical["cumulative"]["window"]["until"]
+                    .as_str()
+                    .expect("historical cumulative window end"),
+            )
+            .unwrap();
+            assert_eq!(
+                until.with_timezone(&chrono::Utc),
+                terminal_at,
+                "{historical}"
+            );
+            for arm in historical["cumulative"]["arms"].as_array().unwrap() {
+                for point in arm["points"].as_array().unwrap() {
+                    let start = chrono::DateTime::parse_from_rfc3339(
+                        point["start"].as_str().expect("cumulative bucket start"),
+                    )
+                    .unwrap();
+                    assert!(
+                        start.with_timezone(&chrono::Utc) <= terminal_at,
+                        "post-conclusion bucket in {arm}: {historical}"
+                    );
+                }
+            }
+
+            let abandoned_experiment = experiment::create_experiment(
+                runtime.stored(),
+                "abandoned-cumulative",
+                ExperimentDefinitionInput::default(),
+                ExperimentActor {
+                    actor: "cumulative-window-test".into(),
+                    reason: None,
+                },
+            )
+            .unwrap();
+            experiment::change_experiment(
+                runtime,
+                &abandoned_experiment.id,
+                ExperimentChange::Abandon,
+                ExperimentActor {
+                    actor: "cumulative-window-test".into(),
+                    reason: None,
+                },
+            )
+            .unwrap();
+            let abandoned =
+                json_ok(server.get(&route(&format!("/{}/readout", abandoned_experiment.id))));
+            assert_eq!(
+                abandoned["experiment"]["status"], "abandoned",
+                "{abandoned}"
+            );
+            let abandoned_terminal = chrono::DateTime::parse_from_rfc3339(
+                abandoned["experiment"]["terminal_at"]
+                    .as_str()
+                    .expect("abandoned terminal timestamp"),
+            )
+            .unwrap();
+            let abandoned_until = chrono::DateTime::parse_from_rfc3339(
+                abandoned["cumulative"]["window"]["until"]
+                    .as_str()
+                    .expect("abandoned cumulative window end"),
+            )
+            .unwrap();
+            assert_eq!(abandoned_until, abandoned_terminal, "{abandoned}");
         },
     );
 }
@@ -675,6 +836,142 @@ fn experiment_dashboard_writes_are_authorized_and_audited_by_the_app() {
             // Nothing the refused sessions sent changed the experiment.
             let shown = json_ok(operator.get(&one));
             assert_eq!(shown["status"], json!("concluded"), "{shown}");
+        },
+    );
+}
+
+#[test]
+fn experiment_conclude_validates_arm_and_reason_and_normalizes_winner() {
+    isolated(
+        "experiments::experiment_conclude_validates_arm_and_reason_and_normalizes_winner",
+        || {
+            let fixture = Fixture::new();
+            let config = fixture.work.join("config.toml");
+            let mut text = fs::read_to_string(&config).unwrap_or_default();
+            text.push_str("\n[experiments]\nenabled = true\n");
+            fs::write(&config, text).unwrap();
+
+            let server = fixture.server(true);
+            let start_fresh = |name: &str| {
+                let mut body = draft();
+                body["name"] = json!(name);
+                body["primary_metric"] = json!("first_pass_acceptance");
+                let created = json_ok(server.send("POST", &route(""), body));
+                let id = created["id"].as_str().expect("experiment id").to_string();
+                let started = json_ok(server.send(
+                    "POST",
+                    &route(&format!("/{id}/start")),
+                    json!({ "reason": "start" }),
+                ));
+                assert_eq!(started["status"], json!("running"), "{started}");
+                id
+            };
+            let task_count = || {
+                orbit_core::app::task::list_tasks(fixture.runtime.stored())
+                    .unwrap()
+                    .len()
+            };
+            let assert_unchanged = |id: &str, before_tasks: usize| {
+                let shown = json_ok(server.get(&route(&format!("/{id}"))));
+                assert_eq!(shown["status"], json!("running"), "{shown}");
+                assert!(shown["concluded_arm"].is_null(), "{shown}");
+                assert!(
+                    shown["events"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|event| event["kind"] != "concluded"),
+                    "{shown}"
+                );
+                assert_eq!(task_count(), before_tasks);
+            };
+
+            let before_tasks = task_count();
+
+            // Blank arm and blank reason are refused without mutating state.
+            let refused_id = start_fresh("conclude-refusals");
+            let refused_url = route(&format!("/{refused_id}/conclude"));
+            for blank_arm in ["", "   "] {
+                let message = refusal(
+                    server.send(
+                        "POST",
+                        &refused_url,
+                        json!({ "arm": blank_arm, "reason": "done" }),
+                    ),
+                    400,
+                );
+                assert_eq!(message, "`arm` must not be empty");
+                assert_unchanged(&refused_id, before_tasks);
+            }
+            for blank_reason in ["", "   "] {
+                let message = refusal(
+                    server.send("POST", &refused_url, json!({ "reason": blank_reason })),
+                    400,
+                );
+                assert_eq!(
+                    message,
+                    "conclude needs a reason; it is recorded with the decision"
+                );
+                assert_unchanged(&refused_id, before_tasks);
+            }
+
+            // Omitted arm and JSON null conclude with no winner or promotion task.
+            let omitted_id = start_fresh("conclude-omitted");
+            let omitted = json_ok(server.send(
+                "POST",
+                &route(&format!("/{omitted_id}/conclude")),
+                json!({ "reason": "  no winner  " }),
+            ));
+            assert_eq!(omitted["status"], json!("concluded"), "{omitted}");
+            assert!(omitted["concluded_arm"].is_null(), "{omitted}");
+            let omitted_event = omitted["events"].as_array().unwrap().last().unwrap();
+            assert_eq!(omitted_event["kind"], json!("concluded"));
+            assert_eq!(omitted_event["actor"], json!("dashboard"));
+            assert_eq!(omitted_event["reason"], json!("no winner"));
+            assert!(omitted_event["detail"].get("promotion_task").is_none());
+            assert_eq!(task_count(), before_tasks);
+
+            let null_id = start_fresh("conclude-null");
+            let nulled = json_ok(server.send(
+                "POST",
+                &route(&format!("/{null_id}/conclude")),
+                json!({ "arm": Value::Null, "reason": "null winner" }),
+            ));
+            assert_eq!(nulled["status"], json!("concluded"), "{nulled}");
+            assert!(nulled["concluded_arm"].is_null(), "{nulled}");
+            let null_event = nulled["events"].as_array().unwrap().last().unwrap();
+            assert_eq!(null_event["kind"], json!("concluded"));
+            assert_eq!(null_event["actor"], json!("dashboard"));
+            assert_eq!(null_event["reason"], json!("null winner"));
+            assert!(null_event["detail"].get("promotion_task").is_none());
+            assert_eq!(task_count(), before_tasks);
+
+            // Trimmed winner and reason keep promotion and response shape.
+            let winner_id = start_fresh("conclude-winner");
+            let won = json_ok(server.send(
+                "POST",
+                &route(&format!("/{winner_id}/conclude")),
+                json!({ "arm": "  treatment  ", "reason": "  clear win  " }),
+            ));
+            assert_eq!(won["status"], json!("concluded"), "{won}");
+            assert_eq!(won["concluded_arm"], json!("treatment"), "{won}");
+            let win_event = won["events"].as_array().unwrap().last().unwrap();
+            assert_eq!(win_event["kind"], json!("concluded"));
+            assert_eq!(win_event["actor"], json!("dashboard"));
+            assert_eq!(win_event["reason"], json!("clear win"));
+            assert_eq!(win_event["detail"]["arm"], json!("treatment"));
+            let promotion_id = win_event["detail"]["promotion_task"]
+                .as_str()
+                .expect("promotion task id");
+            let promotion = task::get_task(fixture.runtime.stored(), promotion_id).unwrap();
+            assert!(
+                promotion
+                    .title
+                    .contains("Promote experiment conclude-winner arm treatment"),
+                "{}",
+                promotion.title
+            );
+            assert_eq!(task_count(), before_tasks + 1);
         },
     );
 }

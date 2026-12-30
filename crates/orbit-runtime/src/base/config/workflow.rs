@@ -1,6 +1,7 @@
 //! Workflow, validation, and operation configuration.
 
 use crate::base::Base;
+use crate::base::config::unlocked::UnlockedContextPaths;
 
 impl Base {
     pub fn pr_config(&self) -> &orbit_engine::PrConfig {
@@ -111,7 +112,7 @@ impl Base {
 
     /// `workflow.unlocked_context_paths` as admitted: the declared context
     /// a task's lock surface leaves out.
-    pub fn unlocked_context_paths(&self) -> &crate::base::config::unlocked::UnlockedContextPaths {
+    pub fn unlocked_context_paths(&self) -> &UnlockedContextPaths {
         self.settings().unlocked_context_paths()
     }
 

@@ -52,10 +52,20 @@ already settled or revoked, is refused as stale.
 pull-request handoff is accepted only after the owner reads the pull request
 from the provider and resolves its candidate and base in the owner's own
 checkout, and only with digest-pinned validation evidence for each command the
-owner requires;
+owner requires; when the owner's required command list is empty, no validation
+evidence is needed, and the handoff is accepted with no validation logs.
 
-when the owner's required command list is empty, no validation evidence is
-needed, and the handoff is accepted with no validation logs.
+A nonempty required-command list admits the same empty-logs acceptance when the
+owner confirms its copy of the task still carries `skip-validation` and judges
+the candidate light delivery for that tag — every path it changes since its
+synchronized base matches `workflow.light_delivery_paths`. That judgement waives
+only the validation logs: the owner pull-request and candidate checks still
+apply.
+
+alongside the settlement, a follower also reports attribution-only metadata for
+the bound leaf run (`crew`, `crew_model`, `branch`, `worktree_path`,
+`reasoning_effort`, and completed `invocations` with tokens, cost, duration and
+dispatch identity); older followers may omit any of these fields.
 
 A NoDiff handoff reads no pull request and publishes no branch: the owner
 verifies the sha-pinned NoDiff verifier checkpoint (this task/run's report, its
@@ -105,10 +115,10 @@ refused as invalid input, never read as `all`.
 Age, an expired reservation, and an absent local run are diagnostics, not proof
 that a worker died — nothing here reclaims, rebinds, or repairs a claim.
 
-`orbit.drain.claim.effort` reports, after the fact, the reasoning effort and
-implementing model a claimed leaf ran at when its settlement carried none, so
-the owner's agent scorecards stop counting the attempt as effort unknown or
-model unknown.
+`orbit.drain.claim.effort` reports, after the fact, the reasoning effort,
+implementing model, crew and completed `invocations` a claimed leaf ran with
+when its settlement carried none, so the owner's agent scorecards, ranking,
+cost and token metrics cover the settled attempt.
 
 - It is accepted only from the machine that ran the claim, for the leaf run
   bound to it, once the claim is settled. A claim that settled before the owner
@@ -116,8 +126,8 @@ model unknown.
   pulled.
 - It is attribution only: it changes no claim, task, run or settlement outcome.
 - A value the claim already holds is never overwritten: the same value replays,
-  and a different one is refused as `effort_conflict` or `model_conflict`,
-  recording neither.
+  and a different one is refused as `effort_conflict`, `model_conflict` or
+  `invocations_conflict`, recording none.
 
 `orbit.drain.claim.observe` reports that a claimed leaf is still running on this
 machine and, with `memory_stalled_since`, that it is stalled on its own memory
@@ -141,14 +151,16 @@ limit. The host's sweep clock sends it; nobody needs to call it.
 - `orbit.task.artifact` action `get` (`orbit.task.artifact.get`) reads one
   stored artifact by owning task ID and path (list first with `orbit.task.show`
   `field: "artifacts"`), bounded to 1,048,576 bytes. It returns `media_type`,
-  `size`, and the bytes as UTF-8 `content` or base64 `content_base64`. Supported
-  raster images (PNG, JPEG, GIF, WebP) matching their declared type are also
-  returned as viewable image content; SVG, HTML and mismatched payloads return
-  opaque base64 only.
+  `size`, and one byte field: UTF-8 text in `content`, or non-text bytes in
+  `content_base64`.
+- A supported raster image (PNG, JPEG, GIF, WebP) matching its declared type
+  also gets an `image` content block over MCP. Shell tool JSON carries the
+  bytes in `content_base64`; SVG, HTML and mismatched payloads stay opaque
+  base64.
 - `orbit.task.artifact` action `get` never writes a file: a write-target field
   (`dest_path`, `out`, `output_path` and similar) is refused as an unknown field.
-  To save the bytes to a file, use the CLI: `orbit task artifact get <id> <path>
-  --out <file>`.
+  To save the bytes to a file, use the CLI with `--out`:
+  `orbit task artifact get <id> <path> --out <file>`.
 - `orbit.task.recover` dispatches recovery operations by `action`. Required
   fields per action (besides `action`, plus `workspace` when unbound or id-less):
 

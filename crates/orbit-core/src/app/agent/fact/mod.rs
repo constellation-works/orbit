@@ -19,7 +19,7 @@ mod stored;
 mod task;
 
 pub(crate) use attempts::task_execution_modes;
-pub(in crate::app::agent) use invocations::AgentInvocationFacts;
+pub(in crate::app::agent) use invocations::{AgentInvocationFacts, fact_run_key};
 pub(in crate::app::agent) use launches::AgentLaunchFacts;
 pub use model::{AgentFacts, ExecutionMode, Problem};
 pub(in crate::app::agent) use model::{

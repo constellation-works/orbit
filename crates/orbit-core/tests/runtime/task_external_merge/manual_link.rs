@@ -14,6 +14,7 @@
 //! Every forge answer is the fixture's; nothing reads a live task.
 
 use orbit_core::app::task::{self, MERGE_SETTLEMENT_REFUSED_EVENT};
+use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, MergedPullRequest, PullRequestBlockers, PullRequestIdentity,
 };
@@ -56,18 +57,18 @@ crate::scenario_table!(
 
 const LINK_EVENT: &str = "manual_delivery_linked";
 
-const LINK_OPERATION: &str = "orbit.task.link_delivery";
+pub(super) const LINK_OPERATION: &str = "orbit.task.link_delivery";
 
 const OPERATOR: &str = "human:fixture";
 
 /// The model the captain's session names. It attributes the write; it grants
 /// nothing.
-const CAPTAIN_MODEL: &str = "claude-fable-5-2";
+pub(super) const CAPTAIN_MODEL: &str = "claude-fable-5-2";
 
 /// The manual review delivery: reviewed by hand, never run by Orbit.
-const REVIEW_PR: u64 = 895;
+pub(super) const REVIEW_PR: u64 = 895;
 
-const REVIEW_HEAD: &str = "327a2c8671908f8769058e4f31d83b5ea6cad90d";
+pub(super) const REVIEW_HEAD: &str = "327a2c8671908f8769058e4f31d83b5ea6cad90d";
 
 /// The delivery opened by hand after the task's run was held with no pull
 /// request.
@@ -77,25 +78,25 @@ const HELD_HEAD: &str = "37f059c93e17f4989d53ddc209ca314b3e7d85e0";
 
 const HELD_MERGE: &str = "a2f364d439832504ca0faaa859305258617c4c2c";
 
-const OTHER_HEAD: &str = "5555555555555555555555555555555555555555";
+pub(super) const OTHER_HEAD: &str = "5555555555555555555555555555555555555555";
 
 /// A head branch that names no task: the link, not the branch, binds it.
-const BRANCH: &str = "fix/delivered-by-hand";
+pub(super) const BRANCH: &str = "fix/delivered-by-hand";
 
 const PERSON: &str = "a-person";
 
 /// How a merged linked delivery settles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Route {
+pub(super) enum Route {
     Sweep,
     Targeted,
 }
 
 impl Route {
-    const ALL: [Self; 2] = [Self::Sweep, Self::Targeted];
+    pub(super) const ALL: [Self; 2] = [Self::Sweep, Self::Targeted];
 
     /// The settlements this route makes on `fx`, whose one task is `task`.
-    fn settle(self, fx: &Fixture, task: &str) -> Vec<task::ExternalMergeSettlement> {
+    pub(super) fn settle(self, fx: &Fixture, task: &str) -> Vec<task::ExternalMergeSettlement> {
         match self {
             Self::Sweep => fx.settle_all(),
             Self::Targeted => vec![fx.settle_one(task)],
@@ -104,7 +105,7 @@ impl Route {
 
     /// Settles nothing and leaves `task` in its status. Returns why: the
     /// targeted refusal, or the newest one the sweep recorded.
-    fn refusal(self, fx: &Fixture, task: &str, case: &str) -> Option<String> {
+    pub(super) fn refusal(self, fx: &Fixture, task: &str, case: &str) -> Option<String> {
         let before = fx.status(task);
         let reason = match self {
             Self::Sweep => {
@@ -121,12 +122,12 @@ impl Route {
     }
 }
 
-fn url(number: u64) -> String {
+pub(super) fn url(number: u64) -> String {
     format!("https://github.com/owner/repo/pull/{number}")
 }
 
 /// The forge identifies `number` as an open pull request at `head` into `base`.
-fn open_pr(fx: &Fixture, number: u64, head: &str, base: &str) {
+pub(super) fn open_pr(fx: &Fixture, number: u64, head: &str, base: &str) {
     fx.forge.0.lock().unwrap().identities.insert(
         number,
         PullRequestIdentity {
@@ -142,7 +143,7 @@ fn open_pr(fx: &Fixture, number: u64, head: &str, base: &str) {
 
 /// `number` as a person merged it at `head` into `base`: no Orbit author, no
 /// task id in its branch or body.
-fn merged_pr(number: u64, head: &str, base: &str) -> MergedPullRequest {
+pub(super) fn merged_pr(number: u64, head: &str, base: &str) -> MergedPullRequest {
     MergedPullRequest {
         head_sha: head.into(),
         ..FakeForge::merged(
@@ -156,7 +157,7 @@ fn merged_pr(number: u64, head: &str, base: &str) -> MergedPullRequest {
 }
 
 /// The forge lists `merged` among its recent merges.
-fn merge(fx: &Fixture, merged: MergedPullRequest) {
+pub(super) fn merge(fx: &Fixture, merged: MergedPullRequest) {
     let mut state = fx.forge.0.lock().unwrap();
     if let Some(identity) = state.identities.get_mut(&merged.pull.number) {
         identity.merged = true;
@@ -167,7 +168,12 @@ fn merge(fx: &Fixture, merged: MergedPullRequest) {
 
 /// The forge reports required checks for merged `number` at `head`, all
 /// passing unless `change` says otherwise.
-fn checks(fx: &Fixture, number: u64, head: &str, change: impl FnOnce(&mut PullRequestBlockers)) {
+pub(super) fn checks(
+    fx: &Fixture,
+    number: u64,
+    head: &str,
+    change: impl FnOnce(&mut PullRequestBlockers),
+) {
     let mut answer = PullRequestBlockers {
         head_sha: head.into(),
         ..FakeForge::blockers(
@@ -192,7 +198,7 @@ fn checks(fx: &Fixture, number: u64, head: &str, change: impl FnOnce(&mut PullRe
 /// A session with `capabilities` that names the captain agent it serves. A
 /// server fixes its sessions' grants when the operator starts it; the agent
 /// metadata only attributes.
-fn session(capabilities: &[McpCapability]) -> ToolSessionContext {
+pub(super) fn session(capabilities: &[McpCapability]) -> ToolSessionContext {
     ToolSessionContext {
         effective_capabilities: capabilities.iter().copied().collect(),
         agent_session: AgentSessionMetadata {
@@ -206,12 +212,12 @@ fn session(capabilities: &[McpCapability]) -> ToolSessionContext {
 }
 
 /// The captain's session: one the operator served with operator authority.
-fn operator_session() -> ToolSessionContext {
+pub(super) fn operator_session() -> ToolSessionContext {
     session(&[McpCapability::Agent, McpCapability::Operator])
 }
 
 /// `orbit.task.update` on `task` through the MCP tool entry, as `session`.
-fn session_update(
+pub(super) fn session_update(
     fx: &Fixture,
     session: ToolSessionContext,
     task: &str,
@@ -230,12 +236,40 @@ fn session_update(
     .map(|outcome| outcome.value)
 }
 
-fn link_fields(number: u64, head: &str) -> Value {
+/// `orbit.task.update` on `task` through the operator's own session: one that
+/// names no agent and writes as a person.
+pub(super) fn persons_update(
+    fx: &Fixture,
+    task: &str,
+    mut fields: Value,
+) -> Result<(), OrbitError> {
+    fields["id"] = json!(task);
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Agent, McpCapability::Operator]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    let person = ActorIdentity::human("human:operator");
+    let runtime = orbit_core::runtime::with_actor(fx.runtime.clone(), person);
+    dispatch_tool(
+        &runtime,
+        "orbit.task.update",
+        fields,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session,
+    )
+    .map(|_| ())
+}
+
+pub(super) fn link_fields(number: u64, head: &str) -> Value {
     json!({"delivery_pr": number, "delivery_head": head})
 }
 
 /// The captain links `number` at `head` to `task` from its operator session.
-fn link(fx: &Fixture, task: &str, number: u64, head: &str) -> Result<(), OrbitError> {
+pub(super) fn link(fx: &Fixture, task: &str, number: u64, head: &str) -> Result<(), OrbitError> {
     session_update(fx, operator_session(), task, link_fields(number, head)).map(|_| ())
 }
 
@@ -270,12 +304,33 @@ fn command_with(
 
 /// The operator's own `orbit task update` with `fields`, under the recorded
 /// operator override a test process stands in for a terminal with.
-fn operator_command(fx: &Fixture, task: &str, fields: Value) -> Result<(), OrbitError> {
+pub(super) fn operator_command(fx: &Fixture, task: &str, fields: Value) -> Result<(), OrbitError> {
     command_in(fx, &[("ORBIT_OPERATOR", "1")], task, fields)
 }
 
+/// [`operator_command`] for a caller that already holds the process's one
+/// environment scope: the operator's environment is given to the runtime.
+pub(super) fn operator_command_under_a_scope(
+    fx: &Fixture,
+    task: &str,
+    mut fields: Value,
+) -> Result<(), OrbitError> {
+    let vars = orbit_common::Env::capture()
+        .utf8_vars()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .chain([("ORBIT_OPERATOR".to_string(), "1".to_string())])
+        .collect::<Vec<_>>();
+    let runtime = orbit_core::test_support::with_runtime_env(
+        fx.runtime.clone(),
+        orbit_common::Env::from_vars(vars),
+    );
+    fields["id"] = json!(task);
+    fields[TASK_CLI_OPTIONS_PARAM] = json!({});
+    cli_update_task(&runtime, fields)
+}
+
 /// The authorization decisions recorded for the link operation, oldest first.
-fn link_decisions(fx: &Fixture) -> Vec<AuditEventStatus> {
+pub(super) fn link_decisions(fx: &Fixture) -> Vec<AuditEventStatus> {
     let mut events =
         orbit_core::app::audit::list_audit_events(fx.runtime.stored(), None, None, None, None, 500)
             .unwrap();
@@ -303,11 +358,11 @@ fn notes(fx: &Fixture, task: &str, event: &str) -> Vec<Value> {
         .collect()
 }
 
-fn links(fx: &Fixture, task: &str) -> Vec<Value> {
+pub(super) fn links(fx: &Fixture, task: &str) -> Vec<Value> {
     notes(fx, task, LINK_EVENT)
 }
 
-fn refusals(fx: &Fixture, task: &str) -> Vec<Value> {
+pub(super) fn refusals(fx: &Fixture, task: &str) -> Vec<Value> {
     notes(fx, task, MERGE_SETTLEMENT_REFUSED_EVENT)
 }
 
@@ -1311,6 +1366,8 @@ fn only_an_operator_links_and_free_text_links_nothing() {
                         .with_note(Some(forged("operator_override"))),
                     TaskHistoryEntry::new(Utc::now(), "codex", LINK_EVENT)
                         .with_note(Some(forged("interactive_terminal"))),
+                    TaskHistoryEntry::new(Utc::now(), "system", LINK_EVENT)
+                        .with_note(Some(forged("agent_session"))),
                 ],
                 append_comments: Vec::new(),
                 ..TaskAutomationUpdate::default()
@@ -1526,6 +1583,16 @@ fn a_linked_merge_settles_only_with_passing_required_checks() {
         fx.assert_status(&task, Review, case);
         fx.assert_no_settled(&task, case);
         assert_eq!(refusals(&fx, &task).len(), 1, "{case}: recorded once");
+        let item = settlement_refusal::query_attention(
+            &fx,
+            json!({"kind": "merge_settlement_refused", "task": task}),
+        )["items"][0]
+            .clone();
+        assert_eq!(
+            item["detail"]["operator_act"], "check_proof",
+            "{case}: {item}"
+        );
+        assert_eq!(item["awaits"], "operator", "{case}: {item}");
 
         // The same link settles once the forge proves the checks.
         checks(&fx, REVIEW_PR, REVIEW_HEAD, |_| {});
@@ -1548,7 +1615,7 @@ fn a_linked_merge_settles_only_with_passing_required_checks() {
 /// Record Orbit's own review of `task` at `reviewed`: the certificate its
 /// review gate writes to the owner ledger and the task's system artifact.
 /// `change` varies what the review certified.
-fn record_review(
+pub(super) fn record_review(
     fx: &Fixture,
     task: &str,
     reviewed: &str,

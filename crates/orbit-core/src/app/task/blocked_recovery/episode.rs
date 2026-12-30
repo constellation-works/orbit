@@ -4,14 +4,21 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_engine::{WORKFLOW_RUN_FAILED_EVENT, WORKFLOW_RUN_INTERRUPTED_EVENT};
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    ArtifactManifestFileV2, DECISION_REQUESTED_EVENT, DECISION_WITHDRAWN_EVENT, Task, TaskComment,
-    TaskDecision, TaskHistoryEntry, TaskStatus,
+    ArtifactManifestFileV2, DECISION_REQUESTED_EVENT, DECISION_WITHDRAWN_EVENT, RunFailureBlock,
+    Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus, missing_launcher_in,
 };
-use orbit_types::workflow::RecoveryFault;
+use orbit_types::workflow::{DeliveryRefusal, RecoveryFault};
 
 use super::backstop::note_field;
 use super::{ATTRIBUTION_SLACK_MS, MAX_EPISODE_AGE_HOURS};
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+
+/// Typed run-failure block data read from a blocking history entry, paired with
+/// the run id it names.
+pub(in crate::app::task) struct RunFailureBlockRead {
+    pub run_id: Option<String>,
+    pub failure: Option<RunFailureBlock>,
+}
 
 /// What put a task into its current block, for the blocks the backstop owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,11 +37,8 @@ impl BlockSource {
     pub(in crate::app::task) fn of(entry: &TaskHistoryEntry) -> Option<Self> {
         match entry.event.as_str() {
             WORKFLOW_RUN_FAILED_EVENT => {
-                let job = entry
-                    .note
-                    .as_deref()
-                    .and_then(|note| note_field(note, "job="));
-                Some(match job {
+                let failure = read_run_failure_block(entry).failure;
+                Some(match failure.as_ref().map(|block| block.job_id.as_str()) {
                     Some("task_gate_pipeline" | "task_auto_pipeline") => Self::GateFailed,
                     _ => Self::RunFailed,
                 })
@@ -98,28 +102,50 @@ impl BlockEpisode {
                     None,
                     Some(&task.execution_summary),
                 ));
-        let operator_prerequisite = orbit_store::contract::ClaimFailedNote::parse(&note)
+        let claim_note = orbit_store::contract::ClaimFailedNote::parse(&note);
+        let operator_prerequisite = claim_note
+            .as_ref()
             .and_then(|note| note.failure_class)
             .is_some_and(orbit_types::workflow::ClaimFailureClass::requires_operator_decision);
+        let block = read_run_failure_block(entry);
         // [ORB-23967] A run held on owner sign-off blocks under its
         // `workflow_run_failed` event, but it waits for the operator's approval,
-        // which no recovery agent can record. Its note carries the typed code,
+        // which no recovery agent can record. Its decision carries the typed code,
         // or the diagnostic token in the message when the code is missing,
         // mirroring the writer's `HeldFailure::of_local` check.
         let owner_signoff = orbit_types::workflow::is_owner_signoff_required(
-            note_field(&note, "error_code="),
+            block
+                .failure
+                .as_ref()
+                .and_then(|failure| failure.error_code.as_deref()),
             Some(&note),
         );
+        // [ORB-43161] A run held on a refused source repair blocks the same
+        // way: only the operator can choose explicit repair or discard.
+        let source_repair = block
+            .failure
+            .as_ref()
+            .and_then(|failure| failure.error_code.as_deref())
+            .and_then(DeliveryRefusal::from_error_code)
+            == Some(DeliveryRefusal::SourceRepairDecision);
         if orbit_types::workflow::is_validation_environment_failure(None, Some(&note))
             || operator_prerequisite
             || agent_blocker
             || owner_signoff
+            || source_repair
         {
             return None;
         }
-        let failed_run_id = note_field(&note, "run_id=")
-            .map(str::to_string)
-            .or_else(|| task.job_run_id.clone());
+        let failed_run_id = match source {
+            BlockSource::ClaimFailed => match claim_note {
+                Some(parsed) => parsed.run_id,
+                None => block.run_id,
+            },
+            BlockSource::RunFailed | BlockSource::GateFailed | BlockSource::RunInterrupted => {
+                block.run_id
+            }
+        }
+        .or_else(|| task.job_run_id.clone());
         Some(Self {
             task_id: task.id.clone(),
             source,
@@ -228,6 +254,66 @@ pub(super) enum LaterTouch {
     Human { by: String },
     /// The task changed with no recorded actor.
     Unexplained { changed_at: DateTime<Utc> },
+}
+
+/// Read the typed [`RunFailureBlock`] and run id from a blocking history entry.
+///
+/// When `entry.decision` is [`TaskDecision::RunTransition`] with
+/// `failure: Some(...)`, both fields are authoritative and the note is not
+/// consulted. When `failure` is absent (`RunTransition { failure: None, .. }`
+/// or `None`), [`legacy_run_failure_block_from_note`] parses the note. Any
+/// other decision yields empty without reading the note.
+pub(in crate::app::task) fn read_run_failure_block(
+    entry: &TaskHistoryEntry,
+) -> RunFailureBlockRead {
+    match &entry.decision {
+        Some(TaskDecision::RunTransition {
+            run_id,
+            failure: Some(failure),
+        }) => RunFailureBlockRead {
+            run_id: (!run_id.is_empty()).then(|| run_id.clone()),
+            failure: Some(failure.clone()),
+        },
+        Some(TaskDecision::RunTransition {
+            run_id,
+            failure: None,
+        }) => {
+            legacy_run_failure_block_from_note(entry, (!run_id.is_empty()).then(|| run_id.clone()))
+        }
+        None => legacy_run_failure_block_from_note(entry, None),
+        Some(_) => RunFailureBlockRead {
+            run_id: None,
+            failure: None,
+        },
+    }
+}
+
+/// Compatibility fallback for blocking entries written before
+/// [`TaskDecision::RunTransition`] carried `failure` (or before
+/// `RunTransition` existed), and for `claim_failed` notes that do not parse as
+/// `ClaimFailedNote`.
+// compat-until: 2027-01-27 (ORB-41863)
+fn legacy_run_failure_block_from_note(
+    entry: &TaskHistoryEntry,
+    typed_run_id: Option<String>,
+) -> RunFailureBlockRead {
+    let Some(note) = entry.note.as_deref() else {
+        return RunFailureBlockRead {
+            run_id: typed_run_id,
+            failure: None,
+        };
+    };
+    let run_id = typed_run_id.or_else(|| note_field(note, "run_id=").map(str::to_string));
+    let failure = matches!(
+        entry.event.as_str(),
+        WORKFLOW_RUN_FAILED_EVENT | WORKFLOW_RUN_INTERRUPTED_EVENT
+    )
+    .then(|| RunFailureBlock {
+        job_id: note_field(note, "job=").unwrap_or_default().to_string(),
+        error_code: note_field(note, "error_code=").map(str::to_string),
+        missing_launcher: missing_launcher_in(note),
+    });
+    RunFailureBlockRead { run_id, failure }
 }
 
 /// Classify `episode` from the task's last write (`updated_at`) and the

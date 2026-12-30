@@ -66,7 +66,7 @@ impl RecordedFinalRecovery {
             Some(TaskDecision::FinalRecovery { outcome, .. }) => {
                 return outcome.verified_completed_commit();
             }
-            Some(TaskDecision::RunTransition { run_id }) => Some(run_id.as_str()),
+            Some(TaskDecision::RunTransition { run_id, .. }) => Some(run_id.as_str()),
             Some(_) => return None,
             None => entry.transition_run_id(),
         };

@@ -12,7 +12,9 @@ read as `_`) appears as a path (`name::`), as `use name`, or as
 
 [target.*] tables follow the same rules. A [workspace.dependencies] entry that
 no member declares is reported as orphaned. A dependency kept only to enable a
-feature goes in FEATURE_ONLY with its reason.
+feature goes in FEATURE_ONLY with its reason. A dependency kept only to fix the
+version of a crate that another dependency brings in goes in VERSION_ONLY with
+its reason, and its declaration must be an exact version (`=x.y.z`).
 
 Usage: check-unused-dependencies.py [repo_root]
 """
@@ -26,6 +28,18 @@ import tomllib
 # (crate, dependency) pairs declared only to enable a feature. Each needs a
 # reason. A stale entry (undeclared, or now referenced) fails the check.
 FEATURE_ONLY = {}
+
+# (crate, dependency) pairs declared only to fix a version. The same rules
+# apply, and a declaration that is not one exact version fails: it fixes
+# nothing.
+VERSION_ONLY = {
+    ("orbit-exec", "cw-base"): "error kinds of the sandbox code that cw-sandbox brings in",
+    ("orbit-exec", "cw-fs"): "file access of the sandbox code that cw-sandbox brings in",
+    ("orbit-exec", "cw-supervise"): "process control of the sandbox code that cw-sandbox brings in",
+}
+EXACT_VERSION = re.compile(r"=\s*\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+
+KEPT = {"FEATURE_ONLY": FEATURE_ONLY, "VERSION_ONLY": VERSION_ONLY}
 
 SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 SCOPES = {
@@ -64,7 +78,12 @@ def declarations(manifest):
     return tables
 
 
-def check_crate(crate_dir, problems, used_feature_only, declared_names):
+def fixes_version(declaration):
+    version = declaration.get("version", "") if isinstance(declaration, dict) else declaration
+    return EXACT_VERSION.fullmatch(version.strip()) is not None
+
+
+def check_crate(crate_dir, problems, used_kept, declared_names):
     crate = crate_dir.name
     manifest = crate_dir / "Cargo.toml"
     # A file can belong to both normal and dev scopes, and many declarations
@@ -83,16 +102,22 @@ def check_crate(crate_dir, problems, used_feature_only, declared_names):
         return scope_names[scope]
 
     for label, section, table in declarations(manifest):
-        for dependency in table:
+        for dependency, declaration in table.items():
             declared_names.add((crate, dependency))
             scope = SCOPES[section]
             key = (crate, dependency)
             name = dependency.replace("-", "_")
-            if key in FEATURE_ONLY:
-                used_feature_only.add(key)
+            kept = next((kept for kept, pairs in KEPT.items() if key in pairs), None)
+            if kept:
+                used_kept.add((kept, key))
                 if name in references_for(scope):
                     problems.append(
-                        f"{manifest}: {label}.{dependency} is referenced now; remove its FEATURE_ONLY entry"
+                        f"{manifest}: {label}.{dependency} is referenced now; remove its {kept} entry"
+                    )
+                elif kept == "VERSION_ONLY" and not fixes_version(declaration):
+                    problems.append(
+                        f"{manifest}: {label}.{dependency} is kept to fix a version; "
+                        "declare it here as an exact version (=x.y.z)"
                     )
                 continue
             if name in references_for(scope):
@@ -108,14 +133,16 @@ def check_crate(crate_dir, problems, used_feature_only, declared_names):
 
 def check_workspace(root):
     problems = []
-    used_feature_only = set()
+    used_kept = set()
     declared_names = set()
     crate_dirs = sorted(path for path in (root / "crates").glob("*") if (path / "Cargo.toml").is_file())
     for crate_dir in crate_dirs:
-        check_crate(crate_dir, problems, used_feature_only, declared_names)
+        check_crate(crate_dir, problems, used_kept, declared_names)
 
-    for crate, dependency in sorted(set(FEATURE_ONLY) - used_feature_only):
-        problems.append(f"FEATURE_ONLY entry {crate}/{dependency} matches no declaration; remove it")
+    for kept, pairs in KEPT.items():
+        for crate, dependency in sorted(pairs):
+            if (kept, (crate, dependency)) not in used_kept:
+                problems.append(f"{kept} entry {crate}/{dependency} matches no declaration; remove it")
 
     workspace_manifest = root / "Cargo.toml"
     if workspace_manifest.is_file():

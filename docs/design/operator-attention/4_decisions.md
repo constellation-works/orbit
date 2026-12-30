@@ -159,7 +159,7 @@ Rejected:
 
 ### Context
 
-Daniel’s final direction is explicit reads with a delta cursor. The session hook was dropped and [ORB-21165] is archived.
+The owner's final direction is explicit reads with a delta cursor. The session hook was dropped and [ORB-21165] is archived.
 
 ### Decision
 
@@ -291,7 +291,7 @@ process blocking on the delta. A shell resolves as `local-cli` or `unknown` and 
 capability, so `orbit attention` and `orbit tool run orbit.attention` are refused there, and the
 refusal is right: attention lists what waits on an operator, and any local process reading it is
 the leak [a derived view must not widen](#a-derived-view-never-widens-who-may-read-its-sources).
-Daniel owns which caller may wait. This records the conservative choice the implementation took;
+The owner owns which caller may wait. This records the conservative choice the implementation took;
 it stays open to his revision.
 
 ### Decision

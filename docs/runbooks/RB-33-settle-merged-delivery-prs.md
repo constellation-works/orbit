@@ -60,17 +60,75 @@ orbit task settle-merged <task-id>   # read each pull request Orbit recorded for
 orbit task settle-merged             # match every candidate against the recent merges
 ```
 
+A task can be built a second time while its first pull request is still open, for example after a requeue for busy files. If the first one has merged into the landing branch by the time the second is handed off, Orbit does not land the second. The stop names the merged pull request and how to close the claim. If GitHub's answer about the first one is unclear, nothing lands: for a hosted pull-request handoff, the owner waiting-gate sweep keeps the stopped attempt in place and spends no automatic retry while any earlier recorded pull request stays inconclusive or unreadable, then admits a guarded retry once it can be read again (or you can retry sooner with **Try landing again** or `orbit task retry-handoff`). That retry still checks whether an earlier pull request merged before attempting to land. A local fast-forward handoff records no waiting gate, so it is not re-observed automatically; retry it explicitly with **Try landing again** or `orbit task retry-handoff` once GitHub answers conclusively.
+
 ### What a task needs before it settles
 
 A task settles only when all of these hold:
 
+- No recorded completion hold, open operator decision or matching `completion.hold` rule keeps it ([holds](#holds)).
 - It is `blocked`, `in-progress` or `review`, or `backlog` after a requeue preserved the current failure-handoff candidate or owner publication.
-  - For a backlog task, the specification must still match and only the preserved pull request can settle it.
-  - A preserved owner publication must merge at its exact published head into the original landing branch, with no later discard or successor delivery.
+  - First identify which preservation record the requeue kept; their task bindings and accepted heads differ.
+    - A **preserved owner publication** uses the broader publication digest:
+      task meaning (title, description, acceptance criteria, plan, selectors,
+      tags, relations and type), required tools, crew and crew source, and
+      complexity. Releasing unused selectors recovery added and setting or
+      removing `no-drain` do not stale this digest; other tag or selector
+      changes do. The pull request must merge at the exact head authenticated
+      by the current owner publication, into the original landing branch. A
+      host-authenticated push replacement counts only when it is the exact
+      current publication head. A clean base refresh is not accepted on this
+      route. A run that took the publication over and was requeued for busy
+      files before publishing anything does not replace it.
+    - A **preserved failure-handoff receipt** must still be the current requeue
+      receipt, and its task-spec digest must match. The modern digest covers
+      the description and acceptance criteria; legacy receipts can also
+      include selectors. The receipt's pull request must merge at its recorded
+      head, or at a verified clean base refresh where every added commit is
+      only a clean merge of target-branch commits. No other successor is
+      accepted.
+  - For both routes, Orbit requires fresh required-check and review evidence
+    for the exact merged head. The check policy must be known; every required
+    check must be reported and conclusive, with none missing, failed, pending,
+    skipped or neutral. When the policy requires checks, at least one required
+    check must explicitly succeed. A host-authenticated replacement of an
+    owner publication also needs an explicit required success even when the
+    policy requires none. Required review must cover that head: the
+    certificate's verdict passed, its validation is complete, and its task
+    meaning still matches. That meaning is the title, description, acceptance
+    criteria, plan, selectors, tags, relations and type. Status, priority,
+    comments, history and the execution summary are excluded, so editing them
+    does not stale the certificate. Two publication-only edits made after the
+    certificate was issued change tags or selectors and can still preserve it:
+    setting or removing `no-drain`, and Orbit releasing unused selectors that
+    recovery added. Any other change to the meaning stales it. No open decision
+    may remain. A merge by hand does not stand in for these gates.
+  - If `orbit task settle-merged <task-id>` refuses for missing checks or
+    review, start with the reason it prints. A direct command refusal does not
+    itself write a `merge_settlement_refused` history entry; that entry is
+    available only if the owner sweep later records a structured refusal (see
+    [PR-close skip recovery](#interrupted-completion-check-evidence-and-pr-close-skips)).
+    When complete evidence for the exact merged head becomes readable, retry
+    `orbit task settle-merged <task-id>`. If it refuses again, work from the
+    reason in that command's output and complete the missing evidence for the
+    exact merged head. Look for `merge_settlement_refused` in task history
+    only if a sweep recorded one.
+    If the preservation record, accepted head or landing branch cannot be
+    established, leave the task open for delivery-pipeline recovery or
+    independent operator review; a comment cannot supply publication or check
+    evidence.
 - The owning worker settles a merge it observes while running. Settlement by the clock or an operator requires that the writer has stopped and that no other live run or unsettled execution claim carries the task. For handoffs with revoked completion authority, see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff).
 - One of its delivery pull requests is merged into the task's target branch. [Which pull requests count](#which-pull-requests-count) lists the rules.
 - It owes no post-deploy acceptance criterion still awaiting an operator's met record. Merging the pull request does not discharge that measurement.
 - Its newest unmet-criteria report, if any, is readable and leaves no remaining shortfall after observed evidence. [Unmet criteria and settlement](#unmet-criteria-and-settlement) gives the details.
+
+### Holds
+
+Merging a pull request by hand is not an approval, however it was delivered. The task stays open while an operator decision is open, a completion hold is recorded or a `completion.hold` rule matches the merged diff. The sweep and `settle-merged` refuse alike. A blocked task's triage question is not such a decision: the merged delivery answers it.
+
+- For a recorded hold, review the merged change, then run `orbit task update <task-id> --approve`.
+- For a rule, approve the task the same way, or [link the merged head](#a-pull-request-you-opened-by-hand) in your own name, which approves that head. A link an agent writes approves nothing, also from a session you served with operator authority.
+- For a decision, answer it. A later pass settles.
 
 ### Which pull requests count
 
@@ -79,11 +137,11 @@ A delivery pull request has an `orbit/<task-id>-…` head branch and a body nami
 - Its author is a delivery identity (`pr.delivery_authors`, else the forge login). Other accepted authors are a follower handoff the owner accepted, or a pull request kept with a released or failed claim's candidate (including a before-landing evidence hold).
 - A claim's pull request must merge into its recorded landing branch. That is the accepted handoff's branch, or the original admission receipt's branch for a released or failed claim. A missing or expired admission receipt cannot prove that branch.
 - Other delivery pull requests must merge into the base branch of the task's delivery run, else the workspace base branch.
-- A local delivery held after it published its pull request is pinned to that publication's number, branch and head.
+- A local delivery with `done` completion that stopped after it published its pull request is pinned to that publication's number, branch and head.
 - For a task outside backlog, the pull request may also have merged at the authenticated final candidate of an accepted, complete review. When that candidate is not the published head, it is a replacement under [Recover a changed publication](#recover-a-changed-publication).
 - It may also merge after either that candidate or the published head was brought up to its base (such as with `gh pr update-branch`). Every added commit must be a clean merge of commits already on the target branch before this merge. The landing note then names the verified starting head and the merged head.
 - A merged head carrying any other commit does not settle the task, unless it is an authenticated replacement under [Recover a changed publication](#recover-a-changed-publication).
-- A pull request you opened yourself is not a delivery pull request, whatever its branch, title or body says. It counts only through an operator's link. See [A pull request you opened by hand](#a-pull-request-you-opened-by-hand).
+- A pull request you opened yourself is not a delivery pull request, whatever its branch, title or body says. It counts only through an operator's link, or through an agent session's link written while it is open, when the owning host turns on `machine.delivery.agent_link` (off by default). See [A pull request you opened by hand](#a-pull-request-you-opened-by-hand).
 
 ### Recover a changed publication
 
@@ -96,13 +154,13 @@ For a stopped native completion, Orbit checks the recorded repository URL, PR nu
 
 Orbit reads the required checks again for the exact merged head. A replacement needs a known policy and at least one explicit required success, even when the policy does not require checks. Missing, pending, failed, cancelled, skipped or neutral required checks keep the task open. A replacement of a preserved backlog owner publication needs the same proof. Review obligations, open decisions, completion holds and acceptance criteria still apply. The settlement note identifies the run, replacement authority, published and replacement commits, and merge.
 
-If the PR already merged, inspect `merge_settlement_refused` in task history. For `unverified_merged_head`, compare both commits against the run's publication and review records. For missing check evidence, rerun the checks on that exact head if available. Once the evidence is complete, retry `orbit task settle-merged <task-id>` in the owning workspace. If identity or checks cannot be established, leave the task open for independent operator review. A comment cannot supply publication evidence and the sweep never closes the task administratively.
+If the PR already merged, start with the reason `orbit task settle-merged <task-id>` prints; a sweep that saw the refusal may also have recorded `merge_settlement_refused` in task history. For `unverified_merged_head`, compare both commits against the run's publication and review records. For missing check evidence, rerun the checks on that exact head if available. Once the evidence is complete, retry `orbit task settle-merged <task-id>` in the owning workspace. If identity or checks cannot be established, leave the task open for independent operator review. A comment cannot supply publication evidence and the sweep never closes the task administratively.
 
 ### Unmet criteria and settlement
 
 An unmet-criteria report lists the acceptance criteria a handoff did not fully meet. A `partial` criterion can name the evidence that will prove it in `owed_to`. See [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
-- Interrupted completions, authenticated replacements and [linked deliveries](#what-a-linked-task-needs-before-it-settles) read fresh check evidence. For other unclaimed tasks and rescued claims after recovery, a merge without recorded proof establishes only `merged`. It cannot establish `required_checks` or `base_ci`. Orbit observes the required checks on the head before requesting the native merge, but the `required_checks` proof only becomes durable after the forge returns the merge commit: `merge_delivery_pull_request` binds those observations to the returned merge commit and then persists them with a best-effort write. A retry after Orbit's own landing merged the PR but its post-merge read failed (a manual land or a sweep) reuses that persisted `required_checks` proof, but only when it names that exact PR, head and merge commit; proof from another head or merge never counts, and `base_ci` is never observed. When that post-merge persistence write failed or never ran (the process died or the store write failed), no durable proof exists, so a `required_checks`-owed partial stays held and the retry refuses. Each `merged`-owed partial, and each `required_checks`- or `bubblewrap_tests`-owed partial so proven, is recorded in `unmet_criteria_met_by_pipeline`. The task settles to `done` when none remain and no independent hold (such as post-deploy criteria) applies. A hold that only waits on that recorded proof is satisfiable by retrying, so don't approve it by hand.
+- Interrupted completions, pull requests preserved by a requeue, authenticated replacements and [linked deliveries](#what-a-linked-task-needs-before-it-settles) read fresh check evidence. For other unclaimed tasks and rescued claims after recovery, a merge without recorded proof establishes only `merged`. It cannot establish `required_checks` or `base_ci`. Orbit observes the required checks on the head before requesting the native merge, but the `required_checks` proof only becomes durable after the forge returns the merge commit: `merge_delivery_pull_request` binds those observations to the returned merge commit and then persists them with a best-effort write. A retry after Orbit's own landing merged the PR but its post-merge read failed (a manual land or a sweep) reuses that persisted `required_checks` proof, but only when it names that exact PR, head and merge commit; proof from another head or merge never counts, and `base_ci` is never observed. When that post-merge persistence write failed or never ran (the process died or the store write failed), no durable proof exists, so a `required_checks`-owed partial stays held and the retry refuses. Each `merged`-owed partial, and each `required_checks`- or `bubblewrap_tests`-owed partial so proven, is recorded in `unmet_criteria_met_by_pipeline`. The task settles to `done` when none remain and no independent hold (such as post-deploy criteria) applies. A hold that only waits on that recorded proof is satisfiable by retrying, so don't approve it by hand.
 - When another criterion keeps the task held and post-deploy criteria are all met, the verified merge still records any `merged`-owed partial once per merge. It then refuses, naming only the remaining criteria.
 - For an unclaimed `review` task with no `unmet_criteria_held` on its current report, the operator's merge releases the unmet-criteria hold. The task's newest delivery run (single-task or multi-task) must never have carried completion authority. Unreadable history and post-deploy criteria still hold.
 - A `handed_off` claim whose landing stopped, with completion authority intact, settles when the merge delivered the accepted work and proves every reported criterion. Orbit observes `merged`, and reads the merged head's checks when the report owes `required_checks` or `bubblewrap_tests`. A missing, skipped or failed check holds the task, and the refusal names it. If an operator approved that handoff, the approval accepts its readable shortfall instead; an unreadable report still holds. See [When an unmet-criteria hold refuses the settlement](#when-an-unmet-criteria-hold-refuses-the-settlement).
@@ -144,7 +202,9 @@ The required-check rollup classifier always treats `SKIPPED` and `NEUTRAL` resul
 - **Zero substantive post-merge failures or reruns**: no check run or workflow run on the merged head remained unfinished, was rerun (`run_attempt > 1`) after merge, or concluded `FAILURE`, `CANCELLED`, `TIMED_OUT`, `ACTION_REQUIRED`, `STARTUP_FAILURE`, `STALE`, or `NEUTRAL` after merge (including separate non-close workflow runs such as `ready_for_review` evidence runs).
 - **Authenticated close-only bookkeeping**: every post-merge check run touching a required check belongs to a distinct, first-attempt (`run_attempt == 1`), `pull_request`-triggered workflow run created within the PR-close window at or after `mergedAt`, bound to the same PR, head branch, app, and workflow identity, whose suite and every job concluded `SKIPPED`. Unprovable event identity (such as a non-workflow check run, `workflow_dispatch`, `push`, or missing workflow-run record), truncated history, missing or ambiguous timestamps, or a changed policy requirement fails closed.
 
-When interrupted-completion check verification refuses settlement, the refusal and `merge_settlement_refused` attention item name the missing or inconclusive checks, distinguish genuinely absent pre-merge proof from unproven post-merge activity or an incomplete timeline, and point to a safe recovery action: inspect the merged PR's checks (`gh pr view <pr>`), verify whether the merged head satisfies repository requirements (or land a follow-up fix), and either approve the task (`orbit task update <task-id> --approve`) or retry `orbit task settle-merged <task-id>` if complete forge evidence becomes readable. Repeated sweeps deduplicate identical refusals while the task stays in `review`.
+When interrupted-completion check verification refuses settlement, start with the reason printed by `orbit task settle-merged <task-id>`. That direct refusal may have no `merge_settlement_refused` history entry: the entry is written only when the owner sweep sees a structured refusal and successfully records it. Repeated identical sweep refusals for the same head are deduplicated.
+
+The refusal distinguishes genuinely absent pre-merge proof from unproven post-merge activity or an incomplete timeline. If evidence was incomplete or not readable, retry `orbit task settle-merged <task-id>` once complete forge evidence becomes readable. Genuinely absent pre-merge proof cannot be supplied by a check run that finishes after the merge. Inspect the exact merged head's checks (`gh pr view <pr> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`) and verify it against repository requirements. For a preserved backlog task, take it over with `orbit task update <task-id> --status in-progress`; land a follow-up fix first if the merged head does not meet those requirements. For other interrupted-completion tasks, approve with `orbit task update <task-id> --approve` only after verifying the head or landing a follow-up fix.
 
 ### What settlement records
 
@@ -155,6 +215,8 @@ The settlement starts no work, so another task's execution claim on the same fil
 ### When a task does not settle
 
 `orbit task settle-merged <task-id>` names the reason a task does not settle, such as its own live claim or no merge into its target branch. `Orbit recorded no delivery pull request for it` means no run published one. If you opened the pull request yourself, [link it](#a-pull-request-you-opened-by-hand).
+
+`the operator reopened task '<task-id>' after closing it` means you took back your own close on the dashboard. Neither this command nor the sweep closes such a task again. Close it on the dashboard when it is done.
 
 When the scheduled external-merge sweep sees a merged delivery pull request it cannot settle (for example an unmet-criteria hold or a merged head that cannot be verified against the published head, the reviewed head, or a clean base refresh), it appends a `merge_settlement_refused` entry to the task's history naming the pull request, the merged head and the refusal reason. Within the current review episode, consecutive refusals with the same reason and merged head are deduplicated. If a different refusal intervenes, a previously seen reason and head can be recorded again; that newest entry becomes the current refusal and attention item. The A → B → A sequence therefore records three entries, while an immediate repeated A adds none. While the task remains in `review`, `orbit attention` raises one `merge_settlement_refused` item naming the task, the pull request, the reason and the next step (approving or accepting a shortfall, settling after the hold clears, reconciling the merged head on the owner for a protected stopped follower handoff with `orbit task reconcile-review inspect <id>`, or reviewing the merged pull request head); the item clears when the task leaves `review`. A clean settlement records neither.
 
@@ -169,7 +231,7 @@ Orbit settles a task only from a pull request it can prove is that task's delive
 - The task's run ended held or failed before it published a pull request, and you delivered the fix yourself.
 - The work was done and reviewed outside any Orbit run.
 
-`orbit task settle-merged <task-id>` then refuses with `Orbit recorded no delivery pull request for it`. Link the pull request as part of the normal handoff, before or after the merge. Only an operator links:
+`orbit task settle-merged <task-id>` then refuses with `Orbit recorded no delivery pull request for it`. Link the pull request as part of the normal handoff. An operator links before or after the merge. A [session this host lets link](#a-session-the-host-lets-link) links while the pull request is open. An operator links in one of two ways:
 
 - **You, from a terminal.** Run one of these in the owning workspace's checkout:
 
@@ -180,7 +242,7 @@ Orbit settles a task only from a pull request it can prove is that task's delive
 
 - **A session you served with operator authority** (`orbit mcp serve --operator`), such as a captain's. Its handoff is one `orbit.task.update` call with `delivery_pr` and `delivery_head`, alone or with `status: "review"`. You act once, when you serve the session, not once for each pull request.
 
-`delivery_head` is the full 40-character commit that was reviewed and delivered (`gh pr view <number> --json headRefOid`).
+`delivery_head` is the full 40-character commit that was reviewed and delivered (`gh pr view <number> --json headRefOid`). `delivery_reading` (`--delivery-reading <reference>`) can name where the reading of that head stands, such as a comment or a report on the task. Orbit records it and verifies nothing about it.
 
 No second command closes the task. The owner sweep and `orbit task settle-merged` treat a linked task as any other candidate and complete it once the linked pull request has merged. Orbit never merges or refreshes a linked pull request: a person merges it. Orbit can close a linked pull request you opened by hand when it passes the [three tests](../config/12-delivery.md#which-prs-orbit-may-close). Closure needs a pull request Orbit published for the task or an accepted follower handoff. A link records neither, so a task with only a link closes nothing.
 
@@ -189,9 +251,42 @@ No second command closes the task. The owner sweep and `orbit task settle-merged
 Linking is the governed operation `orbit.task.link_delivery`. Orbit checks it where it checks every tool call and records each decision in the audit log.
 
 - An operator's own command is admitted, as is a session the operator served with operator authority. The link records which it was, and the history entry names its writer: the person, or the session's agent with its seat and model. No agent writes as a person.
-- An agent's own session, a managed run, a runner, automation and any caller nothing identifies are refused with `capability_denied`. A name, a label, a comment or `ORBIT_OPERATOR` in an agent's shell grants nothing.
+- Only a link in a person's own name approves the head it names against a `completion.hold` rule. A link an agent writes hands the pull request in, and a task a rule keeps for you stays in review until you approve it or link the head yourself. It never replaces your own link of the same head.
+- A managed run, a runner, automation and any caller nothing identifies are refused with `capability_denied`, and so is an agent's own session unless [this host lets it link](#a-session-the-host-lets-link). A name, a label, a comment or `ORBIT_OPERATOR` in an agent's shell grants nothing.
 - A session served with operator authority that names no agent is refused with `policy_denied`, because its link could not be attributed to a writer. Link from a session whose client identifies its agent, or from your terminal. Settlement applies the same rule when it reads a link, so no link is recorded that could never settle.
-- An agent without that authority raises the refused update as an `orbit` act with `orbit.decision` (`action: "raise"`). Linking always stays with the operator, whatever the `[acts]` table says.
+- An agent that is refused raises the update as an `orbit` act with `orbit.decision` (`action: "raise"`). The `[acts]` table never lets an agent link.
+
+### A session the host lets link
+
+[`machine.delivery.agent_link`](../config/02-machine.md#let-agent-sessions-link-pull-requests) is off by default. The operator turns it on for the host that owns the tasks, with their own command; a session, a tool call, the dashboard and an agent's shell are refused:
+
+```bash
+orbit config set --global machine.delivery.agent_link true
+```
+
+An agent's own session can then link with `orbit.task.update`, with `delivery_pr` and `delivery_head`. The setting opens that one operation and nothing else. Orbit admits a session only when all of these hold:
+
+- it holds `agent` authority and reports its agent and model;
+- it is bound to no run, and is not a follower's worker, a routine or a plugin backend;
+- the setting is on for the host that owns the task. For a remote session the caller's own setting does not count, and the link records the caller's machine id.
+
+The link records `agent_session` as its authority, the agent and model the session **reported** (Orbit verifies neither), and whether the pull request was open at that head when the link was written. A session's link never replaces an operator's. A session replaces a session's link, the operator replaces either, and each link stays on record.
+
+A session's link closes less than an operator's. The merged pull request leaves the task open, with a recorded `merge_settlement_refused`, in these cases:
+
+| Code | When | What ends it |
+|---|---|---|
+| `not_approved` | The link was not written while the pull request was open. A session that links the same head again after the merge records nothing, so an earlier link still counts. | The operator reads the merged head and links it. A review certificate alone does not end it. |
+| `approval_insufficient` | A [`completion.hold` rule](../config/11-review.md#completionhold--keep-risky-completions-in-review) matches the linked diff. | The operator reads the merged head and links it. |
+| `approval_insufficient` | A hold is recorded on the task. | The operator answers it with `orbit task update <task-id> --approve`. |
+| `approval_insufficient` | A decision request is open. | The operator answers it. A later pass settles. |
+| `approval_insufficient` | A required review does not cover the head. | Orbit's review certificate for that head. |
+
+A recorded hold, an open decision and a required review apply to an operator's link too, so linking the head again ends none of them. A pull request whose required checks were skipped also keeps the task open, for either kind of link.
+
+When Orbit cannot read what a session's link is held to, such as the pull request's commits, it decides and records nothing. The sweep tries again on its next pass, and `settle-merged` says that it could not read.
+
+On mixed versions: a link with a session, a reading or `agent_session` authority cannot be read by an owner binary from before these fields. That binary refuses to settle a task whose newest link carries one (`its manual delivery link cannot be read`). Settle it with a binary that reads the link, and leave the history as it is.
 
 ### What the link checks
 
@@ -203,7 +298,7 @@ Orbit refuses the link unless all of these hold:
 - The forge reports the pull request open or merged in this workspace's repository, at exactly the stated head.
 - The pull request targets the task's delivery branch: the base branch of the task's run, else the workspace base branch. No input names another base, so a link cannot move a delivery to another branch.
 
-A task mention, a URL, a branch name or a comment links nothing. The link is one `manual_delivery_linked` history entry naming the workspace, repository, pull request, head, head branch, base, the task's run (or that it had none), the task's specification digest and how its writer held operator authority. Linking the same delivery again records nothing only when the existing link is unchanged and still stands. Linking another head or pull request — or the same head after the link has gone stale — records a new entry naming the one it replaced.
+A task mention, a URL, a branch name or a comment links nothing. The link is one `manual_delivery_linked` history entry naming the workspace, repository, pull request, head, head branch, base, the task's run (or that it had none), the task's specification digest and how its writer was admitted. Linking the same delivery again records nothing only when the existing link is unchanged and still stands. Linking another head or pull request — or the same head after the link has gone stale — records a new entry naming the one it replaced.
 
 ### What a linked task needs before it settles
 
@@ -215,7 +310,7 @@ Everything under [What a task needs before it settles](#what-a-task-needs-before
 - Any review Orbit requires covers the merged head. See [A link is not a review](#a-link-is-not-a-review).
 - No completion hold or open decision request stands. [Unmet criteria](#unmet-criteria-and-settlement) and post-deploy criteria hold as for any task.
 
-The landing note names who linked which head, how they held operator authority and the run it followed.
+The landing note names who linked which head, how they were admitted and the run it followed.
 
 A merged pull request that differs from its link is recorded once as `merge_settlement_refused`, with code `unverified_merged_head` for another head. See [When a task does not settle](#when-a-task-does-not-settle).
 
@@ -252,7 +347,7 @@ An owner sweep tick (`orbit clock tick`) attempts the same merge and settlement 
 - Any other criterion, unobserved evidence (`base_ci`, `bubblewrap_tests` or checks unobserved after merge), an unreadable report, or an independent hold such as outstanding post-deploy criteria still holds.
 - Under `workflow.distributed_completion = "done"`, an owner landing of a claimed pull request handoff attaches observed `merged`, (when owed and readable) `required_checks`, and (when owed) `bubblewrap_tests` when hosted Linux evidence proves the named deferred tests on the exact merged head with all required checks explicitly passed. It records matching partials met in `unmet_criteria_met_by_pipeline`, and reaches `done` when none remain and no post-deploy hold applies.
 - Unlike the sweep, in that case any remaining criterion, unobserved evidence (including non-PR local, no-diff or already-landed landings) or unreadable report does not stop the merge, with one exception. For a handoff without operator approval, a readable newest report that owes `bubblewrap_tests` is checked before the merge request. Orbit sends no merge, and the pull request stays open, unless hosted Linux CI passed every named test on the exact head with required checks explicitly passed and settling the report with that coverage, `merged` and `required_checks` leaves no criterion held. That refusal is not the post-merge hold and writes no `unmet_criteria_held` entry. Otherwise the owner lands the candidate, and any criterion still held leaves the task in `review` with an `unmet_criteria_held` entry.
-- Operator handoff approval (`review` policy / **Approve handoff**) accepts a readable shortfall: it is exempt from the unmet-criteria hold and from the Bubblewrap preflight, while outstanding post-deploy criteria still hold. It does not accept an unreadable newest report: approving that handoff names the unreadable report (with the unreadability reason) on the approval, the change may still land, and after the merge the task stays in `review` under an `unmet_criteria_held` entry naming the unreadable report until a person resolves it.
+- Operator handoff approval (`review` policy / **Approve for landing**) accepts a readable shortfall: it is exempt from the unmet-criteria hold and from the Bubblewrap preflight, while outstanding post-deploy criteria still hold. It does not accept an unreadable newest report: approving that handoff names the unreadable report (with the unreadability reason) on the approval, the change may still land, and after the merge the task stays in `review` under an `unmet_criteria_held` entry naming the unreadable report until a person resolves it.
 
 See [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
@@ -360,19 +455,19 @@ Without a configured human crew no holder can be filed and the stop stays an att
 
 ## After revoking a claimed handoff
 
-Revoking a claimed handoff's completion authority cannot be undone, and nothing lands that handoff afterwards. You revoke it with the dashboard's **Revoke authority** or with this command:
+Revoking a claimed handoff's completion authority cannot be undone, and nothing lands that handoff afterwards. You revoke it with the dashboard's **Withdraw approval** or with this command:
 
 ```bash
 orbit task revoke-handoff <handoff-id> --candidate <commit> --base <commit> --reason <reason> --request <key>
 ```
 
-The claim stays `handed_off` and keeps the task in `review`, so **Approve** and a plain status write are both refused. The owner console's authority line names the way out:
+The claim stays `handed_off` and keeps the task in `review`, so **Approve** and a plain status write are both refused. The task's Delivery section on the owner's dashboard names the way out:
 
 - If the handoff's pull request merged outside Orbit, `orbit task settle-merged <task-id>` (or the next `orbit run auto` pass) settles the task.
   - It must be exactly the handoff's own pull request, merged into the handoff's landing branch and naming the task.
   - One owner store write ends the claim as `revoked` and moves the task `review → done` with the usual landing note.
   - The write grants no completion authority, records no merge intent or landing attempt, and leaves the revoked request revoked.
-- Otherwise, recover the claim from the dashboard's claim panel (**Recover claim** with a target status: `blocked`, `backlog` or any other status the task lifecycle allows), or with this command, or another `--status`:
+- Otherwise, recover the claim from the task's Delivery section on the dashboard (**End this attempt**, with a target status: `blocked`, `backlog` or any other status the task lifecycle allows), or with this command, or another `--status`:
 
 ```bash
 orbit task recover-claim <claim-id> --phase <phase> --status blocked --reason <reason> --request <key>
@@ -396,7 +491,7 @@ For **Mark done**, the first matching row applies:
 | The accepted work merged, and a post-deploy measurement is owed | Measure it. See [A post-deploy measurement is owed](#a-post-deploy-measurement-is-owed). |
 | The accepted work merged, and a criterion is unmet or partial that settlement cannot prove and no standing operator approval covers | Recover the claim. The refusal names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
 | The accepted work merged, and nothing is owed, or settlement can still prove or accept what is | Run `orbit task settle-merged <task-id>`. If a check is missing or failed, its refusal names it. |
-| The pull request has not merged, and the handoff still holds completion authority | Retry the landing with **Retry landing** on the owner, or `orbit task retry-handoff` with a reason and request key. See [Retry landing or recover the claim](../runbooks/RB-39-owner-landing.md#retry-landing-or-recover-the-claim). |
+| The pull request has not merged, and the handoff still holds completion authority | Retry the landing with **Try landing again** on the owner, or `orbit task retry-handoff` with a reason and request key. See [Retry landing or recover the claim](../runbooks/RB-39-owner-landing.md#retry-landing-or-recover-the-claim). |
 | The pull request has not merged, and an operator revoked the authority | Recover the claim on this owner. A retry is refused once authority is revoked. See [After revoking a claimed handoff](#after-revoking-a-claimed-handoff). |
 
 #### A post-deploy measurement is owed
@@ -435,6 +530,8 @@ Whether a report still holds a merged handoff depends on its completion authorit
 - a merge whose code differs from the accepted work;
 - an open operator decision, an outstanding post-deploy measurement, or a recorded completion hold;
 - a `completion.hold` rule that matches the accepted diff, even after an approval. Review the change, then complete the task with the `recover-claim` command in the refusal.
+
+A follower's handoff is held the same way, whether its landing stopped or its authority was revoked, and even when it owes nothing. Run the `recover-claim` command in the refusal. An operator's standing approval of the handoff releases a recorded hold and a rule on it, never an open decision ([holds](#holds)).
 
 **An operator revoked the authority.** Settlement observes no post-handoff evidence and records no criterion met. While the newest report names any unmet or partial criterion (including one with `owed_to: "merged"`) or cannot be read, even the exact merged pull request stays in `review`.
 

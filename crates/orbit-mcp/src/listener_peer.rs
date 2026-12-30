@@ -11,9 +11,10 @@
 /// the same text from the accepted addresses and uses this parser, so a
 /// reversed-row mistake fails the fixture on every platform.
 mod table {
-    use super::{ClientUid, SocketAddr, TcpUidRows};
     use std::fmt::Write as _;
     use std::net::{SocketAddrV4, SocketAddrV6};
+
+    use super::{ClientUid, SocketAddr, TcpUidRows};
 
     pub(super) fn from_rows(local: SocketAddr, peer: SocketAddr, rows: TcpUidRows) -> ClientUid {
         let Some((row_local, row_remote)) = endpoints(peer, local) else {
@@ -153,9 +154,10 @@ mod linux {
 /// leaves the socket's `soi_stat` zeroed.
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{ClientUid, SocketAddr};
     use std::io;
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr as StdSocketAddr};
+
+    use super::{ClientUid, SocketAddr};
 
     const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
 
@@ -344,25 +346,36 @@ mod macos {
     }
 
     fn list_pids() -> io::Result<Vec<libc::pid_t>> {
-        // SAFETY: a null buffer asks for the byte count the pid list needs.
-        let needed = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-        if needed <= 0 {
-            return Err(io::Error::last_os_error());
+        // `proc_listallpids` answers with a count of pids on both calls; the
+        // buffer size argument is the only byte count. Treating an answer as
+        // bytes shrinks the list by the pid width twice, leaving only the
+        // newest few processes — the first entries — to search.
+        loop {
+            // SAFETY: a null buffer asks how many pids the list holds.
+            let needed = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+            if needed <= 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // Room for processes that start between the two calls.
+            let capacity = (needed as usize).saturating_add(64);
+            let mut buf: Vec<libc::pid_t> = vec![0; capacity];
+            let width = std::mem::size_of::<libc::pid_t>();
+            let bytes = capacity.saturating_mul(width);
+            let bytes = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
+            // SAFETY: `buf` is writable for `bytes` bytes and contains `pid_t`s.
+            let written = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), bytes) };
+            if written <= 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let n = written as usize;
+            if n < capacity {
+                buf.truncate(n.min(buf.len()));
+                buf.retain(|pid| *pid > 0);
+                return Ok(buf);
+            }
+            // The answer filled the buffer, so newer processes may have been
+            // cut off. Ask again with a fresh count and more room.
         }
-        let width = std::mem::size_of::<libc::pid_t>();
-        let count = (needed as usize / width).saturating_add(32);
-        let mut buf: Vec<libc::pid_t> = vec![0; count];
-        let bytes = buf.len().saturating_mul(width);
-        let bytes = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
-        // SAFETY: `buf` is writable for `bytes` bytes and contains `pid_t`s.
-        let written = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), bytes) };
-        if written <= 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let n = (written as usize) / width;
-        buf.truncate(n.min(buf.len()));
-        buf.retain(|pid| *pid > 0);
-        Ok(buf)
     }
 
     fn socket_fds(pid: libc::pid_t) -> Vec<libc::proc_fdinfo> {

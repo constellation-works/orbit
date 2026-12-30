@@ -309,19 +309,19 @@ fn same_pr_publication_retains_each_refused_observation() {
     f.assert_original();
 }
 
-struct Publication {
-    f: Fixture,
-    id: String,
+pub(super) struct Publication {
+    pub(super) f: Fixture,
+    pub(super) id: String,
     checkout: PathBuf,
     candidate: String,
-    state: orbit_types::workflow::PipelineState,
-    input: Value,
+    pub(super) state: orbit_types::workflow::PipelineState,
+    pub(super) input: Value,
     old: Value,
-    current: Value,
+    pub(super) current: Value,
 }
 
 impl Publication {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with_worker(|_, _, _| {})
     }
 
@@ -390,7 +390,7 @@ impl Publication {
         }
     }
 
-    fn open(&self) -> Result<Value, orbit_common::OrbitError> {
+    pub(super) fn open(&self) -> Result<Value, orbit_common::OrbitError> {
         execute_deterministic_action(
             &orbit_core::test_support::EngineHost::new(&self.f.runtime).with_run_id(&self.id),
             "pr_open",
@@ -402,7 +402,7 @@ impl Publication {
         )
     }
 
-    fn evidence(&self) -> Vec<Value> {
+    pub(super) fn evidence(&self) -> Vec<Value> {
         task::get_task_history(self.f.runtime.stored(), &self.f.task)
             .unwrap()
             .into_iter()
@@ -414,7 +414,7 @@ impl Publication {
             .collect()
     }
 
-    fn last_evidence(&self) -> Value {
+    pub(super) fn last_evidence(&self) -> Value {
         let history = task::get_task_history(self.f.runtime.stored(), &self.f.task).unwrap();
         let entry = history
             .iter()
@@ -427,7 +427,7 @@ impl Publication {
         serde_json::from_str(entry.note.as_deref().unwrap()).unwrap()
     }
 
-    fn unchanged(&self, state: &orbit_types::workflow::PipelineState) {
+    pub(super) fn unchanged(&self, state: &orbit_types::workflow::PipelineState) {
         assert_eq!(
             orbit_core::app::run::read_run_state(self.f.runtime.stored(), &self.id)
                 .unwrap()
@@ -490,7 +490,8 @@ fn authenticated_previous_head_metadata_settles_without_republication() {
         assert_eq!(opened["pr_created"], false);
         assert_eq!(waits.get(), stale_reads);
         let records = p.evidence();
-        assert_eq!(records.len(), stale_reads + 1);
+        // The last record is the check right before the reuse.
+        assert_eq!(records.len(), stale_reads + 2);
         for (index, record) in records.iter().enumerate() {
             assert_eq!(record["settling"]["rereads"], (index + 1).min(stale_reads));
             assert_eq!(
@@ -500,7 +501,7 @@ fn authenticated_previous_head_metadata_settles_without_republication() {
         }
         assert_eq!(records.last().unwrap()["settling"]["decision"], "settled");
         if stale_reads > 0 {
-            for record in &records {
+            for record in &records[..=stale_reads] {
                 assert_eq!(record["remote_branch"]["sha"], p.candidate);
             }
             // A later regression to the previous head cannot restart settling.

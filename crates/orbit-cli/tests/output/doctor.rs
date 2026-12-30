@@ -16,6 +16,7 @@ use std::process::Output;
 use std::time::{Duration, Instant};
 
 use crate::git_repo::WorkCheckout;
+use crate::output::doctor;
 
 macro_rules! child_guard {
     ($name:ident) => {
@@ -1060,10 +1061,7 @@ fn render_fixture_child() {
     }
     writeln!(std::io::stdout(), "BEGIN_DOCTOR").expect("start");
     writeln!(std::io::stderr(), "BEGIN_DOCTOR_STDERR").expect("stderr start");
-    let blocks = vec![
-        Block::table(table),
-        crate::output::doctor::findings_block(entries),
-    ];
+    let blocks = vec![Block::table(table), doctor::findings_block(entries)];
     let payload = Payload::blocks(Value::Array(jrows), blocks).into();
     render::emit(payload, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stderr(), "END_DOCTOR_STDERR").expect("stderr end");
@@ -1379,7 +1377,7 @@ fn doctor_retired_review_repair_preserves_or_refuses_policy() {
         let out = fx.doctor("--fix-retired-config-keys");
         assert!(!out.status.success(), "repair must refuse: {out:?}");
         let se = String::from_utf8_lossy(&out.stderr);
-        has(&se, "orbit auto-task toggle delivery-code-review");
+        has(&se, "orbit auto-task enable delivery-code-review");
         expect_file(&cfg.global, global);
         expect_file(&cfg.ws, &ws);
         let clean = backup_names(&fx.global()).is_empty() && backup_names(&fx.ws()).is_empty();
@@ -1934,8 +1932,8 @@ fn doctor_reports_retired_and_broken_script_manifests() {
     put(&jobs.join("independent.yaml"), indep);
     put(&jobs.join("dependent.yaml"), dep_y);
     msg_has(&broken_fx.status("", "script-grants", "warning"), &bshown);
-    broken_fx.ok("job run independent --wait --json");
-    let dep = broken_fx.run("job run dependent --wait --json");
+    broken_fx.ok("run job independent --wait --json");
+    let dep = broken_fx.run("run job dependent --wait --json");
     assert!(
         !dep.status.success(),
         "broken-script: dependent must refuse"

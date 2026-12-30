@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use super::DeliveryAssociation;
+use crate::workflow::error::WorkflowError;
 
 /// No task in this workspace records the landing: a PR merged outside Orbit,
 /// or a direct landing whose run named no task.
@@ -77,7 +78,7 @@ pub struct DeliveryTrigger {
 }
 
 impl DeliveryTrigger {
-    pub fn validate(&self) -> Result<(), crate::workflow::error::WorkflowError> {
+    pub fn validate(&self) -> Result<(), WorkflowError> {
         if self.branch.is_empty()
             || self.branch.starts_with('-')
             || self.branch.chars().any(char::is_whitespace)
@@ -87,7 +88,7 @@ impl DeliveryTrigger {
             || self.max_wait_minutes == 0
             || self.retries > 5
         {
-            return Err(crate::workflow::error::WorkflowError::Invalid(
+            return Err(WorkflowError::Invalid(
                 "delivery trigger requires a branch, 1 <= threshold <= max_items <= 50, positive max_wait_minutes and retries <= 5".into(),
             ));
         }

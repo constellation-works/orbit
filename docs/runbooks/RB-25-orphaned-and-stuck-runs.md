@@ -134,9 +134,9 @@ A run that already finished returns a stable `already_terminal` result without r
 
 Cancellation signals the run's owner process group only when the owner leads that group. A foreground owner that shares its caller's group is signalled by PID alone. Cancellation then verifies only that owner's exit, leaving the caller and siblings alive.
 
-It then stops every agent process the run's audit trail still shows open. `provider processes stopped: N` counts the requested run's own agents, and each cascaded child run stops its own. Agents run in their own process groups, so the owner signal alone never reaches them.
+It then stops every agent process and every shell or script step process the run's audit trail still shows open, with everything each process started in its own process group. Each runs in its own process group, so the owner signal alone never reaches it. Every open process gets TERM first and 2 seconds to clean up, then KILL. Its group is identified before the worker is signalled, so a program that ignores TERM is stopped even when the agent or shell that started it ends first.
 
-It also stops the process of every shell step and script step the audit trail still shows open, with everything that process started in its own process group. Such a process gets TERM first and 2 seconds to clean up, then KILL. The group is identified before the worker is signalled, so a program that ignores TERM is stopped even when the shell that started it ends first. The count above leaves these out. The record is a `step.process.started` event, written before the process runs its program, and `step.process.finished` closes it, so `orbit run events <run_id> --type step.process.started` lists the PIDs. A run whose worker is older than this record leaves none: look for its leftovers by hand. A process that moved itself into a session or process group of its own is not found either.
+`provider processes stopped: N` counts the requested run's own stopped agents (leaving shell and script steps out), and each cascaded child run stops its own. Shell and script steps are recorded by a `step.process.started` event, written before the process runs its program, and `step.process.finished` closes it, so `orbit run events <run_id> --type step.process.started` lists those PIDs. A run whose worker is older than this record leaves none: look for its leftovers by hand. A process that moved itself into a session or process group of its own is not found either.
 
 A process is signalled only while its recorded start token still matches, so a recycled pid is left alone. One whose identity cannot be verified is never signalled.
 
@@ -146,7 +146,7 @@ These make cancellation fail and keep the run non-terminal, with its reservation
 - unknown liveness;
 - an unverified identity;
 - a process surviving SIGKILL; or
-- a step's process group that still runs although the process that led it was gone before the cancel (`leader_alive=false, group_alive=true`).
+- an agent's or step's process group that still runs although the process that led it was gone before the cancel (`leader_alive=false, group_alive=true`).
 
 Restore readable evidence or confirm the process has exited, then retry cancellation.
 
@@ -156,10 +156,10 @@ Orbit does not signal a group whose leader is gone, because nothing proves any m
 ps -axo pid,pgid,lstart,command | awk -v group=<pgid> '$2 == group'
 ```
 
-Compare each command and start time with the step: `orbit run events <run_id> --type step.process.started` shows when its process started.
+Compare each command and start time with the agent or step: `orbit run events <run_id> --type cli.invocation.process` and `orbit run events <run_id> --type step.process.started` show when each process started.
 
-- **They are the step's.** Stop them by PID and cancel again.
-- **They are not.** The number was given to another program after the step's group had ended. Do not stop them. The run can be cancelled, and orphan reconciliation closes it, once they have ended. No command closes it earlier. If the run cannot wait, restart the host as a last resort.
+- **They are the run's.** Stop them by PID and cancel again.
+- **They are not.** The number was given to another program after the run's group had ended. Do not stop them. The run can be cancelled, and orphan reconciliation closes it, once they have ended. No command closes it earlier. If the run cannot wait, restart the host as a last resort.
 
 ### Cancel a drain
 
@@ -209,7 +209,7 @@ A reconcile pass probes the owner and checks two kinds of recorded process evide
 
 On Unix, orphan reconciliation defers a `running` run with a recorded `started_at` during its two-second startup grace, measured from `started_at`, before evaluating whether the vanished owner and cleared provider and step-process evidence permit finalization. Even when the worker is already gone, a freshly started run can remain `running` until that window passes, including during reconciliation triggered on workspace open. After the grace, a live or unverifiable shell or script step process, or unreadable process evidence, still defers finalization. That deferral is expected, not a stuck reconciler.
 
-A recorded shell or script step can keep a run open even when there is no provider invocation. On Unix, the programs a step started may still be running in the process group its leader led after the leader has exited; reconciliation treats that surviving group as live, so the run stays nonterminal until the group ends. This is the same surviving-group case as in [What `orbit run cancel` does](#what-orbit-run-cancel-does). Follow the diagnosis there to tell the step's own programs from a recycled group number.
+A recorded agent or shell/script step can keep a run open even after its leader has exited. On Unix, the programs an agent or step started may still be running in the process group its leader led after the leader has exited; reconciliation treats that surviving group as live, so the run stays nonterminal until the group ends. This is the same surviving-group case as in [What `orbit run cancel` does](#what-orbit-run-cancel-does). Follow the diagnosis there to tell the run's own programs from a recycled group number.
 
 ### What the worker observer does
 

@@ -72,7 +72,7 @@ pub(crate) use condition::{
 };
 pub(crate) use consumer_states::for_each_workspace_consumer_state;
 pub(crate) use deadline::expiring_frozen_batch_tasks;
-pub(crate) use direct::record_direct_landing_intent;
+pub(crate) use direct::{record_direct_landing_intent, withdraw_direct_landing_intent};
 pub(crate) use evaluation::{evaluate_auto_task_with_cache, evaluate_routine_with_cache};
 pub(crate) use inspect::{
     delivery_ownership_refusal, inspect_auto_task, inspect_auto_task_with_open_instance,

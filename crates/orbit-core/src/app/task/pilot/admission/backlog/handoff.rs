@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_common::governance::authorization::governed_tool;
 use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::{TaskListFilter, TaskRow};
-use orbit_types::identity::{RecordActorKind, is_automation_actor};
+use orbit_types::identity::RecordActorKind;
 use orbit_types::task::{
     DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
     PILOT_ADMISSION_DECIDED_EVENT, PilotAdmissionOperatorRecord, PilotAdmissionVerdict,
@@ -317,9 +317,6 @@ pub(crate) fn pilot_hold_resolution(
             Some(PilotAdmissionHold::StableTierBreaking(hold))
                 if stated.is_some_and(|(verdict, _)| verdict.overrides_findings()) =>
             {
-                if !is_human_attributed_task_actor(actor) {
-                    return Ok(None);
-                }
                 (
                     STABLE_TIER_BREAKING_RESOLVED,
                     Some(json!(hold)),
@@ -401,6 +398,7 @@ pub(crate) fn pilot_hold_resolution(
         .as_deref()
         .and_then(|message| message.lines().next())
         .map(str::trim);
+    task::require_person_writer(actor)?;
     Ok(Some(
         TaskHistoryEntry::new(chrono::Utc::now(), actor, event)
             // For people, and for a binary that predates the typed decision.
@@ -603,7 +601,7 @@ pub(super) fn operator_resolution(
     entry: &TaskHistoryEntry,
     event: &str,
 ) -> Option<(String, Value, bool)> {
-    if entry.event != event || entry.by.trim().is_empty() || is_automation_actor(&entry.by) {
+    if entry.event != event || !is_human_attributed_task_actor(&entry.by) {
         return None;
     }
     match &entry.decision {

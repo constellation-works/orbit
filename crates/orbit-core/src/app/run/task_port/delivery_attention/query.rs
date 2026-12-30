@@ -14,6 +14,7 @@ use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_revie
 use super::{history, value};
 use crate::app;
 use crate::app::run::read_run_state;
+use crate::app::run::review_hold::{delivery_hold_next_step, is_source_repair_run};
 use crate::app::run::stale_owner_base_cleared;
 use crate::app::run::{run_display_steps, run_error_step};
 use crate::app::task;
@@ -144,7 +145,7 @@ pub(crate) fn latest_delivery_holds(
         if errors.contains_key(&id) {
             continue;
         }
-        if let Some(hold) = delivery_hold(&run) {
+        if let Some(hold) = delivery_hold(rt, &run) {
             if hold["code"] == "delivery_stale_branch" {
                 match stale_owner_base_cleared(rt, &run) {
                     Ok(true) => continue,
@@ -166,7 +167,7 @@ pub(crate) fn latest_delivery_holds(
     (holds, errors)
 }
 
-pub(crate) fn delivery_hold(run: &JobRun) -> Option<Value> {
+pub(crate) fn delivery_hold(rt: &Stored, run: &JobRun) -> Option<Value> {
     if run.state != JobRunState::Held {
         return None;
     }
@@ -199,7 +200,13 @@ pub(crate) fn delivery_hold(run: &JobRun) -> Option<Value> {
         .to_string()
     } else {
         workflow::DeliveryRefusal::from_error_code(code)
-            .map(|refusal| refusal.operator_next_step(&run.run_id))
+            .map(|refusal| {
+                // A held run records only a job-level step, so the task's
+                // status, not the step, tells whether it got to review.
+                let in_progress =
+                    is_source_repair_run(run) && source_repair_task_in_progress(rt, run);
+                delivery_hold_next_step(run, refusal, in_progress)
+            })
             .unwrap_or_else(|| {
                 format!(
                     "Inspect run {} before starting another attempt.",
@@ -212,6 +219,19 @@ pub(crate) fn delivery_hold(run: &JobRun) -> Option<Value> {
         "message": message, "next": next,
         "task_ids": app::run::job_run_task_ids(run),
     }))
+}
+
+/// True while the task a source-repair run carries is still `in-progress`: the
+/// run held before promoting it, where a new repair request and a status
+/// update that discards the candidate are both refused.
+fn source_repair_task_in_progress(rt: &Stored, run: &JobRun) -> bool {
+    app::run::job_run_task_ids(run).iter().any(|id| {
+        task::get_task(rt, id)
+            .inspect_err(|error| {
+                tracing::warn!(%error, task_id = %id, "Could not read a held source-repair task");
+            })
+            .is_ok_and(|task| task.status == TaskStatus::InProgress)
+    })
 }
 
 /// Attention for one task row, using the same lookup and projection as lists.

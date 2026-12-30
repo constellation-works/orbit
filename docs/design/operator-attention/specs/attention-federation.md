@@ -70,9 +70,10 @@ one. No other condition is reported twice.
    the same way instead of rejecting sibling workspaces in its batch. Per workspace,
    at most 200 items are kept, highest severity
    first, with `degraded` code `item_cap` when it cuts. The public response limit is applied
-   once, after this merge, not once per workspace. A host also applies this cap before the
-   aggregator filters by `awaits`, so with more than 200 items in one workspace an operator item
-   of low severity can be cut; the `item_cap` entry says so.
+   once, after this merge, not once per workspace. A read that selects `awaits` applies it before
+   this cap. A candidate read cannot, as the aggregator filters afterwards, so it also keeps operator
+   items past position 200 until the workspace has its first 200 operator items overall (up to 400
+   items total when none of the first 200 wait for the operator).
 3. **All hosts.** The caller-side aggregator described next.
 
 An unbound destination may borrow any active local checkout to open the attention
@@ -152,7 +153,8 @@ in [Completeness](#completeness). A truncated public page becomes `response_trun
 It is not merged as the destination's full candidate set.
 
 The destination returns every post-filter item it derived, bounded only by
-the fixed cap of 200 per workspace, highest severity first.
+the fixed cap of 200 per workspace, highest severity first, plus operator items past position 200
+up to the workspace's first 200 operator items overall (at most 400 items total per workspace).
 Items the cap drops are absent from `items`. Each such workspace contributes `degraded`
 code `item_cap`. On this read, `counts.matching` is the post-filter count before that cap,
 `counts.returned` is the length of `items`, and `counts.truncated` is true only when the
@@ -254,10 +256,19 @@ The outer `truncated: true` on poll 1 means the public page cut the merged set. 
 not mean a destination was partial. Rule 3 returns 501..600 on poll 2. Two destinations of
 300 items each merge to the same set of 600 before that outer limit.
 
-**Source cap.** One workspace, 250 post-filter items, cap 200. The candidate read returns
-the 200 highest-severity items, `counts.matching` 250, `counts.returned` 200,
-`counts.truncated` true, and one `item_cap` entry. The merged set is those 200. Later polls
-do not return the other 50. The degraded entry is the record of the cut.
+**Source cap.** One workspace, 250 post-filter items, cap 200. `counts.matching` is 250 and
+`counts.returned` is a subset between 200 and 250 (the general maximum of 400 is per workspace
+and requires at least 400 candidates). When no operator items appear in positions 201..250 (or
+all 200 operator slots are already filled in the first 200), the candidate read returns the 200
+highest-severity items, `counts.returned` 200, `counts.truncated` true, and one `item_cap` entry
+per dropped kind. When some, but not all, items in positions 201..250 are operator items within
+the workspace's first 200 operator items overall, those items are also retained (`counts.returned`
+201..249, `counts.truncated` true, one `item_cap` entry per dropped kind). If positions 201..250
+all wait for the operator and at most 150 of the first 200 do (for example, none of the first
+200 wait for the operator), all 250 items are retained: `counts.returned` is 250,
+`counts.truncated` is false, and there is no `item_cap` entry. The merged set is those returned
+items; later polls do not return any dropped items, and the `item_cap` entries are the record of
+the cut.
 
 ### Budgets
 
@@ -282,6 +293,7 @@ the aggregator because the destination cannot report on itself:
 | `detail.cause` | `unreachable_destination` (no answer, timeout, identity mismatch with the pin), `tool_not_on_this_host` (reachable, but a binary without `orbit.attention`), or `attention_read_refused` (reachable, but the destination refused the read's input, such as a workspace selector refusal) |
 | `since` | `null` (the aggregator keeps no history of onset) |
 | `severity` | `critical` when the host is the owner of any in-scope workspace, as the local replica checkouts name it (`owner_machine_id`); otherwise `high` |
+| `awaits` | `operator` when the host owns any in-scope workspace (`detail.work_stopped`), else `agent` ([rule](../2_design.md#which-entries-wait-for-the-operator)) |
 | `next` | `orbit host show <name>`; `also`: `orbit host list` for a live re-probe, and for `tool_not_on_this_host` the binary-update runbook |
 
 The accepting machine's active `orbit host offline` acknowledgements skip those peers before opening
@@ -307,7 +319,9 @@ queried for items.
 A destination that answers but whose binary version or pull-protocol fingerprint differs from
 the accepting host's, as `orbit host list` reports skew, is still read. The aggregator adds one
 `host_unhealthy` item for it with `detail.cause = version_skew`, severity as above, and no
-`degraded` entry, because nothing was left unread.
+`degraded` entry, because nothing was left unread. It waits for the operator only when the two
+hosts are owner and follower of an in-scope workspace and do not report the same pull protocol
+(`detail.work_stopped`), else for an agent.
 
 ### Local host health
 

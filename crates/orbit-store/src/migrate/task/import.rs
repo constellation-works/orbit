@@ -661,8 +661,8 @@ fn preview_import_remap(
 ///
 /// Final ids in `id_remap`, plus every kept and overwritten id, count as
 /// resolved even though they are not registered yet. A prefix of one of those
-/// ids counts as known, because the index rebuild sees it once the binding
-/// exists. Owner-wins replacements keep their source ids and are not remapped.
+/// ids counts as known, because it is once the binding exists. Owner-wins
+/// replacements keep their source ids and are not remapped.
 fn preflight_landing_relations(
     registry: &TaskRegistryStore,
     workspace_id: &str,
@@ -687,7 +687,7 @@ fn preflight_landing_relations(
         accepted_ids.insert(replacement.staged.source_id.clone());
         envelopes.push(replacement.staged.bundle.envelope.clone());
     }
-    registry.reject_unresolved_import_relations(workspace_id, &envelopes, &accepted_ids)
+    registry.reject_unresolved_landing_relations(workspace_id, &envelopes, &accepted_ids)
 }
 
 fn write_id_map(

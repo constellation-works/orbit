@@ -47,14 +47,24 @@
 //!   Binding the digest here would refuse every safe upgrade. The digest is
 //!   only meaningful *because* `install_path` is bound:
 //!   the loader compares it against the bytes at a path the attacker cannot
-//!   populate, so agreeing with it proves the tree is the one `orbit plugin
-//!   add` copied there (§4.1).
+//!   populate. It covers `plugin.yaml` alone; the files digest below covers
+//!   the rest of the folder (§4.1).
 //! - `version` — **not** in the witness, for the same upgrade reason; it names
 //!   the install directory and is reported, never trusted.
 //! - `first_party` — **not** in the witness. `first_party_row_mismatch` in the
 //!   loader refuses a `true` row for a manifest that does not claim
 //!   `origin: orbit`, and the validator names tools from the manifest.
 //! - `source`, `certified_orbit_version`, timestamps — informational.
+//!
+//! # Files
+//!
+//! The witness carries one digest over every file in the plugin's folder and
+//! one per program it runs from outside that folder ([`super::content`]). They
+//! sit beside `grants_digest`, not inside it, because an install that asks
+//! for no more permissions records its new files without re-authorizing the
+//! grant set, which it read from the row and cannot vouch for. A witness
+//! written before Orbit recorded files has neither, and its plugin runs
+//! unchecked until the next enable, install or upgrade.
 //!
 //! # Resolved programs
 //!
@@ -92,10 +102,11 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use super::content::{PluginContentConsent, PluginFilesConsent};
 use super::paths::{plugin_install_root, plugin_namespace_dir};
 use super::witness_file::{
-    GRANT_WITNESS_DIR, check_witness_directories, read_witness_text, remove_witness,
-    write_witness_text,
+    GRANT_WITNESS_DIR, WritableWitnessDirectories, check_witness_directories, read_witness_text,
+    remove_witness, write_witness_text,
 };
 
 /// Reserved leaf for invalid row names. A leading dot cannot be a valid
@@ -125,6 +136,8 @@ struct GrantAuthorization {
     // while requiring fresh page-action consent.
     #[serde(default, skip_serializing_if = "PageActionConsent::is_empty")]
     page_action_consent: PageActionConsent,
+    #[serde(flatten)]
+    content: PluginContentConsent,
 }
 
 /// Content digest for each approved page ID and action verb.
@@ -287,6 +300,9 @@ impl PluginProgramGrantStore for HostProgramGrants {
         let paths = spec.resolve_followed_programs(profile, &witness.program_grants)?;
         if paths != witness.program_grants.programs {
             self.audit_changes(spec, &witness.program_grants.programs, &paths)?;
+            witness
+                .content
+                .follow_programs(&witness.program_grants.programs, &paths);
             witness.program_grants.programs.clone_from(&paths);
             write_witness(&spec.global_root, &path, &witness)?;
         }
@@ -391,12 +407,13 @@ pub fn record_authorized_grants(
         grants,
         &PluginProgramGrants::default(),
         &PageActionConsent::default(),
+        &PluginContentConsent::default(),
     )
 }
 
 /// [`record_authorized_grants`], plus the program paths this consent
-/// resolved `requires.programs` to and the page actions it consented to
-/// (module docs).
+/// resolved `requires.programs` to, the page actions it consented to and the
+/// code it covers (module docs).
 pub fn record_authorization(
     global_root: &Path,
     name: &str,
@@ -404,6 +421,7 @@ pub fn record_authorization(
     grants: &[String],
     programs: &PluginProgramGrants,
     page_action_consent: &PageActionConsent,
+    content: &PluginContentConsent,
 ) -> Result<(), OrbitError> {
     if !is_valid_namespace(name) {
         return Err(OrbitError::Execution(format!(
@@ -418,8 +436,35 @@ pub fn record_authorization(
         authorized_at: chrono::Utc::now().to_rfc3339(),
         program_grants: programs.clone(),
         page_action_consent: page_action_consent.clone(),
+        content: content.clone(),
     };
     write_witness(global_root, &path, &witness)
+}
+
+/// Record the files an install, an upgrade or Orbit's own manifest migration
+/// just put in the plugin's folder, and nothing else: `grants_digest` stays
+/// what an operator authorized, never what the row claims now. Without a
+/// readable witness there is no grant to bind, and the row is refused anyway.
+pub fn record_installed_files(
+    global_root: &Path,
+    name: &str,
+    files: PluginFilesConsent,
+) -> Result<(), OrbitError> {
+    let Some(mut witness) = read_witness(global_root, name) else {
+        return Ok(());
+    };
+    witness.content.files = Some(files);
+    write_witness(
+        global_root,
+        &plugin_grant_witness_path(global_root, name),
+        &witness,
+    )
+}
+
+/// What the readable witness for `name` records about the code its grant
+/// covers; `None` when there is no such witness.
+pub fn recorded_content(global_root: &Path, name: &str) -> Option<PluginContentConsent> {
+    read_witness(global_root, name).map(|witness| witness.content)
 }
 
 fn write_witness(
@@ -570,6 +615,14 @@ pub fn verify_recorded_grants(
                      the record was removed)",
                     path.display()
                 ),
+            ));
+        }
+        // Enabling again meets the same check, so only the repair is named.
+        Err(error) if WritableWitnessDirectories::caused(&error) => {
+            return Err(format!(
+                "plugin '{}' is refused: this Orbit will not trust its authorization record while \
+                 other users can write beside it. {error}",
+                installed.name
             ));
         }
         Err(error) => {

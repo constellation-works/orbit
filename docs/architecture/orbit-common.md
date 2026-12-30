@@ -44,7 +44,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `protocol`: Canonical JSON ordering, YAML codecs, and shared tool-input parsing; imports `error`, `text`, and `orbit-types`.
 - `security`: Secret redaction, child-environment allowlisting, token minting, and release signature verification; imports `env`, `env_vars`, `error`, `fs`, `process`, and `orbit-types`.
 - `storage`: Content-addressed blob storage, sweep helpers, timestamps, state compatibility records, and SQLite utilities including the shared migration ledger; imports `error`, `fs`, and `security`.
-- `test_env`: Ambient-process isolation and validation helpers for re-executed child tests; its scoped environment guards report to the count in `env`; imports `env`, `env_vars`, `fs`, `process`, `security`, and `orbit-types`.
+- `test_env`: Ambient-process isolation and validation helpers for re-executed child tests; its scoped environment guards report to the count in `env`; imports `env`, `env_vars`, `fs`, `process`, `security`, `test_process`, and `orbit-types`.
 - `test_fixtures`: Frozen model-name constants for deterministic tests; imports `std` only.
 - `test_process`: Bounded `ETXTBSY` retries for launching freshly written executables (`retry_executable_busy`, and `retry_executable_busy_when` for wrapped errors) on every target; imports `std` only.
 - `text`: UTF-8-safe byte-index bounding, Unicode-scalar edit-distance helpers, and the shared per-character case fold (`unicode_lower`) used by friction tag matching. It lowercases each character and maps final sigma `ς` to `σ`, so friction tag filters treat `Σ`, `σ` and `ς` as equal; imports `std` only.

@@ -740,6 +740,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "cw-base"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05760589c2fd2573bff453c3a29dbd5c849b3279dd3d276ae8a8e836cc338796"
+dependencies = [
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "cw-fs"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cb03c6f55b5612972ce28bee1bc946bf3ec88ac9db5497fe16882df4bd8bccd"
+dependencies = [
+ "cw-base",
+ "rustix",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "cw-sandbox"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b48d910fc1680cd0910420c792ebeb039d46b009dfbcafcd91a1ea54a2ee9967"
+dependencies = [
+ "cw-base",
+ "cw-fs",
+ "cw-supervise",
+ "getrandom 0.4.3",
+ "libc",
+ "regex",
+ "thiserror",
+]
+
+[[package]]
+name = "cw-supervise"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55ccf4bb98e854363684d2ef8e16e5f227dd001235f98923da250cedb63e5e4f"
+dependencies = [
+ "libc",
+ "rustix",
+ "thiserror",
+]
+
+[[package]]
 name = "darling"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1681,9 +1729,9 @@ dependencies = [
 
 [[package]]
 name = "linux-raw-sys"
-version = "0.11.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df1d3c3b53da64cf5760482273a98e575c651a67eec7f77df96b5b642de8f039"
+checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "litemap"
@@ -1932,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-agent"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -1947,7 +1995,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-automation"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "cel",
  "chrono",
@@ -1965,7 +2013,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-cli"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "assert_cmd",
  "chrono",
@@ -2007,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-clock"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "libc",
  "orbit-common",
@@ -2019,7 +2067,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-cmd"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -2045,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-common"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2072,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-config"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "jsonschema",
  "orbit-common",
@@ -2089,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-core"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -2132,7 +2180,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-engine"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",
@@ -2158,8 +2206,12 @@ dependencies = [
 
 [[package]]
 name = "orbit-exec"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
+ "cw-base",
+ "cw-fs",
+ "cw-sandbox",
+ "cw-supervise",
  "libc",
  "orbit-common",
  "orbit-exec",
@@ -2173,7 +2225,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-mcp"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2198,7 +2250,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-policy"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "orbit-common",
  "orbit-types",
@@ -2207,7 +2259,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-registry"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "chrono",
  "hostname",
@@ -2222,10 +2274,11 @@ dependencies = [
 
 [[package]]
 name = "orbit-runtime"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "blake3",
  "chrono",
+ "cw-sandbox",
  "fs2",
  "libc",
  "once_cell",
@@ -2249,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-search"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "orbit-common",
  "orbit-types",
@@ -2261,7 +2314,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-store"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -2286,7 +2339,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-tools"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2315,7 +2368,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-types"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2335,7 +2388,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-web"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2768,9 +2821,9 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.3"
+version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "146c9e247ccc180c1f61615433868c99f3de3ae256a30a43b49f67c2d9171f34"
+checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
 dependencies = [
  "bitflags",
  "errno",

@@ -341,7 +341,7 @@ fn settle(
         None => Judgement::from_report(runtime.stored(), context, &attempt)?,
     };
     let admitted_selectors = &admitted.task_selectors;
-    judgement.check_task_meaning(context, &attempt, admitted_selectors)?;
+    judgement.check_task_meaning(runtime.stored(), context, &attempt, admitted_selectors)?;
     // [ORB-15130] A reviewer that ended its session with nothing but the
     // provisional report it persisted first produced no verdict. Settling it
     // would count it as the candidate's one review, so the attempt is released

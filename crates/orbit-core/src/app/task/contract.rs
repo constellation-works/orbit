@@ -20,10 +20,11 @@ use super::bundle_publication::PublicationRestoreOutcome;
 use super::dispatch::unexpected_outcome;
 use super::{
     AttachmentPolicy, DashboardClose, DecisionApplyTool, DecisionChannelInfo,
-    ExternalMergeSettlement, InfraBlockedTask, LockContentionReport, PostDeployOperatorRecord,
-    ProposedTaskInput, PublicationInspection, PublicationPublishOutcome, ScreenedTaskWrite,
-    TaskCreateInput, TaskListFilter, TaskListQuery, TaskPage, TaskResidentTicket,
-    TaskRiskinessEstimator, TaskRow, TaskUpdateInput, TransientInfraBlockedTask,
+    ExternalMergeSettlement, InfraBlockedTask, ListedAnswer, ListedTask, LockContentionReport,
+    PostDeployOperatorRecord, ProposedTaskInput, PublicationInspection, PublicationPublishOutcome,
+    ScreenedTaskWrite, TaskCreateInput, TaskListFilter, TaskListQuery, TaskPage,
+    TaskResidentTicket, TaskRiskinessEstimator, TaskRow, TaskUpdateInput, TaskWriteMetadata,
+    TransientInfraBlockedTask,
 };
 use crate::app::exec::DashboardOrigin;
 use crate::migrate::task_bundle::{
@@ -137,6 +138,8 @@ impl Command<'static> {
                 Self::Decision(DecisionVerb::Answer, input(write))
             }
             DashboardAction::Close { .. }
+            | DashboardAction::Reopen { .. }
+            | DashboardAction::AnswerListed { .. }
             | DashboardAction::Archive { .. }
             | DashboardAction::SettleMerged { .. }
             | DashboardAction::PilotAdmission { .. }
@@ -316,6 +319,10 @@ pub struct DashboardWrite {
 pub enum DashboardOperation {
     /// Close a task and stop its own active runs.
     Close,
+    /// Take back a close made on the dashboard.
+    Reopen,
+    /// Give several tasks the same answer.
+    AnswerList,
     /// Requeue a blocked task or discard its published candidate.
     Requeue,
     /// Settle a task whose delivery pull request merged outside Orbit.
@@ -338,6 +345,20 @@ pub enum DashboardAction {
         id: String,
         /// Target status and confirmed runs.
         request: DashboardClose,
+    },
+    /// Take back the operator's own close, while nothing was built on it.
+    Reopen {
+        /// The task.
+        id: String,
+    },
+    /// Give one task of a list the answer all of them get.
+    AnswerListed {
+        /// The task, as the operator saw it.
+        entry: ListedTask,
+        /// The answer.
+        answer: ListedAnswer,
+        /// The label a single answer records.
+        author: String,
     },
     /// Create a task.
     Add {
@@ -376,6 +397,8 @@ pub enum DashboardAction {
         note: Option<String>,
         /// A comment recorded with the approval.
         comment: Option<String>,
+        /// Why a task in review closes although nothing landed for it.
+        lands_nothing: Option<String>,
     },
     /// Reject a task.
     Reject {
@@ -501,6 +524,11 @@ pub enum Read {
         /// The step: `resume` or `requeue`.
         step: String,
     },
+    /// Whether the task's pull request now waits only for a person.
+    AwaitedApproval {
+        /// The task.
+        id: String,
+    },
 }
 
 /// Names the task pages to read once the workspace's id is known.
@@ -610,10 +638,8 @@ pub struct Written {
     pub document: Value,
     /// The stored task.
     pub task: Task,
-    /// The write's warnings.
-    pub warnings: Vec<String>,
-    /// Context selectors stored without a verified target.
-    pub context_files_unverified: Vec<String>,
+    /// What the write established beside the stored task.
+    pub metadata: TaskWriteMetadata,
 }
 
 /// A task's full record as the command line shows it.

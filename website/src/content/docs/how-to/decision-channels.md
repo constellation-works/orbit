@@ -104,13 +104,51 @@ normalized question (case- and whitespace-insensitive), topic, and equal
 option count: each plain answer carries an empty act digest, and digests are
 compared per answer in order, so `[[], []]` does not match `[[], [], []]`.
 Retrying the same question and topic with a different number of options on the
-occupied holder is refused until the open request is answered. Act requests
-reuse by act digests (compared per answer in order) and filer; question
-wording is ignored. Supplying `--task` limits an act-request match to that
-holder. The same filer can retry the same acts with a revised question and get
-the existing request. If that holder already has a different open agent or act
-request — for example, the same question with changed acts — the raise is
-refused until it is answered. An approval request that the
+occupied holder is refused until the open request is answered.
+
+An act request is reused only when the filer, the ordered act digests (compared
+per answer, in order) and the target bindings all match. The bindings record, at
+the raise:
+
+- for a call to `orbit.task.update`, `orbit.task.repilot`, `orbit.task.reject`,
+  `orbit.task.delete`, `orbit.task.artifact.put`, `orbit.task.review_reset`,
+  `orbit.task.reconcile_review`, `orbit.task.requeue` or
+  `orbit.task.resume_delivery`, the task it targets: its revision (a digest of
+  its description and acceptance criteria) and its status, which Orbit compares
+  as well. The task is the call's `id` input, or `task_id` when `id` is absent;
+  a call with both `id` and `task_id` is refused.
+  `orbit.task.block_triage`, `orbit.workflow.land` and `orbit.workflow.refresh`
+  take a task ID but record no task binding;
+- for an `orbit.config.set` call, the setting's `key` and the value it holds
+  before the write (`unset` when none).
+
+Other task IDs in an act's input, such as a `dependencies` entry on
+`orbit.task.add`, are not bound. Changing one makes a different act, but a
+change to the state of the task that ID names does not supersede the request.
+
+Question wording is ignored, and `--task` limits the match to that holder. The
+same filer can therefore retry unchanged acts with a revised question and get
+the existing request.
+
+If the filer and act digests match but the bindings have moved, the open request
+is stale:
+
+- Without `--task`, Orbit first returns any current exact match. A stale request
+  with the same filer and ordered act digests remains open when that current
+  request is reused.
+- With `--task` naming its holder, the new request replaces it on that holder,
+  only when every open agent-raised request there is a stale act request from
+  the same filer with the same ordered act digests.
+- Without `--task`, Orbit supersedes the stale requests on holders it filed
+  itself, archives each of those holders whose requests have all been superseded
+  or have expired, then checks admission for a new holder. The request caps and
+  configured-human-crew requirement can refuse it after the stale requests have
+  been superseded, leaving no new holder. A stale request on any other task
+  stays open.
+
+Otherwise, if the holder already has a different open agent or act request — for
+example, the same question with changed acts — the raise is refused until it is
+answered. An approval request that the
 [digest](#request-an-approval-digest) raised on that holder does not block it.
 
 Agent-raised requests have three independent caps, each checked before a new
@@ -140,10 +178,91 @@ operator's [`acts.allow` rules](/reference/config/#task-ids-decisions-seeding-an
 when no other option carries acts and all pre-approval conditions hold.
 A matching command alone is insufficient.
 
+### Compare the council with your own answers
+
+Before you set `acts.machine_approval` to `"on"`, run the council in
+`shadow` — ballots are recorded while you still decide every request — and
+read how often the council reached your answer:
+
+```bash
+orbit decision council-report
+orbit decision council-report --json
+```
+
+The report is read-only: it approves nothing, runs no act and changes no
+setting. Run it as the operator, in the workspace whose requests you want
+to compare. It is refused from an agent envelope: the ballots it shows
+must stay hidden from a council member while a request is open, and there
+is no MCP action for it.
+
+Only some requests enter the figures. The report scans this workspace's
+`act_request`s, including closed ones, and counts a request only when a
+council sat on it and you answered it yourself:
+
+- a request with no council record, or with no recorded answer yet, is
+  skipped;
+- a request the council itself answered (`act:council`) is counted only
+  in `council_answered`, never in an agreement denominator below, because
+  there is no operator answer to compare it with;
+- a request another automation answer settled — for example a precedent,
+  a model answer or a pre-approved `act:allow` line — is skipped entirely.
+
+For each counted request, the council *approved* when it reached its
+threshold on the option it judged, normally the recommended one. A
+council that was still open when you pressed, that passed the request up
+to you, or that could no longer reach its threshold counts as not
+approving. You approved that judged option when your answer chose it; any
+other answer counts as not approving it. The two sides *agree* when both
+approved it or neither did.
+
+Each row reports `agreed` out of `total` observations, with `share` as
+their fraction (`AGREEMENT` in the table, a percentage to one decimal;
+`null`, rendered `—`, when `total` is 0):
+
+| Row | Observations |
+|---|---|
+| `Requests` | Every request a council sat on that you answered yourself, as defined above. |
+| `Requests in shadow` | The subset of `Requests` whose council sat while `machine_approval` was `shadow`. Use this row as the pre-`"on"` evidence: in shadow the council cannot answer, so every seated request you settle is comparable. |
+| `Requests with a <kind> act` | One row per act kind (`orbit`, `script` or `free_form`) on the option the council judged, counted once per request per kind. A judged option carrying two kinds counts in both rows, so these totals can sum to more than `Requests`; a kind with no counted request has no row. |
+| `Ballots, raiser's model family` / `another model family` / `family unknown` | Individual ballots on counted requests, split by whether the member's model family matched the raiser's when both were known. One request contributes one observation per ballot cast, so ballot totals are not request totals. A ballot agrees when its `approve` verdict matches your approval of the judged option as defined above: `decline` and `pass_up` ballots agree exactly when you did not approve that option. |
+
+The summary line under the table splits the same `Requests` observations
+into four outcomes — both approved, council only, operator only, and
+neither approved — which sum to the `Requests` total. `answered by the
+council` adds the separate `council_answered` count described above.
+Read the split, not just the agreement share: agreement includes
+*neither approved*, so a high share can rest mostly on refusals to
+approve. The disagreement that matters most before turning machine
+approval on is `council only`, where the council would have released acts
+you refused; `operator only` is the opposite miss, and under `"on"` those
+requests still come to you. Check `total` beside every share — a share
+over a handful of observations moves with a single answer, and a `—`
+means nothing was counted there yet. After you set `"on"`, expect
+`council_answered` to grow and the agreement rows to cover only the
+requests you still settle yourself.
+
+In `--json`, the same figures are `requests`, `shadow_requests`,
+`by_kind`, `ballots` (`same_family`, `different_family`, `unknown_family`),
+`outcomes` (`both_approved`, `council_approved_operator_did_not`,
+`operator_approved_council_did_not`, `neither_approved`) and
+`council_answered`.
+
 ### Answer a raised decision
 
 `orbit decision show '<request-id>'` lists each option with its answer ID. The
-recommended option is always `1`:
+raiser's recommended option is always `1`. While the request is open, the JSON
+output also says:
+
+- `undo` on each answer: `state` is `yes`, `no` or `not_stated`, with one
+  `sentence`. Treat `not_stated` as final.
+- `recommendation`: the recommended answer and its `source`. `orbit_checked` means
+  Orbit recommends the answer and has just checked it, with a `reason` and
+  `checked_at`. `agent_opinion` is the pick of the agent that asked.
+  `not_checked` means Orbit could not check it, or has not: a list never checks
+  advice to keep a task blocked, but `show` does. Answering with that advised option
+  checks again: once another answer can go through, Orbit refuses it, says why and
+  keeps the request open.
+
 
 ```bash
 orbit decision answer '<request-id>' 1 --note 'Confirmed with billing.'
@@ -151,8 +270,9 @@ orbit decision answer '<request-id>' 1 --note 'Confirmed with billing.'
 
 You can also press the matching button on the task's dashboard detail.
 Answering records the selected option. If it has no acts, the holder completes
-immediately and unblocks any task waiting on it. If it carries acts, the
-request is recorded as answered while Orbit runs them, but the holder completes
+immediately and unblocks any task waiting on it. If one of its acts can no longer
+run as approved, Orbit refuses the answer, says why and keeps the request open.
+Otherwise, if it carries acts, the request is recorded as answered while Orbit runs them, but the holder completes
 and unblocks dependents only after every selected act succeeds. If an act
 fails, the holder task stays incomplete and dependent tasks stay blocked. Use
 `orbit decision show` to inspect the recorded result of each act. If the task
@@ -171,7 +291,7 @@ above. These commands are CLI only:
 | Command | Effect |
 |---|---|
 | `orbit decision rule-auto <rule> <on\|off>` | Turns auto on or off for one current rule in the workspace's decision corpus. `<rule>` is `topic/rule` or a unique rule ID. The command rewrites that rule's file. Commit the change. |
-| `orbit decision reverse <id>` | Re-opens a request that a precedent, model or peer answered, and restores the task status that answer recorded. Operator only. |
+| `orbit decision reverse <id>` | Re-opens a request that a precedent or model answered, and restores the task status that answer recorded. Operator only. |
 
 ## Existing plugin requests
 

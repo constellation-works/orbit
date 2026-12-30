@@ -20,6 +20,13 @@ doctest = false
 test-support = []
 
 [dependencies]
+# The sandbox code shared with the other constellation repositories. All four
+# versions are exact and stand here, so every change of that code shows in this
+# file; `cw-sandbox` brings in the other three.
+cw-base = "=0.1.1"
+cw-fs = "=0.1.1"
+cw-sandbox = "=0.2.1"
+cw-supervise = "=0.1.2"
 orbit-common = { path = "../orbit-common" }
 orbit-types = { path = "../orbit-types" }
 regex.workspace = true

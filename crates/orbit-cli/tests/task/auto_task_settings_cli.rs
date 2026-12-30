@@ -283,8 +283,14 @@ fn bundled_auto_task_settings_stay_outside_the_body_and_survive_a_body_refresh()
     let dir = path.parent().unwrap().to_path_buf();
     let bundled = fs::read(&path).unwrap();
 
-    fixture.json(&["auto-task", "toggle", "security-review", "on", "--json"]);
-    fixture.json(&[
+    fixture.json(&["auto-task", "enable", "security-review", "--json"]);
+    // Changing a shipped review's settings is the operator's.
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_settings_cli::auto_task_settings_and_managed_bodies",
+    ) {
+        return;
+    }
+    fixture.json_as_operator(&[
         "auto-task",
         "update",
         "security-review",
@@ -956,7 +962,7 @@ fn stale_run_failure_contract_holds_job_step_and_automation_mints() {
     assert_eq!(tasks_for(&fixture, "unrelated-scan").len(), 2);
 
     set_deliveries(&fixture, "unrelated-scan", UNRELATED_TRIGGER);
-    fixture.json(&["auto-task", "toggle", "unrelated-scan", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "unrelated-scan", "--json"]);
     git(&fixture, &["checkout", "-b", "unrelated-delivery"]);
     commit_file(&fixture, "unrelated-baseline.txt", "baseline\n");
     crate::auto_task_lifecycle_cli::publish_origin_if_configured(&fixture);
@@ -1005,6 +1011,18 @@ fn show(fixture: &Fixture, name: &str) -> Value {
 
 fn auto_task_tool(fixture: &Fixture, input: Value) -> Value {
     fixture.json(&[
+        "tool",
+        "run",
+        "orbit.auto_task",
+        "--input",
+        &input.to_string(),
+        "--format",
+        "json",
+    ])
+}
+
+fn auto_task_tool_as_operator(fixture: &Fixture, input: Value) -> Value {
+    fixture.json_as_operator(&[
         "tool",
         "run",
         "orbit.auto_task",
@@ -1635,8 +1653,14 @@ fn security_review_previous_body_upgrades_and_local_overrides_stay_preserved() {
 
     // 1. Managed previous copy + settings-table overrides refreshes and keeps
     //    every operator setting on the upgraded body and next minted task.
-    fixture.json(&["auto-task", "toggle", "security-review", "on", "--json"]);
-    fixture.json(&[
+    fixture.json(&["auto-task", "enable", "security-review", "--json"]);
+    // Changing a shipped review's settings is the operator's.
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_settings_cli::security_review_previous_body_upgrades_and_local_overrides_stay_preserved",
+    ) {
+        return;
+    }
+    fixture.json_as_operator(&[
         "auto-task",
         "update",
         "security-review",
@@ -1907,7 +1931,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     let restore_command = forked["restore_command"].as_str().unwrap();
     assert_eq!(
         restore_command,
-        "orbit auto-task delete doc-duties && orbit auto-task restore doc-duties"
+        "orbit auto-task remove doc-duties && orbit auto-task restore doc-duties"
     );
 
     // A second edit of the already-forked definition stays silent.
@@ -1950,7 +1974,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
             .split_whitespace()
             .collect();
         let mut command = fixture.command(&args);
-        if args.get(1) == Some(&"delete") {
+        if args.get(1) == Some(&"remove") {
             command.env("ORBIT_OPERATOR", "1");
         }
         command.assert().success();
@@ -1958,6 +1982,13 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     let restored = fixture.json(&["auto-task", "show", "doc-duties", "--json"]);
     assert_eq!(restored["layering"]["body"], "managed", "{restored}");
     assert_eq!(fs::read_to_string(&doc_path).unwrap(), bundled_doc);
+
+    // Changing a shipped review's settings is the operator's.
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_settings_cli::update_reports_fork_notice_once_and_restore_command_reverts_it",
+    ) {
+        return;
+    }
 
     // Plain text output names the field, effect and restore command.
     let text_fork = fixture
@@ -1968,6 +1999,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
             "--title",
             "Custom security review",
         ])
+        .env("ORBIT_OPERATOR", "1")
         .assert()
         .success()
         .get_output()
@@ -1981,7 +2013,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     );
     assert!(
         text_fork.contains(
-            "orbit auto-task delete security-review && orbit auto-task restore security-review"
+            "orbit auto-task remove security-review && orbit auto-task restore security-review"
         ),
         "{text_fork}"
     );
@@ -1995,7 +2027,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
         tool_setting.get("forked").is_none(),
         "tool settings-only update must stay silent: {tool_setting}"
     );
-    let tool_fork = auto_task_tool(
+    let tool_fork = auto_task_tool_as_operator(
         &fixture,
         json!({
             "action": "update",
@@ -2014,9 +2046,9 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     );
     assert_eq!(
         tool_fork["forked"]["restore_command"],
-        "orbit auto-task delete code-review && orbit auto-task restore code-review"
+        "orbit auto-task remove code-review && orbit auto-task restore code-review"
     );
-    let tool_second = auto_task_tool(
+    let tool_second = auto_task_tool_as_operator(
         &fixture,
         json!({
             "action": "update",
@@ -2077,6 +2109,13 @@ fn update_emits_no_fork_notice_for_a_shipped_default_left_out_by_seeding() {
     config.push_str("\n[seeding]\nauto_tasks = [\"code-review\"]\n");
     fs::write(&config_path, config).unwrap();
 
+    // Changing a shipped review's settings is the operator's.
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_settings_cli::update_emits_no_fork_notice_for_a_shipped_default_left_out_by_seeding",
+    ) {
+        return;
+    }
+
     // The text surface stays silent on the transition edit.
     let text = fixture
         .command(&[
@@ -2086,6 +2125,7 @@ fn update_emits_no_fork_notice_for_a_shipped_default_left_out_by_seeding() {
             "--title",
             "Custom security review",
         ])
+        .env("ORBIT_OPERATOR", "1")
         .assert()
         .success()
         .get_output()

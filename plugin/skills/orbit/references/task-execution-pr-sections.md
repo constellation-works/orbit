@@ -2,6 +2,11 @@
 
 ## Agent-filled PR sections
 
+For a task tagged with a tag in `workflow.approval_hold_tags`, Orbit publishes
+the execution summary in the pull request and may use it in the commit body.
+Agent-filled pull request sections are published too. In that text, name the
+change made; keep details of the gap and its evidence on the task.
+
 When the workspace configures `pr.agent_sections` or `pr.required_sections`,
 the `agent_implement` instruction lists the headings to fill. Optional agent
 sections may be left to the template; required sections must have content.

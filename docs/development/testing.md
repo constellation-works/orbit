@@ -447,7 +447,7 @@ Anywhere else the same refusal fails the test, so hosted checks and a developer'
 | Bubblewrap on Linux | `DEFERRED: agent lane sandbox cannot nest Bubblewrap: …` | Bubblewrap-gated tests |
 | Seatbelt on macOS | `SKIP: sandbox-exec cannot apply a profile: …` | The Seatbelt guard |
 | `ps` denied on macOS | `DEFERRED: ps denied: …` | Process-identity tests |
-| Any sandbox that confines the test process | `DEFERRED: kernel-confined process cannot answer a decision: …` | CLI tests that answer a decision |
+| Any sandbox that confines the test process | `DEFERRED: kernel-confined process cannot act as the operator: <test>: run it from an unconfined session` | CLI tests that act as the operator ([below](#tests-that-act-as-the-operator)) |
 
 Each notice passes the test, so `make ci-test-affected` can exit 0 without having run it. Inside the agent sandbox that is expected. [Hand off a gate that deferred sandbox tests](deferred-sandbox-validation.md) says how to hand the gap off [ORB-15287] [ORB-15409] [ORB-15587].
 
@@ -461,11 +461,16 @@ test-note: git feature unavailable: git version 2.43.0 lacks config get: <test>:
 
 The line uses `test-note: git feature unavailable:` (`GIT_FEATURE_NOTE_PREFIX`) instead of `DEFERRED:` so required validation (`RequiredCommandRun`), the host test judge (`judge_host_test_output`), and deferred-sandbox handoffs (`DeferralHandoff::derive`) do not reject a host with an older Git as a sandbox deferral. Every other assertion in the test runs. The affected-test gate relays the line from a passing test into `make ci-test-affected` output and archives it in the nextest log, but does not list it in the summary's `notices`. The hosted checks are expected to run a Git that has each feature and print no such line; a line in a hosted log means that runner's Git lacks the feature.
 
-### Tests that answer a decision
+### Tests that act as the operator
 
-Answering a decision refuses a kernel-confined process with `caller_not_allowed`, and a child inherits its parent's confinement.
+Answering a decision refuses a kernel-confined process with `caller_not_allowed`, and a child inherits its parent's confinement. The shared deferral is not decision-only: a confined process also cannot take any other operator step a CLI test runs through the built `orbit` binary.
 
-- A CLI test that runs the built `orbit` calls `defer_confined_answer` (`crates/orbit-cli/tests/support/confined_answer.rs`) just before the first step that needs an answer to get past that refusal. Outside a sandbox it does nothing.
+- A CLI test that runs the built `orbit` calls `defer_confined_answer` (`crates/orbit-cli/tests/support/confined_answer.rs`) just before the first step that must act as the operator, so assertions before it still run. Outside a sandbox it does nothing and returns false. The operations are:
+  - answering or submitting a decision, including a plugin decision channel, an act approval, and the default-rights request a resident tick answers;
+  - switching off or loosening a shipped review, or waiving a settled batch (`auto-task disable`/`update`, `--waive-batch`/`waive_batch`), from the CLI or an operator MCP session;
+  - forced or operator-only task and auto-task writes: `task update --force` and `task archive --force`, proposal approval, discard-candidate, operator comments and post-deploy records, operator tag writes, rescue close, auto-task toggles, and operator artifact `put`.
+- Replay a deferred test from an unconfined session with the libtest identity the notice names (`... cannot act as the operator: <test>: run it from an unconfined session`). The waiver row names its bare parent test, `auto_task_lifecycle_cli::auto_task_lifecycle_and_recovery`, with no `(waiver)` annotation, so that identity reruns the waiver row natively. A row whose notice carries a parenthetical annotation names its parent test before the annotation; replay that parent.
+- A deferred waiver row earns no scenario pass marker. It returns `RowOutcome::Deferred`, and the parent test records `qa-scenario-pass:` only for `RowOutcome::Passed`, so no `qa-scenario-pass: auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning` line appears even though the libtest passes.
 - A deferred-sandbox hand-off does not accept this notice. Record the named tests as `not_run`.
 - A fixture that opens its own runtime supplies the observation instead, so every assertion runs. `composition::from_roots` does this, and so does the dashboard server child.
 

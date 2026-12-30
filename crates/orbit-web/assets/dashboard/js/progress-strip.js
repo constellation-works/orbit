@@ -11,7 +11,7 @@ export function buildProgressStrip(steps, { className, label }) {
   const list = el("ol", { class: `progress-strip ${className}`, "aria-label": label });
   for (const step of steps) {
     const state = step.state || "pending";
-    const stateText = STATE_WORDS[state] || state;
+    const stateText = step.stateText || STATE_WORDS[state] || state;
     const fullText = [step.label, step.label.toLowerCase() === stateText ? null : stateText, step.hint].filter(Boolean).join(" · ");
     const trigger = el(step.href ? "a" : "span", {
       class: "progress-strip-hint", "aria-label": fullText,

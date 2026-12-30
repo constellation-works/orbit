@@ -122,8 +122,8 @@ fn prepare_pilot_admission_comment(
 /// approval work deferred until that lock is released, and whether
 /// a rewrite may need a pilot once the resolution is recorded.
 /// `admission.resolution_history` is
-/// non-empty only for a blocked task's reject option, which writes it in
-/// its own status update; every other answer's caller records it after.
+/// non-empty only for a decision reject, which writes it in its own status
+/// update; every other answer's caller records it after.
 pub(super) fn apply_decision_answer(
     rt: &Run,
     request: &DecisionRequest,
@@ -135,7 +135,10 @@ pub(super) fn apply_decision_answer(
 ) -> Result<DecisionAnswerEffects, OrbitError> {
     let AnswerAdmission {
         resolution_history,
-        backlog_refusals,
+        act_refusals,
+        inputs,
+        backlog_preflight,
+        answers_reopening,
     } = admission;
     let task_id = request.task_id.as_str();
     let via = provenance.unwrap_or("operator surface");
@@ -157,18 +160,33 @@ pub(super) fn apply_decision_answer(
             answer,
             option,
             (note, actor_label, via),
-            resolution_history,
+            AnswerAdmission {
+                resolution_history,
+                act_refusals,
+                inputs,
+                backlog_preflight,
+                answers_reopening,
+            },
         );
     }
     match request.gate {
         DecisionGate::BlockTriage => {
             let params = prepare_block_triage_answer(request, answer_id, chosen, via, note)?;
-            task::update_task_as_human(rt, task_id, params, actor_label.to_string())?;
-            Ok(DecisionAnswerEffects::default())
+            let (_, update_effects) = task::update_task_as_human_deferring_effects(
+                rt,
+                task_id,
+                params,
+                actor_label.to_string(),
+                None,
+            )?;
+            Ok(DecisionAnswerEffects {
+                deferred_update: Some(update_effects),
+                ..Default::default()
+            })
         }
         DecisionGate::PilotAdmission => {
             let comment = prepare_pilot_admission_comment(rt, request, answer_id, via, note)?;
-            task::update_task_as_human(
+            let (_, update_effects) = task::update_task_as_human_deferring_effects(
                 rt,
                 task_id,
                 TaskUpdateParams {
@@ -176,8 +194,12 @@ pub(super) fn apply_decision_answer(
                     ..Default::default()
                 },
                 actor_label.to_string(),
+                None,
             )?;
-            Ok(DecisionAnswerEffects::default())
+            Ok(DecisionAnswerEffects {
+                deferred_update: Some(update_effects),
+                ..Default::default()
+            })
         }
         DecisionGate::AgentRequest | DecisionGate::ActRequest => {
             let task = task::get_task(rt.stored(), task_id)?;
@@ -189,16 +211,8 @@ pub(super) fn apply_decision_answer(
                     ),
                 ));
             }
-            let (update, effects) = if request.gate == DecisionGate::ActRequest {
-                admit_act_answer(
-                    rt,
-                    request,
-                    answer_id,
-                    note,
-                    actor_label,
-                    via,
-                    backlog_refusals,
-                )?
+            let (update, mut effects) = if request.gate == DecisionGate::ActRequest {
+                admit_act_answer(rt, request, answer_id, note, actor_label, via, act_refusals)?
             } else {
                 let consequence = request
                     .answer(answer_id)
@@ -218,11 +232,20 @@ pub(super) fn apply_decision_answer(
                 };
                 (update, DecisionAnswerEffects::default())
             };
-            match actor_label {
-                ACT_COUNCIL_ACTOR => ActCouncils(rt).write_holder(task_id, update)?,
-                ACT_ALLOW_ACTOR => ActAllows(rt).write_holder(task_id, update)?,
-                _ => task::update_task_as_human(rt, task_id, update, actor_label.to_string())?,
+            let (_, update_effects) = match actor_label {
+                ACT_COUNCIL_ACTOR => {
+                    ActCouncils(rt).write_holder_deferring_effects(task_id, update)?
+                }
+                ACT_ALLOW_ACTOR => ActAllows(rt).write_holder_deferring_effects(task_id, update)?,
+                _ => task::update_task_as_human_deferring_effects(
+                    rt,
+                    task_id,
+                    update,
+                    actor_label.to_string(),
+                    None,
+                )?,
             };
+            effects.deferred_update = Some(update_effects);
             Ok(effects)
         }
         DecisionGate::ProposedApproval | DecisionGate::ReviewApproval => {
@@ -247,8 +270,19 @@ pub(super) fn apply_decision_answer(
                     let reason = note
                         .map(str::to_string)
                         .unwrap_or_else(|| format!("rejected via decision request {}", request.id));
-                    task::reject_task(rt.host(), task_id, reason, Some(comment))?;
-                    Ok(DecisionAnswerEffects::default())
+                    let effects = task::reject_task_for_decision(
+                        rt.stored(),
+                        task_id,
+                        reason,
+                        Some(comment),
+                        false,
+                        answers_reopening,
+                        resolution_history,
+                    )?;
+                    Ok(DecisionAnswerEffects {
+                        deferred_approval: Some(effects),
+                        ..Default::default()
+                    })
                 }
                 other => Err(OrbitError::decision_refused(
                     DecisionRefusalCode::AnswerNotAllowed,

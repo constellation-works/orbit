@@ -3,11 +3,11 @@ title: Model Ranking — Overview
 id: DS-61
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-12-23
-last_validated: 2026-11-11
+updated_date: 2026-12-28
+last_validated: 2026-12-28
 status: Accepted
 stage: building
-next: "R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run"
+next: "R4 has no open task (ORB-23305 archived): file the freeze and 4-week shadow run"
 feature: model-ranking
 doc_role: overview
 type: design
@@ -38,7 +38,7 @@ The implementer scorecard also leaves out evidence that operators already watch:
 - final recoveries that were the implementer's fault;
 - failed tool calls.
 
-Daniel asked for one holistic ranking inside Orbit itself.
+The owner asked for one holistic ranking inside Orbit itself.
 
 ## 2. Core Concepts
 
@@ -71,13 +71,14 @@ Daniel asked for one holistic ranking inside Orbit itself.
 | Window | 30 days ending now (or `--until`) | 30 days ending at a settled cutoff (default 14 days before `until`) |
 
 **Built so far.** R1 records implementer-caused CI failures by cause and the fault of each
-final recovery ([ORB-23300], [ORB-23301]). R2 computes the ranking, `orbit agents rank` and
-`GET /api/agents/rank` ([ORB-23302]), and the Analytics › Agents Rank tab shows it
-([ORB-23303]). R3's replay recommended a wider band threshold, adopted at 95%
+final recovery ([ORB-23300], [ORB-23301]). R2 computes the ranking and serves it at
+`GET /api/agents/rank` ([ORB-23302]); the `orbit agents rank` CLI it first shipped was
+removed in [ORB-38959]. The Analytics › Agents Rank tab shows it ([ORB-23303]). R3's replay
+recommended a wider band threshold, adopted at 95%
 ([ORB-23304], [ORB-23839]). CI failures, final recoveries and tool-call errors are not yet
 scored: cause-classified CI failure records exist but Rank does not integrate them
 ([ORB-29852]), and the ranking still leaves tool-call errors unmeasured because available audit aggregates lack the task, run, activity and tier detail the measure needs ([ORB-23914]).
-The four-week shadow run (R4) has no open task: [ORB-23305] was rejected on 2026-11-09.
+The four-week shadow run (R4) has no open task: [ORB-23305] was rejected on 2026-11-09 and archived on 2026-11-18.
 
 The ranking reads the scorecard's attribution and expectation machinery. It adds two
 recorded facts that Orbit didn't keep before R1: which CI failures the implementer caused, and
@@ -92,10 +93,11 @@ whose fault each final recovery was. See [2_design.md](2_design.md) and the reas
 - [ORB-21789] — escaped regressions scored for implementers, deduplicated against pre-landing reviews
 - [ORB-23300] — R1: records implementer-caused CI failures by cause
 - [ORB-23301] — R1: records fault and evidence on final-recovery decisions
-- [ORB-23302] — R2: computes the ranking, `orbit agents rank` and `GET /api/agents/rank`
+- [ORB-23302] — R2: computes the ranking and `GET /api/agents/rank` (its `orbit agents rank` CLI was removed in [ORB-38959])
+- [ORB-38959] — removes the `orbit agents rank` and `orbit agents rank calibrate` CLI commands while keeping `GET /api/agents/rank` and read-only season loading
 - [ORB-23303] — the dashboard Rank tab and per-tier score-against-cost chart
 - [ORB-23304] — R3: season-0 calibration and the component replay
-- [ORB-23305] — R4 freeze and snapshot task, rejected 2026-11-09
+- [ORB-23305] — R4 freeze and snapshot task, rejected 2026-11-09 and archived 2026-11-18
 - [ORB-23839] — adopts the 95% tie-band threshold
 - [ORB-29852] — states in Rank that CI failure records exist but the CI measure is not integrated
 - [ORB-23914] — records why tool-call errors stay unmeasured: available audit aggregates lack the task, run, activity and tier detail the ranking needs

@@ -198,8 +198,8 @@ Budgets are fixed in code, not tunable: seven days of archives, 500 MiB total, a
 unknown settings; delete them from `config.toml`.
 
 ```bash
-orbit log tail -n 120
-orbit log tail --level warn --since 1h
+orbit log -n 120
+orbit log --level warn --since 1h
 ```
 
 For a host-level incident, see
@@ -220,8 +220,9 @@ in byte or line windows (or by step) downloads it once. Its limits are fixed.
     the cache next opens or an agent sandbox is prepared.
 
 - **Redacted before storing.** Before any byte reaches disk, staging files
-included, every span the response redactor would rewrite is overwritten with
-same-length `*` bytes, so byte and line coordinates match the served log. A log
+included, terminal control sequences are removed and every span the response
+redactor would rewrite is overwritten with same-length `*` bytes, so byte and
+line coordinates match the served log. A log
 whose secret is found only across lines is not cached. Every read of a
 completed log, including the one that fills the cache, renders from the masked
 copy, so cold and warm reads match. Only complete logs are stored.

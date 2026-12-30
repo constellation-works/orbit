@@ -75,6 +75,11 @@ pub struct PrAutoFixBaseRed {
     pub failed_head: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The base commit a minimal poll hold found failing the same way. Rich
+    /// base-tip evidence names it per check, as `base_commit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_base: Option<String>,
+    /// The base tip the hold was read at, which need not have finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed_base: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +99,7 @@ impl PrAutoFixBaseRed {
         Self {
             failed_head,
             reason: Some(reason),
+            red_base: None,
             landed_base: None,
             base_branch: None,
             source: None,
@@ -147,6 +153,28 @@ impl PrAutoFixBaseRed {
         names.sort_unstable();
         names.dedup();
         names
+    }
+
+    /// The base commits this hold recorded as red, sorted and without repeats:
+    /// each proven-red check's `base_commit`, else [`Self::red_base`]. A hold
+    /// written before that field named only the tip it was read at. The red
+    /// commit is that tip or behind it, so the tip stands in for it: whatever
+    /// contains the tip contains the red commit too.
+    #[must_use]
+    pub fn red_commits(&self) -> Vec<&str> {
+        let mut commits: Vec<&str> = self
+            .checks
+            .iter()
+            .flatten()
+            .filter(|check| check.get("passing_job").is_none())
+            .filter_map(|check| check["base_commit"].as_str())
+            .collect();
+        if commits.is_empty() {
+            commits.extend(self.red_base.as_deref().or(self.landed_base.as_deref()));
+        }
+        commits.sort_unstable();
+        commits.dedup();
+        commits
     }
 
     /// Whether the record names a check the base-tip evidence proved red on
@@ -630,6 +658,36 @@ pub fn pr_auto_fix_pushes(
     let mut pushes: Vec<PrAutoFixPush> = ledger_notes(history, PR_AUTO_FIX_PUSHED_EVENT)?;
     pushes.retain(|push| push.pr_number == pr_number);
     Ok(pushes)
+}
+
+/// `published` and every repaired head it reached on `pr_number`, oldest first:
+/// each one recorded by the host, under a run `in_lineage` accepts, and taken
+/// only from the head before it. A push another writer or run recorded, or one
+/// that does not continue the chain when it is read, is not followed.
+///
+/// # Errors
+///
+/// A host-written [`PR_AUTO_FIX_PUSHED_EVENT`] entry of any pull request is
+/// unreadable: the chain may continue through it.
+pub fn pr_auto_fix_head_chain(
+    history: &[TaskHistoryEntry],
+    pr_number: &str,
+    published: &str,
+    in_lineage: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, PrLedgerError> {
+    let mut head = published.to_string();
+    let mut chain = vec![head.clone()];
+    for entry in history
+        .iter()
+        .filter(|entry| entry.by == "system" && entry.event == PR_AUTO_FIX_PUSHED_EVENT)
+    {
+        let push: PrAutoFixPush = read_pr_ledger_note(entry)?;
+        if push.pr_number == pr_number && in_lineage(&push.run_id) && push.from_head_sha == head {
+            head = push.to_head_sha;
+            chain.push(head.clone());
+        }
+    }
+    Ok(chain)
 }
 
 /// Every out-of-run auto-fix recorded for `pr_number`, oldest first, as

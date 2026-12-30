@@ -259,8 +259,8 @@ pub enum Block {
     /// characters in it, so stored text needs no escape of its own; color comes
     /// only from the `output::common::color` helpers.
     Text(String),
-    /// A stored file's own content: written as it is to a pipe or file, and
-    /// escaped like other text on a terminal.
+    /// A stored file's own content: written byte for byte to a pipe or file,
+    /// and escaped like other text on a terminal.
     Content(String),
     /// Human prose, word-wrapped to the sink width in terminal table mode.
     /// Explicit line breaks survive; pipes and plain mode keep the text whole.
@@ -284,14 +284,9 @@ pub enum Block {
 }
 
 impl Block {
-    /// A stored file's content; one trailing newline is dropped as for
-    /// [`Block::text`].
+    /// A stored file's content, preserving every stored byte.
     pub(crate) fn content(text: impl Into<String>) -> Self {
-        let mut text = text.into();
-        if text.ends_with('\n') {
-            text.pop();
-        }
-        Self::Content(text)
+        Self::Content(text.into())
     }
 
     /// A summary or explanation that may wrap between words on a terminal.
@@ -371,7 +366,7 @@ pub enum View {
     /// output has always been JSON in every mode.
     Document,
     /// A stream the renderer drives to completion, for output that cannot be
-    /// collected before it is written (`orbit log tail -f` is unbounded).
+    /// collected before it is written (`orbit log -f` is unbounded).
     /// The renderer supplies the sink and the locked stdout handle.
     Stream(StreamFn),
 }

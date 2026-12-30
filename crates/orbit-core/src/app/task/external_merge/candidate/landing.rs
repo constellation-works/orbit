@@ -17,13 +17,13 @@ use crate::app::port;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::ensure_post_deploy_criteria_met;
-use crate::app::task::external_merge::manual_link;
 use crate::app::task::external_merge::model::BacklogDelivery;
 use crate::app::task::external_merge::persistence::owner_publication_revision;
 use crate::app::task::external_merge::refusal::refused;
 use crate::app::task::external_merge::refusal::{
     MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError,
 };
+use crate::app::task::external_merge::{manual_link, session_link};
 use crate::app::task::{TaskPublicationPort, TaskReviewPort, TaskRunReadPort};
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -56,10 +56,7 @@ pub(in crate::app::task::external_merge) fn settlement_authors(
 
 /// Every PR Orbit recorded for `task`, whether or not it may settle: those
 /// on the task and those its accepted handoffs and kept claims delivered.
-pub(in crate::app::task::external_merge) fn recorded_pull_requests(
-    rt: &Stored,
-    task: &Task,
-) -> BTreeSet<u64> {
+pub(crate) fn recorded_pull_requests(rt: &Stored, task: &Task) -> BTreeSet<u64> {
     let claims = rt
         .stores()
         .tasks()
@@ -103,7 +100,8 @@ pub(in crate::app::task::external_merge) fn delivers_candidate(
 /// Eligible non-backlog settlement accepts the exact published head, the
 /// authenticated final candidate of an accepted complete review, or a
 /// verified clean base refresh of either starting point. A preserved
-/// backlog owner publication accepts only its exact published head. Any
+/// backlog owner publication accepts only its exact published head, a
+/// preserved failure handoff its recorded head or a clean base refresh. Any
 /// other commit on these pinned publications does not settle.
 pub(in crate::app::task::external_merge) fn delivery_merge(
     rt: &Run,
@@ -135,17 +133,22 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
     if let Some(linked) = &candidate.manual_link {
         // The operator's link is the only proof a hand-opened pull request
         // has: it never falls through to the delivery-identity match.
-        return manual_link::linked_delivery_merge(&task.id, linked, matching);
+        let landing = manual_link::linked_delivery_merge(&task.id, linked, matching)?;
+        if let Some(landing) = &landing {
+            session_link::require_approval(rt, &task.id, linked, &landing.merged)?;
+        }
+        return Ok(landing);
     }
     if matches!(
         candidate.backlog_delivery,
         Some(BacklogDelivery::OwnerPublication(_))
     ) {
         let task = task::get_task(rt.stored(), &task.id)?;
-        let Some(owner_revision) = owner_publication_revision(rt, &task, None)? else {
+        let Some(proof) = port::TaskJob(rt).stopped_publication_identity(&task)? else {
             return Ok(None);
         };
-        let Some(proof) = port::TaskJob(rt).stopped_publication_identity(&task)? else {
+        let Some(owner_revision) = owner_publication_revision(rt, &task, Some(&proof.publisher))?
+        else {
             return Ok(None);
         };
         return Ok(matching
@@ -160,6 +163,12 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
                 }),
                 ..DeliveryLanding::exact(merged.clone())
             }));
+    }
+    if matches!(
+        candidate.backlog_delivery,
+        Some(BacklogDelivery::FailureHandoff(_))
+    ) {
+        return failure_handoff_merge(rt, candidate, matching, authors);
     }
     if candidate.revoked.is_none()
         && candidate.backlog_delivery.is_none()
@@ -310,6 +319,56 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
         return Err(wrong_target_refusal(&task.id, merged, &expected(merged)));
     }
     Ok(None)
+}
+
+/// The merge of the pull request a failed run handed over, which a requeue
+/// preserved. It delivers the head the run recorded, or a clean refresh of
+/// that head from the base; the preserved record names no other content.
+fn failure_handoff_merge<'a>(
+    rt: &Run,
+    candidate: &Candidate,
+    mut matching: impl Iterator<Item = &'a MergedPullRequest>,
+    authors: &OnceCell<Vec<String>>,
+) -> Result<Option<DeliveryLanding>, SweepMergeError> {
+    let task = &candidate.task;
+    let Some(receipt) = task::handoff_receipt(rt, task)? else {
+        return Ok(None);
+    };
+    let Some(merged) = matching.find(|merged| {
+        receipt.pull_request == merged.pull.number.to_string()
+            && receipt.branch == merged.pull.head_branch
+    }) else {
+        return Ok(None);
+    };
+    let base = delivery_target_branch(rt.stored(), task);
+    if merged.base_branch != base {
+        return Err(wrong_target_refusal(&task.id, merged, &base));
+    }
+    let authors =
+        authors.get_or_init(|| settlement_authors(rt.host(), &rt.base().paths().repo_root));
+    let (number, author) = (merged.pull.number, &merged.pull.author);
+    if !delivers_candidate(rt.stored(), candidate, number, author, &base, authors) {
+        return Ok(None);
+    }
+    let mut landing = DeliveryLanding::exact(merged.clone());
+    if merged.head_sha != receipt.head_sha {
+        orbit_engine::verify_merged_base_refresh(
+            rt.base().env(),
+            &rt.base().paths().repo_root,
+            &orbit_engine::MergedBaseRefresh {
+                published_head: &receipt.head_sha,
+                merged_head: &merged.head_sha,
+                source_branch: &merged.pull.head_branch,
+                landing_branch: &merged.base_branch,
+                pull_request: number,
+                merge_commit: &merged.merge_commit,
+            },
+        )
+        .map_err(|error| unverified_head(task, merged, &receipt.head_sha, error))?;
+        landing.refreshed_from = Some(receipt.head_sha.clone());
+    }
+    landing.handoff = Some(receipt);
+    Ok(Some(landing))
 }
 
 fn unverified_head(

@@ -271,6 +271,52 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
             "destination capability text in a path, quote, stderr tail, or without colon stays unexpected: {quoted}"
         );
     }
+
+    // [ORB-42892] A source repair whose retained local branch moved holds for an
+    // operator decision: `candidate_resume` holds the run, and its audit row keeps
+    // only the refusal text. Other `source repair refused:` integrity or authority
+    // failures, this reason with extra detail, and a copy quoted after another
+    // failure's own prefix stay unexpected.
+    let moved = "source repair refused: retained local branch moved";
+    let held = format!("deterministic action `candidate_resume` refused: {moved}");
+    for message in [
+        held.clone(),
+        format!("deterministic action candidate_resume refused: {moved}"),
+        format!("execution failed: {held}"),
+        format!("v2 job dispatch: {held}"),
+        format!("execution failed: v2 job dispatch: {held}"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&message),
+            ),
+            FailureClass::Expected,
+            "a retained-branch-moved source repair hold is expected: {message}"
+        );
+    }
+    for message in [
+        "source repair refused: published branch lease drifted or disappeared".to_string(),
+        "execution failed: deterministic action `candidate_resume` refused: \
+         source repair refused: published branch lease drifted or disappeared"
+            .to_string(),
+        format!(
+            "execution failed: deterministic action `candidate_resume` refused: {moved}; the lease drifted"
+        ),
+        format!("execution failed: plugin tool 'guard.run' exited with 1: {held}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{held}"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&message),
+            ),
+            FailureClass::Unexpected,
+            "an unrelated or quoted source repair refusal stays unexpected: {message}"
+        );
+    }
 }
 
 #[test]
@@ -378,6 +424,53 @@ fn completion_deadline_holds_are_expected_but_other_evidence_stays_unexpected() 
             ),
             FailureClass::Unexpected,
             "a deadline sentence quoted inside another failure stays unexpected: {quoted}"
+        );
+    }
+
+    // Legacy `handoff_land` `failed:` wrapper emitted when `stop_on` converted
+    // `CompletionBudgetExpired` into `OrbitError::Execution` before settling.
+    let wrapped_tail = "execution failed: handoff_land: execution failed: \
+                        workflow prerequisite evidence is unavailable \
+                        (completion deadline expired)";
+    for action in ["handoff_land", "`handoff_land`"] {
+        for prefix in [
+            "",
+            "execution failed: ",
+            "v2 job dispatch: ",
+            "execution failed: v2 job dispatch: ",
+        ] {
+            let message = format!("{prefix}deterministic action {action} failed: {wrapped_tail}");
+            assert_eq!(
+                classify_failure(
+                    "job run-pipeline-worker",
+                    AuditEventStatus::Failure,
+                    Some(&message),
+                ),
+                FailureClass::Expected,
+                "an anchored handoff_land wrapped completion-deadline failure is expected: {message}"
+            );
+        }
+    }
+
+    let backtick_wrapped = format!("deterministic action `handoff_land` failed: {wrapped_tail}");
+    let bare_wrapped = format!("deterministic action handoff_land failed: {wrapped_tail}");
+    for rejected in [
+        format!("execution failed: plugin tool 'pilot.refresh' exited with 1: {backtick_wrapped}"),
+        format!("execution failed: plugin tool 'pilot.refresh' exited with 1: {bare_wrapped}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{backtick_wrapped}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{bare_wrapped}"),
+        format!("deterministic action `other_action` failed: {wrapped_tail}"),
+        format!("deterministic action `candidate_land` failed: {backtick_wrapped}"),
+        format!("{backtick_wrapped}; unrelated detail"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&rejected),
+            ),
+            FailureClass::Unexpected,
+            "a quoted, stderr-tail, mismatched, or suffixed handoff_land wrapped deadline stays unexpected: {rejected}"
         );
     }
 }

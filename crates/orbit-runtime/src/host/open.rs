@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use super::{Host, OrbitExecutionAssets};
 use crate::Stored;
+use crate::host::plugin::config;
 use crate::host::plugin::host::{
     load_workspace_plugins, load_workspace_plugins_without_refusal_audit,
 };
@@ -86,7 +87,7 @@ impl Host {
         // `plugins.<ns>.<key>` from a typo, and a `[plugins.<ns>]` section with no
         // plugin behind it is a warning, never a failed build (§3). A plugin
         // switched off in this workspace still owns its section.
-        crate::host::plugin::config::publish_plugin_config_contracts(
+        config::publish_plugin_config_contracts(
             &plugin_load
                 .registered
                 .iter()

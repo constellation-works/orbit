@@ -2,20 +2,16 @@ Manage and run Orbit tools, including external MCP plugins
 
 Usage: orbit tool [OPTIONS] <COMMAND>
 
-Use:
+Commands:
   list        List all registered tools
   show        Show detailed information about a tool
-  run         Execute a tool
-
-Manage:
-  add         Register an external tool or MCP plugin
-  enable      Enable a disabled tool
-  disable     Disable a tool
-  remove      Remove an external tool
-
-Health:
   doctor      Validate tool health
   call-state  Show what the host recorded for this run's tool calls, by key
+  add         Register an external tool or MCP plugin
+  enable      Enable a disabled tool
+  run         Execute a tool
+  disable     Disable a tool
+  remove      Remove an external tool
 
 Options:
   -h, --help  Print help

@@ -3,8 +3,10 @@ use orbit_exec::ExecRequest;
 use serde_json::Value;
 
 use crate::TIMEOUT_LONG_MS;
+use crate::builtin::github;
 use crate::builtin::github::LogSelection;
 use crate::builtin::github::log_cache::LogCache;
+use crate::builtin::github::run::view;
 use crate::builtin::github::{optional_attempt, push_attempt_flag};
 
 /// Cap on returned checkout-evidence lines. Evidence is a handful of lines per
@@ -15,6 +17,11 @@ pub const MAX_EVIDENCE_LINES: usize = 40;
 /// whole-job log is already a large read; this bounds the worst case to a
 /// handful of them and keeps the extra query cost proportional to the run.
 const DEFAULT_MAX_FALLBACK_JOBS: usize = 3;
+
+/// Lets `gh api` print a raw response that holds terminal escape sequences.
+/// GitHub CLI 2.108.0 refuses such a response without it; earlier releases
+/// refuse the flag itself as unknown, before making any request.
+const ALLOW_ESCAPE_SEQUENCES_FLAG: &str = "--allow-escape-sequences";
 
 /// The bytes came from the run-scoped `gh run view --log*` read.
 pub const SOURCE_RUN_LOG: &str = "run_log";
@@ -121,17 +128,17 @@ pub struct RunLogRequests {
 impl RunLogRequests {
     pub fn from_input(input: &Value) -> Result<Self, OrbitError> {
         let job = match input.get("job") {
-            Some(_) => Some(crate::builtin::github::require_numeric_id(input, "job")?),
+            Some(_) => Some(github::require_numeric_id(input, "job")?),
             None => None,
         };
         Ok(Self {
             run_log: run_log_request(input)?,
-            run_view: crate::builtin::github::run::view::build_exec_request(input)?,
-            run_id: crate::builtin::github::require_numeric_id(input, "run")?,
+            run_view: view::build_exec_request(input)?,
+            run_id: github::require_numeric_id(input, "run")?,
             job,
             attempt: optional_attempt(input)?,
             scope: LogScope::from_input(input)?,
-            repository: crate::builtin::github::repository_path(input)?,
+            repository: github::repository_path(input)?,
             selection: log_selection_from_input(input)?,
             cache: None,
         })
@@ -168,6 +175,7 @@ impl RunLogRequests {
                 "api".to_string(),
                 "--method".to_string(),
                 "GET".to_string(),
+                ALLOW_ESCAPE_SEQUENCES_FLAG.to_string(),
                 format!("repos/{}/actions/jobs/{job_id}/logs", self.repository),
             ],
             ..self.run_log.clone()
@@ -187,6 +195,30 @@ impl RunLogRequests {
             ..self.run_log.clone()
         }
     }
+}
+
+/// `request` for a `gh` that failed with `diagnostic` because it does not know
+/// [`ALLOW_ESCAPE_SEQUENCES_FLAG`], and so prints the log without it. `None`
+/// when the failure is anything else, or when `request` does not carry the
+/// flag, so a retry cannot loop.
+pub(super) fn without_unknown_escape_flag(
+    request: &ExecRequest,
+    diagnostic: &str,
+) -> Option<ExecRequest> {
+    let unknown = format!("unknown flag: {ALLOW_ESCAPE_SEQUENCES_FLAG}");
+    if !diagnostic.contains(&unknown)
+        || !request
+            .args
+            .iter()
+            .any(|arg| arg == ALLOW_ESCAPE_SEQUENCES_FLAG)
+    {
+        return None;
+    }
+    let mut request = request.clone();
+    request
+        .args
+        .retain(|arg| arg != ALLOW_ESCAPE_SEQUENCES_FLAG);
+    Some(request)
 }
 
 fn optional_usize(input: &Value, key: &str) -> Result<Option<usize>, OrbitError> {
@@ -288,21 +320,17 @@ pub(in crate::builtin::github) fn run_log_request(
     let mut args = vec![
         "run".to_string(),
         "view".to_string(),
-        crate::builtin::github::require_numeric_id(input, "run")?,
+        github::require_numeric_id(input, "run")?,
     ];
     if input.get("job").is_some() {
         args.push("--job".to_string());
-        args.push(crate::builtin::github::require_numeric_id(input, "job")?);
+        args.push(github::require_numeric_id(input, "job")?);
     }
-    crate::builtin::github::push_repo_flag(&mut args, input)?;
+    github::push_repo_flag(&mut args, input)?;
     push_attempt_flag(&mut args, input)?;
     args.push(LogScope::from_input(input)?.flag().to_string());
 
-    Ok(crate::builtin::github::gh_exec_request(
-        args,
-        None,
-        TIMEOUT_LONG_MS,
-    ))
+    Ok(github::gh_exec_request(args, None, TIMEOUT_LONG_MS))
 }
 
 /// Bind a whole-run `gh run view --log*` request to one `attempt`, so a

@@ -2,8 +2,8 @@
 title: Federated MCP — Design
 owner: grok
 created_date: 2026-08-23
-updated_date: 2026-12-23
-last_validated: 2026-12-23
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Draft
 feature: federated-mcp
 doc_role: design
@@ -137,7 +137,7 @@ This is a read, not a merge of state: nothing is written, nothing is cached betw
 
 - **Task IDs.** The raise's `task_id`, and the task IDs its acts name, route by task-ID prefix to the host that holds them ([host-routing](../host-registry/specs/host-routing.md)). They must all sit on one host, and a `host` that names a different host is refused as `invalid_input`.
 - **`host`.** Otherwise a `host` routes the call to that one destination. It takes a host name, a display name or a `machine_id`, resolved against the configured destinations; the mux rewrites `host` to that destination's `machine_id` before delivery. A value that matches no destination is refused as `unknown_host`.
-- **Neither.** A session bound to a workspace routes by that workspace. Otherwise a raise with `acts` runs on the accepting machine, and a raise without `acts` must carry a task ID.
+- **Neither.** A session bound to a workspace routes by that workspace. Otherwise a raise with `acts` runs on the accepting machine, and a raise without `acts` must carry a task ID. A taskless act raise from a session bound to a replica workspace still routes to that host, but the mux omits the ambient workspace argument so the destination resolves `acts.host_workspace` instead of the replica checkout [ORB-35761].
 
 A `workspace` selector routes the call by its `machine_id`; a `host` that names another machine is refused as `invalid_input`.
 
@@ -209,5 +209,6 @@ checkout capability checks [ORB-21263]. See the [MCP roles spec](./specs/mcp-rol
 - [ORB-24631] — re-landed that session pool with a bounded `ping` reuse check and one parked session per destination
 - [ORB-31790] — let host-bound worker projection fields cross the argument gate; the mux exempts only the named fields and the destination authenticates them
 - [ORB-34927] — operator acts stage 2: `orbit.decision.raise` raises an act with no task, the second named exception to the selector rule
+- [ORB-35761] — kept taskless act raises from a replica-bound session off the replica checkout, so the destination resolves `acts.host_workspace`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

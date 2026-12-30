@@ -1,6 +1,7 @@
 //! Authenticating a published backlog return and an operator requeue's history.
 
 use orbit_common::OrbitError;
+use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, RecordedFinalRecovery, Task, TaskHistoryEntry};
 use orbit_types::workflow::SourceRepairBinding;
@@ -14,6 +15,7 @@ use super::operator::unsettled_run;
 use super::{HandoffReceipt, operator_discard_hint};
 use crate::app::port::TaskJob;
 use crate::app::task::ConflictSourceRepairRoute;
+use crate::app::task::RunResumableCheck;
 use crate::app::task::authoritative_recovery_outcome;
 use crate::app::task::live_local_run_owning;
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
@@ -273,6 +275,21 @@ pub(super) fn authenticate_operator_requeue_with(
                     &discard_hint,
                 ))
             }
+            // A refusal whose cause is a missing failure-handoff receipt or
+            // missing `pr_open` checkpoint: a requeue cannot adopt the push,
+            // but `orbit job resume <run>` may still continue from checkpoints.
+            Some(refusal)
+                if refusal.contains(
+                    "the run's failure handoff recorded no receipt keeping its pull request",
+                ) || refusal.contains("pr_checkpoint_missing") =>
+            {
+                OrbitError::InvalidInput(missing_receipt_requeue_message(
+                    rt,
+                    task,
+                    &refusal,
+                    &discard_hint,
+                ))
+            }
             Some(refusal) => OrbitError::InvalidInput(format!(
                 "{refusal}. Nothing was changed. The requeue resumes the pull request its \
                  run published once it is open at the recorded head with every required \
@@ -341,6 +358,43 @@ pub(crate) fn current_run_requeue_stands(task: &Task, history: &[TaskHistoryEntr
             authoritative_recovery_outcome(tail, &preserved_id)
                 == Some(&RecordedFinalRecovery::Requeued)
         })
+}
+
+/// Exact shell command to resume `run_id` from its checkpoints.
+pub(crate) fn job_resume_command(run_id: &str) -> String {
+    format!("orbit job resume {}", quote_posix_arg_if_needed(run_id))
+}
+
+fn missing_receipt_requeue_message(
+    rt: &Run,
+    task: &Task,
+    refusal: &str,
+    discard_hint: &str,
+) -> String {
+    let Some(run_id) = task.job_run_id.as_deref() else {
+        return format!(
+            "{refusal}. Nothing was changed. If the pull request already merged, settle the \
+             task with `orbit task settle-merged`. Otherwise, {discard_hint}."
+        );
+    };
+    let cmd = job_resume_command(run_id);
+    match TaskJob(rt).observe_run_resumable(run_id) {
+        RunResumableCheck::Resumable => format!(
+            "{refusal}. Nothing was changed. Run `{run_id}` can still be resumed from its \
+             checkpoints with `{cmd}` to continue with its existing candidate. Only if you \
+             want to start over, {discard_hint}."
+        ),
+        RunResumableCheck::Unavailable(why) => format!(
+            "{refusal}. Nothing was changed. Orbit could not check without side effects \
+             whether `{cmd}` can resume run `{run_id}` ({why}); inspect the run before \
+             discarding. Otherwise, {discard_hint}."
+        ),
+        RunResumableCheck::NotResumable(_) => format!(
+            "{refusal}. Nothing was changed. Run `{run_id}` cannot be resumed from its \
+             checkpoints. If the pull request already merged, settle the task with \
+             `orbit task settle-merged`. Otherwise, {discard_hint}."
+        ),
+    }
 }
 
 fn conflict_recovery_message(

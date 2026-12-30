@@ -271,6 +271,7 @@ pub(super) fn accepted_landing(fx: &Fixture, host: DeliveryHost) -> AcceptedLand
             automatic_retries_spent: false,
             operator_approved: false,
             owner_distributed_completion_done: false,
+            earlier_recorded_pull_requests: Vec::new(),
             candidate: orbit_types::workflow::handoff::HandoffCandidate {
                 repository: "orbit/test".into(),
                 source_branch: BRANCH.into(),
@@ -483,6 +484,349 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                     "landing completed"
                 );
             });
+        },
+    );
+}
+
+/// The provider squash-merges the pull request outside this landing.
+fn merged_by_somebody(fx: &Fixture) {
+    let remote = fs::read_to_string(fx.forge.join("remote")).unwrap();
+    let remote = std::path::Path::new(remote.trim());
+    let base = git(remote, &["rev-parse", &format!("refs/heads/{BASE}")]);
+    let tree = git(
+        remote,
+        &["rev-parse", &format!("{}^{{tree}}", fx.candidate)],
+    );
+    let landed = git(
+        remote,
+        &[
+            "-c",
+            "user.name=Forge",
+            "-c",
+            "user.email=forge@example.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            &base,
+            "-m",
+            "Squash PR 42",
+        ],
+    );
+    git(
+        remote,
+        &["update-ref", &format!("refs/heads/{BASE}"), &landed, &base],
+    );
+    fs::write(fx.forge.join("merged"), format!("{landed}\n")).unwrap();
+}
+
+/// Record on the task the hold or the open decision `case` names.
+fn keep_task(host: &DeliveryHost, case: &str) {
+    use orbit_types::task::{
+        DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+    };
+    use orbit_types::workflow::{COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField};
+
+    let event = if case.ends_with("hold") {
+        let hold = CompletionHold {
+            rule: "release-freeze".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "src/**".into(),
+            matched: "src/feature.txt".into(),
+            matched_task_id: None,
+            run_id: "run-1".into(),
+        };
+        TaskHistoryEntry::new(chrono::Utc::now(), "system", COMPLETION_HELD_EVENT)
+            .with_decision(Some(TaskDecision::CompletionHeld(hold)))
+    } else if case.ends_with("decision") {
+        let request = DecisionRequest::new(
+            TASK_ID.to_string(),
+            DecisionGate::AgentRequest,
+            vec![
+                DecisionAnswer::plain("accept", "Accept", "Proceed"),
+                DecisionAnswer::plain("hold", "Hold", "Keep held"),
+            ],
+            DecisionBinding::for_task(&host.get_task(TASK_ID).unwrap(), None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        );
+        let mut entry =
+            TaskHistoryEntry::new(chrono::Utc::now(), "system", DECISION_REQUESTED_EVENT);
+        entry.note = Some(serde_json::to_string(&request).unwrap());
+        entry
+    } else {
+        return;
+    };
+    host.apply_task_automation_update(
+        TASK_ID,
+        TaskAutomationUpdate {
+            append_history: vec![event],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}
+
+/// A commit on the pull request's branch that only the provider has.
+fn follower_commit(fx: &Fixture) -> orbit_types::workflow::automation::SourceRevision {
+    let remote = fs::read_to_string(fx.forge.join("remote")).unwrap();
+    let remote = std::path::Path::new(remote.trim());
+    let tree = git(
+        remote,
+        &["rev-parse", &format!("{}^{{tree}}", fx.candidate)],
+    );
+    let commit = git(
+        remote,
+        &[
+            "-c",
+            "user.name=Follower",
+            "-c",
+            "user.email=follower@example.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            &fx.candidate,
+            "-m",
+            "Follower work",
+        ],
+    );
+    git(
+        remote,
+        &["update-ref", &format!("refs/heads/{BRANCH}"), &commit],
+    );
+    orbit_types::workflow::automation::SourceRevision { commit, tree }
+}
+
+/// Before its own merge or branch move the owner landing asks the standing
+/// holds; an approval of the handoff answers the rules on every path, never an
+/// open decision; and each stop says what it stopped before.
+#[test]
+fn the_owner_landing_asks_its_holds_on_every_path() {
+    use orbit_types::task::TaskType;
+    use orbit_types::workflow::{CompletionHoldRule, DeliveryRefusal};
+
+    isolated(
+        "accepted_landing::the_owner_landing_asks_its_holds_on_every_path",
+        |sandbox| {
+            for (case, approved, refused) in [
+                (
+                    "pull request, open decision",
+                    true,
+                    Some(("operator decision", "before merging")),
+                ),
+                (
+                    "pull request, recorded hold",
+                    false,
+                    Some(("release-freeze", "before merging")),
+                ),
+                ("pull request, approved rule", true, None),
+                (
+                    "local branch, open decision",
+                    true,
+                    Some(("operator decision", "before merging")),
+                ),
+                ("already landed, approved rule", true, None),
+                ("no diff, approved rule", true, None),
+                (
+                    "already landed, open decision",
+                    true,
+                    Some(("operator decision", "already-landed delivery")),
+                ),
+                (
+                    "no diff, recorded hold",
+                    false,
+                    Some(("release-freeze", "delivery with no diff")),
+                ),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = setup(row, NEW);
+                    fs::write(fx.forge.join("base-applied"), "current").unwrap();
+                    if case.ends_with("rule") {
+                        host.set_completion_hold_rules(vec![CompletionHoldRule {
+                            name: Some("protected-feature".into()),
+                            paths: Vec::new(),
+                            complexity_at_least: None,
+                            types: vec![TaskType::Chore],
+                            tags: Vec::new(),
+                        }]);
+                    }
+                    keep_task(&host, case);
+                    let mut owner = accepted_landing(&fx, host);
+                    owner.context.owner_distributed_completion_done = true;
+                    owner.context.operator_approved = approved;
+                    let base = owner.context.candidate.base.clone();
+                    let evidence = orbit_types::workflow::handoff::HandoffArtifactRef {
+                        path: "checkpoint.json".into(),
+                        sha256: "0".repeat(64),
+                    };
+                    let delivery = &mut owner.context.candidate.delivery;
+                    if case.starts_with("local branch") {
+                        // The owner's checkout stands on the landing branch.
+                        git(&fx.repo, &["checkout", "-q", BASE]);
+                        *delivery = HandoffDelivery::LocalCandidate;
+                    } else if case.starts_with("already landed") {
+                        *delivery = HandoffDelivery::AlreadyLanded {
+                            covering_commit: base.commit.clone(),
+                            evidence,
+                        };
+                    } else if case.starts_with("no diff") {
+                        *delivery = HandoffDelivery::NoDiff { evidence };
+                        owner.context.candidate.candidate = base.clone();
+                    }
+                    if !case.starts_with("pull request") {
+                        owner.context.owed_hosted_checks.clear();
+                    }
+                    let landing_ref = format!("refs/heads/{BASE}");
+                    let before = git(&fx.repo, &["rev-parse", &landing_ref]);
+
+                    let outcome = execute_deterministic_action(
+                        &owner,
+                        "handoff_land",
+                        &json!({}),
+                        &json!({
+                            "handoff_id": "accepted-fixture",
+                            "run_id": RUN_ID,
+                            "max_wait_seconds": 0,
+                        }),
+                        false,
+                        &HashMap::new(),
+                        None,
+                    );
+                    match refused {
+                        Some((reason, when)) => {
+                            let Err(OrbitError::DeliveryRefused {
+                                refusal, message, ..
+                            }) = &outcome
+                            else {
+                                panic!("{case}: expected a held landing, got {outcome:?}");
+                            };
+                            assert_eq!(*refusal, DeliveryRefusal::CompletionHeld, "{case}");
+                            assert!(
+                                message.contains(reason) && message.contains(when),
+                                "{case}: {message}"
+                            );
+                            assert!(fx.merge_requests().is_empty(), "{case}: nothing is sent");
+                            assert_eq!(
+                                git(&fx.repo, &["rev-parse", &landing_ref]),
+                                before,
+                                "{case}: the branch does not move"
+                            );
+                        }
+                        None => {
+                            let landed = outcome.unwrap_or_else(|error| panic!("{case}: {error}"));
+                            assert_eq!(landed["phase"], "landed", "{case}");
+                        }
+                    }
+                });
+            }
+        },
+    );
+}
+
+/// A landing that finds the delivery already made by somebody, under a
+/// recorded hold, an open decision or a matching rule, stops and leaves the
+/// task open. An operator's approval answers the hold and the rule, never the
+/// decision.
+#[test]
+fn a_delivery_made_by_somebody_else_keeps_the_holds() {
+    use orbit_types::workflow::{CompletionHoldRule, DeliveryRefusal};
+
+    isolated(
+        "accepted_landing::a_delivery_made_by_somebody_else_keeps_the_holds",
+        |sandbox| {
+            for (case, approved, refused) in [
+                ("merged, recorded hold", false, Some("release-freeze")),
+                ("merged, approved hold", true, None),
+                ("merged, open decision", true, Some("operator decision")),
+                ("merged, matching rule", false, Some("protected-feature")),
+                ("merged, approved rule", true, None),
+                (
+                    "branch moved, matching rule",
+                    false,
+                    Some("protected-feature"),
+                ),
+                ("branch moved, recorded hold", false, Some("release-freeze")),
+                ("merged unfetched, unmatched rule", false, None),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = setup(row, NEW);
+                    fs::write(fx.forge.join("base-applied"), "current").unwrap();
+                    if case.ends_with("rule") {
+                        host.set_completion_hold_rules(vec![CompletionHoldRule {
+                            name: Some("protected-feature".into()),
+                            paths: vec!["src/**".into()],
+                            complexity_at_least: None,
+                            types: Vec::new(),
+                            tags: Vec::new(),
+                        }]);
+                    }
+                    keep_task(&host, case);
+                    let unfetched = case.contains("unfetched").then(|| follower_commit(&fx));
+                    if unfetched.is_some() {
+                        host.set_completion_hold_rules(vec![CompletionHoldRule {
+                            name: Some("docs".into()),
+                            paths: vec!["docs/**".into()],
+                            complexity_at_least: None,
+                            types: Vec::new(),
+                            tags: Vec::new(),
+                        }]);
+                    }
+                    let mut owner = accepted_landing(&fx, host);
+                    if let Some(revision) = unfetched {
+                        owner.context.candidate.candidate = revision;
+                    }
+                    owner.context.owner_distributed_completion_done = true;
+                    owner.context.operator_approved = approved;
+                    if case.starts_with("branch moved") {
+                        owner.context.candidate.delivery = HandoffDelivery::LocalCandidate;
+                        owner.context.owed_hosted_checks.clear();
+                        git(
+                            &fx.repo,
+                            &["update-ref", &format!("refs/heads/{BASE}"), &fx.candidate],
+                        );
+                    } else {
+                        merged_by_somebody(&fx);
+                    }
+
+                    let outcome = execute_deterministic_action(
+                        &owner,
+                        "handoff_land",
+                        &json!({}),
+                        &json!({
+                            "handoff_id": "accepted-fixture",
+                            "run_id": RUN_ID,
+                            "max_wait_seconds": 0,
+                        }),
+                        false,
+                        &HashMap::new(),
+                        None,
+                    );
+                    let completed =
+                        owner.updates.lock().unwrap().iter().any(|update| {
+                            update.step == orbit_engine::HandoffLandingStep::Complete
+                        });
+                    match refused {
+                        Some(reason) => {
+                            let Err(OrbitError::DeliveryRefused {
+                                refusal, message, ..
+                            }) = &outcome
+                            else {
+                                panic!("{case}: expected a held landing, got {outcome:?}");
+                            };
+                            assert_eq!(*refusal, DeliveryRefusal::CompletionHeld, "{case}");
+                            assert!(
+                                message.contains(reason) && message.contains("did not merge"),
+                                "{case}: {message}"
+                            );
+                            assert!(!completed, "{case}: the task is not completed");
+                        }
+                        None => {
+                            let landed = outcome.unwrap_or_else(|error| panic!("{case}: {error}"));
+                            assert_eq!(landed["phase"], "landed", "{case}");
+                            assert!(completed, "{case}");
+                        }
+                    }
+                });
+            }
         },
     );
 }

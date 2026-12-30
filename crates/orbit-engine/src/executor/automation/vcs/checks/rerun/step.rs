@@ -25,4 +25,7 @@ pub(in crate::executor::automation::vcs) enum CiRerunStep {
     /// A no-edit repair's one unchanged-head rerun failed again; callers hold
     /// with `DeliveryRefusal::RepairDispatched`.
     NoEditRerunFailed(String),
+    /// A reserved rerun request failed to start after its one retry.
+    /// The reason names the rerun, its bounded redacted error, and next step.
+    SendFailed(String),
 }

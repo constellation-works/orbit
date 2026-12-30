@@ -1,0 +1,18 @@
+Score agents by model and recorded effort
+
+Usage: orbit agent [OPTIONS] <COMMAND>
+
+Commands:
+  show         Show one row's terms and the tasks behind each count
+  scorecard    Show one role's scorecard rows by model and recorded effort
+  ci-failures  List required-check failures on candidate heads by cause
+
+Options:
+  -h, --help  Print help
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

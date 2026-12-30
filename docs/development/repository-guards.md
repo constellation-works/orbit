@@ -53,7 +53,7 @@ It needs Python 3.11 or later, PyYAML, ripgrep and an installed Cargo toolchain 
 
 Cargo is used only for metadata, with `CARGO_NET_OFFLINE=true`. No compilation, formatting, Rust tests or network requests run. The QA inventory uses `--check --static`, to omit its fixture self-tests and explicitly request offline metadata.
 
-The networked workflow action-pin check, the Node UI behavior tests and scratch plugin installation stay in `make ci-fast` and full CI. The other fixture self-tests stay there too. `make ci-guards` prints one line saying those self-tests were not run and that they run in `make ci-fast` and full CI.
+The networked workflow action-pin check, the Node UI behavior tests and scratch plugin installation stay in `make ci-fast` and full CI. The static lane runs the pilot fixtures, the bytecode ignore check and the Rust parser regressions that require no compilation or formatting. The remaining self-tests run in `make ci-fast` and full CI.
 
 ### Body history in a shallow checkout
 
@@ -75,6 +75,13 @@ A pool member that exits without reporting completion, such as one killed by a s
 
 Each script's output is captured separately and printed in launch order, with per-script wall times. Every failing script is named before the first failure's exit code is returned.
 
+That captured output waits until the guards finish, so progress lines go to stderr as the run goes. `make ci-guards` prints them too:
+
+- `ci-guardrails-progress: <name> finished in <seconds> s` when a guard finishes, whether it passed or failed;
+- `ci-guardrails-progress: still running: <name> <name>` every 30 seconds, naming the guards that have not finished. `ORBIT_GUARD_PROGRESS_SECONDS` changes the interval.
+
+A guard that exits without reporting completion gets `ci-guardrails-progress: <name> exited without signaling completion` instead of a finish line, once the pool notices it.
+
 The MSRV compile check is timed on its own, separate from those scripts. Make prints `ci-fast: MSRV check <seconds> s` for `cargo +<MSRV> check --workspace --locked`. Each guardrail keeps its own `ci-guardrails: <name> <seconds> s` line.
 
 ### Which changes run the fixture self-tests
@@ -84,7 +91,7 @@ Fixture self-tests run only when one of their inputs changes:
 - `scripts/`, `.github/`, `Makefile`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml` and `clippy.toml`;
 - `.gitignore`, an input to `test-gitignore-bytecode.py`;
 - the root Cargo manifest and lockfile, and `.config/nextest.toml`;
-- `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`;
+- `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml` and `crates/orbit-engine/src/executor/automation/vcs/`;
 - `install.sh`, `RELEASING.md`, and `docs/runbooks/RB-15-release.md`, an input to `test-release-promotion.py`;
 - `docs/standards/`;
 - `scripts/pilot-fixtures/`, `crates/orbit-core/assets/activities/task_pilot.yaml` and `docs/design/task-pilot/specs/instruction-core.md`;
@@ -100,7 +107,7 @@ The QA sweep inventory check still runs for crates-only changes, because it read
 
 #### Declared self-test inputs
 
-`SELF_TEST_INPUTS` in `scripts/ci/self_test_inventory.py` declares, for each guarded `scripts/*/test-*` suite, the repository paths it reads as Bash `case` globs (`*` also matches `/`). A declaration covers the suite, its helpers and every script it runs against the checkout. Every suite claims `scripts/*`, so a script change still runs all of them.
+`SELF_TEST_INPUTS` in `scripts/ci/self_test_inventory.py` declares, for each guarded `scripts/*/test-*` suite, the repository paths it reads as Bash `case` globs (`*` also matches `/`). A declaration covers the suite, its helpers and every script it runs against the checkout. Most suites claim `scripts/*`; `architecture/test-check-dependency-direction.py` declares its specific script inputs and the VCS directory tree instead.
 
 On a pull request, `--guards-core` passes the changed self-test inputs to `self_test_inventory.py --select`. It runs the self-tests whose declarations match at least one of them, and prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Every self-test runs when:
 
@@ -188,6 +195,8 @@ Action-pin fixtures record interleaved curl attempts and exact sleep requests, i
 | Inline `crate::` path | An added line names an item as `crate::a::b::Item` (three or more segments after `crate`) |
 
 Check a change locally with `CI_TEST_BASE=<base commit> python3 scripts/rust-style/check-source-style-diff.py`.
+
+The checker uses Node to run the checked-in Tree-sitter Rust parser. It takes comment, literal, item and import boundaries from the syntax tree and applies the layout rules to the original lines. The same spans drive `--fix`. The parser runs offline and its inputs are SHA-256 pinned alongside the checker and formatter configuration. See the [parser vendor notes](../../scripts/rust-style/source_style/vendor/README.md) for updates.
 
 Existing findings for the diff-gated rules are recorded debt in [the architecture decisions](../design/architecture-restructure/4_decisions.md#shared-source-style-checker-gates-new-findings).
 
@@ -301,7 +310,7 @@ Run `cargo fmt` after it.
 
 - **Dead-path check (blocking):** exits 1 and names the design doc and entry when any `paths:` entry matches zero tracked files, or when frontmatter YAML or `paths:` is malformed.
 - **Diff-scoped overlap notice (advisory):** against `--base`, `CI_TEST_BASE`, or the `agent-main` merge-base, prints one line per untouched `docs/design/*/2_design.md` whose `paths:` globs match a changed file (committed, staged, unstaged, deleted, renamed or untracked). Design docs already modified in the diff are omitted. Overlap notices do not change the exit code. When the default `agent-main` ref resolves but shares no ancestor with HEAD, it prints an overlap-coverage-unavailable notice naming the missing history instead of silently skipping the scan; the dead-path check still runs. An absent `agent-main` still skips overlap discovery silently.
-- **Website manifest:** [website-doc-paths.json](../../scripts/docs/website-doc-paths.json) maps tracked Markdown pages under `website/src/content/docs/` to non-empty lists of source globs. Invalid JSON or entries, untracked or invalid page paths, and globs matching no tracked files block the guard. For the same diff and base, a `website-doc-paths:` notice identifies each untouched mapped page whose source changed; touching the page suppresses its notice. The manifest is optional in fixture repositories.
+- **Website manifest:** [website-doc-paths.json](../../scripts/docs/website-doc-paths.json) maps tracked Markdown pages under `website/src/content/docs/` to non-empty lists of source globs. Repeated page keys, invalid JSON or entries, untracked or invalid page paths, and globs matching no tracked files block the guard. For the same diff and base, a `website-doc-paths:` notice identifies each untouched mapped page whose source changed; touching the page suppresses its notice. The manifest is optional in fixture repositories.
 - **Glob rules:** exact paths match directly, trailing `/` and `/**` match files beneath that directory prefix, and `*`, `**`, `?` and `[...]` match path segments without letting `*` cross `/`.
 
 ## Instruction word budgets
@@ -323,6 +332,8 @@ A budget entry for a file that is no longer measured fails, so a removed or reti
 - the user-interface design docs;
 - `docs/agents/dashboard-map.md`;
 - the website or the shipped skills.
+
+It takes JavaScript strings from the parser bundled with Node, through [dashboard-js-strings.cjs](../../scripts/docs/dashboard-js-strings.cjs). A missing `node` or a source that does not parse fails the guard.
 
 It reads removed, added and remaining labels by one rule. So a label the dashboard still renders elsewhere is not a removal, and one left only in a comment, a class list or a property name is.
 
@@ -420,7 +431,11 @@ Several regressions also execute the registered tests: escaped or spaced attribu
 - a normal dependency that only test targets use;
 - a `[workspace.dependencies]` entry no member declares.
 
-Keep a feature-only dependency in its `FEATURE_ONLY` allowlist, with a reason. Self-test: `python3 scripts/architecture/test-check-unused-dependencies.py`.
+Keep a feature-only dependency in its `FEATURE_ONLY` allowlist, with a reason. Keep a dependency that only fixes the version of a crate another dependency brings in in `VERSION_ONLY`, with a reason; its manifest must declare an exact version (`=x.y.z`). Self-test: `python3 scripts/architecture/test-check-unused-dependencies.py`.
+
+## Test-only sandbox feature
+
+[check-sandbox-test-support.py](../../scripts/architecture/check-sandbox-test-support.py) fails when the `test-support` feature of `cw-sandbox` is on in a build without dev-dependencies. With that feature the plugin broker can accept a peer by its parent process alone, which is weaker than a sandbox's PID namespace. The check follows features through every normal, build and target dependency and every `[features]` entry, starting from each crate's default features. It also fails when a crate outside the workspace depends on `cw-sandbox`, because it cannot see that crate's features. It reads manifests and `Cargo.lock` only. Self-test: `python3 scripts/architecture/test-check-sandbox-test-support.py`.
 
 ## Portability guards
 
@@ -462,7 +477,7 @@ Self-test: `python3 scripts/portability/test-openpty-portability.py`. The existi
 
 `check-windows-portability.py` rejects recognizable Unix std APIs reachable on Windows, test helpers included. It checks Rust files under `crates/`.
 
-No CI job compiles for Windows, and native Windows is unsupported, so this lexical check is the only Windows guard. It runs on every worker without installing a Windows target or linker, and needs no path allowlist. Self-test: `python3 scripts/portability/test-windows-portability.py`.
+Native Windows is unsupported and only a [workflow started by hand](hosted-ci.md#compile-for-windows-by-hand) compiles for it, so this lexical check is the only Windows guard. It runs on every worker without installing a Windows target or linker, and needs no path allowlist. Self-test: `python3 scripts/portability/test-windows-portability.py`.
 
 #### What it looks for
 

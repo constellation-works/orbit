@@ -20,8 +20,8 @@ pub use auto_fix::{
     PrAutoFixClaim, PrAutoFixDecision, PrAutoFixFailedCheck, PrAutoFixHeadFailure,
     PrAutoFixNoEditRerun, PrAutoFixOutOfRunStart, PrAutoFixOutOfRunStartError, PrAutoFixPush,
     PrAutoFixReadDeferral, PrAutoFixReadReset, decide_pr_auto_fix, decide_pr_auto_fix_settled,
-    is_pr_auto_fix_check_repair, pr_auto_fix_attempts, pr_auto_fix_no_edit_reruns,
-    pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
+    is_pr_auto_fix_check_repair, pr_auto_fix_attempts, pr_auto_fix_head_chain,
+    pr_auto_fix_no_edit_reruns, pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
 };
 pub use base_suspect_reclassified::{
     CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CiBaseSuspectReclassification,
@@ -29,7 +29,7 @@ pub use base_suspect_reclassified::{
 pub use base_update::{
     PR_BASE_UPDATE_BUDGET_SPENT, PR_BASE_UPDATE_RESERVED_EVENT, PrBaseUpdateAdmission,
     PrBaseUpdateRefusal, PrBaseUpdateReservation, decide_pr_base_update,
-    pr_base_update_reservations,
+    latest_pr_base_update_reservation, pr_base_update_reservations,
 };
 pub use ci_failure::{
     CI_FAILURE_RECLASSIFIED_EVENT, CI_FAILURE_RECORDED_EVENT, CI_FAILURE_SCHEMA_VERSION,
@@ -37,20 +37,21 @@ pub use ci_failure::{
     CiFailureRecord, ci_failure_ledger,
 };
 pub use ci_rerun::{
-    CI_BASE_SUSPECT_EVENT, CI_CHECK_RERUN_EVENT, CI_HANDOFF_STEP_SIGNATURE_PREFIX,
-    CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CI_RERUN_RESERVED_EVENT,
-    CI_UNREADABLE_LOG_CLASSIFICATION, CiBaseSuspectIdentity, CiBaseSuspectLegacy,
-    CiBaseSuspectRecord, CiCheckRerunEvent, CiCheckRerunJob, CiCheckRerunRecord,
-    CiInfrastructureRetryBackoffClass, CiInfrastructureRetryBackoffField,
-    CiInfrastructureRetryBackoffRecord, CiInfrastructureRetryPolicy, CiRerunAdmission, CiRerunPlan,
-    CiRerunRefusal, CiRerunRoot, ci_handoff_step_matches, ci_handoff_step_signature,
-    ci_rerun_is_infrastructure, decide_ci_rerun_with_policy,
+    CI_BASE_SUSPECT_EVENT, CI_CHECK_RERUN_EVENT, CI_CHECK_RERUN_SEND_FAILED_EVENT,
+    CI_HANDOFF_STEP_SIGNATURE_PREFIX, CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT,
+    CI_RERUN_RESERVED_EVENT, CI_UNREADABLE_LOG_CLASSIFICATION, CiBaseSuspectIdentity,
+    CiBaseSuspectLegacy, CiBaseSuspectRecord, CiCheckRerunEvent, CiCheckRerunJob,
+    CiCheckRerunRecord, CiCheckRerunSendFailedRecord, CiInfrastructureRetryBackoffClass,
+    CiInfrastructureRetryBackoffField, CiInfrastructureRetryBackoffRecord,
+    CiInfrastructureRetryPolicy, CiRerunAdmission, CiRerunPlan, CiRerunRefusal, CiRerunRoot,
+    ci_handoff_step_matches, ci_handoff_step_signature, ci_rerun_is_infrastructure,
+    decide_ci_rerun_with_policy,
 };
 pub use completion::{
-    MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, PR_COMPLETION_MUTATION_STARTED_EVENT,
-    PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent,
-    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance,
-    pr_completion_mutation_attempts,
+    MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, PR_CHECKS_RETRIGGER_EVENT,
+    PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT, PrChecksRetrigger,
+    PrCompletionMutationUnsent, UnsentMergeCause, pr_completion_has_merge_provenance,
+    pr_completion_has_mutation_provenance, pr_completion_mutation_attempts,
 };
 pub use delivery_refresh::{
     DeliveryRefreshRequest, PR_BASE_INHERITED_REFRESH_CAUSE, PullRequestRefreshOutcome,

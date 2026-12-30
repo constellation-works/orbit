@@ -23,8 +23,8 @@ use crate::api::{
     message_excerpt, redacted_excerpt,
 };
 use crate::log_format::{
-    Filters as LogFilters, format_message_html, read_recent_matching_events_across_segments,
-    resolve_log_path,
+    Filters as LogFilters, LevelFilter, format_message_html,
+    read_recent_matching_events_across_segments, resolve_log_path,
 };
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
 use crate::state::run_read;
@@ -282,12 +282,8 @@ fn global_error_rows_in_range(
     limit: usize,
 ) -> Result<(Vec<Value>, Option<DateTime<Utc>>), orbit_common::OrbitError> {
     let path = resolve_log_path(None, env)?;
-    let filters = LogFilters::new(
-        None,
-        Some(crate::log_format::LevelFilter::Error),
-        range.since,
-    )
-    .with_until(range.until);
+    let filters =
+        LogFilters::new(None, Some(LevelFilter::Error), range.since).with_until(range.until);
     let scanned =
         read_recent_matching_events_across_segments(&path, &filters, limit).map_err(|error| {
             orbit_common::OrbitError::Io(format!("read log {}: {error}", path.display()))

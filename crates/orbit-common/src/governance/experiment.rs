@@ -11,7 +11,8 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
-    ToolOnlyRegistration, UnknownFields, both, free_text, operation_registry, required,
+    Redaction, ToolOnlyRegistration, UnknownFields, both, free_text, operation_registry,
+    preserve_empty, required,
 };
 
 /// The experiment noun's shared declaration.
@@ -48,6 +49,7 @@ const ID: &[ParamSpec] = &[required(both(
     "The experiment's id or name, as `orbit.experiment.list` prints it.",
     CliArgKind::Positional,
     "The experiment's id or name",
+    Redaction::None,
 ))];
 
 const ARMS_DESCRIPTION: &str = concat!(
@@ -101,6 +103,7 @@ const DEFINITION: &[ParamSpec] = &[
         "What the experiment expects the treatment arms to change, and why.",
         CliArgKind::flag("hypothesis"),
         "What the treatment arms are expected to change, and why",
+        Redaction::None,
     )),
     both(
         "arms",
@@ -108,6 +111,7 @@ const DEFINITION: &[ParamSpec] = &[
         ARMS_DESCRIPTION,
         CliArgKind::flag("arms"),
         "The arms as a JSON array of {name, control, weight, overlay}",
+        Redaction::None,
     ),
     both(
         "population",
@@ -115,6 +119,7 @@ const DEFINITION: &[ParamSpec] = &[
         POPULATION_DESCRIPTION,
         CliArgKind::flag("population"),
         "Tasks to enroll, as a JSON object of task filters",
+        Redaction::None,
     ),
     both(
         "primary_metric",
@@ -122,6 +127,7 @@ const DEFINITION: &[ParamSpec] = &[
         METRIC_DESCRIPTION,
         CliArgKind::flag("primary-metric"),
         "Metric the verdict reads",
+        Redaction::None,
     ),
     both(
         "guardrails",
@@ -129,6 +135,7 @@ const DEFINITION: &[ParamSpec] = &[
         GUARDRAILS_DESCRIPTION,
         CliArgKind::flag("guardrails"),
         "Guardrail metrics and thresholds, as a JSON object",
+        Redaction::None,
     ),
     both(
         "min_sample",
@@ -136,6 +143,7 @@ const DEFINITION: &[ParamSpec] = &[
         "Tasks every arm needs before a verdict is given.",
         CliArgKind::flag("min-sample"),
         "Tasks every arm needs before a verdict",
+        Redaction::None,
     ),
     both(
         "max_days",
@@ -143,6 +151,7 @@ const DEFINITION: &[ParamSpec] = &[
         "Days after start at which a verdict is given whatever the sample.",
         CliArgKind::flag("max-days"),
         "Days after start at which a verdict is given",
+        Redaction::None,
     ),
     both(
         "mode",
@@ -150,6 +159,7 @@ const DEFINITION: &[ParamSpec] = &[
         "shadow (default) records assignments without applying overlays; live experiments can start and resume, applying overlays on matching dispatches. Start requires base-admissible instruction files and skill bundles, registered enabled agent-facing added tools, and preservation of handoff tools; skill replacement currently supports Claude on Unix.",
         CliArgKind::flag("mode"),
         "Whether overlays are applied",
+        Redaction::None,
     ),
 ];
 
@@ -159,6 +169,7 @@ const OPTIONAL_REASON: &[ParamSpec] = &[free_text(both(
     "Why, recorded on the experiment's event.",
     CliArgKind::flag("reason"),
     "Why, recorded on the event",
+    Redaction::None,
 ))];
 
 const REQUIRED_REASON: &[ParamSpec] = &[required(free_text(both(
@@ -167,6 +178,7 @@ const REQUIRED_REASON: &[ParamSpec] = &[required(free_text(both(
     "Why, recorded on the experiment's event.",
     CliArgKind::flag("reason"),
     "Why, recorded on the event",
+    Redaction::None,
 )))];
 
 const CREATE_NAME: &[ParamSpec] = &[required(both(
@@ -175,11 +187,12 @@ const CREATE_NAME: &[ParamSpec] = &[required(both(
     "A name unique among this workspace's experiments.",
     CliArgKind::Positional,
     "A name unique in this workspace",
+    Redaction::None,
 ))];
 
 const CREATE: OperationSpec<ExperimentVerb> = OperationSpec {
     verb: ExperimentVerb::Create,
-    cli_path: &["create"],
+    cli_path: &["add"],
     tool_name: "orbit.experiment.create",
     tool_description: "Define a new draft experiment (arms, population, primary metric, guardrails, sample rules). Rules and validation: the orbit skill's tool-surface-registry.md reference, section `Experiment tools`.",
     cli_about: "Define a new draft experiment",
@@ -200,6 +213,7 @@ const RENAME: &[ParamSpec] = &[both(
     "A new name, unique among this workspace's experiments.",
     CliArgKind::flag("name"),
     "A new name, unique in this workspace",
+    Redaction::None,
 )];
 
 const UPDATE: OperationSpec<ExperimentVerb> = OperationSpec {
@@ -237,6 +251,7 @@ const CLONE_NAME: &[ParamSpec] = &[required(both(
     "The new draft's name, unique among this workspace's experiments.",
     CliArgKind::flag("name"),
     "The new draft's name",
+    Redaction::None,
 ))];
 
 const CLONE: OperationSpec<ExperimentVerb> = OperationSpec {
@@ -322,6 +337,7 @@ const REWEIGHT_PARAMS: &[ParamSpec] = &[
         "New weights as a JSON object from arm name to a positive integer. Arms not named keep their weight.",
         CliArgKind::flag("weights"),
         "New weights as a JSON object from arm name to a positive integer",
+        Redaction::None,
     ),
     both(
         "retire",
@@ -329,6 +345,7 @@ const REWEIGHT_PARAMS: &[ParamSpec] = &[
         "Arms to retire: they take no new tasks. The control cannot be retired, and at least one treatment must remain.",
         CliArgKind::flag("retire"),
         "An arm to retire (repeatable)",
+        Redaction::None,
     ),
 ];
 
@@ -351,13 +368,14 @@ const REWEIGHT: OperationSpec<ExperimentVerb> = OperationSpec {
     ),
 };
 
-const CONCLUDE_ARM: &[ParamSpec] = &[both(
+const CONCLUDE_ARM: &[ParamSpec] = &[preserve_empty(both(
     "arm",
     ParamType::String,
     "The arm chosen as the winner. Omit to conclude with no winner.",
     CliArgKind::flag("arm"),
     "The arm chosen as the winner (omit for none)",
-)];
+    Redaction::None,
+))];
 
 const CONCLUDE: OperationSpec<ExperimentVerb> = OperationSpec {
     verb: ExperimentVerb::Conclude,
@@ -404,11 +422,18 @@ const ABANDON: OperationSpec<ExperimentVerb> = OperationSpec {
 
 const DELETE: OperationSpec<ExperimentVerb> = OperationSpec {
     verb: ExperimentVerb::Delete,
-    cli_path: &["delete"],
+    cli_path: &["remove"],
     tool_name: "orbit.experiment.delete",
     tool_description: "Delete a draft, concluded or abandoned experiment (operator CLI only). Refusals and rules: the orbit skill's tool-surface-registry.md reference, section `Experiment tools`.",
-    cli_about: "Delete a finished experiment that never applied a treatment",
-    cli_help: CliHelp::NONE,
+    cli_about: "Remove an eligible draft, concluded or abandoned experiment",
+    cli_help: CliHelp {
+        long_about: Some(
+            "Remove an eligible draft, concluded or abandoned experiment with its arms, event log and assignments. Refused if it ran live and assigned tasks, or concluded with an arm (even shadow). Details: the installed orbit skill reference `tool-surface-registry.md`, section `Experiment tools`.",
+        ),
+        after_help: None,
+        flag_order: &[],
+        constraints: &[],
+    },
     effect: Effect::Write,
     params: &[ID, REQUIRED_REASON],
     at_least_one_of: &[],
@@ -446,6 +471,7 @@ const LIST_FILTER: &[ParamSpec] = &[both(
     "Only experiments in this status.",
     CliArgKind::flag("status"),
     "Only this status",
+    Redaction::None,
 )];
 
 const LIST: OperationSpec<ExperimentVerb> = OperationSpec {
@@ -472,6 +498,7 @@ const ASSIGN_PARAMS: &[ParamSpec] = &[
         "The task to assign.",
         CliArgKind::flag("task"),
         "The task to assign",
+        Redaction::None,
     )),
     required(both(
         "arm",
@@ -479,6 +506,7 @@ const ASSIGN_PARAMS: &[ParamSpec] = &[
         "The active arm to assign.",
         CliArgKind::flag("arm"),
         "The active arm to assign",
+        Redaction::None,
     )),
 ];
 
@@ -507,6 +535,7 @@ const READOUT_PARAMS: &[ParamSpec] = &[both(
     "Report only this metric; the verdict is still read on the primary metric and guardrails. One of implement_tokens, total_tokens, cost_usd, lead_time, implement_duration, turns_before_first_edit, result_bytes_before_first_edit, first_pass_acceptance, review_repairs, step_recoveries, final_recoveries, failed_checks, merge_conflicts, delivery_done_rate, escaped_regressions, lines_changed, cost_per_line or lead_time_per_line.",
     CliArgKind::flag("metric"),
     "Report only this metric",
+    Redaction::None,
 )];
 
 const READOUT: OperationSpec<ExperimentVerb> = OperationSpec {
@@ -555,7 +584,7 @@ operation_registry! {
         Conclude => CONCLUDE,
         /// Abandon an experiment without a conclusion.
         Abandon => ABANDON,
-        /// Delete a finished experiment that never applied a treatment.
+        /// Remove an eligible draft, concluded or abandoned experiment.
         Delete => DELETE,
         /// One experiment with its arms and event log.
         Show => SHOW,

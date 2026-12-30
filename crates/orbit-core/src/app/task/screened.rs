@@ -11,8 +11,8 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::canonical_selector_in_workspace;
 use orbit_types::task::{
-    RegressionClassification, SeveritySource, Task, TaskRelation, TaskRelationType, TaskStatus,
-    backlog_footprint_warning, canonical_artifact_path, normalize_task_tags,
+    RegressionClassification, SeveritySource, Task, TaskHoldInput, TaskRelation, TaskRelationType,
+    TaskStatus, backlog_footprint_warning, canonical_artifact_path, normalize_task_tags,
 };
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::automation::COVERAGE_ARTIFACT;
@@ -22,6 +22,7 @@ use crate::app::port::TaskAutomation;
 use crate::app::port::TaskResident;
 use crate::app::task;
 use crate::app::task::pilot::approval_blocker_warnings;
+use crate::app::task::update::task_hold_notice;
 use crate::app::task::{
     AppliedTaskUpdate, ContextCreationAuthorization, ResidentMandateAttachment, TaskAddParams,
     TaskAutomationPort, TaskResidentPort, TaskRow, TaskUpdateParams, compute_task_add_warnings,
@@ -274,23 +275,48 @@ pub(crate) fn update_task_screened_with_note(
     identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
+    update_task_screened_with_note_observed(
+        rt,
+        id,
+        params,
+        screen,
+        authority,
+        identity,
+        (status_note, None),
+    )
+}
+
+pub(in crate::app::task) fn update_task_screened_with_note_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    screen: &TaskWriteScreen,
+    authority: TaskUpdateAuthority,
+    identity: TaskUpdateIdentity,
+    (status_note, observed_landing): (
+        Option<String>,
+        Option<Option<super::what_landed::TaskLanding>>,
+    ),
+) -> Result<ScreenedTaskWrite, OrbitError> {
     write_screened_update(rt, id, params, screen, false, |params| match authority {
         TaskUpdateAuthority::Lifecycle => {
-            super::update::update_task_with_identity_and_note_applied(
+            super::update::update_task_with_identity_and_note_observed(
                 rt,
                 id,
                 params,
                 identity,
                 status_note,
+                observed_landing,
             )
         }
         TaskUpdateAuthority::Forced => {
-            super::update::force_update_task_with_identity_and_note_applied(
+            super::update::force_update_task_with_identity_and_note_observed(
                 rt,
                 id,
                 params,
                 identity,
                 status_note,
+                observed_landing,
             )
         }
     })
@@ -309,6 +335,30 @@ pub(crate) fn update_task_screened_for_tool(
     let owner = screen.owner_run_id().map(ToOwned::to_owned);
     write_screened_update(rt, id, params, screen, true, |params| {
         task::update_task_with_owner(rt, id, params, identity, note, owner)
+    })
+}
+
+/// Apply a resident update with landing evidence read before its audit lock.
+pub(in crate::app::task) fn update_task_screened_for_tool_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    screen: &TaskWriteScreen,
+    identity: TaskUpdateIdentity,
+    note: Option<String>,
+    landing: Option<super::what_landed::TaskLanding>,
+) -> Result<ScreenedTaskWrite, OrbitError> {
+    let owner = screen.owner_run_id().map(ToOwned::to_owned);
+    write_screened_update(rt, id, params, screen, true, |params| {
+        super::update::update_task_with_owner_observed(
+            rt,
+            id,
+            params,
+            identity,
+            note,
+            owner,
+            Some(landing),
+        )
     })
 }
 
@@ -355,10 +405,12 @@ pub fn approve_task_screened(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
+    lands_nothing: Option<String>,
     identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::approve_task_guarding_run_ownership(rt, id, note, comment, identity)?;
+    let task =
+        task::approve_task_guarding_run_ownership(rt, id, note, comment, lands_nothing, identity)?;
     Ok(approval_write(rt, task, warnings))
 }
 
@@ -368,10 +420,11 @@ pub(crate) fn approve_task_dashboard_screened(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
+    lands_nothing: Option<String>,
     identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::approve_task_for_dashboard(rt, id, note, comment, identity)?;
+    let task = task::approve_task_for_dashboard(rt, id, note, comment, lands_nothing, identity)?;
     Ok(approval_write(rt, task, warnings))
 }
 
@@ -484,6 +537,7 @@ fn write_screened_update(
         || params.tags.is_some()
         || params.context_files.is_some()
         || params.complexity.is_some();
+    let sets_hold = matches!(params.hold, Some(TaskHoldInput::Set(_)));
     let started_from_other_status = params.status == Some(TaskStatus::InProgress)
         && stored
             .as_ref()
@@ -499,6 +553,15 @@ fn write_screened_update(
         .is_some_and(|prior| !prior.tags.iter().any(|tag| tag == RESIDENT_TAG))
     {
         warnings.extend(missing_resident_mandate_warning(rt, &task));
+    }
+    if sets_hold {
+        // The hold is written; a notice nobody can build does not undo it.
+        match task_hold_notice(rt.stored(), &task) {
+            Ok(notice) => warnings.extend(notice),
+            Err(error) => warnings.push(format!(
+                "task '{id}' is held, but its running work could not be read: {error}"
+            )),
+        }
     }
     if updates_readiness {
         warnings.extend(backlog_footprint_warning(

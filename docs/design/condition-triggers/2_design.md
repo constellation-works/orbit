@@ -2,8 +2,8 @@
 title: Condition Triggers — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-12-07
-last_validated: 2026-11-03
+updated_date: 2026-12-28
+last_validated: 2026-12-28
 status: Draft
 feature: condition-triggers
 doc_role: design
@@ -325,7 +325,7 @@ for a correct result.
   against its facts first (AST nodes, with a comprehension body charged once per
   element of its list) and is not run over 10,000 units. It reads `unknown`, which
   never fires; the `cel` evaluator has no budget of its own
-  ([decision](./4_decisions.md#per-evaluation-cost-limit-is-an-orbit-owned-estimate)).
+  ([ORB-30462] recorded the [decision](./4_decisions.md#per-evaluation-cost-limit-is-an-orbit-owned-estimate)).
   Comprehensions (`all`, `exists`, `map`, `filter`) can
   only range over bounded lists (`task.tags`, `task.dependencies`).
 - **File roots.** Each root has `max_depth` (default 2, max 8) and `max_files`
@@ -415,7 +415,7 @@ that names the file, the clause and its position. The definition then counts as
 absent and never fires with defaults.
 
 The Rust implementations evaluate CEL, but they lack cel-go's complete checker.
-Phase 1 confirmed this for the chosen crate, `cel` 0.15 (cel-rust): it parses, with
+Phase 1 confirmed this for the chosen crate, `cel` 0.16 (cel-rust; [ORB-31384] upgraded the evaluator from 0.15): it parses, with
 source offsets and the standard macros (`has`, `all`, `exists`, `exists_one`, `map`,
 `filter`) expanded into comprehensions, and it evaluates, but it ships no type checker.
 Orbit therefore checks the parsed AST itself (`orbit-automation`'s `condition`
@@ -451,7 +451,7 @@ expression. The crate is built without its `regex` and encoder features.
 | JMESPath | None | No | No | Crate exists | Rejected: a query language, weak typing, no timestamps |
 | Typed YAML predicate tree | None | No | Yes | Native | Rejected: grows into a worse CEL, with a new structure per operator |
 
-Daniel's sketch reads as CEL with two spellings changed: `board.eligible.isEmpty`
+The owner's sketch reads as CEL with two spellings changed: `board.eligible.isEmpty`
 becomes `board.eligible.empty`, and `system.path["<dir>"].length` becomes
 `system.path["<dir>"].files`. The schema offers `count` and `empty`, so the
 common checks need no `size()`.
@@ -579,7 +579,7 @@ definitions keep their operator-only catalog rows.
 **Why both.** The grant says "this automation may ask". The per-fire approval says
 "this time, yes". A grant alone would make a release unattended, which RELEASING.md
 and the constellation rules forbid. Per-fire approval alone would let an
-agent-written definition raise release questions under Daniel's name and train
+agent-written definition raise release questions under the owner's name and train
 reflexive approval.
 
 **Rejected alternatives.**
@@ -656,8 +656,10 @@ honest; a static proof would not be.
   - `orbit routine list` and `orbit auto-task list` show the last fire and the last
     skip with its reason.
   - The dashboard Automation view shows armed, holding, waiting and fired counts,
-    the last fire and last skip. Match detail is available through `orbit automation
-    explain`; grant visibility is proposed with phase 5.
+    the last fire and last skip. Delivery- and state-triggered routines display their
+    `trigger.when` guard in the dashboard Routines view ([ORB-42007]). Match detail
+    is available through `orbit automation explain`; grant visibility is proposed
+    with phase 5.
 - **Where skips are recorded.** Skips keep stable reason codes, as the existing
   diagnostics do: `unknown`, `holding`, `cooldown`, `fire_cap`, `grant_missing`,
   `grant_stale`, `loop_suspected`, `oscillating`, `match_storm`, `root_too_large`
@@ -898,7 +900,7 @@ target: job:release_pipeline     # workspace-defined; declares authority: operat
    A through A's minted task (§11), so a hand-made task tagged `release` doesn't
    qualify. Enabling baselines the old `done` release tasks, and the dry run shows
    zero would-fire.
-2. Daniel runs `orbit automation grant release-on-prep-done`, which records the
+2. The owner runs `orbit automation grant release-on-prep-done`, which records the
    digest of the definition, `release_pipeline` and its activities.
 3. A's task reaches `done` at history position 40. The edge freezes observation
    revision `40`, the captured task fields, and `subject_freshness = 40`.
@@ -912,12 +914,12 @@ target: job:release_pipeline     # workspace-defined; declares authority: operat
    both entries are exempt under §7: current subject freshness is still 40, so
    `R` remains open. Reversing those two writes, or retrying their bookkeeping,
    gives the same result; neither recaptures revision 42 or changes `F`.
-5. With no other change, Daniel approves `R`. The fenced apply sees freshness 40
+5. With no other change, the owner approves `R`. The fenced apply sees freshness 40
    and the same current grant, definition and target. The answer's own history
    entry 43 is exempt too. It admits `release_pipeline` with the captured subject
-   under `condition:F:0`, attributed to Daniel. A retry or a second evaluator
+   under `condition:F:0`, attributed to the owner. A retry or a second evaluator
    resolves the same key.
-6. Alternatively, before answering, Daniel reopens the preparation task into
+6. Alternatively, before answering, the owner reopens the preparation task into
    `review` at entry 43. Subject freshness advances to 43; `R` is superseded and
    an approval attempt admits no job. Returning it to `done` at entry 44 advances
    freshness again, so `R` stays superseded. Its observation revision is still 40
@@ -926,7 +928,7 @@ target: job:release_pipeline     # workspace-defined; declares authority: operat
    the task remains `done` and `when` stays true, likewise advances freshness.
 7. An agent that edits the routine or the job makes the grant stale and supersedes
    the pending request, even without a task-history write. Revoking, expiring or
-   replacing the grant also supersedes it. Daniel must grant again for a future
+   replacing the grant also supersedes it. The owner must grant again for a future
    fire; no such change refreshes `R`.
 
 What is missing, and why B is phase 5:
@@ -934,7 +936,7 @@ What is missing, and why B is phase 5:
 - **No release job.** Orbit ships no `release_pipeline`. Version bumps, tags, the
   promotion to `main` and the release workflow are workspace steps from
   RELEASING.md, and they belong in a workspace-defined job, not Orbit core.
-- **Publishing stays manual.** The npm publish needs Daniel's OTP and is done by hand
+- **Publishing stays manual.** The npm publish needs the owner's OTP and is done by hand
   (RELEASING.md). At most, the job can prepare everything and stop before that step.
 - **New mechanisms.** The `authority` and `approval` job fields, the grant record and
   the `trigger_action` gate are all new.
@@ -1018,7 +1020,7 @@ trigger:
 target: job:media_ingest_pipeline    # workspace-defined
 ```
 
-- **Aggregate or per-file.** Daniel's `system.path["<dir>"].files == 1` is valid in a
+- **Aggregate or per-file.** The owner's `system.path["<dir>"].files == 1` is valid in a
   workspace or host condition, and it's useful for "the inbox has a backlog". It is
   lossy for "a file was added": two arrivals in one pass read as 2, and an add plus
   a remove read as no change. `scope: file` makes each file a subject, so
@@ -1263,14 +1265,14 @@ target: job:media_ingest_pipeline    # workspace-defined
 
 ### Resolved 2026-10-29
 
-Daniel's answers, folded into the sections named:
+The owner's answers, folded into the sections named:
 
 - **Task transitions:** pipeline-only, including under a grant; revisit only with a
   concrete use case (§6, Non-goals).
 - **Own tasks in aggregates:** yes, `board` leaves out the definition's own minted
-  tasks, with `board_includes_own` to opt back in. Daniel: likely useful mainly when
-  the board is empty and combined with other conditions, "e.g. when board is empty
-  and it has not triggered in the past n days", so the definition's `last_fired` and
+  tasks, with `board_includes_own` to opt back in. The owner: likely useful mainly when
+  the board is empty and combined with other conditions, for example when the board is empty
+  and the definition has not triggered in the past n days, so the definition's `last_fired` and
   `last_minted` are readable as `self` (§2, use case A).
 - **Host-level definitions:** they stay in the workspace's `.orbit/routines/` or
   `.orbit/auto_tasks/`, with a `hosts:` list; a listed follower evaluates only
@@ -1296,5 +1298,7 @@ Daniel's answers, folded into the sections named:
 - [ORB-20397] — exposed `self.last_succeeded_at` from accepted-result history to conditions.
 - [ORB-22676] — exposed `auto_tasks['<name>'].last_succeeded_at` to routine conditions.
 - [ORB-22844] — retired the `finding_unverified` and `pilot_warnings_held` trigger sources with their routines.
+- [ORB-31384] — upgraded the CEL evaluator from 0.15.0 to 0.16.1.
+- [ORB-42007] — displays `trigger.when` guards for delivery- and state-triggered routines in the dashboard.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -15,7 +15,8 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
-    ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only, operation_registry, required,
+    Redaction, ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only, operation_registry,
+    required,
 };
 
 /// The resident noun's shared declaration.
@@ -50,6 +51,7 @@ const ATTRIBUTION: &[ParamSpec] = &[mcp_only(
     "orchestrator",
     ParamType::String,
     "Orchestrator crew for this unmanaged session. Defaults to the session's configured orchestrator. Attribution only: it is recorded on a grant request as the relaying session and never grants authority.",
+    Redaction::None,
 )];
 
 const TASK_ID: ParamSpec = required(both(
@@ -58,6 +60,7 @@ const TASK_ID: ParamSpec = required(both(
     "The mandate's assignment task: a task tagged `resident` carrying a resident/mandate.json artifact.",
     CliArgKind::Positional,
     "The mandate's assignment task",
+    Redaction::None,
 ));
 
 /// `show` accepts a mandate task or a configured standing seat name.
@@ -67,6 +70,7 @@ const SHOW_TARGET: ParamSpec = required(both(
     "A mandate assignment task, or a configured standing seat name. A seat with no live mandate returns that empty-seat state (between_shifts, paused, stopped or fill_failed) and a null task_id.",
     CliArgKind::Positional,
     "Mandate task or configured seat name",
+    Redaction::None,
 ));
 
 /// `pause` and `resume` accept a seat name; the other actions need a mandate.
@@ -76,6 +80,7 @@ const CONTROL_TARGET: ParamSpec = required(both(
     "A mandate assignment task. Pause and resume also accept a configured standing seat name; stop, wake, takeover and release need the mandate task.",
     CliArgKind::Positional,
     "Mandate task, or a seat name for pause and resume",
+    Redaction::None,
 ));
 
 const GRANT_PARAMS: &[ParamSpec] = &[
@@ -86,6 +91,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         "Rights to add.",
         CliArgKind::flag("add"),
         "Right to add (repeatable)",
+        Redaction::None,
     ),
     both(
         "workspaces",
@@ -93,6 +99,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         "Workspaces to add to the authority's scope; each must be one the mandate lists. Widening.",
         CliArgKind::flag("add-workspace"),
         "Workspace to add to the authority scope, repeatable",
+        Redaction::None,
     ),
     both(
         "remove",
@@ -100,6 +107,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         "Rights to remove. Narrowing: open to any caller that can write the assignment.",
         CliArgKind::flag("remove"),
         "Right to remove (repeatable)",
+        Redaction::None,
     ),
     both(
         "drop_workspaces",
@@ -107,6 +115,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         "Workspaces to drop from the authority's scope. Narrowing.",
         CliArgKind::flag("drop-workspace"),
         "Workspace to drop from the scope, repeatable",
+        Redaction::None,
     ),
     both(
         "deadline",
@@ -114,6 +123,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         "A new RFC 3339 mandate deadline, earlier than the current one (or the first one). Narrowing: it rewrites the mandate's deadline. A later deadline is an ordinary mandate edit.",
         CliArgKind::flag("deadline"),
         "Shorten the mandate deadline to this RFC 3339 instant",
+        Redaction::None,
     ),
     free_text(both(
         "quote",
@@ -121,6 +131,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         "The human's words authorizing a widening, verbatim (at most 2000 characters). Required when a caller without operator authority asks to widen: the grant request carries it to the human unchanged.",
         CliArgKind::flag("quote"),
         "The human's words authorizing the widening, verbatim",
+        Redaction::None,
     )),
 ];
 
@@ -169,6 +180,7 @@ const LIST_PARAMS: &[ParamSpec] = &[both(
     "Include mandates whose assignment is done, archived or rejected.",
     CliArgKind::flag("all"),
     "Include ended mandates",
+    Redaction::None,
 )];
 
 const LIST: OperationSpec<ResidentVerb> = OperationSpec {
@@ -201,6 +213,7 @@ const CHECKPOINT_PARAMS: &[ParamSpec] = &[
         "Complete resident.checkpoint v1 JSON object (kind, schema=1, mandate, cycle, run_id, crew, recovery_of, wake, authority, actions, decisions, requests, notes, next_wake, continuity, outcome, probe). At most 64 KiB, 50 actions, 20 decisions and 600 note characters, where notes describe only this cycle's delta. Action keys are resident:<mandate>:<cycle>:<positive integer>.",
         CliArgKind::flag("record"),
         "Complete resident.checkpoint v1 JSON object",
+        Redaction::None,
     )),
 ];
 
@@ -211,6 +224,7 @@ const METRICS_PARAMS: &[ParamSpec] = &[
         "One mandate's assignment task. Without it, every resident mandate in the workspace is reported, with workspace totals.",
         CliArgKind::flag("mandate"),
         "Report only this mandate's assignment task",
+        Redaction::None,
     ),
     both(
         "since",
@@ -218,6 +232,7 @@ const METRICS_PARAMS: &[ParamSpec] = &[
         "Window start: a span such as 7d, 24h or 2w, or an RFC 3339 instant. Defaults to 30d.",
         CliArgKind::flag("since"),
         "Window: a span (7d, 24h, 2w) or an RFC 3339 instant (default 30d)",
+        Redaction::None,
     ),
     both(
         "baseline",
@@ -225,6 +240,7 @@ const METRICS_PARAMS: &[ParamSpec] = &[
         "An interactive orchestration assignment task for computing the same measures. Measures that cannot be derived from its history report not_derivable, never zero. Tasks in other workspaces are read via their owner; unreachable ones are listed in references.unreachable.",
         CliArgKind::flag("baseline"),
         "Compute the same measures for this interactive assignment task",
+        Redaction::None,
     ),
 ];
 
@@ -288,6 +304,7 @@ const DIGEST: OperationSpec<ResidentVerb> = OperationSpec {
             "Window start as a span (7d, 24h, 2w) or RFC 3339 instant; defaults to 14d.",
             CliArgKind::flag("since"),
             "Window start (default: 14d)",
+            Redaction::None,
         )],
         ATTRIBUTION,
     ],
@@ -309,6 +326,7 @@ const RELAY_PARAMS: &[ParamSpec] = &[
         "The human's words, verbatim (1-4000 characters). They reach the resident unchanged as a resident.answer comment; text that would need redaction (a secret or home path) is refused, never rewritten.",
         CliArgKind::flag("quote"),
         "The human's words, verbatim",
+        Redaction::None,
     )),
     required(both(
         "source",
@@ -316,6 +334,7 @@ const RELAY_PARAMS: &[ParamSpec] = &[
         "Where the words came from: {human, via, session?, said_at}. human names who said it, via the channel (chat, email, call), session the conversation it came from, said_at an RFC 3339 instant. No other fields.",
         CliArgKind::flag("source"),
         "Provenance JSON: {\"human\", \"via\", \"session\"?, \"said_at\"}",
+        Redaction::None,
     )),
     both(
         "request_id",
@@ -323,6 +342,7 @@ const RELAY_PARAMS: &[ParamSpec] = &[
         "The resident request or decision request this answers. A relayed answer is a direction: the human still answers the decision request itself.",
         CliArgKind::flag("request-id"),
         "Resident request or decision request this answers",
+        Redaction::None,
     ),
     both(
         "reverses",
@@ -330,6 +350,7 @@ const RELAY_PARAMS: &[ParamSpec] = &[
         "The resident decision id this direction reverses.",
         CliArgKind::flag("reverses"),
         "Resident decision id this direction reverses",
+        Redaction::None,
     ),
 ];
 
@@ -371,6 +392,7 @@ const CONTROL_PARAMS: &[ParamSpec] = &[
         "Mandate or seat control action (state rules: Orbit skill `references/manager-oversight.md`).",
         CliArgKind::Positional,
         "What to do",
+        Redaction::None,
     )),
     required(free_text(both(
         "reason",
@@ -378,6 +400,7 @@ const CONTROL_PARAMS: &[ParamSpec] = &[
         "Why. On a mandate, recorded in the assignment's history with the caller. When pause or resume names a seat and moves no live mandate, stored on the seat with the caller; the reply includes seat and the live task_id, or null when the seat is empty.",
         CliArgKind::flag("reason"),
         "Why; an empty-seat pause or resume stores this on the seat",
+        Redaction::None,
     ))),
     both(
         "status_request",
@@ -385,6 +408,7 @@ const CONTROL_PARAMS: &[ParamSpec] = &[
         "With wake: the cycle writes a checkpoint even when it has nothing else to do.",
         CliArgKind::flag("status-request"),
         "With wake: the cycle checkpoints even when idle",
+        Redaction::None,
     ),
     both(
         "by_session",
@@ -392,6 +416,7 @@ const CONTROL_PARAMS: &[ParamSpec] = &[
         "The session taking over or acting, recorded with the action.",
         CliArgKind::flag("by-session"),
         "Session taking over or acting",
+        Redaction::None,
     ),
 ];
 

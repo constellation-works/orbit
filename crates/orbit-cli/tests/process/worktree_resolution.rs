@@ -15,6 +15,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
+use crate::git_repo::SeededRepo;
+
 macro_rules! isolated {
     ($name:literal) => {
         #[cfg(unix)]
@@ -60,7 +62,7 @@ impl Fixture {
     }
 
     fn seed_repo(repo: &Path) {
-        crate::git_repo::SeededRepo::new(repo)
+        SeededRepo::new(repo)
             .host_default_branch()
             .readme("# orbit\n")
             .build();
@@ -263,7 +265,7 @@ impl Fixture {
                 "--description",
                 desc,
             ],
-            vec!["auto-task", "toggle", "candidate-probe", "on"],
+            vec!["auto-task", "enable", "candidate-probe"],
             vec![
                 "auto-task",
                 "recover",
@@ -1009,9 +1011,8 @@ fn auto_task_crud_from_linked_worktree_writes_definition_yaml_to_local_root() {
             "--workspace",
             &ws_id,
             "auto-task",
-            "toggle",
+            "disable",
             "worktree-crud",
-            "off",
         ],
     );
     let yaml = read_str(&wt_yaml);

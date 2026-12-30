@@ -4,7 +4,10 @@ use orbit_store::TaskV2Store;
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, ClaimInspection, ExecutionClaimPhase,
 };
-use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry, TaskStatus, reopening_hold_reason,
+    reopening_holds,
+};
 use orbit_types::workflow::handoff::{
     AcceptedHandoff, HandoffAuthorizationSource, HandoffDelivery, LandingAttempt,
     LandingAttemptState, LandingStartState, LandingStopEvidence,
@@ -16,7 +19,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::landing::settlement_hold_detail;
+use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task;
+use crate::app::task::HandoffReceipt;
 use crate::app::task::ensure_post_deploy_criteria_met;
 use crate::app::task::execution_claim_phase_label;
 use crate::app::task::external_merge::base_ci_scope::criteria_missing_scope;
@@ -33,6 +38,7 @@ use crate::app::task::external_merge::refusal::{
     MergeSettlementRefusalCode, hold_refusal_already_recorded,
 };
 use crate::app::task::unsettled_claim_reason;
+use crate::app::task::{TaskPublicationPort, TaskReviewPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::MergedPullRequest;
@@ -112,6 +118,8 @@ pub(in crate::app::task::external_merge) struct RevokedHandoff {
     /// A stopped authorized handoff needs independent candidate/head verification.
     pub(in crate::app::task::external_merge) candidate:
         Option<orbit_types::workflow::handoff::HandoffCandidate>,
+    /// What the owner accepted from the run, whatever became of its authority.
+    pub(in crate::app::task::external_merge) accepted: AcceptedHandoff,
     /// An operator approved this handoff and that authority still stands, so
     /// the shortfall it reported is accepted.
     pub(in crate::app::task::external_merge) operator_approved: bool,
@@ -141,7 +149,7 @@ impl RevokedHandoff {
         if self.candidate.is_some() {
             format!(
                 "its owner landing stopped: {}; its handoff still holds completion authority. \
-                 Resume it with the owner's Retry landing action, or give a reason and request \
+                 Resume it with the owner's Try landing again action, or give a reason and request \
                  key to `{}` (see `orbit task retry-handoff --help`)",
                 self.stopped_reason
                     .as_deref()
@@ -169,6 +177,8 @@ pub(in crate::app::task::external_merge) struct DeliveryLanding {
     pub(in crate::app::task::external_merge) merged: MergedPullRequest,
     pub(in crate::app::task::external_merge) owner_revision: Option<OwnerPublicationRevision>,
     pub(in crate::app::task::external_merge) replacement: Option<Replacement>,
+    /// The record of the failed run that handed this pull request over.
+    pub(in crate::app::task::external_merge) handoff: Option<HandoffReceipt>,
     /// The verified starting head (the published head, or the authenticated
     /// final candidate of an accepted complete review) when the pull request
     /// merged at a clean base refresh of that head rather than at the head.
@@ -184,6 +194,7 @@ impl DeliveryLanding {
             merged,
             owner_revision: None,
             replacement: None,
+            handoff: None,
             refreshed_from: None,
             manual_link: None,
         }
@@ -351,8 +362,9 @@ pub(in crate::app::task::external_merge) fn settlement_candidate(
 /// criterion owed to the merge does not refuse the candidate, nor does one
 /// owed to `pre_merge` evidence, nor does a hold that leaves one of them
 /// unrecorded, when `stage` is [`SettlementStage::PostMerge`]. Nor does a
-/// targeted settlement refuse what the merged head's checks decide for an
-/// interrupted completion or a linked delivery: the write reads them. A
+/// hold refuse what the merged head's checks decide where the write reads
+/// them: an interrupted completion or a preserved backlog delivery after the
+/// merge, an authenticated replacement, and a linked delivery in a targeted settlement. A
 /// [`SettlementStage::PreMerge`] selection refuses every hold, so a landing
 /// never merges an open pull request that leaves any criterion open. The
 /// write rechecks against the evidence it actually observed. A stopped
@@ -371,6 +383,11 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
             "it is '{}'; only a blocked, in-progress, review or backlog task with a preserved delivery settles",
             task.status
         ));
+    }
+    if task.status == TaskStatus::Review
+        && reopening_holds(&task::get_task_history(rt.stored(), &task.id).map_err(reason)?)
+    {
+        return Err(reopening_hold_reason(&task.id));
     }
     let backlog_delivery = if task.status == TaskStatus::Backlog {
         Some(backlog_delivery(rt, &task).map_err(reason)?)
@@ -417,10 +434,31 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
     // what those checks decide waits for that read. The sweep anticipates
     // nothing for a linked task: it already keeps a held one, below, until
     // that hold is recorded.
+    // A replacement is only a possibility at this point. The merge and its
+    // current publication/review authority are verified before any write.
+    // Reading that merge is what fetches a reviewed head this checkout lacks,
+    // so selection must not require the head's objects.
+    let replacement = stage != SettlementStage::PreMerge
+        && revoked.is_none()
+        && backlog_delivery.is_none()
+        && !interrupted_completion
+        && TaskJob(rt)
+            .stopped_publication_identity(&task)
+            .ok()
+            .flatten()
+            .is_some_and(|proof| {
+                proof.replaced_head.is_some()
+                    || TaskReview(rt)
+                        .recorded_review_candidate(&task, &proof)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|cert| cert.final_candidate.commit != proof.head)
+            });
+    let reads_after_merge = interrupted_completion || backlog_delivery.is_some() || replacement;
     let reads_merged_checks = match stage {
         SettlementStage::PreMerge => false,
-        SettlementStage::PostMerge => interrupted_completion || matches!(linked, Ok(Some(_))),
-        SettlementStage::PostMergeSweep => interrupted_completion,
+        SettlementStage::PostMerge => reads_after_merge || matches!(linked, Ok(Some(_))),
+        SettlementStage::PostMergeSweep => reads_after_merge,
     };
     if reads_merged_checks {
         anticipated.extend(anticipated_landing_evidence(
@@ -702,7 +740,7 @@ fn refresh_handoff_with_claims(
     }
     let retry_command = stopped_retry_command(rt, &accepted, attempt.as_ref());
     let operator_approved = operator_approved(rt, &accepted);
-    let candidate = accepted.handoff.candidate;
+    let candidate = accepted.handoff.candidate.clone();
     let HandoffDelivery::PullRequest { number } = candidate.delivery else {
         return Err(format!(
             "{unsettled}: its handoff delivered no pull request"
@@ -710,10 +748,11 @@ fn refresh_handoff_with_claims(
     };
     Ok(Some(RevokedHandoff {
         claim_id: claim.claim.claim_id,
-        handoff_id: accepted.handoff_id,
+        handoff_id: accepted.handoff_id.clone(),
         pull_request: number,
         landing_branch: candidate.landing_branch.clone(),
-        candidate: (authority == Some(LandingStartState::Pending)).then_some(candidate),
+        candidate: (authority == Some(LandingStartState::Pending)).then(|| candidate.clone()),
+        accepted,
         operator_approved,
         stopped_reason: None,
         retry_command,
@@ -787,7 +826,7 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
     }
     let retry_command = stopped_retry_command(rt, &accepted, attempt.as_ref());
     let operator_approved = operator_approved(rt, &accepted);
-    let candidate = accepted.handoff.candidate;
+    let candidate = accepted.handoff.candidate.clone();
     let HandoffDelivery::PullRequest { number } = candidate.delivery else {
         return Err(format!(
             "{unsettled}: its revoked handoff delivered no pull request; recover the claim \
@@ -798,10 +837,11 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
     };
     Ok(Some(RevokedHandoff {
         claim_id: claim.claim.claim_id,
-        handoff_id: accepted.handoff_id,
+        handoff_id: accepted.handoff_id.clone(),
         pull_request: number,
         landing_branch: candidate.landing_branch.clone(),
-        candidate: (authority == Some(LandingStartState::Pending)).then_some(candidate),
+        candidate: (authority == Some(LandingStartState::Pending)).then(|| candidate.clone()),
+        accepted,
         operator_approved,
         stopped_reason: (authority == Some(LandingStartState::Pending))
             .then(|| attempt.and_then(|attempt| attempt.evidence))
@@ -816,7 +856,7 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
 
 /// Whether the handoff's standing completion authority is an operator's own
 /// approval. Absent, revoked or unreadable authority is not.
-fn operator_approved(rt: &Stored, accepted: &AcceptedHandoff) -> bool {
+pub(crate) fn operator_approved(rt: &Stored, accepted: &AcceptedHandoff) -> bool {
     rt.stores()
         .task_coordination()
         .current_landing_authorization(accepted)

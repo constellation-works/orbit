@@ -49,6 +49,7 @@ const APPROVE_ALLOWED_FIELDS: &[&str] = &[
     "id",
     "note",
     "comment",
+    "lands_nothing",
     "model",
     "workspace",
     "fields",
@@ -278,8 +279,30 @@ pub(in crate::app::task) fn update(
         && !optional_bool_alias(input, &["repilot"])?.unwrap_or(false)
     {
         let id = required_string(input, &["id"], "id")?;
+        let snapshot = if accept_shortfall.is_none() {
+            Some(task::get_task(runtime.stored(), &id)?)
+        } else {
+            None
+        };
+        let landing = if accept_shortfall.is_none() {
+            Some(task::what_landed::observe_for_done(
+                runtime,
+                &id,
+                Some(TaskStatus::Done),
+            )?)
+        } else {
+            None
+        };
         return task::with_task_write_locked(runtime.stored(), &id, || {
             let current = task::get_task(runtime.stored(), &id)?;
+            if snapshot
+                .as_ref()
+                .is_some_and(|observed| observed != &current)
+            {
+                return Err(OrbitError::InvalidInput(format!(
+                    "task {id} changed while landing was observed; try again"
+                )));
+            }
             let landed_commit = |task_id: &str| TaskResident(runtime).landed_task_commit(task_id);
             let Some(record) = ticket.task_done_audit(
                 runtime.stored(),
@@ -288,7 +311,7 @@ pub(in crate::app::task) fn update(
                 &landed_commit,
             )?
             else {
-                return update_tool_task(runtime, caller, input, operator);
+                return update_without_repilot(runtime, caller, input, operator, landing);
             };
             // The locked audit admitted the acceptance: the update records it
             // beside its comment.
@@ -400,7 +423,7 @@ fn update_tool_task(
     operator: bool,
 ) -> Result<TaskWriteOutput, OrbitError> {
     if !optional_bool_alias(input, &["repilot"])?.unwrap_or(false) {
-        return update_without_repilot(runtime, caller, input, operator);
+        return update_without_repilot(runtime, caller, input, operator, None);
     }
     runtime
         .stored()
@@ -460,7 +483,7 @@ fn update_tool_task(
             let caller = caller
                 .take()
                 .ok_or_else(|| OrbitError::Execution("repilot update repeated its write".into()))?;
-            let written = update_without_repilot(runtime, caller, input, operator)?;
+            let written = update_without_repilot(runtime, caller, input, operator, None)?;
             if !defer_to_next_pass {
                 job.request_explicit_task_pilot(&id, None, trigger.clone(), Default::default())
                     .map_err(|error| {
@@ -495,10 +518,19 @@ fn update_without_repilot(
     caller: ToolCaller<'_>,
     input: &Value,
     operator: bool,
+    observed_landing: Option<Option<task::what_landed::TaskLanding>>,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let manual_delivery = manual_delivery_bind(runtime, caller.session_context, input)?;
     if let Some(options) = cli_options(input, UPDATE_CLI_OPTIONS)? {
-        return cli_update(runtime, caller, input, options, manual_delivery, operator);
+        return cli_update(
+            runtime,
+            caller,
+            input,
+            options,
+            manual_delivery,
+            operator,
+            observed_landing,
+        );
     }
     let origin = runtime.stored().artifact_origin(caller.session_context);
     let ToolCaller {
@@ -537,6 +569,7 @@ fn update_without_repilot(
             reject_fields_for_approval_transition(input)?;
         }
         if starts_work(current.status, target, input, operator)? {
+            reject_lands_nothing_for_start(input)?;
             if manual_delivery.is_some() {
                 return Err(OrbitError::InvalidInput(format!(
                     "task '{id}' cannot link a manually opened pull request in the write that \
@@ -584,8 +617,12 @@ fn update_without_repilot(
         model,
         operator,
     };
-    let written =
-        task::update_task_screened_for_tool(runtime, &id, params, &screen, identity, note)?;
+    let written = match observed_landing {
+        Some(landing) => task::screened::update_task_screened_for_tool_observed(
+            runtime, &id, params, &screen, identity, note, landing,
+        )?,
+        None => task::update_task_screened_for_tool(runtime, &id, params, &screen, identity, note)?,
+    };
     screened_write_response(runtime, &written, response_fields.as_ref())
 }
 
@@ -600,6 +637,7 @@ fn cli_update(
     options: &Value,
     manual_delivery: Option<task::ManualDeliveryBind>,
     operator: bool,
+    observed_landing: Option<Option<task::what_landed::TaskLanding>>,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let ToolCaller {
         agent,
@@ -622,6 +660,7 @@ fn cli_update(
             &id,
             note,
             optional_string(input, "comment")?,
+            optional_string(input, "lands_nothing")?,
             identity,
         )?;
         return screened_write_response(runtime, &written, response_fields.as_ref());
@@ -641,7 +680,7 @@ fn cli_update(
             ..Default::default()
         },
     )?;
-    let written = task::update_task_screened_with_note(
+    let written = task::screened::update_task_screened_with_note_observed(
         runtime,
         &id,
         assembled.params,
@@ -653,37 +692,53 @@ fn cli_update(
         ),
         assembled.authority,
         identity,
-        note,
+        (note, observed_landing),
     )?;
     screened_write_response(runtime, &written, response_fields.as_ref())
 }
 
 /// The manual delivery link an update states with `delivery_pr` and
-/// `delivery_head` together. The link states no base: the pull request must
-/// target the task's own delivery branch.
+/// `delivery_head` together, and `delivery_reading` when there is one. The
+/// link states no base: the pull request must target the task's own delivery
+/// branch.
 ///
 /// Stating any of them is the governed link operation. The caller is admitted
 /// here against its session and the process envelope, after the tool
 /// chokepoint's floor, so the one decision is recorded and the link carries
-/// how its writer held operator authority.
+/// how its writer was admitted: as an operator, or as an agent session the
+/// host's `machine.delivery.agent_link` setting lets link.
 fn manual_delivery_bind(
     runtime: &Run,
     session: &orbit_types::tool::ToolSessionContext,
     input: &Value,
 ) -> Result<Option<task::ManualDeliveryBind>, OrbitError> {
     let stated = |field: &str| input.get(field).is_some_and(|value| !value.is_null());
-    if !["delivery_pr", "delivery_head"].into_iter().any(stated) {
+    if !["delivery_pr", "delivery_head", "delivery_reading"]
+        .into_iter()
+        .any(stated)
+    {
         return Ok(None);
     }
-    let authorizer = runtime
-        .stored()
-        .admit_operator_operation(TASK_LINK_DELIVERY_OPERATION_ID, session)
-        .map_err(|error| match error {
-            OrbitError::CapabilityDenied(message) => {
-                OrbitError::CapabilityDenied(format!("{message} {TASK_LINK_DELIVERY_REMEDY}"))
-            }
-            other => other,
-        })?;
+    let actor = task::current_task_write_provenance().and_then(|write| write.actor);
+    let by_setting = match actor.as_deref() {
+        Some(actor) => runtime
+            .host()
+            .admit_delivery_link_by_setting(session, actor)?,
+        None => false,
+    };
+    let operator = (!by_setting)
+        .then(|| {
+            runtime
+                .stored()
+                .admit_operator_operation(TASK_LINK_DELIVERY_OPERATION_ID, session)
+                .map_err(|error| match error {
+                    OrbitError::CapabilityDenied(message) => OrbitError::CapabilityDenied(format!(
+                        "{message} {TASK_LINK_DELIVERY_REMEDY}"
+                    )),
+                    other => other,
+                })
+        })
+        .transpose()?;
     let pull_request = input
         .get("delivery_pr")
         .filter(|value| !value.is_null())
@@ -695,17 +750,28 @@ fn manual_delivery_bind(
             })
         })
         .transpose()?;
-    match (pull_request, optional_string(input, "delivery_head")?) {
-        (Some(pull_request), Some(head_sha)) => {
-            task::ManualDeliveryBind::admitted(pull_request, head_sha, authorizer.provenance)
-                .map(Some)
-        }
-        _ => Err(OrbitError::InvalidInput(
+    let (Some(pull_request), Some(head_sha)) =
+        (pull_request, optional_string(input, "delivery_head")?)
+    else {
+        return Err(OrbitError::InvalidInput(
             "linking a manually opened pull request takes `delivery_pr` and `delivery_head` \
              together (`--delivery-pr <number> --delivery-head <commit>`)"
                 .to_string(),
-        )),
-    }
+        ));
+    };
+    let bind = match operator {
+        Some(authorizer) => {
+            task::ManualDeliveryBind::admitted(pull_request, head_sha, authorizer.provenance)?
+        }
+        None => task::ManualDeliveryBind::agent_session(
+            pull_request,
+            head_sha,
+            session.remote_caller_machine_id().map(str::to_string),
+        ),
+    };
+    Ok(Some(
+        bind.with_reading(optional_string(input, "delivery_reading")?),
+    ))
 }
 
 fn reject_fields_for_approve(input: &Value) -> Result<(), OrbitError> {
@@ -771,4 +837,14 @@ fn reject_fields_for_approval_transition(input: &Value) -> Result<(), OrbitError
         "status 'backlog' on a proposed task runs the guarded approval transition and cannot be combined with field edits: {}",
         extras.join(", ")
     )))
+}
+
+fn reject_lands_nothing_for_start(input: &Value) -> Result<(), OrbitError> {
+    if update_object_fields(input)?.contains_key("lands_nothing") {
+        return Err(OrbitError::InvalidInput(
+            "`lands_nothing` is only valid when closing a task in review as done; remove it from a start request"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }

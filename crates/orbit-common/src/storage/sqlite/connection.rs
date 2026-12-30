@@ -17,6 +17,7 @@ use super::hardening::{
 use super::header::{database_uses_wal, try_lock_shared};
 use super::pragma;
 use super::sqlite_busy_timeout_ms;
+use crate::fs::io as fs_io;
 use crate::{OrbitError, StorageLayer};
 
 /// Bytes in a WAL file header. A `-wal` of at most this size carries no
@@ -109,7 +110,7 @@ pub fn open_private(path: &Path) -> Result<OpenedConnection, OrbitError> {
     // SQLite opens them by path.
     harden_sqlite_files(&path)?;
 
-    let connection = Connection::open_with_flags(
+    let mut connection = Connection::open_with_flags(
         &path,
         OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
@@ -117,6 +118,8 @@ pub fn open_private(path: &Path) -> Result<OpenedConnection, OrbitError> {
             | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )
     .map_err(|error| sqlite_operation_error(Some(&path), "cannot open SQLite database", &error))?;
+    super::configure_busy_handler(&mut connection)
+        .map_err(|error| sqlite_operation_error(Some(&path), "set busy handler", &error))?;
     let pragmas = apply_default_pragmas_for_path(&connection, &path)?;
     if pragmas.write_denied || filesystem_is_read_only(&path)? {
         drop(connection);
@@ -169,19 +172,20 @@ fn open_private_read_only(
 ///   [`sqlite_synchronous`](crate::fs::io::sqlite_synchronous), which is
 ///   `OFF` in a relaxed test run.
 pub fn apply_default_pragmas(conn: &Connection) -> Result<PragmaOutcome, OrbitError> {
-    apply_default_pragmas_inner(conn, None)
+    apply_default_pragmas_inner(conn, None, true)
 }
 
 pub(super) fn apply_default_pragmas_for_path(
     conn: &Connection,
     path: &Path,
 ) -> Result<PragmaOutcome, OrbitError> {
-    apply_default_pragmas_inner(conn, Some(path))
+    apply_default_pragmas_inner(conn, Some(path), false)
 }
 
 fn apply_default_pragmas_inner(
     conn: &Connection,
     path: Option<&Path>,
+    set_busy_timeout: bool,
 ) -> Result<PragmaOutcome, OrbitError> {
     // Before WAL setup, so a temp file created while selecting the journal
     // mode does not depend on a writable temp directory.
@@ -201,15 +205,13 @@ fn apply_default_pragmas_inner(
     }
     let (journal_mode, wal_write_denied) = request_wal_journal_mode(conn, path);
     write_denied |= wal_write_denied;
-    pragma::set(conn, "busy_timeout", &sqlite_busy_timeout_ms())
-        .map_err(|error| sqlite_operation_error(path, "set busy_timeout", &error))?;
+    if set_busy_timeout {
+        pragma::set(conn, "busy_timeout", &sqlite_busy_timeout_ms())
+            .map_err(|error| sqlite_operation_error(path, "set busy_timeout", &error))?;
+    }
     pragma::set(conn, "foreign_keys", &"ON")
         .map_err(|error| sqlite_operation_error(path, "enable foreign keys", &error))?;
-    if let Err(error) = pragma::set(
-        conn,
-        "synchronous",
-        &crate::fs::io::sqlite_synchronous("NORMAL"),
-    ) {
+    if let Err(error) = pragma::set(conn, "synchronous", &fs_io::sqlite_synchronous("NORMAL")) {
         let mapped = sqlite_operation_error(path, "set synchronous=NORMAL", &error);
         if mapped.is_readonly_or_access_failure() {
             write_denied = true;
@@ -298,8 +300,10 @@ pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
         })?;
 
     if currency == ObservationCurrency::MainFileOnly {
+        // Its own target so the CLI keeps it off stderr by default: a healthy
+        // inspection prints only its report, while the JSONL feed still records it.
         tracing::warn!(
-            target: "orbit.common.sqlite",
+            target: "orbit.common.sqlite.observation",
             path = %path.display(),
             "no wal-index is published alongside the database; reading its main file alone, which \
              will not show commits made from writable storage after this open"
@@ -605,7 +609,7 @@ pub fn filesystem_is_read_only(path: &Path) -> Result<bool, OrbitError> {
         let error = std::io::Error::last_os_error();
         return Err(OrbitError::storage(
             StorageLayer::Store,
-            crate::fs::io::is_readonly_or_access_error(&error),
+            fs_io::is_readonly_or_access_error(&error),
             format!(
                 "cannot inspect SQLite filesystem for '{}': {error}",
                 path.to_string_lossy(),

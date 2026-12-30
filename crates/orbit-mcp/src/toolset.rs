@@ -166,7 +166,10 @@ impl McpHost for ToolsetFilteredHost {
             ));
         }
         if let Some((canonical, rules)) = surface.per_action.get(name) {
-            let action = input.get(TOOL_ACTION_FIELD).and_then(Value::as_str);
+            let action = input
+                .get(TOOL_ACTION_FIELD)
+                .and_then(Value::as_str)
+                .map(str::trim);
             if !self.selection.enables_call(rules, canonical, action) {
                 return Err(toolset_not_enabled(
                     canonical,

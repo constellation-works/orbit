@@ -275,41 +275,88 @@ function poolTags(values) {
   }));
 }
 // A table, or a list of tables, as key/value lines; past three the rest sit
-// behind an "N more" toggle whose state survives a re-render.
+// behind an "N more" toggle whose state survives a re-render. A list field
+// inside a rule (completion.hold `paths`) is capped the same way.
 const MAX_VALUE_LINES = 3;
-function valueLines(row, lines) {
-  const list = el('dl', { class: 'settings-kv' });
+const MAX_LIST_ITEMS = 3;
+// Hides `nodes` until opened. `id` keys the open state across re-renders;
+// `owner` tells apart the accessible names of a row's several toggles.
+function moreToggle(id, nodes, closedText, openText, owner = null) {
+  const more = el('button', { class: 'settings-more' }); more.type = 'button';
+  const sync = () => {
+    const open = expandedValues.has(id);
+    for (const node of nodes) node.hidden = !open;
+    more.textContent = open ? openText : closedText;
+    if (owner) more.setAttribute('aria-label', `${more.textContent} in ${owner}`);
+    more.setAttribute('aria-expanded', String(open));
+  };
+  more.addEventListener('click', () => {
+    if (!expandedValues.delete(id)) expandedValues.add(id);
+    sync();
+  });
+  sync();
+  return more;
+}
+function valueLines(row, lines, cls = '') {
+  const list = el('dl', { class: `settings-kv${cls}` });
   const extra = [];
-  lines.forEach(([name, text], index) => {
-    const pair = [el('dt', { text: name }), el('dd', { text })];
+  lines.forEach(([name, value], index) => {
+    const pair = [el('dt', { text: name }), Array.isArray(value) ? el('dd', {}, value) : el('dd', { text: value })];
     if (index >= MAX_VALUE_LINES) extra.push(...pair);
     list.append(...pair);
   });
   if (!extra.length) return [list];
-  const more = el('button', { class: 'settings-more' }); more.type = 'button';
-  const sync = () => {
-    const open = expandedValues.has(row.key);
-    for (const node of extra) node.hidden = !open;
-    more.textContent = open ? 'Show fewer' : `${extra.length / 2} more`;
-    more.setAttribute('aria-expanded', String(open));
-  };
-  more.addEventListener('click', () => {
-    if (!expandedValues.delete(row.key)) expandedValues.add(row.key);
-    sync();
-  });
-  sync();
-  return [list, more];
+  return [list, moreToggle(row.key, extra, `${extra.length / 2} more`, 'Show fewer')];
 }
-function tableEntryLine(entry, index) {
-  if (!isObject(entry) || Array.isArray(entry)) return [String(index + 1), display(entry)];
-  const { name, ...rest } = entry;
-  return typeof name === 'string' && name ? [name, display(rest)] : [String(index + 1), display(entry)];
+function isStringList(v) {
+  return Array.isArray(v) && v.length > 1 && v.every((item) => typeof item === 'string');
+}
+// A path wider than its column wraps after a `/`; `<wbr>` adds no characters.
+function pathSegments(text) {
+  return text.split(/(?<=\/)/).flatMap((part) => (part.endsWith('/') ? [part, el('wbr')] : [part]));
+}
+// One rule's fields, a line each. A list takes a line per item so neighbours
+// stay apart, and the items past the cap share the rule's one toggle.
+function ruleFields(id, owner, leaves) {
+  const hidden = [];
+  const cut = [];
+  const nodes = leaves.map(([field, value]) => {
+    if (!isStringList(value)) return el('div', {}, [`${field}: `, ...pathSegments(display(value))]);
+    const items = value.map((item) => el('li', {}, pathSegments(item)));
+    // A toggle for a single item would take the line it saves.
+    if (items.length > MAX_LIST_ITEMS + 1) {
+      hidden.push(...items.slice(MAX_LIST_ITEMS));
+      cut.push(field);
+    }
+    return el('div', {}, [`${field}:`, el('ul', { class: 'settings-items' }, items)]);
+  });
+  if (hidden.length) {
+    const what = cut.length === 1 ? cut[0] : 'entries';
+    nodes.push(moreToggle(id, hidden, `${hidden.length} more ${what}`, `Show fewer ${what}`, owner));
+  }
+  return nodes;
+}
+function tableListLines(row) {
+  // Rules that hold a list are laid out a field per line, each name above its
+  // fields so the items get the column's full width. Others stay one line each.
+  const stacked = row.value.some((entry) => isObject(entry) && tableLeaves(entry).some(([, leaf]) => isStringList(leaf)));
+  const lines = row.value.map((entry, index) => {
+    const position = String(index + 1);
+    if (!isObject(entry) || Array.isArray(entry)) return [position, display(entry)];
+    const { name, ...rest } = entry;
+    const named = typeof name === 'string' && name;
+    const label = named ? name : position;
+    const fields = named ? rest : entry;
+    const leaves = stacked ? tableLeaves(fields) : [];
+    return [label, leaves.length ? ruleFields(`${row.key}:${position}`, named ? name : `rule ${position}`, leaves) : display(fields)];
+  });
+  return valueLines(row, lines, stacked ? ' stacked' : '');
 }
 function valueNodes(row) {
   const v = row.value;
   if (!hasValue(v)) return [el('div', { class: 'settings-value none', text: '—' })];
   if (Array.isArray(v)) {
-    if (v.some(isObject)) return valueLines(row, v.map(tableEntryLine));
+    if (v.some(isObject)) return tableListLines(row);
     return [/crews$|purpose_crews/.test(row.key) ? poolTags(v) : tagsNode(v.map((entry) => [String(entry)]))];
   }
   if (typeof v === 'object') return valueLines(row, tableLeaves(v).map(([path, leaf]) => [path, display(leaf)]));
@@ -317,15 +364,28 @@ function valueNodes(row) {
 }
 // A mark between two choices closes its line, so a wrapped one starts with a word.
 const barsCloseLines = (summary) => String(summary).replaceAll(' | ', '\u00a0| ');
+// A list of rules holds objects. It is never printed on the row.
+const isRuleList = (v) => Array.isArray(v) && v.some(isObject);
+// An overridden list of rules is counted, not printed: it would run as long
+// as the value above it. The editor lists every layer in full.
+function metaValue(v) {
+  if (!isRuleList(v)) return el('span', { class: 'mono', text: display(v) });
+  return `${v.length} ${v.length === 1 ? 'entry' : 'entries'}`;
+}
 /// The muted line under a value: what the key accepts [ORB-22809], then the
 /// value it overrides or falls back to, when there is one.
 function valueMeta(row) {
   const parts = [];
   const a = row.allowed;
   if (a?.summary) parts.push([el('span', { class: a.kind === 'format' ? '' : 'mono', title: `Accepts: ${a.summary}`, text: barsCloseLines(a.summary) })]);
-  const lower = (row.shadowed_by || []).map((s) => (s.note ? [s.note] : [`${settingsLayerLabel(s.layer)}: `, el('span', { class: 'mono', text: display(s.value) })]));
+  // A rule list is counted whatever note came with it: an older server sends the rules inline.
+  // Only an override shadows a rule list, so it reads as the server's own note.
+  const lower = (row.shadowed_by || []).map((s) => {
+    if (s.note && !isRuleList(s.value)) return [s.note];
+    return isRuleList(s.value) ? [`overrides ${s.layer}: `, metaValue(s.value)] : [`${settingsLayerLabel(s.layer)}: `, metaValue(s.value)];
+  });
   if (!lower.length && row.state === 'set' && row.fallback && hasValue(row.fallback.value)) {
-    lower.push([`${settingsLayerLabel(row.fallback.layer)}: `, el('span', { class: 'mono', text: display(row.fallback.value) })]);
+    lower.push([`${settingsLayerLabel(row.fallback.layer)}: `, metaValue(row.fallback.value)]);
   }
   parts.push(...lower);
   if (!parts.length) return null;

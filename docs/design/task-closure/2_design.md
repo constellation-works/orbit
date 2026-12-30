@@ -2,7 +2,7 @@
 title: Task Closure — Design
 owner: claude
 created_date: 2026-12-23
-updated_date: 2026-12-24
+updated_date: 2026-12-28
 last_validated: 2026-12-24
 status: Accepted
 feature: task-closure
@@ -166,6 +166,29 @@ A pull request built by hand has none, so the owner answers the same question el
 this design the rules are decided on the diff of the pull request that closes the task, as
 `pr_complete` decides them for a run.
 
+**A merge by hand releases no hold.** A merge made outside Orbit is not an approval. The task
+stays open after it while an operator decision is open, while a completion hold is recorded, or
+while a `completion.hold` rule matches the merged diff, whether a run delivered the pull request,
+a claim since released or recovered did, or nothing Orbit ran did. A blocked task's triage
+question is the one decision that does not count: it asks how to get the task going again, which
+the merge answers. The write that closes the task
+asks all three, so no route without a handoff passes them by. A follower's stopped or revoked
+handoff is held the same way on its accepted diff, whether or not its report owes anything. The
+operator's standing approval of the handoff releases the recorded hold and the rules, except that
+a rule still holds an approved handoff that owes something. An approval given or withdrawn while
+the merge is read refuses that pass. The owner landing job asks the same before it completes a
+delivery somebody else merged or landed, and asks the decision and the recorded hold again right
+before a merge or fast-forward of its own. The land tool and owner auto-landing ask all three
+before they send a merge, for every task the delivery run carried
+([review settings](../../config/11-review.md#holds-on-other-routes)).
+
+**What the linked route asks.** A link the operator makes themself, in their own name, names a
+head and is their approval of it, written before or after the merge. So it answers a matching
+rule. It does not answer a recorded hold or an open decision. A link an agent writes answers none
+of the three, whether it comes from a session the host serves with operator authority or from one
+`machine.delivery.agent_link` admits. Such a task waits for the operator's approval, as does one
+whose link records no actor, which is nobody's.
+
 **An approval names what was read.** Between the first reading and the merge the head changed in
 about 14 of the first 23 hand-built tasks (the landing session's estimate): findings were
 repaired and the base was merged in. It never changed between the last reading and the merge. So
@@ -175,16 +198,22 @@ head must be the linked head itself, as today, and a refresh after the link need
 before the merge.
 
 **A link moves only by an act.** A second link replaces the first, and both stay on record. A
-link from inside a run is refused, so no run approves its own work.
+session's link never replaces an operator's: an operator's link is the operator's approval of a
+head, and a session's link is no approval, so replacing it would take the operator's approval
+back on a session's word. For the same reason an agent's link from a served session changes
+nothing when it names the head the operator linked themself. A session replaces a session's link, and the operator replaces
+either. A link from inside a run is refused, so no run approves its own work.
 
 **What a link by a session is not.** Today a link gives no right to merge and is no review.
 That stays. A session's link does not count:
 
 - in place of a review, where the workspace reviews before the pull request or before landing,
   where the task carries the tag that asks for a security review, or where its run was admitted
-  under review. The doubt is `approval_insufficient`, and Orbit's certificate for that head or
-  the operator's own approval ends it. On the owner host no workspace reviews by timing today
-  (the second reader's reading), so this holds none of the listed tasks;
+  under review. The doubt is `approval_insufficient`. In step 1 only Orbit's certificate for
+  that head meets a required review when a merge settles the task; the operator may separately
+  approve a task that is in review, and an approval of one head that settlement reads is step 3.
+  On the owner host no workspace reviews by timing today (the second reader's reading), so this
+  holds none of the listed tasks;
 - over a hold rule that matches the diff, a hold recorded on the task, or an open decision;
 - over a delivery Orbit recorded itself: a session cannot name another head for a task whose
   run published one;
@@ -221,7 +250,9 @@ Three states are not doubts and write nothing to the task's history:
 - A run of the task's own is still at work. It closes the task.
 
 A forge that cannot be read is a failure of the pass and is retried. It says nothing about the
-task.
+task. The same holds for anything a session's link is held to that cannot be read just now: the
+pull request's commits, the task's records, its review certificate. A diff that was fetched and
+still cannot be listed is a doubt instead: a `paths` rule holds on it, as it does for a run.
 
 **Which task a merge may close.** One that waits for its delivery. For a linked pull request
 that is a task in progress, in review or blocked, as today. Every other route keeps the

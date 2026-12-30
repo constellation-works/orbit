@@ -24,6 +24,7 @@ impl RunHost {
             .prefix("obr")
             .tempdir_in("/tmp")
             .expect("tempdir");
+        orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
         let home = root.path().join("home");
         let work = root.path().join("work");
         std::fs::create_dir_all(&home).expect("create home");
@@ -719,6 +720,14 @@ fn every_state_changing_command_with_a_tool_names_only_agent_callable_tools_and_
     collect_noun_write_commands(&resident::RESIDENT, &mut commands);
     collect_noun_write_commands(&search::SEARCH, &mut commands);
     collect_noun_write_commands(&task::TASK, &mut commands);
+    // Two commands over one tool, so its spec names neither.
+    for state in ["enable", "disable"] {
+        commands.push(WalkedWriteCommand {
+            tool_name: "orbit.auto_task.toggle",
+            typed_path: format!("orbit auto-task {state}"),
+            argv: ["auto-task", state, "value"].map(String::from).to_vec(),
+        });
+    }
     // Hand-written command carrying a tool in `BesideRunBroker::Refused`.
     commands.push(WalkedWriteCommand {
         tool_name: "orbit.config.set",
@@ -885,6 +894,13 @@ fn every_state_changing_command_with_a_tool_names_only_agent_callable_tools_and_
                 }
             }
         }
+        if entry.tool_name == "orbit.auto_task.toggle" {
+            assert!(
+                stderr.contains("no tool call does the same"),
+                "`{}` must use no-tool refusal: {stderr}",
+                entry.typed_path
+            );
+        }
         refused_stderr_by_tool.insert(entry.tool_name, stderr);
     }
 
@@ -901,10 +917,6 @@ fn every_state_changing_command_with_a_tool_names_only_agent_callable_tools_and_
             "`orbit task locks list` changes state (listing releases expired reservations)"
         ),
         "task locks list must spell the nested command and explain why it writes: {locks_list}"
-    );
-    assert!(
-        refused_stderr_by_tool["orbit.auto_task.toggle"].contains("no tool call does the same"),
-        "auto-task toggle must use no-tool refusal"
     );
     assert!(
         refused_stderr_by_tool["orbit.friction.resolve"].contains("no tool call does the same"),

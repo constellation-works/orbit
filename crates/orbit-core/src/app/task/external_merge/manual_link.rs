@@ -1,4 +1,4 @@
-//! An operator's link from a task to a pull request opened by hand.
+//! A link from a task to a pull request opened by hand.
 //!
 //! Orbit settles a task from a merged pull request only when it can prove the
 //! pull request is the task's delivery. A pull request opened by hand carries
@@ -11,13 +11,16 @@
 //! tool chokepoint and the update handler admit only a caller holding
 //! operator capability: the operator's own command, or a session the
 //! operator served with operator authority, which is how a captain links the
-//! delivery it hands off. An agent's own session, a managed run and
-//! automation hold no such capability, and no label or text confers it.
+//! delivery it hands off. A managed run and automation hold no such
+//! capability, and no label or text confers it. One setting widens who may
+//! write: with `machine.delivery.agent_link` on, an identified agent session
+//! links too, and its link is held to more at settlement
+//! ([`session_link`](super::session_link)).
 //!
 //! The link is one [`MANUAL_DELIVERY_LINKED_EVENT`] history entry whose note
 //! is a [`ManualDeliveryLink`]. It binds the workspace, repository, pull
 //! request, head and base, the run the task was bound to (or that it had
-//! none) and how its writer held operator authority; the entry itself names
+//! none) and how its writer was admitted; the entry itself names
 //! the writer. A task mention, a URL, a branch name or any other free text
 //! links nothing. The link gives no authority to merge and is no review:
 //! settlement only follows a merge the forge reports, after it matches every
@@ -39,6 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use super::candidate::{DeliveryLanding, delivery_target_branch};
 use super::refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError};
+use super::session_link::{self, SessionLink};
 use crate::app::port::{TaskJob, TaskWorkspaceAuto};
 use crate::app::task::{self, TaskPublicationPort, TaskUpdateParams, TaskWorkspaceAutoPort};
 use crate::runtime::Run;
@@ -67,6 +71,9 @@ pub(super) enum ManualLinkAuthority {
     OperatorOverride,
     /// A session the operator served with operator authority.
     OperatorSession,
+    /// An identified agent session this host's
+    /// `machine.delivery.agent_link` setting admits.
+    AgentSession,
 }
 
 impl ManualLinkAuthority {
@@ -75,20 +82,30 @@ impl ManualLinkAuthority {
             Self::InteractiveTerminal => "at an interactive terminal",
             Self::OperatorOverride => "under the operator override",
             Self::OperatorSession => "in an operator session",
+            Self::AgentSession => "in an agent session the host setting admits",
         }
     }
 
     /// Whether a writer labelled `by` and recorded as `actor` can have held
     /// this authority. A person's own command writes as that person. An
     /// operator session writes as whoever it serves: a person, or the agent
-    /// it names. Orbit's own writers, automation and a caller the write
+    /// it names. An agent session writes only as the agent and model it
+    /// reported. Orbit's own writers, automation and a caller the write
     /// boundary could not identify never link. Linking and settlement both
     /// decide by this, so no link is recorded that settlement would not read.
     fn fits_writer(self, by: &str, actor: Option<&RecordActor>) -> bool {
         let by = by.trim();
+        let agent = names_an_agent(by);
+        if self == Self::AgentSession {
+            return agent
+                && actor.is_some_and(|actor| {
+                    actor.actor_kind == RecordActorKind::AgentSession
+                        && actor.provider.is_some()
+                        && actor.model.is_some()
+                });
+        }
         let session = self == Self::OperatorSession;
-        let labelled = is_human_attributed_task_actor(by)
-            || (session && (all_agent_families().contains(&by) || agent_from_model(by).is_some()));
+        let labelled = is_human_attributed_task_actor(by) || (session && agent);
         labelled
             && actor.is_none_or(|actor| match actor.actor_kind {
                 RecordActorKind::Human => true,
@@ -100,15 +117,18 @@ impl ManualLinkAuthority {
     }
 }
 
-/// What an admitted operator states when linking: the pull request and the
-/// exact head delivered. The base is never stated: it is the task's own
-/// delivery branch. Only the update handler builds one, after it admits the
-/// caller to the governed link operation.
+/// What an admitted caller states when linking: the pull request, the exact
+/// head delivered and, when there is one, where the reading of it stands. The
+/// base is never stated: it is the task's own delivery branch. Only the
+/// update handler builds one, after it admits the caller to the governed link
+/// operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManualDeliveryBind {
     pull_request: u64,
     head_sha: String,
     authority: ManualLinkAuthority,
+    reading: Option<String>,
+    caller_machine_id: Option<String>,
 }
 
 impl ManualDeliveryBind {
@@ -137,7 +157,32 @@ impl ManualDeliveryBind {
             pull_request,
             head_sha,
             authority,
+            reading: None,
+            caller_machine_id: None,
         })
+    }
+
+    /// The link an agent session states, once the host setting admitted it.
+    /// `caller_machine_id` names the machine a remote session called from.
+    pub(crate) fn agent_session(
+        pull_request: u64,
+        head_sha: String,
+        caller_machine_id: Option<String>,
+    ) -> Self {
+        Self {
+            pull_request,
+            head_sha,
+            authority: ManualLinkAuthority::AgentSession,
+            reading: None,
+            caller_machine_id,
+        }
+    }
+
+    /// Name where the reading of the delivery stands: a comment or a report
+    /// on the task. Orbit records it and verifies nothing about it.
+    pub(crate) fn with_reading(mut self, reading: Option<String>) -> Self {
+        self.reading = reading;
+        self
     }
 }
 
@@ -188,14 +233,25 @@ pub(super) struct ManualDeliveryLink {
     pub(super) lineage: ManualDeliveryLineage,
     /// The task's specification digest when it was linked.
     pub(super) task_spec_digest: String,
-    /// How the writer held operator authority when the link was admitted.
+    /// How the writer was admitted to write the link.
     pub(super) authority: ManualLinkAuthority,
+    /// Where the writer said the reading of the delivery stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reading: Option<String>,
+    /// What only an agent session's link records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) session: Option<SessionLink>,
     /// The link this one replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) supersedes: Option<SupersededManualDelivery>,
 }
 
 impl ManualDeliveryLink {
+    /// Whether the operator wrote it, and not an agent session.
+    pub(super) fn is_operators(&self) -> bool {
+        self.authority != ManualLinkAuthority::AgentSession && self.session.is_none()
+    }
+
     /// Whether `other` binds the same delivery, whatever either replaced.
     fn same_delivery(&self, other: &Self) -> bool {
         let unlinked = |link: &Self| Self {
@@ -221,6 +277,9 @@ pub(super) struct LinkedManualDelivery {
     pub(super) link: ManualDeliveryLink,
     pub(super) by: String,
     pub(super) at: DateTime<Utc>,
+    /// Whether the operator made it in their own name, so that it approves
+    /// the head against a `completion.hold` rule.
+    pub(super) by_the_operator: bool,
 }
 
 impl LinkedManualDelivery {
@@ -236,6 +295,18 @@ impl LinkedManualDelivery {
     }
 }
 
+/// What a manual link says about the delivery, for readers that settle
+/// nothing on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedDeliveryHead {
+    pub(crate) pull_request: u64,
+    pub(crate) url: String,
+    pub(crate) head: String,
+    /// The operator's own link, which approves the head. A session's link
+    /// approves nothing.
+    pub(crate) by_operator: bool,
+}
+
 /// The forge's answer for the pull request an operator is linking, read
 /// before the task's write lock.
 #[derive(Debug, Clone)]
@@ -244,6 +315,25 @@ pub(crate) struct ObservedManualDelivery {
     repository: String,
     base_branch: String,
     authority: ManualLinkAuthority,
+    reading: Option<String>,
+    caller_machine_id: Option<String>,
+}
+
+/// Whether `by` is the label of an agent family or of one of its models.
+fn names_an_agent(by: &str) -> bool {
+    let by = by.trim();
+    all_agent_families().contains(&by) || agent_from_model(by).is_some()
+}
+
+/// Whether the operator made this link in their own name: the writer is no
+/// agent and is recorded as a person. A session served with operator
+/// authority writes an operator's link too, but an agent wrote that one, and
+/// it answers no rule that keeps the task for the operator. An entry that
+/// records no actor is nobody's.
+fn made_by_the_operator(link: &ManualDeliveryLink, by: &str, actor: Option<&RecordActor>) -> bool {
+    link.is_operators()
+        && !names_an_agent(by)
+        && actor.is_some_and(|actor| actor.actor_kind == RecordActorKind::Human)
 }
 
 /// The refusal of a link whose writer cannot have held operator authority,
@@ -272,7 +362,7 @@ fn link_refused(id: &str, reason: impl std::fmt::Display) -> OrbitError {
 
 /// The `owner/name` a GitHub pull request URL names, or `None` for any other
 /// shape. The number must be the URL's own.
-fn pull_request_repository(url: &str, number: u64) -> Option<String> {
+pub(in crate::app::task) fn pull_request_repository(url: &str, number: u64) -> Option<String> {
     let path = url.trim().strip_prefix("https://")?;
     let mut parts = path.split('/');
     let (_host, owner, name, kind, id) = (
@@ -297,37 +387,76 @@ fn written_by_a_caller(entry: &TaskHistoryEntry) -> bool {
     ManualLinkAuthority::OperatorSession.fits_writer(&entry.by, entry.actor.as_deref())
 }
 
+/// The pull request the task's newest operator link names.
+pub(in crate::app::task) fn linked_manual_pull_request(
+    history: &[TaskHistoryEntry],
+) -> Result<Option<u64>, String> {
+    Ok(newest_link(history)?.map(|(_, linked)| linked.link.pull_request))
+}
+
+/// Whether `entry` is a manual link, whoever wrote it.
+pub(crate) fn links_a_delivery(entry: &TaskHistoryEntry) -> bool {
+    entry.event == MANUAL_DELIVERY_LINKED_EVENT
+}
+
+/// Whether `entry` is a link the operator made themself, which approves a
+/// delivery rather than handing one in. An unreadable link is not.
+pub(crate) fn is_operator_link(entry: &TaskHistoryEntry) -> bool {
+    read_link(entry).is_some_and(|linked| linked.is_ok_and(|linked| linked.by_the_operator))
+}
+
+/// The pull request and head the task's newest manual link names. An
+/// unreadable link names none.
+pub(crate) fn linked_delivery_head(history: &[TaskHistoryEntry]) -> Option<LinkedDeliveryHead> {
+    let (_, linked) = newest_link(history).ok()??;
+    let by_operator = linked.by_the_operator;
+    Some(LinkedDeliveryHead {
+        pull_request: linked.link.pull_request,
+        url: linked.link.url,
+        head: linked.link.head_sha,
+        by_operator,
+    })
+}
+
+/// The link `entry` records, or `None` when no admitted operator can have
+/// written it: an entry whose writer does not fit the authority it records
+/// counts for nothing. An unreadable note is an error.
+fn read_link(entry: &TaskHistoryEntry) -> Option<Result<LinkedManualDelivery, String>> {
+    if entry.event != MANUAL_DELIVERY_LINKED_EVENT || !written_by_a_caller(entry) {
+        return None;
+    }
+    let Some(link) = entry
+        .note
+        .as_deref()
+        .and_then(|note| serde_json::from_str::<ManualDeliveryLink>(note).ok())
+    else {
+        return Some(Err("its manual delivery link cannot be read".to_string()));
+    };
+    if !link
+        .authority
+        .fits_writer(&entry.by, entry.actor.as_deref())
+    {
+        return None;
+    }
+    let by_the_operator = made_by_the_operator(&link, &entry.by, entry.actor.as_deref());
+    Some(Ok(LinkedManualDelivery {
+        link,
+        by: entry.by.clone(),
+        at: entry.at,
+        by_the_operator,
+    }))
+}
+
 /// The newest link entry in `history` an admitted operator can have written,
-/// with its position, or `None` when the task has none. An entry whose
-/// writer does not fit the authority it records counts for nothing. An
-/// unreadable note is an error: the newest link decides, and it cannot be
-/// read.
+/// with its position, or `None` when the task has none. An unreadable note is
+/// an error: the newest link decides, and it cannot be read.
 fn newest_link(
     history: &[TaskHistoryEntry],
 ) -> Result<Option<(usize, LinkedManualDelivery)>, String> {
     for (index, entry) in history.iter().enumerate().rev() {
-        if entry.event != MANUAL_DELIVERY_LINKED_EVENT || !written_by_a_caller(entry) {
-            continue;
+        if let Some(linked) = read_link(entry) {
+            return Ok(Some((index, linked?)));
         }
-        let link = entry
-            .note
-            .as_deref()
-            .and_then(|note| serde_json::from_str::<ManualDeliveryLink>(note).ok())
-            .ok_or_else(|| "its manual delivery link cannot be read".to_string())?;
-        if !link
-            .authority
-            .fits_writer(&entry.by, entry.actor.as_deref())
-        {
-            continue;
-        }
-        return Ok(Some((
-            index,
-            LinkedManualDelivery {
-                link,
-                by: entry.by.clone(),
-                at: entry.at,
-            },
-        )));
     }
     Ok(None)
 }
@@ -514,6 +643,8 @@ pub(crate) fn observe_manual_delivery(
         repository,
         base_branch,
         authority: bind.authority,
+        reading: bind.reading.clone(),
+        caller_machine_id: bind.caller_machine_id.clone(),
     })
 }
 
@@ -598,11 +729,58 @@ pub(crate) fn manual_delivery_link_entry(
         lineage,
         task_spec_digest: task.spec_digest(),
         authority: observed.authority,
+        reading: observed.reading.clone(),
+        session: (observed.authority == ManualLinkAuthority::AgentSession)
+            .then(|| {
+                SessionLink::reported(
+                    by,
+                    actor.as_deref(),
+                    observed.caller_machine_id.clone(),
+                    !observed.identity.merged,
+                )
+            })
+            .flatten(),
         supersedes: None,
     };
     if let Some((index, standing)) = standing {
-        if standing.link.same_delivery(&link) && !shelved_since(&history[index..]) {
+        let since = &history[index..];
+        // The same delivery written again changes nothing, unless it is the
+        // operator's own link where an agent's stood, or the other way round.
+        let by_the_operator = made_by_the_operator(&link, by, actor.as_deref());
+        if standing.link.same_delivery(&link)
+            && standing.by_the_operator == by_the_operator
+            && !shelved_since(since)
+        {
             return Ok(None);
+        }
+        // An agent's link of the head the operator linked themself would take
+        // their approval back.
+        if standing.by_the_operator
+            && !by_the_operator
+            && standing.link.pull_request == link.pull_request
+            && standing.link.head_sha == link.head_sha
+            && !shelved_since(since)
+        {
+            return Ok(None);
+        }
+        if link.session.is_some() {
+            if standing.link.session.is_none() {
+                return Err(link_refused(
+                    id,
+                    format_args!(
+                        "an operator linked pull request #{}, and a session's link never \
+                         replaces an operator's",
+                        standing.link.pull_request
+                    ),
+                ));
+            }
+            // A link written again after the merge would only replace the
+            // one that can close the task with one that cannot.
+            if session_link::repeats_after_merge(&standing.link, &link)
+                && stale_reason(rt, task, since, &standing.link).is_none()
+            {
+                return Ok(None);
+            }
         }
         link.supersedes = Some(SupersededManualDelivery {
             pull_request: standing.link.pull_request,

@@ -1,25 +1,26 @@
-//! ORB-14181: a canonical relation to a task the registry no longer has
-//! blocks every automatic index rebuild. Reads must stay correct while the
-//! index is degraded, attempt the same refused rebuild a bounded number of
-//! times across store instances and threads, and repair on their own once a
-//! supported write or a restored target changes the outcome.
+//! ORB-14181: a relation cycle in the canonical bundles blocks every automatic
+//! index rebuild. Reads must stay correct while the index is degraded, attempt
+//! the same refused rebuild a bounded number of times across store instances
+//! and threads, and repair on their own once a supported write changes the
+//! outcome.
 
-use orbit_types::task::{TASK_EVENTS_FILE_NAME, TaskRelation, TaskRelationType};
+use orbit_types::task::{
+    TASK_ENVELOPE_FILE_NAME, TASK_EVENTS_FILE_NAME, TaskEnvelopeV2, TaskRelation, TaskRelationType,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
 use super::v2::*;
+use crate::boundary::TaskCommitBoundary;
 use crate::contract::{TaskDocumentUpdateParams, TaskListFilter, TaskListHydration};
 use crate::repository::task_bundle::LISTING_BUNDLE_READS;
 use crate::repository::task_bundle::RepairGate;
 
 const WORKSPACE: &str = "orbit-test-123456";
 
-const RETIRED_WORKSPACE: &str = "orbit-test-654321";
-
-const FOREIGN_TARGET: &str = "ZZZ-00001";
+const OTHER_WORKSPACE: &str = "orbit-test-654321";
 
 const HEALTHY_TASKS: usize = 5;
 
@@ -28,8 +29,6 @@ struct Fixture {
     registry: TaskRegistryStore,
     store: TaskV2Store,
     source: String,
-    target: String,
-    target_dir: std::path::PathBuf,
     in_progress: String,
 }
 
@@ -52,12 +51,8 @@ impl Fixture {
             TaskRegistryStore::open(&task_registry_path(self.temp.path())).expect("reopen");
         let store = crate::Store::open(&self.temp.path().join("orbit.db")).expect("open store");
         let boundary = Arc::new(
-            crate::boundary::TaskCommitBoundary::new(
-                store,
-                registry.clone(),
-                WORKSPACE.to_string(),
-            )
-            .expect("reopen commit boundary"),
+            TaskCommitBoundary::new(store, registry.clone(), WORKSPACE.to_string())
+                .expect("reopen commit boundary"),
         );
         TaskV2Store::with_commit_boundary(registry, WORKSPACE.to_string(), boundary)
     }
@@ -70,21 +65,17 @@ impl Fixture {
     }
 }
 
-/// The live ORB-14171 shape: a done task in this workspace keeps
-/// `spawned_from` to a task whose workspace was retired, its generated
-/// relation rows are gone, and the index is stale. A foreign-prefix edge and
-/// an ADR `produces` edge stay allowed to dangle.
+/// A done task in this workspace is `child_of` a task in another workspace
+/// that is `child_of` it in turn. No write admits that cycle, so the closing
+/// edge is written into the source's envelope directly. The source's generated
+/// rows are gone, so the index is incomplete and every read wants a rebuild.
 fn degraded_fixture() -> Fixture {
     let temp = TempDir::new().expect("tempdir");
     let registry =
         TaskRegistryStore::open(&task_registry_path(temp.path())).expect("open registry");
     let store = bound_store(&registry, &temp, WORKSPACE, "repo");
-    let retired = bound_store(&registry, &temp, RETIRED_WORKSPACE, "bridge");
+    let other = bound_store(&registry, &temp, OTHER_WORKSPACE, "bridge");
 
-    let target = retired
-        .create_task(create_params("Retired provenance", TaskStatus::Done))
-        .expect("create target")
-        .id;
     for index in 0..HEALTHY_TASKS {
         store
             .create_task(create_params(
@@ -97,44 +88,34 @@ fn degraded_fixture() -> Fixture {
         .create_task(create_params("Active", TaskStatus::InProgress))
         .expect("create active task")
         .id;
-    let mut source = create_params("Spawned", TaskStatus::Done);
-    source.relations = vec![
-        TaskRelation {
-            relation_type: TaskRelationType::SpawnedFrom,
-            target: target.clone(),
-            regression: None,
-        },
-        TaskRelation {
-            relation_type: TaskRelationType::RelatedTo,
-            target: FOREIGN_TARGET.to_string(),
-            regression: None,
-        },
-        TaskRelation {
-            relation_type: TaskRelationType::Produces,
-            target: "ADR-0001".to_string(),
-            regression: None,
-        },
-    ];
-    let source = store.create_task(source).expect("create source").id;
+    let source = store
+        .create_task(create_params("Cyclic", TaskStatus::Done))
+        .expect("create source")
+        .id;
+    let mut peer = create_params("Cyclic peer", TaskStatus::Done);
+    peer.relations = vec![child_of(&source)];
+    let peer = other.create_task(peer).expect("create peer").id;
 
-    let target_dir = registry
-        .find_task_binding(&target)
-        .expect("lookup target")
-        .expect("target bound")
-        .canonical_path;
-    assert!(
-        registry
-            .unregister_task_bundle(&target, RETIRED_WORKSPACE)
-            .expect("retire target"),
-        "fixture must drop the target's binding"
-    );
+    let envelope_path = store
+        .bundle_store
+        .bundle_path(&source)
+        .expect("source bundle")
+        .join(TASK_ENVELOPE_FILE_NAME);
+    let mut envelope: TaskEnvelopeV2 =
+        serde_yaml::from_slice(&std::fs::read(&envelope_path).expect("read envelope"))
+            .expect("parse envelope");
+    envelope.relations = vec![child_of(&peer)];
+    std::fs::write(
+        &envelope_path,
+        serde_yaml::to_string(&envelope).expect("render envelope"),
+    )
+    .expect("close the cycle");
+
     let fixture = Fixture {
         temp,
         registry,
         store,
         source,
-        target,
-        target_dir,
         in_progress,
     };
     fixture.sql(&format!(
@@ -143,6 +124,14 @@ fn degraded_fixture() -> Fixture {
         source = fixture.source
     ));
     fixture
+}
+
+fn child_of(target: &str) -> TaskRelation {
+    TaskRelation {
+        relation_type: TaskRelationType::ChildOf,
+        target: target.to_string(),
+        regression: None,
+    }
 }
 
 /// Listing-path bundle reads `op` performs on this thread.
@@ -424,84 +413,17 @@ fn removing_the_edge_through_a_supported_update_repairs_on_the_next_read() {
             &fixture.source,
             &TaskDocumentUpdateParams {
                 actor: "operator".to_string(),
-                relations: Some(vec![
-                    TaskRelation {
-                        relation_type: TaskRelationType::RelatedTo,
-                        target: FOREIGN_TARGET.to_string(),
-                        regression: None,
-                    },
-                    TaskRelation {
-                        relation_type: TaskRelationType::Produces,
-                        target: "ADR-0001".to_string(),
-                        regression: None,
-                    },
-                ]),
+                relations: Some(Vec::new()),
                 ..Default::default()
             },
         )
-        .expect("drop the dangling edge");
+        .expect("drop the cyclic edge");
 
     let (ids, reads) = bundle_reads(|| active_ids(&fixture.reopened_store()));
     assert_eq!(ids, vec![fixture.in_progress.clone()]);
     assert_eq!(fixture.gate().attempts(), 2, "the changed source re-admits");
     assert_eq!(reads, fixture.registered());
-    assert!(fixture.gate().unresolved_targets().is_empty());
 
-    let (ids, reads) = bundle_reads(|| active_ids(&fixture.store));
-    assert_eq!(ids, vec![fixture.in_progress.clone()]);
-    assert_eq!(reads, 1, "the repaired index serves the filter");
-    assert_eq!(fixture.gate().attempts(), 2);
-    assert!(
-        fixture
-            .registry
-            .unresolved_relation_targets(
-                WORKSPACE,
-                &[fixture
-                    .store
-                    .bundle_store
-                    .read_envelope_if_settled(&fixture.source)
-                    .expect("read source")
-                    .expect("source settled")]
-            )
-            .expect("audit")
-            .is_empty()
-    );
-}
-
-#[test]
-fn restoring_the_target_repairs_on_the_next_read() {
-    if ran_in_child("restoring_the_target_repairs_on_the_next_read") {
-        return;
-    }
-    let fixture = degraded_fixture();
-    assert_eq!(
-        active_ids(&fixture.store),
-        vec![fixture.in_progress.clone()]
-    );
-    assert_eq!(
-        active_ids(&fixture.store),
-        vec![fixture.in_progress.clone()]
-    );
-    assert_eq!(fixture.gate().attempts(), 1);
-    assert_eq!(
-        fixture.gate().unresolved_targets(),
-        std::collections::BTreeSet::from([fixture.target.clone()])
-    );
-
-    fixture
-        .registry
-        .register_task_bundle(&fixture.target, RETIRED_WORKSPACE, &fixture.target_dir)
-        .expect("restore target binding");
-
-    assert_eq!(
-        active_ids(&fixture.store),
-        vec![fixture.in_progress.clone()]
-    );
-    assert_eq!(
-        fixture.gate().attempts(),
-        2,
-        "the restored target re-admits"
-    );
     let (ids, reads) = bundle_reads(|| active_ids(&fixture.store));
     assert_eq!(ids, vec![fixture.in_progress.clone()]);
     assert_eq!(reads, 1, "the repaired index serves the filter");

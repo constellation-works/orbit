@@ -30,6 +30,8 @@ use super::darwin_start_seconds;
 #[cfg(target_os = "linux")]
 use super::parse_linux_process_stat;
 use super::{PidNamespaceScope, ProbeOutcome};
+#[cfg(target_os = "macos")]
+use crate::process::ancestry;
 #[cfg(all(unix, not(target_os = "linux")))]
 use crate::process::bounded::{BoundedRunError, run_bounded_capped_typed};
 
@@ -297,7 +299,7 @@ fn linux_lstart_utc(proc_root: &Path, start_ticks: u64) -> io::Result<String> {
 /// tells a missing process from an unreadable one.
 #[cfg(target_os = "macos")]
 pub(crate) fn darwin_lstart_utc(pid: u32) -> Option<String> {
-    let key = crate::process::ancestry::process_start_key(pid)?;
+    let key = ancestry::process_start_key(pid)?;
     let seconds = i64::try_from(darwin_start_seconds(key.starttime)).ok()?;
     Some(format_lstart_utc(seconds))
 }

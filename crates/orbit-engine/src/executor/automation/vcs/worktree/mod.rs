@@ -22,7 +22,7 @@ pub(super) use identity::require_run_id;
 pub(in crate::executor::automation::vcs) use integrate::{
     integration_grant, integration_time_budget, merge_remote_head_into_base,
 };
-pub(super) use merge::{Batch, BatchResult};
+pub(super) use merge::{Batch, BatchResult, MergeGate};
 pub(super) use observation::{
     attached_branch, binary_patch, commit_at, commit_message, commit_messages, commit_tree,
     commit_with_parents, committed_file, current_branch, fetched_origin_tip, file_at,

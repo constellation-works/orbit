@@ -5,9 +5,10 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 use super::aliased_task_id;
 use super::operations::{TaskOperation, TaskVerb};
 use crate::governance::operation::{
-    CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, RetiredField,
-    UnknownFields, aliased, both, cli_only, defaulted, mcp_only, required,
+    CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, Redaction,
+    RetiredField, UnknownFields, aliased, both, cli_only, defaulted, mcp_only, required,
 };
+use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
     verb: TaskVerb::ArtifactPut,
@@ -33,6 +34,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
             "Task ID.",
             CliArgKind::Positional,
             "Task ID",
+            Redaction::None,
         ))),
         required(aliased(
             both(
@@ -41,6 +43,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
                 "Source file inside workspace (write evidence under `.orbit/tmp/`).",
                 CliArgKind::Positional,
                 "Source file inside the workspace, up to 1 MiB",
+                Redaction::None,
             ),
             &["sourcePath", "source-path"],
         )),
@@ -58,6 +61,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "Path in the task artifacts (default: the source file name)",
+                Redaction::None,
             ),
             &["artifact_path", "artifactPath"],
         ),
@@ -66,6 +70,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
             ParamType::String,
             CliArgKind::flag("model"),
             "Explicit agent model to persist on the task artifact update",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -110,6 +115,7 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
                 "Task ID.",
                 CliArgKind::Positional,
                 "Task ID that owns the artifact",
+                Redaction::None,
             ))),
             required(aliased(
                 both(
@@ -118,6 +124,7 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
                     "Path from `orbit.task.show` (`field: \"artifacts\"`).",
                     CliArgKind::Positional,
                     "Artifact path, as `orbit task show <ID> --fields artifacts` lists it",
+                    Redaction::None,
                 ),
                 &["artifact_path", "artifactPath"],
             )),
@@ -126,12 +133,14 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
                 ParamType::Path,
                 CliArgKind::flag("out"),
                 "Write the artifact's bytes to this file instead of printing them",
+                Redaction::None,
             ),
         ],
         &[mcp_only(
             "workspace",
             ParamType::String,
-            crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+            WORKSPACE_SELECTOR_DESCRIPTION,
+            Redaction::None,
         )],
     ],
     at_least_one_of: &[],
@@ -143,6 +152,7 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
         RetiredField::unknown_field("dest_path", ARTIFACT_FILE_ROUTE),
         RetiredField::unknown_field("dest", ARTIFACT_FILE_ROUTE),
         RetiredField::unknown_field("destination", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("destination_path", ARTIFACT_FILE_ROUTE),
         RetiredField::unknown_field("save_path", ARTIFACT_FILE_ROUTE),
         RetiredField::unknown_field("target_path", ARTIFACT_FILE_ROUTE),
     ],
@@ -184,12 +194,13 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
                  or a conflict list. Exactly one of `task_ids` or `files` must be provided.",
     cli_about: "Claim a file surface for a bounded window before starting work on it",
     cli_help: CliHelp {
-        long_about: Some(
-            "Claim a file surface for a bounded window before starting work on it.\n\nReserving is how work outside the task pipeline takes the same locks the pipeline takes: an editor session, a manual migration, a long refactor. The claim is atomic and either grants the whole surface or grants nothing and reports who holds the overlap.\n\n`--task` reserves that task's declared context surface, pruned and expanded exactly as conflict admission expands it. `--file` reserves selectors directly. Exactly one of the two — they are mutually exclusive forms.\n\nReservations expire on their own, so the TTL is the safety net for a session that dies holding one. Release early with `orbit task locks release <id> --confirm`; a denied reservation exits 3.\n\nReserving requires the `operator` or `runner` capability, same as releasing: a caller that can lock a surface out from under everyone else must be the same caller trusted to clear it. From a plain shell, set `ORBIT_OPERATOR=1`.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
-        ),
-        after_help: Some(
-            "The claim is atomic; a denied reservation exits 3. Requires operator or runner capability. Release early with `orbit task locks release <id> --confirm`.\n\nExamples:\n  orbit task locks reserve --task <TASK_ID>\n  orbit task locks reserve --file dir:crates/orbit-cli --ttl 2h\n  orbit task locks reserve --file file:README.md --json",
-        ),
+        long_about: Some(concat!(
+            "Atomically reserve one task's context surface or direct selectors for a bounded window. ",
+            "Use exactly one of `--task` and `--file`. ",
+            "Requires operator or runner capability; a denied reservation exits 3. ",
+            "Details: the installed orbit skill reference `cli-command-details.md`."
+        )),
+        after_help: None,
         flag_order: &[],
         constraints: &[
             CliConstraint::ConflictsWith("task_ids", "files"),
@@ -212,6 +223,7 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "Task whose context surface to reserve (repeatable)",
+                Redaction::None,
             ),
             &["taskIds", "task-ids"],
         ),
@@ -228,12 +240,14 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
                 multiple: false,
             },
             "Selector to reserve directly: `file:...` or `dir:...` (repeatable)",
+            Redaction::None,
         ),
         aliased(
             mcp_only(
                 "ttl_seconds",
                 ParamType::UnsignedInteger,
                 "Optional reservation TTL in seconds. Defaults to 1800; max 86400.",
+                Redaction::None,
             ),
             &["ttlSeconds", "ttl-seconds"],
         ),
@@ -250,6 +264,7 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "How long the claim holds, e.g. `45m`; at most 24h",
+                Redaction::None,
             ),
             "30m",
         ),
@@ -283,6 +298,7 @@ pub(super) const LOCKS_RELEASE: TaskOperation = TaskOperation {
                 "Reservation ID to release.",
                 CliArgKind::Positional,
                 "Reservation ID to release (see `orbit task locks list --json`)",
+                Redaction::None,
             ),
             &["reservationId", "reservation-id"],
         )),
@@ -291,6 +307,7 @@ pub(super) const LOCKS_RELEASE: TaskOperation = TaskOperation {
             ParamType::Switch,
             CliArgKind::flag("confirm"),
             "Confirm release of the reservation",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -300,3 +317,18 @@ pub(super) const LOCKS_RELEASE: TaskOperation = TaskOperation {
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
+/// Recovery for an artifact-get write-target field, or `None` when `field` is not one.
+///
+/// The names are the registry's write targets (`out`, `destination_path` and
+/// the rest). The text says the tool returns the artifact inline and names
+/// `orbit task artifact get <id> <path> --out <file>`.
+pub fn artifact_get_write_target_route(field: &str) -> Option<&'static str> {
+    ARTIFACT_GET.retired_fields.iter().find_map(|retired| {
+        if retired.name == field && retired.replacement == ARTIFACT_FILE_ROUTE {
+            Some(ARTIFACT_FILE_ROUTE)
+        } else {
+            None
+        }
+    })
+}

@@ -53,6 +53,8 @@
 //! - `delete` — audited delete, and restore of a deleted shipped default.
 //! - `mint` — manual mint admission (unconditional vs acknowledged) and
 //!   surface receipt projections.
+//! - `review_stop` — which shipped definitions are Orbit's own reviews, and
+//!   the operator authority that switching one off or waiving a batch needs.
 //! - `setting` — operator settings layered over bundled bodies, and the
 //!   sync migration of settings-only forks.
 //!
@@ -74,6 +76,7 @@ mod operation;
 mod projection;
 mod read;
 mod retired;
+mod review_stop;
 mod schedule_display;
 mod schedule_edit;
 mod scheduler;
@@ -102,6 +105,7 @@ pub(crate) use job_step::{
     admit_step, checkpoint_branch, checkpoint_step_record, observe_step, park_run,
 };
 pub(crate) use retired::{RETIRED_AUTO_TASK_FILES, RetiredAutoTask, retire_replaced_auto_tasks};
+pub(crate) use review_stop::{TaskPort, admit_switch_off};
 pub use schedule_display::ScheduleDisplayState;
 pub(crate) use scheduler::run_auto_task_scheduler_with_cache;
 pub(crate) use setting::{
@@ -161,7 +165,7 @@ pub(crate) use completion::test_support as completion_test_support;
 
 /// Shipped defaults whose bundled body is `enabled: true`. Every default
 /// currently ships disabled, and workspace sync refuses a bundled body that
-/// breaks this. An operator's `orbit auto-task toggle` (the settings table)
+/// breaks this. An operator's `orbit auto-task enable` or `disable` (the settings table)
 /// or a forked body still decides for a workspace.
 pub(crate) const ENABLED_BY_DEFAULT_AUTO_TASKS: &[&str] = &[];
 
@@ -316,7 +320,17 @@ impl App for AutoTaskApp {
         match command {
             // The generic tool entry decides the tool row.
             Command::Operation(verb, input) => {
-                Operation::of(*verb, &input.fields).without_tool_row()
+                let operation = Operation::of(*verb, &input.fields).without_tool_row();
+                match verb {
+                    AutoTaskVerb::Toggle => {
+                        operation.subcommand(match input.fields["state"].as_str() {
+                            Some("on") => "enable",
+                            Some("off") => "disable",
+                            _ => "toggle",
+                        })
+                    }
+                    _ => operation,
+                }
             }
             Command::AcknowledgedMint {
                 name,
@@ -335,7 +349,7 @@ impl App for AutoTaskApp {
                 core,
                 verb,
                 input,
-                |_runtime, input, _caller| operation::dispatch(core, verb, input),
+                |_runtime, input, caller| operation::dispatch(core, verb, input, caller),
             )?),
             Command::AcknowledgedMint {
                 name,

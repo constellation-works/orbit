@@ -12,21 +12,23 @@ mod source_checks;
 
 use orbit_types::workflow::{PUBLISHED_OWNER_REQUEUED_EVENT, PreservedPublication};
 
-use requeue::{footprint_held_adopted_source, published_source_through_footprint_hold};
+use requeue::published_source_through_footprint_hold;
 
 pub(super) use candidate::read_owner_publication_binding_with;
 pub(crate) use candidate::{
     owner_publication_binding, owner_published_candidate, read_owner_publication_binding,
+    recorded_push,
 };
 pub(crate) use requeue::{
-    failure_handoff_local_gate, failure_handoff_requeue_record_with, held_forge_observation_source,
-    preservation_to_append_with, published_owner_requeue_record, published_owner_requeue_refusal,
-    published_resume, unbound_publication_on_record_with,
+    failure_handoff_local_gate, failure_handoff_requeue_record_with, footprint_held_adopted_source,
+    held_forge_observation_source, preservation_to_append_with, published_owner_requeue_record,
+    published_owner_requeue_refusal, published_resume, unbound_publication_on_record_with,
 };
 pub(super) use requeue::{
     final_recovery_preserved_publication, footprint_held_adopted_source_with,
-    owner_source_identity, owner_source_identity_with, published_owner_requeue_record_with,
-    require_current_requeue_source, stopped_failed_requeue_source_with,
+    footprint_held_adoption, owner_source_identity, owner_source_identity_with,
+    published_owner_requeue_record_with, require_current_requeue_source,
+    stopped_failed_requeue_source_with,
 };
 pub(super) use source_checks::{
     footprint_held, held_for_review_decision, require_stopped_published_requeue_source,

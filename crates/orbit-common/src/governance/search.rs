@@ -3,7 +3,7 @@
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
-    CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
+    CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType, Redaction,
     ToolOnlyRegistration, UnknownFields, aliased, both, defaulted, operation_registry,
     preserve_empty,
 };
@@ -40,7 +40,12 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
     cli_about: ABOUT,
     cli_help: CliHelp {
         long_about: None,
-        after_help: Some("Forms:\n  orbit search <query>\n  orbit search reindex"),
+        after_help: Some(concat!(
+            "Forms:\n  orbit search <query>\n  orbit search reindex\n\n",
+            "Default statuses (pass --all for every status):\n",
+            "  Tasks: proposed, backlog, in-progress, review, blocked\n",
+            "  Frictions: open; decisions: answered",
+        )),
         flag_order: &[],
         constraints: &[],
     },
@@ -52,6 +57,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             "Search terms (optional if `kind: friction`).",
             CliArgKind::Positional,
             "Search terms: tasks match non-adjacent terms, frictions a substring",
+            Redaction::None,
         )),
         defaulted(
             both(
@@ -60,6 +66,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 "Corpus kind (default: all).",
                 flag("kind"),
                 "Corpus kind",
+                Redaction::None,
             ),
             "all",
         ),
@@ -70,6 +77,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 "Max results, <=1000. Omitted or 0 uses the default: 10, or 1000 for a friction listing (`kind: friction` with no `query`).",
                 flag("limit"),
                 "Maximum total results, across all kinds",
+                Redaction::None,
             ),
             "10",
         ),
@@ -80,6 +88,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 "AND-filter by tag.",
                 list_flag("tag", Some("TAGS")),
                 "Filter by tag (AND); decision requests carry none",
+                Redaction::None,
             ),
             &["tags"],
         ),
@@ -90,6 +99,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 "Drop hits carrying any listed tag; `ns:*` drops a namespace.",
                 list_flag("exclude-tag", Some("TAGS")),
                 "Drop results carrying any of these tags",
+                Redaction::None,
             ),
             &["exclude_tags"],
         ),
@@ -99,6 +109,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             "Include all statuses.",
             flag("all"),
             "Include every status for the queried kind",
+            Redaction::None,
         ),
         aliased(
             both(
@@ -107,6 +118,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 "Per-kind status tokens (e.g. `task:open`).",
                 list_flag("status", None),
                 "Explicit per-kind status override, e.g. task:open,friction:open",
+                Redaction::None,
             ),
             &["statuses"],
         ),
@@ -117,6 +129,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 "Extra workspaces; refused in managed runs.",
                 list_flag("workspaces", Some("SELECTOR")),
                 "Also search this registered workspace (repeat or comma-separate)",
+                Redaction::None,
             ),
             &["workspace_scope"],
         ),
@@ -127,6 +140,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 "Search all workspaces; refused in managed runs.",
                 flag("all-workspaces"),
                 "Search this machine's active workspaces; overrides `--workspaces`",
+                Redaction::None,
             ),
             &["allWorkspaces"],
         ),
@@ -136,6 +150,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             "Friction scope: workspace or shared.",
             flag("scope"),
             "Friction scope: workspace or shared",
+            Redaction::None,
         ),
         both(
             "origin",
@@ -143,6 +158,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             "Friction origin workspace.",
             flag("origin"),
             "Filter friction by origin workspace",
+            Redaction::None,
         ),
         both(
             "applies_to",
@@ -150,6 +166,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             "Friction applicability workspace.",
             flag("applies-to"),
             "Filter friction by workspace applicability",
+            Redaction::None,
         ),
         both(
             "offset",
@@ -157,6 +174,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             "Skip this many friction matches.",
             flag("offset"),
             "Skip this many friction matches",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],

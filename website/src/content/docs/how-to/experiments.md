@@ -13,7 +13,7 @@ arms on one primary metric, with guardrails.
 
 Only an operator can create or change an experiment; an agent session is
 refused. `show`, `list` and `readout` are read-only and open to any caller.
-The same operations exist as `orbit.experiment.*` MCP tools, except `delete`,
+The same operations exist as `orbit.experiment.*` MCP tools, except `remove`,
 which is CLI only.
 
 ## Before you start
@@ -41,7 +41,7 @@ This example compares the shipped instructions (control) with a treatment that
 gives implementers a different instruction file:
 
 ```bash
-orbit experiment create brief-v2 \
+orbit experiment add brief-v2 \
   --hypothesis "A shorter implement brief cuts tokens without lowering first-pass acceptance." \
   --arms '[
     {"name": "control", "control": true, "weight": 1, "overlay": {}},
@@ -56,7 +56,7 @@ orbit experiment create brief-v2 \
   --mode shadow
 ```
 
-`create` makes a draft, which assigns nothing. Experiment and arm names are
+`add` makes a draft, which assigns nothing. Experiment and arm names are
 unique in the workspace: 1–64 letters, digits, `-`, `_` or `.`, starting with
 a letter or digit. An experiment name may not start with `exp-`.
 
@@ -165,7 +165,7 @@ the arm and the reason, unless the definition is complete (at least two arms,
 exactly one control, a primary metric) and every prerequisite under
 [Before you start](#before-you-start) holds.
 
-`--mode`, set on `create` or `update`, decides what an assignment does:
+`--mode`, set on `add` or `update`, decides what an assignment does:
 
 | Mode | Effect |
 |---|---|
@@ -220,7 +220,7 @@ orbit experiment resume brief-v2
 ```
 
 `pause` stops new enrollment until you resume. `pause`, `reweight`,
-`conclude`, `abandon` and `delete` require `--reason`; `show` prints the
+`conclude`, `abandon` and `remove` require `--reason`; `show` prints the
 reasons in the event log.
 
 `reweight` works on a running or paused experiment and opens a new segment,
@@ -295,10 +295,10 @@ Each guardrail reports one status per arm. Only `ok` lets an arm win.
 
 | Status | Meaning |
 |---|---|
-| `ok` | The difference is inside the threshold. |
-| `breached` | The point estimate is past the threshold. |
-| `straddles` | The estimate is inside, but its interval crosses the threshold. |
-| `unknown` | There is no difference to read. |
+| `ok` | The point estimate of the difference from control and its interval are inside the threshold. |
+| `breached` | The point estimate of the difference from control is past the threshold. |
+| `straddles` | The point estimate of the difference from control is inside, but its interval crosses the threshold or is unavailable. |
+| `unknown` | There is no usable difference from control to read. |
 
 ### Warnings to read before the verdict
 
@@ -366,13 +366,13 @@ Concluding changes no configuration and no repository file:
 
 `abandon` files nothing and records no winner.
 
-## Delete a finished experiment
+## Remove a finished experiment
 
 ```bash
-orbit experiment delete hard-tier-by-model --reason "old shadow trial"
+orbit experiment remove hard-tier-by-model --reason "old shadow trial"
 ```
 
-`delete` removes a draft, concluded or abandoned experiment with its arms,
+`remove` removes a draft, concluded or abandoned experiment with its arms,
 event log and assignments. It refuses an experiment that:
 
 - is running or paused;

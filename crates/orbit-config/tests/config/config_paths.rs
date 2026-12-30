@@ -234,3 +234,72 @@ fn symlinked_parent_directories_still_load_regular_config_files() {
         config.plugin_enablement
     );
 }
+
+/// A workspace file's `pass` still never inherits from the global file. The
+/// credentials it drops are recorded to explain an authentication failure,
+/// and none of them reaches an agent.
+#[test]
+fn a_workspace_file_inherits_no_global_pass_name_and_records_the_dropped_credentials() {
+    let env = orbit_common::Env::from_vars([
+        ("HOME", "/home/fixture"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "fixture-claude-value"),
+        ("CODEX_API_KEY", "fixture-codex-value"),
+        ("GLOBAL_OTHER", "fixture-other-value"),
+    ]);
+    let pass = r#"["HOME", "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY", "GLOBAL_OTHER"]"#;
+    let load = |workspace_config: Option<&str>| {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let roots = roots(directory.path());
+        fs::write(
+            roots.global().join("config.toml"),
+            format!("[execution.env]\npass = {pass}\n"),
+        )
+        .expect("global config");
+        if let Some(raw) = workspace_config {
+            fs::write(roots.workspace().join("config.toml"), raw).expect("workspace config");
+        }
+        ResolvedConfig::load(&env, &roots)
+            .expect("config loads")
+            .execution_env
+    };
+    let received = |policy: &orbit_config::ExecutionEnvPolicy| {
+        let mut names: Vec<String> = policy
+            .agent_subprocess_env(&[])
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| pass.contains(&format!("\"{name}\"")) && name != "HOME")
+            .collect();
+        names.sort();
+        names
+    };
+    let built_in = ResolvedConfig::load(&env, &ConfigRoots::global_only("/nonexistent/fixture"))
+        .expect("built-in defaults")
+        .execution_env;
+
+    for inherited in [None, Some("[plugin_enablement]\ndemo = false\n")] {
+        let policy = load(inherited);
+        assert_eq!(
+            received(&policy),
+            ["CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY", "GLOBAL_OTHER"]
+        );
+        assert_eq!(policy.dropped_credentials(), None);
+    }
+
+    let policy = load(Some("[workflow]\nbase_branch = \"main\"\n"));
+    assert_eq!(policy.pass_names(), built_in.pass_names());
+    assert!(received(&policy).is_empty());
+    let dropped = policy.dropped_credentials().expect("dropped credentials");
+    assert_eq!(dropped.names, ["CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY"]);
+    assert!(dropped.workspace_config.ends_with("config.toml"));
+
+    // A login-authenticated provider needs none of its variables.
+    let policy = load(Some("[execution.env]\nlogin_auth = [\"claude\"]\n"));
+    assert!(received(&policy).is_empty());
+    assert_eq!(
+        policy.dropped_credentials().expect("codex still drops").names,
+        ["CODEX_API_KEY"]
+    );
+
+    let policy = load(Some(&format!("[execution.env]\npass = {pass}\n")));
+    assert_eq!(policy.dropped_credentials(), None);
+}

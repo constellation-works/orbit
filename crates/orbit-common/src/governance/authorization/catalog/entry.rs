@@ -13,6 +13,12 @@ pub const TASK_GRANT_TOOLS_OPERATION_ID: &str = "orbit.task.grant_tools";
 /// beside the write's own row and the handler records the decision.
 pub const TASK_LINK_DELIVERY_OPERATION_ID: &str = "orbit.task.link_delivery";
 
+/// The governed operation an `orbit.auto_task` call that switches off one of
+/// Orbit's own review automations, or waives a failed batch, additionally
+/// requires. It names no tool: which definitions are reviews is read from the
+/// shipped bodies, so the auto-task handler checks it and records the decision.
+pub const AUTO_TASK_STOP_REVIEW_OPERATION_ID: &str = "orbit.auto_task.stop_review";
+
 /// The resident authority operation. An unidentified local CLI caller reaches
 /// it as an agent, so its widening becomes a request the human answers.
 pub const RESIDENT_GRANT_OPERATION_ID: &str = "orbit.resident.grant";
@@ -201,6 +207,24 @@ pub const DASHBOARD_TASK_CLOSE: GovernedOperation = GovernedOperation {
     consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "stopping running work to close its task requires the owner's operator",
+};
+
+/// Take back a close the operator made on the dashboard.
+pub const DASHBOARD_TASK_REOPEN: GovernedOperation = GovernedOperation {
+    id: "task.reopen",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "done is final for everyone else; only the operator takes back a close they made",
+};
+
+/// Give several tasks the same answer with one press.
+pub const DASHBOARD_TASK_ANSWER_LIST: GovernedOperation = GovernedOperation {
+    id: "task.answer_list",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "one press starts several proposals; only the operator answers for them all",
 };
 
 /// Requeue a blocked task from the dashboard, keeping or discarding its candidate.

@@ -26,7 +26,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 
 ## `orbit experiment`
 
-- `create --population <POPULATION>`: Which tasks to enroll, as a JSON object (complexity, task_type, tags_include,
+- `add --population <POPULATION>`: Which tasks to enroll, as a JSON object (complexity, task_type, tags_include,
   tags_exclude, origin). Also on `orbit experiment update`.
 
 ## `orbit friction`
@@ -146,13 +146,20 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - `update --origin <ORIGIN>`: Replacement provenance category, not free text: operator_request,
   orchestrator_initiative, automation.
 - `update --context <CONTEXT_FILES>`: Replace the whole context selector list; to extend, resend existing ones too
-  (empty string clears).
+  (empty string clears). A newly granted missing `file:` selector with an existing parent directory records creation
+  intent and warns when `--allow-missing-context` is absent; re-sending an existing grant does not repeat the
+  automatic warning. An update's warnings, unverified selectors and unresolved crew print on stderr, also when another
+  host holds the task.
 - `update --approve`: Take the next approval step (proposed -> backlog, review -> done); no field edits or `--status`.
 - `update --discard-candidate`: Operator only: discard the last failed run's preserved candidate; pair with
   `--status backlog` to requeue.
-- `update --delivery-pr <NUMBER>`: Link the pull request opened by hand as this task's delivery (operator only); needs
+- `update --delivery-pr <NUMBER>`: Link the pull request opened by hand as this task's delivery (operator, or an agent session the host lets link); needs
   `--delivery-head`. The link records the task's description, acceptance criteria and run as they stand, so this
   update cannot also set those or attach artifacts. Change them in an update first, then link in a second one.
 - `update --delivery-head <COMMIT>`: Full commit id of the delivered head; the task settles only from a merge of
   exactly this head.
+- `update --delivery-reading <REFERENCE>`: With `--delivery-pr`: where the reading of that head stands, such as a
+  comment or a report on the task. Recorded, not verified.
+- `update --lands-nothing <REASON>`: Close a task in review as done although nothing landed for it, or the landing is
+  not known; pair with `--status done` or `--approve`. Refused when a landing is found.
 - `update --force`: Operator only: apply `--status` even when the lifecycle refuses it (recorded as `forced`).

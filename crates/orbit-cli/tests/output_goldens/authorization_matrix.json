@@ -732,6 +732,19 @@
   },
   {
     "surface": "dashboard",
+    "operation": "task.answer_list",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
     "operation": "task.close",
     "required_any": [
       "operator"
@@ -772,6 +785,19 @@
   {
     "surface": "dashboard",
     "operation": "task.post_deploy",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
+    "operation": "task.reopen",
     "required_any": [
       "operator"
     ],
@@ -1035,6 +1061,19 @@
       "agent_session": "allow",
       "remote_agent_session": "allow",
       "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "orbit.auto_task.stop_review",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
     }
   },
   {

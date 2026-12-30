@@ -4,6 +4,7 @@ use serde_json::Value;
 use super::resolved::Resolved;
 use crate::command;
 use crate::output;
+use crate::output::common::json;
 use crate::output::common::json::error_payload;
 use crate::output::common::sink::{OutputMode, OutputSink};
 
@@ -157,7 +158,7 @@ pub(super) fn report_error(
             let warning = Value::String(failure.to_string());
             fields.insert("audit_warning".to_string(), warning);
         }
-        if let Ok(rendered) = crate::output::common::json::render(&payload, pretty) {
+        if let Ok(rendered) = json::render(&payload, pretty) {
             eprintln!("{rendered}");
             return;
         }
@@ -177,6 +178,46 @@ pub(super) fn report_error(
                 eprintln!("Did you mean '{suggestion}'?");
             }
             eprintln!("List valid keys with `orbit config keys`.");
+        }
+        orbit_common::OrbitError::InvalidInputDiagnostic {
+            unknown_crew: Some(name),
+            did_you_mean,
+            ..
+        } => {
+            eprintln!("error: {error}");
+            let closest = did_you_mean
+                .iter()
+                .map(|candidate| {
+                    (
+                        candidate,
+                        orbit_common::text::unicode_edit_distance(name, candidate),
+                    )
+                })
+                .min_by_key(|(_, distance)| *distance);
+            if let Some((candidate, distance)) = closest
+                && distance
+                    <= name
+                        .chars()
+                        .count()
+                        .max(candidate.chars().count())
+                        .div_ceil(3)
+                        .max(1)
+            {
+                eprintln!("Did you mean '{candidate}'?");
+            }
+            if did_you_mean.is_empty() {
+                eprintln!("Inspect [crews.*] in your global and workspace config.toml files.");
+            } else {
+                // Quote each name: a crew name may itself contain a comma
+                // (`[crews."alpha, beta"]`), which a bare comma join would
+                // split into two apparent crews.
+                let defined = did_you_mean
+                    .iter()
+                    .map(|candidate| format!("{candidate:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                eprintln!("Defined crews: {defined}");
+            }
         }
         orbit_common::OrbitError::DecisionRefused { code, message }
             if code.as_str() == "request_not_found" =>

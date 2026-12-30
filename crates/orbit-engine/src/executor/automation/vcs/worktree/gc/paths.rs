@@ -6,6 +6,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::autostash;
+use super::state_file::{self, NAME_LIMIT};
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{git_command_success, git_output};
@@ -144,12 +146,12 @@ pub(super) fn branch_name(
     if !branch.is_empty() && branch != "HEAD" {
         return Ok((branch.to_string(), false));
     }
-    let admin = git_output(process_env, worktree, &["rev-parse", "--absolute-git-dir"])?;
+    let admin = autostash::admin_dir(process_env, worktree)?;
     let mut found = None;
     for directory in ["rebase-merge", "rebase-apply"] {
-        let name = Path::new(&admin).join(directory).join("head-name");
-        match fs::read_to_string(name) {
-            Ok(value) => {
+        let name = admin.join(directory).join("head-name");
+        match state_file::read(&name, NAME_LIMIT) {
+            Ok(Some(value)) => {
                 let full = value.trim();
                 let short = full
                     .strip_prefix("refs/heads/")
@@ -170,7 +172,7 @@ pub(super) fn branch_name(
                 }
                 found = Some(short.to_owned());
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(None) => {}
             Err(error) => {
                 return Err(OrbitError::Execution(format!(
                     "cannot read rebase branch: {error}"
@@ -195,14 +197,16 @@ pub(super) fn worktree_lock(
     process_env: &dyn VcsEnvironment,
     worktree: &Path,
 ) -> Result<Option<String>, OrbitError> {
-    let admin_dir = git_output(process_env, worktree, &["rev-parse", "--absolute-git-dir"])?;
-    match fs::read_to_string(Path::new(&admin_dir).join("locked")) {
-        Ok(reason) if reason.trim().is_empty() => Ok(Some("Git holds this worktree locked".into())),
-        Ok(reason) => Ok(Some(format!(
+    let admin_dir = autostash::admin_dir(process_env, worktree)?;
+    match state_file::read(&admin_dir.join("locked"), NAME_LIMIT) {
+        Ok(Some(reason)) if reason.trim().is_empty() => {
+            Ok(Some("Git holds this worktree locked".into()))
+        }
+        Ok(Some(reason)) => Ok(Some(format!(
             "Git holds this worktree locked: {}",
             reason.trim()
         ))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(None) => Ok(None),
         Err(error) => Ok(Some(format!(
             "cannot read the worktree's Git lock: {error}"
         ))),

@@ -14,6 +14,8 @@ use std::fs;
 use std::path::PathBuf;
 use tempfile::{TempDir, tempdir};
 
+use crate::git_repo::SeededRepo;
+
 struct Fixture {
     _temp: TempDir,
     home: PathBuf,
@@ -47,7 +49,7 @@ impl Fixture {
         };
         fs::create_dir_all(&fixture.home).expect("home");
         fs::create_dir_all(&fixture.repo).expect("repo");
-        crate::git_repo::SeededRepo::new(&fixture.repo)
+        SeededRepo::new(&fixture.repo)
             .branch("agent-main")
             .identity("test", "test@example.invalid")
             .empty_commit("init")

@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::fmt::Write as _;
 
 use super::prepare::StateFilter;
-use crate::command::{CommandOut, Payload};
+use crate::command::{Block, CommandOut, Payload};
 use crate::output::common::table::{Column, Table};
 use crate::output::common::timestamp::short_utc;
 
@@ -378,7 +378,7 @@ fn show(value: Value) -> CommandOut {
                 .map_err(|e| OrbitError::InvalidInput(e.to_string()))?
         );
     }
-    Ok(Payload::detail(doc, out).into())
+    Ok(Payload::blocks(doc, vec![Block::prose(out)]).into())
 }
 
 fn body_summary(layering: &Value) -> String {

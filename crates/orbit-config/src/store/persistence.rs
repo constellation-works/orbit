@@ -9,6 +9,7 @@ use toml_edit::{DocumentMut, Item};
 use crate::ConfigRoots;
 use crate::config_io::{config_store_path_error, read_config_file, validated_config_store_path};
 use crate::layering::{strip_workspace_refused_keys, validate_staged_workspace_document};
+use crate::operation::ReviewTimingSetting;
 use crate::plugin_enablement::{PLUGIN_ENABLEMENT_TABLE, workspace_config_sets_policy};
 
 /// Label the config write lock reports in contention diagnostics.
@@ -260,7 +261,7 @@ impl ConfigStore {
             .and_then(Item::as_value_mut)
             && let Some(raw) = value.as_str()
         {
-            let timing = crate::operation::ReviewTimingSetting::parse_in_file(raw, &self.path)?;
+            let timing = ReviewTimingSetting::parse_in_file(raw, &self.path)?;
             if raw != timing.as_str() {
                 let mut canonical = toml_edit::Value::from(timing.as_str());
                 *canonical.decor_mut() = value.decor().clone();

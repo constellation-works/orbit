@@ -6,7 +6,10 @@ use orbit_common::security::redaction::redact_all;
 use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
 use orbit_types::desktop::*;
-use orbit_types::task::{DesktopMutationReceipt, Task, TaskDecision, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    DesktopMutationReceipt, REVIEW_VERDICT_RECORDED_EVENT, RecordedReviewVerdict, Task,
+    TaskDecision, TaskHistoryEntry, TaskStatus,
+};
 use orbit_types::tool::ToolSessionContext;
 
 use super::authorization::{desktop_completion_allowed, desktop_status_allowed};
@@ -136,12 +139,22 @@ pub fn desktop_task_write(
             return desktop_write_result(rt, &id, true, Some(&request.request_id), session);
         }
     }
-    let pull_request = if let DesktopTaskOperation::Review { verdict, .. } = &request.operation {
-        desktop_observe_pr_head(rt, &task::get_task(rt.stored(), &id)?, verdict)?
+    let pull_request = if let DesktopTaskOperation::Review {
+        verdict, complete, ..
+    } = &request.operation
+    {
+        desktop_observe_pr_head(rt, &task::get_task(rt.stored(), &id)?, verdict, *complete)?
     } else {
         None
     };
     let head = pull_request.as_ref().map(|pr| pr.head.clone());
+    // What landed is read before the lock too.
+    let landing = match &request.operation {
+        DesktopTaskOperation::Review { complete: true, .. } => {
+            Some(task::task_landing(rt, &task::get_task(rt.stored(), &id)?)?)
+        }
+        _ => None,
+    };
     let mut outcome = None;
     rt.stored()
         .stores()
@@ -267,6 +280,13 @@ pub fn desktop_task_write(
                         {
                             return Err(invalid(reason));
                         }
+                        if let Some(landing) = &landing {
+                            task::refuse_unlanded(
+                                &id,
+                                landing,
+                                "record the verdict without `complete`",
+                            )?;
+                        }
                         status = Some(TaskStatus::Done);
                         // Committed with the receipt, so a replay retries
                         // targets the first call never reached.
@@ -287,9 +307,33 @@ pub fn desktop_task_write(
                         audit.push_str(&format!("\npull_request={url}"));
                     }
                     comment = Some(audit);
+                    if let Some((head, url)) = pull_request
+                        .as_ref()
+                        .and_then(|pr| Some((pr.head.clone(), pr.url.clone()?)))
+                    {
+                        let recorded = RecordedReviewVerdict {
+                            decision: verdict.decision,
+                            head,
+                            pull_request: url,
+                            reviewer: actor.clone(),
+                        };
+                        append_history.push(
+                            TaskHistoryEntry::new(
+                                chrono::Utc::now(),
+                                actor.clone(),
+                                REVIEW_VERDICT_RECORDED_EVENT,
+                            )
+                            .with_decision(Some(TaskDecision::ReviewVerdict(recorded))),
+                        );
+                    }
                 }
                 DesktopTaskOperation::Create { .. } => unreachable!(),
             }
+            let answers_reopening = status.is_some()
+                && rt.base().is_operator_write(session)
+                && agent.is_none()
+                && model.is_none()
+                && !task::is_automation_actor(&actor);
             outcome = Some(rt.stored().stores().tasks().apply_desktop_task_mutation(
                 &id,
                 &DesktopTaskMutationParams {
@@ -301,6 +345,7 @@ pub fn desktop_task_write(
                     crew_source,
                     comment,
                     status,
+                    answers_reopening,
                     append_history,
                     write_provenance: current_task_write_provenance(),
                 },

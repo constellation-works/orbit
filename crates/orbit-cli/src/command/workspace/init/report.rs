@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::WorkspaceInitResult;
 use super::browser_kit::{BrowserKitOutcome, browser_kit_json, browser_kit_line};
+use crate::command::mcp;
 
 const ONBOARDING_FINALIZE_GUIDANCE: &str = "review the managed `.gitignore` entry (Orbit ignores `.orbit/` as per-user state and does not auto-commit or discard operator changes)";
 
@@ -116,7 +117,7 @@ pub(super) fn collect_init_report(
     };
 
     let mcp_outcome = if options.mcp {
-        let (providers, files) = crate::command::mcp::init_auto_for_workspace(
+        let (providers, files) = mcp::init_auto_for_workspace(
             &init_result.root,
             &init_result.orbit_dir,
             &init_result.id,

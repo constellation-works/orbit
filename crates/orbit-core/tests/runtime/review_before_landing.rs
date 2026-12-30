@@ -31,6 +31,7 @@ use self::required_check::{
 };
 use self::security_state::security_state_review_is_required_at_the_captured_delivery_layer;
 use super::review_gate_audit::Fixture;
+use crate::external_merge_fixture::{FakeForge, LAND_HEAD, MergeabilityAnswer};
 
 /// A before-landing run whose candidate is published to a bare `origin`, whose
 /// reviewer left an edit that settlement committed, and whose settlement was
@@ -241,6 +242,51 @@ fn a_before_landing_review_that_does_not_approve_keeps_the_pr_open_in_review() {
         TaskStatus::Review,
         "the failed run leaves the reviewed PR's task in review"
     );
+}
+
+/// Orbit's own certificate stands for the review the pull request needs, and
+/// only at the head it covers.
+fn a_passed_certificate_leaves_only_the_approval_missing_at_its_own_head() {
+    let mut fixture = Fixture::before_landing();
+    published(&fixture);
+    fixture.input["before_landing"] = json!(true);
+    fixture.admit();
+    fixture.report("accept");
+    fixture.settle().expect("the review passes");
+    let run_id = fixture.input["job_run_id"].as_str().unwrap();
+    let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
+    RunLifecycle::mark_job_run_running(&host, run_id, Utc::now(), std::process::id()).unwrap();
+    RunLifecycle::finalize_job_run(&host, run_id, JobRunState::Success, Utc::now(), None).unwrap();
+
+    let certificate: orbit_types::workflow::ReviewCertificate = serde_json::from_slice(
+        &task::get_task_artifact(
+            fixture.runtime.stored(),
+            &fixture.task_id,
+            orbit_types::workflow::REVIEW_GATE_ARTIFACT,
+        )
+        .unwrap()
+        .expect("the review leaves a certificate")
+        .content,
+    )
+    .unwrap();
+    let forge = FakeForge::default();
+    forge.script_land(&fixture.task_id, "main", &[], MergeabilityAnswer::Mergeable);
+    if let Some(pull) = forge.0.lock().unwrap().land_pull.as_mut() {
+        pull.number = 42;
+    }
+    let runtime =
+        orbit_core::runtime::with_task_pr_forge(fixture.runtime.clone(), Arc::new(forge.clone()));
+    let task = task::get_task(runtime.stored(), &fixture.task_id).unwrap();
+
+    let head = &certificate.final_candidate.commit;
+    forge.move_head(head);
+    let awaited = task::awaited_approval(&runtime, &task)
+        .unwrap()
+        .expect("only a person's approval is missing");
+    assert_eq!((awaited.pull_request, &awaited.head), (42, head));
+
+    forge.move_head(LAND_HEAD);
+    assert_eq!(task::awaited_approval(&runtime, &task).unwrap(), None);
 }
 
 /// `pr_open` published PR #42 and `pr_promote` moved the task to review.
@@ -1507,6 +1553,7 @@ crate::scenario_table!(
     an_owner_before_landing_review_keeps_the_durable_task_summary_scenarios,
     an_owner_before_landing_review_keeps_the_durable_task_summary,
     a_before_landing_review_that_does_not_approve_keeps_the_pr_open_in_review,
+    a_passed_certificate_leaves_only_the_approval_missing_at_its_own_head,
     a_reviewer_that_leaves_only_its_initial_report_does_not_spend_the_review,
     an_incomplete_review_with_a_reason_a_record_or_a_revision_still_counts,
     an_incomplete_before_landing_review_pushes_its_reviewer_commit_and_merges_nothing,

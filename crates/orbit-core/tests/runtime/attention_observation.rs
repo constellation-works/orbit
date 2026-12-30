@@ -630,6 +630,7 @@ pub(crate) fn seed_bound_claim(
         late_leaf_effort: None,
         late_leaf_model: None,
         leaf_observation: None,
+        leaf_invocations: None,
     };
     let (conn, ws_id) = (open_db(rt), rt.base().workspace_id().unwrap());
     let sql = "INSERT INTO task_coordination_rows (workspace_id, kind, row_id, payload_json, \
@@ -1175,26 +1176,89 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
     assert_eq!(item["refs"]["friction_id"], open_id, "{r}");
 }
 
+/// A source repair held at `pr_open` leaves its task `in-progress`, where a new
+/// repair request and a discarding status update are both refused. The run
+/// records only a job-level step, as finalization does for a held run.
+fn delivery_hold_of_a_source_repair_held_at_pr_open_names_in_progress_routes() {
+    for code in [
+        "delivery_forge_observation_unavailable",
+        "delivery_merge_quota_unsent",
+    ] {
+        let (_root, rt) = base_runtime();
+        let now = Utc::now();
+        let tid = add_named_task(&rt, "Held source repair fixture", TaskStatus::InProgress);
+        let mut input = json!({"task_ids": [tid]});
+        input[orbit_types::workflow::SOURCE_REPAIR_KEY] = json!({});
+        let run_id = seed_job_run(&rt, "task_pr_pipeline", now, Some(input), None);
+        record_typed_step(
+            &rt,
+            &run_id,
+            JobTargetType::Job,
+            (0, "task_pr_pipeline", JobRunState::Held),
+            (now, now),
+            Some((code, "held".into())),
+            None,
+        );
+        rt.stored()
+            .stores()
+            .jobs()
+            .finalize_job_run(&run_id, JobRunState::Held, now, None)
+            .unwrap();
+
+        let waited =
+            orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                &rt,
+                "orbit.pipeline.wait",
+                json!({"run_ids": [run_id], "timeout_seconds": 0}),
+                None,
+                None,
+                ToolEntryPoint::Mcp,
+                session(McpCapability::Operator),
+            )
+            .map(|o| o.value)
+            .unwrap_or_else(|e| panic!("pipeline wait failed: {e}"));
+        let next = &waited["results"][0]["delivery_holds"][0]["next"];
+        for expected in [
+            &format!("Inspect run {run_id}"),
+            "`orbit task settle-merged <task-id>`",
+            "`orbit task requeue <task-id> --discard-candidate --reason '<why>'`",
+        ] {
+            has(next, expected);
+        }
+        let text = next.as_str().unwrap_or_default();
+        for refused in ["orbit job resume", "source-repair request", "task update"] {
+            assert!(!text.contains(refused), "{code}: {text}");
+        }
+    }
+}
+
 fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
-    for (code, action, verb) in [
+    for (code, source_repair, action, verb) in [
         (
             "delivery_forge_observation_unavailable",
+            false,
             "resume",
             "job resume",
         ),
-        ("delivery_pr_draft", "show", "run show"),
-        ("delivery_repair_dispatched", "show", "run show"),
+        (
+            "delivery_forge_observation_unavailable",
+            true,
+            "show",
+            "run show",
+        ),
+        ("delivery_merge_quota_unsent", false, "resume", "job resume"),
+        ("delivery_merge_quota_unsent", true, "show", "run show"),
+        ("delivery_pr_draft", false, "show", "run show"),
+        ("delivery_repair_dispatched", false, "show", "run show"),
     ] {
         let (_root, rt) = base_runtime();
         let (ws, now) = (rt.base().workspace_id().unwrap(), Utc::now());
         let tid = add_named_task(&rt, "Delivery hold attention fixture", TaskStatus::Review);
-        let run_id = seed_job_run(
-            &rt,
-            "task_pr_pipeline",
-            now,
-            Some(json!({"task_ids": [tid]})),
-            None,
-        );
+        let mut input = json!({"task_ids": [tid]});
+        if source_repair {
+            input[orbit_types::workflow::SOURCE_REPAIR_KEY] = json!({});
+        }
+        let run_id = seed_job_run(&rt, "task_pr_pipeline", now, Some(input), None);
         record_step(
             &rt,
             &run_id,
@@ -1211,12 +1275,53 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
 
         let r = op_kind(&rt, "review_waiting");
         let item = one_item(&r, code);
-        let (detail, next, ctx) = (&item["detail"], &item["next"], format!("{code}: {r}"));
+        let (detail, next, ctx) = (
+            &item["detail"],
+            &item["next"],
+            format!("{code} (source_repair={source_repair}): {r}"),
+        );
         assert_eq!(item["kind"], "review_waiting", "{ctx}");
         assert_eq!(detail["waiting_on"], "delivery_hold", "{ctx}");
         assert_eq!(detail["code"], code, "{ctx}");
         assert_eq!(detail["run_id"], run_id, "{ctx}");
-        if code == "delivery_repair_dispatched" {
+        let waited =
+            orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                &rt,
+                "orbit.pipeline.wait",
+                json!({"run_ids": [run_id], "timeout_seconds": 0}),
+                None,
+                None,
+                ToolEntryPoint::Mcp,
+                session(McpCapability::Operator),
+            )
+            .map(|o| o.value)
+            .unwrap_or_else(|e| panic!("pipeline wait failed: {e}"));
+        let delivery_next = &waited["results"][0]["delivery_holds"][0]["next"];
+        if source_repair {
+            for field in [&next["summary"], delivery_next] {
+                let text = field.as_str().unwrap_or_default();
+                assert!(
+                    !text.contains("orbit job resume"),
+                    "{ctx}: must not recommend generic resume: {text}"
+                );
+                for expected in [
+                    &format!("Inspect run {run_id}"),
+                    "operator source-repair authority covers one attempt only",
+                    "explicit source-repair request",
+                    "`orbit task settle-merged <task-id>`",
+                    "`orbit task update <task-id> --status backlog --discard-candidate`",
+                ] {
+                    has(field, expected);
+                }
+            }
+        } else if matches!(
+            code,
+            "delivery_forge_observation_unavailable" | "delivery_merge_quota_unsent"
+        ) {
+            for field in [&next["summary"], delivery_next] {
+                has(field, &format!("orbit job resume {run_id}"));
+            }
+        } else if code == "delivery_repair_dispatched" {
             // A spent no-edit rerun holds again on the same head even with repair budget.
             for f in [
                 "inspect the hold reason",
@@ -1234,16 +1339,112 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
         );
         assert_eq!(
             next["command"], cmd,
-            "{code}: next.command must carry --workspace"
+            "{code} (source_repair={source_repair}): next.command must carry --workspace"
         );
         assert_eq!(
             next["tool"], "orbit.run",
-            "{code}: next.tool must name the MCP tool"
+            "{code} (source_repair={source_repair}): next.tool must name the MCP tool"
         );
         assert_eq!(
             next["input"], exp,
-            "{code}: next.input must carry run id and workspace"
+            "{code} (source_repair={source_repair}): next.input must carry run id and workspace"
         );
+
+        let agent_r = call(
+            &rt,
+            json!({"kind": "review_waiting"}),
+            &session(McpCapability::Agent),
+        );
+        let agent_item = one_item(&agent_r, &format!("agent {code}"));
+        let agent_next = &agent_item["next"];
+        if !source_repair
+            && matches!(
+                code,
+                "delivery_forge_observation_unavailable" | "delivery_merge_quota_unsent"
+            )
+        {
+            assert!(
+                agent_next.get("tool").is_none(),
+                "{code}: agent reader must not get a tool for resumable delivery hold: {agent_item}"
+            );
+            assert!(
+                agent_next.get("input").is_none(),
+                "{code}: agent reader must not get tool input without a tool: {agent_item}"
+            );
+            has(
+                &agent_next["summary"],
+                &format!("orbit job resume {run_id}"),
+            );
+            assert_eq!(agent_next["command"], cmd, "{code}: command stays intact");
+            let hold = orbit_core::app::run::ReviewHold {
+                task_held: false,
+                kind: orbit_core::app::run::ReviewHoldKind::DeliveryHold,
+                code: Some(code.into()),
+                rule: None,
+                field: None,
+                pattern: None,
+                matched: None,
+                run_id: run_id.clone(),
+                pr_number: None,
+                since: now,
+                reason: code.into(),
+                next_summary: format!("Run `orbit job resume {run_id}`."),
+                handed_off_claim: None,
+                source_repair: false,
+            };
+            assert_eq!(hold.next_tool(false), None, "{code}");
+            assert_eq!(hold.next_input(&ws, &tid, false), None, "{code}");
+            assert_eq!(
+                hold.next_tool(true),
+                Some("orbit.workflow.run.resume"),
+                "{code}"
+            );
+            assert_eq!(
+                hold.next_input(&ws, &tid, true),
+                Some(json!({"id": run_id, "workspace": ws})),
+                "{code}"
+            );
+        } else {
+            assert!(agent_next.get("tool").is_none(), "{code}: {agent_item}");
+            assert!(agent_next.get("input").is_none(), "{code}: {agent_item}");
+            has(
+                &agent_next["summary"],
+                &format!("operator should inspect run {run_id}"),
+            );
+            if source_repair || code == "delivery_pr_draft" {
+                let hold = orbit_core::app::run::ReviewHold {
+                    task_held: false,
+                    kind: orbit_core::app::run::ReviewHoldKind::DeliveryHold,
+                    code: Some(code.into()),
+                    rule: None,
+                    field: None,
+                    pattern: None,
+                    matched: None,
+                    run_id: run_id.clone(),
+                    pr_number: None,
+                    since: now,
+                    reason: code.into(),
+                    next_summary: format!("Inspect run {run_id}."),
+                    handed_off_claim: None,
+                    source_repair,
+                };
+                assert_eq!(
+                    hold.next_tool(false),
+                    None,
+                    "{code} (source_repair={source_repair})"
+                );
+                assert_eq!(hold.next_input(&ws, &tid, false), None);
+                assert_eq!(
+                    hold.next_input(&ws, &tid, true),
+                    Some(json!({"id": run_id, "workspace": ws}))
+                );
+                assert_eq!(
+                    hold.next_tool(true),
+                    Some("orbit.workflow.run.show"),
+                    "{code} (source_repair={source_repair})"
+                );
+            }
+        }
     }
 
     // Both completion_hold (ReviewHold::next_command) and unmet_criteria_held
@@ -1993,7 +2194,7 @@ fn claim_stale_attention_suggests_a_bounded_claims_listing() {
     assert_eq!(claims["input"]["task_id"], task_id, "{item}");
     assert_eq!(claims["input"]["state"], "active", "{item}");
     let command = claims["command"].as_str().unwrap_or_default();
-    assert!(command.contains("ORBIT_OPERATOR=1"), "{item}");
+    assert!(command.starts_with("orbit --workspace "), "{item}");
     assert!(command.contains(&task_id), "{item}");
     assert!(command.contains("\"state\":\"active\""), "{item}");
 }
@@ -2990,6 +3191,7 @@ crate::scenario_table!(
     pilot_warning_attention_disappears_after_reassignment_to_human_crew,
     friction_attention_does_not_recover_a_pending_task_commit,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
+    delivery_hold_of_a_source_repair_held_at_pr_open_names_in_progress_routes,
     run_stuck_respects_declared_windows_and_progress,
     run_stuck_names_the_current_step,
     owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one,

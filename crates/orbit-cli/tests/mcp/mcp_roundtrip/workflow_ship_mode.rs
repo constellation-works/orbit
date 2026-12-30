@@ -95,6 +95,33 @@ fn auto_mode_selector_refusal_does_not_advise_omitting_view() {
     );
 }
 
+/// Family dispatch trims `action`, so a padded `auto` must meet the same
+/// selector gate as the unpadded call, and an explicit selector must echo.
+#[test]
+fn padded_auto_action_meets_the_same_selector_gate_and_echo() {
+    let workspace = McpWorkspace::init();
+    let selector = workspace.work.to_str().unwrap();
+    let mut client = workspace.serve_with_args(&["--operator"]);
+
+    for action in ["auto", " auto "] {
+        let refused = client.call_tool_err(
+            "orbit_workflow",
+            json!({"action": action, "mode": "status"}),
+        );
+        assert_eq!(refused["code"], "invalid_input", "{action:?}: {refused}");
+        assert!(
+            message_contains(&refused, "requires an explicit workspace selector"),
+            "{action:?}: {refused}"
+        );
+
+        let status = client.call_tool_ok(
+            "orbit_workflow",
+            json!({"action": action, "mode": "status", "workspace": selector}),
+        );
+        assert_eq!(status["workspace"], selector, "{action:?}: {status}");
+    }
+}
+
 /// Ship lost its captured review on MCP and its timestamp, structured
 /// validation warning and review on the native CLI.
 #[test]

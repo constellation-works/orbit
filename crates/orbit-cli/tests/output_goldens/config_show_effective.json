@@ -280,6 +280,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "machine.delivery.agent_link": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "machine.github.app.client_id": {
       "scope": "built-in",
       "state": "unset",
@@ -444,6 +451,13 @@
     "pr.agent_sections": {
       "scope": "built-in",
       "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "pr.awaiting_approval_label": {
+      "scope": "built-in",
+      "state": "unset",
       "tier": "advanced",
       "path": null,
       "shadowed_by": []

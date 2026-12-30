@@ -28,6 +28,7 @@ mod add;
 mod artifact_export;
 pub mod artifact_put_result;
 mod audit;
+mod awaiting_approval;
 mod base_revision;
 mod baseline_hold;
 mod baseline_repair;
@@ -112,12 +113,17 @@ mod update_input;
 mod upgrade_readmission;
 mod validation_tool;
 mod web;
+mod what_landed;
 mod write;
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
+pub use awaiting_approval::{
+    AwaitedApproval, AwaitingApprovalCache, awaited_approval, awaiting_approval_state_map,
+    cached_awaited_approval, refresh_awaiting_approval, refresh_awaiting_approval_labels,
+};
 pub(crate) use base_revision::{commit_at, read_blob_at};
 pub(crate) use base_revision::{fetched_base_commit, run_base_revision, workspace_base_revision};
 pub(crate) use baseline_hold::refresh_baseline_holds_step;
@@ -176,16 +182,18 @@ pub(crate) use decision::{
 pub(crate) use decision::{
     DecisionListProfile, answer_decision_request_as_human, decision_request_shown,
     get_decision_request, get_task_decision_requests, list_decision_requests,
-    list_decision_requests_projected, open_decisions_json, raise_agent_decision_request,
-    reverse_decision_answer, set_decision_rule_auto,
+    list_decision_requests_projected, open_decisions_json, reverse_decision_answer,
+    set_decision_rule_auto,
 };
 pub(crate) use decision::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
     find_decision_request, has_open_plugin_decision, insert_projected_open_decisions,
-    list_decision_requests_with_warnings, listed_open_decisions_json, local_task_decision_requests,
+    list_decision_requests_with_warnings, list_open_task_decision_requests,
+    listed_open_decisions_json, local_task_decision_requests,
     observe_local_task_decision_requests_in, open_decision_summaries_json,
-    open_decisions_compact_json, search_decision_history, show_task_decision_requests_in,
-    task_decision_requests_in,
+    open_decisions_compact_json, raise_orbit_decision_request,
+    resident_recovery_decision_requests_in, search_decision_history,
+    show_task_decision_requests_in, shown_answer, task_decision_requests_in,
 };
 pub(crate) use decision::{
     call_card, checked_write_call, complete_when_every_act_applied, free_form_act_digest,
@@ -218,11 +226,13 @@ pub(crate) use escalation_triage_step::{
     record_pilot_warning_triage,
 };
 pub(crate) use external_merge::{
-    LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
-    audited_forge_merge, audited_private_vcs_merge, confirm_forge_merge_base,
-    current_merge_settlement_refusal, delivery_target_branch, incomplete_required_checks_reason,
-    open_recorded_pull_requests, preflight_handoff_landing, refresh_held_delivery_pull_request,
-    refresh_run_delivery_pull_request, settle_externally_merged_task_as,
+    LandingStops, PullRequestMerge, PullRequestMergeAttribution, STALLED_REVIEW_AFTER,
+    audited_delivery_refreshes, audited_forge_merge, audited_private_vcs_merge,
+    clear_delivery_merge, confirm_forge_merge_base, current_merge_settlement_refusal,
+    delivery_target_branch, incomplete_required_checks_reason, inspect_pull_request_command,
+    manual_merge_pending, open_recorded_pull_requests, preflight_handoff_landing,
+    recorded_pull_requests, refresh_held_delivery_pull_request, refresh_run_delivery_pull_request,
+    settle_externally_merged_task_as,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use external_merge::{
@@ -234,8 +244,9 @@ pub(crate) use external_merge::{
     ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
 };
 pub(crate) use external_merge::{
-    ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
-    observe_manual_delivery,
+    ObservedManualDelivery, ensure_link_update_keeps_its_terms, is_operator_link,
+    linked_delivery_head, links_a_delivery, manual_delivery_link_entry, observe_manual_delivery,
+    operator_approved,
 };
 pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
@@ -264,7 +275,7 @@ pub(crate) use handoff_claim::{
 };
 pub(crate) use helpers::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
-    authoritative_recovery_outcome, effective_actor_label,
+    authoritative_recovery_outcome, effective_actor_label, require_person_writer,
 };
 pub(crate) use helpers::{
     authored_role_value, build_task_comments, crew_assigned_history, describe_optional_field_value,
@@ -296,9 +307,9 @@ pub(crate) use operation::parse_task_status;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use os_readout::TaskOsReadout;
 pub(crate) use owner_source_identity::{
-    OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct,
+    OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct, RunResumableCheck,
 };
-pub(crate) use params::TaskRecordUpdateParams;
+pub(crate) use params::{ClaimAdmittedEffect, TaskRecordUpdateParams};
 pub(crate) use paths::ContextCreationAuthorization;
 pub(crate) use paths::context_workspace_root;
 #[cfg(test)]
@@ -314,6 +325,7 @@ pub(crate) use paths::{
 pub(crate) use pilot_note::{admitted_pilot_notes_at, resolve_pilot_note_at};
 pub(crate) use pilot_reservation::{PilotFingerprints, PilotTaskReservation, SUPERSEDED_BY_SOURCE};
 pub(crate) use port::agent_port::TaskAgentPort;
+pub(crate) use port::auto_task_port::TaskAutoTaskPort;
 pub(crate) use port::automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use port::ci_sweep_filing::FailedOperatorCover;
 pub(crate) use port::crew_draw::{
@@ -426,11 +438,12 @@ pub(crate) use records::{
     record_deferred_branch_observation, verify_worker_claim, worker_claim_steering,
 };
 pub(crate) use requeue::{
-    CandidateRequeue, authenticate_published_backlog_return,
-    authenticate_published_backlog_return_with, current_run_requeue_stands, handoff_receipt,
-    is_requeue_record, preserved_candidate_bound_with, requeue_blocked_task_as_resident,
-    rewrite_strands_candidate, rewrite_strands_candidate_with, run_published_through_pipeline,
-    unsettled_run, unsettled_run_with, write_candidate_requeue,
+    CandidateRequeue, HandoffReceipt, authenticate_published_backlog_return,
+    authenticate_published_backlog_return_with, current_run_requeue_stands,
+    finished_change_at_stake, handoff_receipt, is_requeue_record, job_resume_command,
+    preserved_candidate_bound_with, requeue_blocked_task_as_resident, rewrite_strands_candidate,
+    rewrite_strands_candidate_with, run_published_through_pipeline, unsettled_run,
+    unsettled_run_with, write_candidate_requeue,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use requeue::{
@@ -447,7 +460,8 @@ pub(crate) use row::task_bundle_scan_result;
 pub(crate) use row::{TaskCandidateKey, TaskCandidateKeys, TaskListHydration, TaskPage, TaskRow};
 pub(crate) use row::{TaskEligibilityQuery, metadata_task};
 pub(crate) use row::{
-    get_listed_task_row, observe_open_task_metadata, observe_task_candidate_key_pages,
+    get_listed_task_row, observe_backlog_metadata, observe_open_task_metadata,
+    observe_task_candidate_key_pages, open_task_candidates,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use row::{
@@ -476,11 +490,12 @@ pub(crate) use terminal_dates::TerminalTaskDates;
 pub(crate) use terminal_dates::latest_status_entry_at;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use terminal_dates::task_terminal_dates;
+pub(crate) use transient_infra::requeue_cleared_transient_infra_blocks_among;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transient_infra::{
     requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks,
 };
-pub use transition::{DashboardClose, InfraBlockedTask};
+pub use transition::{DashboardClose, InfraBlockedTask, ListedAnswer, ListedTask};
 pub(crate) use transition::{
     DeferredApprovalEffects, INFRA_BLOCK_CLEARED_EVENT, admit_task_for_workflow_as_system,
     approve_task_for_dashboard, approve_task_guarded_deferring_effects,
@@ -491,7 +506,7 @@ pub(crate) use transition::{
     ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
     guard_open_approval_decision, has_execution_plan, in_progress_transition_requires_plan,
     is_operator_rescue_close, live_local_run_owning, live_local_run_owning_except,
-    reject_blocked_task_for_triage_decision, reject_task_with_identity,
+    may_start_in_a_list, reject_task_for_decision, reject_task_with_identity,
     run_deferred_approval_effects, task_status_transition_allowed,
     task_status_transition_required_field, transition_task_to_backlog_with_identity,
     workflow_admissible_statuses,
@@ -504,12 +519,14 @@ pub(crate) use transition::{
 pub(crate) use transition::{ensure_task_not_closing, task_close_in_progress};
 pub(crate) use transition::{
     infra_blocked_in_rows, infra_blocked_tasks, requeue_cleared_infra_blocked_tasks,
+    requeue_cleared_infra_blocks_among,
 };
 pub(crate) use update::{
-    AppliedTaskUpdate, TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted,
-    may_publish_live_mandate, task_field_writer, update_task, update_task_as_decision_automation,
-    update_task_as_precedent, update_task_as_system, update_task_for_process,
-    update_task_with_owner, validate_and_normalize_task_field_edits,
+    AppliedTaskUpdate, DeferredTaskUpdateEffects, TaskFieldWriter, admit_agent_artifact,
+    ensure_seat_admitted, may_publish_live_mandate, run_deferred_task_update_effects,
+    task_field_writer, update_task, update_task_as_decision_automation,
+    update_task_as_human_deferring_effects, update_task_as_precedent, update_task_as_system,
+    update_task_for_process, update_task_with_owner, validate_and_normalize_task_field_edits,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use update::{update_task_as_human, update_task_from_activity};
@@ -518,8 +535,7 @@ pub(crate) use update_input::{
 };
 pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
 pub(crate) use validation_tool::positive_validation_tools;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use write::TaskWriteMetadata;
+pub(crate) use what_landed::{landing_receipt, refuse_unlanded, task_landing};
 pub(crate) use write::{
     DashboardPageReads, TaskWriteResponsePolicy, active_task_triage_map,
     job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
@@ -559,6 +575,7 @@ pub use external_merge::{
 };
 pub use fields_result::TaskFieldsResultPolicy;
 pub use input::parse_task_hold;
+pub use json::complete_task_show;
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};
 pub use port::riskiness_port::TaskRiskinessEstimator;
@@ -568,6 +585,7 @@ pub use row::{TaskListFilter, TaskListQuery};
 pub use transient_infra::TransientInfraBlockedTask;
 pub use update_input::TaskUpdateInput;
 pub use web::dashboard_answer_operation;
+pub use write::TaskWriteMetadata;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -649,6 +667,11 @@ pub use mutation_audit::with_task_write_provenance;
 pub use provider_limit::{provider_limits_view, short_time};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use records::search_index_checkpoint::{
+    with_search_clock_probe_checkpoint, with_search_index_write_checkpoint,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use requeue::{
     OperatorRequeueDisposition, requeue_task_as_operator, task_has_discardable_candidate,
 };
@@ -670,9 +693,6 @@ pub use update::{
     force_update_task_with_identity, update_task_as_human, update_task_from_activity,
     update_task_with_identity,
 };
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use write::TaskWriteMetadata;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use write::with_artifact_put_after_write_hook;
@@ -769,6 +789,21 @@ pub use terminal_dates::task_terminal_dates;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use transient_infra::{requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks};
+
+/// Exercise the scheduled search-repair entry point with a controlled deadline.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn repair_search_for_test(
+    runtime: &crate::runtime::Run,
+    deadline: std::time::Instant,
+) -> Result<(), orbit_common::OrbitError> {
+    use records::TaskRecords;
+    runtime
+        .stored()
+        .stores()
+        .task_records()
+        .repair_search(Some(deadline))
+}
 
 #[cfg(test)]
 mod tests;

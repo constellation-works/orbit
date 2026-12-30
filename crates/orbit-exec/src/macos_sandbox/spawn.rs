@@ -19,7 +19,7 @@ pub struct MacosSandboxSpawnRequest<'a> {
     /// the confined program in its own process, so an inherited descriptor
     /// survives the wrapper — this is how a plugin backend receives its
     /// callback credential on macOS.
-    pub inherited_fds: &'a [crate::process::InheritedFd],
+    pub inherited_fds: &'a [crate::process::InheritedFd<'a>],
 }
 
 /// Spawn with the compiled profile inline, so confined processes cannot rewrite
@@ -75,7 +75,7 @@ pub fn launch_under_macos_sandbox(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    crate::process::attach_inherited_fds(&mut command, inherited_fds);
+    crate::process::attach_inherited_fds(&mut command, inherited_fds)?;
 
     let child = launch.spawn(command).map_err(|err| {
         OrbitError::Execution(format!(

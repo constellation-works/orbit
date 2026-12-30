@@ -29,7 +29,12 @@ import {
   buildActAccount,
   buildActRows,
   buildDecisionDetails,
+  buildDecisionResumeHint,
+  closedDecisionLine,
+  effectiveRecommended,
+  isStaleDecisionRefusal,
   requestHasActs,
+  staleDecisionLine,
 } from './decision-act.js';
 
 export const SEVERITY_TONE = {
@@ -51,6 +56,92 @@ const decisionAnswering = new Set();
 const decisionOutcomes = new Map();
 // Typed notes, so a redrawn card still holds one until its answer is accepted.
 const decisionNotes = new Map();
+
+// Dismissed cards whose decision request is no longer open (or absent),
+// persisted so a dismissed closed card does not come back on the next refresh
+// while a new episode or new open request still appears.
+const DISMISSED_CLOSED_STORAGE_KEY = "orbit.dashboard.dismissedClosedCards.v1";
+const dismissedClosedItems = loadDismissedClosedItems();
+
+function loadDismissedClosedItems() {
+  const map = new Map();
+  try {
+    const raw = window.localStorage?.getItem(DISMISSED_CLOSED_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [key, value] of Object.entries(parsed)) {
+        if (value && typeof value === "object") map.set(key, value);
+      }
+    }
+  } catch (_) {
+    // Private browsing or unavailable storage falls back to in-memory map.
+  }
+  return map;
+}
+
+function saveDismissedClosedItems() {
+  try {
+    const entries = [...dismissedClosedItems.entries()].slice(-200);
+    window.localStorage?.setItem(
+      DISMISSED_CLOSED_STORAGE_KEY,
+      JSON.stringify(Object.fromEntries(entries)),
+    );
+  } catch (_) {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
+function dismissedItemKey(item) {
+  const host = item?.host?.machine_id || item?.host?.name || "local";
+  return `${host}:${item?.id || ""}`;
+}
+
+/// Whether `item` was dismissed after its request closed (or without an open
+/// request) and no newer episode or new open request has replaced it.
+export function isDismissedClosedItem(item) {
+  if (!item?.id) return false;
+  const key = dismissedItemKey(item);
+  const entry = dismissedClosedItems.get(key);
+  if (!entry) return false;
+  const since = item.since || null;
+  const decisionId = item.refs?.decision_id || null;
+  const sameEpisode = since === entry.since;
+  const noNewerOpenRequest = !decisionId || decisionId === entry.decisionId;
+  if (sameEpisode && noNewerOpenRequest) return true;
+  dismissedClosedItems.delete(key);
+  saveDismissedClosedItems();
+  return false;
+}
+
+/// Dismiss a card whose request is no longer open (or absent) so it leaves the
+/// view immediately and does not come back on the next refresh.
+export function dismissClosedItem(item, hooks) {
+  if (!item?.id) return;
+  const key = dismissedItemKey(item);
+  dismissedClosedItems.set(key, {
+    since: item.since || null,
+    decisionId: item.refs?.decision_id || null,
+    fingerprint: item.fingerprint || null,
+  });
+  saveDismissedClosedItems();
+  if (item.refs?.decision_id) {
+    const decKey = decisionKey(item, item.refs.decision_id);
+    decisionLoads.delete(decKey);
+    decisionOutcomes.delete(decKey);
+    decisionNotes.delete(decKey);
+  }
+  hooks.onDismissItem?.(item);
+}
+
+/// Whether `item` is a decision/blocked card with no open decision request, so
+/// it can always be dismissed even without a decision card section.
+export function canDismissCardWithoutOpenRequest(item) {
+  return Boolean(
+    item?.id
+      && !item.refs?.decision_id
+      && (item.kind === "blocked" || item.kind === "decision_open" || item.kind === "act_open"),
+  );
+}
 
 export function resetAttentionActionState() {
   activePresses.clear();
@@ -156,7 +247,8 @@ function resolveItemTarget(item) {
   };
 }
 
-function itemEndpoint(item, route, extraParams = {}) {
+/// Where a call about `item` goes: its own host and workspace, or a refusal.
+export function itemEndpoint(item, route, extraParams = {}) {
   const target = resolveItemTarget(item);
   if (target.prefix === null) return { url: null, refusal: target.refusal };
   const params = new URLSearchParams();
@@ -295,16 +387,49 @@ function ensureDecisionLoad(item, decisionId, hooks) {
       }
       return { state: "loaded", request };
     })
-    .catch((error) => ({ state: "error", message: error?.message || String(error) }))
+    .catch((error) => ({
+      state: "error",
+      message: error?.message || String(error),
+      code: error?.code || "",
+      status: error?.status || 0,
+    }))
     .then((result) => {
       if (!visit.isCurrent() || decisionLoads.get(key) !== entry) return;
       decisionLoads.set(key, result);
+      // A refusal kept while the answer's confirmation read failed is stale
+      // once a later read finds the request closed or gone.
+      const closed = result.state === "loaded"
+        ? result.request.state !== "open"
+        : result.code === "request_not_found" || result.status === 404;
+      if (closed && decisionOutcomes.get(key)?.unconfirmed) decisionOutcomes.delete(key);
       hooks.redrawDetail();
     });
   return entry;
 }
 
-async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
+/// The open request of `item`, for a view that draws it itself: how its read
+/// stands (`load`), what the last answer came to (`outcome`), whether an answer
+/// is under way, and why this page may not answer, if it may not.
+export function readDecision(item, hooks) {
+  const key = decisionKey(item, item.refs.decision_id);
+  const load = ensureDecisionLoad(item, item.refs.decision_id, hooks);
+  return {
+    load,
+    outcome: decisionOutcomes.get(key) || null,
+    answering: decisionAnswering.has(key),
+    refusal: resolveItemTarget(item).refusal || (load.request ? answerRefusal(load.request) : "") || "",
+  };
+}
+
+/// Read a request again whose last read failed.
+export function rereadDecision(item, hooks) {
+  decisionLoads.delete(decisionKey(item, item.refs.decision_id));
+  ensureDecisionLoad(item, item.refs.decision_id, hooks);
+  hooks.redrawDetail();
+}
+
+/// Send one answer to a request, with the note recorded beside it.
+export async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
   const key = decisionKey(item, request.id);
   if (decisionAnswering.has(key)) return;
   const endpoint = itemEndpoint(
@@ -336,7 +461,55 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
   } catch (error) {
     if (!visit.isCurrent()) return;
     decisionAnswering.delete(key);
-    decisionOutcomes.set(key, { state: "refused", text: refusalText(error) });
+    if (isStaleDecisionRefusal(error)) {
+      // Reload the request to confirm whether it closed (`superseded`,
+      // `expired`, `answered`, or gone) vs an open act whose bindings moved.
+      const showEndpoint = itemEndpoint(
+        item,
+        `/api/decisions/${encodeURIComponent(request.id)}`,
+        { task_id: item.refs?.task_id || "" },
+      );
+      let reloaded = null;
+      let notFound = error.code === "request_not_found";
+      let readFailure = showEndpoint.refusal || "Decision read unavailable";
+      if (showEndpoint.url) {
+        try {
+          const fresh = await fetchJson(showEndpoint.url);
+          if (fresh && fresh.id === request.id) reloaded = fresh;
+        } catch (readError) {
+          readFailure = readError?.message || String(readError);
+          if (readError?.code === "request_not_found" || readError?.status === 404) {
+            notFound = true;
+          }
+        }
+      }
+      if (!visit.isCurrent()) return;
+      if (reloaded && reloaded.state === "open") {
+        // Still open (for example, an act request whose bindings moved).
+        decisionLoads.set(key, { state: "loaded", request: reloaded });
+        decisionOutcomes.set(key, { state: "refused", answer: answerId, text: refusalText(error), lost: error?.unconfirmed === true });
+        hooks.redrawDetail();
+        return;
+      }
+      if (!reloaded && !notFound) {
+        decisionLoads.set(key, { state: "error", message: readFailure });
+        decisionOutcomes.set(key, { state: "refused", text: refusalText(error), unconfirmed: true });
+        hooks.redrawDetail();
+        return;
+      }
+      const line = staleDecisionLine(error, reloaded?.state || "closed");
+      decisionLoads.set(
+        key,
+        reloaded ? { state: "loaded", request: reloaded } : { state: "closed", message: line },
+      );
+      decisionOutcomes.delete(key);
+      hooks.onStaleDecision?.(item, line, reloaded);
+      hooks.redrawDetail();
+      hooks.refresh();
+      return;
+    }
+    decisionLoads.delete(key);
+    decisionOutcomes.set(key, { state: "refused", answer: answerId, text: refusalText(error), lost: error?.unconfirmed === true });
     hooks.redrawDetail();
   }
 }
@@ -367,6 +540,23 @@ function keepsTaskStopped(request) {
   return request.gate === "block_triage" && answers.length === 1 && !answers[0].option && !answers[0].acts?.length;
 }
 
+function closedDecisionNode(item, text, hooks) {
+  const dismiss = el("button", {
+    class: "action",
+    type: "button",
+    text: "Dismiss",
+    "aria-description": "Remove this card from the list",
+  });
+  dismiss.addEventListener("click", (event) => {
+    event.stopPropagation();
+    dismissClosedItem(item, hooks);
+  });
+  return el("div", { class: "decision-pending decision-closed-row", role: "status" }, [
+    el("span", { class: "decision-closed-text", text }),
+    dismiss,
+  ]);
+}
+
 function decisionCardSection(item, decisionId, hooks) {
   const key = decisionKey(item, decisionId);
   const loadState = ensureDecisionLoad(item, decisionId, hooks);
@@ -381,7 +571,15 @@ function decisionCardSection(item, decisionId, hooks) {
     section.appendChild(el("div", { class: "decision-pending", role: "status", text: "Loading decision card…" }));
     return section;
   }
+  if (loadState.state === "closed") {
+    section.appendChild(closedDecisionNode(item, loadState.message || "This decision is no longer open.", hooks));
+    return section;
+  }
   if (loadState.state === "error") {
+    if (loadState.code === "request_not_found" || loadState.status === 404) {
+      section.appendChild(closedDecisionNode(item, "This decision is no longer open.", hooks));
+      return section;
+    }
     const retry = el("button", { class: "action", type: "button", text: "Retry" });
     retry.addEventListener("click", () => {
       decisionLoads.delete(key);
@@ -399,7 +597,7 @@ function decisionCardSection(item, decisionId, hooks) {
   if (!request) return section;
 
   if (request.state !== "open") {
-    section.appendChild(el("div", { class: "decision-pending", role: "status", text: `This decision is ${request.state}.` }));
+    section.appendChild(closedDecisionNode(item, closedDecisionLine(request.state), hooks));
     const rows = buildActRows(request);
     if (rows && !outcome?.request) section.appendChild(rows);
     return section;
@@ -422,6 +620,8 @@ function decisionCardSection(item, decisionId, hooks) {
       el("span", { text: request.human_action }),
     ]));
   }
+  const resumeHint = buildDecisionResumeHint(request);
+  if (resumeHint) card.appendChild(resumeHint);
   if (request.derived_answers?.state === "unavailable") {
     card.appendChild(el("p", {
       class: "action-error",
@@ -434,11 +634,12 @@ function decisionCardSection(item, decisionId, hooks) {
   }
 
   const rawAnswers = Array.isArray(request.answers) ? request.answers : [];
+  const recommendedId = effectiveRecommended(request);
   const options = rawAnswers.map((answer) => ({
     id: answer.id,
     label: answer.label,
     consequence: answer.consequence,
-    recommended: request.recommended === answer.id,
+    recommended: recommendedId === String(answer.id),
   }));
   if (!hasActs) {
     options.sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)));
@@ -582,55 +783,72 @@ function nextActionBlock(item, next, alsoIndex, hooks) {
   return el("div", { class: alsoIndex == null ? "attention-next-primary" : "attention-next-also-item" }, children);
 }
 
-function subjectLinks(item) {
+function subjectLinks(item, omitKeys = null) {
   const refs = item?.refs && typeof item.refs === "object" ? item.refs : {};
   const links = [];
   const host = linkHostFor(item);
   const workspace = item?.workspace?.id || null;
+  const skip = (key, id) => omitKeys && omitKeys.has(`${key}:${id}`);
 
   if (typeof refs.task_id === "string" && refs.task_id.trim()) {
     const id = refs.task_id.trim();
-    const a = el("a", { class: "attention-link mono", text: id });
-    bindItemNavLink(a, `#tasks/${encodeURIComponent(id)}`, item);
-    links.push(a);
+    if (!skip("task_id", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, `#tasks/${encodeURIComponent(id)}`, item);
+      links.push(a);
+    }
   }
   if (typeof refs.run_id === "string" && refs.run_id.trim()) {
     const id = refs.run_id.trim();
-    const a = el("a", { class: "attention-link mono", text: id });
-    bindRunLink(a, id, { host, workspace });
-    links.push(a);
+    if (!skip("run_id", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindRunLink(a, id, { host, workspace });
+      links.push(a);
+    }
   }
   if (typeof refs.decision_id === "string" && refs.decision_id.trim()) {
     const id = refs.decision_id.trim();
-    if (typeof refs.task_id === "string" && refs.task_id.trim()) {
-      const a = el("a", { class: "attention-link mono", text: id });
-      bindItemNavLink(a, `#tasks/${encodeURIComponent(refs.task_id.trim())}`, item);
-      links.push(a);
-    } else {
-      links.push(el("span", { class: "mono attention-ref-plain", text: id }));
+    if (!skip("decision_id", id)) {
+      if (typeof refs.task_id === "string" && refs.task_id.trim()) {
+        const a = el("a", { class: "attention-link mono", text: id });
+        bindItemNavLink(a, `#tasks/${encodeURIComponent(refs.task_id.trim())}`, item);
+        links.push(a);
+      } else {
+        links.push(el("span", { class: "mono attention-ref-plain", text: id }));
+      }
     }
   }
   if (typeof refs.notice_id === "string" && refs.notice_id.trim()) {
     const id = refs.notice_id.trim();
-    const a = el("a", { class: "attention-link mono", text: id });
-    bindItemNavLink(a, "#tasks?dock=notices", item);
-    links.push(a);
+    if (!skip("notice_id", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, "#tasks?dock=notices", item);
+      links.push(a);
+    }
   }
   if (typeof refs.friction_id === "string" && refs.friction_id.trim()) {
     const id = refs.friction_id.trim();
-    const a = el("a", { class: "attention-link mono", text: id });
-    bindItemNavLink(a, `#knowledge/frictions/${encodeURIComponent(id)}`, item);
-    links.push(a);
+    if (!skip("friction_id", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, `#knowledge/frictions/${encodeURIComponent(id)}`, item);
+      links.push(a);
+    }
   }
   if (typeof refs.routine === "string" && refs.routine.trim()) {
-    const a = el("a", { class: "attention-link mono", text: refs.routine.trim() });
-    bindItemNavLink(a, "#operations/routines", item);
-    links.push(a);
+    const id = refs.routine.trim();
+    if (!skip("routine", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, "#operations/routines", item);
+      links.push(a);
+    }
   }
   if (typeof refs.seat === "string" && refs.seat.trim()) {
-    const a = el("a", { class: "attention-link mono", text: refs.seat.trim() });
-    bindItemNavLink(a, "#tasks/residents", item);
-    links.push(a);
+    const id = refs.seat.trim();
+    if (!skip("seat", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, "#tasks/residents", item);
+      links.push(a);
+    }
   }
   if (item.kind === "host_unhealthy" && item.detail?.cause === "doctor" && workspace) {
     const a = el("a", { class: "attention-link", text: "Open Doctor" });
@@ -640,6 +858,16 @@ function subjectLinks(item) {
   return links;
 }
 
+function sharedRefKeys(item) {
+  const refs = item?.refs && typeof item.refs === "object" ? item.refs : {};
+  const keys = new Set();
+  for (const key of ["task_id", "run_id", "decision_id", "notice_id", "friction_id", "routine", "seat"]) {
+    const val = refs[key];
+    if (typeof val === "string" && val.trim()) keys.add(`${key}:${val.trim()}`);
+  }
+  return keys;
+}
+
 function factRow(label, value, { mono = false } = {}) {
   const dd = el("dd", { class: mono ? "attention-fact-value mono" : "attention-fact-value" });
   if (value instanceof Node) dd.appendChild(value);
@@ -647,6 +875,25 @@ function factRow(label, value, { mono = false } = {}) {
   return el("div", { class: "attention-fact" }, [
     el("dt", { class: "attention-fact-label", text: label }),
     dd,
+  ]);
+}
+
+function nextBlock(item, hasDecision, hooks) {
+  if (!item.next) return null;
+  const also = Array.isArray(item.next.also) ? item.next.also : [];
+  // When the live decision/act card is already shown above, keep the CLI
+  // command quiet and omit redundant `decision answer` CLI duplicates.
+  const visibleAlso = hasDecision
+    ? also
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry }) => !String(entry?.command || "").includes(" decision answer "))
+    : also.map((entry, index) => ({ entry, index }));
+  return el("div", { class: "attention-next" }, [
+    el("span", { class: "attention-next-label", text: "Next step" }),
+    el("div", { class: "attention-next-body" }, [
+      nextActionBlock(item, item.next, null, hooks),
+      ...visibleAlso.map(({ entry, index }) => nextActionBlock(item, entry, index, hooks)),
+    ]),
   ]);
 }
 
@@ -699,37 +946,94 @@ export function buildAttentionDetailParts(item, hooks) {
 
   const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
   const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
-  const parts = {
+  return {
     head,
     facts: el("dl", { class: "attention-facts" }, facts),
     // A card that says the exact finding under its Details needs no copy above it.
     reason: decision?.querySelector(".decision-details") ? null : el("p", { class: "attention-reason", text: reasonText }),
     decision,
-    next: null,
+    next: nextBlock(item, hasDecision, hooks),
   };
+}
 
-  if (item.next) {
-    const also = Array.isArray(item.next.also) ? item.next.also : [];
-    // When the live decision/act card is already shown above, keep the CLI
-    // command quiet and omit redundant `decision answer` CLI duplicates.
-    const visibleAlso = hasDecision
-      ? also
-        .map((entry, index) => ({ entry, index }))
-        .filter(({ entry }) => !String(entry?.command || "").includes(" decision answer "))
-      : also.map((entry, index) => ({ entry, index }));
-    parts.next = el("div", { class: "attention-next" }, [
-      el("span", { class: "attention-next-label", text: "Next step" }),
-      el("div", { class: "attention-next-body" }, [
-        nextActionBlock(item, item.next, null, hooks),
-        ...visibleAlso.map(({ entry, index }) => nextActionBlock(item, entry, index, hooks)),
-      ]),
-    ]);
+/// Detail block for a secondary condition grouped under a task's lead row,
+/// omitting host, workspace, task and link facts already shown on `primary`.
+export function buildSecondaryAttentionDetail(item, primary, headline, hooks) {
+  const age = itemAgeText(item);
+  const head = el("div", { class: "attention-other-head" }, [
+    severityPill(item.severity),
+    el("h4", { class: "attention-other-kind mono", text: item.kind || "-" }),
+    age
+      ? el("span", {
+        class: "attention-detail-age mono",
+        text: `age ${age}`,
+        title: item.since ? `Since ${formatDateTime(item.since, { seconds: true })}` : "",
+      })
+      : null,
+  ]);
+
+  const facts = [];
+  const hostId = item.host?.machine_id || item.host?.name || "";
+  const primaryHostId = primary?.host?.machine_id || primary?.host?.name || "";
+  if (hostId && hostId !== primaryHostId) {
+    facts.push(factRow("Host", item.host?.name || item.host?.machine_id || "-", { mono: true }));
+  }
+  const wsId = item.workspace?.id || item.workspace?.name || "";
+  const primaryWsId = primary?.workspace?.id || primary?.workspace?.name || "";
+  if (wsId && wsId !== primaryWsId) {
+    const wsLabel = item.workspace?.name && item.workspace?.id && item.workspace.name !== item.workspace.id
+      ? `${item.workspace.name} (${item.workspace.id})`
+      : item.workspace?.name || item.workspace?.id || "Host-level";
+    facts.push(factRow("Workspace", wsLabel));
+  }
+  const links = subjectLinks(item, primary ? sharedRefKeys(primary) : null);
+  if (links.length) {
+    const linkList = el("span", { class: "attention-links" });
+    links.forEach((node, index) => {
+      if (index > 0) linkList.append(document.createTextNode(", "));
+      linkList.append(node);
+    });
+    facts.push(factRow("Open", linkList));
+  }
+  if (item.expires_at) {
+    facts.push(factRow("Expires", formatDateTime(item.expires_at), { mono: true }));
   }
 
-  return parts;
+  const hasDecision = Boolean(item.refs?.decision_id && typeof item.refs.decision_id === "string");
+  const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
+  const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
+  const showReason = !decision?.querySelector(".decision-details")
+    && Boolean(reasonText.trim())
+    && reasonText.trim() !== String(headline || "").trim();
+
+  return el("div", { class: "attention-other" }, [
+    head,
+    headline ? el("p", { class: "attention-other-sentence", text: headline }) : null,
+    facts.length ? el("dl", { class: "attention-facts" }, facts) : null,
+    showReason ? el("p", { class: "attention-reason", text: reasonText }) : null,
+    decision,
+    nextBlock(item, hasDecision, hooks),
+  ].filter(Boolean));
 }
 
 export function buildAttentionDetail(item, hooks) {
   const { head, facts, reason, decision, next } = buildAttentionDetailParts(item, hooks);
-  return [head, facts, reason, decision, next].filter(Boolean);
+  const dismiss = canDismissCardWithoutOpenRequest(item)
+    ? el("div", { class: "attention-dismiss-row" }, [
+      (() => {
+        const btn = el("button", {
+          class: "action",
+          type: "button",
+          text: "Dismiss",
+          "aria-description": "Remove this card from the list",
+        });
+        btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          dismissClosedItem(item, hooks);
+        });
+        return btn;
+      })(),
+    ])
+    : null;
+  return [head, facts, reason, decision, next, dismiss].filter(Boolean);
 }

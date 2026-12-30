@@ -1,10 +1,14 @@
 //! The serving host's host file as a generation-swapped snapshot [ORB-14451].
 //!
-//! Observe › Fleet lists from the last valid load of `hosts.toml` under
-//! the same rule as the workspace registry snapshot: each request `stat`s the files the load reads, reloads only when
-//! one changed, and swaps in a new generation only when the load succeeds. A
-//! file that fails to load leaves the last valid snapshot in place and is
-//! reported beside it, so a bad hand edit becomes a banner, not an empty view.
+//! Observe › Fleet lists from the last valid load of `hosts.toml`: each
+//! request `stat`s the files the load reads. After a successful load an
+//! unchanged fingerprint serves the snapshot without reloading; a failed
+//! load clears the fingerprint, so every later request retries until a load
+//! succeeds — including when the files return to the identity of the last
+//! successful load — and a new generation is swapped in only when a load
+//! succeeds. A file that fails to load leaves the last valid snapshot in
+//! place and is reported beside it, so a bad hand edit becomes a banner, not
+//! an empty view.
 //! Mutations never read this snapshot: they call the CLI's operations, which
 //! load the file themselves and refuse a concurrent edit.
 
@@ -55,8 +59,9 @@ struct PublishedHosts {
 pub(crate) struct HostFileState {
     global_root: PathBuf,
     published: Mutex<PublishedHosts>,
-    /// Sampled before the last successful load; a failed load leaves it
-    /// untouched so the next request retries.
+    /// Sampled before the last successful load. A failed load clears it, so
+    /// every later request retries until a load succeeds, including when the
+    /// files return to that load's identity.
     last_fingerprint: Mutex<Option<HostFileFingerprint>>,
     /// Serializes reloads so a swap and its error state change together.
     refresh_lock: Mutex<()>,
@@ -80,8 +85,11 @@ impl HostFileState {
         }
     }
 
-    /// Reload when a file the load reads has changed, then return the last
-    /// valid snapshot and any newer load error as one view.
+    /// Reload when the fingerprint no longer matches the last successful
+    /// load — a file changed, or a failed load cleared it, in which case
+    /// every request retries until one succeeds, even if the files return
+    /// to that load's identity — then return the last valid snapshot and
+    /// any newer load error as one view.
     pub(crate) fn pin(&self) -> PinnedHosts {
         if !self.is_current() {
             let _serialize = self
@@ -151,6 +159,9 @@ impl HostFileState {
                     %error,
                     "host file failed to load; the dashboard keeps its last valid snapshot"
                 );
+                // Cleared before the error is published, so no request can
+                // see the error and still treat the files as current.
+                *lock(&self.last_fingerprint) = None;
                 lock(&self.published).load_error = Some(HostLoadError {
                     code: HostApiErrorCode::from_orbit_error(&error),
                     message: crate::file_limit::plain(error.to_string()),

@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::tempdir;
 
+use crate::child_guard::ChildGuard;
 use crate::git_repo;
 use crate::host_dashboard::{Dashboard, ok};
 use crate::host_fleet::Fleet;
@@ -49,7 +50,7 @@ impl McpStdioClient {
         let stdin = child.stdin.take().expect("mcp stdin");
         let stdout = BufReader::new(child.stdout.take().expect("mcp stdout"));
         let mut client = Self {
-            _child: crate::child_guard::ChildGuard::new(child),
+            _child: ChildGuard::new(child),
             stdin,
             stdout,
             next_id: 1,
@@ -1433,7 +1434,7 @@ fn start_standalone_dashboard(home: &Path, cwd: &Path) -> StandaloneDashboard {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let child = crate::child_guard::ChildGuard::new(cmd.spawn().expect("spawn orbit web serve"));
+    let child = ChildGuard::new(cmd.spawn().expect("spawn orbit web serve"));
     let client = reqwest::blocking::Client::new();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while std::time::Instant::now() < deadline {

@@ -824,7 +824,7 @@ Keep the worktree integrity guard unchanged and require review dispatch to suppl
 
 ### Context
 
-**Withdrawn 2026-08-08, never accepted.** This ADR proposed moving review-crew selection onto the task. Daniel subsequently decided to remove independent review from Orbit entirely (ORB-10628), so there is no review routing left to own. The record is kept because the reasoning about mechanism-versus-policy outlived the feature: Orbit ships mechanism, and a rule about who may review whom belongs to the operator. Do not implement this. ORB-10623, ORB-10624, and ORB-10625 were rejected alongside it.
+**Withdrawn 2026-08-08, never accepted.** This ADR proposed moving review-crew selection onto the task. The owner subsequently decided to remove independent review from Orbit entirely (ORB-10628), so there is no review routing left to own. The record is kept because the reasoning about mechanism-versus-policy outlived the feature: Orbit ships mechanism, and a rule about who may review whom belongs to the operator. Do not implement this. ORB-10623, ORB-10624, and ORB-10625 were rejected alongside it.
 
 The original context follows.
 
@@ -1781,7 +1781,7 @@ ORB-00374 removed the v2 `shell` activity because it spawned workspace-named pro
 
 ### Context
 
-Phase 1 of [auto-task steps](./specs/auto-task-step.md) ([ORB-20157]) added `target: auto-task:<name>`, the step keys `wait_until`, `expire_when`, `reuse_when` and `require_result`, and a job `expire_when`, all under `schemaVersion: 2`. A binary that predates them reads such a file without error: its step parser ignores keys it does not know, so it shows the steps without their waits, accepts an enabled copy, and fails only in the worker at target resolution. The delivery review rejected that as a silent drop. The only load-time refusal every older loader already has is its schemaVersion check, which refuses any version other than 2. Daniel approved the breaking change in [ORB-20132].
+Phase 1 of [auto-task steps](./specs/auto-task-step.md) ([ORB-20157]) added `target: auto-task:<name>`, the step keys `wait_until`, `expire_when`, `reuse_when` and `require_result`, and a job `expire_when`, all under `schemaVersion: 2`. A binary that predates them reads such a file without error: its step parser ignores keys it does not know, so it shows the steps without their waits, accepts an enabled copy, and fails only in the worker at target resolution. The delivery review rejected that as a silent drop. The only load-time refusal every older loader already has is its schemaVersion check, which refuses any version other than 2. The owner approved the breaking change in [ORB-20132].
 
 ### Decision
 
@@ -1868,8 +1868,8 @@ observed and added to the narrow list.
 
 ## Held deliveries refresh to the base tip when the failure is base-inherited
 
-**Recorded:** 2026-11-22 · [ORB-26860] · Requested by Daniel in the chief's chat
-(2026-11-22 21:28Z, "Yes, file the task"; approved 21:29Z)
+**Recorded:** 2026-11-22 · [ORB-26860] · Requested by the owner in the chief's chat
+(2026-11-22 21:28Z, asking for the task to be filed; approved 21:29Z)
 
 **Code anchors:** `crates/orbit-engine/src/executor/automation/vcs/checks/inherited.rs`
 `base_inherited_failure`;

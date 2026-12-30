@@ -5,6 +5,7 @@ use super::run::run_operation;
 use super::spec::*;
 use super::task::task_command_operation;
 use super::workspace::workspace_operation;
+use crate::command::mcp::ServeMode;
 use crate::command::{Commands, ExecuteCore};
 
 impl Commands {
@@ -198,11 +199,12 @@ impl Commands {
                 })
             }
             Commands::Clock(command) => {
-                use crate::command::clock::ClockSubcommand;
+                use crate::command::clock::{ClockInstallArgs, ClockSubcommand};
                 let subcommand = match &command.command {
                     ClockSubcommand::Status => "status",
-                    ClockSubcommand::Pause => "pause",
+                    ClockSubcommand::Disable => "disable",
                     ClockSubcommand::Enable => "enable",
+                    ClockSubcommand::Install(_) => "install",
                     ClockSubcommand::Repair => "repair",
                     ClockSubcommand::Set { .. } => "set",
                     ClockSubcommand::Tick(_) => "tick",
@@ -224,14 +226,20 @@ impl Commands {
                     operation.participant_role =
                         orbit_common::fs::generation::ParticipantRole::Clock;
                 }
-                // `status` only reports the clock; the other verbs write it.
-                if matches!(command.command, ClockSubcommand::Status) {
+                // `status` only reports the clock and `install --dry-run` only reads
+                // the machine identity; the other verbs write.
+                if matches!(
+                    &command.command,
+                    ClockSubcommand::Status
+                        | ClockSubcommand::Install(ClockInstallArgs { dry_run: true })
+                ) {
                     operation.generation_pin_read_only = true;
                 }
                 operation.beside_run_broker = match &command.command {
                     ClockSubcommand::Status => BesideRunBroker::Reads,
-                    ClockSubcommand::Pause
+                    ClockSubcommand::Disable
                     | ClockSubcommand::Enable
+                    | ClockSubcommand::Install(_)
                     | ClockSubcommand::Repair
                     | ClockSubcommand::Set { .. }
                     | ClockSubcommand::Tick(_) => BesideRunBroker::RefusedOnHost,
@@ -264,7 +272,6 @@ impl Commands {
                     RoutineSubcommand::Show(_) => ("show", None, None),
                     RoutineSubcommand::Pause(args) => ("pause", Some(args.name.as_str()), None),
                     RoutineSubcommand::Resume(args) => ("resume", Some(args.name.as_str()), None),
-                    RoutineSubcommand::Init(_) => ("init", None, None),
                     RoutineSubcommand::Breaker(args) => ("breaker", Some(args.name()), None),
                     RoutineSubcommand::Enable(args) => {
                         ("enable", Some(args.name.as_str()), Some("enable"))
@@ -297,7 +304,6 @@ impl Commands {
                             // Host-local routine state and the clock unit.
                             RoutineSubcommand::Pause(_)
                             | RoutineSubcommand::Resume(_)
-                            | RoutineSubcommand::Init(_)
                             | RoutineSubcommand::Breaker(_) => BesideRunBroker::RefusedOnHost,
                             RoutineSubcommand::Enable(_) | RoutineSubcommand::Disable(_) => {
                                 BesideRunBroker::refused_without_tool()
@@ -307,17 +313,13 @@ impl Commands {
                     command.command,
                     RoutineSubcommand::Pause(_) | RoutineSubcommand::Resume(_)
                 );
-                // `list`/`show` only read scheduler state (STD-01 §R31), and
-                // `init` without `--install-clock` only reads the machine
-                // identity; pin those read-only so they never record the
-                // image digest under the root. The host-local writers
-                // (pause/resume/breaker) keep the write pin.
+                // `list`/`show` only read scheduler state (STD-01 §R31); pin
+                // them read-only so they never record the image digest under
+                // the root. The host-local writers (pause/resume/breaker) keep
+                // the write pin.
                 if matches!(
                     command.command,
                     RoutineSubcommand::List(_) | RoutineSubcommand::Show(_)
-                ) || matches!(
-                    &command.command,
-                    RoutineSubcommand::Init(args) if !args.install_clock
                 ) {
                     operation.generation_pin_read_only = true;
                 }
@@ -433,27 +435,21 @@ impl Commands {
                 registry_operation(&command.command, core_dispatch!(Codebase))
             }
             // The agent scorecards are registry-driven like codebase.
-            Commands::Agents(command) => {
+            Commands::Agent(command) => {
                 use crate::command::agents::AgentsSubcommand;
                 match &command.command {
                     AgentsSubcommand::Operation(invocation) => {
-                        registry_operation(invocation, core_dispatch!(Agents))
+                        registry_operation(invocation, core_dispatch!(Agent))
                     }
                 }
             }
-            Commands::Log(command) => {
-                use crate::command::log::LogSubcommand;
-                let (subcommand, runtime_need) = match &command.command {
-                    LogSubcommand::Tail(_) => ("tail", RuntimeNeed::Report),
-                };
-                CommandOperation::new(
-                    runtime_need,
-                    Some(admin_meta("log", Some(subcommand), Some("log_feed"), None)),
-                    None,
-                    core_dispatch!(Log),
-                )
-                .beside_run_broker(BesideRunBroker::Reads)
-            }
+            Commands::Log(_) => CommandOperation::new(
+                RuntimeNeed::Report,
+                Some(admin_meta("log", None, Some("log_feed"), None)),
+                None,
+                core_dispatch!(Log),
+            )
+            .beside_run_broker(BesideRunBroker::Reads),
             Commands::Doctor(command) => {
                 use crate::command::doctor::DoctorSubcommand;
                 // Inspection avoids reconciliation on open: the bare report
@@ -514,7 +510,12 @@ impl Commands {
                 })
             }
             Commands::AutoTask(command) => {
-                registry_operation(&command.command, core_dispatch!(AutoTask))
+                let mut operation =
+                    registry_operation(command.command.invocation(), core_dispatch!(AutoTask));
+                if let Some(meta) = &mut operation.audit_meta {
+                    meta.subcommand = Some(command.command.audit_subcommand());
+                }
+                operation
             }
             // Condition explain is registry-driven like crew.
             Commands::Automation(command) => {
@@ -525,7 +526,6 @@ impl Commands {
                 let (subcommand, target_id, job_run_id) = match &command.command {
                     JobSubcommand::List(_) => ("list", None, None),
                     JobSubcommand::Show(args) => ("show", Some(args.job_id.as_str()), None),
-                    JobSubcommand::Run(args) => ("run", Some(args.job_id.as_str()), None),
                     JobSubcommand::Replay(args) => (
                         "replay",
                         Some(args.run_id.as_str()),
@@ -552,9 +552,7 @@ impl Commands {
                 meta.job_run_id = job_run_id.map(String::from);
                 let runtime_need = match &command.command {
                     JobSubcommand::List(_) | JobSubcommand::Show(_) => RuntimeNeed::Report,
-                    JobSubcommand::Run(_) | JobSubcommand::Replay(_) | JobSubcommand::Resume(_) => {
-                        RuntimeNeed::Required
-                    }
+                    JobSubcommand::Replay(_) | JobSubcommand::Resume(_) => RuntimeNeed::Required,
                     JobSubcommand::RunPipelineWorker(_) => RuntimeNeed::PipelineWorker,
                 };
                 let mut operation =
@@ -597,7 +595,7 @@ impl Commands {
                         operation.rotates_jsonl_on_start = true;
                         operation.participant_role =
                             orbit_common::fs::generation::ParticipantRole::McpServe;
-                        if !matches!(serve.mode, Some(crate::command::mcp::ServeMode::Remote))
+                        if !matches!(serve.mode, Some(ServeMode::Remote))
                             && orbit_mcp::stdin_supports_handover()
                         {
                             operation.handover_capability =

@@ -1724,7 +1724,7 @@ fn agent_scorecards_attribute_each_problem_once_and_serve_selections_from_one_sc
                     ] {
                         assert!(message.contains(part), "{body}");
                     }
-                    for part in ["--window", "orbit agents", "orbit_agents_", "orbit.agents."] {
+                    for part in ["--window", "orbit agent ", "orbit_agents_", "orbit.agents."] {
                         assert!(!message.contains(part), "{body}");
                     }
                 }
@@ -2102,6 +2102,7 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                 Some(TaskStatus::Blocked),
                 Some(TaskDecision::RunTransition {
                     run_id: "jrun-prose".into(),
+                    failure: None,
                 }),
             );
 
@@ -2141,6 +2142,7 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                 Some(TaskStatus::Blocked),
                 Some(TaskDecision::RunTransition {
                     run_id: "jrun-spec".into(),
+                    failure: None,
                 }),
             );
 

@@ -4,6 +4,7 @@ use orbit_common::security::child_env::{allowlisted_child_env, env_pair, upsert_
 use super::model::wildcard_spelling;
 use super::write_folder::{WriteFolder, moved, refuse_writable_tree_symlink_escape};
 use super::*;
+use crate::plugin::loader;
 use crate::{DeterministicStepPrograms, ToolCaller};
 
 /// Whether a child environment also writes the host program-link directory.
@@ -195,9 +196,9 @@ impl PluginBackendSpec {
             .chain(scoped_files.iter().map(|root| (root, true)))
         {
             let check = if exact_file {
-                crate::plugin::loader::fs_write_file_covers
+                loader::fs_write_file_covers
             } else {
-                crate::plugin::loader::fs_write_root_covers
+                loader::fs_write_root_covers
             };
             if let Some(protected) = check(
                 &root.physical,
@@ -369,9 +370,6 @@ impl PluginBackendSpec {
             caller_write_rules: Vec::new(),
             unsandboxed: self.sandbox == PluginSandbox::None
                 && self.granted(PluginGrant::Unsandboxed),
-            // Set by `with_callback_session` once the session exists.
-            callback_fd: None,
-            host_route_fd: None,
         })
     }
 
@@ -639,6 +637,9 @@ impl PluginBackendSpec {
             set(env_vars::PATH, path);
         }
         set("ORBIT_HOST_API", PLUGIN_HOST_API.to_string());
+        // The plugin's folder must stay as it was granted, and an unconfined
+        // Python backend would otherwise write its bytecode cache there.
+        set(env_vars::PYTHONDONTWRITEBYTECODE, "1".to_string());
         set("ORBIT_VERSION", env!("CARGO_PKG_VERSION").to_string());
         set(env_vars::ORBIT_PLUGIN, self.provenance.name.clone());
         set("ORBIT_PLUGIN_VERSION", self.provenance.version.clone());

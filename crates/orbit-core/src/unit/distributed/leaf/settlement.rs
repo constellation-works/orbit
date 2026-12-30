@@ -11,13 +11,13 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::{
     ClaimInspection, ClaimSettlementEvidence, ClaimSettlementKind, ExecutionClaimPhase,
-    LeafRootCause, LeafRunEvidence,
+    LeafInvocations, LeafRootCause, LeafRunEvidence,
 };
 use orbit_types::task::{FINAL_RECOVERY_COMPLETED_EVENT, TaskHistoryEntry};
 use orbit_types::workflow::{
     AgentBlocker, BASELINE_RED_HOLD_EVENT, ClaimFailureClass, DeliveryRefusal,
     GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, OrbitBuild, PROVIDER_LIMIT_ERROR_CODE,
-    ReviewGateHistoryEvent, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
+    PROVIDER_UNAVAILABLE_ERROR_CODE, ReviewGateHistoryEvent, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -81,6 +81,11 @@ pub struct LeafSettlement {
     /// from the typed fields above and owner-recorded task history, never from
     /// `reason`; it changes nothing about the claim or its task.
     pub accounting: SettlementAccounting,
+    /// Completed invocations the follower reported for the claim's bound leaf
+    /// run, projected for owner cost analytics without bloating failure-scan
+    /// output.
+    #[serde(skip)]
+    pub(crate) leaf_invocations: Option<LeafInvocations>,
 }
 
 impl LeafSettlement {
@@ -107,6 +112,7 @@ impl LeafSettlement {
             reason: None,
             run_evidence: LeafRunEvidenceView::of(inspection.leaf_run_evidence.take()),
             accounting: SettlementAccounting::of(SettlementOutcome::Unrecorded, "unrecorded"),
+            leaf_invocations: inspection.leaf_invocations.take(),
         };
         // The crew a follower's late report carries fills a settlement that
         // names none, so the attempt keys to the crew that ran it [ORB-24206].
@@ -198,6 +204,9 @@ pub enum SettlementOutcome {
     DeliveryHold,
     /// A provider usage limit released the claim for a later admission.
     ProviderLimitHold,
+    /// An unavailable provider released the claim for a later admission and
+    /// excluded that crew for the drain window.
+    ProviderUnavailableHold,
     /// The executor's Git object store has an external hard link.
     GitObjectLinkHold,
     /// A required check failed on the base as well. The claim is released
@@ -294,19 +303,31 @@ impl SettlementAccounting {
                 Self::of(Outcome::BaselineRed, "baseline_red")
             }
             "unrecorded" => Self::of(Outcome::Unrecorded, "unrecorded"),
-            // A recorded provider limit is a designed wait only on a provider
-            // release. Other provider failures and absent root evidence count.
-            _ if settlement.kind == Some(ClaimSettlementKind::Release)
-                && class == Some(ClaimFailureClass::Provider)
-                && settlement.evidence == "provider_unavailable"
-                && settlement
+            // An authenticated provider release is a designed wait: the owner
+            // returned the task to backlog and excluded the crew or held
+            // admission. A recorded `provider_limit` root code keeps its more
+            // specific outcome; other provider releases with typed
+            // `provider_unavailable` evidence are unavailable-provider holds.
+            // Incompatible kinds, classes or absent typed evidence stay
+            // counted failures.
+            "provider_unavailable"
+                if settlement.kind == Some(ClaimSettlementKind::Release)
+                    && class == Some(ClaimFailureClass::Provider) =>
+            {
+                if settlement
                     .run_evidence
                     .root_cause
                     .as_ref()
                     .and_then(|cause| cause.code.as_deref())
-                    == Some(PROVIDER_LIMIT_ERROR_CODE) =>
-            {
-                Self::of(Outcome::ProviderLimitHold, PROVIDER_LIMIT_ERROR_CODE)
+                    == Some(PROVIDER_LIMIT_ERROR_CODE)
+                {
+                    Self::of(Outcome::ProviderLimitHold, PROVIDER_LIMIT_ERROR_CODE)
+                } else {
+                    Self::of(
+                        Outcome::ProviderUnavailableHold,
+                        PROVIDER_UNAVAILABLE_ERROR_CODE,
+                    )
+                }
             }
             // The leaf's own recorded step code, on the class an interrupted
             // leaf settles under. A follower that sent no run record, or any
@@ -439,14 +460,18 @@ impl LeafRunEvidenceView {
 /// A settled claim's model and effort as only its follower's late reports
 /// give them: the claim settled before the owner kept settlement records.
 pub(crate) struct LateClaimAttribution {
+    pub(crate) machine_id: String,
     pub(crate) task_id: String,
     pub(crate) claim_id: String,
+    pub(crate) leaf_run_id: Option<String>,
     /// The crew the late report named, which keys the attempt with its model
     /// [ORB-24206].
     pub(crate) crew: Option<String>,
     pub(crate) crew_model: Option<String>,
     /// The effort's wire name, `None` inside for the provider default.
     pub(crate) reasoning_effort: Option<Option<String>>,
+    /// Completed invocations the follower reported for the bound leaf run.
+    pub(crate) leaf_invocations: Option<LeafInvocations>,
 }
 
 /// Every failure or release settlement a claimed leaf sent this owner,
@@ -507,11 +532,15 @@ pub(crate) fn scorecard_claims(
             claim.settlement.is_none()
                 && !claim.claim.phase.is_unsettled()
                 && !SETTLEMENT_EVENTS.contains(&claim.last_event.as_str())
-                && (claim.late_leaf_effort.is_some() || claim.late_leaf_model.is_some())
+                && (claim.late_leaf_effort.is_some()
+                    || claim.late_leaf_model.is_some()
+                    || claim.leaf_invocations.is_some())
         })
         .map(|claim| LateClaimAttribution {
+            machine_id: claim.claim.executed_on.machine_id.clone(),
             task_id: claim.claim.task_id.clone(),
             claim_id: claim.claim.claim_id.clone(),
+            leaf_run_id: claim.bound_run.as_ref().map(|run| run.run_id.clone()),
             crew: claim
                 .late_leaf_effort
                 .as_ref()
@@ -524,6 +553,7 @@ pub(crate) fn scorecard_claims(
                 .late_leaf_effort
                 .as_ref()
                 .map(|report| report.reasoning_effort.clone()),
+            leaf_invocations: claim.leaf_invocations.clone(),
         })
         .collect();
     Ok((project_settlements(rt, claims), late))

@@ -1,10 +1,11 @@
 //! Footprint guards: the claim overlap checks that ordinary writes and admission both apply.
 
-use orbit_common::OrbitError;
+use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::task::{TaskStatus, is_no_diff_expected, validate_orb_task_id};
 
 use super::canonical_footprint;
 use crate::claim::TaskCoordination;
+use crate::contract;
 use crate::contract::*;
 
 impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoordination<B> {
@@ -73,10 +74,16 @@ impl TaskCoordination {
         if let Some(conflicting_claim) =
             claim_refusing_work_start(protecting, &canonical, self.boundary.footprint_lock_modes())
         {
-            return Err(OrbitError::InvalidInput(format!(
-                "task footprint overlaps an execution claim (task {}, run {})",
-                conflicting_claim.task_id, conflicting_claim.run_context.run_id
-            )));
+            let kind = ClaimRefusalKind::FootprintOverlap;
+            return Err(OrbitError::ClaimRefused {
+                kind,
+                message: format!(
+                    "{} (task {}, run {})",
+                    kind.message(),
+                    conflicting_claim.task_id,
+                    conflicting_claim.run_context.run_id
+                ),
+            });
         }
         Ok(())
     }
@@ -117,12 +124,12 @@ pub(crate) fn active_claim_reason(claim: &crate::contract::ExecutionClaim) -> St
         claim.task_id, claim.run_context.run_id
     );
     match claim.phase {
-        crate::contract::ExecutionClaimPhase::HandedOff => format!(
+        contract::ExecutionClaimPhase::HandedOff => format!(
             "active execution claim requires a claim-scoped mutation{identity}: its handoff \
              awaits the owner's completion authority; land it through that authority, or revoke \
              the handoff and recover the claim from the owner's operator console"
         ),
-        crate::contract::ExecutionClaimPhase::RepairPending => format!(
+        contract::ExecutionClaimPhase::RepairPending => format!(
             "active execution claim requires a claim-scoped mutation{identity}: its landing \
              stopped on its base and an automatic repair is pending; let the repair re-hand it \
              off, or recover the claim from the owner's operator console"

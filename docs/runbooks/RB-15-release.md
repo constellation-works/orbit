@@ -73,9 +73,15 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
 
 5. **Keep the npm smoke current and run local checks.** If this release changes `orbit init`, `workspace init` or `mcp serve`, land the [`scripts/release/smoke-npm-install.sh`](../../scripts/release/smoke-npm-install.sh) update on the same commit as the tag. Run `--local-package-check` and `--local-binary-check target/debug/orbit` ([Pre-publish smoke details](#pre-publish-smoke-details)).
 
-6. **Land the release preparation PR on `agent-main` (the integration branch).** Keep version bumps, lockfile refreshes and any smoke update together. Wait for all four required PR checks (`Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, `Test shard 3/3`). The ruleset blocks merge commits, so squash or rebase merge.
+6. **Land the release preparation PR on `agent-main` (the integration branch).** Keep version bumps, lockfile refreshes and any smoke update together. Open it with the label `mac-ci`, or push once after adding it, so the Mac checks run on it. Wait for all four required PR checks (`Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, `Test shard 3/3`). The ruleset blocks merge commits, so squash or rebase merge.
 
-7. **Tag the release commit on `agent-main`.** Squash or rebase writes a new commit, not the PR head or local `HEAD`. Read it with `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid` and set `release`. Wait for all four required checks to pass on that exact merged commit before tagging. Before creating the tag, make sure `CHANGELOG.md` has a non-empty section whose heading uses the full tag version without its leading `v`, including any prerelease suffix. For example, `v1.2.3-rc.1` requires `## 1.2.3-rc.1 - <YYYY-MM-DD>`; a stable `## 1.2.3 - ...` heading does not satisfy it. See [the exact CHANGELOG heading requirements](../../RELEASING.md#2-draft-the-changelog-entry). The shared preflight reads the selected commit rather than the worktree and rejects missing or blank notes and sections of 125,000 characters or more; release preparation PR checks validate candidate notes too. Never push a wrong tag: it starts the release workflow and needs a patch release.
+7. **Tag the release commit on `agent-main`.** Squash or rebase writes a new commit, not the PR head or local `HEAD`. Read it with `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid` and set `release`. Before tagging, follow [RELEASING.md §9b](../../RELEASING.md#9b-confirm-the-test-jobs-ran-on-the-release-commit) and require explicit evidence that every job whose name starts with `Test` concluded `success` on that exact merged `release` SHA **and** that `Check / Clippy / Test` concluded `success` on that exact merged `release` SHA **and** that the overall CI workflow run's `conclusion` is `success` on that same SHA. `Check / Clippy / Test` runs formatting, production Clippy, documentation and the supply-chain gate and awaits `CI guardrails`, `CI QA guardrails` and `Apple target check`, so a `Test`-only check does not cover that gate.
+
+   A green push run or required-check summary alone is insufficient: `skip` scope can skip the Test jobs (and `Check / Clippy / Test`) while GitHub reports those required checks as passing and the workflow run as `success`. If the push run is missing, or any Test job does not conclude `success`, or `Check / Clippy / Test` does not conclude `success`, or the overall CI run's `conclusion` is not `success`, follow the [full CI dispatch and verification procedure](../development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) for that exact SHA — the manual `workflow_dispatch` fallback — and wait for the full CI run to conclude `success`, including `Check / Clippy / Test` concluding `success` and every Test job concluding `success`, before tagging.
+
+   Start `ci-macos.yml` and `desktop-macos.yml` by hand on that exact SHA too, and wait for `success`. No push starts them, and skipped is not green.
+
+   Before creating the tag, make sure `CHANGELOG.md` has a non-empty section whose heading uses the full tag version without its leading `v`, including any prerelease suffix. For example, `v1.2.3-rc.1` requires `## 1.2.3-rc.1 - <YYYY-MM-DD>`; a stable `## 1.2.3 - ...` heading does not satisfy it. See [the exact CHANGELOG heading requirements](../../RELEASING.md#2-draft-the-changelog-entry). The shared preflight reads the selected commit rather than the worktree and rejects missing or blank notes and sections of 125,000 characters or more; release preparation PR checks validate candidate notes too. Never push a wrong tag: it starts the release workflow and needs a patch release.
 
    ```bash
    git fetch origin &&
@@ -86,6 +92,8 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
    git tag -a "v$version" -m "orbit v$version" "$release" &&
    git push origin "v$version"
    ```
+
+   To have the long build done before the tag, first start a release candidate for `release` ([RELEASING.md §9c](../../RELEASING.md#9c-build-the-release-candidate)) and wait for it to succeed. Never re-run a candidate run or its failed jobs; start a new one. A candidate builds only the commit it is started on, so if `agent-main` has moved past `release`, skip dispatch: a tag with no candidate builds normally. If you already started a candidate and it failed this check, follow [§10](../../RELEASING.md#10-tag-and-publish) for a failed candidate before tagging. If the tag run then stops at the candidate, follow [§10](../../RELEASING.md#10-tag-and-publish).
 
 8. **Watch [`.github/workflows/release.yml`](../../.github/workflows/release.yml).** Review every job in [Release workflow jobs](#release-workflow-jobs). Verify an open repair task covers any failed job, or file one. Desktop failures never block steps 9, 10 or promotion. Promotion waits for all applicable CLI checks; prereleases skip `bump-homebrew-tap` by design.
 
@@ -140,7 +148,9 @@ Homebrew formula inputs pass through environment variables and are validated bef
 
 | Job | What it does |
 |---|---|
-| `build-release` | Builds four platform CLI tarballs. |
+| `plan` | Decides what the run does and, for a tag push, whether a [release candidate](../../RELEASING.md#9c-build-the-release-candidate) fits. |
+| `build-candidate-desktop`, `candidate-install`, `record-candidate` | Candidate runs only. They name no signing or publishing secret. |
+| `build-release` | Builds four platform CLI tarballs. Skipped when a candidate is published. |
 | `prepare-release` | Checks required assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release) and signs the combined checksum manifest. |
 | `verify-install` | Installs the signed candidate and matches its version and the signed `orbit-version.txt` entry to the tag on each supported CLI target. |
 | `publish-release` | Rechecks the signed assets and tag commit before creating the GitHub Release. An existing release stops publication. |
@@ -149,6 +159,8 @@ Homebrew formula inputs pass through environment variables and are validated bef
 | `smoke-install-macos` / `smoke-install-ubuntu` | Smokes the tagged shell installer and `orbit search --help` on macOS and Ubuntu. |
 | `smoke-install-ubuntu-2204-bundled-bwrap` | Smokes the bundled-Bubblewrap fallback on Ubuntu 22.04. |
 | `desktop-preflight`, `build-desktop`, `publish-desktop` | Builds Linux `.deb`/`.AppImage` (x86_64, arm64) and, with all six Apple secrets, signed notarized macOS `.dmg`, attaching built bundles, `orbit-desktop-version.txt` and signed `orbit-desktop-checksums.txt`. |
+
+With a candidate, the signed part of a tag run is `prepare-release` and the four `verify-install` jobs; keep it to those short jobs. A hosted machine can still be slow to arrive: in v0.63.0 the `macos-15` check waited 28 minutes for one and then ran for under a minute.
 
 `desktop-preflight` skips all desktop jobs when `ORBIT_DESKTOP_RELEASE` is `false`. A missing Apple secret skips only macOS and names it in a warning. A failed Linux leg holds back desktop assets until fixed and re-run. Desktop jobs run beside the CLI release and never block it.
 
@@ -172,11 +184,11 @@ The main-first exception applies only when `agent-main` is red or a fix cannot w
 
 A release whose desktop jobs were skipped or never ran—such as `v0.29.0`—can gain its desktop bundles later without a new tag. Running a backfill against a real release is an operator decision.
 
-In GitHub Actions, open the `release` workflow and choose **Run workflow** on a branch carrying the current workflow. Set `tag` to the existing release tag.
+In GitHub Actions, open the `release` workflow and choose **Run workflow** on a branch carrying the current workflow. Set `tag` to the existing release tag and leave `candidate_version` and `candidate_commit` empty; those start a [release candidate](../../RELEASING.md#9c-build-the-release-candidate), and a run given both kinds of input is refused.
 
 The manual run:
 
-- runs only `desktop-preflight`, `build-desktop` and `publish-desktop`, never a CLI build, the Homebrew tap or installer smokes;
+- runs only `plan`, `desktop-preflight`, `build-desktop` and `publish-desktop`, never a CLI build, the Homebrew tap or installer smokes;
 - refuses a tag that is not `vMAJOR.MINOR.PATCH` (with an optional prerelease suffix) or has no GitHub Release;
 - checks out the tag's source and builds it with the current workflow, so the tag's `desktop/Cargo.toml` version must still match the tag;
 - ignores `ORBIT_DESKTOP_RELEASE`, because the run is itself the request;
@@ -187,7 +199,7 @@ A release that already carries a Linux-only manifest cannot gain a macOS bundle 
 
 A backfill, a tag-push publish and a rerun for the same tag attach assets one at a time. The active publisher finishes while later attempts stay queued. A waiting run then sees the finished manifest, so a full plan after a Linux-only publish stops before uploading the macOS disk image.
 
-A different tag publishes on its own. Check the release's assets afterwards with the verification commands in [desktop/README.md](../../desktop/README.md#releases).
+A different tag publishes on its own. Check the release's assets afterwards with the [verification commands](./RB-52-desktop-release.md#verify-a-download).
 
 <a id="cursor-marketplace-listing"></a>
 
@@ -319,9 +331,9 @@ The `@orbit-tools` npm scope requires publish-time 2FA. Maintainers publish npm 
 
 GitHub Releases require Actions secret `ORBIT_RELEASE_SIGNING_KEY_PEM`, a PEM-encoded private key whose public half matches [`npm/release-signing.pub`](../../npm/release-signing.pub). The release workflow signs `orbit-checksums.txt` as `orbit-checksums.txt.sig`. `install.sh`, the npm postinstall and `orbit update` verify that signature before trusting release-hosted SHA-256 values.
 
-The same key signs `orbit-desktop-checksums.txt` for the desktop app (Orbit's Tauri dashboard shell). The app verifies that signature before offering an update ([desktop/README.md](../../desktop/README.md#auto-update)).
+The same key signs `orbit-desktop-checksums.txt` for the desktop app (Orbit's Tauri dashboard shell). The app verifies that signature before offering an update. An app older than the release that first ships a successor key rejects that key's first update; update it by hand once.
 
-Desktop release jobs run on every release tag unless repository variable `ORBIT_DESKTOP_RELEASE` is `false`. Linux bundles need no extra secret. The macOS bundle needs six Apple signing and notarization secrets ([desktop/README.md](../../desktop/README.md#one-time-setup)); without all six, the release skips only macOS and warns which secrets are missing.
+Desktop release jobs run on every release tag unless repository variable `ORBIT_DESKTOP_RELEASE` is `false`. Linux bundles need no extra secret. The macOS bundle needs six Apple signing and notarization secrets ([RB-52](./RB-52-desktop-release.md#set-up-apple-signing-one-time)); without all six, the release skips only macOS and warns which secrets are missing.
 
 <a id="signed-release-version"></a>
 
@@ -418,4 +430,4 @@ Missing `npm` or `gh` skips that remote check with a stderr note. Local Cargo, n
 - [RELEASING.md](../../RELEASING.md) — high-level release checklist, branch promotion policy and changelog rules
 - [RB-14-qa-full-sweep.md](./RB-14-qa-full-sweep.md) — full pre-release QA sweep
 - [RB-11-linux-sandbox.md](./RB-11-linux-sandbox.md) — Linux sandbox and bundled Bubblewrap fallback
-- [desktop/README.md](../../desktop/README.md) — desktop app releases, Apple signing setup and auto-update
+- [RB-52-desktop-release.md](./RB-52-desktop-release.md) — desktop app packages, retries and Apple signing setup

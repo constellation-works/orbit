@@ -3824,6 +3824,31 @@
       "comments": [
         "## Classify unclassified and absent escapes",
         "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
+      "digest": "d66c207b74e422e0b61bca74e775d2c70243b8d71ea718fcea481438d60f8ab9",
+      "revision": "49a1606573cd86f6b37b5b6ca667d48b9c719087",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
         "## File guards for clusters at the bar",
         "## Follow up earlier guards",
         "## Record the run",
@@ -4028,6 +4053,28 @@
       "revision": "00dec0d9028cb006d516ed3aba36f050c8573cc4",
       "settings": {
         "crew": "system",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "15 7 * * *"
+        },
+        "tags": [
+          "friction-curation",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Pass",
+        "## Records Canon owns",
+        "## Rules and command surfaces"
+      ],
+      "digest": "22e9e0ab2809a50abca1b09430cb99e594f1e154b899596b161df7e888786a67",
+      "revision": "d30decc700a83b6f6a1bcefeaeda87752baab246",
+      "settings": {
+        "complexity": "medium",
         "dedupe": "skip_if_open",
         "enabled": false,
         "priority": "medium",
@@ -4311,6 +4358,27 @@
       ],
       "digest": "9da3ec6cba67345f396688e796fb2b12e76472ed17d32c4d8b4ed584649ffae8",
       "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "15 7 * * *"
+        },
+        "tags": [
+          "friction-curation",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Pass",
+        "## Rules and command surfaces"
+      ],
+      "digest": "aad9e15651d16c31ae386ad6b7713c3869797e2406146ff6f0adab98ba9ba314",
+      "revision": "bb8f947f898f405f854d1a017be6c8f1f4d5cfe6",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -7475,6 +7543,32 @@
       ],
       "digest": "5f290ec3483255af9e90a8b3e897f4a7f9eb851bd5747ea87740db6632863f0f",
       "revision": "c2c48abde57c1ca4660e986e5b2caebe429829e2",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "20 7 * * 1"
+        },
+        "tags": [
+          "run-failure-patterns",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## 1. Windows",
+        "## 2. Measure the rate",
+        "## 3. Find the classes that drive it",
+        "## 4. Check coverage and effectiveness",
+        "## 5. Filing",
+        "## 6. Report and cursor",
+        "## Rules and command surfaces"
+      ],
+      "digest": "5f54853441838b14b60b0c0cbeb2090bfdfd07fea6f81723f346bca1bd4bb96b",
+      "revision": "a1f04e557fdbdc1f16e6914eb2cc5b1320a7ea18",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",

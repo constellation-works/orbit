@@ -57,7 +57,12 @@ those fields. Artifact payloads are not searched. Frictions match a single
 case-insensitive substring, so query words must be adjacent.
 
 An empty multi-word result, or one with partial task hits, carries one short
-note naming the next step. The rules in this file are the full semantics.
+note naming the next step. When a default search (no `--status`) returns
+nothing and the same request widened to every status would return a match at
+the same `limit` and `offset`, `notes` also says which default status filter
+hid it and points to `--all` (CLI) or `all: true` (MCP/tool). An empty
+multi-word search can therefore carry both notes: retry with `--all` first. The
+rules in this file are the full semantics.
 
 Before creating a task, search its distinctive title or description terms to
 check for duplicates. Use the same query form for prior context after loading a

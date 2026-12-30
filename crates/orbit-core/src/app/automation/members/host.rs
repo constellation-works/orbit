@@ -40,6 +40,7 @@ impl<'a> Host<'a> {
             owner: RefCell::new(None),
             head: RefCell::new(None),
             inspection_cache: None,
+            pass_cache: None,
             pilot_hold: RefCell::new(None),
             resident_now: std::cell::Cell::new(None),
             notice_now: std::cell::Cell::new(None),
@@ -106,8 +107,9 @@ pub(crate) fn evaluate(
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
+    pass_cache: Option<&SourceCache>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
-    evaluate_with_cache(runtime, definition, dry_run, now, None)
+    evaluate_with_caches(runtime, definition, dry_run, now, None, pass_cache)
 }
 
 pub(crate) fn evaluate_with_cache(
@@ -116,6 +118,17 @@ pub(crate) fn evaluate_with_cache(
     dry_run: bool,
     now: DateTime<Utc>,
     cache: Option<&SourceCache>,
+) -> Result<AutomationDiagnostic, OrbitError> {
+    evaluate_with_caches(runtime, definition, dry_run, now, cache, None)
+}
+
+fn evaluate_with_caches(
+    runtime: &Run,
+    definition: &RoutineDefinition,
+    dry_run: bool,
+    now: DateTime<Utc>,
+    inspection_cache: Option<&SourceCache>,
+    pass_cache: Option<&SourceCache>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     let trigger = definition
         .trigger
@@ -142,7 +155,8 @@ pub(crate) fn evaluate_with_cache(
 
     let mut host = Host::new(runtime, &definition.name, &effective, dry_run);
     host.notice_now.set(Some(now));
-    host.inspection_cache = cache;
+    host.inspection_cache = inspection_cache;
+    host.pass_cache = pass_cache;
     host.guard = definition.trigger.when.clone();
     members::evaluate(
         &runtime.stored().sqlite_store()?,

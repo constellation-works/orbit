@@ -76,3 +76,4 @@ This page lists every Orbit runbook, grouped by what it is about, so you can fin
 
 - [Run the full pre-release QA sweep](./RB-14-qa-full-sweep.md): mint, run and judge the complete QA sign-off before a release.
 - [Release Orbit](./RB-15-release.md): cut and verify a release across plugins, Cargo, GitHub, Homebrew and npm.
+- [Release the desktop app](./RB-52-desktop-release.md): see which packages a release carries, retry their publication, verify a download, and set up Apple signing.
