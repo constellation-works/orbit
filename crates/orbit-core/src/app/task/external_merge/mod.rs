@@ -144,7 +144,8 @@ pub(crate) use entry::settle_externally_merged_task_as;
 pub use entry::{settle_externally_merged_task, settle_externally_merged_tasks};
 pub use land::land_task_pull_request;
 pub(crate) use land::{
-    incomplete_required_checks_reason, open_recorded_pull_requests, preflight_handoff_landing,
+    incomplete_required_checks_reason, observe_open_task_landing_pr, open_recorded_pull_requests,
+    preflight_handoff_landing,
 };
 pub(crate) use landing_stop::{LandingStops, STALLED_REVIEW_AFTER};
 pub use manual_link::ManualDeliveryBind;

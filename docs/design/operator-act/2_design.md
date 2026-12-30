@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -122,9 +122,10 @@ everything the registry declares about it. The card shows, in this order:
    which describes the target and effect without making a write. A requeue that
    discards work says that it throws away saved work and closes any open delivery
    pull request. A comment preview names the target task and leaves the comment
-   text in the call. A configuration preview shows the key, the observed old
-   value and the proposed value when the old value matches the call. A tool or
-   input without a complete preview shows "No preview. Orbit shows the call, not its effect."
+   text in the call. A setting preview shows a non-sensitive boolean, number, or
+   declared choice when the observed old value matches. A delivery repair or
+   landing preview requires an open pull request read for the task. Requests
+   without a complete preview show the exact call.'
 5. **Whether it would be admitted.** The existing dry run reports policy and missing inputs
    without running the tool (`run_tool_dry_run_with_session_context`,
    `crates/orbit-core/src/adapter/command/dispatch/dry_run.rs`). A call that would be refused
