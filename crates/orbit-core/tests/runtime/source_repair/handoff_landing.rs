@@ -685,6 +685,21 @@ fn a_change_before_the_decision_merge_refuses_the_landing() {
     }
 }
 
+/// An answer cannot merge a held task. Releasing the hold leaves the same
+/// request open, and its answer then lands.
+fn a_held_task_refuses_the_decision_landing() {
+    let (f, forge, request) = green_landing();
+    crate::task_hold_fixture::set(&f.runtime, &f.task);
+    let refused = land(&f, &request).expect_err("held").to_string();
+    assert!(refused.contains("Wait for the vendor"), "{refused}");
+    assert_eq!(forge.merges(), 0);
+    assert_status(&f, TaskStatus::Blocked, "held");
+    assert_eq!(decision(&f, &request).state, DecisionRequestState::Open);
+    crate::task_hold_fixture::release(&f.runtime, &f.task);
+    land(&f, &request).expect("released");
+    assert_eq!(forge.merges(), 1);
+}
+
 /// [ORB-39484] Operator Approve-and-land refuses to merge while any required
 /// check (rulesets + classic protection, including `enforce_admins: false`) is
 /// unreported, inconclusive or unreadable. The owner-landing table holds the
@@ -2428,6 +2443,7 @@ crate::scenario_table!(
     owner_lands_green_handoff_and_refusals_change_nothing,
     a_dashboard_lands_a_handoff_with_the_operator_session,
     a_change_before_the_decision_merge_refuses_the_landing,
+    a_held_task_refuses_the_decision_landing,
     handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks,
     a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,

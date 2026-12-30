@@ -3,7 +3,7 @@
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
-use orbit_types::task::TaskArtifact;
+use orbit_types::task::{Task, TaskArtifact};
 use orbit_types::workflow::{
     REVIEW_CONTRACT_VERSION, REVIEW_REPORT_ARTIFACT, REVIEW_REPORT_HISTORY_ARTIFACT,
     RetainedObligation, ReviewAttempt, ReviewCertificate, ReviewReport, ReviewReportHistory,
@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use super::Judgement;
 use crate::app::review::automation_error;
+use crate::app::review::certificate_meaning::meaning_kept_since;
 use crate::app::review::gate::context::GateContext;
 use crate::app::task;
 use crate::runtime::Stored;
@@ -174,6 +175,7 @@ impl Judgement {
     /// review.
     pub(in crate::app::review::gate) fn check_task_meaning(
         &mut self,
+        runtime: &Stored,
         context: &GateContext,
         attempt: &ReviewAttempt,
         admitted_selectors: &BTreeMap<String, Vec<String>>,
@@ -181,7 +183,14 @@ impl Judgement {
         if self.task_meaning_digest == attempt.task_meaning_digest {
             return Ok(());
         }
-        if !selectors_only_grew(context, attempt, admitted_selectors)? {
+        // A hold set while the reviewer works stops the merge, not the review.
+        let kept = meaning_kept_since(
+            runtime,
+            context.tasks.clone(),
+            attempt.started_at,
+            |tasks| selectors_only_grew(tasks, attempt, admitted_selectors),
+        )?;
+        if !kept {
             self.downgrade(
                 "task_meaning_changed: task criteria, plan, scope, or relations changed \
                  during the review",
@@ -322,12 +331,12 @@ fn append_distinct(current: &mut String, addition: &str, separator: &str) {
 /// selectors must reproduce the admitted digest, and the current selectors
 /// must contain every admitted one.
 fn selectors_only_grew(
-    context: &GateContext,
+    tasks: &[Task],
     attempt: &ReviewAttempt,
     admitted_selectors: &BTreeMap<String, Vec<String>>,
 ) -> Result<bool, OrbitError> {
-    let mut digests = Vec::with_capacity(context.tasks.len());
-    for task in &context.tasks {
+    let mut digests = Vec::with_capacity(tasks.len());
+    for task in tasks {
         let Some(admitted) = admitted_selectors.get(task.id.as_str()) else {
             return Ok(false);
         };

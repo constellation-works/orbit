@@ -700,6 +700,9 @@ fn derive_review_hold(
         "rule": hold.rule,
         "matched": hold.matched,
     });
+    if hold.task_held {
+        state["task_held"] = json!(true);
+    }
     if let Some(claim) = &hold.handed_off_claim {
         state["claim_id"] = json!(claim.claim_id);
         if claim.local_candidate {

@@ -14,9 +14,7 @@ use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_revie
 use super::{history, value};
 use crate::app;
 use crate::app::run::read_run_state;
-use crate::app::run::review_hold::{
-    in_progress_source_repair_hold_next_step, is_source_repair_run, source_repair_hold_next_step,
-};
+use crate::app::run::review_hold::{delivery_hold_next_step, is_source_repair_run};
 use crate::app::run::stale_owner_base_cleared;
 use crate::app::run::{run_display_steps, run_error_step};
 use crate::app::task;
@@ -203,23 +201,11 @@ pub(crate) fn delivery_hold(rt: &Stored, run: &JobRun) -> Option<Value> {
     } else {
         workflow::DeliveryRefusal::from_error_code(code)
             .map(|refusal| {
-                if is_source_repair_run(run)
-                    && matches!(
-                        refusal,
-                        workflow::DeliveryRefusal::ForgeObservationUnavailable
-                            | workflow::DeliveryRefusal::MergeQuotaUnsent
-                    )
-                {
-                    // A held run records only a job-level step, so the task's
-                    // status, not the step, tells whether it got to review.
-                    if source_repair_task_in_progress(rt, run) {
-                        in_progress_source_repair_hold_next_step(&run.run_id)
-                    } else {
-                        source_repair_hold_next_step(&run.run_id)
-                    }
-                } else {
-                    refusal.operator_next_step(&run.run_id)
-                }
+                // A held run records only a job-level step, so the task's
+                // status, not the step, tells whether it got to review.
+                let in_progress =
+                    is_source_repair_run(run) && source_repair_task_in_progress(rt, run);
+                delivery_hold_next_step(run, refusal, in_progress)
             })
             .unwrap_or_else(|| {
                 format!(

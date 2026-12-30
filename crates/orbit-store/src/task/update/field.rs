@@ -1,8 +1,8 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    CrewSource, NO_DRAIN_TAG, TaskDocumentKind, TaskEnvelopeV2, TaskEventRowV2, TaskRelation,
-    TaskRelationType, normalize_task_tags, validate_os_tags,
+    CrewSource, NO_DRAIN_TAG, TaskDocumentKind, TaskEnvelopeV2, TaskEventRowV2, TaskHold,
+    TaskHoldInput, TaskRelation, TaskRelationType, normalize_task_tags, validate_os_tags,
 };
 
 use crate::contract::TaskDocumentUpdateParams;
@@ -73,9 +73,17 @@ pub(super) fn apply_envelope_fields(
         bundle.envelope.tags = tags;
         edits.changed = true;
     }
-    if let Some(hold) = &fields.hold {
-        hold.validate()?;
-        require_hold_tag(&bundle.envelope.tags)?;
+    match &fields.hold {
+        Some(TaskHoldInput::Set(hold)) => {
+            hold.validate()?;
+            require_hold_tag(&bundle.envelope.tags)?;
+        }
+        Some(TaskHoldInput::Release) if require_hold_tag(&bundle.envelope.tags).is_ok() => {
+            return Err(OrbitError::InvalidInput(
+                "hold release conflicts with no-drain in tags".into(),
+            ));
+        }
+        Some(TaskHoldInput::Release) | None => {}
     }
     if let Some(value) = &fields.granted_tools {
         bundle.envelope.granted_tools = orbit_types::task::normalize_required_tools(value.clone());
@@ -113,6 +121,104 @@ pub(super) fn apply_envelope_fields(
     edits.changed |= apply_job_run_binding(&mut bundle.envelope, fields)?;
     edits.changed |= apply_assignment_fields(&mut bundle.envelope, fields);
     Ok(edits)
+}
+
+/// Whether the write is an operator's hold change and addresses no other field.
+/// It is the only document write an execution claim admits.
+pub(super) fn is_operator_hold_change(fields: &TaskDocumentUpdateParams) -> bool {
+    let TaskDocumentUpdateParams {
+        operator_hold,
+        hold,
+        // Judged under the lock by `guard_claimed_hold`.
+        tags: _,
+        actor: _,
+        write_provenance: _,
+        title,
+        description,
+        acceptance_criteria,
+        dependencies,
+        relations,
+        granted_tools,
+        requires_labels,
+        not_before,
+        plan,
+        execution_summary,
+        context_files,
+        created_by,
+        planned_by,
+        implemented_by,
+        priority,
+        complexity,
+        task_type,
+        external_refs,
+        pr_status,
+        source_task_id,
+        job_run_id,
+        job_run_machine,
+        crew,
+        crew_source,
+        orchestrator,
+        origin,
+        context_creation,
+    } = fields;
+    *operator_hold
+        && hold.is_some()
+        && title.is_none()
+        && description.is_none()
+        && acceptance_criteria.is_none()
+        && dependencies.is_none()
+        && relations.is_none()
+        && granted_tools.is_none()
+        && requires_labels.is_none()
+        && not_before.is_none()
+        && plan.is_none()
+        && execution_summary.is_none()
+        && context_files.is_none()
+        && created_by.is_none()
+        && planned_by.is_none()
+        && implemented_by.is_none()
+        && priority.is_none()
+        && complexity.is_none()
+        && task_type.is_none()
+        && external_refs.is_none()
+        && pr_status.is_none()
+        && source_task_id.is_none()
+        && job_run_id.is_none()
+        && job_run_machine.is_none()
+        && crew.is_none()
+        && crew_source.is_none()
+        && orchestrator.is_none()
+        && origin.is_none()
+        && context_creation.is_empty()
+}
+
+/// Under the task's lock: a hold change admitted under an execution claim
+/// leaves every tag but `no-drain` as the claim found it, and a release ends a
+/// recorded hold. A bare `no-drain` tag is no hold, so the claim keeps it.
+pub(super) fn guard_claimed_hold(
+    change: Option<&TaskHoldInput>,
+    held: Option<&TaskHold>,
+    before: &[String],
+    after: &[String],
+) -> Result<(), OrbitError> {
+    if matches!(change, Some(TaskHoldInput::Release)) && held.is_none() {
+        return Err(OrbitError::InvalidInput(
+            "the task has no recorded hold to release".into(),
+        ));
+    }
+    let others = |tags: &[String]| -> std::collections::BTreeSet<String> {
+        tags.iter()
+            .filter(|tag| *tag != NO_DRAIN_TAG)
+            .cloned()
+            .collect()
+    };
+    if others(before) == others(after) {
+        Ok(())
+    } else {
+        Err(OrbitError::InvalidInput(
+            "a hold change under an execution claim changes no other tag".into(),
+        ))
+    }
 }
 
 pub(in crate::task) fn require_hold_tag(tags: &[String]) -> Result<(), OrbitError> {

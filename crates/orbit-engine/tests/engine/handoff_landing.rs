@@ -10,6 +10,7 @@
 //! unreadable evidence spends nothing, branch updates verify against the merged
 //! base [ORB-15970], and cached heads require a fresh base fetch [ORB-15976].
 
+mod held_task;
 mod log_read;
 
 use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
@@ -42,11 +43,12 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_fixture::LocalIntegration;
+use crate::held_fixture::{self, LastRead};
 use crate::pr_landing::host;
 
 macro_rules! scenario_family {
@@ -104,6 +106,10 @@ struct LandingHost {
     record_errors: Mutex<VecDeque<RecordError>>,
     /// Errors the owner returns, in order, for the next context reads.
     context_errors: Mutex<VecDeque<OrbitError>>,
+    held: AtomicBool,
+    unreadable: AtomicBool,
+    /// Found by the reads that follow the next recorded landing intent.
+    at_intent: Mutex<Option<LastRead>>,
 }
 
 impl LandingHost {
@@ -139,8 +145,11 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for LandingHost {
-        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
-            Ok(unheld_task())
+        fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
+            if self.unreadable.load(Ordering::SeqCst) {
+                return Err(OrbitError::Store("task record is damaged".into()));
+            }
+            Ok(held_fixture::task(id, self.held.load(Ordering::SeqCst)))
         }
 
         fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
@@ -153,6 +162,19 @@ impl_test_host! {
         ) -> Result<(), OrbitError> {
             let tip = git_rev(&self.repo, "main");
             self.intents.lock().unwrap().push((req.clone(), tip));
+            match self.at_intent.lock().unwrap().take() {
+                Some(LastRead::Held) => self.held.store(true, Ordering::SeqCst),
+                Some(LastRead::Unreadable) => self.unreadable.store(true, Ordering::SeqCst),
+                None => {}
+            }
+            Ok(())
+        }
+
+        fn withdraw_direct_landing_intent(
+            &self,
+            req: &DirectLandingRequest,
+        ) -> Result<(), OrbitError> {
+            self.intents.lock().unwrap().retain(|(kept, _)| kept != req);
             Ok(())
         }
     }
@@ -439,6 +461,10 @@ enum UpdateShape {
 #[derive(Default)]
 struct ForgeState {
     head: String,
+    held: bool,
+    task_unreadable: bool,
+    /// Found by the reads that follow the next recorded merge intent.
+    at_intent: Option<LastRead>,
     merged: bool,
     merge_in_progress: Option<bool>,
     /// When set, the Nth `pr.status` after the in-progress merge response
@@ -1062,8 +1088,12 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for FakeForge {
-        fn get_task(&self, _: &str) -> Result<Task, OrbitError> {
-            Ok(unheld_task())
+        fn get_task(&self, id: &str) -> Result<Task, OrbitError> {
+            let state = self.state.lock().unwrap();
+            if state.task_unreadable {
+                return Err(OrbitError::Store("task record is damaged".into()));
+            }
+            Ok(held_fixture::task(id, state.held))
         }
 
         fn apply_task_automation_update(
@@ -1138,7 +1168,15 @@ impl_test_host! {
                 self.push_history(history_row("owner-landing", "claim_merge_intent", Some(note)));
             };
             match &update.step {
-                PublishIntent { intent_id } => record_intent(intent_id, false),
+                PublishIntent { intent_id } => {
+                    record_intent(intent_id, false);
+                    let mut state = self.state.lock().unwrap();
+                    match state.at_intent.take() {
+                        Some(LastRead::Held) => state.held = true,
+                        Some(LastRead::Unreadable) => state.task_unreadable = true,
+                        None => {}
+                    }
+                }
                 ResolveIntent { intent_id, .. } => record_intent(intent_id, true),
                 _ => {}
             }
@@ -1384,6 +1422,9 @@ fn owner_checkout(repo: &Path) -> LandingHost {
         intents: Mutex::default(),
         record_errors: Mutex::default(),
         context_errors: Mutex::default(),
+        held: AtomicBool::default(),
+        unreadable: AtomicBool::default(),
+        at_intent: Mutex::default(),
     }
 }
 
@@ -2026,6 +2067,9 @@ fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutati
         intents: Mutex::default(),
         record_errors: Mutex::default(),
         context_errors: Mutex::default(),
+        held: AtomicBool::default(),
+        unreadable: AtomicBool::default(),
+        at_intent: Mutex::default(),
     };
     land(&next).expect("the next attempt reconciles the landed candidate");
     assert!(
