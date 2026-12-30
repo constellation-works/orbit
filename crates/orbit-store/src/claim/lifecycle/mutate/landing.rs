@@ -153,11 +153,21 @@ impl TaskCoordination {
     ) -> Result<(), OrbitError> {
         let ClaimDecision {
             state,
+            bundle,
             params,
             handoff_effects,
             ..
         } = decision;
-        self.reserve_landing_retry(auth, state, request, params, handoff_effects)?;
+        self.reserve_landing_retry(
+            auth,
+            state,
+            request,
+            bundle,
+            LandingCommit {
+                params,
+                effects: handoff_effects,
+            },
+        )?;
         state.last_event = "landing_retry_reserved".into();
         Ok(())
     }

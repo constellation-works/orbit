@@ -86,10 +86,10 @@ pub struct ReviewHold {
 }
 
 impl ReviewHold {
-    /// The command the next step names. A completion hold without an open
-    /// handed-off claim approves the task after the pull request is merged;
-    /// with an open handed-off claim, approval is refused, so it names
-    /// `settle-merged` (or `recover-claim` for a non-PR local candidate).
+    /// The command the next step names. With an open handed-off claim, a held
+    /// pull request calls for a manual merge on GitHub. A local candidate
+    /// uses `recover-claim` after landing. An unclaimed task uses `--approve`
+    /// after the pull request is merged.
     /// Forge-observation and unsent merge quota holds resume their runs unless
     /// an explicit source repair admitted the run.
     #[must_use]
@@ -99,7 +99,7 @@ impl ReviewHold {
                 Some(claim) if claim.local_candidate => {
                     recover_handed_off_claim_command(workspace_id, &claim.claim_id)
                 }
-                Some(_) => settle_merged_command(workspace_id, task_id),
+                Some(_) => String::new(),
                 None => format!(
                     "orbit --workspace {} task update {} --approve",
                     quote_posix_arg(workspace_id),
@@ -132,9 +132,9 @@ impl ReviewHold {
 
     /// The MCP tool that performs the next step, when one does and the reader
     /// holds its capability. A completion hold completes an unclaimed task in
-    /// review through `orbit.task.update`, uses no MCP tool for `settle-merged`,
-    /// and uses `orbit.task.recover_claim` for a local candidate's open
-    /// handed-off claim. A delivery hold that waits for the task's hold releases
+    /// review through `orbit.task.update`, sends the operator to GitHub for a
+    /// held pull request with an open claim, and uses `orbit.task.recover_claim`
+    /// for a local candidate's open claim. A delivery hold that waits for the task's hold releases
     /// it. A resumable one uses the resume tool only for an operator reader
     /// (`orbit.workflow.run.resume` is operator-only); non-operator readers omit
     /// `tool` and `input`. Other delivery holds show their runs only to operator
@@ -398,7 +398,7 @@ pub fn current_review_hold(
         Some(claim) if claim.local_candidate => {
             "Land the local candidate, then recover the handed-off claim to done"
         }
-        Some(_) => "Merge the pull request, then settle the merged task on the owner",
+        Some(_) => "Review it, then merge it on GitHub.",
         None => "Merge the pull request and approve the task",
     };
     Ok(Some(ReviewHold {
