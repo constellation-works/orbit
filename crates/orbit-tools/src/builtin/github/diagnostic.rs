@@ -87,6 +87,7 @@ impl DiagnosticCollector {
         }
         let (columns, payload) = runner_payload(line);
         let plain = strip_ansi_sequences(payload);
+        let plain = strip_caret_sgr(&plain);
         let payload = plain.trim();
         let lower = payload.to_ascii_lowercase();
         let end_display = plain.trim_end() == "##[endgroup]";
@@ -218,6 +219,8 @@ struct Command {
     block_cut: bool,
     seen_test_failure: bool,
     in_captured_section: bool,
+    /// Inside the captured output of a test that nextest reported as `PASS`.
+    in_passing_block: bool,
     /// Source bytes dropped from a cut block and not yet named by a marker.
     cut_unreported: usize,
 }
@@ -243,14 +246,30 @@ impl Command {
             }
         }
 
+        if !printed && is_nextest_status_line(payload) {
+            self.in_captured_section = false;
+            if is_nextest_passing_status_line(payload) {
+                self.in_passing_block = true;
+                self.context_left = 0;
+            } else {
+                self.in_passing_block = false;
+            }
+        }
+        let summary = !printed
+            && (payload.starts_with("Summary ") || payload.starts_with("test result: FAILED"));
+        if summary || boundary || is_section_rule(payload) {
+            self.in_passing_block = false;
+        }
+        let suppress = self.in_passing_block && is_test_output_anchor(payload);
         // Anchored forms avoid passing tests whose names contain "failure".
         // Keep every anchor, not just the last failure in a multi-test command.
-        let anchor = !printed && is_failure_anchor(payload);
-        let test_anchor = !printed && is_test_block_anchor(payload);
+        let anchor = !printed && !suppress && is_failure_anchor(payload);
+        let test_anchor = !printed && !suppress && is_test_block_anchor(payload);
         if anchor {
             self.anchors += 1;
         }
         if test_anchor {
+            self.in_passing_block = false;
             self.seen_test_failure = true;
             self.block_open = true;
             self.block_cut = false;
@@ -258,18 +277,13 @@ impl Command {
         } else if anchor && !self.block_open {
             self.context_left = CONTEXT_LINES;
         }
-        if !printed && is_captured_section_header(payload) {
+        if !printed && is_captured_section_header(payload) && !self.in_passing_block {
             self.in_captured_section = true;
             if self.seen_test_failure && !self.block_cut {
                 self.block_open = true;
                 self.context_left = 0;
             }
         }
-        if !printed && is_nextest_status_line(payload) {
-            self.in_captured_section = false;
-        }
-        let summary = !printed
-            && (payload.starts_with("Summary ") || payload.starts_with("test result: FAILED"));
         let ends_block = self.ends_open_block(payload, summary, boundary);
         let window = !self.block_open && self.context_left > 0;
         let retain = boundary || anchor || summary || self.block_open || window;
@@ -402,19 +416,72 @@ fn is_test_block_anchor(payload: &str) -> bool {
         || payload.starts_with("assertion ")
 }
 
+fn is_test_output_anchor(payload: &str) -> bool {
+    (payload.starts_with("thread '") && payload.contains(" panicked at "))
+        || payload.starts_with("assertion ")
+}
+
 pub(super) fn is_nextest_status_line(payload: &str) -> bool {
     if let Some((status, rest)) = payload.split_once(" [")
         && is_nextest_status_label(status)
-        && let Some((inside, _)) = rest.split_once(']')
-        && inside.contains('s')
-        && inside
-            .chars()
-            .all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | ' ' | 's'))
+        && is_nextest_duration_bracket(rest)
     {
         return true;
     }
     // Checked-in fixtures use `PASS name` without nextest's duration bracket.
     matches!(payload.split_whitespace().next(), Some("PASS" | "SKIP"))
+}
+
+fn is_nextest_duration_bracket(rest: &str) -> bool {
+    let Some((inside, _)) = rest.split_once(']') else {
+        return false;
+    };
+    inside.contains('s')
+        && inside
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | ' ' | 's'))
+}
+
+fn is_nextest_passing_status_line(payload: &str) -> bool {
+    if let Some((status, rest)) = payload.split_once(" [") {
+        return is_nextest_status_label(status)
+            && is_nextest_duration_bracket(rest)
+            && (status == "PASS" || status.ends_with(" PASS"));
+    }
+    let mut parts = payload.split_whitespace();
+    parts.next() == Some("PASS") && parts.next().is_some()
+}
+
+/// Strip caret-escaped ANSI SGR sequences (`^[[[0-9;]*m`) emitted by
+/// `gh run view --log`, leaving regexes like `^[[:space:]]*` untouched.
+fn strip_caret_sgr(input: &str) -> std::borrow::Cow<'_, str> {
+    if !input.contains("^[[") {
+        return std::borrow::Cow::Borrowed(input);
+    }
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut copied = 0;
+    while i + 3 < bytes.len() {
+        if bytes[i] == b'^' && bytes[i + 1] == b'[' && bytes[i + 2] == b'[' {
+            let mut j = i + 3;
+            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b';') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'm' {
+                out.push_str(&input[copied..i]);
+                i = j + 1;
+                copied = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if copied == 0 {
+        return std::borrow::Cow::Borrowed(input);
+    }
+    out.push_str(&input[copied..]);
+    std::borrow::Cow::Owned(out)
 }
 
 fn is_nextest_status_label(status: &str) -> bool {
