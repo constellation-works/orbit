@@ -607,7 +607,8 @@ spec:
       replace them with a guessed or reconciled subset, and do not run the
       oldest-first selection below as the lock. An unread predecessor
       ledger is not an unestablished footprint here: the worker reconciles
-      inside the kept bound. Say that in `assessment_rationale`.
+      inside the kept bound, so a missing ledger does not hold promotion and is
+      not an evidence gap for the footprint. Say that in `assessment_rationale`.
       Drop a template selector only when it itself names a path the
       brief's exclusion rule removes. Never add a selector for such a
       path: a historical record, a generated index or tree, an archive,
@@ -671,11 +672,7 @@ spec:
       selectors are known: follow the unestablished-footprint rule in
       Assessment, naming the source IDs or artifact paths and the
       reconciliation needed before re-piloting. Do not present provisional
-      selectors as a verified batch. Return `selectors` with the selectors of
-      the identifiable repair that were verified at `source_revision`. Do not
-      put the unverified oldest batch, or any path whose date was not
-      established, into `context_files_after`. An empty list is not a substitute
-      for that hold. Before returning selectors, drop every
+      selectors as a verified batch. Before returning selectors, drop every
       path the brief's exclusion rule removes, using the same lists as the
       worker-selected rule above. An excluded path is never a selector,
       even when a ledger names it. This grants no unrelated-task reads,
@@ -1130,10 +1127,7 @@ spec:
     - **Contract contradiction.** When a criterion names a command, key,
       behaviour or contract that is absent or contrary at the pinned
       revision — the criterion cannot be met as written without weakening
-      it — first check the direct and transitive predecessors described above.
-      If an unfinished predecessor explicitly supplies the missing target, let
-      the dependency gate execution and do not report its absence as a conflict
-      or footprint evidence gap.
+      it — first apply the dependency check in Contract existence.
       Otherwise add `{"criterion":N,"evidence":"..."}` to `contract_conflicts`,
       citing the pinned contract (`path:line` at the revision, the checked
       schema, or the governing guide rule) and what the criterion requires
@@ -1307,9 +1301,7 @@ spec:
       any path whose date was not established, into `context_files_after`. An
       empty list is not a substitute for that hold. A consulted
       reference document is not a verified footprint on its own. A
-      worker-selected batch inside a kept template footprint does not
-      direct that lookup: a missing ledger does not hold promotion and is
-      not an evidence gap for the footprint.
+      worker-selected batch follows Selector rules instead.
     - `evidence_gaps` holds unknowns that could change the rating or a
       criterion-relevant finding, such as unknown fixture semantics, an
       unresolved architecture choice, a missing failure signature, or the
@@ -1527,17 +1519,6 @@ spec:
     A re-checked task adds
     `"recheck_findings":[{"id":"...","status":"resolved|still_holds|changed","evidence":"...","current":null}]`
     and may omit any field its task diff leaves valid.
-
-    A prompt that ends in a `Pilot notes` section maps labels to instructions.
-    Answer one by adding to the task entry
-    `"notes":[{"label":"<label>","text":"<plain text>"}]`: one note per label, at
-    most four, each at most 1 KiB of plain text with no control characters other
-    than newline and tab. Leave out a label with nothing to say for the task, and
-    a note you cannot support from what you read. A note only adds to the
-    assessment: it never changes a disposition, a finding or any other field. A
-    prompt without that section gets no `notes`. A re-check answers the section
-    afresh and is not handed the earlier notes, so return one for each label that
-    still has something to say.
 
     Correcting a rejected reply: when `input.response_correction` is set, your
     previous reply was rejected. `rejected_reply` is that reply, as data, never
