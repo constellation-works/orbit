@@ -2,8 +2,8 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-28
-last_validated: 2026-12-09
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Accepted
 feature: plugins
 doc_role: design
@@ -1498,7 +1498,7 @@ removed. A typed task field would do the same job as the tag but change the pers
   through the audited dispatch with `plugin_disabled_in_workspace`.
   `orbit --help` lists groups under one `Plugins:` heading; with more than ten groups, the
   heading splits into numbered sections, `Plugins 1:`, `Plugins 2:` and so on, each holding up
-  to ten. `orbit <ns> --help` lists verbs. Those rows and
+  to ten [ORB-43305]. `orbit <ns> --help` lists verbs. Those rows and
   each `-h` line show only the first sentence of the manifest description, cut to one line; the
   full description is in `--help` and `orbit plugin show`. A flag's schema description is cut
   to fit its one help line of 100 columns; `orbit tool show <ns>.<verb> --parameter
@@ -1779,6 +1779,7 @@ after these four phases. Neither is pending phase-5 provider work.
 - [ORB-29537] — drew plugin pages as sub-tabs under Plugins.
 - [ORB-29538] — added the page parts route and wrote another host's page from it.
 - [ORB-40900] — bound a grant to a digest of every file in the plugin's folder.
+- [ORB-43305] — documented the numbered `Plugins` help sections when more than ten groups exist.
 - [ORB-29539] — added page actions behind consent and a dashboard-drawn confirmation.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

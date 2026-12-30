@@ -72,7 +72,7 @@ The last table lists every design by its permanent id.
 | [Orbit Core](./orbit-core/1_overview.md) | — | codex |
 | [Task Search](./orbit-search/1_overview.md) | — | codex |
 | [Plugin Pages](./plugin-pages/1_overview.md) | — | claude |
-| [Plugins](./plugins/1_overview.md) | Run-binding tool ceiling, no checkout [ORB-35938] | claude |
+| [Plugins](./plugins/1_overview.md) | — | claude |
 | [Policy & Sandboxing](./policy-sandbox/1_overview.md) | Operator reviews the restricted reads and network proposal (specs/restricted-access.md) | claude |
 | [Process Supervision](./process-supervision/1_overview.md) | — | claude |
 | [Remote Access](./remote-access/1_overview.md) | — | codex |
