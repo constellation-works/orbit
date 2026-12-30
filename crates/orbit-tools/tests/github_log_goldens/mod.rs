@@ -357,6 +357,50 @@ fn streamed_log_fixture_goldens() {
 }
 
 #[test]
+fn passing_output_leaves_a_single_redacted_timeout_panic_in_failure_regions() {
+    let command_start = "##[group]Run cargo nextest run\n##[endgroup]\n";
+    let padding = "ordinary output line\n".repeat(14_000);
+    let token = format!("ghp_{}", "Z9".repeat(18));
+    let failure = format!(
+        "  stderr ───\nthread 'timed_out_test' panicked at tests/deadline.rs:5:1:\n\
+         deadline exceeded with token {token}\n\
+         ##[error]Process completed with exit code 100.\n"
+    );
+    let passing = "TRY 2 PASS [ 0.002s] suite passing_test\n  stderr ───\n";
+    for (passing_output, timeout) in [
+        ("expected stderr\n".to_string(), "TIMEOUT [garbled]"),
+        (
+            format!(
+                "error: expected mocked compiler error {token}\n\
+                 thread 'passing_test' panicked at tests/expected.rs:3:1:\n"
+            ),
+            "TIMEOUT [ 60.0s]",
+        ),
+    ] {
+        let raw = format!(
+            "{command_start}{padding}{passing}{passing_output}\
+             {timeout} suite timed_out_test\n{failure}"
+        );
+        let mut collector = gh::StreamedLogCollector::new(1024, 40);
+        for chunk in raw.as_bytes().chunks(4096) {
+            collector.push(chunk);
+        }
+        let log = collector.finish();
+        assert!(!log.text.contains(&token));
+        let regions = log
+            .failure_regions
+            .unwrap_or_else(|| panic!("missing region for {timeout}"));
+        assert_eq!(regions["failure_anchor_count"], 1, "{timeout}");
+        let text = regions["text"].as_str().unwrap();
+        assert!(text.contains("thread 'timed_out_test' panicked"));
+        assert!(text.contains("deadline exceeded with token [REDACTED_SECRET]"));
+        assert!(!text.contains(&token));
+        assert!(!text.contains("expected mocked compiler error"));
+        assert!(!text.contains("thread 'passing_test' panicked"));
+    }
+}
+
+#[test]
 fn mid_log_nextest_blocks_survive_independent_command_and_display_limits() {
     // F2026-10-271: nextest reports a failure when its test finishes, long
     // before the final summary in a multi-megabyte CI log.

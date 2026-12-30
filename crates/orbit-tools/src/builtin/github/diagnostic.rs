@@ -246,21 +246,30 @@ impl Command {
             }
         }
 
-        if !printed && is_nextest_status_line(payload) {
+        // An unreadable nextest status gives us no reason to suppress the
+        // output that follows it, even when the last readable status passed.
+        if !printed
+            && (is_nextest_status_line(payload)
+                || (self.in_passing_block
+                    && payload
+                        .split_once(" [")
+                        .is_some_and(|(status, _)| is_nextest_status_label(status))))
+        {
             self.in_captured_section = false;
-            if is_nextest_passing_status_line(payload) {
-                self.in_passing_block = true;
+            self.in_passing_block = is_nextest_passing_status_line(payload);
+            if self.in_passing_block {
                 self.context_left = 0;
-            } else {
-                self.in_passing_block = false;
             }
         }
         let summary = !printed
             && (payload.starts_with("Summary ") || payload.starts_with("test result: FAILED"));
         if summary || boundary || is_section_rule(payload) {
             self.in_passing_block = false;
+            self.in_captured_section = false;
         }
-        let suppress = self.in_passing_block && is_test_output_anchor(payload);
+        let suppress = self.in_passing_block
+            && (is_test_output_anchor(payload)
+                || (self.in_captured_section && is_compiler_anchor(payload)));
         // Anchored forms avoid passing tests whose names contain "failure".
         // Keep every anchor, not just the last failure in a multi-test command.
         let anchor = !printed && !suppress && is_failure_anchor(payload);
@@ -277,16 +286,16 @@ impl Command {
         } else if anchor && !self.block_open {
             self.context_left = CONTEXT_LINES;
         }
-        if !printed && is_captured_section_header(payload) && !self.in_passing_block {
+        if !printed && is_captured_section_header(payload) {
             self.in_captured_section = true;
-            if self.seen_test_failure && !self.block_cut {
+            if !self.in_passing_block && self.seen_test_failure && !self.block_cut {
                 self.block_open = true;
                 self.context_left = 0;
             }
         }
         let ends_block = self.ends_open_block(payload, summary, boundary);
         let window = !self.block_open && self.context_left > 0;
-        let retain = boundary || anchor || summary || self.block_open || window;
+        let retain = !suppress && (boundary || anchor || summary || self.block_open || window);
         if !self.block_open {
             self.context_left = self.context_left.saturating_sub(1);
         }
@@ -401,9 +410,12 @@ fn is_failure_anchor(payload: &str) -> bool {
     payload.starts_with("FAIL ")
         || (payload.starts_with("test ") && payload.ends_with(" ... FAILED"))
         || (payload.starts_with("thread '") && payload.contains(" panicked at "))
-        || payload.starts_with("error[")
-        || payload.starts_with("error:")
+        || is_compiler_anchor(payload)
         || payload.starts_with("assertion ")
+}
+
+fn is_compiler_anchor(payload: &str) -> bool {
+    payload.starts_with("error[") || payload.starts_with("error:")
 }
 
 /// Anchors whose following lines are the failing test's captured output.
@@ -443,13 +455,20 @@ fn is_nextest_duration_bracket(rest: &str) -> bool {
 }
 
 fn is_nextest_passing_status_line(payload: &str) -> bool {
-    if let Some((status, rest)) = payload.split_once(" [") {
-        return is_nextest_status_label(status)
-            && is_nextest_duration_bracket(rest)
-            && (status == "PASS" || status.ends_with(" PASS"));
-    }
-    let mut parts = payload.split_whitespace();
-    parts.next() == Some("PASS") && parts.next().is_some()
+    let Some((status, rest)) = payload.split_once(" [") else {
+        return false;
+    };
+    let retry_passed = status
+        .strip_prefix("TRY ")
+        .and_then(|retry| retry.strip_suffix(" PASS"))
+        .is_some_and(|attempt| {
+            !attempt.is_empty() && attempt.bytes().all(|byte| byte.is_ascii_digit())
+        });
+    (status == "PASS" || retry_passed)
+        && is_nextest_duration_bracket(rest)
+        && rest
+            .split_once(']')
+            .is_some_and(|(_, test)| !test.trim().is_empty())
 }
 
 /// Strip caret-escaped ANSI SGR sequences (`^[[[0-9;]*m`) emitted by
