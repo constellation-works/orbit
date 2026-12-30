@@ -3,7 +3,9 @@
 use orbit_common::{Env, OrbitError};
 use std::path::{Path, PathBuf};
 
-use crate::layering::{EffectiveConfig, load_effective_config};
+use crate::layering::{
+    EffectiveConfig, load_effective_config, validate_effective_config_with_fingerprint,
+};
 use crate::{ConfigRoots, ConfigScope, ConfigStore, ResolvedConfig, WorkspaceInitMode};
 
 /// A config reader whose environment defaults are isolated from later process
@@ -27,6 +29,16 @@ impl ConfigReader {
     /// Resolve the selected layers with value provenance.
     pub fn effective_config(&self, roots: &ConfigRoots) -> Result<EffectiveConfig, OrbitError> {
         load_effective_config(&self.env, roots)
+    }
+
+    /// Fingerprint the configuration files and validate those same layers
+    /// with the reader's startup environment against [`ResolvedConfig::load`]'s
+    /// admission rules.
+    pub fn validate_effective_config_with_fingerprint(
+        &self,
+        roots: &ConfigRoots,
+    ) -> (String, Result<(), OrbitError>) {
+        validate_effective_config_with_fingerprint(&self.env, roots)
     }
 
     /// Open one file for a scoped inspection or edit.

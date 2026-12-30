@@ -207,12 +207,11 @@ fn the_stale_claim_item_names_the_claim_inspection_only_to_callers_it_admits() {
             .cloned()
             .unwrap_or_default()
     };
-    let assert_offers_inspection = |response: &Value| {
+    let inspection_step = |response: &Value| {
         let steps = further_steps(response);
         assert_eq!(steps.len(), 1, "{response}");
         assert_eq!(steps[0]["tool"], "orbit.drain.claims", "{response}");
-        let command = steps[0]["command"].as_str().unwrap();
-        assert!(command.starts_with("orbit --workspace "), "{command}");
+        steps.into_iter().next().unwrap()
     };
 
     let operator = call(
@@ -222,7 +221,12 @@ fn the_stale_claim_item_names_the_claim_inspection_only_to_callers_it_admits() {
         McpCapability::Operator,
     )
     .unwrap();
-    assert_offers_inspection(&operator);
+    let step = inspection_step(&operator);
+    let command = step["command"].as_str().unwrap();
+    assert!(
+        command.starts_with("ORBIT_OPERATOR=1 orbit --workspace "),
+        "{command}"
+    );
 
     let plain = attention(&fx, input.clone());
     assert!(plain["items"].as_array().unwrap().is_empty(), "{plain}");
@@ -232,7 +236,24 @@ fn the_stale_claim_item_names_the_claim_inspection_only_to_callers_it_admits() {
     let run = fx.cycle_run(&recoverer, "resident-attention-recover");
     fx.begin_cycle(&run, Utc::now());
     fx.as_cycle_agent(&run, || {
-        assert_offers_inspection(&attention(&fx, input.clone()));
+        let step = inspection_step(&attention(&fx, input.clone()));
+        let command = step["command"].as_str().unwrap();
+        assert!(command.starts_with("orbit --workspace "), "{command}");
+    });
+    #[cfg(unix)]
+    fx.as_brokered_shipped_cycle(&recoverer, &run, || {
+        let step = inspection_step(&attention(&fx, input.clone()));
+        let claims = call_cli(
+            &fx.runtime,
+            step["tool"].as_str().unwrap(),
+            step["input"].clone(),
+        )
+        .unwrap();
+        assert_eq!(claims.as_array().unwrap().len(), 1, "{claims}");
+        assert_eq!(
+            claims[0]["claim"]["claim_id"], "claim-jrun-gone",
+            "{claims}"
+        );
     });
     resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 

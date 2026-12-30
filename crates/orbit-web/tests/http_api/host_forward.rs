@@ -760,20 +760,16 @@ fn machine_id_forward_does_not_route_to_a_colliding_name() {
             let server = a.server_with_path(true, stub.bin());
             let path = format!("/api/on-id/{id}/workflows/auto{WS}");
             let body = json!({"for_duration": "1h", "pull": "owner/workspace"});
+            let ambiguous = format!("/api/on/{id}/workflows/auto{WS}");
+            error_code(
+                server.send("POST", &ambiguous, body.clone()),
+                409,
+                "ambiguous_destination",
+            );
+            assert!(stub.calls().is_empty(), "ambiguity must precede SSH");
             assert_eq!(
                 json_ok(server.send("POST", &path, body.clone()))["destination"],
                 "replica"
-            );
-            // The old ambiguous route demonstrates the collision on the same base.
-            assert_ne!(
-                server
-                    .send(
-                        "POST",
-                        &format!("/api/on/{id}/workflows/auto{WS}"),
-                        body.clone()
-                    )
-                    .status(),
-                200
             );
             drop(server);
 

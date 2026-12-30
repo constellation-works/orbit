@@ -17,8 +17,8 @@ import {
   confirmActAnswer,
   closedDecisionLine,
   decisionDetailText,
-  effectiveRecommended,
   isStaleDecisionRefusal,
+  recommendationMark,
   requestHasActs,
 } from './decision-act.js';
 
@@ -156,17 +156,21 @@ function loadDecisionDetail(task, requestId, context) {
 }
 
 // The card's options from the full request read: each answer's id, label,
-// consequence and risk tier, the recommended one marked.
-function detailOptions(request) {
-  const answers = Array.isArray(request.answers) ? request.answers : [];
-  const recommendedId = effectiveRecommended(request);
-  return answers.map((answer) => ({
-    id: answer.id,
-    label: answer.label,
-    consequence: answer.consequence,
-    risk_tier: answer.risk_tier,
-    recommended: recommendedId === String(answer.id),
-  }));
+// consequence and risk tier, the checked recommendation marked and any
+// unchecked selection attributed.
+function detailOptions(request, answers = request.answers) {
+  if (!Array.isArray(answers)) return [];
+  return answers.map((answer) => {
+    const mark = recommendationMark(request, answer);
+    return {
+      id: answer.id,
+      label: answer.label,
+      consequence: answer.consequence,
+      risk_tier: answer.risk_tier,
+      recommended: mark?.checked === true,
+      recommendationNote: mark && !mark.checked ? mark.label : "",
+    };
+  });
 }
 
 function retryDecisionDetail(task, requestId, context) {
@@ -368,7 +372,7 @@ export function buildDecisionCard(task, request, detail, context) {
     "aria-label": "Note recorded with the answer",
   });
   note.placeholder = "note / evidence (optional)";
-  let listed = request.options;
+  let listed;
   let actRequest = null;
   let readOnly = "";
   if (readsDetail(request)) {
@@ -392,6 +396,8 @@ export function buildDecisionCard(task, request, detail, context) {
       actRequest = load.request;
       card.appendChild(buildActAccount(actRequest));
     }
+  } else {
+    listed = detailOptions(request, request.options);
   }
   // Recommended first, stable for the rest (server order otherwise). An act
   // card keeps the raiser's order: the recommendation is the raiser's claim.
@@ -447,7 +453,11 @@ export function buildDecisionCard(task, request, detail, context) {
       answerDecision(task, detail, request.id, answerId, note.value.trim(), btn, context);
     });
     option.appendChild(btn);
-    if (answer.recommended) option.appendChild(el("span", { class: "decision-recommended", text: "Recommended" }));
+    if (answer.recommended) {
+      option.appendChild(el("span", { class: "decision-recommended", text: "Recommended" }));
+    } else if (answer.recommendationNote) {
+      option.appendChild(el("span", { class: "decision-recommended unchecked", text: answer.recommendationNote }));
+    }
     option.appendChild(el("span", { class: "decision-consequence", text: answer.consequence }));
     list.appendChild(option);
   }

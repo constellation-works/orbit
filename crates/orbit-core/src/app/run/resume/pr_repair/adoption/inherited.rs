@@ -18,24 +18,26 @@
 //!   commit recorded red for the head ([`base_wait`]). While it is not, the
 //!   pass waits and spends no repair attempt; when the forge cannot tell, the
 //!   ordinary path decides;
-//! - a pull request that does not conflict is refreshed onto the current tip
+//! - a clean pull request missing the current tip is refreshed onto it
 //!   through the audited refresh, at most once per head and base tip
 //!   ([`PR_INHERITED_REFRESH_EVENT`], reserved before the forge write). The
 //!   pass records the seconds from the last inherited-failure record of the
 //!   head to the refresh that started its new checks;
-//! - a conflicting one is repaired through the pull request's attempt
-//!   ledger, as any conflict is. When the task's newest delivery is a held
+//! - a conflict or a failure on a head that already contains the tip goes
+//!   through the repair ledger. When the task's newest delivery is a held
 //!   successor that stopped before it published, the repair resumes the
 //!   newest delivery that opened the pull request in its place, unless the
 //!   successor holds the task's claim, which resume never takes over
 //!   (`successor_bound`).
 
 use chrono::{DateTime, Utc};
+use orbit_common::fs::git::{GitAncestry, git_ancestry};
 use orbit_engine::RunLifecycle;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    CI_BASE_SUSPECT_EVENT, CiBaseSuspectRecord, DeliveryRefreshRequest, JobRun,
-    PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed, PullRequestRefreshOutcome, read_pr_ledger_note,
+    CI_BASE_SUSPECT_EVENT, CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CiBaseSuspectReclassification,
+    CiBaseSuspectRecord, DeliveryRefreshRequest, JobRun, PR_AUTO_FIX_BASE_RED_EVENT,
+    PrAutoFixAttempt, PrAutoFixBaseRed, PullRequestRefreshOutcome, read_pr_ledger_note,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -67,8 +69,8 @@ pub(super) enum InheritedRoute {
     Wait(&'static str, String),
     /// Refresh the clean pull request onto the green base tip.
     Refresh(InheritedRefresh),
-    /// Repair the conflicting pull request through the attempt ledger.
-    RepairConflict,
+    /// Repair a conflict or a failure on a head already containing the base.
+    Repair,
 }
 
 /// A refresh the pass decided to start.
@@ -97,6 +99,7 @@ impl InheritedRefresh {
             "task_id": self.task_id,
             "source_run_id": run.run_id,
             "action": "inherited_refresh",
+            "blocker": "failed_checks",
             "pr_number": self.pr_number,
             "head_sha": self.head_sha,
             "base_branch": self.base_branch,
@@ -166,9 +169,42 @@ pub(super) struct RouteCandidate<'a> {
 /// What a [`PR_INHERITED_REFRESH_EVENT`] note of any phase says was refreshed.
 #[derive(Deserialize)]
 struct RefreshIdentity {
+    phase: Option<String>,
     pr_number: String,
     head_sha: String,
     base_sha: String,
+}
+
+#[derive(PartialEq, Eq)]
+enum RefreshState {
+    Available,
+    Reserved,
+    BaseContained,
+}
+
+/// Check the same history on the read-only path and again under the write lock.
+/// A forge response can prove containment even without a local copy of the tip.
+fn refresh_state(
+    history: &[TaskHistoryEntry],
+    number: &str,
+    head: &str,
+    base: &str,
+) -> Result<RefreshState, orbit_common::OrbitError> {
+    let mut state = RefreshState::Available;
+    for entry in history
+        .iter()
+        .filter(|entry| entry.event == PR_INHERITED_REFRESH_EVENT)
+    {
+        let record = read_pr_ledger_note::<RefreshIdentity>(entry)?;
+        if record.pr_number == number && record.head_sha == head && record.base_sha == base {
+            state = if record.phase.as_deref() == Some("already_up_to_date") {
+                RefreshState::BaseContained
+            } else {
+                RefreshState::Reserved
+            };
+        }
+    }
+    Ok(state)
 }
 
 /// Whether `history` records any failure as inherited from the base.
@@ -249,8 +285,35 @@ pub(super) fn inherited_route(
             );
         }
     };
-    if blockers.conflicting {
-        return InheritedRoute::RepairConflict;
+    if blockers.conflicting
+        || head == tip_sha
+        || matches!(
+            git_ancestry(
+                rt.base().env(),
+                &rt.base().paths().repo_root,
+                &tip_sha,
+                head
+            ),
+            Ok(GitAncestry::Ancestor)
+        )
+    {
+        return InheritedRoute::Repair;
+    }
+    match refresh_state(history, number, head, &tip_sha) {
+        Ok(RefreshState::Available) => {}
+        Ok(RefreshState::BaseContained) => return InheritedRoute::Repair,
+        Ok(RefreshState::Reserved) => {
+            return InheritedRoute::Wait(
+                "already_refreshed",
+                format!("#{number} head {head} was already refreshed toward base {tip_sha} once"),
+            );
+        }
+        Err(error) => {
+            return InheritedRoute::Wait(
+                "store_unreadable",
+                format!("read the refresh ledger: {error}"),
+            );
+        }
     }
     InheritedRoute::Refresh(InheritedRefresh {
         task_id: task_id.to_string(),
@@ -338,22 +401,11 @@ pub(in crate::app::run::resume::pr_repair) fn start_inherited_refresh(
                 drain_run_id = authority.drain_run_id,
                 "refreshed a pull request whose inherited base failure cleared",
             );
-            let started = json!({
-                "task_id": task_id,
-                "source_run_id": run.run_id,
-                "action": "inherited_refresh",
-                "pr_number": refresh.pr_number,
-                "head_sha": refresh.head_sha,
-                "new_head_sha": head_sha,
-                "base_branch": refresh.base_branch,
-                "base_sha": refresh.base_sha,
-                "green_base_sha": refresh.green_base_sha,
-                "failed_checks": refresh.failed_checks,
-                "held_successor": refresh.held_successor,
-                "inherited_since": refresh.inherited_since,
-                "checks_started_at": now,
-                "seconds_to_new_checks": seconds,
-            });
+            let mut started = refresh.summary(run);
+            started["new_head_sha"] = json!(head_sha);
+            started["inherited_since"] = json!(refresh.inherited_since);
+            started["checks_started_at"] = json!(now);
+            started["seconds_to_new_checks"] = json!(seconds);
             (
                 "updated",
                 Verdict::Started(started),
@@ -430,6 +482,19 @@ fn inherited_evidence(
 ) -> Option<InheritedEvidence> {
     let mut found: Option<InheritedEvidence> = None;
     for entry in history {
+        if (entry.event == CI_BASE_SUSPECT_RECLASSIFIED_EVENT
+            && CiBaseSuspectReclassification::from_history_note(entry.note.as_deref()).is_some_and(
+                |record| {
+                    record.head == head
+                        && record.pr_number.is_none_or(|pr| pr.to_string() == number)
+                },
+            ))
+            || PrAutoFixAttempt::from_entry(entry)
+                .is_some_and(|attempt| attempt.head_sha == head && attempt.pr_number == number)
+        {
+            found = None;
+            continue;
+        }
         let (checks, whole_head, red) = if let Some(record) = PrAutoFixBaseRed::from_entry(entry) {
             if record.failed_head != head {
                 continue;
@@ -503,17 +568,13 @@ fn reserve(
         .tasks()
         .with_task_write_lock(&refresh.task_id, &mut || {
             let history = task::get_task_history(rt.stored(), &refresh.task_id)?;
-            let recorded = history
-                .iter()
-                .filter(|entry| entry.event == PR_INHERITED_REFRESH_EVENT)
-                .map(read_pr_ledger_note::<RefreshIdentity>)
-                .collect::<Result<Vec<_>, _>>()?;
-            let seen = recorded.iter().any(|record| {
-                record.pr_number == refresh.pr_number
-                    && record.head_sha == refresh.head_sha
-                    && record.base_sha == refresh.base_sha
-            });
-            if seen {
+            if refresh_state(
+                &history,
+                &refresh.pr_number,
+                &refresh.head_sha,
+                &refresh.base_sha,
+            )? != RefreshState::Available
+            {
                 return Ok(());
             }
             append_entry(

@@ -15,7 +15,7 @@ use orbit_common::text::floor_char_boundary;
 use serde_json::{Value, json};
 
 use super::MAX_CHECKOUT_LOG_SCAN_BYTES;
-use super::terminal::strip_ansi_sequences;
+use super::terminal::strip_runner_escapes;
 
 const MAX_UNIT_BYTES: usize = 262_144;
 
@@ -89,8 +89,7 @@ impl DiagnosticCollector {
             return;
         }
         let (columns, payload) = runner_payload(line);
-        let plain = strip_ansi_sequences(payload);
-        let plain = strip_caret_sgr(&plain);
+        let plain = strip_runner_escapes(payload);
         let payload = plain.trim();
         let lower = payload.to_ascii_lowercase();
         let end_display = plain.trim_end() == "##[endgroup]";
@@ -519,38 +518,6 @@ fn is_nextest_passing_label(label: &str) -> bool {
             .is_some_and(|attempt| {
                 !attempt.is_empty() && attempt.bytes().all(|byte| byte.is_ascii_digit())
             })
-}
-
-/// Strip caret-escaped ANSI SGR sequences (`^[[[0-9;]*m`) emitted by
-/// `gh run view --log`, leaving regexes like `^[[:space:]]*` untouched.
-fn strip_caret_sgr(input: &str) -> std::borrow::Cow<'_, str> {
-    if !input.contains("^[[") {
-        return std::borrow::Cow::Borrowed(input);
-    }
-    let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-    let mut copied = 0;
-    while i + 3 < bytes.len() {
-        if bytes[i] == b'^' && bytes[i + 1] == b'[' && bytes[i + 2] == b'[' {
-            let mut j = i + 3;
-            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b';') {
-                j += 1;
-            }
-            if j < bytes.len() && bytes[j] == b'm' {
-                out.push_str(&input[copied..i]);
-                i = j + 1;
-                copied = i;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    if copied == 0 {
-        return std::borrow::Cow::Borrowed(input);
-    }
-    out.push_str(&input[copied..]);
-    std::borrow::Cow::Owned(out)
 }
 
 fn is_nextest_status_label(status: &str) -> bool {

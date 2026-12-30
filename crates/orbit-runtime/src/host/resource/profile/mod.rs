@@ -85,6 +85,15 @@ pub enum BaseClass {
 }
 
 impl BaseClass {
+    /// Only the exact `no-diff` key names a no-diff base class.
+    pub(super) fn from_key(key: &str) -> Self {
+        if key == Self::NoDiff.as_str() {
+            Self::NoDiff
+        } else {
+            Self::Change
+        }
+    }
+
     /// The work class this base names.
     pub const fn as_str(self) -> &'static str {
         match self {

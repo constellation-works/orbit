@@ -216,6 +216,8 @@ pub fn landing_wait_gate_cleared<H: RunLifecycle + HostEnvironment + ?Sized>(
         }
         return Ok(true);
     }
+    // Both required-check waits and reserved candidate reruns wake from the
+    // current PR's mergeability and checks, independently of base CI.
     let mut unreported = UnreportedChecks::new();
     let state = checked_pr_state(
         &read_view(host),

@@ -159,7 +159,7 @@ class AffectedTestGateTests(unittest.TestCase):
     """Exercise the gate against real Git diffs and a non-compiling Cargo fixture."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="affected gate ", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         (self.root / "scripts/ci").mkdir(parents=True)
@@ -170,7 +170,7 @@ class AffectedTestGateTests(unittest.TestCase):
         self.metadata = self.root / "metadata.json"
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
                         GUARD_TEST_LOG=str(self.log), GUARD_TEST_METADATA=str(self.metadata),
-                        BUILD_BUDGET=str(self.bin / "build-budget"), CARGO="cargo")
+                        BUILD_BUDGET="./bin/build-budget", CARGO="cargo")
         for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                      "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
                      "CI_TEST_BASE", "ORBIT_VALIDATION_SUMMARY", "ORBIT_VALIDATION_SELECTION",
@@ -298,6 +298,11 @@ else:
         emit_timings([{"name": name, "duration": weights.get(name, 0.1)} for name in selected])
         if arguments[0] == "test":
             print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s", flush=True)
+    if os.environ.get("GUARD_TEST_NOISY"):
+        print("Finished test profile in 2s", flush=True)
+        print("test result: ok. 1 passed; finished in 0.75s", flush=True)
+        print("x" * (1024 * 1024 + 1), flush=True)
+        print("test result: ok. 1 passed; finished in 0.25s", end="", flush=True)
     sys.exit(int(os.environ.get("GUARD_TEST_EXIT", "0")))
 ''')
         self.write_executable(self.bin / "build-budget", '''#!/usr/bin/env python3
@@ -311,6 +316,7 @@ os.execvp(sys.argv[2], sys.argv[2:])
 printf '["check-ci-macos"]\\n' >> "$GUARD_TEST_LOG"
 exit "${GUARD_TEST_MACOS_EXIT:-0}"
 ''')
+        shutil.copy2(self.bin / "build-budget", self.root / "scripts/build-budget.py")
         self.git("init", "--initial-branch=agent-main")
         self.git("add", ".")
         self.git("commit", "-m", "fixture baseline")
@@ -384,6 +390,8 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
                          "a failing macOS workflow check must stop the gate before tests run")
 
     def test_a_moved_test_file_runs_the_macos_workflow_check_and_then_the_tests(self):
+        # Direct invocation must preserve the spaced checkout path in both commands.
+        self.env.pop("BUILD_BUDGET")
         # The shape of ORB-15852: a test file leaves src/**/tests and lands in a tests/ binary.
         self.baseline_test_file("crates/orbit-tools/src/plugin/tests/backend.rs", "// moved\n")
         (self.root / "crates/orbit-tools/tests/tools").mkdir(parents=True)
@@ -391,6 +399,9 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
         result = self.gate()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.macos_checks(), 1)
+        admitted = [call[2:] for call in self.calls() if call[0] == "build-budget"]
+        self.assertEqual(admitted[0], [str(self.root.resolve() / "scripts/ci/check-ci-macos.sh")])
+        self.assertEqual(admitted[1][:3], ["cargo", "nextest", "run"])
         self.assertTrue(any("--no-fail-fast" in call for call in self.calls()))
 
     def test_a_deleted_crate_test_file_runs_the_macos_workflow_check(self):
@@ -688,7 +699,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
         self.touch_core()
         directory = str(self.root / "target" / "cargo-timings")
         timed = dict(GUARD_TEST_TIMINGS="1", GUARD_TEST_TIMING_DIR=directory)
-        result, summary = self.summarized(**timed)
+        result, summary = self.summarized(GUARD_TEST_NOISY="1", **timed)
         self.assertEqual(result.returncode, 0, result.stderr)
         assert_phase_sums(self, summary)
         self.assertEqual(summary["compile_ms"], 1000)
@@ -731,6 +742,11 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
         # 50 ms of libtest runtime and no doctest command.
         self.assertEqual(summary["test_ms"], 50)
         self.assertTrue(all(entry["test_ms"] is None for entry in summary["package_timings"]))
+        # Early summaries and compilation must survive more than a capture tail of noise.
+        result, noisy = self.summarized(GUARD_TEST_NO_NEXTEST="1", GUARD_TEST_NOISY="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((noisy["compile_ms"], noisy["test_ms"]), (2000, 1000))
+        assert_phase_sums(self, noisy)
         self.assertFalse(any("--doc" in call for call in self.calls()))
 
     def test_selection_carries_no_doctest_packages(self):
@@ -746,7 +762,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
     def test_summary_records_what_a_deferral_handoff_derives_from(self):
         # [ORB-15516] Orbit derives an implementer's deferred-sandbox record
         # from the summary: the gate's command, its base, its final exit
-        # status and every notice its tests printed.
+        # status and the bounded list of notices its tests printed.
         self.touch_core()
         notice = "DEFERRED: bubblewrap unavailable: fixture: No permissions to create new namespace"
         result, summary = self.summarized(ORBIT_VALIDATION_GATE="make ci-test-affected",
@@ -826,6 +842,14 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
                 self.assertEqual(proof["selection"], handed)
                 self.assertEqual(proof["executed_tests"], executed)
 
+        # Flattening these pairs to libtest names would also run cross-matches.
+        self.log.write_text("")
+        result, replay = self.summarized(ORBIT_VALIDATION_SELECTION=json.dumps(handed), GUARD_TEST_NO_NEXTEST="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("require cargo-nextest", result.stderr)
+        self.assertIsNone(replay)
+        self.assertFalse(any(call[0] in ("build-budget", "test") for call in self.calls()))
+
         # A bare test name could be in any package, so the whole selection builds;
         # cargo test filters by exact name.
         self.log.write_text("")
@@ -833,6 +857,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
         result, replay = self.summarized(ORBIT_VALIDATION_SELECTION=json.dumps(bare), GUARD_TEST_NO_NEXTEST="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(replay["selection"], bare)
+        self.assertIsNone(replay["executed_tests"])
         [run] = [call for call in self.calls() if call[:1] == ["test"]]
         self.assertEqual([run[index + 1] for index, argument in enumerate(run) if argument == "-p"],
                          self.core_dependents)
@@ -1976,6 +2001,17 @@ class NextestRelayBoundTests(unittest.TestCase):
         self.assertEqual(relayed.count("n" * 1024), megabyte // 1024)
         self.assertIn(marker.decode(), relayed)
         self.assertLessEqual(relayed.count("p") + relayed.count("q"), bound)
+        # Split the refusal itself, including a boundary just before its last byte.
+        for split in (1, 3, len(marker) - 1):
+            with self.subTest(split=split):
+                stream = self.PASS.encode() + b"p" * (bound - split) + marker + b"q" * bound + b"\n"
+                code, _, relayed, archived = self.relay([stream])
+                self.assertEqual(code, 0)
+                self.assertEqual(archived, stream)
+                self.assertEqual(relayed.count(marker.decode()), 1)
+                self.assertLessEqual(max(self.writes), bound)
+                noise = relayed.removeprefix(self.PASS).replace(marker.decode(), "")
+                self.assertLessEqual(len(noise), bound)
         cut = self.module.HOST_NOTICE_CUT
         self.assertEqual(notices, ["DEFERRED: " + "n" * (self.module.HOST_NOTICE_CHARS - 10) + cut, self.NOTICE])
 

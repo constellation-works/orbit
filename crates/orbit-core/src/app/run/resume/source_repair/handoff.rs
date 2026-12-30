@@ -9,6 +9,7 @@ use super::*;
 use crate::app::run::host_validation_gates;
 use crate::app::run::observe_run_delivery_for_task;
 use crate::app::run::observe_task_delivery;
+use crate::app::task::given_or_read_history;
 use crate::runtime::Host;
 use crate::runtime::Run;
 
@@ -432,6 +433,7 @@ pub(super) fn observe_handoff_publication_with(
                     branch,
                     base_sha,
                     &host_validation_gates(rt).gates.required_validation_commands,
+                    &given_or_read_history(rt.stored(), &task.id, history)?,
                 ),
                 repo,
             )?;

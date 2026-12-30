@@ -77,7 +77,7 @@ On the owning host, an authenticated operator can reconcile this **unbound** res
 }
 ```
 
-Replace the binding placeholder with the object that inspect returned. For successful or kept inline publications, both rework fields remain mandatory. Those fields are `diagnosis` and `unmet_acceptance`.
+Replace the binding placeholder with the object that inspect returned. For successful or kept inline publications, both rework fields remain mandatory. Those fields are `unmet_acceptance` and `policy_digest`. Include the original `diagnosis` as well.
 
 The host accepts only a correction of an empty or placeholder plan. Every other meaning field must still match. So must the original source, head, PR and lease, the complete stopped lineage, the policy, the authenticated actor and the provenance. A reservation without its original full policy digest cannot show unchanged policy, so it refuses. A valid earlier plan cannot be replaced this way.
 

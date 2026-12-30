@@ -195,6 +195,26 @@ pub(in crate::registry::settings) fn resolve_name_list(
     Ok(names)
 }
 
+/// Trim step-name patterns and keep the first occurrence of each exact pattern.
+pub(in crate::registry::settings) fn resolve_step_name_patterns(
+    raw: Option<Vec<String>>,
+    key: &str,
+) -> Result<Vec<String>, OrbitError> {
+    let mut patterns = Vec::new();
+    for pattern in raw.unwrap_or_default() {
+        let pattern = pattern.trim();
+        if pattern.is_empty() {
+            return Err(OrbitError::InvalidInput(format!(
+                "{key} must not contain an empty entry"
+            )));
+        }
+        if !patterns.iter().any(|known| known == pattern) {
+            patterns.push(pattern.to_string());
+        }
+    }
+    Ok(patterns)
+}
+
 /// One optional label name, admitted by the rules of [`resolve_name_list`]. The
 /// name is also one segment of a request path, so a dot segment is refused, and
 /// so is a control character.

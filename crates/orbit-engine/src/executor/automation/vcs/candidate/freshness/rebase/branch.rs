@@ -4,10 +4,10 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use super::{OntoBase, chase, discard_rewrite, perform_rebase_onto_base};
+use super::{OntoBase, RebaseStep, chase, discard_rewrite, perform_rebase_onto_base};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
-use crate::executor::automation::input::{input_string_field, required_input_string};
+use crate::executor::automation::input::required_input_string;
 use crate::executor::automation::vcs::candidate::absorbed::{
     AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate,
 };
@@ -16,8 +16,8 @@ use crate::executor::automation::vcs::candidate::freshness::branch_freshness_aga
 use crate::executor::automation::vcs::candidate::freshness::checkpoint::recovery_run_id;
 use crate::executor::automation::vcs::candidate::freshness::preparation;
 use crate::executor::automation::vcs::candidate::freshness::rebase_recovery::{
-    RecoveredRewrite, certify_empty_rebase, rebase_conflict_error, recovered_rewrite,
-    refuse_or_recover_existing_rebase, unmerged_paths,
+    RecoveredRewrite, rebase_conflict_error, recovered_rewrite, refuse_or_recover_existing_rebase,
+    unmerged_paths,
 };
 use crate::executor::automation::vcs::commit::handoff::{
     FailedHandoffPhase, HandoffContext, executing_git_run, load_handoff_context,
@@ -302,30 +302,24 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
         )?
     };
 
-    if rewritten && head_sha == base_sha {
-        let checkpoint = certify_empty_rebase(host, input, context, base_sha)?;
-        return Err(absorbed_outcome(host, input, context, head, &checkpoint));
+    RebaseStep {
+        decision,
+        head,
+        head_sha: &head_sha,
+        head_sha_before,
+        base,
+        base_ref,
+        base_sha,
+        rewritten,
     }
-
-    Ok(json!({
-        "phase": "rebase",
-        "decision": decision,
-        "head": head,
-        "head_sha": head_sha,
-        "head_sha_before": head_sha_before,
-        "base": base,
-        "base_ref": base_ref,
-        "base_sha": base_sha,
-        "remote_sha_before": input_string_field(input, "remote_sha"),
-        "rewritten": rewritten,
-    }))
+    .finish(host, input, context)
 }
 
 /// The step failure for a recovered HEAD whose certified checkpoint says the
 /// pinned base absorbed the candidate: a typed settlement failure once
 /// [`verify_absorbed_candidate`] re-observes it, otherwise today's empty-branch
 /// refusal with the typed reason.
-fn absorbed_outcome<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized>(
+pub(super) fn absorbed_outcome<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,

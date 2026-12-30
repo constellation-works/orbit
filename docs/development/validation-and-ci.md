@@ -193,11 +193,11 @@ A diff touching neither skips the check. A replayed `ORBIT_VALIDATION_SELECTION`
 
 Nextest runs with `--success-output immediate`. The gate archives its complete merged stdout and stderr in a unique `ci-test-affected-nextest-*.log` under `.orbit/tmp/`. It streams progress, summaries, diagnostics and failing-test blocks.
 
-Passing-test blocks stream only host-evidence notices: `DEFERRED:`, `SKIP:`, `skipping:` or `skipping `, and sandbox-unavailable markers. They also stream a Git-feature note, `test-note: git feature unavailable:` ([why](testing.md#git-features-the-installed-git-lacks)), but it is relayed without being listed in the summary's `notices`. So a full selection stays within the executor's default capture limit, while the host judge still sees every refusal.
+Passing-test blocks stream only host-evidence notices: `DEFERRED:`, `SKIP:`, `skipping:` or `skipping `, and sandbox-unavailable markers. They also stream a Git-feature note, `test-note: git feature unavailable:` ([why](testing.md#git-features-the-installed-git-lacks)), but it is relayed without being listed in the summary's `notices`. The summary keeps up to 1,000 prefixed notices, truncating each after 2,048 characters with a pointer to the log. An extra entry counts omitted notices.
 
 The gate reads the runner in 64 KiB chunks and writes each chunk to the log before decoding it. It judges and relays a longer line in pieces of at most that size, so one endless line cannot grow gate memory.
 
-The no-nextest `cargo test` fallback is unchanged and does not expose passing-test captured output.
+Without nextest, `cargo test` runs full targets or replays bare names with `--exact`. It does not expose passing-test captured output. A selection containing any binary-qualified test requires nextest because applying bare names across packages could run other tests. Only the JUnit report supplies executed identities.
 
 #### The test environment
 
@@ -205,7 +205,7 @@ A temporary directory inside the checkout is added to `GIT_CEILING_DIRECTORIES`.
 
 #### Observed streams and shutdown
 
-The Cargo fallback command drains stdout and stderr independently and captures whole lines. A relay I/O failure stops the command's process group before waiting for the readers, then propagates the original error.
+The Cargo fallback drains stdout and stderr independently and relays partial lines immediately. Both runners collect timing evidence as output arrives, so later noise cannot evict earlier measurements. Timing parsing skips individual lines longer than 64 KiB. Cargo reports and JUnit take precedence over console totals. A relay I/O failure stops the command's process group before waiting for the readers, then propagates the original error.
 
 These commands own a separate session. The gate forwards graceful SIGTERM shutdown through cleanup, escalating to SIGKILL after a short grace to stop descendants holding the pipes. Killing the gate directly with SIGKILL cannot run this cleanup.
 

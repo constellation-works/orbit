@@ -6,23 +6,24 @@ starting `proposed`, `someday`, or `blocked` work also needs authorization.
 Completion evidence applies to an ordinary move to `done`, which is reachable
 only from `review`; approving a `review` task completes it without that check.
 
-A move from `review` to `done` also checks what landed: a landing record in
-the task's history, a linked pull request merged into its landing branch, or
-a commit on that branch, as last fetched, that names the task. Otherwise the
-write is refused and says whether nothing landed or the landing is not known
-because the forge or the branch could not be read.
+For tasks expected to land a change, moving from `review` to `done` requires
+a landing record in the task's history, a linked pull request merged into its
+landing branch, or a commit on that branch, as last fetched, that names the
+task. Without that evidence, Orbit reports whether nothing landed or the
+landing is unknown because the forge or the branch could not be read.
 
 Land the change first. If the task lands nothing, close it with
 `--lands-nothing <reason>` on `orbit task update` (`lands_nothing` on
 `orbit.task.update`), including with `--approve` or `--force`. Task history
 keeps the reason, and the field is refused when a landing is found. The
-dashboard does not take that field: its close dialog shows the question and
-records the confirmation.
+dashboard asks for landing confirmation only when the close preview reports
+that nothing landed or the landing is unknown. Orbit records the confirmation
+in task history.
 
-Not asked: a task tagged `no-diff-expected`, `orchestration`, `resident` or
-`act-request`, a human crew's decision or act request, a plugin request, a
-workspace checkout that is not a git repository, and Orbit's own completions
-and answered decisions.
+Tasks tagged `no-diff-expected`, `orchestration`, `resident` or `act-request`,
+a human crew's decision or act request, plugin requests, and tasks in a
+workspace without a Git repository can close without landing evidence or a
+reason. Orbit's own completions and answered decisions also skip this check.
 
 The
 lifecycle table does not reopen `done` or `archived`; file a regression as a
@@ -50,10 +51,9 @@ A task assigned to a human crew
 and task history records it as a `forced` entry naming the human-crew bypass.
 
 Agents and MCP stay on the normal lifecycle for that task. Leaving `done` or
-`archived` still needs `--force`. Closing from `review` still needs a landing
-or `--lands-nothing <reason>` (`lands_nothing` on `orbit.task.update`); the
-dashboard asks and records the confirmation. Every other human-crew move is
-unchanged.
+`archived` still needs `--force`. Closing from `review` follows the shared
+landing rules above, including the exceptions for work that can close without
+a change.
 
 When you need a person to choose between known options (sign-off, price, policy
 fork), raise `orbit.decision` action `raise` on a human-crew task instead of a

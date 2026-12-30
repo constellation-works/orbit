@@ -506,6 +506,10 @@ fn open_ownership_and_policy_choices_hold_when_a_verb_follows() {
             "The retry and timeout policies remain undecided.",
             "the policy choice",
         ),
+        (
+            "The retry policy is undecided, so no policies are enabled yet.",
+            "the policy choice",
+        ),
     ] {
         let task = filed(&workspace, description);
         assert_holds(&assess(&workspace, &task, json!([])), decision, description);

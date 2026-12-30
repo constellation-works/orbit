@@ -498,10 +498,10 @@ It acts immediately and asks for no confirmation.
 orbit workspace remove my-project
 ```
 
-If task bundles remain, the command prints the path of the task-store partition
-it kept, and its task IDs stay taken. It also retains the checkout binding as
-evidence. To delete that data, run `teardown` before `remove`. After `remove`,
-teardown refuses the name, ID and path until
+If the task-store partition exists, the command prints its path, even when it
+is empty. Any task IDs in the store stay reserved. The command also retains the
+checkout binding as evidence. To delete that data, run `teardown` before
+`remove`. After `remove`, teardown refuses the name, ID and path until
 `orbit workspace init --name <name>` registers the checkout again under its
 original workspace name, which `remove` prints.
 
@@ -533,23 +533,21 @@ Nothing is deleted by the refusal.
 
 ### Reclaim a task partition after the checkout is gone
 
-When `remove` keeps a task partition and the checkout is gone, `orbit doctor
---fix-orphan-task-stores --confirm` deletes the partition's task bundles. It
-reclaims the partition only when the checkout is absent beneath a populated,
-readable immediate parent that has no checkout entry. Restore any offline
-volume first.
+`orbit doctor --fix-orphan-task-stores --confirm` can reclaim an unclaimed
+empty partition, even if the checkout's parent is empty, missing or unreadable.
 
-An incomplete bundle inventory overrides checkout evidence. A partition whose
-bundles cannot be read completely stays put, with its binding, even when its
-checkout is confirmed gone: `remove` reports it as `task bundle count unknown`,
-and doctor lists it as a partition that could not be read completely. Restore
-read access to the partition, then run doctor again. The checkout-parent rule below applies only to a partition
-whose inventory reads completely.
+For a populated partition, doctor reclaims it and deletes its bundles only when
+the checkout is absent beneath a populated, readable immediate parent that
+has no checkout entry. Restore any offline volume first. If the parent is
+empty, missing or unreadable, or absence cannot otherwise be confirmed, doctor
+reports the partition as unreachable and keeps it and its binding. Restore
+access and run doctor again. If the checkout is genuinely gone but its parent
+remains empty or missing, reclaim the partition manually.
 
-If the parent is empty, missing or unreadable, or absence cannot otherwise be
-confirmed, doctor reports the partition as unreachable and preserves it and its
-binding. Restore access and run doctor again. If the checkout is genuinely gone
-but its parent remains empty or missing, reclaim the partition manually.
+If doctor cannot read the bundle inventory completely, it keeps the partition
+and binding even when the checkout is confirmed gone. `remove` reports
+`task bundle count unknown` for this case. Restore read access to the partition,
+then run doctor again.
 
 ## Rename a workspace
 

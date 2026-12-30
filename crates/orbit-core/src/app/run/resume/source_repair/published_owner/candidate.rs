@@ -366,22 +366,6 @@ fn resolve_owner_published_candidate(
         }
         None if !records.is_empty() || task.github_pr_number().is_some() => {
             recovered_source = predecessor()?;
-            if let Some(pred) = get_job_run_backend(rt.stored(), &recovered_source)?
-                && super::held_for_review_decision(&pred)
-                && let Some(owner_id) = read_run_state(rt.stored(), &recovered_source)?
-                    .and_then(|state| {
-                        state
-                            .pipeline
-                            .get("worktree")?
-                            .get("job_run_id")?
-                            .as_str()
-                            .map(str::to_string)
-                    })
-                    .filter(|owner| owner != &recovered_source)
-            {
-                held_retry_lineage =
-                    held_completion_retry_lineage(rt.stored(), &pred, &task, Some(&owner_id))?;
-            }
             &recovered_source
         }
         None => return Ok(None),
@@ -395,6 +379,17 @@ fn resolve_owner_published_candidate(
         return Ok(None);
     }
     let state = read_run_state(rt.stored(), source_id)?;
+    // After a footprint hold the recovered id can already be the held
+    // retry. Its worktree checkpoint still names the original publisher.
+    if held_retry_lineage.is_none()
+        && let (Some(run), Some(state)) = (&source, &state)
+        && super::held_for_review_decision(run)
+        && let Some(owner) = state.pipeline["worktree"]["job_run_id"]
+            .as_str()
+            .filter(|owner| *owner != source_id)
+    {
+        held_retry_lineage = held_completion_retry_lineage(rt.stored(), run, &task, Some(owner))?;
+    }
     let published = state
         .as_ref()
         .is_some_and(PipelineState::published_through_pipeline);

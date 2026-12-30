@@ -72,14 +72,57 @@ export function answerIsRefused(answer) {
   return actsOf(answer).some((act) => actCardRefused(act?.card));
 }
 
-// The recommended answer id when Orbit's own check has not refused it; null
-// otherwise. Never marks a refused answer as recommended.
+// Provenance of one answer's recommendation. Only a matching, non-refused
+// `orbit_checked` recommendation carries `checked: true` and the unqualified
+// "Recommended" label.
+export function recommendationMark(request, answer) {
+  const answerId = String(answer?.id ?? "");
+  if (!answerId) return null;
+  const found = request?.recommendation;
+  const selected = request?.recommended != null
+    ? String(request.recommended) === answerId
+    : answer.recommended === true;
+  // Closed records preserve the pick but omit its check at the time.
+  if (request?.state && request.state !== "open") {
+    if (!selected) return null;
+    return request.raised_by === "agent_request"
+      ? { checked: false, label: "Agent pick", raiserLabel: " · agent pick" }
+      : { checked: false, label: "Suggested", raiserLabel: " · suggested" };
+  }
+  if (found === null) return null;
+  if (found && typeof found === "object") {
+    if (String(found.answer ?? "") !== answerId) return null;
+    if (found.source === "orbit_checked") {
+      if (typeof request?.recommended === "string" && request.recommended && request.recommended !== answerId) {
+        return null;
+      }
+      if (answerIsRefused(answer)) return null;
+      return { checked: true, source: "orbit_checked", label: "Recommended", raiserLabel: " · recommended" };
+    }
+    if (found.source === "agent_opinion") {
+      return { checked: false, source: "agent_opinion", label: "Agent pick (unchecked)", raiserLabel: " · raiser's pick (unchecked)" };
+    }
+    return { checked: false, source: found.source || "not_checked", label: "Suggested (unchecked)", raiserLabel: " · suggested (unchecked)" };
+  }
+  if (selected) {
+    return { checked: false, source: "not_checked", label: "Suggested (unchecked)", raiserLabel: " · suggested (unchecked)" };
+  }
+  return null;
+}
+
+// The recommended answer id when Orbit checked it and no act card refuses it;
+// null otherwise. Never treats an unchecked selection or refusal as recommended.
 export function effectiveRecommended(request) {
-  const recommended = request?.recommended;
-  if (typeof recommended !== "string" || !recommended) return null;
-  const answer = answers(request).find((candidate) => String(candidate.id) === recommended);
+  const found = request?.recommendation;
+  if (found?.source !== "orbit_checked") return null;
+  const answerId = typeof found.answer === "string" && found.answer ? found.answer : null;
+  if (!answerId) return null;
+  if (typeof request?.recommended === "string" && request.recommended && request.recommended !== answerId) {
+    return null;
+  }
+  const answer = answers(request).find((candidate) => String(candidate.id) === answerId);
   if (!answer || answerIsRefused(answer)) return null;
-  return recommended;
+  return answerId;
 }
 
 // Resume guidance for a blocked run whose requeue lacks a failure-handoff
@@ -280,7 +323,7 @@ function scriptFields(list, act, card) {
   if (card.grant_and_run) grant[1].classList.add("act-refused");
   list.append(...grant);
   if (card.bytes_changed) {
-    const changed = row("Script bytes", "Changed since the act was raised: approving it fails as grant_stale and runs nothing");
+    const changed = row("Script bytes", "Changed since the act was raised. Approving is refused: nothing runs and the request stays open.");
     changed[1].classList.add("act-refused");
     list.append(...changed);
   }
@@ -347,7 +390,7 @@ function freeFormFields(list, act, card, showLine) {
   if (act.at_head) {
     list.append(...fixedRow("Runs only at", act.at_head));
     if (card?.at_head_matches === false) {
-      list.append(...refusedRow("Head moved", "The directory is not at that commit now: approving it fails as script_act_head_moved and runs nothing"));
+      list.append(...refusedRow("Head moved", "The directory is not at that commit now. Approving is refused: nothing runs and the request stays open."));
     }
   }
   list.append(...fixedRow("Environment", nameList(act.env)));
@@ -477,9 +520,9 @@ function raiserNode(request) {
   const list = el("dl", { class: "act-raiser-fields" });
   if (request.summary) list.append(...row("Question", request.summary));
   if (request.topic) list.append(...row("Topic", request.topic));
-  const recommendedId = effectiveRecommended(request);
   answers(request).forEach((answer, index) => {
-    const recommended = recommendedId === String(answer.id) ? " · recommended" : "";
+    const mark = recommendationMark(request, answer);
+    const recommended = mark?.raiserLabel || "";
     list.append(...row(`Option ${index + 1}${recommended}`, answer.label || String(answer.id)));
     if (answer.consequence) list.append(...row("Consequence", answer.consequence));
     actsOf(answer).forEach((act, position) => {

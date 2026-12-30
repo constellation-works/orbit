@@ -2989,7 +2989,11 @@ fn untouched_failure_reruns_once_after_fresh_base_pass() {
             "transient_after_flake" => failed(1, 12, NETWORK_FLAKE),
             _ => failed(1, 12, UNTOUCHED_TEST_FAILURE),
         });
-        let outcome = land_now(&forge);
+        let outcome = if shared {
+            land_with_logical_clock(&forge, 45, 15, |_| {}).0
+        } else {
+            land_now(&forge)
+        };
         forge.assert_sent("ci.rerun_failed", 1, case);
         forge.assert_none(&["pr.update_branch"], case);
         if matches!(case, "pass" | "repair_spent") {
@@ -2997,7 +3001,7 @@ fn untouched_failure_reruns_once_after_fresh_base_pass() {
             assert_eq!(forge.steps().last(), Some(&Complete));
             assert!(!forge.steps().iter().any(is_stop));
         } else {
-            outcome.expect_err(case);
+            let error = outcome.expect_err(case);
             forge.assert_step(
                 pick(
                     matches!(case, "repeat" | "repeat_spent"),
@@ -3012,10 +3016,23 @@ fn untouched_failure_reruns_once_after_fresh_base_pass() {
                     "classification=transient",
                     "attempts=1",
                 ],
-                "shared_budget" => &["CI retry was reserved", "observing without resending"],
+                "shared_budget" => &[
+                    "waiting for a requested CI rerun after 45s",
+                    "CI retry was reserved",
+                    "observing without resending",
+                ],
                 _ => &["classified `candidate`", "returns the task to the backlog"],
             };
             forge.assert_reason(case, parts);
+            if shared {
+                assert_delivery_refused(&error, DeliveryRefusal::CandidateRerunPending, case);
+                assert_eq!(
+                    evidence_of(&forge)["waiting_gate"],
+                    "candidate_rerun_pending",
+                    "the reserved rerun must wake from candidate checks"
+                );
+                assert_eq!(forge.history_count(LANDING_WAITING_FOR_BASE_EVENT), 0);
+            }
         }
         let reruns = forge.history_notes("ci_check_rerun");
         assert_eq!(reruns.len(), 1, "{case}: record the rerun once");

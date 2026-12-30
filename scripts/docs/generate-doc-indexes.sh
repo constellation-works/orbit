@@ -265,7 +265,7 @@ check_runbook_names() {
 # docs/runbooks/CONVENTIONS.md; no per-runbook frontmatter field is needed.
 runbook_group() {
   case "$(basename "$1")" in
-    CONVENTIONS.md | RB-02-build-budget.md | RB-04-codeql-local.md | RB-05-compiler-cache.md | RB-13-perf-timing-protocol.md | RB-14-qa-full-sweep.md | RB-15-release.md | RB-21-web-memory-soak.md | RB-22-website-validation.md)
+    CONVENTIONS.md | RB-02-build-budget.md | RB-04-codeql-local.md | RB-05-compiler-cache.md | RB-13-perf-timing-protocol.md | RB-14-qa-full-sweep.md | RB-15-release.md | RB-21-web-memory-soak.md | RB-22-website-validation.md | RB-52-desktop-release.md)
       printf '%s\n' 'Develop and release'
       ;;
     *)

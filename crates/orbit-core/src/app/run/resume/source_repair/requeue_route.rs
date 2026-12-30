@@ -45,12 +45,13 @@ impl RefusedRecovery<'_> {
     /// `refusal`, with the requeue route appended when the source is the
     /// blocked task's own stopped, owner-local `task_pr_pipeline` run, nothing
     /// else is running or holds an unsettled claim for the task, and either:
-    /// - the run published neither through its pipeline nor as a `[BLOCKED]`
-    ///   failure-handoff pull request, or
+    /// - the run published nothing and no earlier publication remains, or
     /// - the run published a `[BLOCKED]` failure-handoff pull request that
     ///   `requeue` can adopt (a valid handoff receipt binds the candidate, so
     ///   `requeue` now resumes the failure-handoff candidate).
     ///
+    /// An earlier publication on record directs the operator to inspect
+    /// its publisher when this run published nothing.
     /// When the run published through its pipeline or recorded an unadoptable
     /// publication without a binding handoff receipt, or for any other refusal
     /// or failed read, `refusal` stays as it was: the admission is unchanged.
@@ -124,7 +125,17 @@ impl RefusedRecovery<'_> {
                 .adoptable_failure_handoff(&task)
                 .then_some(FAILURE_HANDOFF_REQUEUE_ROUTE);
         }
-        (!state.published_through_pipeline()).then_some(UNPUSHED_REQUEUE_ROUTE)
+        if state.published_through_pipeline() {
+            return None;
+        }
+        let unbound =
+            super::published_owner::unbound_publication_on_record_with(stored, &task, None).ok()?;
+        Some(if unbound {
+            "An earlier pull request or preserved candidate remains on the task. \
+             Inspect the publishing run with explicit source repair before requeueing"
+        } else {
+            UNPUSHED_REQUEUE_ROUTE
+        })
     }
 }
 

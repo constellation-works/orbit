@@ -104,6 +104,15 @@ spec:
     never filed or retained on a task: it is not a code failure to repair, and
     it is not a CI pass, so a snapshot holding only such failures reports
     `current_failures`. A workspace that declares none files as before.
+    A failure that passed job, step, source-completeness, fallback-log binding
+    and checkout-identity checks, but whose validated `diagnostic_unit` holds
+    no concrete diagnostic (only the step-name fallback), is listed in
+    `no_diagnostic` per run and job with `outcome: no_diagnostic`, `reason`,
+    and `evidence_source`. It files no task, starts no pilot, records no
+    deferral and does not fail the sweep; a snapshot holding only such failures
+    reports `current_failures` and is not a CI pass. Wrong or ambiguous
+    checkouts, wrong jobs, incomplete log sources and invalid failure regions
+    still fail with `retryable_error` (`job_evidence_identity`).
     Schema version 2 requires one job per failure row, matching diagnostic
     and checkout job identities, one known failed step, and complete
     diagnostic evidence. A complete bounded diagnostic_unit with matching job
@@ -258,6 +267,16 @@ spec:
         items:
           type: object
           required: [run_id, job_id, signature]
+      no_diagnostic:
+        type: array
+        description: >
+          Investigated failures with valid job, step, source-completeness and
+          checkout-identity binding whose validated diagnostic unit contains no
+          concrete diagnostic. Reported per run and job with the reason and
+          evidence source; files no task and starts no pilot.
+        items:
+          type: object
+          required: [outcome, reason, run_id, job_id, evidence_source]
       withheld:
         type: array
         description: Exact-key operator holds with outcome, reason, owner, and cover or expiry.

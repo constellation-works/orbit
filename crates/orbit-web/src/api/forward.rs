@@ -544,25 +544,12 @@ async fn resolve_selector(
             return Err((code, message));
         };
         let resolved = if id_only {
-            let registry = &snapshot.registry;
-            registry
-                .local()
-                .filter(|local| local.id == host)
-                .map(ResolvedHost::Local)
-                .or_else(|| {
-                    registry
-                        .hosts()
-                        .entries()
-                        .iter()
-                        .find(|entry| entry.machine_id == host)
-                        .map(ResolvedHost::Entry)
-                })
-                .ok_or_else(|| {
-                    (
-                        HostApiErrorCode::Registry(HostRegistryCode::UnknownHost),
-                        format!("no host has machine_id '{host}'"),
-                    )
-                })
+            snapshot.registry.resolve_machine_id(&host).ok_or_else(|| {
+                (
+                    HostApiErrorCode::Registry(HostRegistryCode::UnknownHost),
+                    format!("no host has machine_id '{host}'"),
+                )
+            })
         } else {
             snapshot.registry.resolve(&host).map_err(|error| {
                 (

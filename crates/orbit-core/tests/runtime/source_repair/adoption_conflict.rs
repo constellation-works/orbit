@@ -154,8 +154,23 @@ spec:
 /// `blocked_adoption_conflict`, leaving PR #17 untouched and preserving `W1` +
 /// `adoption-conflict-<R1>.patch`.
 fn build_blocked_adoption_conflict_incident(settle_final_recovery: bool) -> ConflictIncident {
+    conflict_incident(settle_final_recovery, false)
+}
+
+fn conflict_incident(settle_final_recovery: bool, with_repair: bool) -> ConflictIncident {
     let mut f = Fixture::with_policy("before-landing");
     install_realistic_pipeline(&mut f);
+    if with_repair {
+        std::fs::write(f.repo.join("fix.txt"), "completion fix").unwrap();
+        git(&f.repo, &["add", "fix.txt"]);
+        git(&f.repo, &["commit", "-qm", "local completion repair"]);
+        let tip = git(&f.repo, &["rev-parse", "HEAD"]);
+        let complete = json!({"phase":"complete","re_review_required":true,
+            "rebased":{"head":f.branch,"base":"main","base_sha":f.base,
+            "head_sha":tip,"head_sha_before":f.head,"remote_sha_before":f.head,"rewritten":false}});
+        checkpoint(&f, &f.source.run_id, 9, "complete_pr", complete);
+        assert_eq!(f.inspect()["candidate_head_sha"], tip);
+    }
 
     let first_submit = f.submit(f.inspect());
     let first = orbit_core::adapter::tool_execution::run_tool_as_human(
@@ -514,6 +529,19 @@ fn assert_both_refused(f: &Fixture, repair_run_id: &str, case: &str, expected_fr
     assert_eq!(
         after_reservations, before_reservations,
         "{case}: refused inspection must reserve nothing"
+    );
+}
+
+fn original_inspection_keeps_the_conflicting_completion_repair() {
+    let incident = conflict_incident(true, true);
+    let f = &incident.fixture;
+    let kept = inspect_for(f, &incident.repair_run_id).unwrap();
+    let tip = &kept["binding"]["candidate_head_sha"];
+    assert!(tip.is_string() && tip != &f.head, "{kept}");
+    let original = inspect_for(f, &f.source.run_id).unwrap();
+    assert_eq!(
+        &original["binding"]["candidate_head_sha"], tip,
+        "{original}"
     );
 }
 
@@ -955,6 +983,7 @@ fn blocked_adoption_conflict_refuses_when_implementation_or_publication_ran() {
 
 crate::scenario_table!(
     blocked_adoption_conflict_recovery_scenarios,
+    original_inspection_keeps_the_conflicting_completion_repair,
     blocked_adoption_conflict_recovers_by_targeting_failed_repair_run,
     blocked_adoption_conflict_recovers_by_targeting_original_publisher,
     blocked_adoption_conflict_refuses_when_implementation_or_publication_ran,

@@ -21,6 +21,11 @@ use crate::unit::sweep_filing::bounded_error;
 pub(super) const NOT_INVESTIGATED_MESSAGE: &str =
     "a current CI failure has no complete investigation and cannot be filed safely";
 
+/// The reason an investigated failure with valid binding and no concrete
+/// diagnostic carries.
+pub(super) const NO_CONCRETE_DIAGNOSTIC_MESSAGE: &str =
+    "selected evidence contains no concrete diagnostic";
+
 /// A failure row prepared for the filing pipeline.
 #[derive(Debug, Clone)]
 pub(super) struct CapturedFailure {
@@ -348,20 +353,6 @@ fn job_evidence_gap(failure: &CapturedFailure, schema_version: u64) -> Option<St
                 .to_string(),
         );
     }
-    if let Some(unit) = selected
-        && error_signature(
-            unit.text(),
-            text(
-                job.failed_steps
-                    .as_ref()
-                    .and_then(|steps| steps.first())
-                    .and_then(|step| step.name.as_deref()),
-            ),
-        )
-        .step_fallback
-    {
-        return Some("selected evidence contains no concrete diagnostic".to_string());
-    }
     if row.log_source_complete == Some(false) {
         return Some("job log source is incomplete".to_string());
     }
@@ -427,6 +418,92 @@ pub(super) fn selected_diagnostic_unit(
 /// binding and source-completeness checks.
 pub(super) fn selected_diagnostic(failure: &CapturedFailure) -> Option<&str> {
     selected_diagnostic_unit(failure).map(BoundCiDiagnosticUnit::text)
+}
+
+/// Separate investigated failures whose validated `diagnostic_unit` holds no
+/// concrete diagnostic (only the step-name fallback). Call only after
+/// `split_deferred_failures` has verified job, step, source-completeness,
+/// fallback-log binding and checkout-identity checks, and after declared
+/// infrastructure matching.
+pub(super) fn split_no_diagnostic(
+    failures: Vec<CapturedFailure>,
+) -> (Vec<CapturedFailure>, Vec<Value>) {
+    let mut remaining = Vec::new();
+    let mut no_diagnostic = Vec::new();
+    for failure in failures {
+        match no_diagnostic_entry(&failure) {
+            Some(entry) => no_diagnostic.push(entry),
+            None => remaining.push(failure),
+        }
+    }
+    (remaining, no_diagnostic)
+}
+
+fn no_diagnostic_entry(failure: &CapturedFailure) -> Option<Value> {
+    let unit = selected_diagnostic_unit(failure)?;
+    let row = &failure.row;
+    let job = row.failed_jobs.as_ref()?.first()?;
+    let step = job.failed_steps.as_ref()?.first()?.name.as_deref()?;
+    if !error_signature(unit.text(), step).step_fallback {
+        return None;
+    }
+    let diagnostic_unit_kind = if unit.as_failure_regions().is_some() {
+        "runner_failure_regions"
+    } else {
+        "runner_command"
+    };
+    let step_attribution = unit.step_attribution().map(|attr| attr.as_str());
+    let checkout_state = row
+        .checkout_identity
+        .as_ref()
+        .and_then(|identity| identity.state.as_deref());
+    let checkout_sha = row
+        .run
+        .actual_checkout_shas
+        .as_deref()
+        .and_then(|shas| shas.first())
+        .map(String::as_str);
+    Some(json!({
+        "outcome": "no_diagnostic",
+        "reason": NO_CONCRETE_DIAGNOSTIC_MESSAGE,
+        "run_id": row.run.run_id,
+        "job_id": row.job_id,
+        "workflow": row.run.workflow,
+        "url": row.run.url,
+        "head_branch": row.run.head_branch,
+        "ref_kind": row.run.ref_kind,
+        "event": row.run.event,
+        "job": job.name,
+        "step": step,
+        "evidence_source": {
+            "log_source": row.log_source,
+            "log_job_id": row.log_job_id,
+            "log_source_complete": row.log_source_complete,
+            "log_scope": row.log_scope,
+            "log_source_jobs": row.log_source_jobs,
+            "diagnostic_unit_kind": diagnostic_unit_kind,
+            "step_attribution": step_attribution,
+            "checkout_identity_state": checkout_state,
+            "checkout_sha": checkout_sha,
+        },
+    }))
+}
+
+pub(super) fn no_diagnostic_audit(mut audit: Value, no_diagnostic: &[Value]) -> Value {
+    audit["no_diagnostic"] = json!(no_diagnostic.len());
+    audit["no_diagnostic_run_ids"] = json!(
+        no_diagnostic
+            .iter()
+            .filter_map(|entry| entry.get("run_id").filter(|id| !id.is_null()).cloned())
+            .collect::<Vec<_>>()
+    );
+    audit["no_diagnostic_job_ids"] = json!(
+        no_diagnostic
+            .iter()
+            .filter_map(|entry| entry.get("job_id").filter(|id| !id.is_null()).cloned())
+            .collect::<Vec<_>>()
+    );
+    audit
 }
 
 /// The deferred entries' reasons, flattened back into the error list shape.
@@ -516,6 +593,9 @@ pub(super) fn audit_summary(evidence: &CiEvidenceSnapshot, failures: &[CapturedF
         "retryable_errors": 0,
         "already_repaired_count": 0,
         "already_repaired_run_ids": [],
+        "no_diagnostic": 0,
+        "no_diagnostic_run_ids": [],
+        "no_diagnostic_job_ids": [],
         "pending_supersession": 0,
         "pending_supersession_run_ids": [],
         "persistent_retryable_errors": persistent_errors.len(),

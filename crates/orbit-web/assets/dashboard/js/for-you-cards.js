@@ -11,6 +11,7 @@ import {
   bindItemNavLink,
   buildAttentionDetailParts,
   buildNextPressButton,
+  buildNextPressOutcome,
   canDismissCardWithoutOpenRequest,
   dismissClosedItem,
   readDecision,
@@ -118,9 +119,15 @@ function askedWords(item, request) {
 
 function decisionCard(item, hooks) {
   const { load, outcome, answering: busy, refusal } = readDecision(item, hooks);
-  if (load.state === "loading") return { pending: READING, choices: [] };
+  const refused = outcome?.state === "refused" ? outcome : null;
+  if (load.state === "loading") return { pending: READING, refused, choices: [] };
   if (load.state === "error" && load.code !== "request_not_found" && load.status !== 404) {
-    return { why: [[`The answers could not be read: ${load.message}`]], reread: () => rereadDecision(item, hooks), choices: [] };
+    return {
+      why: [[`The answers could not be read: ${load.message}`]],
+      refused,
+      reread: () => rereadDecision(item, hooks),
+      choices: [],
+    };
   }
   const { request } = load;
   if (!request || request.state !== "open") {
@@ -136,7 +143,7 @@ function decisionCard(item, hooks) {
     why.push([`Some answers could not be checked: ${request.derived_answers.reason || "the evidence is not available"}`]);
   }
   // An answer Orbit has just refused stays on the card, switched off.
-  const off = outcome?.state === "refused" && !outcome.lost ? String(outcome.answer) : null;
+  const off = refused?.answer != null && !refused.lost ? String(refused.answer) : null;
   const choices = answers.map((answer) => (String(answer.id) === off || answerIsRefused(answer) ? {
     id: String(answer.id),
     label: (acts && actWords(request, answer).label) || answer.label || String(answer.id),
@@ -151,20 +158,7 @@ function decisionCard(item, hooks) {
     recommended: recommendationOf(request, answer),
     refusal,
     busy,
-    // A request that closed meanwhile takes the entry off the page with a line
-    // of its own: this answer did nothing and must not be reported as given.
-    run: async () => {
-      let closed = false;
-      await submitDecisionAnswer(item, request, String(answer.id), "", {
-        ...hooks,
-        onStaleDecision: (...args) => { closed = true; hooks.onStaleDecision(...args); },
-      });
-      return { closed };
-    },
-    refused: () => {
-      const last = readDecision(item, hooks).outcome;
-      return last?.state === "refused" ? last.text : "";
-    },
+    run: () => submitDecisionAnswer(item, request, String(answer.id), "", hooks),
     done: `${item.refs.task_id || request.id}: “${(acts && actWords(request, answer).label) || answer.label || answer.id}”.`,
   }));
   // A stopped task Orbit asks about can also begin anew. Leaving it comes last.
@@ -172,7 +166,7 @@ function decisionCard(item, hooks) {
     const last = choices.findIndex((choice) => choice.id === "dismiss");
     choices.splice(last < 0 ? choices.length : last, 0, { ...startOverChoice(item), refusal, busy });
   }
-  const refused = off && answers.find((answer) => String(answer.id) === off);
+  const refusedAnswer = off && answers.find((answer) => String(answer.id) === off);
   choices.sort((left, right) => Number(Boolean(right.recommended)) - Number(Boolean(left.recommended)));
   return {
     why,
@@ -181,7 +175,9 @@ function decisionCard(item, hooks) {
     before: [buildDecisionResumeHint(request), acts ? buildActAccount(request, {
       linkTask: (link, id) => bindItemNavLink(link, `#tasks?open=${encodeURIComponent(id)}`, item),
     }) : null],
-    refused: outcome?.state === "refused" ? { ...outcome, label: refused && ((acts && actWords(request, refused).label) || refused.label) } : null,
+    refused: refusedAnswer
+      ? { ...refused, label: (acts && actWords(request, refusedAnswer).label) || refusedAnswer.label }
+      : refused,
     note: acts ? "" : unmarkedNote(request),
   };
 }
@@ -232,7 +228,11 @@ function residentCard(item, action, hooks) {
   const why = [["The routine that wakes the residents is off. What agents would settle stays open until it is on again."]];
   if (action.press) {
     const node = buildNextPressButton(item, item.next, null, hooks, { label: action.label, className: "delivery-button" });
-    return { why, choices: [{ id: "lead", node, does: item.next?.summary || "" }] };
+    return {
+      why,
+      before: [buildNextPressOutcome(item, null, hooks)],
+      choices: [{ id: "lead", node, does: item.next?.summary || "" }],
+    };
   }
   const node = action.node || bindItemNavLink(el("a", { class: "delivery-button", text: "Open residents" }), "#tasks/residents", item);
   return {
@@ -289,20 +289,19 @@ async function answer(item, choice, words, hooks) {
   asking.delete(item.id);
   refusals.delete(item.id);
   hooks.redrawDetail();
-  let refused = "";
   let result = null;
+  let failed = false;
   try {
     result = await choice.run(words);
-    refused = choice.refused?.() || "";
   } catch (error) {
-    refused = refusalText(error);
-    refusals.set(item.id, { text: refused, lost: error?.unconfirmed === true });
+    failed = true;
+    refusals.set(item.id, { text: refusalText(error), lost: error?.unconfirmed === true });
   }
   sending.delete(item.id);
   if (!visit.isCurrent()) return;
   // The pressed button is switched off now, and would take the focus with it.
-  if (refused) hooks.redrawDetail({ focus: ".for-you-card" });
-  else if (choice.local || result?.closed === true) hooks.redrawDetail();
+  if (failed || result?.refused === true) hooks.redrawDetail({ focus: ".for-you-card" });
+  else if (choice.local || result?.applied === false) hooks.redrawDetail();
   else hooks.answered(item, typeof choice.done === "function" ? choice.done(result) : choice.done, choice.takeBack);
 }
 

@@ -2205,7 +2205,10 @@ fn claim_stale_attention_suggests_a_bounded_claims_listing() {
     assert_eq!(claims["input"]["task_id"], task_id, "{item}");
     assert_eq!(claims["input"]["state"], "active", "{item}");
     let command = claims["command"].as_str().unwrap_or_default();
-    assert!(command.starts_with("orbit --workspace "), "{item}");
+    assert!(
+        command.starts_with("ORBIT_OPERATOR=1 orbit --workspace "),
+        "{item}"
+    );
     assert!(command.contains(&task_id), "{item}");
     assert!(command.contains("\"state\":\"active\""), "{item}");
 }

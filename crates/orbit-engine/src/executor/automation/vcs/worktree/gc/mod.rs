@@ -58,6 +58,7 @@ pub(in crate::executor::automation::vcs) use collector::Collector;
 pub(in crate::executor::automation::vcs) use host_targets::HostOutput;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(in crate::executor::automation::vcs) use host_targets::ScratchOwner;
+pub use missing_checkout::prune_worktrees;
 pub use paths::run_worktree_paths;
 pub use sweep::{WorktreeGcOptions, WorktreeGcResult};
 

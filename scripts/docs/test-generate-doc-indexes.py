@@ -151,6 +151,27 @@ def commit_all(repo):
 
 
 class GenerateDocIndexesFixture(unittest.TestCase):
+    def test_desktop_release_runbook_is_grouped_with_release_procedures(self):
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
+            repo = make_repo(directory)
+            runbook = "RB-52-desktop-release"
+            (repo / f"docs/runbooks/{runbook}.md").write_text(
+                f"---\nid: {runbook}\ntype: runbook\nsummary: Fixture release guide.\n"
+                "---\n\n# Release the desktop app\n",
+                encoding="utf-8",
+            )
+            result = run_generator(repo)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            groups = []
+            heading = ""
+            for line in (repo / "docs/INDEX.md").read_text(encoding="utf-8").splitlines():
+                if line.startswith("### "):
+                    heading = line.removeprefix("### ")
+                if line.startswith("| ") and f"](./runbooks/{runbook}.md)" in line:
+                    groups.append(heading)
+            self.assertEqual(groups, ["Develop and release"])
+
     def test_runbook_name_and_id_are_enforced(self):
         with tempfile.TemporaryDirectory(prefix="runbook-names-", dir=SCRATCH_ROOT) as directory:
             repo = make_repo(directory)

@@ -24,7 +24,8 @@ use orbit_types::workflow::{
 use super::projection::run_error_step;
 use super::{
     ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE, WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE,
-    WORKER_RESOURCE_LIMIT_ERROR_CODE, WORKER_TERMINATED_ERROR_CODE,
+    WORKER_RESOURCE_LIMIT_ERROR_CODE, WORKER_STARTUP_CONFIG_INVALID_ERROR_CODE,
+    WORKER_TERMINATED_ERROR_CODE,
 };
 use crate::runtime::audit::run::RunAuditStep;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
@@ -162,6 +163,9 @@ fn other_sentence(code: &str, message: Option<&str>) -> Option<String> {
         WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE => {
             "This machine could not keep the run within its limits, so the run did not start"
         }
+        WORKER_STARTUP_CONFIG_INVALID_ERROR_CODE => {
+            "The worker could not start because the effective configuration is invalid"
+        }
         ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE => {
             "The run belonged to another workspace, so it did nothing"
         }
@@ -194,6 +198,9 @@ const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
         DeliveryRefusal::RequirementsUnsatisfied => "A required review or check has not passed yet",
         DeliveryRefusal::BaseChecksPending => {
             "A check failed, and Orbit waits to see whether it fails on the base branch too"
+        }
+        DeliveryRefusal::CandidateRerunPending => {
+            "Orbit is waiting for the pull request's CI rerun"
         }
         DeliveryRefusal::CompletionBudgetExpired => {
             "The pull request was not merged in the time the run had for it"

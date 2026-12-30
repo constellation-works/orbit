@@ -2,8 +2,8 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-12-29
-last_validated: 2026-12-29
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Draft
 feature: distributed-drain
 doc_role: design
@@ -544,27 +544,50 @@ its transaction:
 `classify_workspace_auto_tasks` and the readiness diagnostic report `wrapper_leaf_runs` and
 `leaf_occupancy_by_pipeline`.
 
-**Leaf load-failure hold** ([ORB-22892]). A local drain also excludes, for the rest of its own
-window, a task whose leaf of that drain ended `failed` before any activity step started. The
-job record cannot show that by itself: a failed v2 leaf persists activity rows only when it
-succeeds, and on failure — at load or after real work, including a worker exit — it keeps a
-single job-targeted diagnostic step, or none. A started activity is an audit `step_started`
-event with a step id, the same event the run's audit projection turns into an activity step.
-The hold applies only when the job record has no other step and that event is absent. That is
-a deterministic load failure: a bad job or activity definition, an invalid catalog entry, a
-retired declaration, or a script manifest whose entry does not resolve. The failure changes
-nothing on the task, so the live-leaf exclusion alone would re-admit it on the next iteration
-indefinitely (one bad manifest produced 88 failed leaves in 21 s). The pass records each held
-task in its deferred list with reason `leaf_load_failed` and returns it in
-`leaf_load_failed_holds`, naming the leaf run and the load error. Readiness
-reports that same hold (`eligible: false`, reason `leaf_load_failed`, detail
-`leaf <run> failed at job load: <error>`), so a held task is not projected as
-ready and does not take a slot from work the drain will start. The hold lifts when the task
-is updated after the failure. A leaf whose audit shows an activity started — a transient
-failure, a post-step failure, or a worker exit after real work — is not held and keeps ordinary
-re-admission, however long it ran and however its job record looks. A new drain carries no
-hold from an earlier one. The rule is generic over load failures, never keyed to one error
-text or to the leaf's duration.
+**Leaf load-failure hold** ([ORB-22892], [ORB-44154]). A local drain excludes, for the rest
+of its own window, a task whose leaf of that drain failed deterministically before any activity
+step started, in two cases:
+
+- *Job load failure (`failed`).* A failed v2 leaf persists activity rows only when it succeeds,
+  and on failure — at load or after real work, including a worker exit — it keeps a single
+  job-targeted diagnostic step, or none. A started activity is an audit `step_started` event
+  with a step id, the same event the run's audit projection turns into an activity step. The
+  hold applies only when the job record has no other step and that event is absent. That covers
+  a bad job or activity definition, an invalid catalog entry, a retired declaration, or a
+  script manifest whose entry does not resolve.
+- *Pre-claim worker startup configuration failure (`interrupted`).* When a spawned worker exits
+  non-zero without a terminating signal or scope limit breach before claiming its pending run
+  (`pid` is absent), `PipelineWorkerSupervisor` validates the workspace's effective
+  configuration using the global and workspace `config.toml` layers and the supervisor's
+  startup environment. It computes a SHA-256 fingerprint of the same file layers, independent
+  of the environment. When validation fails, the supervisor persists a typed
+  `WorkerStartupConfigFailure` (`config_fingerprint` and redacted `error`) on the leaf's
+  `PipelineState` and records the `worker_startup_config_invalid` diagnostic step before
+  terminalizing the run as `interrupted`. `leaf_load_failure_holds` decides this hold from
+  those facts (matching `worker_startup_config_invalid`, `PipelineState.startup_config_failure`,
+  absent claimed `pid`, no other step and no `step_started` audit event), never from
+  error-message text. An `interrupted` leaf without that typed fact — a lost or signalled worker, stale-owner
+  reconciliation, or an upgrade pause (`upgrade_quiesce`) — is not held and keeps ordinary
+  re-admission.
+
+Neither failure changes anything on the task, so live-leaf exclusion alone would re-admit the
+same tasks on every drain iteration (one bad manifest produced 88 failed leaves in 21 s; one
+invalid crew model produced 856 pre-claim startup failures across two tasks in under 8 minutes).
+The pass records each held task in its deferred list with reason `leaf_load_failed` and returns
+it in `leaf_load_failed_holds`, naming the leaf run and its load or startup error. Readiness
+reports that same hold across different startup environments (`eligible: false`, reason
+`leaf_load_failed`, detail `leaf <run> failed at job load: <error>` or
+`leaf <run> failed at worker startup: <error>`), so a held task is not projected as ready
+and does not take a slot from work the drain will start.
+
+A task update after the failure (`task.updated_at > finished_at`) lifts either hold, and a new
+drain carries no hold from an earlier one. Admission and readiness compare the recorded
+startup fingerprint with the current global and workspace `config.toml` layers. Changing
+either file lifts a startup configuration hold without editing the task. A leaf whose audit
+shows an activity started — a transient failure, a post-step failure, or a worker exit after
+real work — is not held and keeps ordinary re-admission, however long it ran and however its job record looks. The
+rule is generic over load and startup configuration failures, never keyed to error-message text
+or to the leaf's duration.
 
 **Pull review replacement credit.** Owner/local drains continue to count every occupied child
 against their worker ceiling. A pull drain uses the same ceiling N but computes its admission

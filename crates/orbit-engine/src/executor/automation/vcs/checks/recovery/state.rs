@@ -76,6 +76,8 @@ pub(in crate::executor::automation::vcs) enum CheckRecoveryStep {
     Wait,
     /// A base-suspect failure waits without authorizing candidate recovery.
     WaitForBase(String),
+    /// A reserved rerun is still being observed on the candidate.
+    WaitForCandidateRerun(String),
     /// A base-suspect failure spent its observation budget with the base's
     /// own result still missing: hold in review for that result, with this
     /// evidence. Nothing is repaired or rerun, so it is a designed wait, not a

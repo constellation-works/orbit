@@ -67,7 +67,7 @@ struct ForgeState {
     /// branch and expected head.
     refreshes: Vec<(u64, String, String, String)>,
     /// How a refresh ends; `None` merges the base into a new head.
-    refresh_refusal: Option<String>,
+    refresh_outcome: Option<PullRequestRefreshOutcome>,
 }
 
 #[derive(Default, Clone)]
@@ -162,7 +162,7 @@ impl TaskPrForge for FakeForge {
     }
 
     /// Merges the base into a new head whose required checks start over,
-    /// unless a refusal is set.
+    /// unless the fixture supplies another outcome.
     fn update_pull_request_branch(
         &self,
         _repo_root: &Path,
@@ -178,8 +178,8 @@ impl TaskPrForge for FakeForge {
             base_branch.to_string(),
             expected_head_sha.to_string(),
         ));
-        if let Some(reason) = state.refresh_refusal.clone() {
-            return Ok(PullRequestRefreshOutcome::Refused { reason });
+        if let Some(outcome) = state.refresh_outcome.clone() {
+            return Ok(outcome);
         }
         let head_sha = format!("{expected_head_sha}-refreshed");
         if let Some(row) = state.blockers.get_mut(&number) {
@@ -784,18 +784,30 @@ fn a_claimed_executions_leaf_is_never_adopted() {
 }
 
 fn a_claim_bound_leaf_is_skipped_while_an_unclaimed_leaf_in_the_same_pass_is_adopted() {
-    let fx = Fixture::new();
+    let mut fx = Fixture::new();
+    let local = orbit_types::task::ExecutionLocation {
+        machine_id: "owner".into(),
+        machine_name: None,
+    };
+    fx.jobs = fx.jobs.with_execution_location(Some(local.clone()));
     let (claimed_task, claimed, claimed_head) = fx.dead_leaf(Some(82));
     let (_, unclaimed, unclaimed_head) = fx.dead_leaf(Some(83));
     fx.forge.open(82, &claimed_head);
     fx.forge.open(83, &unclaimed_head);
-    // No local pull: only an execution claim is bound to the first run.
+    // A remote leaf can share the second local run's id.
+    super::attention_observation::seed_bound_claim(
+        &fx.runtime,
+        "OTHER-1",
+        &unclaimed,
+        ExecutionClaimPhase::Running,
+        "other-machine",
+    );
     super::attention_observation::seed_bound_claim(
         &fx.runtime,
         &claimed_task,
         &claimed,
         ExecutionClaimPhase::Running,
-        "exec-m",
+        &local.machine_id,
     );
     let drain = fx.drain();
 

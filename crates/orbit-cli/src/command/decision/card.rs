@@ -429,7 +429,7 @@ fn line_lines(out: &mut String, act: &Value, command_above: bool) {
         let _ = write!(out, "\n    runs only at head: {}", safe_str(at_head));
         if card["at_head_matches"].as_bool() == Some(false) {
             out.push_str(
-                " — the directory is not at it now; approving it fails as script_act_head_moved and runs nothing",
+                " — The directory is not at that commit now. Approving is refused: nothing runs and the request stays open.",
             );
         }
     }
@@ -515,7 +515,7 @@ fn script_card_lines(out: &mut String, card: &Value) {
     if card["bytes_changed"].as_bool() == Some(true) {
         let _ = write!(
             out,
-            "\n    the script changed since the act was raised; approving it fails as grant_stale and runs nothing"
+            "\n    Changed since the act was raised. Approving is refused: nothing runs and the request stays open."
         );
     }
     if card["grant_and_run"].as_bool() != Some(true) {

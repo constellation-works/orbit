@@ -97,7 +97,7 @@ fn global_entry_resolves_with_role_digest() {
     assert!(definition.admits(&RunBindingDispatcher::Operator));
     assert!(definition.admits(&RunBindingDispatcher::Routine("policy-cycle".into())));
     assert!(!definition.admits(&RunBindingDispatcher::Job("policy-cycle".into())));
-    assert!(bindings.names_plugin("policy"));
+    assert_eq!(definition.declaration().plugin, "policy");
 
     let changed = GLOBAL.replace("\"convene\", \"vote\"", "\"vote\"");
     let changed = resolve(&changed).expect("load changed role");

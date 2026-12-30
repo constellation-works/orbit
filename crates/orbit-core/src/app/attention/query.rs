@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::partial::ReadProgress;
+use super::runtime_source::ClaimInspectionAccess;
 use super::{awaited_party, host, provider, runtime_source, source};
 use crate::app::resident::ResidentAttentionScope;
 use crate::runtime::Run;
@@ -582,9 +583,17 @@ impl WorkspaceRead {
         self.operator || self.resident_covers(target)
     }
 
-    /// Whether the caller may call `orbit.drain.claims` on `target`.
-    fn reads_claims(&self, target: &FederatedWorkspaceTarget) -> bool {
-        self.operator || (self.resident_reads_claims && self.resident_covers(target))
+    /// How the caller can call `orbit.drain.claims` on `target`.
+    fn claim_inspection_access(
+        &self,
+        target: &FederatedWorkspaceTarget,
+    ) -> Option<ClaimInspectionAccess> {
+        if self.operator {
+            Some(ClaimInspectionAccess::Operator)
+        } else {
+            (self.resident_reads_claims && self.resident_covers(target))
+                .then_some(ClaimInspectionAccess::Resident)
+        }
     }
 
     fn resident_covers(&self, target: &FederatedWorkspaceTarget) -> bool {
@@ -695,7 +704,7 @@ impl WorkspaceRead {
         runtime_source::read_runtime_attention(
             &source_context,
             reads_runtime,
-            self.reads_claims(target),
+            self.claim_inspection_access(target),
             &mut candidates,
             &open_tasks,
         );

@@ -290,6 +290,8 @@ Keep private evidence in the restricted release record.
    CI results, previous binary digests, active worker hosts and drain settings.
    Choose a disposable workspace with a Linux owner and a macOS pull follower.
    Use dedicated test data and credentials with no publication rights.
+   Once the release is complete, remove this workspace with
+   [step 13](#13-remove-the-test-workspace).
    Stop admissions and let active work settle before replacing any binary.
    Check migration compatibility and prepare a recoverable state snapshot.
 2. **Deploy the candidate.** Build each platform from that SHA and install
@@ -539,7 +541,7 @@ fi
 git switch -c "align/${tag}" --no-track origin/main
 while IFS= read -r path; do
   [ -n "$path" ] || continue
-  if git cat-file -e "$release:$path"; then
+  if git cat-file -e "${release}:$path"; then
     git checkout "$release" -- "$path"
   else
     git rm -f -- "$path"
@@ -599,6 +601,34 @@ Publishing a release does not update Cursor's curated marketplace, and there is 
 1. Submit or update the listing at <https://cursor.com/marketplace/publish> using `https://github.com/constellation-works/orbit` and the `plugin/` subdirectory. Don't add `.cursor-plugin`. The stale listing **2280865** (`danieljhkim/orbit` at 0.5.1) stays as-is.
 2. Install through Cursor plugin search and check the version and the `npx -y @orbit-tools/cli@<version> mcp serve` pin. If review stalls, email `marketplace-publishing@cursor.com` yourself, never from CI.
 Details are in the [runbook](docs/runbooks/RB-15-release.md#cursor-marketplace-listing).
+
+### 13. Remove the test workspace
+
+Once the release is complete, remove the disposable workspace from [step 9a](#9a-verify-the-deployed-candidate), in this order. In the commands, replace each `<trial-...>` value with the trial's own full name or path, never a pattern. Use `orbit workspace list --all` to find the workspace ID on each machine, including the pull follower.
+
+1. **Save the records.** The release operator saves the records of the trial on the release task. Do this first, because the later parts delete the trial's tasks.
+2. **Stop the test dashboard.** The release operator presses Ctrl-C in its terminal, or runs `kill <trial-dashboard-pid>` with the process ID of that dashboard. Don't stop processes by name, which can also stop a dashboard in real use.
+3. **Remove the workspace from Orbit.** The operator does this, first on the follower, then on the owner. On each machine, this removes the trial's registration only:
+
+   ```sh
+   cd "<trial-folder>" &&
+   ORBIT_OPERATOR=1 orbit workspace remove "<trial-workspace-id>"
+   ```
+
+   Run it from inside a project folder, such as the trial's. From the home folder it fails with `is the global Orbit root, not a workspace`.
+4. **Delete the folder and the task store.** `orbit workspace remove` leaves both behind. The task store is the workspace's folder under `tasks/workspaces` in the global Orbit folder (`~/.orbit` by default). On both machines, the release operator first lists the two folders:
+
+   ```sh
+   ls -d -- "<trial-folder>" "$HOME/.orbit/tasks/workspaces/<trial-workspace-id>"
+   ```
+
+   Check that both names are the trial's. If `orbit workspace remove` reports a different path after `Kept task store at`, verify that path and use it in place of the default below. Then delete the trial's folder and its task store:
+
+   ```sh
+   cd "$HOME" &&
+   rm -rf -- "<trial-folder>" &&
+   rm -rf -- "$HOME/.orbit/tasks/workspaces/<trial-workspace-id>"
+   ```
 
 ## Release CI
 

@@ -11,6 +11,7 @@ use orbit_types::workflow::{
     AutoTaskDefinition, AutoTaskSchedule, DedupePolicy, RoutineDefinition,
 };
 
+use super::after_landing::AFTER_LANDING_CONSUMER;
 use super::{SourceCache, ownership};
 use crate::app::automation;
 use crate::app::automation::AutomationAutoTaskPort;
@@ -54,6 +55,17 @@ pub struct UnadmittableDefinition {
 }
 
 impl UnadmittableDefinition {
+    /// Whether Doctor should treat this refusal as normal owner-run review.
+    /// The resolved owner must match both the replica role's owner and the
+    /// workspace's registered owner.
+    pub(crate) fn is_expected_remote_review(&self, runtime: &Base) -> bool {
+        self.definition == AFTER_LANDING_CONSUMER
+            && runtime.role().replica_owner().is_some_and(|owner| {
+                runtime.workspace_owner_machine_id() == Some(owner)
+                    && self.ownership.owner_machine.as_deref() == Some(owner)
+            })
+    }
+
     /// The mismatch in one clause: the refusal classification, the machine
     /// that owns the definition and the machine this is.
     ///
@@ -205,9 +217,9 @@ pub(crate) fn delivery_ownership_refusal(
 }
 
 /// Every enabled delivery auto-task this host can never admit work for, in
-/// definition order. `orbit doctor` reports them; `orbit auto-task list`
-/// reports each one on its own row. One whose seeding plugin is off here is
-/// already parked for that reason and is not reported twice.
+/// definition order. Doctor uses these refusals for ownership diagnostics.
+/// One whose seeding plugin is off here is already parked for that reason
+/// and is not reported twice.
 pub fn unadmittable_delivery_definitions(
     runtime: &Host,
 ) -> Result<Vec<UnadmittableDefinition>, OrbitError> {

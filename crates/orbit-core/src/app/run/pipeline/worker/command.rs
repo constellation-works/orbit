@@ -112,6 +112,9 @@ pub(crate) struct WorkerCommandConfig {
     environment: Option<orbit_config::ExecutionEnvPolicy>,
     /// The launch metadata and audit inputs resolved at runtime open.
     env: orbit_common::Env,
+    /// Config reader bound to the runtime's startup environment, used to
+    /// verify effective configuration admission after a pre-claim worker exit.
+    config: orbit_config::ConfigReader,
     /// Native child environment for the trusted user-scope probe.
     scope_environment: std::sync::Arc<[(std::ffi::OsString, std::ffi::OsString)]>,
 }
@@ -125,11 +128,17 @@ impl WorkerCommandConfig {
             strict_containment: false,
             environment: None,
             env: env.clone(),
+            config: orbit_config::ConfigReader::from_startup(env),
             scope_environment: env
                 .vars()
                 .map(|(name, value)| (name.to_owned(), value.to_owned()))
                 .collect(),
         }
+    }
+
+    pub(super) fn with_config_reader(mut self, config: orbit_config::ConfigReader) -> Self {
+        self.config = config;
+        self
     }
 
     pub(super) fn with_scope_environment(
@@ -143,6 +152,11 @@ impl WorkerCommandConfig {
     /// The environment this worker config launches under.
     pub(crate) fn env(&self) -> &orbit_common::Env {
         &self.env
+    }
+
+    /// The config reader bound to this runtime's startup environment.
+    pub(crate) fn config(&self) -> &orbit_config::ConfigReader {
+        &self.config
     }
 
     /// Bound every worker this config launches by `limits`.
@@ -172,12 +186,14 @@ impl WorkerCommandConfig {
         policy: orbit_config::ExecutionEnvPolicy,
         env: orbit_common::Env,
     ) -> Self {
+        let config = orbit_config::ConfigReader::from_startup(&env);
         Self {
             root_override: None,
             containment: limits,
             strict_containment: false,
             environment: Some(policy),
             env,
+            config,
             scope_environment: Default::default(),
         }
     }

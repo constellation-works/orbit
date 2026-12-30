@@ -5,9 +5,8 @@
 //! when set, is the crew of every review task it mints; a pool draws one
 //! crew per batch [ORB-15195]. Nothing else performs
 //! after-landing review, so [`after_landing_health`] states in one line
-//! whether that consumer can actually do it on this host and when its next
-//! batch is due; `orbit doctor` fails on anything less than healthy and the
-//! review read views print the same line.
+//! where that consumer runs, its health on this host and when its next batch
+//! is due. `orbit doctor` and the review read views share that diagnostic.
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
@@ -484,7 +483,11 @@ pub(crate) fn after_landing_health(
     let ownership = super::ownership::resolve(runtime.stored(), declared.owner_machine.as_deref());
     health.owned_here = ownership.owned_here;
     health.owner_machine = ownership.owner_machine.clone();
-    if let Some(refusal) = inspect::delivery_ownership_refusal(runtime.stored(), &definition) {
+    let refusal = inspect::delivery_ownership_refusal(runtime.stored(), &definition);
+    let expected_remote_review = refusal
+        .as_ref()
+        .is_some_and(|refusal| refusal.is_expected_remote_review(runtime.base()));
+    if let Some(refusal) = refusal.filter(|_| !expected_remote_review) {
         health.problems.push(refusal.mismatch());
     }
 
@@ -558,8 +561,7 @@ pub(crate) fn after_landing_health(
         )
     });
 
-    // Consumer state is keyed by this host's machine identity; without one
-    // the ownership problem above already says why nothing is admitted.
+    // Consumer state is keyed by this host's machine identity.
     if runtime.stored().automation_machine_identity().is_none() {
         health.problems.extend(crew_hold_problem);
         return Ok(Some(health));
@@ -663,9 +665,9 @@ pub(crate) fn after_landing_health(
         health.next_batch_due = Some(due);
         health.next_batch_due_at = due_at;
     }
-    // Without consumer state, inspection reports the branch failure as its
-    // reason; that is already a problem above, and the state is the wait.
-    health.state = Some(if diagnostic.state.is_none() {
+    // With no local state, an owner waits for a baseline. Expected remote
+    // review keeps the inspection reason so the replica shows where it runs.
+    health.state = Some(if diagnostic.state.is_none() && !expected_remote_review {
         "awaiting_baseline".to_string()
     } else {
         diagnostic.reason

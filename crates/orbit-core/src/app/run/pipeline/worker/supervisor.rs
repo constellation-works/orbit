@@ -83,9 +83,10 @@ pub mod worker_scope_hook {
 
 use chrono::DateTime;
 use orbit_common::env_vars;
+use orbit_config::ConfigRoots;
 use orbit_store::Store;
 use orbit_store::contract::{AuditEffect, AuditEffectReceipt};
-use orbit_types::workflow::OPERATOR_STOPPED_ERROR_CODE;
+use orbit_types::workflow::{OPERATOR_STOPPED_ERROR_CODE, WorkerStartupConfigFailure};
 use std::sync::Arc;
 
 use super::command::WorkerCommandConfig;
@@ -105,7 +106,9 @@ use crate::app::run::pipeline::wait::record_worker_exit;
 #[cfg(feature = "test-support")]
 use crate::app::run::pipeline::wait::record_worker_spawn;
 use crate::app::run::provider_evidence_allows_orphan_finalization;
-use crate::app::run::record::WORKER_RESOURCE_LIMIT_ERROR_CODE;
+use crate::app::run::record::{
+    WORKER_RESOURCE_LIMIT_ERROR_CODE, WORKER_STARTUP_CONFIG_INVALID_ERROR_CODE,
+};
 use crate::app::run::record_worker_reap;
 use crate::app::run::show_job_run;
 use crate::app::run::{PipelineAuditRow, SupervisedRuns, diagnostic_step, pipeline_audit};
@@ -588,15 +591,35 @@ impl PipelineWorkerSupervisor {
                     workspace.display(),
                     worker_log.display(),
                 );
-                let (error_code, message) =
-                    match scope.as_ref().and_then(WorkerScopeCgroup::limit_breach) {
-                        Some(breach) => (
-                            Some(WORKER_RESOURCE_LIMIT_ERROR_CODE),
-                            format!("{}; {exit}{output_detail}", breach.describe()),
-                        ),
-                        None => {
-                            let host_stop = run.state == JobRunState::Running
-                                && worker_exit.stopped_by_host_manager();
+                let (error_code, message, startup_config_failure) = match scope
+                    .as_ref()
+                    .and_then(WorkerScopeCgroup::limit_breach)
+                {
+                    Some(breach) => (
+                        Some(WORKER_RESOURCE_LIMIT_ERROR_CODE),
+                        format!("{}; {exit}{output_detail}", breach.describe()),
+                        None,
+                    ),
+                    None => {
+                        let host_stop = run.state == JobRunState::Running
+                            && worker_exit.stopped_by_host_manager();
+                        let startup_config_failure = (run.state == JobRunState::Pending
+                            && run.pid.is_none()
+                            && worker_exit.signal.is_none()
+                            && !status.success())
+                        .then(|| self.startup_config_failure())
+                        .flatten();
+                        if let Some(failure) = startup_config_failure {
+                            let message = format!(
+                                "invalid effective configuration: {}; {exit}{output_detail}",
+                                failure.error
+                            );
+                            (
+                                Some(WORKER_STARTUP_CONFIG_INVALID_ERROR_CODE),
+                                message,
+                                Some(failure),
+                            )
+                        } else {
                             let code = if host_stop {
                                 Some(OPERATOR_STOPPED_ERROR_CODE)
                             } else {
@@ -615,17 +638,18 @@ impl PipelineWorkerSupervisor {
                             let message = if host_stop {
                                 format!(
                                     "held because the host manager stopped the worker; \
-                                     {exit}{output_detail}"
+                                         {exit}{output_detail}"
                                 )
                             } else {
                                 format!(
                                     "{exit}{output_detail}; verify workspace registration, worker \
-                                     root discovery, and action availability"
+                                         root discovery, and action availability"
                                 )
                             };
-                            (code, message)
+                            (code, message, None)
                         }
-                    };
+                    }
+                };
                 // Rescue eligibility is the signal itself, not the
                 // failure/hold classification in `error_code`: an
                 // unknown-sender SIGKILL classifies as an unclassified
@@ -636,6 +660,7 @@ impl PipelineWorkerSupervisor {
                     error_code,
                     &message,
                     externally_signalled,
+                    startup_config_failure.as_ref(),
                     actor,
                 )? {
                     // Reaping the leader does not prove its independently
@@ -649,6 +674,23 @@ impl PipelineWorkerSupervisor {
 
             thread::sleep(Duration::from_millis(if claimed { 250 } else { 25 }));
         }
+    }
+
+    /// Check whether this workspace's effective configuration currently fails
+    /// admission, returning the configuration files' fingerprint and redacted
+    /// error when it does. Used after a non-signalled pre-claim worker exit so
+    /// drain holds are decided from a typed fact rather than error-message text.
+    fn startup_config_failure(&self) -> Option<WorkerStartupConfigFailure> {
+        let roots = ConfigRoots::new(&self.paths.global_dir, &self.paths.orbit_dir);
+        let (config_fingerprint, result) = self
+            .command
+            .config()
+            .validate_effective_config_with_fingerprint(&roots);
+        let error = result.err()?;
+        Some(WorkerStartupConfigFailure {
+            config_fingerprint,
+            error: orbit_common::observability::logging::redact_event_text(&error.to_string()),
+        })
     }
 
     /// Reconciliation may have interrupted the run between the reap and this
@@ -767,6 +809,7 @@ impl PipelineWorkerSupervisor {
         error_code: Option<&str>,
         message: &str,
         externally_signalled: bool,
+        startup_config_failure: Option<&WorkerStartupConfigFailure>,
         actor: Option<&str>,
     ) -> Result<bool, OrbitError> {
         let current = self
@@ -828,6 +871,13 @@ impl PipelineWorkerSupervisor {
             _ => return Ok(true),
         };
         let finished_at = Utc::now();
+        if current.state == JobRunState::Pending
+            && let Some(failure) = startup_config_failure
+        {
+            // Persist the typed startup-config fact before terminalizing so no
+            // observer can see `Interrupted` without the hold fact already durable.
+            self.runs.record_startup_config_failure(&current, failure)?;
+        }
         self.record_diagnostic_step(
             &current,
             started_at,

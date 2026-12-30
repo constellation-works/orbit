@@ -465,7 +465,7 @@ impl Fixture {
 /// unit missing, so a busy search-index failure resolves deterministically
 /// as "no scheduled sweep active" on any host. The isolated child runs one
 /// test, so the process-environment changes cannot leak into siblings.
-fn isolate_native_clock_manager(_fx: &Fixture) {
+pub(super) fn isolate_native_clock_manager(_root: &Path) {
     // SAFETY: the isolated child executes a single test; no sibling test
     // reads these variables concurrently.
     unsafe {
@@ -476,7 +476,7 @@ fn isolate_native_clock_manager(_fx: &Fixture) {
     {
         use std::os::unix::fs::PermissionsExt;
 
-        let bin = _fx._root.path().join("bin");
+        let bin = _root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         for (program, script) in [
             (
@@ -532,6 +532,40 @@ fn the_clock_resumes_a_forge_held_run_once_per_hold_inside_the_window() {
     );
 }
 
+#[test]
+fn a_different_hold_after_resume_does_not_retry_the_push() {
+    if run_isolated_test("forge_hold_resume::a_different_hold_after_resume_does_not_retry_the_push")
+    {
+        return;
+    }
+    let fx = Fixture::new();
+    let (_, source) = fx.held_delivery(Some(Utc::now()));
+    fx.tick();
+    let retry = &fx.jobs.job_run_retries(&source, 1).unwrap()[0].run_id;
+    // Older retries persisted the inherited hold even when their final
+    // diagnostic recorded a different reason for stopping.
+    let inherited = fx
+        .jobs
+        .read_run_state(&source)
+        .unwrap()
+        .unwrap()
+        .pull_drain
+        .forge_hold;
+    fx.hold_run(retry, None);
+    fx.jobs
+        .update_run_state(retry, &mut |_, state| {
+            state.pull_drain.forge_hold = inherited.clone();
+            Ok(())
+        })
+        .unwrap();
+    fx.tick();
+    assert_eq!(fx.retries(retry), 0);
+    assert!(
+        orbit_core::app::run::submit_resume_run(&fx.runtime, retry, Some("operator"), None)
+            .is_err()
+    );
+}
+
 /// One held run whose stored state does not parse is left for a later tick;
 /// the pass still resumes and expires the runs around it.
 #[test]
@@ -548,7 +582,14 @@ fn an_unreadable_held_run_does_not_stop_the_forge_hold_pass() {
     let (_, retried) = fx.held_delivery(recent);
     let (expired_task, expired) = fx.held_delivery(Some(Utc::now() - Duration::hours(3)));
     let (_, last) = fx.held_delivery(recent);
-    for run in [&first, &last] {
+    let (_, unrelated) = fx.held_delivery(None);
+    let count = Arc::new(AtomicUsize::new(0));
+    let subscriber = tracing_subscriber::registry().with(RunEvents {
+        run_id: unrelated.clone(),
+        count: count.clone(),
+    });
+    let _guard = tracing::subscriber::set_default(subscriber);
+    for run in [&first, &last, &unrelated] {
         let changed = fx
             .runtime
             .stored()
@@ -568,6 +609,11 @@ fn an_unreadable_held_run_does_not_stop_the_forge_hold_pass() {
 
     fx.tick();
 
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        0,
+        "unrelated state must not be read"
+    );
     assert_eq!(fx.retries(&retried), 1, "the readable hold is resumed");
     assert_eq!(fx.retries(&expired), 0);
     assert_eq!(fx.status(&expired_task), TaskStatus::Blocked);
@@ -1276,7 +1322,7 @@ fn search_repairs_a_task_after_index_lock() {
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
     let task = task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -1344,7 +1390,7 @@ fn search_repair_skips_unreadable_task_and_repairs_later_pending_tasks() {
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
     let add = |title: &str| {
         task::add_task(
             &fx.runtime,
@@ -1551,7 +1597,7 @@ fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair(
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
     let other = task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -1725,7 +1771,7 @@ fn normal_update_releases_task_and_partition_locks_before_search_index_and_clock
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
     let stores = fx.runtime.stored().stores();
     // Open semantic.db first with a short busy timeout so SQLite contention
     // fails promptly after our deterministic lock-freedom checks complete.
@@ -1981,7 +2027,7 @@ fn search_lock_warning_names_reindex_without_active_clock() {
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
 
     let task = task::add_task(
         &fx.runtime,

@@ -60,6 +60,8 @@ class SelfTestScratchTests(unittest.TestCase):
 
     def test_python_checkout_scratch_is_refused_by_file_and_line(self):
         cases = {
+            "literal": 'tempfile.mkdtemp(dir=".orbit/tmp")\n',
+            "wrapped": 'tempfile.mkdtemp(dir=Path(".orbit/tmp"))\n',
             "joined": 'tempfile.TemporaryDirectory(dir=ROOT / ".orbit/tmp")\n',
             "split": 'SCRATCH = ROOT / ".orbit" / "tmp"\n',
             "own path": 'scratch = Path(__file__).resolve().parents[2] / ".orbit/tmp"\n',
@@ -75,6 +77,8 @@ class SelfTestScratchTests(unittest.TestCase):
                 self.assert_refused("scripts/qa/test-example.py:4")
 
     def test_a_name_is_followed_within_its_own_scope(self):
+        self.write("scripts/qa/test-example.py", "ROOT: Path = Path(__file__).resolve().parents[2]\nROOT.mkdir()\n")
+        self.assert_refused("scripts/qa/test-example.py:2")
         self.write("scripts/qa/test-example.py", HEADER + (
             "def fixture(directory):\n    ROOT = Path(directory)\n    (ROOT / '.orbit/tmp').mkdir()\n"))
         self.assert_accepted()
@@ -104,6 +108,18 @@ class SelfTestScratchTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.write("scripts/qa/test-example.sh", root + line + "\n")
                 self.assert_refused("scripts/qa/test-example.sh:3")
+
+    def test_workflow_listing_checks_are_scanned_in_both_phases(self):
+        self.write("scripts/qa/test-example.py", SHARED)
+        self.write("scripts/ci/check-ci-macos.sh",
+                   'repo_root="$(cd "$(dirname "$0")/../.." && pwd)"\nmkdir "$repo_root/work"\n')
+        for wrapper in ("", "run_lowered "):
+            with self.subTest(wrapper=wrapper):
+                self.write("scripts/ci/ci-guardrails.sh",
+                           '  run_guard "$repo_root/scripts/qa/test-example.py"\n'
+                           f'  run_phase workflow-test-list-build {wrapper}'
+                           '"$repo_root/scripts/ci/check-ci-macos.sh" --workspace-build\n')
+                self.assert_refused("scripts/ci/check-ci-macos.sh:2")
 
     def test_nothing_to_check_is_an_error(self):
         self.write("scripts/ci/ci-guardrails.sh", '  # run_guard "$repo_root/scripts/qa/test-example.py"\n')
