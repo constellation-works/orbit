@@ -8,7 +8,7 @@ use orbit_types::workflow::{
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::send::{RerunSend, rerun_send_failed_stop, send_reserved_rerun};
+use super::send::{RerunSend, send_reserved_rerun};
 use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::jobs::{
@@ -150,9 +150,6 @@ pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironmen
                     plan: Box::new(plan),
                     answered: false,
                 })),
-                RerunSend::Failed(error) => Ok(Some(CiRerunStep::SendFailed(
-                    rerun_send_failed_stop(&plan, &error),
-                ))),
                 RerunSend::NotSent => Ok(None),
             }
         }

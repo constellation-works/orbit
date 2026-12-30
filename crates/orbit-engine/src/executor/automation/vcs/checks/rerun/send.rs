@@ -36,11 +36,8 @@ pub(super) enum RerunSend {
     NotSent,
     /// The provider answered the rerun request and the send was recorded.
     Answered,
-    /// The first rerun request failed with an unknown outcome; the redacted,
-    /// bounded error was recorded so a later poll can confirm and retry once.
+    /// The request failed with an unknown outcome; a later poll must observe it.
     UnknownOutcome,
-    /// The retry request also failed; carries the bounded, redacted error.
-    Failed(String),
 }
 
 /// Prior send outcome for a reserved rerun, read from durable task history.
@@ -48,7 +45,7 @@ enum PriorSendState {
     None,
     Answered,
     FailedOnce { failed_at_ms: u64, error: String },
-    Exhausted(String),
+    Exhausted { failed_at_ms: u64, error: String },
 }
 
 /// The route-specific meaning of spending the shared rerun budget.
@@ -131,9 +128,20 @@ pub(super) fn admit_rerun<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
                 && *previous == plan
             {
                 match prior_send_state(host, tasks, &previous)? {
-                    PriorSendState::Exhausted(error) => {
-                        return Ok(CiRerunStep::SendFailed(rerun_send_failed_stop(
-                            &previous, &error,
+                    PriorSendState::Exhausted {
+                        failed_at_ms,
+                        error,
+                    } => {
+                        let elapsed = completion_deadline::now_ms()?.saturating_sub(failed_at_ms);
+                        if elapsed >= RERUN_SEND_RETRY_WAIT_MS {
+                            return Ok(CiRerunStep::SendFailed(rerun_send_failed_stop(
+                                &previous, &error,
+                            )));
+                        }
+                        let remaining = (RERUN_SEND_RETRY_WAIT_MS - elapsed).div_ceil(1000);
+                        return Ok(CiRerunStep::ReservedWait(format!(
+                            "CI retry outcome is unknown for run {} attempt {}; observing for {remaining}s after the last request, without resending",
+                            previous.run_id, previous.run_attempt
                         )));
                     }
                     PriorSendState::FailedOnce {
@@ -197,17 +205,13 @@ fn map_rerun_send(send: RerunSend, plan: CiRerunPlan) -> Result<CiRerunStep, Orb
             plan: Box::new(plan),
             answered: false,
         }),
-        RerunSend::Failed(error) => Ok(CiRerunStep::SendFailed(rerun_send_failed_stop(
-            &plan, &error,
-        ))),
     }
 }
 
 /// Send a reserved failed-jobs retry and record its outcome. Returns
 /// [`RerunSend::NotSent`] when the reservation or the owner's authority
 /// changed before the send. On failure, records the bounded, redacted error
-/// on the task and returns [`RerunSend::Failed`] on the final permitted
-/// attempt or [`RerunSend::UnknownOutcome`] on the first.
+/// on the task and returns [`RerunSend::UnknownOutcome`] on either attempt.
 pub(super) fn send_reserved_rerun<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
@@ -314,11 +318,7 @@ pub(super) fn send_reserved_rerun<H: RunLifecycle + ReviewGate + HostEnvironment
                 &note,
                 HistoryWrite::Append,
             )?;
-            if send_attempt >= MAX_RERUN_SEND_ATTEMPTS {
-                Ok(RerunSend::Failed(bounded_error))
-            } else {
-                Ok(RerunSend::UnknownOutcome)
-            }
+            Ok(RerunSend::UnknownOutcome)
         }
     }
 }
@@ -378,11 +378,14 @@ fn prior_send_state<H: RunLifecycle + ?Sized>(
             .iter()
             .any(|(attempt, _, _)| *attempt >= MAX_RERUN_SEND_ATTEMPTS)
     {
-        let error = failures
-            .last()
-            .map(|(_, _, error)| error.clone())
+        let (_, failed_at_ms, error) = failures
+            .into_iter()
+            .max_by_key(|(attempt, time, _)| (*attempt, *time))
             .unwrap_or_default();
-        return Ok(PriorSendState::Exhausted(error));
+        return Ok(PriorSendState::Exhausted {
+            failed_at_ms,
+            error,
+        });
     }
     let (_, failed_at_ms, error) = failures.remove(0);
     Ok(PriorSendState::FailedOnce {
@@ -409,14 +412,13 @@ fn bounded_rerun_send_error(raw: &str) -> String {
     text
 }
 
-/// Stop message for a rerun request that never started after retrying once.
+/// Stop message for an unconfirmed rerun after observing both requests.
 /// Names the rerun and its next step without blaming the branch's parent.
 pub(super) fn rerun_send_failed_stop(plan: &CiRerunPlan, error: &str) -> String {
     format!(
-        "failed-jobs rerun for workflow run {} attempt {} on PR #{} (head {}) never started \
+        "failed-jobs rerun for workflow run {} attempt {} on PR #{} (head {}) has an unknown outcome \
          after {MAX_RERUN_SEND_ATTEMPTS} requests (last error: {error}); next step: inspect \
-         the error and rerun the workflow run's failed jobs on GitHub or retry landing once \
-         the provider accepts reruns",
+         the workflow run on GitHub before retrying: the last request may have started it",
         plan.run_id, plan.run_attempt, plan.pr_number, plan.head_sha
     )
 }
