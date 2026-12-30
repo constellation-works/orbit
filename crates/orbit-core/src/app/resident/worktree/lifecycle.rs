@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{
-    GIT_CHECKOUT_TIMEOUT, GitCommandOutput, git_stderr_detail, run_git, run_git_within,
+    GIT_CHECKOUT_TIMEOUT, GitCommandOutput, git_stderr_detail, run_git_within,
 };
 use std::path::{Path, PathBuf};
 
@@ -305,26 +305,12 @@ fn remove_if_owned(
 }
 
 fn warn_if_prune_fails(repo_root: &Path, target: &str) {
-    match run_git(
-        &orbit_common::Env::capture(),
-        repo_root,
-        &["worktree", "prune"],
-    ) {
-        Ok(output) if output.success => {}
-        Ok(output) => {
-            tracing::warn!(
-                target,
-                stderr = %output.stderr.trim(),
-                "resident cycle worktree prune failed after owned removal"
-            );
-        }
-        Err(error) => {
-            tracing::warn!(
-                target,
-                %error,
-                "resident cycle worktree prune failed after owned removal"
-            );
-        }
+    if let Err(error) = orbit_engine::prune_worktrees(&orbit_common::Env::capture(), repo_root) {
+        tracing::warn!(
+            target,
+            %error,
+            "resident cycle worktree prune failed after owned removal"
+        );
     }
 }
 

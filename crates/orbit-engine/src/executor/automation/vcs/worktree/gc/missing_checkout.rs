@@ -1,6 +1,6 @@
 //! Edits put aside in a worktree whose checkout was deleted by hand. Any
-//! `git worktree prune` drops the entry that records them, so a sweep saves
-//! them, or locks the entry, before anything it does can prune.
+//! `git worktree prune` drops the entry that records them, so every prune Orbit
+//! runs saves them, or locks the entry, first.
 
 use orbit_common::OrbitError;
 use std::fs::{self, OpenOptions};
@@ -11,6 +11,30 @@ use super::autostash::{self, MERGE_FILE, REBASE_FILES, UNSAVED_ACTION};
 use super::state_file::{self, NAME_LIMIT};
 use super::sweep::WorktreeGcReport;
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git::git_success;
+
+/// `git worktree prune`, which drops the entry of every missing checkout, run
+/// once each of those entries is saved or locked. Where that cannot be proven,
+/// nothing is pruned.
+pub fn prune_worktrees(env: &dyn VcsEnvironment, repo_root: &Path) -> Result<(), OrbitError> {
+    match keep_put_aside_edits(env, repo_root, true) {
+        Ok(reports) => {
+            for report in reports {
+                tracing::info!(
+                    path = %report.path.display(),
+                    action = %report.action,
+                    detail = report.detail.as_deref().unwrap_or_default(),
+                    "kept the put-aside edits of a missing checkout"
+                );
+            }
+            git_success(env, repo_root, &["worktree", "prune"])
+        }
+        Err(error) => {
+            tracing::warn!(%error, "skipped `git worktree prune`");
+            Ok(())
+        }
+    }
+}
 
 /// Save or protect the put-aside edits of every worktree whose checkout is
 /// gone, whichever run or operator made it: a prune takes them all.

@@ -6,14 +6,15 @@ use orbit_types::workflow::{ConventionTemplate, DeliveryRefusal};
 use std::path::{Path, PathBuf};
 
 use super::cleanup::remove_worktree;
+use super::gc::prune_worktrees;
 use super::local_base::advance_local_base_for_admission;
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
 use super::{WorktreeIdentity, is_registered_worktree};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, GitOutcome, commit_sha, git_command_success, git_failure_error, git_output,
-    git_run, git_success, git_timeout_error, normalize_base_branch,
-    resolve_worktree_start_point_for_admission, timeout_recovery_error,
+    git_run, git_timeout_error, normalize_base_branch, resolve_worktree_start_point_for_admission,
+    timeout_recovery_error,
 };
 
 pub(in crate::executor::automation::vcs) struct PinnedBase {
@@ -190,7 +191,7 @@ fn ensure_worktree(
         })?;
     }
 
-    git_success(process_env, repo_root, &["worktree", "prune"])?;
+    prune_worktrees(process_env, repo_root)?;
     add_worktree(process_env, repo_root, worktree_path, &target, branch_name)
 }
 
@@ -450,7 +451,7 @@ fn remove_owned_incomplete_worktree(
                     ))
                 })?;
             }
-            git_success(process_env, repo_root, &["worktree", "prune"])?;
+            prune_worktrees(process_env, repo_root)?;
             Ok(())
         }
     }

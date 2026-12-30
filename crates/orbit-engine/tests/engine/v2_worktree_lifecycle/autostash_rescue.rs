@@ -810,6 +810,107 @@ fn the_other_rebase_state_files_are_read_under_the_same_limits() {
     }
 }
 
+/// The one ref a save leaves for `repo`'s put-aside edits.
+fn saved_edits(repo: &Path) -> String {
+    git(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/orbit/autostash",
+        ],
+    )
+}
+
+/// Another run's setup prunes the repository before it adds its own checkout.
+fn run_setup_keeps_the_put_aside_edits_of_a_hand_deleted_worktree() {
+    for backend in ["--merge", "--apply", "merge"] {
+        let stopped = Stopped::new(backend);
+        let repo = &stopped.fixture.repo;
+        let admin = git(&stopped.checkout.path, &["rev-parse", "--absolute-git-dir"]);
+        fs::remove_dir_all(&stopped.checkout.path).unwrap();
+
+        setup_checkout(&stopped.host, "T-NEXT", "jrun-next");
+
+        assert!(!Path::new(&admin).exists(), "{backend}");
+        let saved = saved_edits(repo);
+        expire_unreachable_objects(repo);
+        assert_restores(repo, &format!("{saved}^1"), &saved, backend);
+    }
+}
+
+fn run_setup_keeps_the_entry_of_edits_it_cannot_save() {
+    for backend in ["--merge", "--apply", "merge"] {
+        let stopped = Stopped::new(backend);
+        let admin = PathBuf::from(git(
+            &stopped.checkout.path,
+            &["rev-parse", "--absolute-git-dir"],
+        ));
+        fs::write(&stopped.autostash, "HEAD\n").unwrap();
+        fs::remove_dir_all(&stopped.checkout.path).unwrap();
+
+        let (_, next) = setup_checkout(&stopped.host, "T-NEXT", "jrun-next");
+
+        assert!(next.path.is_dir(), "{backend}");
+        assert!(stopped.autostash.is_file(), "{backend}");
+        assert!(admin.join("locked").is_file(), "{backend}");
+    }
+}
+
+fn a_kept_worktree_saves_the_edits_of_a_merge_and_of_a_rebase() {
+    let stopped = Stopped::new("--merge");
+    let repo = &stopped.fixture.repo;
+    let rebase = fs::read_to_string(&stopped.autostash).unwrap();
+    fs::write(repo.join("base.txt"), "put aside for a merge\n").unwrap();
+    let merge = git(repo, &["stash", "create"]);
+    let admin = git(&stopped.checkout.path, &["rev-parse", "--absolute-git-dir"]);
+    fs::write(
+        Path::new(&admin).join("MERGE_AUTOSTASH"),
+        format!("{merge}\n"),
+    )
+    .unwrap();
+
+    let report = stopped.collect(true).reports.remove(0);
+
+    assert_eq!(report.action, "skipped:autostash_unsaved", "{report:?}");
+    let saved = saved_edits(repo);
+    for commit in [merge.as_str(), rebase.trim()] {
+        assert!(saved.contains(commit), "{commit}: {saved}");
+    }
+}
+
+/// Another run of the same path holds it before a deleting pass looks.
+fn a_worktree_shared_by_two_runs_saves_its_put_aside_edits() {
+    let stopped = Stopped::new("--merge");
+    let repo = &stopped.fixture.repo;
+    let rebase = fs::read_to_string(&stopped.autostash).unwrap();
+    stopped.host.add_task("T-OPEN", TaskStatus::InProgress);
+    let runs = [
+        job_run(RUN_ID, JobRunState::Failed, setup_input(&[TASK_ID], RUN_ID)),
+        job_run(
+            "jrun-shares-the-path",
+            JobRunState::Failed,
+            setup_input(&["T-OPEN"], RUN_ID),
+        ),
+    ];
+
+    let result = orbit_engine::collect_worktrees(
+        repo,
+        &runs,
+        &stopped.host,
+        &orbit_engine::WorktreeGcOptions {
+            delete: true,
+            run_id: Some(RUN_ID.to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let report = &result.reports[0];
+    assert_eq!(report.action, "skipped:ambiguous_run_path", "{report:?}");
+    assert!(saved_edits(repo).contains(rebase.trim()), "{report:?}");
+}
+
 #[test]
 fn autostash_gc_contracts() {
     isolated_in(module_path!(), "autostash_gc_contracts", || {
@@ -878,6 +979,22 @@ fn autostash_gc_contracts() {
             (
                 "the_other_rebase_state_files_are_read_under_the_same_limits",
                 the_other_rebase_state_files_are_read_under_the_same_limits,
+            ),
+            (
+                "run_setup_keeps_the_put_aside_edits_of_a_hand_deleted_worktree",
+                run_setup_keeps_the_put_aside_edits_of_a_hand_deleted_worktree,
+            ),
+            (
+                "run_setup_keeps_the_entry_of_edits_it_cannot_save",
+                run_setup_keeps_the_entry_of_edits_it_cannot_save,
+            ),
+            (
+                "a_kept_worktree_saves_the_edits_of_a_merge_and_of_a_rebase",
+                a_kept_worktree_saves_the_edits_of_a_merge_and_of_a_rebase,
+            ),
+            (
+                "a_worktree_shared_by_two_runs_saves_its_put_aside_edits",
+                a_worktree_shared_by_two_runs_saves_its_put_aside_edits,
             ),
         ]);
     });
