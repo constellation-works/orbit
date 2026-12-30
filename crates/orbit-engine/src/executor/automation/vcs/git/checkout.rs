@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use super::command::{git_output, git_run};
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::worktree::prune_worktrees;
 
 /// Where a short-lived detached checkout (a base rerun, host evidence) goes:
 /// the managed worktree root of the primary checkout that owns `repo`'s Git
@@ -130,25 +129,24 @@ pub(in crate::executor::automation::vcs) fn in_detached_worktree<T>(
     Ok(result)
 }
 
-/// Best-effort removal of a base worktree and its registration.
+/// Best-effort removal of a base worktree and its registration. Only this
+/// checkout's own entry goes: a prune would take every missing one.
 fn remove_worktree(process_env: &dyn VcsEnvironment, workspace_path: &Path, worktree: &Path) {
+    let path = worktree.to_string_lossy();
+    let remove = ["worktree", "remove", "--force", "--end-of-options", &path];
+    // Git also drops the entry of a checkout that is already gone.
+    let _ = git_run(process_env, workspace_path, &remove);
     if worktree.exists() {
-        let path = worktree.to_string_lossy();
-        let _ = git_run(
-            process_env,
-            workspace_path,
-            &["worktree", "remove", "--force", "--end-of-options", &path],
-        );
-        if worktree.exists()
-            && let Err(error) = std::fs::remove_dir_all(worktree)
-        {
-            tracing::warn!(
+        match std::fs::remove_dir_all(worktree) {
+            Ok(()) => {
+                let _ = git_run(process_env, workspace_path, &remove);
+            }
+            Err(error) => tracing::warn!(
                 path = %worktree.display(),
                 "could not remove the required validation base worktree: {error}"
-            );
+            ),
         }
     }
-    let _ = prune_worktrees(process_env, workspace_path);
 }
 
 /// Resolve a commit-ish to its commit and tree ids.
