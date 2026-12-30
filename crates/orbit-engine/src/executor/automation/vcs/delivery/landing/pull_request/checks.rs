@@ -208,6 +208,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 return Ok(Step::Continue);
             }
             CheckRecoveryStep::Wait => *waiting_on_recovery = true,
+            CheckRecoveryStep::WaitForCandidateRerun(reason) => {
+                self.candidate_rerun_wait = Some(reason);
+                *waiting_on_recovery = true;
+            }
             CheckRecoveryStep::WaitForBase(reason) => {
                 self.diagnostic["base_suspicion"] = json!(reason);
                 if self.recovery.waiting_for_base.as_deref() != Some(&reason) {

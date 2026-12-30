@@ -65,6 +65,8 @@ pub enum DeliveryRefusal {
     RequirementsUnsatisfied,
     /// Failed checks require the base's own result before candidate recovery.
     BaseChecksPending,
+    /// Owner landing spent its budget observing a reserved candidate CI rerun.
+    CandidateRerunPending,
     /// The completion deadline expired while the last observed PR state was
     /// unmerged. The task stays in review; the PR may have merged since, through
     /// auto-merge or another actor, so the forge is authoritative.
@@ -154,6 +156,7 @@ impl DeliveryRefusal {
             "delivery_task_held" => Some(Self::TaskHeld),
             "delivery_requirements_unsatisfied" => Some(Self::RequirementsUnsatisfied),
             "delivery_base_checks_pending" => Some(Self::BaseChecksPending),
+            "delivery_candidate_rerun_pending" => Some(Self::CandidateRerunPending),
             "delivery_completion_budget_expired" => Some(Self::CompletionBudgetExpired),
             "delivery_merge_in_progress" => Some(Self::MergeInProgress),
             "delivery_merge_quota_unsent" => Some(Self::MergeQuotaUnsent),
@@ -198,6 +201,7 @@ impl DeliveryRefusal {
             Self::TaskHeld => "delivery_task_held",
             Self::RequirementsUnsatisfied => "delivery_requirements_unsatisfied",
             Self::BaseChecksPending => "delivery_base_checks_pending",
+            Self::CandidateRerunPending => "delivery_candidate_rerun_pending",
             Self::CompletionBudgetExpired => "delivery_completion_budget_expired",
             Self::MergeInProgress => "delivery_merge_in_progress",
             Self::MergeQuotaUnsent => "delivery_merge_quota_unsent",
@@ -289,6 +293,12 @@ impl DeliveryRefusal {
             Self::BaseChecksPending => {
                 "Wait for the base's own check result; do not run candidate recovery first.".into()
             }
+            Self::CandidateRerunPending => concat!(
+                "Check the rerun on GitHub. The owner retries landing automatically within its ",
+                "retry budget once the pull request is mergeable and its required and owner-owed ",
+                "checks pass."
+            )
+            .into(),
             Self::CompletionBudgetExpired => {
                 "Check the forge for the current pull-request state, then start a new delivery attempt.".into()
             }

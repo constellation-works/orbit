@@ -159,6 +159,8 @@ pub struct LandingRefusalReason {
 pub enum LandingWaitGate {
     /// The base's checks must finish successfully before landing resumes.
     BaseChecksPending,
+    /// A reserved candidate rerun must yield passing checks before landing resumes.
+    CandidateRerunPending,
     /// Required or owner-owed checks are still running on the candidate.
     RequiredChecksPending,
     /// Failed-job logs must become readable before the failure can be classified.
@@ -174,6 +176,7 @@ impl LandingWaitGate {
     pub fn stop_code(self) -> &'static str {
         match self {
             Self::BaseChecksPending => "delivery_base_checks_pending",
+            Self::CandidateRerunPending => "delivery_candidate_rerun_pending",
             Self::RequiredChecksPending => "delivery_requirements_unsatisfied",
             Self::TaskHeld => "delivery_task_held",
             Self::JobLogsUnavailable | Self::ForgeObservationUnavailable => {

@@ -77,6 +77,8 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     pub(super) waited_seconds: u64,
     pub(super) intent: Option<String>,
     pub(super) waiting_for_checks: bool,
+    /// Reason for observing a reserved rerun in the current poll.
+    pub(super) candidate_rerun_wait: Option<String>,
     // [ORB-23365] The completion hold is decided once, on the first
     // observation that shows the pull request still unmerged.
     completion_hold_checked: bool,
@@ -141,6 +143,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             waited_seconds: 0,
             intent: None,
             waiting_for_checks: false,
+            candidate_rerun_wait: None,
             completion_hold_checked: false,
             earlier_merged_checked: false,
             base_modified_refusals: 0,
@@ -238,21 +241,25 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 ),
             );
         }
-        if let Some(suspicion) = self.diagnostic["base_suspicion"].as_str() {
-            let reason = if suspicion.starts_with("CI retry was reserved") {
-                format!(
+        if let Some(reason) = &self.candidate_rerun_wait {
+            return self.hold(
+                false,
+                DeliveryRefusal::CandidateRerunPending,
+                &format!(
                     "pull request #{number} is waiting for a requested CI rerun after \
-                     {max_wait_seconds}s: {suspicion}; next step: inspect the rerun state on \
-                     GitHub and rerun the failed jobs manually or retry landing; the candidate \
-                     stays in review"
-                )
-            } else {
-                format!(
+                     {max_wait_seconds}s: {reason}; the candidate stays in review"
+                ),
+            );
+        }
+        if let Some(suspicion) = self.diagnostic["base_suspicion"].as_str() {
+            return self.hold(
+                false,
+                DeliveryRefusal::BaseChecksPending,
+                &format!(
                     "pull request #{number} is waiting for the base's own check result after \
                      {max_wait_seconds}s: the base never recovered before the landing deadline; {suspicion}; the candidate stays in review"
-                )
-            };
-            return self.hold(false, DeliveryRefusal::BaseChecksPending, &reason);
+                ),
+            );
         }
         let reason = format!(
             "pull request #{number} did not reach a merged state within {max_wait_seconds}s{waiting}; the candidate stays in review"
@@ -387,6 +394,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 diagnostic.remove("ci_rerun_diagnostic");
             }
         }
+        self.candidate_rerun_wait = None;
         let diagnostic = &mut self.diagnostic;
         if let Some(map) = diagnostic.as_object_mut() {
             map.remove("log_read_gap");
