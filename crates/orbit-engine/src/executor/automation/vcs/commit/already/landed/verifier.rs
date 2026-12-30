@@ -11,8 +11,8 @@ use std::path::Path;
 
 use super::check::verify_checks;
 use super::scope::{
-    ScopeChange, scope_changed, scope_mismatch_after_run_widening, shape_hints,
-    task_with_absorbed_anchors, verify_covering_scope,
+    ScopeChange, comments_appended_since, scope_changed, scope_mismatch_after_run_widening,
+    shape_hints, task_with_absorbed_anchors, verify_covering_scope,
 };
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::vcs::commit::checkpoint::pinned_object_id;
@@ -66,14 +66,21 @@ impl AlreadyLanded {
         )? {
             let expected_scope = scope(&comparable, &comments);
             let refused = Self::refused(scope_changed(&evidence.scope, &expected_scope));
-            return Err(match (scope_change, refused) {
-                (ScopeChange::StaleEvidence, OrbitError::Execution(message)) => {
-                    OrbitError::DeliveryRefused {
-                        cause: None,
-                        refusal: DeliveryRefusal::EvidenceStale,
-                        message,
-                    }
-                }
+            // Comments appended after capture make the evidence stale, not wrong,
+            // at the commit step too. Any other drift still fails the step.
+            let stale = matches!(scope_change, ScopeChange::StaleEvidence)
+                || comments_appended_since(
+                    &evidence.scope,
+                    &comparable,
+                    &comments,
+                    supplied_regression_from,
+                );
+            return Err(match (stale, refused) {
+                (true, OrbitError::Execution(message)) => OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal: DeliveryRefusal::EvidenceStale,
+                    message,
+                },
                 (_, refused) => refused,
             });
         }

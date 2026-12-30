@@ -14,6 +14,27 @@ pub(super) struct WorktreeStatusCounts {
     pub(super) untracked: usize,
 }
 
+/// `error` under `context`, as one refusal. A typed `DeliveryRefused` keeps its
+/// refusal, so the run holds instead of failing; any other error becomes an
+/// execution failure that names the context first.
+pub(in crate::executor::automation::vcs) fn with_context(
+    context: impl std::fmt::Display,
+    error: OrbitError,
+) -> OrbitError {
+    match error {
+        OrbitError::DeliveryRefused {
+            cause,
+            refusal,
+            message,
+        } => OrbitError::DeliveryRefused {
+            cause,
+            refusal,
+            message: format!("{context}; {message}"),
+        },
+        error => OrbitError::Execution(format!("{context}; {error}")),
+    }
+}
+
 /// The worktree carries no committable work. Reports only what was observed —
 /// this message shares no wording with [`unrelated_history_error`] so a reader
 /// can tell the two conditions apart (ORB-10380).

@@ -63,7 +63,24 @@ fn claimed_action(
     report: Value,
     logs: Vec<(&str, Value)>,
 ) -> (VerifierHost, Result<Value, OrbitError>) {
-    let mut host = VerifierHost::new(repo, fixture_task());
+    claimed_action_on(
+        VerifierHost::new(repo, fixture_task()),
+        repo,
+        head,
+        report,
+        logs,
+    )
+}
+
+/// [`claimed_action`] against a host the caller prepared, such as one whose
+/// task already carries comments.
+fn claimed_action_on(
+    mut host: VerifierHost,
+    repo: &Path,
+    head: &str,
+    report: Value,
+    logs: Vec<(&str, Value)>,
+) -> (VerifierHost, Result<Value, OrbitError>) {
     host.worker = Some(WorkerInvocation {
         owner_machine_id: "owner".into(),
         owner_workspace_id: "ws_owner".into(),
@@ -382,6 +399,138 @@ fn owner_recheck_types_a_task_scope_change_after_the_evidence_as_stale() {
     );
 }
 
+/// A task comment at minute `minute` of a fixed hour. Its `at` is fixed, so a
+/// scope captured from it compares equal to a later read of the same comment.
+fn scope_comment(minute: u32, by: &str, message: &str) -> TaskComment {
+    use chrono::TimeZone;
+    TaskComment {
+        actor: None,
+        at: Utc.with_ymd_and_hms(2026, 12, 30, 8, minute, 0).unwrap(),
+        by: by.to_string(),
+        message: message.to_string(),
+        operation_id: None,
+    }
+}
+
+/// Comments appended after `already-landed.json` captured the scope make that
+/// evidence stale, so the implement-side commit records a typed hold instead
+/// of failing the run.
+fn commit_holds_comments_appended_after_capture_as_stale_evidence() {
+    use orbit_types::workflow::DeliveryRefusal;
+    let temp = tempdir().unwrap();
+    init_git_repo(temp.path());
+    let head = git_head(temp.path());
+    let captured = vec![scope_comment(
+        0,
+        "task-pilot",
+        "Bounded repair, no new contract.",
+    )];
+    let mut current = captured.clone();
+    current.push(scope_comment(
+        5,
+        "operator",
+        "PR #17120 already landed on agent-main.",
+    ));
+    let (mut report, logs) = mixed_evidence(&head);
+    report["scope"] = already_landed_scope(&fixture_task(), &captured);
+    let host = VerifierHost::new(temp.path(), fixture_task());
+    host.set_comments(TASK_ID, current);
+    let (_, result) = claimed_action_on(host, temp.path(), &head, report, logs);
+    let error = result.expect_err("an appended comment makes the captured scope stale");
+    assert!(
+        matches!(
+            &error,
+            OrbitError::DeliveryRefused { refusal: DeliveryRefusal::EvidenceStale, message, .. }
+                if message.contains("already_landed_unverified")
+                    && message.contains("scope.comments")
+        ),
+        "the commit records a typed stale-evidence hold, got: {error:?}"
+    );
+    assert_eq!(git_head(temp.path()), head);
+}
+
+/// An existing comment whose message is altered or summarized is not an
+/// append. The commit still fails as unverified, with or without a later
+/// comment.
+fn commit_still_fails_an_altered_comment_as_unverified() {
+    let temp = tempdir().unwrap();
+    init_git_repo(temp.path());
+    let head = git_head(temp.path());
+    let captured = vec![scope_comment(
+        0,
+        "task-pilot",
+        "Bounded repair, no new contract, with the full original message.",
+    )];
+    let summarized = scope_comment(0, "task-pilot", "Bounded repair.");
+    let appended = scope_comment(5, "operator", "PR already landed.");
+    for (case, current) in [
+        ("summarized comment", vec![summarized.clone()]),
+        (
+            "summarized comment with a later comment",
+            vec![summarized.clone(), appended.clone()],
+        ),
+    ] {
+        let (mut report, logs) = mixed_evidence(&head);
+        report["scope"] = already_landed_scope(&fixture_task(), &captured);
+        let host = VerifierHost::new(temp.path(), fixture_task());
+        host.set_comments(TASK_ID, current);
+        let (_, result) = claimed_action_on(host, temp.path(), &head, report, logs);
+        let error = result.expect_err(case);
+        assert!(
+            matches!(
+                &error,
+                OrbitError::Execution(message)
+                    if message.contains("already_landed_unverified")
+                        && message.contains("scope.comments")
+            ),
+            "{case} must still fail as unverified evidence, got: {error:?}"
+        );
+        assert_eq!(git_head(temp.path()), head, "{case}");
+    }
+}
+
+/// A no-diff report this task cannot use falls back to the already-landed
+/// route. A comment appended since capture still holds there as a typed
+/// stale-evidence refusal, so the fallback does not flatten it into a failure.
+fn commit_keeps_the_stale_hold_through_the_no_diff_fallback() {
+    use orbit_types::workflow::DeliveryRefusal;
+    let temp = tempdir().unwrap();
+    init_git_repo(temp.path());
+    let head = git_head(temp.path());
+    let captured = vec![scope_comment(
+        0,
+        "task-pilot",
+        "Bounded repair, no new contract.",
+    )];
+    let mut current = captured.clone();
+    current.push(scope_comment(
+        5,
+        "operator",
+        "PR already landed on agent-main.",
+    ));
+    let (mut report, mut logs) = mixed_evidence(&head);
+    report["scope"] = already_landed_scope(&fixture_task(), &captured);
+    // A complete no-diff report that names another task decodes, then fails
+    // its own identity check, which is an execution refusal that falls back.
+    let mut no_diff = evidence_fixture::verifier_no_diff_report(&head, "make test", "No change.");
+    no_diff["task_id"] = json!("another-task");
+    logs.push(("no-diff.json", no_diff));
+    let host = VerifierHost::new(temp.path(), fixture_task());
+    host.set_comments(TASK_ID, current);
+    let (_, result) = claimed_action_on(host, temp.path(), &head, report, logs);
+    let error = result.expect_err("the stale hold survives the no-diff fallback");
+    assert!(
+        matches!(
+            &error,
+            OrbitError::DeliveryRefused { refusal: DeliveryRefusal::EvidenceStale, message, .. }
+                if message.contains("already_landed_unverified")
+                    && message.contains("scope.comments")
+        ),
+        "the fallback keeps the typed stale-evidence hold, got: {error:?}"
+    );
+    assert_eq!(git_head(temp.path()), head);
+}
+
 fn no_diff_handoff(
     host: &VerifierHost,
     repo: &Path,
@@ -455,6 +604,18 @@ fn claimed_evidence_contracts_1() {
             (
                 "owner_recheck_types_a_task_scope_change_after_the_evidence_as_stale",
                 owner_recheck_types_a_task_scope_change_after_the_evidence_as_stale,
+            ),
+            (
+                "commit_holds_comments_appended_after_capture_as_stale_evidence",
+                commit_holds_comments_appended_after_capture_as_stale_evidence,
+            ),
+            (
+                "commit_still_fails_an_altered_comment_as_unverified",
+                commit_still_fails_an_altered_comment_as_unverified,
+            ),
+            (
+                "commit_keeps_the_stale_hold_through_the_no_diff_fallback",
+                commit_keeps_the_stale_hold_through_the_no_diff_fallback,
             ),
             (
                 "claimed_commit_revalidates_a_moved_block_after_a_disjoint_edit",
