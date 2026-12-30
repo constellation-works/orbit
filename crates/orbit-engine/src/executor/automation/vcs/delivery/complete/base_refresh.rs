@@ -194,6 +194,7 @@ where
         .parse::<u64>()
         .map_err(|_| stopped(refresh.pr_number, "invalid pull request number"))?;
     let status = observation.pull_requests.status(StatusQuery {
+        owed_hosted_checks: &[],
         workspace,
         number: refresh.pr_number,
         deadline_ms,

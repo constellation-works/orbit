@@ -10,6 +10,8 @@ pub struct StatusQuery<'a> {
     pub workspace: &'a Path,
     pub number: &'a str,
     pub deadline_ms: Option<u64>,
+    /// Hosted checks the review explicitly owes on the candidate.
+    pub owed_hosted_checks: &'a [String],
     /// Only Core-resource reads can use the delivery reserve. GraphQL cannot.
     pub final_pass: bool,
 }

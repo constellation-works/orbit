@@ -5,8 +5,8 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 
 use super::read::{
-    base_failures, check_status_token, configured_required_checks, failed_check_history,
-    number_selector, poll_token, reported, status_check_rollup,
+    base_failures, check_status_token, failed_check_history, number_selector, poll_token, reported,
+    status_check_rollup,
 };
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::diagnostics;
@@ -578,7 +578,8 @@ impl RequiredChecks {
             .ok_or_else(|| unreadable("carried no head commit"))?;
         let head_sha =
             reported(commit.get("oid")).ok_or_else(|| unreadable("carried no head commit id"))?;
-        let configured = configured_required_checks(response, pull_request);
+        let configured =
+            orbit_tools::github_cli::configured_required_checks(response, pull_request);
         let Some(contexts) = commit
             .get("statusCheckRollup")
             .filter(|rollup| !rollup.is_null())

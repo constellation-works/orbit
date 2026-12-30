@@ -31,15 +31,12 @@ use crate::executor::automation::vcs::delivery::poll_cadence::{
 };
 use crate::executor::automation::vcs::delivery::unmet_criteria::PreflightBubblewrap;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
-use crate::executor::automation::vcs::pr::answer::{
-    PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
-    read_pr_status_final_before,
-};
+use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::check_run::{CommitCheckRuns, OwedCheckRunState};
 use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{
-    DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
-    diagnostics, read_commit_check_runs,
+    DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, StatusQuery,
+    classify_pr_state, diagnostics, read_commit_check_runs,
 };
 use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
 use crate::executor::automation::vcs::worktree::Checkout;
@@ -186,35 +183,12 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     }
 
     pub(super) fn read_status(&self) -> Result<PullRequestStatus, OrbitError> {
-        if self.merge_accepted {
-            return self.read_confirming_status();
-        }
-        if self.max_wait_seconds == 0 {
-            read_pr_status(self.host, &self.workspace, &self.pr_number)
-        } else {
-            read_pr_status_before(
-                self.host,
-                &self.workspace,
-                &self.pr_number,
-                self.deadline_ms,
-            )
-        }
+        self.read_status_with_reserve(self.merge_accepted)
     }
 
-    /// A read that confirms a merge the provider accepted or has in flight.
-    /// It is the last read of the delivery, so it spends the delivery reserve
-    /// that ordinary polling reads may not.
+    /// The confirming read may spend the delivery reserve.
     pub(super) fn read_confirming_status(&self) -> Result<PullRequestStatus, OrbitError> {
-        if self.max_wait_seconds == 0 {
-            read_pr_status_final(self.host, &self.workspace, &self.pr_number)
-        } else {
-            read_pr_status_final_before(
-                self.host,
-                &self.workspace,
-                &self.pr_number,
-                self.deadline_ms,
-            )
-        }
+        self.read_status_with_reserve(true)
     }
 
     /// The stop for a landing wait whose deadline passed, naming the owed
@@ -303,6 +277,16 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
 
     /// Full-read observation for a wait that is still on pending checks.
     /// The base tip is the one the last required-checks read reported.
+    fn read_status_with_reserve(&self, final_pass: bool) -> Result<PullRequestStatus, OrbitError> {
+        read_view(self.host).status(StatusQuery {
+            workspace: &self.workspace,
+            number: &self.pr_number,
+            owed_hosted_checks: &self.context.owed_hosted_checks,
+            deadline_ms: (self.max_wait_seconds > 0).then_some(self.deadline_ms),
+            final_pass,
+        })
+    }
+
     fn pending_observation(&self, status: &PullRequestStatus) -> PendingPollObservation {
         PendingPollObservation::from_status(
             status,

@@ -115,6 +115,7 @@ impl ReadView<'_> {
         expected_branch: &str,
     ) -> Result<Prior, OrbitError> {
         let pr = self.status(StatusQuery {
+            owed_hosted_checks: &[],
             workspace,
             number,
             deadline_ms: None,

@@ -101,10 +101,11 @@ fn observe_once(
     }
     let checks = complete_list(&snapshot.checks, "check_runs")?;
     let statuses = complete_list(&snapshot.statuses, "statuses")?;
+    let check_evidence = snapshot.check_run_evidence();
     let passed = snapshot
         .required
         .iter()
-        .all(|gate| gate_passed(gate, checks, statuses))
+        .all(|gate| gate_passed(gate, checks, statuses, check_evidence.as_ref()))
         && checks.iter().any(|check| {
             check["name"].as_str() == Some(&evidence.missing.context)
                 && check["app"]["id"].as_u64() == Some(evidence.app_id)

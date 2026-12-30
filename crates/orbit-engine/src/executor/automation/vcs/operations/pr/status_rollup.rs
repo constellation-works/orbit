@@ -43,8 +43,8 @@ const ROLLUP_PAGE: &str = concat!(
     "commits(last:1){nodes{commit{oid statusCheckRollup{",
     "contexts(first:20){pageInfo{hasNextPage endCursor} ",
     "nodes{__typename ",
-    "... on CheckRun{name status conclusion ",
-    "checkSuite{workflowRun{workflow{name}}}} ",
+    "... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$pr) ",
+    "checkSuite{app{databaseId} workflowRun{workflow{name}}}} ",
     "... on StatusContext{context state}}}}}}}}}}",
 );
 
@@ -56,8 +56,8 @@ const ROLLUP_PAGE_AFTER: &str = concat!(
     "commits(last:1){nodes{commit{oid statusCheckRollup{",
     "contexts(first:20,after:$cursor){",
     "pageInfo{hasNextPage endCursor} nodes{__typename ",
-    "... on CheckRun{name status conclusion ",
-    "checkSuite{workflowRun{workflow{name}}}} ",
+    "... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$pr) ",
+    "checkSuite{app{databaseId} workflowRun{workflow{name}}}} ",
     "... on StatusContext{context state}}}}}}}}}}",
 );
 
@@ -115,7 +115,7 @@ pub(super) fn attach_status_check_rollup(
     let Some(head) = commit_sha(pull_request.get("headRefOid")) else {
         return Ok(None);
     };
-    let rollup = match graphql_rollup(process_env, input, workspace, pr_number, head)? {
+    let mut rollup = match graphql_rollup(process_env, input, workspace, pr_number, head)? {
         GraphqlRollup::Ready(rollup) => rollup,
         GraphqlRollup::Unreadable => return Ok(None),
         GraphqlRollup::Replace { reason, head_moved } => {
@@ -135,6 +135,42 @@ pub(super) fn attach_status_check_rollup(
             rest_rollup(process_env, input, workspace, head)?
         }
     };
+    if allow_rest
+        && pull_request["state"] == "OPEN"
+        && let Some(nodes) = rollup.as_array()
+        && let Some(reconciled) = orbit_tools::github_cli::reconcile_skipped_checks(
+            head,
+            nodes,
+            |row| {
+                row["isRequired"] == true
+                    || input["owed_hosted_checks"].as_array().is_some_and(|owed| {
+                        owed.iter().any(|owed| {
+                            let name = row["name"].as_str().unwrap_or_default();
+                            owed == name
+                                || row["workflowName"].as_str().is_some_and(|workflow| {
+                                    owed.as_str()
+                                        .is_some_and(|owed| owed == format!("{workflow} / {name}"))
+                                })
+                        })
+                    })
+            },
+            |request| {
+                let result = run_gh(process_env, input, workspace, request.args).ok()?;
+                parse_json(process_env, &result.stdout).ok()
+            },
+        )
+    {
+        rollup = Value::Array(reconciled);
+    }
+    // The extra identity fields belong to the provider read. Keep the existing
+    // status rollup projection after any reconciliation.
+    if let Some(nodes) = rollup.as_array_mut() {
+        for context in nodes.iter_mut().filter_map(Value::as_object_mut) {
+            context.remove("databaseId");
+            context.remove("isRequired");
+            context.remove("checkSuite");
+        }
+    }
     pull_request["statusCheckRollup"] = rollup;
     Ok(None)
 }
@@ -257,9 +293,13 @@ fn parse_rollup_page(body: &Value, head: &str) -> Result<RollupPage, RollupPageE
 fn map_graphql_node(node: &Value) -> Result<Value, OrbitError> {
     match node.get("__typename").and_then(Value::as_str) {
         Some("CheckRun") => {
+            let app = node.pointer("/checkSuite/app").cloned();
             let mut entry = json!({
                 "__typename": "CheckRun",
                 "name": node.get("name").cloned().unwrap_or(Value::Null),
+                "databaseId": node.get("databaseId").cloned().unwrap_or(Value::Null),
+                "isRequired": node.get("isRequired").cloned().unwrap_or(Value::Null),
+                "checkSuite": {"app": app},
                 "status": node.get("status").cloned().unwrap_or(Value::Null),
                 "conclusion": node.get("conclusion").cloned().unwrap_or(Value::Null),
             });
@@ -390,9 +430,12 @@ fn map_check_run(run: &Value, workflows: &HashMap<u64, String>) -> Result<Value,
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .ok_or_else(|| unreadable("check run name"))?;
+    let app = run.pointer("/app/id").cloned();
     let mut entry = json!({
         "__typename": "CheckRun",
         "name": name,
+        "databaseId": run.get("id").cloned().unwrap_or(Value::Null),
+        "checkSuite": {"app": {"databaseId": app}},
         "status": uppercase_token(run.get("status"), "check run status")?,
         "conclusion": uppercase_token(run.get("conclusion"), "check run conclusion")?,
     });

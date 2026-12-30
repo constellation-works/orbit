@@ -110,40 +110,42 @@ pub(in crate::executor::automation::vcs::operations) fn workflow(
     Ok((path, blob, source))
 }
 
+pub(super) fn gate_check_matches(gate: &RequiredGate, check: &Value) -> bool {
+    check["name"].as_str() == Some(&gate.context)
+        && gate
+            .app_id
+            .is_none_or(|app| check["app"]["id"].as_u64() == Some(app))
+}
+
 /// Presence, including unsuccessful evidence, prevents absent-workflow diagnosis.
 pub(in crate::executor::automation::vcs::operations) fn gate_present(
     gate: &RequiredGate,
     checks: &[Value],
     statuses: &[Value],
 ) -> bool {
-    checks.iter().any(|check| {
-        check["name"].as_str() == Some(&gate.context)
-            && gate
-                .app_id
-                .is_none_or(|app| check["app"]["id"].as_u64() == Some(app))
-    }) || (gate.app_id.is_none()
-        && statuses
-            .iter()
-            .any(|status| status["context"] == gate.context))
+    checks.iter().any(|check| gate_check_matches(gate, check))
+        || (gate.app_id.is_none()
+            && statuses
+                .iter()
+                .any(|status| status["context"] == gate.context))
 }
 
 pub(in crate::executor::automation::vcs::operations) fn gate_passed(
     gate: &RequiredGate,
     checks: &[Value],
     statuses: &[Value],
+    evidence: Option<&orbit_tools::github_cli::CheckRunEvidence<'_>>,
 ) -> bool {
     // When a context has both representations, neither may conceal a failure
     // or pending result in the other. Only explicit success pays an owed gate.
     gate_present(gate, checks, statuses)
         && checks
             .iter()
-            .filter(|check| {
-                check["name"].as_str() == Some(&gate.context)
-                    && gate
-                        .app_id
-                        .is_none_or(|app| check["app"]["id"].as_u64() == Some(app))
+            .filter(|check| gate_check_matches(gate, check))
+            .all(|check| {
+                (check["status"] == "completed" && check["conclusion"] == "success")
+                    || evidence.is_some_and(|evidence| evidence.supersedes_rest_row(check))
             })
-            .all(|check| check["status"] == "completed" && check["conclusion"] == "success")
         && (gate.app_id.is_some()
             || statuses
                 .iter()

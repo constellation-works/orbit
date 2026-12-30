@@ -2,7 +2,6 @@
 //! parsers they share with the typed answers.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -46,21 +45,6 @@ pub(in crate::executor::automation::vcs) fn read_pr_status_final<H: HostEnvironm
     read_pr_status_with_deadline(host, workspace_path, pr_number, None, true)
 }
 
-/// [`read_pr_status_before`] for completion's final pass. `gh pr view` uses
-/// GraphQL, which has no delivery reserve to spend; the caller class applies
-/// only to any Core-resource reads in the operation
-/// ([`operations::FINAL_PASS_FIELD`]).
-pub(in crate::executor::automation::vcs) fn read_pr_status_final_before<
-    H: HostEnvironment + ?Sized,
->(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    deadline_ms: u64,
-) -> Result<PullRequestStatus, OrbitError> {
-    read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms), true)
-}
-
 fn read_pr_status_with_deadline<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
@@ -69,6 +53,7 @@ fn read_pr_status_with_deadline<H: HostEnvironment + ?Sized>(
     final_pass: bool,
 ) -> Result<PullRequestStatus, OrbitError> {
     read_view(host).status(StatusQuery {
+        owed_hosted_checks: &[],
         workspace: workspace_path,
         number: pr_number,
         deadline_ms,
@@ -143,72 +128,6 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_with_base<
         json!({"pr": pr, "workspace_path": workspace_path, "include_base": true}),
     )?;
     RequiredChecks::from_response(&response)
-}
-
-pub(super) fn configured_required_checks(
-    response: &Value,
-    pull_request: &Value,
-) -> Option<Vec<RequiredGate>> {
-    let base_ref = pull_request
-        .get("baseRef")
-        .filter(|value| value.is_object())?;
-    let classic_rule = base_ref.get("branchProtectionRule")?;
-    let mut configured = Vec::new();
-    let mut push = |gate: RequiredGate| {
-        if !configured.contains(&gate) {
-            configured.push(gate);
-        }
-    };
-    if !classic_rule.is_null() {
-        let checks = classic_rule
-            .get("requiredStatusChecks")
-            .and_then(Value::as_array)?;
-        for check in checks {
-            let context = reported(check.get("context"))?;
-            let app = check.get("app")?;
-            let app_id = if app.is_null() {
-                None
-            } else {
-                Some(app.get("databaseId").and_then(Value::as_u64)?)
-            };
-            push(RequiredGate { context, app_id });
-        }
-    }
-    // REST classic protection is the same source landing reads; a policy
-    // answer that omits it, or a document that does not read as protection,
-    // establishes no policy. Only the operation's 404 marker is empty.
-    let protection = response.get("classic_protection")?;
-    if protection != &json!({"absent": true}) {
-        let base = reported(pull_request.get("baseRefName"))?;
-        for gate in orbit_tools::github_cli::classic_protection_checks(&base, protection).ok()? {
-            push(gate);
-        }
-    }
-    let rules = response
-        .get("effective_rules")
-        .and_then(Value::as_array)
-        .filter(|rules| rules.len() < 100)?;
-    for rule in rules {
-        let kind = rule.get("type").and_then(Value::as_str)?;
-        if kind != "required_status_checks" {
-            continue;
-        }
-        let checks = rule
-            .pointer("/parameters/required_status_checks")
-            .and_then(Value::as_array)?;
-        for check in checks {
-            let context = reported(check.get("context"))?;
-            let app_id = match check.get("integration_id") {
-                None => None,
-                Some(integration) if integration.is_null() || integration.as_i64() == Some(-1) => {
-                    None
-                }
-                Some(integration) => Some(integration.as_u64().filter(|id| *id > 0)?),
-            };
-            push(RequiredGate { context, app_id });
-        }
-    }
-    Some(configured)
 }
 
 pub(super) fn base_failures(pull: &Value) -> Option<Vec<StatusCheck>> {

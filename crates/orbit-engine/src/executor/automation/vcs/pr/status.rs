@@ -214,6 +214,9 @@ impl StatusQuery<'_> {
         if self.final_pass {
             input[operations::FINAL_PASS_FIELD] = json!(true);
         }
+        if !self.owed_hosted_checks.is_empty() {
+            input["owed_hosted_checks"] = json!(self.owed_hosted_checks);
+        }
         (operations::PR_STATUS, input)
     }
 }

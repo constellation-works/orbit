@@ -672,6 +672,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             .observation
             .pull_requests
             .status(StatusQuery {
+                owed_hosted_checks: &[],
                 workspace: self.scope.workspace(),
                 number: pr_number,
                 deadline_ms: Some(self.budget.deadline_ms),

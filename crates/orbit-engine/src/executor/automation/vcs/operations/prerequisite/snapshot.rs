@@ -36,8 +36,21 @@ pub(in crate::executor::automation::vcs::operations) struct Snapshot {
     pub(in crate::executor::automation::vcs::operations) required: Vec<RequiredGate>,
     pub(in crate::executor::automation::vcs::operations) policy: Value,
     pub(in crate::executor::automation::vcs::operations) checks: Value,
+    check_history: Option<Value>,
     pub(in crate::executor::automation::vcs::operations) statuses: Value,
     pub(in crate::executor::automation::vcs::operations) runs: Value,
+}
+
+impl Snapshot {
+    pub(in crate::executor::automation::vcs::operations) fn check_run_evidence(
+        &self,
+    ) -> Option<orbit_tools::github_cli::CheckRunEvidence<'_>> {
+        orbit_tools::github_cli::CheckRunEvidence::from_responses(
+            self.pr["head"]["sha"].as_str()?,
+            self.check_history.as_ref()?,
+            &self.runs,
+        )
+    }
 }
 
 /// The pull request and the head, branch and base a snapshot must still show.
@@ -356,7 +369,8 @@ fn snapshot_once_classified(
         workspace,
         &format!("repos/{{owner}}/{{repo}}/commits/{head}/check-runs?per_page=100&filter=latest"),
     )?;
-    for check in snapshot_list(&checks, "check_runs")? {
+    let check_rows = snapshot_list(&checks, "check_runs")?;
+    for check in check_rows {
         same(&check["head_sha"], &json!(head), "check head", unreadable)?;
         number(check, "id", unreadable)?;
         text(check, "name", unreadable)?;
@@ -404,6 +418,23 @@ fn snapshot_once_classified(
         &format!("repos/{{owner}}/{{repo}}/actions/runs?head_sha={head}&per_page=100"),
     )?;
     snapshot_list(&runs, "workflow_runs")?;
+    // The ordinary snapshot already has the workflow runs. A skipped required
+    // check alone needs the complete check history to establish which run wins.
+    let check_history = check_rows
+        .iter()
+        .any(|check| {
+            check["status"] == "completed"
+                && matches!(check["conclusion"].as_str(), Some("skipped" | "neutral"))
+                && required
+                    .iter()
+                    .any(|gate| super::workflow::gate_check_matches(gate, check))
+        })
+        .then_some(head)
+        .and_then(orbit_tools::github_cli::exact_head_check_history)
+        .and_then(|request| {
+            let endpoint = request.args.get(1)?;
+            api(process_env, deadline, workspace, endpoint).ok()
+        });
     Ok(Snapshot {
         repository,
         repository_id,
@@ -411,6 +442,7 @@ fn snapshot_once_classified(
         required,
         policy: json!({"classic":classic,"effective_rules":rules}),
         checks,
+        check_history,
         statuses,
         runs,
     })

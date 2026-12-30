@@ -350,10 +350,11 @@ pub(super) fn observe_failed_workflow(
     }
     let checks = complete_list(&snapshot.checks, "check_runs")?;
     let statuses = complete_list(&snapshot.statuses, "statuses")?;
+    let check_evidence = snapshot.check_run_evidence();
     let passed = snapshot
         .required
         .iter()
-        .all(|gate| prerequisite::gate_passed(gate, checks, statuses));
+        .all(|gate| prerequisite::gate_passed(gate, checks, statuses, check_evidence.as_ref()));
     if attempt > original
         && run["status"] == "completed"
         && (run["conclusion"] != "success" || !passed)

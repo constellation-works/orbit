@@ -318,7 +318,7 @@ pub(super) fn populate_requires_status_checks(
     let Ok(ruleset) = orbit_tools::github_cli::ruleset_required_checks(&rules) else {
         return;
     };
-    blockers.merge_base = merge_base(pull, base_branch, &rules, rest_gates.clone());
+    let base = merge_base(pull, base_branch, &rules, rest_gates.clone());
     let mut gates = classic_required_gates(pull);
     for gate in ruleset.into_iter().chain(rest_gates) {
         if !gates.contains(&gate) {
@@ -352,6 +352,38 @@ pub(super) fn populate_requires_status_checks(
             }
         }
     }
+    let reconciled = super::rollup::head_rollup(pull).and_then(|head| {
+        orbit_tools::github_cli::reconcile_skipped_checks(
+            head.head_sha,
+            head.contexts,
+            |row| row["isRequired"] == true || gates.iter().any(|gate| proves(row, gate)),
+            |request| {
+                task_forge_gh_request(env, request, repo_root, "gh exact-head check evidence")
+                    .and_then(|stdout| {
+                        orbit_tools::github_cli::parse_gh_json(
+                            &stdout,
+                            "gh exact-head check evidence",
+                        )
+                    })
+                    .ok()
+            },
+        )
+    });
+    let mut updated_document;
+    let pull = if let Some(contexts) = reconciled {
+        updated_document = pull.clone();
+        let commit = &mut updated_document["commits"]["nodes"][0]["commit"];
+        commit["statusCheckRollup"]["contexts"]["nodes"] = Value::Array(contexts);
+        if let Some(updated) =
+            pull_request_blockers_from_json(blockers.pull.number, &updated_document)
+        {
+            *blockers = updated;
+        }
+        &updated_document
+    } else {
+        pull
+    };
+    blockers.merge_base = base;
     if gates.is_empty() {
         blockers.requires_status_checks = Some(observed_requirement.unwrap_or(false));
         return;

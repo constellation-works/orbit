@@ -205,6 +205,7 @@ impl BatchMerge<'_> {
 
     fn status(&self, view: &ReadView<'_>) -> Result<PullRequestStatus, OrbitError> {
         view.status(StatusQuery {
+            owed_hosted_checks: &[],
             workspace: self.workspace,
             number: self.number,
             deadline_ms: None,

@@ -215,3 +215,77 @@ fn push_gate(gates: &mut Vec<RequiredGate>, gate: RequiredGate) {
         gates.push(gate);
     }
 }
+
+/// Complete union of classic protection and active rulesets from a PR policy read.
+pub fn configured_required_checks(
+    response: &Value,
+    pull_request: &Value,
+) -> Option<Vec<RequiredGate>> {
+    let reported = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let base_ref = pull_request
+        .get("baseRef")
+        .filter(|value| value.is_object())?;
+    let classic_rule = base_ref.get("branchProtectionRule")?;
+    let mut configured = Vec::new();
+    let mut push = |gate: RequiredGate| {
+        if !configured.contains(&gate) {
+            configured.push(gate);
+        }
+    };
+    if !classic_rule.is_null() {
+        let checks = classic_rule
+            .get("requiredStatusChecks")
+            .and_then(Value::as_array)?;
+        for check in checks {
+            let context = reported(check.get("context"))?;
+            let app = check.get("app")?;
+            let app_id = if app.is_null() {
+                None
+            } else {
+                Some(app.get("databaseId").and_then(Value::as_u64)?)
+            };
+            push(RequiredGate { context, app_id });
+        }
+    }
+    // REST classic protection is the same source landing reads; a policy
+    // answer that omits it, or a document that does not read as protection,
+    // establishes no policy. Only the operation's 404 marker is empty.
+    let protection = response.get("classic_protection")?;
+    if protection != &serde_json::json!({"absent": true}) {
+        let base = reported(pull_request.get("baseRefName"))?;
+        for gate in classic_protection_checks(&base, protection).ok()? {
+            push(gate);
+        }
+    }
+    let rules = response
+        .get("effective_rules")
+        .and_then(Value::as_array)
+        .filter(|rules| rules.len() < 100)?;
+    for rule in rules {
+        let kind = rule.get("type").and_then(Value::as_str)?;
+        if kind != "required_status_checks" {
+            continue;
+        }
+        let checks = rule
+            .pointer("/parameters/required_status_checks")
+            .and_then(Value::as_array)?;
+        for check in checks {
+            let context = reported(check.get("context"))?;
+            let app_id = match check.get("integration_id") {
+                None => None,
+                Some(integration) if integration.is_null() || integration.as_i64() == Some(-1) => {
+                    None
+                }
+                Some(integration) => Some(integration.as_u64().filter(|id| *id > 0)?),
+            };
+            push(RequiredGate { context, app_id });
+        }
+    }
+    Some(configured)
+}

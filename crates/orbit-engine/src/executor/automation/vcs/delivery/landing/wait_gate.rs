@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use super::observe::{EarlierDeliveriesCheck, check_earlier_delivered_prs};
+use crate::context::pr_observation::StatusQuery;
 use crate::context::{HandoffLandingContext, HostEnvironment, RunLifecycle};
 use crate::executor::automation::vcs::checks;
 use crate::executor::automation::vcs::delivery::{
@@ -78,7 +79,13 @@ pub fn landing_wait_gate_cleared<H: RunLifecycle + HostEnvironment + ?Sized>(
     {
         return Ok(false);
     }
-    let status = match read_pr_status(host, workspace, &pr) {
+    let status = match read_view(host).status(StatusQuery {
+        workspace,
+        number: &pr,
+        deadline_ms: None,
+        owed_hosted_checks: &context.owed_hosted_checks,
+        final_pass: false,
+    }) {
         Ok(status) => status,
         Err(error)
             if gate == LandingWaitGate::ForgeObservationUnavailable

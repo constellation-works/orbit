@@ -459,7 +459,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         }
     };
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
-        pullRequest(number:$pr){headRefOidBASE_FIELDS commits(last:1){nodes{commit{oid \
+        pullRequest(number:$pr){state headRefOidBASE_FIELDS commits(last:1){nodes{commit{oid \
         statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$pr) \
         checkSuite{app{databaseId} \
@@ -496,11 +496,9 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         ));
     }
     let pull_request = answer.pointer("/data/repository/pullRequest").cloned();
-    if !include_policy {
-        return Ok(json!({ "pull_request": pull_request }));
-    }
     let mut result = json!({ "pull_request": pull_request });
-    if let Some(pr) = result.get("pull_request").filter(|value| value.is_object())
+    if include_policy
+        && let Some(pr) = result.get("pull_request").filter(|value| value.is_object())
         && let Some(base_branch) = pr
             .get("baseRefName")
             .and_then(Value::as_str)
@@ -517,7 +515,67 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         result["effective_rules"] = policy["effective_rules"].clone();
         result["classic_protection"] = policy["classic_protection"].clone();
     }
+    if answer.get("errors").is_none() {
+        reconcile_required_rollup(
+            process_env,
+            Path::new(workspace_path),
+            deadline,
+            &mut result,
+        );
+    }
     Ok(result)
+}
+
+fn reconcile_required_rollup(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    deadline: Option<Deadline>,
+    response: &mut Value,
+) {
+    let pull = &response["pull_request"];
+    let commit = &pull["commits"]["nodes"][0]["commit"];
+    let Some(head) = pull["headRefOid"].as_str() else {
+        return;
+    };
+    let contexts = &commit["statusCheckRollup"]["contexts"];
+    if pull["state"] != "OPEN"
+        || commit["oid"] != head
+        || contexts["pageInfo"]["hasNextPage"] != false
+    {
+        return;
+    }
+    let Some(nodes) = contexts["nodes"].as_array() else {
+        return;
+    };
+    let gates =
+        orbit_tools::github_cli::configured_required_checks(response, pull).unwrap_or_default();
+    let reconciled = orbit_tools::github_cli::reconcile_skipped_checks(
+        head,
+        nodes,
+        |row| {
+            row["isRequired"] == true
+                || gates.iter().any(|gate| {
+                    row["name"] == gate.context
+                        && gate
+                            .app_id
+                            .is_none_or(|app| row["checkSuite"]["app"]["databaseId"] == app)
+                })
+        },
+        |request| {
+            execute_gh_json(
+                process_env,
+                workspace,
+                &request.args,
+                deadline,
+                "PR exact-head check evidence",
+            )
+            .ok()
+        },
+    );
+    if let Some(nodes) = reconciled {
+        response["pull_request"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
+            ["nodes"] = Value::Array(nodes);
+    }
 }
 
 fn input_deadline(input: &Value) -> Result<Option<Deadline>, OrbitError> {

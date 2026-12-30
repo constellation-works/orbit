@@ -534,7 +534,7 @@ fn observe_once(
     pass: &super::read_reset::SnapshotWaits,
 ) -> Result<Value, OrbitError> {
     let proof = &input["evidence"];
-    let current = snapshot(
+    let mut current = snapshot(
         process_env,
         deadline,
         workspace,
@@ -585,7 +585,7 @@ fn observe_once(
         "effective rule revisions",
         unreadable,
     )?;
-    let mut policy = current.policy;
+    let mut policy = std::mem::take(&mut current.policy);
     // The head alone legitimately changes; every policy source/revision and
     // review decision must still agree, even when the context names match.
     policy["classic"]["data"]["repository"]["pullRequest"]["headRefOid"] =
@@ -614,10 +614,11 @@ fn observe_once(
         .as_array()
         .filter(|gates| !gates.is_empty())
         .ok_or_else(|| unreadable("reserved missing gates"))?;
+    let check_evidence = current.check_run_evidence();
     let passed = current
         .required
         .iter()
-        .all(|gate| gate_passed(gate, checks, statuses))
+        .all(|gate| gate_passed(gate, checks, statuses, check_evidence.as_ref()))
         && missing.iter().all(|gate| {
             checks.iter().any(|check| {
                 check["name"] == gate["context"]
@@ -709,10 +710,11 @@ fn current_gates_once(
     let revisions = policy_revisions(process_env, deadline, workspace, &current.policy)?;
     let checks = complete_list(&current.checks, "check_runs")?;
     let statuses = complete_list(&current.statuses, "statuses")?;
+    let check_evidence = current.check_run_evidence();
     let passed = current
         .required
         .iter()
-        .all(|gate| gate_passed(gate, checks, statuses));
+        .all(|gate| gate_passed(gate, checks, statuses, check_evidence.as_ref()));
     // [ORB-16339] Gates the head has not reported in any state: a fresh head
     // owes them before the provider has queued its first check run.
     let missing: Vec<_> = current
