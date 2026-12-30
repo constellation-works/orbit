@@ -34,6 +34,22 @@ pub(super) const RUNTIME_KINDS: [AttentionKind; 3] = [
     AttentionKind::ClaimStale,
 ];
 
+/// How the reader can call `orbit.drain.claims` in this workspace.
+#[derive(Clone, Copy)]
+pub(super) enum ClaimInspectionAccess {
+    Operator,
+    Resident,
+}
+
+impl ClaimInspectionAccess {
+    fn command_prefix(self) -> &'static str {
+        match self {
+            Self::Operator => "ORBIT_OPERATOR=1 orbit",
+            Self::Resident => "orbit",
+        }
+    }
+}
+
 pub(super) struct RuntimeAttention<'a> {
     pub(super) runtime: &'a Host,
     /// The same runtime as `runtime`, for the run page's failure-root read.
@@ -47,8 +63,7 @@ pub(super) struct RuntimeAttention<'a> {
     /// suppressed as it was when this map held every task.
     terminal_tasks: BTreeSet<String>,
     pub(super) claims: Vec<ClaimInspection>,
-    /// Whether the reader may call `orbit.drain.claims` in this workspace.
-    reads_claims: bool,
+    claim_inspection: Option<ClaimInspectionAccess>,
 }
 
 impl RuntimeAttention<'_> {
@@ -666,14 +681,16 @@ impl RuntimeAttention<'_> {
                     "status".into(),
                 ],
                 also: self
-                    .reads_claims
-                    .then(|| AttentionNext {
+                    .claim_inspection
+                    .map(|access| AttentionNext {
                         summary: "Inspect current claims and their observed phases".into(),
                         tool: Some("orbit.drain.claims".into()),
                         input: Some(claims_input.clone()),
                         command: format!(
-                            "orbit --workspace '{}' tool run orbit.drain.claims --input '{}'",
-                            self.workspace.id, claims_input
+                            "{} --workspace '{}' tool run orbit.drain.claims --input '{}'",
+                            access.command_prefix(),
+                            self.workspace.id,
+                            claims_input
                         ),
                         needs: vec![],
                         also: vec![],
@@ -745,8 +762,8 @@ fn parse_claim_time(time: &str) -> Result<DateTime<Utc>, OrbitError> {
 
 pub(super) fn read_runtime_attention(
     context: &AttentionSourceContext<'_>,
-    operator: bool,
-    reads_claims: bool,
+    reads_runtime: bool,
+    claim_inspection: Option<ClaimInspectionAccess>,
     candidates: &mut AttentionCandidates,
     open_tasks: &SharedOpenTasks,
 ) {
@@ -767,7 +784,7 @@ pub(super) fn read_runtime_attention(
     if kinds.is_empty() {
         return;
     }
-    if !operator {
+    if !reads_runtime {
         candidates.degraded.extend(kinds.into_iter().map(|kind| {
             workspace_degraded(
                 workspace,
@@ -803,7 +820,7 @@ pub(super) fn read_runtime_attention(
             tasks,
             terminal_tasks: BTreeSet::new(),
             claims,
-            reads_claims,
+            claim_inspection,
         })
     })();
     let mut sources = match sources {
