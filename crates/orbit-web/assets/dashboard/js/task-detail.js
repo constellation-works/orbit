@@ -5,11 +5,11 @@ import { absTimeNode, canMutateTask, isSmallViewport, pullRequestLink, refreshTa
 import { lastKnownConsole } from './distributed.js';
 import { buildDeliveryPanel } from './delivery-panel.js';
 import { buildDeliveryWarning } from './delivery-section.js';
-import { currentClaim, deliveryShowsHold, deliveryState } from './delivery-state.js';
+import { canEnd, currentClaim, deliveryShowsHold, deliveryState } from './delivery-state.js';
 import { buildTaskMeta, buildStageStrip } from './task-lifecycle.js';
 import { buildActionsRow } from './task-actions.js';
 import { forgetTaskDetailLoad, taskDetailState } from './task-data.js';
-import { crewOptionsSignature, feedbackSignature } from './task-crew.js';
+import { crewOptionsSignature, feedbackSignature, isOpenTask } from './task-crew.js';
 import { buildExternalRefs } from './task-relations.js';
 import * as taskHistory from './task-history.js';
 import * as taskReadiness from './task-readiness.js';
@@ -28,9 +28,26 @@ export let taskRunLoads = new Map();
 const TASK_RUNS_LIMIT = 20;
 const TASK_RUNS_FRESH_MS = 15000;
 
-export function taskRunsTabActive() {
-  const selected = document.querySelector("#task-detail-body .task-detail")?.tabChoice;
+export function taskRunsTabActive(task = { id: taskState.selectedTaskId }) {
+  const mounted = document.querySelector("#task-detail-body .task-detail");
+  const selected = mounted?.taskIdentity === taskDispatchIdentity(task) && mounted.tabChoice;
   return (selected || rememberedDetailTab) === "runs";
+}
+
+function needsDelivery(task, console) {
+  if (!isOpenTask(task)) return false;
+  const claim = currentClaim(console.claims);
+  if (!claim) return false;
+  const { needs, kind } = deliveryState(claim, {
+    completion: console.completion, hold: task.completion_hold,
+  });
+  if (needs !== "end") return Boolean(needs);
+  return canEnd(claim) || (kind === "withdrawn" && Boolean(claim.handoff?.authority?.settle_command));
+}
+
+function hasEditor(detail) {
+  return detail.dataset.draft || detail.dataset.editing || detail.querySelector("[data-draft], [data-editing]") ||
+    (detail.contains(document.activeElement) && document.activeElement.matches("input, textarea, select, [contenteditable]"));
 }
 
 export function primeTaskRuns(task, payload) {
@@ -50,7 +67,7 @@ export function primeTaskRuns(task, payload) {
     total: failed ? (previous?.total ?? null) : (Number.isFinite(payload.total) ? payload.total : items.length),
     at: failed ? (previous?.at ?? 0) : Date.now(),
   });
-  if (task && taskRunsTabActive()) {
+  if (task && taskRunsTabActive(task)) {
     const node = document.getElementById(`detail-${task.id}-runs`);
     if (node?.dataset.taskIdentity === taskDispatchIdentity(task)) renderTaskRuns(node, task, taskState.paneContext);
   }
@@ -538,7 +555,8 @@ function buildDetailTabs(task, detail, tabs, context) {
   // Closing the pane or changing task or workspace starts a new choice.
   const mounted = document.getElementById(base);
   detail.taskIdentity = taskDispatchIdentity(task);
-  detail.tabChoice = mounted?.taskIdentity === detail.taskIdentity ? mounted.tabChoice : null;
+  const previous = mounted?.taskIdentity === detail.taskIdentity ? mounted : null;
+  detail.tabChoice = previous?.tabChoice || (previous && hasEditor(previous) ? previous.currentTab : null);
   const strip = el("div", { class: "detail-tabs" });
   const list = el("div", { class: "detail-tablist", role: "tablist", "aria-label": "Task detail sections" });
   const buttons = new Map();
@@ -577,6 +595,7 @@ function buildDetailTabs(task, detail, tabs, context) {
     const next = panels.has(name) && available.has(name) ? name : "overview";
     waiting = next === name ? null : name;
     current = next;
+    detail.currentTab = next;
     for (const [key, button] of buttons) {
       const on = key === next;
       button.setAttribute("aria-selected", String(on));
@@ -599,14 +618,8 @@ function buildDetailTabs(task, detail, tabs, context) {
     // Wait for the panel's first successful read, not the stale warning.
     // A late read must neither hide an editor nor undo a deliberate choice.
     if (console && !detail.tabChoice) {
-      const claim = currentClaim(console.claims);
-      const needs = claim && deliveryState(claim, {
-        completion: console.completion, hold: task.completion_hold,
-      }).needs;
-      const editor = document.activeElement;
-      const editing = detail.contains(editor) && editor.matches("input, textarea, select, [contenteditable]");
-      const preferred = needs ? "delivery" : rememberedDetailTab;
-      detail.tabChoice = editing ? current : preferred;
+      const preferred = needsDelivery(task, console) ? "delivery" : rememberedDetailTab;
+      detail.tabChoice = hasEditor(detail) ? current || rememberedDetailTab : preferred;
     }
     const name = detail.tabChoice || rememberedDetailTab;
     if (name !== (waiting || current)) activate(name);
@@ -673,7 +686,10 @@ function buildDetailTabs(task, detail, tabs, context) {
     event.preventDefault();
     choose(next, { focus: true });
   });
-  detail.activateTab = (name, opts) => choose(DETAIL_TAB_NAMES.includes(name) ? name : "overview", opts);
+  detail.activateTab = (name, opts) => {
+    detail.tabChoice = DETAIL_TAB_NAMES.includes(name) ? name : "overview";
+    activate(detail.tabChoice, opts);
+  };
   detail.setTabCount = countController.setTabCount;
   detail.setTabAvailable = (name, on) => {
     const button = buttons.get(name);
