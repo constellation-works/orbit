@@ -342,7 +342,9 @@ gh run view "$run" --json jobs --jq '.jobs[] | select(.name | startswith("Test")
 
 Every job whose name starts with `Test` (`Test build`, the three `Test shard` jobs, `Test extra partition` and the `Test partition` jobs) must read `success`. If any reads `skipped`, or the push run is missing or `cancelled`, the tests did not run on this commit. Start CI by hand on the commit and wait for it, as [Get a completed result for a chosen agent-main SHA](docs/development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) describes for `ci.yml`. A dispatch always takes the full scope. Watch it with `gh run watch <run-id> --exit-status`, then check that its `headSha` is the release commit and that its `Test` jobs all read `success`. If `agent-main` has moved past the release commit, that section pins the commit with a `deploy-candidate/*` ref.
 
-Record the run link and the `Test` results in the candidate row of the step 9a record. Do not start step 10 while any `Test` job is skipped.
+No push runs the Mac checks, so start them by hand on the same commit, through the same section, and wait for both to read `success`: `ci-macos.yml` and `desktop-macos.yml`. The label `mac-ci` on the preparation PR runs them earlier, but on the PR head, not on this commit. Only a completed green run on the exact commit counts, never a skipped one.
+
+Record the run links and the `Test` and Mac results in the candidate row of the step 9a record. Do not start step 10 while any `Test` job or Mac check is skipped.
 
 ### 10. Tag and publish
 

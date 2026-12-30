@@ -82,7 +82,7 @@ Desktop uses the root `clippy.toml` and enforces source ordering with `-D warnin
 | `cargo test --locked --no-default-features --test watcher_notifications` | Polling and notification integration regressions alone, without native webview packages |
 | `cargo run` | Launches the app against your installed `orbit`; build first after `cargo clippy` |
 
-[`desktop.yml`](../../.github/workflows/desktop.yml) runs the same checks on macOS and Linux, including the webview-free watcher regressions. Its separate Linux advisory job checks the committed desktop lockfile without building the native stack.
+[`desktop.yml`](../../.github/workflows/desktop.yml) runs the same checks on Linux, and [`desktop-macos.yml`](../../.github/workflows/desktop-macos.yml) runs them on macOS [when asked](validation-and-ci.md#run-the-mac-checks), including the webview-free watcher regressions. Its separate Linux advisory job checks the committed desktop lockfile without building the native stack.
 
 The workflow triggers on changes to `desktop/`, the workflow itself, `clippy.toml`, `rustfmt.toml`, `deny.toml`, the cargo-deny or download wrappers, or the advisory regression. See [Supply-chain](toolchain.md#supply-chain-cargo-deny) for commands and exceptions.
 

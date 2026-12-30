@@ -233,16 +233,15 @@ Only `Docs guards` runs in `docs` mode (`ci-guardrails.sh --static`: doc links a
 
 ### Branch concurrency and parent checks
 
-Push runs of `ci.yml` share one concurrency group per branch without cancelling the running workflow, as `ci-macos.yml` does. One run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in `full` unless its tree already passed full CI on the PR head, or its delta from a checked `before` commit qualifies for `docs`. Replacing a pending code push therefore cannot let a later Markdown-only delta hide untested code.
+Push runs of `ci.yml` share one concurrency group per branch without cancelling the running workflow. One run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in `full` unless its tree already passed full CI on the PR head, or its delta from a checked `before` commit qualifies for `docs`. Replacing a pending code push therefore cannot let a later Markdown-only delta hide untested code.
 
 Skipped jobs keep their check names and report as skipped, which GitHub required checks treat as passing. Orbit's landing logic pays an owed check only with an explicit `success`, so a skipped owed check keeps landing waiting. Orbit's absent-context repair recognizes this exact scope job when proving a missing required check will report after a branch update.
 
-`ci-macos.yml`, `codeql.yml`, and `ci-cache-seed.yml` run the same `ci-change-scope.sh` classifier. Workflows can set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) to override the parent check required for `docs` pushes.
+`codeql.yml` and `ci-cache-seed.yml` run the same `ci-change-scope.sh` classifier. Workflows can set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) to override the parent check required for `docs` pushes.
 
 | Workflow | `DOCS_BEFORE_CHECKS` | Precedence and event behavior |
 |---|---|---|
 | `ci.yml`, `ci-cache-seed.yml` | Unset (defaults to `Check / Clippy / Test`) | `skip` wins over `docs` on pushes |
-| `ci-macos.yml` | `macOS Clippy (informational)` and `macOS Sandbox` | Every listed check must succeed on `BEFORE`; `docs` overrides `skip`; `workflow_dispatch` always runs builds |
 | `codeql.yml` | `Analyze (actions)`, `Analyze (javascript-typescript)`, `Analyze (rust)` | Every listed check must succeed on `BEFORE`; `docs` overrides `skip`; `schedule` and `workflow_dispatch` always analyze |
 
 An empty mode, or a missing, failed, cancelled, or unfinished parent check, keeps the heavy jobs. `scripts/ci/test-pr-state-workflows.py` tests the classifier against recorded API responses and checks which jobs each mode admits.
@@ -371,9 +370,9 @@ The release runbook ([RB-15](../runbooks/RB-15-release.md)) deploys only an exac
 
 On a busy day, a push to `agent-main` may never finish. Each workflow keeps one running and one pending push run per branch, so a later merge replaces the waiting run and leaves that SHA `cancelled` with no jobs started. Running `gh run rerun` re-enters the same push group and can be replaced again.
 
-Use a manual `workflow_dispatch` instead. Both `ci.yml` and `ci-macos.yml` assign dispatch runs a per-run concurrency group (`run-<run_id>`) with cancellation off, so later `agent-main` pushes never queue behind, replace, or cancel them.
+Use a manual `workflow_dispatch` instead. Both `ci.yml` and `ci-macos.yml` give each dispatch run a concurrency group of its own (`run-<run_id>`), so later `agent-main` pushes never queue behind, replace, or cancel them.
 
-Ordinary push and PR concurrency groups, macOS push volume, required PR checks, and the ruleset stay unchanged. A dispatch run always takes the `full` change scope (covering every crate in `ci.yml`) and runs all macOS and CodeQL jobs rather than skipping for `docs`. A docs-only push whose parent already completed both macOS checks starts no macOS build job; this dispatch is how that SHA gets a macOS result.
+A dispatch run always takes the `full` change scope (covering every crate in `ci.yml`) and runs all macOS and CodeQL jobs rather than skipping for `docs`. No push starts a macOS job, so this dispatch is the only way an `agent-main` SHA gets a [macOS result](validation-and-ci.md#run-the-mac-checks).
 
 Workflow helpers still run from the dispatched ref's `github.sha`, as on push and PR runs.
 
