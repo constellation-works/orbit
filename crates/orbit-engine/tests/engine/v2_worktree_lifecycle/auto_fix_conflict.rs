@@ -174,7 +174,14 @@ fn completion_conflict_follows_only_recorded_auto_fix_pushes() {
             }
 
             host.clear_history("T-REBASE");
+            host.record_history(
+                "T-REBASE",
+                pushed("42", &prepared.run_id, &latest, "earlier-tip"),
+            );
             host.record_history("T-REBASE", first);
+            let mut note = pushed("42", &prepared.run_id, &repair, "retained-tip");
+            note.by = "operator".into();
+            host.record_history("T-REBASE", note);
             host.record_history("T-REBASE", second);
             let outcome = recover(&host, &prepared.run_id, input)
                 .expect("completion recovery admits the host-recorded auto-fix head");
