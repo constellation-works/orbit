@@ -559,6 +559,7 @@ fn operator_reject_archive_and_desktop_end_the_hold_while_refused_writers_stay_r
                 evidence: vec!["execution_summary".into()],
                 expected_run_id: Some(run_id.clone()),
                 expected_head: None,
+                security_review: false,
             },
         },
     };

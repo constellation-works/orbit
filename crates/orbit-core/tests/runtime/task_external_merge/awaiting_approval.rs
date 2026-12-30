@@ -803,6 +803,7 @@ fn a_held_stopped_landing_omits_awaiting_approval_when_cache_is_unavailable() {
             head: head.clone(),
             pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
             reviewer: "codex".into(),
+            security_review: false,
         }),
     ));
     let hold = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT).with_decision(
