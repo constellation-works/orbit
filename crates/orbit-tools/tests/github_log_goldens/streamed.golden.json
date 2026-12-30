@@ -2575,10 +2575,10 @@
     "checkout_evidence_display_truncated": false
   },
   "passing_nextest_block_panics_are_dropped_while_failure_stays": {
-    "log": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[group]Run cargo nextest run\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[endgroup]\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN \n[... 345913 bytes omitted; raise the byte budget for more ...]\n\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ────────────\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ^[[31;1m     Summary^[[0m [ 129.028s] ^[[1m314^[[0m tests run: ^[[1m313^[[0m ^[[32;1mpassed^[[0m, ^[[1m1^[[0m ^[[31;1mfailed^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ##[error]Process completed with exit code 100.\n",
+    "log": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[group]Run cargo nextest run\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[endgroup]\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN \n[... 345913 bytes omitted; raise the byte budget for more ...]\n\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ────────────\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ^[[31;1m     Summary^[[0m [ 129.028s] ^[[1m314^[[0m tests run: ^[[1m313^[[0m ^[[32;1mpassed^[[0m, ^[[1m1^[[0m ^[[31;1mfailed^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ##[error]Process completed with exit code 100.\n\n[... retained nextest failure blocks ...]\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m        FAIL^[[0m [   2.277s] ( 47/314) orbit-cli::task decision_cli::stale_script\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     test decision_cli::stale_script ... FAILED\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     thread 'decision_cli::stale_script' panicked at crates/orbit-cli/tests/task/decision_cli.rs:88:5:\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\n",
     "truncated": true,
     "total_bytes": 346937,
-    "returned_bytes": 1045,
+    "returned_bytes": 1798,
     "source_complete": true,
     "diagnostic_unit": null,
     "failure_regions": {
@@ -2586,13 +2586,21 @@
       "complete": false,
       "command_complete": true,
       "selection_complete": true,
-      "text": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[group]Run cargo nextest run\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[endgroup]\nTest shard 2/3\tUNKNOWN STEP\t[... 345724 command bytes omitted ...]\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m        FAIL^[[0m [   2.277s] ( 47/314) orbit-cli::task decision_cli::stale_script\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     test decision_cli::stale_script ... FAILED\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     thread 'decision_cli::stale_script' panicked at crates/orbit-cli/tests/task/decision_cli.rs:88:5:\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ────────────\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ^[[31;1m     Summary^[[0m [ 129.028s] ^[[1m314^[[0m tests run: ^[[1m313^[[0m ^[[32;1mpassed^[[0m, ^[[1m1^[[0m ^[[31;1mfailed^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ##[error]Process completed with exit code 100.\n",
-      "returned_bytes": 1280,
+      "text": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m        FAIL^[[0m [   2.277s] ( 47/314) orbit-cli::task decision_cli::stale_script\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     test decision_cli::stale_script ... FAILED\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     thread 'decision_cli::stale_script' panicked at crates/orbit-cli/tests/task/decision_cli.rs:88:5:\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\n",
+      "returned_bytes": 710,
       "command_bytes": 346937,
-      "retained_source_bytes": 1213,
-      "omitted_bytes": 345724,
+      "retained_source_bytes": 710,
+      "omitted_bytes": 346227,
       "assertion_payload_omitted_bytes": 0,
-      "failure_anchor_count": 4
+      "failure_anchor_count": 1,
+      "byte_ranges": [
+        {
+          "start_byte": 345866,
+          "end_byte": 346576,
+          "retained_source_bytes": 710,
+          "omitted_bytes": 0
+        }
+      ]
     },
     "checkout_commits": [],
     "checkout_evidence": [],
@@ -2602,10 +2610,10 @@
     "checkout_evidence_display_truncated": false
   },
   "passing_nextest_block_after_fail_is_not_reopened": {
-    "log": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[group]Run cargo nextest run\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[endgroup]\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN \n[... 345860 bytes omitted; raise the byte budget for more ...]\n panicked at tests/expected.rs:10:5:\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:15Z     assertion failed: intentional panic after failure\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ────────────\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ^[[31;1m     Summary^[[0m [ 129.028s] ^[[1m314^[[0m tests run: ^[[1m313^[[0m ^[[32;1mpassed^[[0m, ^[[1m1^[[0m ^[[31;1mfailed^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ##[error]Process completed with exit code 100.\n",
+    "log": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[group]Run cargo nextest run\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[endgroup]\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:00Z ^[[32;1m        PASS^[[0m [   0.001s] (  1/314) suite filler_test\nTest shard 2/3\tUNKNOWN \n[... 345860 bytes omitted; raise the byte budget for more ...]\n panicked at tests/expected.rs:10:5:\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:15Z     assertion failed: intentional panic after failure\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ────────────\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ^[[31;1m     Summary^[[0m [ 129.028s] ^[[1m314^[[0m tests run: ^[[1m313^[[0m ^[[32;1mpassed^[[0m, ^[[1m1^[[0m ^[[31;1mfailed^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ##[error]Process completed with exit code 100.\n\n[... retained nextest failure blocks ...]\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m        FAIL^[[0m [   2.277s] ( 47/314) orbit-cli::task decision_cli::stale_script\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     test decision_cli::stale_script ... FAILED\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     thread 'decision_cli::stale_script' panicked at crates/orbit-cli/tests/task/decision_cli.rs:88:5:\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\n",
     "truncated": true,
     "total_bytes": 346884,
-    "returned_bytes": 1075,
+    "returned_bytes": 1828,
     "source_complete": true,
     "diagnostic_unit": null,
     "failure_regions": {
@@ -2613,13 +2621,21 @@
       "complete": false,
       "command_complete": true,
       "selection_complete": true,
-      "text": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[group]Run cargo nextest run\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:29:42Z ##[endgroup]\nTest shard 2/3\tUNKNOWN STEP\t[... 345000 command bytes omitted ...]\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m        FAIL^[[0m [   2.277s] ( 47/314) orbit-cli::task decision_cli::stale_script\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     test decision_cli::stale_script ... FAILED\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     thread 'decision_cli::stale_script' panicked at crates/orbit-cli/tests/task/decision_cli.rs:88:5:\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:15Z ^[[32;1m        PASS^[[0m [   0.012s] ( 48/314) orbit-cli::tool expected_panic_after_fail\nTest shard 2/3\tUNKNOWN STEP\t[... 618 command bytes omitted ...]\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ^[[31;1m     Summary^[[0m [ 129.028s] ^[[1m314^[[0m tests run: ^[[1m313^[[0m ^[[32;1mpassed^[[0m, ^[[1m1^[[0m ^[[31;1mfailed^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:31:51Z ##[error]Process completed with exit code 100.\n",
-      "returned_bytes": 1397,
+      "text": "Test shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m        FAIL^[[0m [   2.277s] ( 47/314) orbit-cli::task decision_cli::stale_script\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstdout^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     test decision_cli::stale_script ... FAILED\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z ^[[31;1m ^[[0m ^[[31;1mstderr^[[0m ^[[31;1m───^[[0m\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     thread 'decision_cli::stale_script' panicked at crates/orbit-cli/tests/task/decision_cli.rs:88:5:\nTest shard 2/3\tUNKNOWN STEP\t2026-12-29T22:30:14Z     assertion `left == right` failed: stale warning missing\n",
+      "returned_bytes": 710,
       "command_bytes": 346884,
-      "retained_source_bytes": 1266,
-      "omitted_bytes": 345618,
+      "retained_source_bytes": 710,
+      "omitted_bytes": 346174,
       "assertion_payload_omitted_bytes": 0,
-      "failure_anchor_count": 4
+      "failure_anchor_count": 1,
+      "byte_ranges": [
+        {
+          "start_byte": 345142,
+          "end_byte": 345852,
+          "retained_source_bytes": 710,
+          "omitted_bytes": 0
+        }
+      ]
     },
     "checkout_commits": [],
     "checkout_evidence": [],
@@ -2679,6 +2695,88 @@
     "checkout_evidence": [],
     "checkout_evidence_complete": true,
     "checkout_evidence_scanned_bytes": 300201,
+    "checkout_evidence_source_truncated": false,
+    "checkout_evidence_display_truncated": false
+  },
+  "mixed_nextest_statuses_keep_only_failure_ranges": {
+    "log": "CI\tTests\t2026-12-30T20:15:00Z ##[group]Run cargo nextest run\nCI\tTests\t2026-12-30T20:15:00Z ##[endgroup]\nCI\tTests\t2026-12-30T20:15:00Z         FAIL [ 0.010s] (1/3) suite first_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: first failure payload\nCI\tTests\t2026-12-30T20:15:00Z ^[[32;1m        PASS^[[0m [ 0.020s] (2/3) suite expected_panic\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     thread 'expected_panic' panicked at tests/sample.rs:8:1:\nCI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.030s] (3/3) suite second_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: second failure payload\nCI\tTests\t2026-12-30T20:15:00Z ^[[31;1m     Summary^[[0m [ 0.060s] 3 tests run: 1 passed, 2 failed\nCI\tTests\t2026-12-30T20:15:00Z ##[error]Process completed with exit code 100.\n",
+    "truncated": false,
+    "total_bytes": 931,
+    "returned_bytes": 931,
+    "source_complete": true,
+    "diagnostic_unit": "CI\tTests\t2026-12-30T20:15:00Z ##[group]Run cargo nextest run\nCI\tTests\t2026-12-30T20:15:00Z ##[endgroup]\nCI\tTests\t2026-12-30T20:15:00Z         FAIL [ 0.010s] (1/3) suite first_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: first failure payload\nCI\tTests\t2026-12-30T20:15:00Z ^[[32;1m        PASS^[[0m [ 0.020s] (2/3) suite expected_panic\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     thread 'expected_panic' panicked at tests/sample.rs:8:1:\nCI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.030s] (3/3) suite second_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: second failure payload\nCI\tTests\t2026-12-30T20:15:00Z ^[[31;1m     Summary^[[0m [ 0.060s] 3 tests run: 1 passed, 2 failed\nCI\tTests\t2026-12-30T20:15:00Z ##[error]Process completed with exit code 100.\n",
+    "failure_regions": {
+      "kind": "runner_failure_regions",
+      "complete": false,
+      "command_complete": true,
+      "selection_complete": true,
+      "text": "CI\tTests\t2026-12-30T20:15:00Z         FAIL [ 0.010s] (1/3) suite first_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: first failure payload\nCI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.030s] (3/3) suite second_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: second failure payload\n",
+      "returned_bytes": 419,
+      "command_bytes": 931,
+      "retained_source_bytes": 419,
+      "omitted_bytes": 512,
+      "assertion_payload_omitted_bytes": 0,
+      "failure_anchor_count": 2,
+      "byte_ranges": [
+        {
+          "start_byte": 104,
+          "end_byte": 306,
+          "retained_source_bytes": 202,
+          "omitted_bytes": 0
+        },
+        {
+          "start_byte": 539,
+          "end_byte": 756,
+          "retained_source_bytes": 217,
+          "omitted_bytes": 0
+        }
+      ]
+    },
+    "checkout_commits": [],
+    "checkout_evidence": [],
+    "checkout_evidence_complete": true,
+    "checkout_evidence_scanned_bytes": 931,
+    "checkout_evidence_source_truncated": false,
+    "checkout_evidence_display_truncated": false
+  },
+  "caret_nextest_failures_without_a_completed_command": {
+    "log": "CI\tTests\t2026-12-30T20:15:00Z nextest job output\nCI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.010s] (1/3) suite first_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: first failure payload\nCI\tTests\t2026-12-30T20:15:00Z         PASS [ 0.020s] (2/3) suite expected_panic\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     thread 'expected_panic' panicked at tests/sample.rs:8:1:\nCI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.030s] (3/3) suite second_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: second failure payload\nCI\tTests\t2026-12-30T20:15:00Z ^[[31;1m     Summary^[[0m [ 0.060s] 3 tests run: 1 passed, 2 failed\n",
+    "truncated": false,
+    "total_bytes": 799,
+    "returned_bytes": 799,
+    "source_complete": true,
+    "diagnostic_unit": null,
+    "failure_regions": {
+      "kind": "runner_failure_regions",
+      "complete": false,
+      "command_complete": false,
+      "selection_complete": true,
+      "text": "CI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.010s] (1/3) suite first_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: first failure payload\nCI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.030s] (3/3) suite second_failure\nCI\tTests\t2026-12-30T20:15:00Z   stderr ───\nCI\tTests\t2026-12-30T20:15:00Z     assertion failed: second failure payload\n",
+      "returned_bytes": 432,
+      "command_bytes": 799,
+      "retained_source_bytes": 432,
+      "omitted_bytes": 367,
+      "assertion_payload_omitted_bytes": 0,
+      "failure_anchor_count": 2,
+      "byte_ranges": [
+        {
+          "start_byte": 49,
+          "end_byte": 264,
+          "retained_source_bytes": 215,
+          "omitted_bytes": 0
+        },
+        {
+          "start_byte": 484,
+          "end_byte": 701,
+          "retained_source_bytes": 217,
+          "omitted_bytes": 0
+        }
+      ]
+    },
+    "checkout_commits": [],
+    "checkout_evidence": [],
+    "checkout_evidence_complete": true,
+    "checkout_evidence_scanned_bytes": 799,
     "checkout_evidence_source_truncated": false,
     "checkout_evidence_display_truncated": false
   }

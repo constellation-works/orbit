@@ -3840,5 +3840,43 @@
       7,
       4096
     ]
+  },
+  {
+    "name": "mixed_nextest_statuses_keep_only_failure_ranges",
+    "parts": [
+      "CI\tTests\t2026-12-30T20:15:00Z ##[group]Run cargo nextest run\n",
+      "CI\tTests\t2026-12-30T20:15:00Z ##[endgroup]\n",
+      "CI\tTests\t2026-12-30T20:15:00Z         FAIL [ 0.010s] (1/3) suite first_failure\n",
+      "CI\tTests\t2026-12-30T20:15:00Z   stderr ───\n",
+      "CI\tTests\t2026-12-30T20:15:00Z     assertion failed: first failure payload\n",
+      "CI\tTests\t2026-12-30T20:15:00Z ^[[32;1m        PASS^[[0m [ 0.020s] (2/3) suite expected_panic\n",
+      "CI\tTests\t2026-12-30T20:15:00Z   stderr ───\n",
+      "CI\tTests\t2026-12-30T20:15:00Z     thread 'expected_panic' panicked at tests/sample.rs:8:1:\n",
+      "CI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.030s] (3/3) suite second_failure\n",
+      "CI\tTests\t2026-12-30T20:15:00Z   stderr ───\n",
+      "CI\tTests\t2026-12-30T20:15:00Z     assertion failed: second failure payload\n",
+      "CI\tTests\t2026-12-30T20:15:00Z ^[[31;1m     Summary^[[0m [ 0.060s] 3 tests run: 1 passed, 2 failed\n",
+      "CI\tTests\t2026-12-30T20:15:00Z ##[error]Process completed with exit code 100.\n"
+    ],
+    "max_bytes": 4096,
+    "max_evidence_lines": 40
+  },
+  {
+    "name": "caret_nextest_failures_without_a_completed_command",
+    "parts": [
+      "CI\tTests\t2026-12-30T20:15:00Z nextest job output\n",
+      "CI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.010s] (1/3) suite first_failure\n",
+      "CI\tTests\t2026-12-30T20:15:00Z   stderr ───\n",
+      "CI\tTests\t2026-12-30T20:15:00Z     assertion failed: first failure payload\n",
+      "CI\tTests\t2026-12-30T20:15:00Z \u001b[32;1m        PASS\u001b[0m [ 0.020s] (2/3) suite expected_panic\n",
+      "CI\tTests\t2026-12-30T20:15:00Z   stderr ───\n",
+      "CI\tTests\t2026-12-30T20:15:00Z     thread 'expected_panic' panicked at tests/sample.rs:8:1:\n",
+      "CI\tTests\t2026-12-30T20:15:00Z ^[[31;1m        FAIL^[[0m [ 0.030s] (3/3) suite second_failure\n",
+      "CI\tTests\t2026-12-30T20:15:00Z   stderr ───\n",
+      "CI\tTests\t2026-12-30T20:15:00Z     assertion failed: second failure payload\n",
+      "CI\tTests\t2026-12-30T20:15:00Z ^[[31;1m     Summary^[[0m [ 0.060s] 3 tests run: 1 passed, 2 failed\n"
+    ],
+    "max_bytes": 4096,
+    "max_evidence_lines": 40
   }
 ]
