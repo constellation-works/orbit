@@ -125,7 +125,7 @@ A host callback for recovery may record or settle a recovery. It must not start 
 
 ## Selecting a resume route
 
-Resume planning stays in Core, in [`plan.rs`](../../../crates/orbit-core/src/app/run/resume/plan.rs), [`submit.rs`](../../../crates/orbit-core/src/app/run/resume/submit.rs) and [`completion_repair.rs`](../../../crates/orbit-core/src/app/run/resume/completion_repair.rs). The first matching row applies. A failed prerequisite ends the request and never falls through to the next row.
+Resume planning stays in Core, in [`plan/planning.rs`](../../../crates/orbit-core/src/app/run/resume/plan/planning.rs), [`submit.rs`](../../../crates/orbit-core/src/app/run/resume/submit.rs) and [`completion_repair.rs`](../../../crates/orbit-core/src/app/run/resume/completion_repair.rs). The first matching row applies. A failed prerequisite ends the request and never falls through to the next row.
 
 | Request and source | Route | Required behavior |
 | --- | --- | --- |
