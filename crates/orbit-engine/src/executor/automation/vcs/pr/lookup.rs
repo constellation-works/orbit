@@ -115,10 +115,10 @@ impl ReadView<'_> {
         expected_branch: &str,
     ) -> Result<Prior, OrbitError> {
         let pr = self.status(StatusQuery {
-            owed_hosted_checks: &[],
             workspace,
             number,
             deadline_ms: None,
+            owed_hosted_checks: &[],
             final_pass: false,
         })?;
         let state = pr.state.unwrap_or_default();

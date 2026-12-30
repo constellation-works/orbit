@@ -53,10 +53,10 @@ fn read_pr_status_with_deadline<H: HostEnvironment + ?Sized>(
     final_pass: bool,
 ) -> Result<PullRequestStatus, OrbitError> {
     read_view(host).status(StatusQuery {
-        owed_hosted_checks: &[],
         workspace: workspace_path,
         number: pr_number,
         deadline_ms,
+        owed_hosted_checks: &[],
         final_pass,
     })
 }

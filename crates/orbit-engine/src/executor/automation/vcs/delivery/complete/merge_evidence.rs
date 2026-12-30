@@ -152,10 +152,10 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
             ));
         }
         let status = scope.observation.pull_requests.status(StatusQuery {
-            owed_hosted_checks: &[],
             workspace: scope.workspace(),
             number: scope.pr_number,
             deadline_ms: Some(self.budget.deadline_ms),
+            owed_hosted_checks: &[],
             final_pass: true,
         })?;
         if status.number_selector != previous.number_selector || status.url != previous.url {

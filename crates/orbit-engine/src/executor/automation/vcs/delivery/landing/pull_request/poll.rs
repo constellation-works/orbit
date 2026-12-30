@@ -281,8 +281,8 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         read_view(self.host).status(StatusQuery {
             workspace: &self.workspace,
             number: &self.pr_number,
-            owed_hosted_checks: &self.context.owed_hosted_checks,
             deadline_ms: (self.max_wait_seconds > 0).then_some(self.deadline_ms),
+            owed_hosted_checks: &self.context.owed_hosted_checks,
             final_pass,
         })
     }

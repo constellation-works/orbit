@@ -276,10 +276,10 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             .observation
             .pull_requests
             .status(StatusQuery {
-                owed_hosted_checks: &landing_owed_hosted_checks(scope.input),
                 workspace: scope.workspace(),
                 number: scope.pr_number,
                 deadline_ms,
+                owed_hosted_checks: &landing_owed_hosted_checks(scope.input),
                 final_pass,
             })
             .map_err(|error| self.context().observation_error(error))
