@@ -10,16 +10,18 @@ use orbit_core::app::doctor::{
     WorkspaceDoctorStatus, attention_workspace_doctor, doctor_report_probes,
 };
 use orbit_core::app::routine::RoutineStatusReport;
-use orbit_core::runtime::Run;
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
+use orbit_core::runtime::{Run, WorkspaceRuntimeBinding};
 use orbit_exec::browser_kit::KitLayout;
 use orbit_types::identity::CrewEnvVar;
 use orbit_types::tool::{
     ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionHealthCheck,
     McpCapability, ToolSessionContext,
 };
+use orbit_types::workflow::ShipMode;
+use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -125,17 +127,18 @@ impl WorkspaceCatalog for DoctoredWorkspace {
         )?;
         Ok(Some(
             rows.into_iter()
-                .filter(|row| {
-                    matches!(
-                        row.status,
-                        WorkspaceDoctorStatus::Error | WorkspaceDoctorStatus::Warning
-                    )
-                })
-                .map(|row| AttentionHealthCheck {
-                    check: row.check_name,
-                    status: "warning".into(),
-                    message: row.message,
-                    remediation: row.remediation,
+                .filter_map(|row| {
+                    let status = match row.status {
+                        WorkspaceDoctorStatus::Error => "error",
+                        WorkspaceDoctorStatus::Warning => "warning",
+                        _ => return None,
+                    };
+                    Some(AttentionHealthCheck {
+                        check: row.check_name,
+                        status: status.into(),
+                        message: row.message,
+                        remediation: row.remediation,
+                    })
                 })
                 .collect(),
         ))
@@ -286,6 +289,186 @@ fn attention_host_health_scans_no_store_history_however_many_partitions() {
         (attention_few, attention_many),
         (0, 0),
         "the attention read's host health makes no store-history scan"
+    );
+}
+
+#[test]
+fn doctor_and_attention_treat_owner_run_review_as_expected_on_replicas() {
+    if !super::dispatch_admission::isolated(
+        "attention_host_health::doctor_and_attention_treat_owner_run_review_as_expected_on_replicas",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let repo = root.path().join("repo");
+    let global = root.path().join("home/.orbit");
+    let orbit = repo.join(".orbit");
+    let definitions = orbit.join("auto_tasks");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&definitions).unwrap();
+    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
+    for args in [
+        &["init", "--initial-branch=main"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "Baseline",
+        ],
+    ] {
+        let git = crate::git_test_support::run(&repo, args).unwrap();
+        assert!(git.success, "{}", git.stderr);
+    }
+    let write_definition = |name: &str, branch: &str, owner: Option<&str>| {
+        let owner = owner
+            .map(|machine| format!("    owner_machine: {machine}\n"))
+            .unwrap_or_default();
+        std::fs::write(
+            definitions.join(format!("{name}.yaml")),
+            format!(
+                "schemaVersion: 1
+name: {name}
+enabled: true
+schedule:
+  deliveries_landed:
+    branch: {branch}
+    threshold: 1
+    max_wait_minutes: 60
+    coverage: landed_code_review_v1
+{owner}template:
+  title: Review delivered code
+"
+            ),
+        )
+        .unwrap();
+    };
+    write_definition("delivery-code-review", "main", None);
+
+    let open = |role, local_machine: &str| {
+        let workspace_id = "ws_review_replica".to_string();
+        let runtime = orbit_core::composition::from_roots_with_binding(
+            &global,
+            &orbit,
+            WorkspaceRuntimeBinding {
+                logical_workspace_id: workspace_id.clone(),
+                task_partition_id: workspace_id,
+                owner_machine_id: Some("hm_owner".into()),
+                checkout_role: Some(role),
+                repo_root: repo.clone(),
+                ship_mode: ShipMode::Local,
+                base_branch: Some("main".into()),
+            },
+        )
+        .unwrap();
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(local_machine.into()))
+    };
+    let inspect = |runtime: &Run, check| {
+        doctor_report_probes()
+            .find(|probe| probe.name == check)
+            .unwrap()
+            .run(runtime, runtime.base().env(), false, &NoHost)
+            .remove(0)
+    };
+    let attention = |runtime: Run| {
+        let catalog = Arc::new(DoctoredWorkspace {
+            target: FederatedWorkspaceTarget {
+                workspace_id: runtime.base().workspace_id().unwrap(),
+                name: runtime.base().workspace_label(),
+                repo_root: repo.clone(),
+            },
+            runtime: runtime.clone(),
+            doctor_reads: AtomicUsize::new(0),
+            host: Box::new(NoHost),
+        });
+        let (response, _) = attention_host_health(&orbit_core::runtime::with_workspace_catalog(
+            runtime, catalog,
+        ));
+        assert_eq!(response["degraded"], json!([]), "{response}");
+        response
+    };
+
+    let replica = open(WorkspaceCheckoutRole::Replica, "hm_replica");
+    let review = inspect(&replica, "review");
+    assert_eq!(review.status, WorkspaceDoctorStatus::Ok, "{review:?}");
+    assert!(review.message.contains("hm_owner"), "{review:?}");
+    assert!(review.remediation.is_none(), "{review:?}");
+    let consumers = inspect(&replica, "automation-consumers");
+    assert_eq!(consumers.status, WorkspaceDoctorStatus::Ok, "{consumers:?}");
+
+    // A different definition can still generate an ownership warning on the replica.
+    write_definition("other-consumer", "main", Some("hm_elsewhere"));
+    let consumers = inspect(&replica, "automation-consumers");
+    assert_eq!(
+        consumers.status,
+        WorkspaceDoctorStatus::Warning,
+        "{consumers:?}"
+    );
+    assert!(
+        consumers.message.contains("other-consumer"),
+        "{consumers:?}"
+    );
+    assert!(
+        !consumers.message.contains("delivery-code-review"),
+        "{consumers:?}"
+    );
+    let response = attention(replica.clone());
+    let details = &response["items"][0]["detail"];
+    let checks = details["checks"].as_array().unwrap();
+    assert!(
+        checks
+            .iter()
+            .any(|check| check["check"] == "automation-consumers"),
+        "{response}"
+    );
+    assert!(
+        checks.iter().all(|check| check["check"] != "review"),
+        "{response}"
+    );
+    assert_eq!(details["work_stopped"], false, "{response}");
+
+    let conflicting = orbit_core::runtime::with_coordination_write_owner(
+        replica.clone(),
+        Some("hm_conflicting".into()),
+    );
+    let review = inspect(&conflicting, "review");
+    assert_eq!(review.status, WorkspaceDoctorStatus::Error, "{review:?}");
+    assert!(
+        review.message.contains("ownership_unresolved"),
+        "{review:?}"
+    );
+    let consumers = inspect(&conflicting, "automation-consumers");
+    assert!(
+        consumers.message.contains("delivery-code-review"),
+        "{consumers:?}"
+    );
+
+    write_definition("delivery-code-review", "main", Some("hm_elsewhere"));
+    let review = inspect(&replica, "review");
+    assert_eq!(review.status, WorkspaceDoctorStatus::Error, "{review:?}");
+    assert!(review.message.contains("owned_elsewhere"), "{review:?}");
+    let consumers = inspect(&replica, "automation-consumers");
+    assert!(
+        consumers.message.contains("delivery-code-review"),
+        "{consumers:?}"
+    );
+
+    write_definition("delivery-code-review", "missing", None);
+    let owner = open(WorkspaceCheckoutRole::Owner, "hm_owner");
+    let review = inspect(&owner, "review");
+    assert_eq!(review.status, WorkspaceDoctorStatus::Error, "{review:?}");
+    let consumers = inspect(&owner, "automation-consumers");
+    assert!(
+        consumers.message.contains("delivery-code-review"),
+        "{consumers:?}"
+    );
+    let response = attention(owner);
+    assert_eq!(
+        response["items"][0]["detail"]["work_stopped"], true,
+        "{response}"
     );
 }
 

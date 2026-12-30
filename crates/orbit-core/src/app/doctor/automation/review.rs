@@ -18,11 +18,12 @@ use crate::runtime::Run;
 /// while every other surface looks healthy, so that is an error, not a
 /// warning: before-PR or before-landing review on a local-only ship
 /// workspace [ORB-14168], either without a resolvable crew, or an after-landing
-/// consumer that is missing, owned by another machine, wedged, stalled, held
+/// consumer that is missing, has an ownership problem, is wedged, stalled, held
 /// for an operator, watching a branch that does not resolve, naming a crew
 /// that does not, or trailing `origin/<branch>` past the batch's
 /// `max_wait_minutes`. The trail is the remote-tracking ref already in the
-/// checkout; this check does not fetch.
+/// checkout; this check does not fetch. A replica with matching registered
+/// ownership expects the after-landing consumer to run on the owner.
 pub(in crate::app::doctor) fn doctor_check_review(runtime: &Run) -> WorkspaceDoctorResult {
     const CHECK: &str = "review";
     let switches = match review_switches(runtime, chrono::Utc::now()) {
