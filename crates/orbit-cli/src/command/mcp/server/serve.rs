@@ -22,7 +22,7 @@ use crate::command::mcp::claimed_owner::ClaimedOwnerBridge;
 ///
 /// `pub(crate)` and re-exported through `command::mcp` so the CLI path in
 /// `command/tool/run.rs`, `command/operation/registry.rs`'s task-artifact
-/// routing and `command/operation/spec.rs`'s registry-derived task verbs share
+/// routing and `command/operation/spec/declare.rs`'s registry-derived task verbs share
 /// this single list instead of keeping a second one that can drift
 /// [ORB-12263].
 pub(crate) const ID_RESOLVED_WORKSPACE_TOOLS: &[&str] =
