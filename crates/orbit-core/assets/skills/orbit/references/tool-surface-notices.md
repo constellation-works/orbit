@@ -115,6 +115,11 @@ orchestrator- or agent-authored notice, and a managed agent (a resident cycle
 included) may close only its own task's notices. A notice that is already closed
 or expired comes back unchanged with `already_inactive: true`.
 
+An operator-authorized MCP session serves `orbit_notice_list`, `orbit_notice_show`
+and `orbit_notice_close` by default; `orbit_notice_post` stays in the `notice`
+toolset. The close is recorded with the operator as its closer, and `show`
+returns it in the history with that poster class.
+
 A notice whose linked task reaches `done` closes itself. `orbit.notice.list`
 filters by `status` (`open` by default, `closed`, `expired` or `all`),
 `include_global`, `scope`, `kind`, `linked_task`, `author_class`, `host` and

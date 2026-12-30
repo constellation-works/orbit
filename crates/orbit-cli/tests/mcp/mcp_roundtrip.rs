@@ -1392,13 +1392,14 @@ fn agents_show_missing_row_names_scorecard_and_window_recovery() {
 
 #[test]
 fn opt_in_toolsets_are_withheld_by_default_and_restored_by_flag_or_config() {
-    const OPT_IN: [(&str, &str); 6] = [
+    // `orbit_notice_list` is not here: the operator role grants it by default
+    // (`McpRole::tools`), so only the rest of the notice toolset stays opt-in.
+    const OPT_IN: [(&str, &str); 5] = [
         ("orbit_experiment_list", "experiments"),
         ("orbit_agents_scorecard", "analytics"),
         ("orbit_agents_show", "analytics"),
         ("orbit_decision_digest", "decision-channel"),
         ("orbit_notice_post", "notice"),
-        ("orbit_notice_list", "notice"),
     ];
     let ws = McpWorkspace::init();
     for (case, args) in [
