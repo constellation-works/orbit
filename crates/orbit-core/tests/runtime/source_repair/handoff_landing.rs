@@ -1373,7 +1373,7 @@ fn a_stopped_completion_settles_only_on_a_provable_merged_head() {
             "when-skipped landing_push" => skip_landing_push(&mut f),
             "beyond its review" => {
                 head = commit_file(&checkout, "review-fix.txt", "fix\n", "Reviewer fix");
-                record_review_certificate(&f, &head, |_, _| {});
+                record_review_certificate(&f, &f.repo, &head, |_, _| {});
             }
             _ => {
                 head = refresh_from_advanced_base(&f, &checkout);
@@ -1639,7 +1639,7 @@ fn replacement_settlement_reads_owed_checks() {
         if case == "auto-fix" {
             published_owner::record_auto_fix_push(&f, "system", &f.head, &head, &f.source.run_id);
         } else {
-            record_review_certificate(&f, &head, |_, _| {});
+            record_review_certificate(&f, &f.repo, &head, |_, _| {});
         }
         let mut criterion =
             json!({"criterion": 1, "status": "partial", "reason": "checks", "owed_to": kind});
@@ -1678,6 +1678,127 @@ fn replacement_settlement_reads_owed_checks() {
         assert_eq!(met.len(), 1, "{case} {kind}");
         let note: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
         assert_eq!(note["criteria"][0]["owed_to"], kind);
+    }
+}
+
+/// A reviewed replacement the owner checkout has never held: it was committed
+/// elsewhere, and the forge serves it only from the pull request's retained ref.
+/// The explicit settle fetches it before it judges the check-owed criterion.
+fn replacement_settlement_fetches_the_reviewed_head() {
+    for case in [
+        "passing",
+        "failed checks",
+        "missing checks",
+        "unserved head",
+        "unauthenticated review",
+        "exact head",
+    ] {
+        let (mut f, _) = stopped_review_publication();
+        let origin = git(&f.repo, &["ls-remote", "--get-url", "origin"]);
+        let reviewer = f._root.path().join("reviewer");
+        let clone = reviewer.to_str().unwrap();
+        git(
+            &f.repo,
+            &["clone", "-q", "--branch", &f.branch, &origin, clone],
+        );
+        git(&reviewer, &["config", "user.name", "Reviewer"]);
+        git(&reviewer, &["config", "user.email", "reviewer@example.com"]);
+        git(&reviewer, &["config", "maintenance.auto", "false"]);
+        let reviewed = if case == "exact head" {
+            commit_file(&reviewer, "unmerged.txt", "unmerged\n", "Reviewed later")
+        } else {
+            resolve_conflict(&f, &reviewer)
+        };
+        if case != "unserved head" {
+            git(
+                &reviewer,
+                &["push", "-q", "origin", "HEAD:refs/pull/17/head"],
+            );
+        }
+        record_review_certificate(&f, &reviewer, &reviewed, |_, ledger| {
+            if case == "unauthenticated review" {
+                ledger.attempts[0].run_id = "other-run".into();
+            }
+        });
+        let report = json!({"run_id": f.source.run_id, "criteria": [
+            {"criterion": 1, "status": "partial", "reason": "checks",
+                "owed_to": "required_checks"},
+        ]});
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
+                        )
+                        .with_note(Some(report.to_string())),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let (merged_head, merge) = if case == "exact head" {
+            (f.head.clone(), squash_onto_main(&f.repo, &f.head))
+        } else {
+            let merge = squash_onto_main(&reviewer, &reviewed);
+            (reviewed.clone(), merge)
+        };
+        git(&f.repo, &["fetch", "-q", "origin"]);
+        let held = crate::git_test_support::command()
+            .current_dir(&f.repo)
+            .args(["cat-file", "-e", &format!("{reviewed}^{{commit}}")])
+            .output()
+            .unwrap();
+        assert!(
+            !held.status.success(),
+            "{case}: the owner must lack the reviewed head before the settle"
+        );
+        let forge = install_forge(&mut f);
+        forge.set_head(&merged_head);
+        forge.merge();
+        forge.state().merged.as_mut().unwrap().merge_commit = merge;
+        match case {
+            "failed checks" => {
+                let mut state = forge.state();
+                let checks = state.merged_checks.as_mut().unwrap();
+                checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks);
+            }
+            "missing checks" => forge.state().merged_checks = None,
+            _ => {}
+        }
+
+        let outcome = settle(&f);
+        let met: Vec<_> = history(&f)
+            .into_iter()
+            .filter(|entry| {
+                entry.event == orbit_types::workflow::UNMET_CRITERIA_MET_BY_PIPELINE_EVENT
+            })
+            .collect();
+        if case == "passing" {
+            outcome.expect("the pull request serves the reviewed head");
+            assert_status(&f, TaskStatus::Done, case);
+            assert_eq!(met.len(), 1, "{case}");
+            let note: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
+            assert_eq!(note["criteria"][0]["owed_to"], "required_checks");
+            continue;
+        }
+        let reason = outcome.expect_err(case).to_string();
+        // An unauthenticated review never gets past the hold, and neither does
+        // an exact-head merge, whose checks are not read.
+        let expected = match case {
+            "failed checks" | "missing checks" => "required checks lack passing proof",
+            "unserved head" => "could not be verified",
+            _ => "handed off",
+        };
+        assert!(reason.contains(expected), "{case}: {reason}");
+        assert_status(&f, TaskStatus::Review, case);
+        assert!(met.is_empty(), "{case}: the criterion stays open");
+        if case == "exact head" {
+            assert_eq!(forge.state().check_reads, 0, "{case}");
+        }
     }
 }
 
@@ -1760,7 +1881,7 @@ fn a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review() {
             let run_id = &f.source.run_id;
             published_owner::record_auto_fix_push(&f, "system", &f.head, &head, run_id);
         } else {
-            record_review_certificate(&f, &head, |cert, ledger| match case {
+            record_review_certificate(&f, &f.repo, &head, |cert, ledger| match case {
                 "run" => ledger.attempts[0].run_id = "other-run".into(),
                 "repository" => cert.repository = "other/repository".into(),
                 "base" => cert.base.commit.clone_from(&f.head),
@@ -1927,8 +2048,10 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
     assert_status(&f, TaskStatus::Done, "operator close");
 }
 
+/// `objects` is a repository that holds `reviewed_head`; the owner's may not.
 fn record_review_certificate(
     fx: &Fixture,
+    objects: &Path,
     reviewed_head: &str,
     change: impl FnOnce(&mut ReviewCertificate, &mut orbit_types::workflow::ReviewLedger),
 ) {
@@ -1942,7 +2065,7 @@ fn record_review_certificate(
     .unwrap();
     let base_tree = git(&fx.repo, &["rev-parse", &format!("{base_commit}^{{tree}}")]);
     let head_tree = git(
-        &fx.repo,
+        objects,
         &["rev-parse", &format!("{reviewed_head}^{{tree}}")],
     );
     use orbit_types::workflow::{ReviewAttempt, ReviewAttemptState, ReviewLedger};
@@ -2250,7 +2373,7 @@ fn an_interrupted_publication_refreshed_clean_lands_through_land() {
     for state in [JobRunState::Interrupted, JobRunState::Held] {
         let (mut f, checkout) = stopped_waiting_publication(state);
         // The settled review covers the published head; the refresh keeps it.
-        record_review_certificate(&f, &f.head, |_, _| {});
+        record_review_certificate(&f, &f.repo, &f.head, |_, _| {});
         let refreshed = refresh_from_advanced_base(&f, &checkout);
         assert_ne!(refreshed, f.head);
         push_branch(&f, &checkout);
@@ -2268,7 +2391,7 @@ fn an_interrupted_publication_refreshed_clean_lands_through_land() {
     }
 
     let (mut f, checkout) = stopped_waiting_publication(JobRunState::Interrupted);
-    record_review_certificate(&f, &f.head, |_, _| {});
+    record_review_certificate(&f, &f.repo, &f.head, |_, _| {});
     refresh_from_advanced_base(&f, &checkout);
     let edited = commit_file(
         &checkout,
@@ -2298,6 +2421,7 @@ fn an_interrupted_publication_refreshed_clean_lands_through_land() {
 crate::scenario_table!(
     handoff_landing_regressions,
     replacement_settlement_reads_owed_checks,
+    replacement_settlement_fetches_the_reviewed_head,
     replacement_check_anticipation_preserves_holds,
     a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review,
     a_stopped_completion_settles_only_on_a_provable_merged_head,

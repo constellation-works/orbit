@@ -477,7 +477,7 @@ Self-test: `python3 scripts/portability/test-openpty-portability.py`. The existi
 
 `check-windows-portability.py` rejects recognizable Unix std APIs reachable on Windows, test helpers included. It checks Rust files under `crates/`.
 
-No CI job compiles for Windows, and native Windows is unsupported, so this lexical check is the only Windows guard. It runs on every worker without installing a Windows target or linker, and needs no path allowlist. Self-test: `python3 scripts/portability/test-windows-portability.py`.
+Native Windows is unsupported and only a [workflow started by hand](hosted-ci.md#compile-for-windows-by-hand) compiles for it, so this lexical check is the only Windows guard. It runs on every worker without installing a Windows target or linker, and needs no path allowlist. Self-test: `python3 scripts/portability/test-windows-portability.py`.
 
 #### What it looks for
 
