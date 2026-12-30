@@ -3,6 +3,7 @@
 ## Contents
 
 - [Dashboard](#dashboard)
+  - [For you](#for-you)
   - [Switching hosts in the dashboard](#switching-hosts-in-the-dashboard)
 
 ## Dashboard
@@ -76,6 +77,34 @@ task detail and lifecycle controls, run/step inspection, routines,
 knowledge/frictions, audit and metrics. Verify the selected workspace before any
 mutation; an aggregate or metric does not prove a particular task or run
 succeeded.
+
+### For you
+
+Use **Work › For you** (`#for-you`) as the dashboard inbox for open operator
+decisions, approvals and held deliveries. Read each card's reason and details;
+decision cards list the available answers, and held-delivery cards show the
+approval, review or return action that can move the delivery forward.
+For a decision that can run actions, open **See exactly what would run** to
+inspect them before answering.
+
+Read the effect and undo status shown under each answer before choosing it.
+For example, **Approve for landing** merges the handed-over pull request and
+closes its task; you can withdraw that approval until the merge. **Send it
+back** asks what should change and starts another run. Orbit asks for a second
+confirmation in the card before an irreversible answer or one whose undo status
+is unstated.
+
+Treat only the answer marked **Recommended** as Orbit's checked recommendation;
+read its reason and any check time shown with it. Treat an unmarked suggestion
+as unchecked. Submit the answer on its card, and enroll this browser with the
+dashboard host before writing; an unenrolled browser can read but cannot submit
+writes.
+
+To verify the page in the dashboard:
+
+1. Open the dashboard.
+2. Navigate to **Work › For you** (`#for-you`).
+3. Confirm that `#for-you-panel` renders.
 
 Global search sits in the top bar on every
 destination; press `/` or choose the field. It finds tasks across all statuses.
