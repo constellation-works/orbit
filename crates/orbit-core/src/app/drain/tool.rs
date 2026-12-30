@@ -11,10 +11,11 @@ use orbit_common::OrbitError;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::operation::{OperationInput, OperationVerb};
 use orbit_store::contract::{
-    AdmissionRequest, ClaimAttribution, ClaimMutation, LateLeafReport, LeafInvocationReport,
-    PROVIDER_DEFAULT_REPORTED_EFFORT,
+    AdmissionRequest, ClaimAttribution, ClaimMutation, ClaimMutationResult, LateLeafReport,
+    LeafInvocationReport, PROVIDER_DEFAULT_REPORTED_EFFORT,
 };
 use orbit_types::tool::ToolSessionContext;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::app::exec::Operation;
@@ -31,6 +32,27 @@ use crate::unit::distributed::serve_claim_observe;
 use crate::unit::distributed::serve_claim_settle;
 use crate::unit::distributed::serve_task_pull;
 use crate::unit::distributed::{ClaimSelection, DeclaredCallerContract};
+
+#[derive(Serialize)]
+struct ClaimSettlementResponse {
+    #[serde(flatten)]
+    result: ClaimMutationResult,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dropped_invocations: Vec<DroppedInvocation>,
+}
+
+#[derive(Serialize)]
+struct DroppedInvocation {
+    index: usize,
+    kind: &'static str,
+    field: &'static str,
+}
+
+#[derive(Default)]
+struct SettlementInvocations {
+    reports: Vec<LeafInvocationReport>,
+    dropped: Vec<DroppedInvocation>,
+}
 
 /// The run command for one drain operation of the owner surface.
 pub(crate) fn tool<'a>(
@@ -182,13 +204,14 @@ fn claim_settle(
     let claim_id = orbit_tools::require_str(input, "claim_id")?;
     let run_id = optional_string(input, "run_id");
     let settlement: ClaimMutation = parse_field(input, "settlement")?;
+    let SettlementInvocations { reports, dropped } = settlement_invocations(input)?;
     let attribution = ClaimAttribution {
         crew: optional_string(input, "crew"),
         crew_model: optional_string(input, "crew_model"),
         branch: optional_string(input, "branch"),
         worktree_path: optional_string(input, "worktree_path"),
         reasoning_effort: reported_effort(input),
-        invocations: optional_invocations(input)?,
+        invocations: reports,
     };
     let result = serve_claim_settle(
         runtime,
@@ -198,7 +221,49 @@ fn claim_settle(
         settlement,
         attribution,
     )?;
-    serde_json::to_value(result).map_err(|error| OrbitError::Store(error.to_string()))
+    for entry in &dropped {
+        tracing::warn!(
+            index = entry.index,
+            kind = entry.kind,
+            field = entry.field,
+            "dropped follower invocation from claim settlement"
+        );
+    }
+    serde_json::to_value(ClaimSettlementResponse {
+        result,
+        dropped_invocations: dropped,
+    })
+    .map_err(|error| OrbitError::Store(error.to_string()))
+}
+
+fn settlement_invocations(input: &Value) -> Result<SettlementInvocations, OrbitError> {
+    let mut invocations = SettlementInvocations::default();
+    let entries = match input.get("invocations") {
+        None | Some(Value::Null) => return Ok(invocations),
+        Some(Value::Array(entries)) => entries,
+        Some(_) => {
+            return Err(OrbitError::InvalidInput(
+                "`invocations` must be an array of objects".into(),
+            ));
+        }
+    };
+    for (index, entry) in entries.iter().enumerate() {
+        // Serde errors can echo a raw follower value. Use fixed diagnostics.
+        let (kind, field) = match LeafInvocationReport::deserialize(entry) {
+            Ok(report) => match report.invalid_invocation_field() {
+                Some(field) => ("invalid_field", field),
+                None => {
+                    invocations.reports.push(report);
+                    continue;
+                }
+            },
+            Err(_) => ("unreadable_entry", "invocations"),
+        };
+        invocations
+            .dropped
+            .push(DroppedInvocation { index, kind, field });
+    }
+    Ok(invocations)
 }
 
 /// `orbit.drain.claim.effort`: a follower's late report of a settled leaf's
