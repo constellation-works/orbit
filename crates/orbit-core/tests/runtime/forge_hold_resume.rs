@@ -465,7 +465,7 @@ impl Fixture {
 /// unit missing, so a busy search-index failure resolves deterministically
 /// as "no scheduled sweep active" on any host. The isolated child runs one
 /// test, so the process-environment changes cannot leak into siblings.
-fn isolate_native_clock_manager(_fx: &Fixture) {
+pub(super) fn isolate_native_clock_manager(_root: &Path) {
     // SAFETY: the isolated child executes a single test; no sibling test
     // reads these variables concurrently.
     unsafe {
@@ -476,7 +476,7 @@ fn isolate_native_clock_manager(_fx: &Fixture) {
     {
         use std::os::unix::fs::PermissionsExt;
 
-        let bin = _fx._root.path().join("bin");
+        let bin = _root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         for (program, script) in [
             (
@@ -1322,7 +1322,7 @@ fn search_repairs_a_task_after_index_lock() {
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
     let task = task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -1390,7 +1390,7 @@ fn search_repair_skips_unreadable_task_and_repairs_later_pending_tasks() {
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
     let add = |title: &str| {
         task::add_task(
             &fx.runtime,
@@ -1597,7 +1597,7 @@ fn search_lock_does_not_block_reads_admissions_or_repeat_busy_timeout_in_repair(
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
     let other = task::add_task(
         &fx.runtime,
         TaskAddParams {
@@ -1771,7 +1771,7 @@ fn normal_update_releases_task_and_partition_locks_before_search_index_and_clock
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
     let stores = fx.runtime.stored().stores();
     // Open semantic.db first with a short busy timeout so SQLite contention
     // fails promptly after our deterministic lock-freedom checks complete.
@@ -2027,7 +2027,7 @@ fn search_lock_warning_names_reindex_without_active_clock() {
         return;
     }
     let fx = Fixture::new();
-    isolate_native_clock_manager(&fx);
+    isolate_native_clock_manager(fx._root.path());
 
     let task = task::add_task(
         &fx.runtime,

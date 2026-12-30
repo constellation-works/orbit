@@ -92,10 +92,9 @@ struct DeferredBoundaryAction {
 }
 
 thread_local! {
-    /// Post-boundary actions deferred while this thread is inside a boundary
-    /// section. Drained by the outermost `enter_ordinary`, `with_admission`,
-    /// or `with_host_admission` call once all host, partition, and task bundle
-    /// locks have been released.
+    /// The outermost scope owns the queue even between boundary entries
+    /// while a caller still holds an enclosing lock.
+    static DEFERRING_ACTIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static AFTER_BOUNDARY: std::cell::RefCell<Vec<DeferredBoundaryAction>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -176,22 +175,25 @@ impl Drop for StatusObservation {
     }
 }
 
-/// Tracks the outermost boundary entry on this thread so post-boundary work
-/// runs only after every host, partition, and task bundle lock is released.
+/// Tracks the outermost scope on this thread so callbacks run after the
+/// host, partition, task bundle and any enclosing admission locks release.
 struct AfterBoundaryScope {
     outermost: bool,
 }
 
 impl AfterBoundaryScope {
     fn open() -> Self {
-        Self {
-            outermost: !BoundaryDepth::any(),
+        let outermost = !TaskCommitBoundary::actions_deferred();
+        if outermost {
+            DEFERRING_ACTIONS.set(true);
         }
+        Self { outermost }
     }
 
     fn finish(mut self) {
         if self.outermost {
             self.outermost = false;
+            DEFERRING_ACTIONS.set(false);
             drain_after_boundary();
         }
     }
@@ -202,6 +204,7 @@ impl Drop for AfterBoundaryScope {
     /// rather than running callbacks during panic cleanup.
     fn drop(&mut self) {
         if self.outermost {
+            DEFERRING_ACTIONS.set(false);
             AFTER_BOUNDARY.with(|queue| queue.borrow_mut().clear());
         }
     }
@@ -306,15 +309,29 @@ impl TaskCommitBoundary {
         BoundaryDepth::any()
     }
 
-    /// Run `action` once this thread is outside every task-commit boundary
-    /// section and has released all host, partition, and task bundle locks.
-    ///
-    /// If this thread is not inside a boundary section, `action` runs
-    /// immediately. When `dedupe_key` is `Some`, a later action with the same
+    /// Extend the post-boundary queue through an enclosing lock acquisition
+    /// and release. This grants no partition access. Nested scopes share the
+    /// same queue, including writes made between task boundary sections.
+    pub fn defer_boundary_actions<T>(op: impl FnOnce() -> T) -> T {
+        let after = AfterBoundaryScope::open();
+        let result = op();
+        after.finish();
+        result
+    }
+
+    /// Whether callbacks would queue on this thread, including during
+    /// [`Self::defer_boundary_actions`] outside a task boundary.
+    pub fn actions_deferred() -> bool {
+        DEFERRING_ACTIONS.get() || BoundaryDepth::any()
+    }
+
+    /// Run `action` after all boundary sections and enclosing deferral
+    /// scopes exit, or immediately if none are active.
+    /// When `dedupe_key` is `Some`, a later action with the same
     /// key replaces an earlier queued one so repeated writes to one task inside
     /// a section run one post-boundary pass.
     pub fn run_outside_boundary(dedupe_key: Option<String>, action: impl FnOnce() + 'static) {
-        if !BoundaryDepth::any() {
+        if !Self::actions_deferred() {
             action();
             return;
         }

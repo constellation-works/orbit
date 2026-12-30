@@ -5,7 +5,7 @@ title: "Task Search — Overview"
 id: DS-05
 owner: codex
 created_date: 2026-05-09
-updated_date: 2026-12-29
+updated_date: 2026-12-30
 last_validated: 2026-12-12
 status: Accepted
 stage: shipped
@@ -38,11 +38,13 @@ accepted handoff, and any deferred branch observation it lands in the same
 commit) re-indexes its task from the settled row before returning, so the
 recorded sidecar coverage — comment bodies and artifact paths — vouches only
 for chunks the index currently holds. A replayed claim mutation commits
-nothing and leaves the index untouched. Indexing runs outside the task commit boundary, task bundle write lock, and
-seat admission: ordinary task updates defer indexing into their post-lock
-effects, and any record write inside an active commit-boundary section defers
-indexing until the outermost boundary section exits and releases all host,
-partition, and bundle locks. Once outside those sections, indexing reads the
+nothing and leaves the index untouched.
+
+Ordinary task updates index as a post-lock effect. Resident seat admission
+extends the thread’s post-commit queue around the seat file lock. Task writes
+inside nested admissions or separate task commits share that queue, with one
+index action per task and index path. The outermost scope drains it after
+releasing the seat, host, partition and bundle locks. Indexing then reads the
 current task and sidecars under a per-task sharded search-index lock
 (`.search-index-locks/shard-XX`) and writes to `semantic.db`, so an older
 attempt cannot replace newer text and SQLite contention cannot stall unrelated
@@ -54,7 +56,7 @@ long paragraphs overlap by 32 words. SQLite triggers maintain the external-conte
 `corpus_fts` table over `chunks`. Each task replacement and a complete task rebuild
 are transactional. If index contention outlasts the busy timeout, the saved
 task records a durable repair mark in a brief boundary entry and then probes
-the host clock manager outside task and partition sections before emitting its
+the host clock manager outside task, partition and seat admission locks before emitting its
 warning; when the host clock is installed and enabled
 (schedulable), the owner scheduler retries from its current state, continuing
 past an unreadable task or a contended search shard. Scheduled repair does not
