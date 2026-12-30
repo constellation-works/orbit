@@ -113,11 +113,11 @@ impl SourceRepairSubmission<'_> {
                     "inspect and acknowledge the exact original reservation_digest",
                 ));
             }
-            if original.policy_digest.as_deref()
-                != Some(
-                    source_rework_policy(self.rt, self.request.actor, self.request.provenance)?
-                        .as_str(),
-                )
+            let reserved = original.policy_digest.as_deref().ok_or_else(|| refuse(
+                "this reservation recorded no policy digest and cannot be reconciled. To recover a lost reply, replay the original submit request unchanged"
+            ))?;
+            if reserved
+                != source_rework_policy(self.rt, self.request.actor, self.request.provenance)?
             {
                 return Err(refuse("current policy changed after reservation"));
             }

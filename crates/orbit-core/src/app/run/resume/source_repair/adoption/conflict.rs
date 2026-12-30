@@ -47,6 +47,7 @@ pub(in crate::app::run::resume::source_repair) struct VerifiedAdoptionConflict {
     pub(in crate::app::run::resume::source_repair) branch: String,
     pub(in crate::app::run::resume::source_repair) worktree_base_sha: String,
     pub(in crate::app::run::resume::source_repair) reused_head_sha: String,
+    pub(in crate::app::run::resume::source_repair) source_sha: String,
     pub(in crate::app::run::resume::source_repair) pull_request: String,
 }
 
@@ -255,14 +256,14 @@ pub(in crate::app::run::resume::source_repair) fn authenticate_blocked_adoption_
         branch: reused_branch.to_string(),
         worktree_base_sha: worktree_base.to_string(),
         reused_head_sha: reused_head_sha.to_string(),
+        source_sha: source_sha.to_string(),
         pull_request: prior_pr.to_string(),
     })
 }
 
-/// Whether `tip` on local `branch` is explained by a conclusively stopped
-/// `blocked_adoption_conflict` run for `task` that adopted `published_head` on
-/// `branch` and left `branch` at its immutable worktree base without advancing
-/// `origin`.
+/// The run ID and adopted commit when a stopped run explains local `branch` at `tip`. Only a
+/// `blocked_adoption_conflict` run for `task` qualifies. It must have adopted `published_head`
+/// on `branch` and left the branch at its immutable worktree base without advancing `origin`.
 pub(in crate::app::run::resume::source_repair) fn adoption_conflict_explains_tip_with(
     rt: &Host,
     task: &Task,
@@ -270,9 +271,11 @@ pub(in crate::app::run::resume::source_repair) fn adoption_conflict_explains_tip
     branch: &str,
     published_head: &str,
     tip: &str,
-) -> Result<bool, OrbitError> {
-    if run_explains_conflict_tip(rt, task, source, branch, published_head, tip)? {
-        return Ok(true);
+) -> Result<Option<(String, String)>, OrbitError> {
+    if let Some(adoption) =
+        run_explains_conflict_tip(rt, task, source, branch, published_head, tip)?
+    {
+        return Ok(Some(adoption));
     }
     let runs = rt
         .stored()
@@ -295,11 +298,13 @@ pub(in crate::app::run::resume::source_repair) fn adoption_conflict_explains_tip
         let Some(run) = get_job_run_backend(rt.stored(), &listed.run_id)? else {
             continue;
         };
-        if run_explains_conflict_tip(rt, task, &run, branch, published_head, tip)? {
-            return Ok(true);
+        if let Some(adoption) =
+            run_explains_conflict_tip(rt, task, &run, branch, published_head, tip)?
+        {
+            return Ok(Some(adoption));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn run_explains_conflict_tip(
@@ -309,33 +314,34 @@ fn run_explains_conflict_tip(
     branch: &str,
     published_head: &str,
     tip: &str,
-) -> Result<bool, OrbitError> {
+) -> Result<Option<(String, String)>, OrbitError> {
     if run.state != JobRunState::Failed {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(state) = read_run_state(rt.stored(), &run.run_id)? else {
-        return Ok(false);
+        return Ok(None);
     };
     if !is_blocked_adoption_conflict_handoff(&state) {
-        return Ok(false);
+        return Ok(None);
     }
     if !matches!(
         task::recorded_final_recovery(rt.stored(), &task.id, &run.run_id)?,
         Some(FinalRecoveryOutcome::Requeued | FinalRecoveryOutcome::Escalated { .. })
     ) {
-        return Ok(false);
+        return Ok(None);
     }
     let Ok(definition) = source_repair_definition(rt, run) else {
-        return Ok(false);
+        return Ok(None);
     };
     let Ok(verified) =
         authenticate_blocked_adoption_conflict(rt.stored(), run, task, &state, &definition, false)
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(verified.branch == branch
+    Ok((verified.branch == branch
         && verified.worktree_base_sha == tip
         && verified.reused_head_sha == published_head)
+        .then(|| (run.run_id.clone(), verified.source_sha)))
 }
 
 /// Whether an existing `source_repair` reservation on the same `(PR, head)`

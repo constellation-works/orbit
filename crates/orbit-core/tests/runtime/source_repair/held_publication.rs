@@ -159,6 +159,10 @@ fn blocked_unpushed_run_refusal_names_the_requeue_route() {
     outputs.remove("push");
     outputs.remove("pr_open");
     orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
+    block_fixture_task(&f);
+    let refused = operator_resume_delivery_refusal(&f);
+    assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
+    assert!(refused.contains("Inspect the publishing run"), "{refused}");
     f.replace_refs(Vec::new());
     block_fixture_task(&f);
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
@@ -2001,4 +2005,27 @@ crate::scenario_table!(
     held_run_outside_the_task_lineage_is_still_refused_as_unbound,
     resident_starts_preserved_delivery_on_current_base,
     resident_recovery_leaf_publication_is_adopted_by_subsequent_observation,
+);
+
+fn operator_only_reworks_a_kept_inline_publication() {
+    let (f, _, _) = super::inline_publication::supported_incident();
+    let (_, broker) = resident_recovery_cycle(&f);
+    resident_resume_delivery(&f, &broker).unwrap_err();
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.task.resume_delivery",
+        json!({
+            "id": f.task, "run_id": f.source.run_id,
+            "diagnosis": "Repair the failed hosted check on this publication"
+        }),
+    )
+    .unwrap();
+    let id = admitted["run_id"].as_str().unwrap();
+    f.wait(id);
+    assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
+}
+
+crate::scenario_table!(
+    inline_operator_recovery,
+    operator_only_reworks_a_kept_inline_publication
 );

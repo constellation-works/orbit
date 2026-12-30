@@ -329,6 +329,23 @@ pub(crate) fn finalize_v2_pipeline_run(
             final_state
         }
         Err(error) => {
+            // A retry needs its prior push time during execution only. Errors
+            // bypass persist_v2_run_state, including errors that hold the run.
+            if run.retry_source_run_id.is_some() {
+                log_best_effort(
+                    "clear inherited forge hold",
+                    &run.run_id,
+                    rt.stored().stores().jobs().update_run_state(
+                        &run.run_id,
+                        &mut |status, state| {
+                            if !status.is_terminal() {
+                                state.pull_drain.forge_hold = None;
+                            }
+                            Ok(())
+                        },
+                    ),
+                );
+            }
             // [ORB-15202] A red base or a refusal awaiting a recorded
             // decision kept its candidate: the run holds, it did not fail.
             // So do local provider capacity/limit/unavailability/refusal holds,

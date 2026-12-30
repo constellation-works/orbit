@@ -24,6 +24,16 @@ const RESUME_TARGET_ID_FIELDS: &[&str] = &[
     "reused_task_ids",
 ];
 
+/// Run ids are machine-local. For older runs without a recorded location,
+/// retain the conservative refusal on any matching claim.
+pub(super) fn claim_matches_run(
+    bound: &orbit_store::contract::ClaimRun,
+    run_id: &str,
+    origin: Option<&ExecutionLocation>,
+) -> bool {
+    bound.run_id == run_id && origin.is_none_or(|origin| origin.machine_id == bound.machine_id)
+}
+
 /// The run a system block attributes itself to, when resume may undo it:
 /// workflow failure or interruption, a final-recovery escalation, or the
 /// run's own failure handoff or expired forge hold, as

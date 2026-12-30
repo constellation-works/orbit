@@ -265,6 +265,22 @@ pub(super) fn job_run_filter_sql(
         conditions.push(format!("state = ?{}", params.len() + 1));
         params.push(Box::new(state.to_string()));
     }
+    if !query.last_step_error_codes.is_empty() {
+        let codes = query
+            .last_step_error_codes
+            .iter()
+            .map(|code| {
+                params.push(Box::new(code.clone()));
+                format!("?{}", params.len())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        conditions.push(format!(
+            "(SELECT s.error_code FROM job_run_steps s \
+              WHERE s.workspace_id = job_runs.workspace_id AND s.run_id = job_runs.run_id \
+              ORDER BY s.step_index DESC LIMIT 1) IN ({codes})"
+        ));
+    }
     if !query.states.is_empty() {
         let placeholders = query
             .states

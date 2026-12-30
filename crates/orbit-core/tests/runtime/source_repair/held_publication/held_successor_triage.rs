@@ -49,6 +49,16 @@ struct HeldSuccessorFixture {
 ///   and ended `Held` with `review_decision_pending`.
 fn orb_33362_shape_fixture(decide_output: Value, red_checks: bool) -> HeldSuccessorFixture {
     let mut f = Fixture::new();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            context_files: Some(vec!["file:source.txt".into()]),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     // Match the ORB-33362 bound publisher shape: bound run B succeeded into review.
     f.source.state = JobRunState::Success;
     f.runtime
@@ -472,7 +482,10 @@ fn held_auto_fix_successor_requeue_carries_local_repair_or_names_it_on_red_check
             "final recovery requeue must be recorded against the held successor"
         );
 
-        let (next_run, setup) = published_owner::next(&fx.f);
+        let holder =
+            published_owner::add_holder_task(&fx.f, "Overlapping work", TaskStatus::Review);
+        published_owner::set_status(&fx.f, &fx.f.task, TaskStatus::InProgress);
+        let (next_run, setup) = published_owner::next_deferred(&fx.f);
         let next_checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
         let resumed = fx.f.action(
             "candidate_resume",
@@ -493,6 +506,28 @@ fn held_auto_fix_successor_requeue_carries_local_repair_or_names_it_on_red_check
             FIXTURE_FIX_CONTENT,
             "next delivery carries forward the successor's unpublished local repair"
         );
+        published_owner::checkpoint(&fx.f, &next_run.run_id, 6, "resume_candidate", resumed);
+        published_owner::finalize_footprint_hold(
+            &fx.f,
+            &next_run.run_id,
+            "agent_implement",
+            &holder,
+            7,
+            "implement_one",
+        );
+        published_owner::set_status(&fx.f, &holder, TaskStatus::Done);
+        let (second, setup) = published_owner::next(&fx.f);
+        assert_eq!(setup["prior_job_run_id"], next_run.run_id);
+        let carried = fx.f.action(
+            "candidate_resume",
+            json!({
+                "job_run_id":second.run_id, "task_ids":[fx.f.task],
+                "workspace_path":setup["workspace_path"],
+                "base_sha":setup["base_sha"], "prior_job_run_id":next_run.run_id,
+            }),
+        );
+        assert_eq!(carried["source_run_id"], fx.successor.run_id);
+        assert_eq!(carried["source_sha"], fx.local_repair_head);
     }
 
     // Part B: red checks on P -> requeue refusal names S, local repair R, and source_repair.

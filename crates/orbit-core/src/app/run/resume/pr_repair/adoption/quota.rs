@@ -121,8 +121,11 @@ fn recover(
                     format!("the pull request has an active delivery ({owner})"),
                 ));
             }
-            selected = true;
-            start_recovery(rt.stored(), authority, now, ready, submit)
+            let result = start_recovery(rt.stored(), authority, now, ready, submit);
+            // Respect the oldest recovery's quota and spacing. A local
+            // resume refusal (such as a lost checkout) spends neither.
+            selected = !matches!(result, Err(("resume_failed", _)));
+            result
         });
         match verdict {
             Ok(entry) => started.push(entry),
@@ -167,7 +170,7 @@ fn admit(
     }
     if !rt.task_run_is_local(task)
         || run.input.as_ref().is_some_and(is_claimed_run)
-        || is_claimed_execution(rt, &run.run_id).map_err(unreadable)?
+        || is_claimed_execution(rt, run).map_err(unreadable)?
     {
         return Err((
             "claimed_execution",

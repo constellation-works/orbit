@@ -74,37 +74,35 @@ pub(super) fn bind_source_publication_with(
             held_commit_explains_tip_with(rt.host(), &task.id, &source.run_id, tip, observational)
                 .unwrap_or(false)
         });
-    let adoption_conflict_tip = !held_same_tree_tip
-        && raw_tip
-            .as_deref()
-            .filter(|tip| *tip != head)
-            .is_some_and(|tip| {
-                super::adoption_conflict::adoption_conflict_explains_tip_with(
-                    rt.host(),
-                    &task,
-                    &source,
-                    branch,
-                    head,
-                    tip,
-                )
-                .unwrap_or(false)
-            });
+    let conflict = match raw_tip.as_deref() {
+        Some(tip) if tip != head && !held_same_tree_tip => {
+            super::adoption_conflict::adoption_conflict_explains_tip_with(
+                rt.host(),
+                &task,
+                &source,
+                branch,
+                head,
+                tip,
+            )?
+        }
+        _ => None,
+    };
     // [ORB-42769] A resume held on its footprint before any commit left the
     // branch at its own base: it renamed its unedited run branch there. That
-    // tip carries nothing, so the publication stands as if the branch were
-    // still at P. A publication with an unpublished tip is not covered.
+    // tip carries nothing. A completion repair is still required to match
+    // the earlier adoption's exact candidate and the publisher's checkpoint.
+    let expected_candidate = completion_repair_tip.map_or(head, |tip| tip.head.as_str());
     let held_resume_tip = raw_tip.as_deref().filter(|tip| {
         *tip != head
             && !held_same_tree_tip
-            && !adoption_conflict_tip
+            && conflict.is_none()
             && certified_tip.is_none()
-            && completion_repair_tip.is_none()
             && preserved_review_tip.is_none()
             && held_resume_left_tip_with(
                 rt.host(),
                 &task.id,
                 &source.run_id,
-                (branch, head),
+                (branch, head, expected_candidate),
                 tip,
                 observational,
             )
@@ -135,7 +133,26 @@ pub(super) fn bind_source_publication_with(
     // onto its immutable worktree base and left conflict markers uncommitted
     // without advancing `origin` or the open PR.
     let (candidate_head, completion_repair, preserved_review, pre_authenticated_merge) =
-        if held_same_tree_tip || adoption_conflict_tip || held_resume_tip.is_some() {
+        if let Some((run_id, adopted)) = conflict {
+            // The failed repair's own handoff reconstructs its prior binding.
+            // For the original publisher retain only a tip it attests itself.
+            let chase = certified_tip.filter(|tip| tip.head == adopted);
+            let completion = completion_repair_tip.filter(|tip| tip.head == adopted);
+            let review = preserved_review_tip.filter(|tip| tip.head == adopted);
+            if run_id != source.run_id
+                && adopted != head
+                && chase.is_none()
+                && completion.is_none()
+                && review.is_none()
+            {
+                return Err(refuse_operator_decision(format!(
+                    "the conflicting adoption retained a different candidate. Inspect run {run_id} with source repair"
+                )));
+            }
+            (chase, completion, review, None)
+        } else if held_resume_tip.is_some() {
+            (None, completion_repair_tip, None, None)
+        } else if held_same_tree_tip {
             (None, None, None, None)
         } else {
             match &local_lookup {
@@ -390,14 +407,14 @@ fn recent_delivery_ids(rt: &Host, task_id: &str) -> Result<Vec<String>, OrbitErr
 
 /// Whether `tip` is the worktree base of a footprint-held resume that adopted
 /// the publication `source_id` made on `branch` at `head`. That resume's
-/// adoption must still authenticate and have taken `head` itself as its
-/// candidate, and the run must have recorded no commit, push or pull request.
+/// adoption must still authenticate and have taken the same candidate,
+/// and the run must have recorded no commit, push or pull request.
 /// Anything unproven answers `false`, so the caller keeps its refusal.
 fn held_resume_left_tip_with(
     rt: &Host,
     task_id: &str,
     source_id: &str,
-    (branch, head): (&str, &str),
+    (branch, head, candidate): (&str, &str, &str),
     tip: &str,
     observational: bool,
 ) -> Result<bool, OrbitError> {
@@ -411,7 +428,7 @@ fn held_resume_left_tip_with(
         if adoption.source_run_id != source_id
             || adoption.branch != branch
             || adoption.head_sha != head
-            || adoption.candidate_head() != head
+            || adoption.candidate_head() != candidate
             || adoption.candidate_ref.is_some()
         {
             continue;

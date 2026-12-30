@@ -8,7 +8,7 @@
 //! resumed yet: the resumed run skips its checkpointed steps, so it pushes
 //! the same candidate head and continues to the pull request without
 //! implementing or reviewing again. A resumed run that the forge still
-//! refuses holds again, keeping the lineage's first hold time.
+//! refuses holds again, keeping the first hold time for the same push.
 //!
 //! The retry is bounded by [`FORGE_HOLD_RETRY_WINDOW`] from that first hold.
 //! Past it the clock stops retrying and blocks the run's coupled in-progress tasks
@@ -75,6 +75,12 @@ pub(crate) fn auto_resume_forge_held_runs(
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {
             state: Some(JobRunState::Held),
+            last_step_error_codes: vec![
+                orbit_types::workflow::FORGE_UNAVAILABLE_ERROR_CODE.into(),
+                DeliveryRefusal::ForgeObservationUnavailable
+                    .error_code()
+                    .into(),
+            ],
             ..JobRunQuery::default()
         })?;
     for run in held {
@@ -96,7 +102,10 @@ pub(crate) fn auto_resume_forge_held_runs(
                 continue;
             }
         };
-        if let Some(hold) = state.pull_drain.forge_hold {
+        if held_refusal(&run) != Some(DeliveryRefusal::ForgeObservationUnavailable) {
+            let Some(hold) = state.pull_drain.forge_hold else {
+                continue;
+            };
             if state.pull_drain.forge_hold_expired_at.is_some() {
                 continue;
             }
@@ -141,9 +150,6 @@ pub(crate) fn auto_resume_forge_held_runs(
         let Some(hold) = state.pull_drain.pr_open_graphql_quota_hold else {
             continue;
         };
-        if held_refusal(&run) != Some(DeliveryRefusal::ForgeObservationUnavailable) {
-            continue;
-        }
         // Claimed runs and explicit operator source-repair runs are never
         // resumed by this path.
         if run
@@ -216,7 +222,7 @@ fn run_ready_for_clock_resume(rt: &Run, run: &JobRun, defer: &impl Fn(&str, &Orb
     if !retries.is_empty() || run_owner_liveness(run) == RunOwnerLiveness::Alive {
         return false;
     }
-    match is_claimed_execution(rt.stored(), &run.run_id) {
+    match is_claimed_execution(rt.stored(), run) {
         Ok(false) => true,
         Ok(true) => false,
         Err(error) => {
