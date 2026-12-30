@@ -252,6 +252,21 @@ struct Command {
 }
 
 impl Command {
+    fn ends_open_block(&self, payload: &str, nextest_status: bool, boundary: bool) -> bool {
+        if !self.block_open {
+            return false;
+        }
+        if boundary || is_section_rule(payload) {
+            return true;
+        }
+        if nextest_status && !is_test_block_anchor(payload) {
+            return true;
+        }
+        is_libtest_status_line(payload)
+            && !is_test_block_anchor(payload)
+            && !self.in_captured_section
+    }
+
     fn observe(
         &mut self,
         line: &str,
@@ -428,21 +443,6 @@ impl Command {
             self.block_cut = false;
             self.in_captured_section = false;
         }
-    }
-
-    fn ends_open_block(&self, payload: &str, nextest_status: bool, boundary: bool) -> bool {
-        if !self.block_open {
-            return false;
-        }
-        if boundary || is_section_rule(payload) {
-            return true;
-        }
-        if nextest_status && !is_test_block_anchor(payload) {
-            return true;
-        }
-        is_libtest_status_line(payload)
-            && !is_test_block_anchor(payload)
-            && !self.in_captured_section
     }
 }
 
