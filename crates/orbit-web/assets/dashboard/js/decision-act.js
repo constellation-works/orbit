@@ -103,6 +103,7 @@ export function recommendationMark(request, answer) {
       ? { checked: false, label: "Agent pick", raiserLabel: " · agent pick" }
       : { checked: false, label: "Suggested", raiserLabel: " · suggested" };
   }
+  if (found === null) return null;
   if (found && typeof found === "object") {
     if (String(found.answer ?? "") !== answerId) return null;
     if (found.source === "orbit_checked") {
