@@ -6,6 +6,7 @@ Contents:
 - [UI tag](#ui-tag)
 - [Tags that carry instructions](#tags-that-carry-instructions)
 - [Light delivery tags](#light-delivery-tags)
+- [Approval-hold tags](#approval-hold-tags)
 
 ## `no-drain` tag for orchestrator-owned work
 
@@ -116,3 +117,21 @@ skip everything. Don't tag code changes in the hope they stay small: the
 allow-list, not the tag, decides. For low-risk work outside those paths, a
 workspace can map its own tag to a review-only skip — see
 [review-skip tags](../../orbit-setup/references/configuration-tags.md#review-skip-tags).
+
+## Approval-hold tags
+
+A tag listed in `workflow.approval_hold_tags` holds a `proposed` task for a
+person. By default the list is `security` and `security-review`: no drain,
+CI sweep, resident or act council approves a proposal carrying either tag,
+however clean its assessment.
+
+A non-operator cannot remove an approval-hold tag from a `proposed` task.
+That covers writes through `orbit tool run`, MCP or an act, including a
+tag list that drops the tag or a removal combined with another change:
+Orbit refuses with `capability_denied`. Adding an approval-hold tag stays
+allowed; it only holds the proposal further.
+
+Only an operator may remove the tag or approve the proposal. To clear the
+hold, an operator uses `orbit task update` or the dashboard to remove the
+tag, or approves the proposal — the tag can stay once the task leaves
+`proposed`.
