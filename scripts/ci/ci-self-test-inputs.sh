@@ -16,6 +16,7 @@ is_self_test_input() {
       install.sh | RELEASING.md | docs/runbooks/RB-15-release.md | \
       docs/standards/* | AGENTS.md | CLAUDE.md | \
       plugin/* | npm/* | .agents/* | .claude-plugin/* | scripts/pilot-fixtures/* | \
+      crates/orbit-core/assets/skills/orbit/references/task-authoring-new-files-rust.md | \
       crates/orbit-core/assets/activities/task_pilot.yaml | \
       docs/design/task-pilot/specs/instruction-core.md | \
       server.json | \

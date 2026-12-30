@@ -94,6 +94,7 @@ Fixture self-tests run only when one of their inputs changes:
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml` and `crates/orbit-engine/src/executor/automation/vcs/`;
 - `install.sh`, `RELEASING.md`, and `docs/runbooks/RB-15-release.md`, an input to `test-release-promotion.py`;
 - `docs/standards/`;
+- `crates/orbit-core/assets/skills/orbit/references/task-authoring-new-files-rust.md`, read by `test-parent-declaration-check.py`;
 - `scripts/pilot-fixtures/`, `crates/orbit-core/assets/activities/task_pilot.yaml` and `docs/design/task-pilot/specs/instruction-core.md`;
 - `AGENTS.md`, `CLAUDE.md`, `plugin/`, `npm/`, `.agents/` and `.claude-plugin/`;
 - `server.json`, the QA npm fixture's input;
@@ -107,7 +108,7 @@ The QA sweep inventory check still runs for crates-only changes, because it read
 
 #### Declared self-test inputs
 
-`SELF_TEST_INPUTS` in `scripts/ci/self_test_inventory.py` declares, for each guarded `scripts/*/test-*` suite, the repository paths it reads as Bash `case` globs (`*` also matches `/`). A declaration covers the suite, its helpers and every script it runs against the checkout. Most suites claim `scripts/*`; `architecture/test-check-dependency-direction.py` declares its specific script inputs and the VCS directory tree instead.
+`SELF_TEST_INPUTS` in `scripts/ci/self_test_inventory.py` declares, for each guarded `scripts/**/test-*` suite, the repository paths it reads as Bash `case` globs (`*` also matches `/`). A declaration covers the suite, its helpers and every script it runs against the checkout. Most suites claim `scripts/*`; `architecture/test-check-dependency-direction.py` declares its specific script inputs and the VCS directory tree instead.
 
 On a pull request, `--guards-core` passes the changed self-test inputs to `self_test_inventory.py --select`. It runs the self-tests whose declarations match at least one of them, and prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Every self-test runs when:
 
@@ -115,7 +116,7 @@ On a pull request, `--guards-core` passes the changed self-test inputs to `self_
 - a guarded suite has no declaration;
 - the selector fails, or Git cannot resolve the changed inputs.
 
-`check-self-test-registration.py` in `make ci-guards` fails when a guarded suite has no declaration, an empty or malformed one, or one whose globs do not match its own path. It also fails on a declaration with no suite. When a self-test starts reading a new path, add that path to its declaration in the same change.
+`check-self-test-registration.py` in `make ci-guards` fails when a guarded suite has no declaration, an empty or malformed one, or one whose globs do not match its own path. It also fails on a declaration with no suite. When a self-test starts reading a new path, update its declaration and ensure `scripts/ci/ci-self-test-inputs.sh` passes that path to the selector.
 
 `make ci-fast`, local `--guards` and full `make ci` keep their selection, and so does `--guards-qa` apart from the baseline-only change below. A push runs every self-test.
 

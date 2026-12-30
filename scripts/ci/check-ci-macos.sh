@@ -97,27 +97,40 @@ def indentation(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
 
-def workflow_events() -> set[str]:
-    # The event names of the block-form `on:` mapping, read without an optional
-    # YAML dependency.
-    events: set[str] = set()
-    in_events = False
-    event_indent = None
+def workflow_entries(section: str):
+    """Yield direct entries and their child fields in the workflow's block mappings.
+
+    The standalone listing has no YAML dependency. Only the first indentation
+    level below a job contains its fields. Deeper step conditions cannot admit it.
+    """
+    in_section = False
+    entry_indent = field_indent = None
+    name = None
+    fields = {}
     for line in lines:
         stripped = re.sub(r"\s+#.*$", "", line).strip()
         if not stripped or stripped.startswith("#"):
             continue
         indent = indentation(line)
-        if not in_events:
-            in_events = indent == 0 and stripped == "on:"
+        if not in_section:
+            in_section = indent == 0 and stripped == section + ":"
             continue
         if indent == 0:
             break
-        if event_indent is None:
-            event_indent = indent
-        if indent == event_indent:
-            events.add(stripped.split(":", 1)[0])
-    return events
+        if entry_indent is None:
+            entry_indent = indent
+        key, _, value = stripped.partition(":")
+        if indent == entry_indent:
+            if name is not None:
+                yield name, fields
+            name, fields, field_indent = key, {}, None
+        else:
+            if field_indent is None:
+                field_indent = indent
+            if indent == field_indent:
+                fields[key] = value.strip()
+    if name is not None:
+        yield name, fields
 
 
 # A filter whose tests compile only on Darwin carries this marker. The Linux
@@ -254,13 +267,13 @@ errors: list[str] = []
 
 # The macOS checks run on request: a push must never take a Mac runner, and a
 # release starts them by hand on its exact commit.
-events = workflow_events()
+events = dict(workflow_entries("on"))
 if "workflow_dispatch" not in events:
     errors.append("workflow must be startable by hand (workflow_dispatch:)")
-mac_jobs = sum(re.match(r"\s+runs-on:\s*macos", line) is not None for line in lines)
-labeled_jobs = sum(re.match(r"\s+if:.*labels\.\*\.name, 'mac-ci'\)", line) is not None for line in lines)
-if labeled_jobs < mac_jobs:
-    errors.append("every macOS job must require the pull request label mac-ci in its `if:`")
+for job, fields in workflow_entries("jobs"):
+    if (fields.get("runs-on", "").strip("'\"").startswith("macos")
+            and "labels.*.name, 'mac-ci')" not in fields.get("if", "")):
+        errors.append(f"{job} must require the pull request label mac-ci in its job-level `if:`")
 if "push" in events:
     errors.append("workflow must not run on pushes; Mac runners are for requested checks")
 

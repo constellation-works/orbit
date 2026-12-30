@@ -174,7 +174,7 @@ def guarded_self_tests(scripts_root: Path) -> set[str]:
     """Return `scripts/`-relative `test-*.{py,sh}` files outside NON_GUARD_TEST_FILES."""
     return {
         path.relative_to(scripts_root).as_posix()
-        for path in (*scripts_root.glob("test-*"), *scripts_root.glob("*/test-*"))
+        for path in scripts_root.rglob("test-*")
         if path.is_file() and path.suffix in (".py", ".sh")
     } - NON_GUARD_TEST_FILES
 
