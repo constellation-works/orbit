@@ -456,7 +456,7 @@ pub(crate) fn stalled_review_deliveries<'a>(
             }
             Ok(Some(ReviewDelivery::Open(head))) => {
                 let pushed_at = head.pushed_at;
-                match stalled_review(row, number, head, now) {
+                match stalled_review(rt.stored(), row, number, head, now) {
                     Ok(Some(stalled)) => {
                         read.stalled.insert(row.task.id.clone(), stalled);
                     }

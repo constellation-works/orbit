@@ -200,7 +200,11 @@ function plainCard(item, action, hooks) {
   const reason = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
   if (action.press) {
     const node = buildNextPressButton(item, item.next, null, hooks, { label: action.label, className: "delivery-button" });
-    return { why: [[reason]], choices: [{ id: "press", node, does: item.next.summary || "" }] };
+    return {
+      why: [[reason]],
+      before: [buildNextPressOutcome(item, null, hooks)],
+      choices: [{ id: "press", node, does: item.next.summary || "" }],
+    };
   }
   if (action.open) {
     const choices = canDismissCardWithoutOpenRequest(item)

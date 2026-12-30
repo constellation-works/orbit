@@ -170,37 +170,53 @@ export function getRegisteredHosts() {
   return registeredHosts;
 }
 
-/// The registered row a name or `machine_id` names, as the server resolves
-/// `:host` (names case-insensitively), or null.
+/// Look up an identity supplied by the server, without interpreting it as a name.
+export function findRegisteredHostByMachineId(machineId, hosts = registeredHosts) {
+  return machineId ? hosts.find((row) => row.machine_id === machineId) || null : null;
+}
+
+function hostNameKey(name) {
+  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+/// Match the server's selector rules: trim, fold ASCII in names, and keep IDs exact.
+export function resolveRegisteredHost(selector, hosts = registeredHosts) {
+  const wanted = String(selector ?? "").trim();
+  const nameKey = hostNameKey(wanted);
+  const byName = hosts.find((row) => hostNameKey(row.name) === nameKey);
+  const byId = findRegisteredHostByMachineId(wanted, hosts);
+  const ambiguous = Boolean(byName && byId && byName !== byId);
+  return { host: ambiguous ? null : byName || byId || null, ambiguous };
+}
+
+/// The uniquely matched host, or null when no single host matches.
 export function findRegisteredHost(selector) {
-  if (!selector) return null;
-  const wanted = String(selector);
-  return registeredHosts.find((row) => row.machine_id === wanted || row.name.toLowerCase() === wanted.toLowerCase()) || null;
+  return resolveRegisteredHost(selector).host;
+}
+
+/// Prefer the name, then a unique ID. If both collide, the name reports the conflict.
+export function registeredHostToken(host) {
+  if (host.local) return null;
+  if (findRegisteredHost(host.name) === host) return host.name;
+  return findRegisteredHost(host.machine_id) === host ? host.machine_id : host.name;
 }
 
 /// Stable host token for the currently selected host, used when binding
 /// host-local identifiers (such as SQLite audit row IDs) into URLs and caches.
 export function currentHostToken() {
-  return currentHost || (servingHost ? servingHost.name : "local");
-}
-
-function normalizedHostScope(selector) {
-  if (!selector) return null;
-  const raw = String(selector).trim();
-  if (!raw || raw.toLowerCase() === "local") return null;
-  const named = findRegisteredHost(raw);
-  if (named) return named.local ? null : named.name.toLowerCase();
-  if (servingHost && (raw === servingHost.machine_id || raw.toLowerCase() === servingHost.name.toLowerCase())) {
-    return null;
-  }
-  return raw.toLowerCase();
+  if (currentHost || !servingHost) return currentHost || "local";
+  return findRegisteredHost(servingHost.name)?.local ? servingHost.name : servingHost.machine_id;
 }
 
 /// True when `selector` names the currently selected host (including serving
 /// host name, `machine_id` or fallback `"local"` token).
 export function isCurrentHostToken(selector) {
-  if (selector == null || String(selector).trim() === "") return false;
-  return normalizedHostScope(selector) === normalizedHostScope(currentHost);
+  const raw = String(selector ?? "").trim();
+  if (!raw) return false;
+  const { host, ambiguous } = resolveRegisteredHost(raw);
+  if (ambiguous) return false;
+  if (host) return currentHost ? host === findRegisteredHost(currentHost) : Boolean(host.local);
+  return currentHost ? raw === currentHost.trim() : hostNameKey(raw) === "local";
 }
 
 /// The name the dashboard shows for the selected host.
@@ -244,10 +260,10 @@ export function hostWriteRefusal(host = currentHost, writes = hostWrites) {
 /// Switch the host every API call goes to; the serving host's own name or id
 /// selects the serving host (null). A different host is a new scope: workspace
 /// listeners reset panels and caches, and in-flight visits go stale. An
-/// unregistered name is kept, so the forward's `unknown_host` is what shows.
+/// unresolved selector stays intact so the server can report its error.
 export function setHost(name) {
   const named = findRegisteredHost(name);
-  const next = !name || (named && named.local) ? null : named ? named.name : String(name);
+  const next = named ? registeredHostToken(named) : name ? String(name) : null;
   if (next === currentHost) return false;
   currentHost = next;
   hostRevision += 1;
@@ -417,7 +433,7 @@ export function workspaceDisplayName(id) {
 // Workspace ids belong to a host. Keep each host's choice separately so a
 // remembered local workspace cannot become a remote host's default.
 function rememberedWorkspaceKey() {
-  const host = findRegisteredHost(currentHost) || servingHost;
+  const host = currentHost ? findRegisteredHost(currentHost) : servingHost;
   return `orbit.dashboard.workspace.${host?.machine_id || currentHost || "local"}`;
 }
 

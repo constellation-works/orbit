@@ -6,6 +6,7 @@ use orbit_core::runtime::task_pr_forge::{
 };
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{ExternalRef, TaskHistoryEntry};
+use orbit_types::workflow::handoff::HandoffDelivery;
 use orbit_types::workflow::{
     CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
 };
@@ -318,6 +319,82 @@ fn stop_is_immediate_and_repair_or_a_merge_clears_it() {
     *forge.0.lock().unwrap() = ReviewDelivery::Closed;
     assert_eq!(attention(&runtime, &id), json!([]));
     assert_eq!(projection(&runtime, &id), None);
+}
+
+fn standing_completion_hold_suppresses_automatic_handoff_retry() {
+    for (authority, held, retryable) in [
+        (Authority::Stopped, true, false),
+        (Authority::Stopped, false, true),
+        (Authority::ApprovedStopped, true, true),
+    ] {
+        let fx = Fixture::with_config("[workflow]\ndistributed_completion = \"done\"\n");
+        let handoff = fx.handed_off_with_stop_hold(
+            PR,
+            authority,
+            HandoffDelivery::PullRequest { number: PR },
+            held.then(|| CompletionHold {
+                rule: "guarded".into(),
+                field: CompletionHoldField::Paths,
+                pattern: "delivery.txt".into(),
+                matched: "delivery.txt".into(),
+                matched_task_id: None,
+                run_id: "jrun-hold".into(),
+            }),
+        );
+        let accepted = fx.boundary().accepted_handoff(&handoff.claim_id).unwrap();
+        let repo = git2::Repository::open(&fx.runtime.base().paths().repo_root).unwrap();
+        repo.remote("origin", "https://github.com/example/review-fixture.git")
+            .unwrap();
+        let now = Utc::now();
+        let head = ReviewDeliveryHead {
+            head_sha: accepted.handoff.candidate.candidate.commit,
+            failed_required_checks: Vec::new(),
+            base_green: true,
+            ..open_head(now, 31)
+        };
+        let forge = Arc::new(ReviewForge(Mutex::new(ReviewDelivery::Open(head.clone()))));
+        let runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
+        let id = &handoff.task;
+        let items = attention(&runtime, id);
+        if retryable {
+            assert_eq!(items.as_array().unwrap().len(), 1, "{authority:?}: {items}");
+            let next = &items[0]["next"];
+            assert_eq!(next["tool"], "orbit.task.recover", "{next}");
+            assert_eq!(next["input"]["action"], "retry_handoff", "{next}");
+            assert_eq!(next["input"]["handoff_id"], handoff.handoff_id, "{next}");
+            assert!(
+                next["command"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("orbit task retry-handoff "),
+                "{next}"
+            );
+            assert_eq!(
+                projection(&runtime, id).unwrap()["stalled_kind"],
+                "landing_stopped"
+            );
+        } else {
+            assert_eq!(items, json!([]));
+            assert_eq!(projection(&runtime, id), None);
+            let waiting = op_kind(&runtime, "review_waiting");
+            assert_eq!(
+                one_item(&waiting, "standing completion hold")["detail"]["waiting_on"],
+                "completion_hold"
+            );
+
+            *forge.0.lock().unwrap() = ReviewDelivery::Open(ReviewDeliveryHead {
+                failed_required_checks: vec!["Required check".into()],
+                ..head
+            });
+            let items = attention(&runtime, id);
+            assert_eq!(items[0]["detail"]["blocker"], "failed_checks", "{items}");
+            assert_eq!(items[0]["next"]["tool"], Value::Null, "{items}");
+            assert_eq!(
+                projection(&runtime, id).unwrap()["stalled_kind"],
+                "failed_checks"
+            );
+        }
+    }
 }
 
 fn current_head_must_age_before_a_failing_check_or_conflict_is_reported() {
@@ -751,6 +828,7 @@ fn stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads() {
 crate::scenario_table!(
     stalled_review_delivery,
     stop_is_immediate_and_repair_or_a_merge_clears_it,
+    standing_completion_hold_suppresses_automatic_handoff_retry,
     current_head_must_age_before_a_failing_check_or_conflict_is_reported,
     base_holds_are_immediate_and_bound_to_the_current_head,
     failed_delivery_clears_on_repaired_open_head,
