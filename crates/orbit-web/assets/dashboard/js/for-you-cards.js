@@ -14,6 +14,7 @@ import {
   buildNextPressOutcome,
   canDismissCardWithoutOpenRequest,
   dismissClosedItem,
+  linkHostFor,
   readDecision,
   rereadDecision,
   submitDecisionAnswer,
@@ -249,7 +250,10 @@ function residentCard(item, action, hooks) {
       choices: [{ id: "lead", node, does: item.next?.summary || "" }],
     };
   }
-  const node = action.node || bindItemNavLink(el("a", { class: "delivery-button", text: "Open residents" }), "#tasks/residents", item);
+  const node = action.node || (linkHostFor(item) !== undefined
+    ? bindItemNavLink(el("a", { class: "delivery-button", text: "Open residents" }), "#tasks/residents", item)
+    : null);
+  if (!node) return { why, choices: [] };
   return {
     why,
     choices: [{
