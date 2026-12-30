@@ -14,8 +14,7 @@ use crate::context::{
     HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate, RunLifecycle,
 };
 use crate::executor::automation::vcs::delivery::completion_hold::{
-    ChangedPaths, candidate_commit_changed_paths, evaluate_completion_hold,
-    record_landing_completion_hold,
+    ChangedPaths, candidate_commit_changed_paths, record_landing_completion_hold, remaining_hold,
 };
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{PrMergeState, diagnostics};
@@ -342,7 +341,7 @@ fn rule_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     when: &str,
 ) -> Result<Option<OrbitError>, OrbitError> {
     let rules = &host.run_settings().completion_hold_rules;
-    let Some(hold) = evaluate_completion_hold(rules, std::slice::from_ref(task), changed, run_id)?
+    let Some(hold) = remaining_hold(rules, task, changed, run_id, context.approved_hold.as_ref())?
     else {
         return Ok(None);
     };
@@ -400,7 +399,9 @@ fn task_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
     } else if context.operator_approved {
         None
     } else {
-        current_completion_hold(task.status, &history).map(CompletionHold::summary)
+        current_completion_hold(task.status, &history)
+            .filter(|hold| context.approved_hold.as_ref() != Some(*hold))
+            .map(CompletionHold::summary)
     };
     let Some(held) = held else {
         return Ok(None);
