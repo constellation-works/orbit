@@ -167,7 +167,7 @@ pub(super) fn read_bundle_file_bytes(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) fn read_bundle_file_string(path: &Path) -> io::Result<String> {
+pub(crate) fn read_bundle_file_string(path: &Path) -> io::Result<String> {
     let bytes = read_bundle_file_bytes(path)?;
     String::from_utf8(bytes).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
 }

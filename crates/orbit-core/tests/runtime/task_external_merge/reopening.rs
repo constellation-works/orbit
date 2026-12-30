@@ -289,9 +289,33 @@ fn a_close_a_task_in_another_workspace_built_on_is_final() {
     )
     .unwrap()
     .id;
+    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+        &orbit_store::maintenance::task_registry::task_registry_path(&global_root),
+    )
+    .unwrap();
+    let binding = registry.find_task_binding(&dependent).unwrap().unwrap();
+    let envelope_path = binding
+        .canonical_path
+        .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
+    let omit_generated_dependency = || {
+        let mut projection: orbit_types::task::TaskEnvelopeV2 =
+            serde_yaml::from_slice(&std::fs::read(&envelope_path).unwrap()).unwrap();
+        projection.relations.clear();
+        registry
+            .replace_task_index(&binding.partition_id, &projection)
+            .unwrap();
+    };
+    let generated_dependents = || {
+        registry
+            .relation_sources_for_target(TaskRelationType::BlockedBy, &id)
+            .unwrap()
+    };
+
     close(&fx, &id);
-    // Waiting in another workspace is not building on it.
+    omit_generated_dependency();
+    // A waiting dependent permits reopening even when its projection is stale.
     reopen(&fx, &id).unwrap();
+    assert!(generated_dependents().is_empty());
     close(&fx, &id);
 
     task::update_task_with_identity(
@@ -310,22 +334,36 @@ fn a_close_a_task_in_another_workspace_built_on_is_final() {
     assert!(refused.contains(&dependent), "{refused}");
     assert_eq!(fx.status(&id), Done);
 
-    // An unreadable dependent workspace bundle fails closed instead of
-    // silently permitting the reopen.
-    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(&global_root),
-    )
-    .unwrap();
-    let envelope_path = registry
-        .find_task_binding(&dependent)
-        .unwrap()
-        .unwrap()
-        .canonical_path
-        .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
-    std::fs::write(&envelope_path, "not: [valid yaml\n").unwrap();
+    omit_generated_dependency();
+    let refused = reopen(&fx, &id).unwrap_err();
+    assert!(refused.contains(&dependent), "{refused}");
+    assert_eq!(fx.status(&id), Done);
+    assert!(generated_dependents().is_empty());
+
+    // YAML escape spelling does not hide the canonical dependency.
+    let original = std::fs::read_to_string(&envelope_path).unwrap();
+    let mut chars = id.chars();
+    let first = chars.next().unwrap();
+    let escaped = format!("target: \"\\x{:02x}{}\"", u32::from(first), chars.as_str());
+    let alternate = original.replace(&format!("target: {id}"), &escaped);
+    assert_ne!(alternate, original);
+    std::fs::write(&envelope_path, alternate.as_bytes()).unwrap();
+    let refused = reopen(&fx, &id).unwrap_err();
+    assert!(
+        refused.contains(&dependent) && refused.contains("has started"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read(&envelope_path).unwrap(), alternate.as_bytes());
+    assert!(generated_dependents().is_empty());
+
+    // A missing registered envelope is a refusal, even with no projected edge.
+    std::fs::remove_file(envelope_path).unwrap();
     let unreadable = reopen(&fx, &id).unwrap_err();
     assert!(
-        !unreadable.is_empty() && fx.status(&id) == Done,
+        unreadable.contains(&dependent)
+            && unreadable.contains("envelope")
+            && !unreadable.contains("task.yaml")
+            && fx.status(&id) == Done,
         "unreadable dependent must fail closed: {unreadable}"
     );
 }
