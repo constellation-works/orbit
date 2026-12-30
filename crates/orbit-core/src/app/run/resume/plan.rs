@@ -448,8 +448,7 @@ fn plan_resume(
         return Err(OrbitError::JobValidation(format!(
             "job run '{}' is {} — resume requires an interrupted, failed, or timed-out run, \
                  one held because the host manager stopped its worker, or one held because the \
-                 forge refused its push, could not be read, a merge was held on local quota \
-                 or for a task's hold, \
+                 forge refused its push, could not be read, a merge was held on local quota, \
                  check evidence was inconclusive, \
                  the base chase exhausted, review admission exhausted its budget, an auto-fix \
                  stop's pull request now reports green required checks, or an unrepaired check \

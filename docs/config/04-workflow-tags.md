@@ -536,7 +536,7 @@ A `no-drain` task that sits in `review` or `in-progress` for two hours can also 
 
 ### Release the hold
 
-Removing the tag releases the hold. Any of these clears the record, removes the exclusion on the next admission pass and lets a [held delivery](30-validation-holds.md#delivery_task_held) go on:
+Removing the tag releases the hold. Any of these clears the record, removes the exclusion on the next admission pass and ends the wait of a [held delivery](30-validation-holds.md#delivery_task_held):
 
 - Send `hold: {}` on update.
 - Use `orbit task update --release-hold`.
