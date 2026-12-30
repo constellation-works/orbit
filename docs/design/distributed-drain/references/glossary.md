@@ -14,7 +14,7 @@ created_date: 2026-09-18
 
 # Glossary: Distributed Drain
 
-Vocabulary for the pull-based multi-host drain. Host-registry roles (`machine_id`, owner checkout,
+Vocabulary for the pull-based multi-host drain authored by [ORB-12488]. Host-registry roles (`machine_id`, owner checkout,
 replica checkout) and federated-mcp terms (selector, capability, destination, propagated authority) keep
 their existing meanings and are not redefined here.
 
