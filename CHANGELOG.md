@@ -24,6 +24,7 @@ Upgrade the owner and every follower that share work to 0.64.0 together. The sto
 - **Answer from For you**: The dashboard's For you page says what each answer does, marks whether it can be undone and who recommends it, and takes your answer in place. ([ORB-43250])
 - **Where a delivery stands**: A task's Delivery section shows what stands between it and landing. A "Waiting for you" pill, and an optional pull request label, mark work that needs only your approval. ([ORB-42835])
 - **GitHub limits hold a delivery**: When GitHub's quota runs out while a pull request is being completed, the delivery is held and can continue after the limit resets. ([ORB-42825])
+- **A hold stops the merge**: A hold set on a task while its delivery is running now also keeps it from merging. After you release the hold, a pull request with one task lands on its own; a batch or a local delivery needs `orbit job resume <run_id>`. ([ORB-43666])
 - **One name per command**: Each command now has a single name, and help pages group commands by what they do. Old names still work for one release and tell you the new one. ([ORB-42692])
 - **Closing work that never landed**: Marking a reviewed task done now tells you when nothing landed, and asks for a reason before closing it. ([ORB-40883])
 - **Plugin grants cover the code**: A plugin's grant now covers every file in its folder. If a file changes, the plugin stops until you run `orbit plugin enable`. ([ORB-40900])
