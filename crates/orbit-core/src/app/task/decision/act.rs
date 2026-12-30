@@ -30,7 +30,7 @@ use orbit_types::tool::{McpCapability, McpIdRoute, ToolSessionContext};
 use serde_json::{Value, json};
 
 use crate::app::task;
-use crate::app::task::{TaskDispatchPort, TaskPublicationPort};
+use crate::app::task::TaskDispatchPort;
 use crate::app::tool_call::ToolAdmission;
 use crate::runtime::{Base, Host, Run, Stored};
 
@@ -663,7 +663,7 @@ pub(super) fn moved_bindings(rt: &Stored, acts: &[DecisionAct]) -> Result<Vec<St
 /// script.
 pub(super) fn attach_act_cards(
     rt_run: &Run,
-    jobs: &(impl TaskDispatchPort + TaskPublicationPort),
+    jobs: &impl TaskDispatchPort,
     request: &DecisionRequest,
     value: &mut Value,
     dry_run: &dyn Fn(&OrbitAct) -> Result<ToolAdmission, OrbitError>,
@@ -723,7 +723,7 @@ pub(super) fn attach_act_cards(
                     (card, None)
                 }
             };
-            let summary = super::act_summary::call(jobs, rt, act, target.as_ref(), &card);
+            let summary = super::act_summary::call(rt, act, target.as_ref(), &card);
             if super::admissibility::act_card_refused(&card) {
                 any_refused = true;
             }

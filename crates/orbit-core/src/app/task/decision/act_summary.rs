@@ -4,7 +4,6 @@
 use orbit_types::task::{DecisionAct, OrbitAct, Task};
 use serde_json::{Value, json};
 
-use crate::app::task::{PipelineWaitPublication, TaskPublicationPort};
 use crate::runtime::Host;
 
 const UNKNOWN_EFFECT: &str = "Orbit can’t say what this call does. Read the exact call.";
@@ -29,13 +28,7 @@ impl From<(&str, &'static str, &'static str)> for Words {
     }
 }
 
-pub(super) fn call(
-    jobs: &impl TaskPublicationPort,
-    rt: &Host,
-    act: &DecisionAct,
-    task: Option<&Task>,
-    card: &Value,
-) -> Value {
+pub(super) fn call(rt: &Host, act: &DecisionAct, task: Option<&Task>, card: &Value) -> Value {
     let (words, effect, reason) = match act {
         DecisionAct::Orbit(act) => {
             let effect = if card["previewed"] == true {
@@ -43,8 +36,8 @@ pub(super) fn call(
             } else {
                 UNKNOWN_EFFECT
             };
-            let (words, effect) = orbit_words(jobs, rt, act, task, effect);
-            (words, effect, act.reason.as_str())
+            let words = orbit_words(rt, act, card, effect);
+            (words, effect.to_string(), act.reason.as_str())
         }
         DecisionAct::Script(act) => {
             let grants = card["grant_and_run"] == true;
@@ -80,6 +73,7 @@ pub(super) fn call(
         "decline": words.decline,
         "effect": effect,
         "why": short_reason(reason),
+        "repair_instructions": card["repair_pull_request"].is_u64(),
         "command": command_details,
         "task": task.map(|task| json!({
             "id": task.id,
@@ -89,21 +83,12 @@ pub(super) fn call(
     })
 }
 
-fn orbit_words(
-    jobs: &impl TaskPublicationPort,
-    rt: &Host,
-    act: &OrbitAct,
-    task: Option<&Task>,
-    effect: &str,
-) -> (Words, String) {
+fn orbit_words(rt: &Host, act: &OrbitAct, card: &Value, effect: &str) -> Words {
     let Ok((operation, input)) = rt
         .tool_registry()
         .resolve_tool_call(&act.tool, act.input.clone())
     else {
-        return (
-            ("Allow this call?", "Allow", "Don’t allow").into(),
-            effect.to_string(),
-        );
+        return ("Allow this call?", "Allow", "Don’t allow").into();
     };
     let mut words: Words = match operation.as_str() {
         "orbit.task.update" if effect == UNKNOWN_EFFECT => {
@@ -138,22 +123,10 @@ fn orbit_words(
         _ => ("Allow this call?", "Allow", "Don’t allow"),
     }
     .into();
-    if operation == "orbit.task.resume_delivery"
-        && let Some(task) = task
-        && let Some(run_id) = input["run_id"].as_str()
-        && task.job_run_id.as_deref() == Some(run_id)
-        && let Ok(Some(PipelineWaitPublication::AuthenticatedPr {
-            number: Some(number),
-        })) = jobs.pipeline_wait_publication(task)
-    {
+    if let Some(number) = card["repair_pull_request"].as_u64() {
         words.question = format!("Start a repair of pull request #{number}?");
-        let id = &task.id;
-        let effect = format!(
-            "An agent works on {id} again and pushes to #{number}. Then it goes back to review."
-        );
-        return (words, effect);
     }
-    (words, effect.to_string())
+    words
 }
 
 fn command_location(card: &Value) -> String {

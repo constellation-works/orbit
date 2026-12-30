@@ -532,10 +532,12 @@ function summaryRows(act, answer, asker, linkTask) {
   if (command?.time_limit) append("Time limit", command.time_limit);
   append("Undo", answer.undo?.sentence || "Orbit can’t tell.");
   const why = act.summary?.why;
-  if (why) {
+  const instructions = act.summary?.repair_instructions === true;
+  if (why || instructions) {
     append("Why", el("div", { class: "act-summary-why" }, [
-      el("q", { text: why }),
-      el("small", { text: `${asker}’s words, not checked by Orbit` }),
+      why ? el("q", { text: why }) : null,
+      why ? el("small", { text: `${asker}’s words, not checked by Orbit` }) : null,
+      instructions ? el("small", { text: "Includes repair instructions." }) : null,
     ]));
   }
   return list;
@@ -568,7 +570,10 @@ export function buildActAccount(request, { linkTask } = {}) {
     !answerIsRefused(answer) && actsOf(answer).every((act) =>
       act.kind === "orbit" && act.card?.previewed === true &&
       act.card.admission?.allowed === true && Boolean(act.summary?.effect)));
-  const account = foldable ? buildActDetails(request, exact) : el("div", { class: "act-exact-account" }, exact);
+  const instructions = entries.some((answer) => actsOf(answer).some((act) => act.summary?.repair_instructions === true));
+  const account = foldable
+    ? buildActDetails(request, exact, instructions)
+    : el("div", { class: "act-exact-account" }, exact);
   return el("div", { class: "act-card" }, [
     el("header", { class: "act-summary-head" }, [
       el("h3", { text: question }), el("p", {}, meta),
@@ -583,9 +588,9 @@ export function buildActAccount(request, { linkTask } = {}) {
   ]);
 }
 
-function buildActDetails(request, exact) {
+function buildActDetails(request, exact, instructions) {
   const details = el("details", { class: "act-exact-account" }, [
-    el("summary", { text: "Exact call and instructions" }),
+    el("summary", { text: instructions ? "Exact call and repair instructions" : "Exact call and instructions" }),
     el("div", { class: "act-exact-details" }, exact),
   ]);
   const key = `act-account:${request.id}`;

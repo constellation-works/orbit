@@ -82,6 +82,7 @@ fn summary_rows(out: &mut String, act: &Value, answer: &Value, asker: &str) {
         .as_str()
         .unwrap_or("Orbit can’t tell.");
     let _ = write!(out, "\nUndo: {}", safe_str(undo));
+    let instructions = summary["repair_instructions"] == true;
     if let Some(why) = summary["why"].as_str() {
         let _ = write!(
             out,
@@ -89,12 +90,24 @@ fn summary_rows(out: &mut String, act: &Value, answer: &Value, asker: &str) {
             safe_str(why),
             safe_str(asker)
         );
+        if instructions {
+            out.push_str(". Includes repair instructions.");
+        }
+    } else if instructions {
+        out.push_str("\nWhy: Includes repair instructions.");
     }
 }
 
 /// Orbit's account of every act of `request`, option by option.
 pub(super) fn calls_section(out: &mut String, request: &Value, command_above: bool) {
-    out.push_str("\n\nExact call and instructions");
+    let instructions = options(request)
+        .flat_map(acts)
+        .any(|act| act["summary"]["repair_instructions"] == true);
+    out.push_str(if instructions {
+        "\n\nExact call and repair instructions"
+    } else {
+        "\n\nExact call and instructions"
+    });
     for (index, answer) in options(request).enumerate() {
         let acts = acts(answer);
         let _ = write!(

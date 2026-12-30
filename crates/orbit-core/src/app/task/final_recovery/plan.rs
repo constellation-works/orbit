@@ -331,7 +331,7 @@ impl RaisedDecision {
         task: &Task,
     ) -> Self {
         match publication {
-            Some(PipelineWaitPublication::AuthenticatedPr { .. }) => {
+            Some(PipelineWaitPublication::AuthenticatedPr) => {
                 Self::review_published_wait(summary, wait_history, task)
             }
             Some(PipelineWaitPublication::Unresumable(refusal)) => {

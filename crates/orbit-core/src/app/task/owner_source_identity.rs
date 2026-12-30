@@ -105,7 +105,7 @@ pub(crate) enum RunResumableCheck {
 pub(crate) enum PipelineWaitPublication {
     /// The bound run is an exact owner-local single-task `task_pr_pipeline` run
     /// with an authenticated `pr_open` checkpoint.
-    AuthenticatedPr { number: Option<u64> },
+    AuthenticatedPr,
     /// The bound run recorded pipeline publication output (such as `push`),
     /// without an authenticated pipeline PR that a requeue can resume.
     Unresumable(Option<OwnerSourceIdentityRefusal>),

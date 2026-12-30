@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -117,18 +117,20 @@ shows the same facts in the same order.
 An operation can provide a preview of the target and effect without making a
 write. A requeue that discards work says that it throws away saved work and
 closes any open delivery pull request. A comment preview names the target task
-and leaves the comment text in the call. A configuration preview shows the
-key, the observed old value and the proposed value when the old value matches
-the call. Tag and dependency edits keep the full call open because they can
-remove a hold or release waiting work.
+and leaves the comment text in the call. A setting preview shows a non-sensitive
+boolean, number, or declared choice when the observed old value matches. A
+delivery repair or landing preview requires an open pull request read for the
+task. Tag, crew and dependency edits keep the full call open.
 
 The dashboard may put the **Exact call and instructions** in a closed fold
 when Orbit supplied a complete preview for every call and the current checks
 admit them. The full account includes the tool, each input, its digest, the
 registry’s declarations, the current targets, the dry run, and the raiser’s
 complete instructions. The account stays open for a call without a complete
-preview or a current refusal. A command line always appears whole and outside
-the fold. The CLI prints the complete account after its summary.
+preview or a current refusal. For a delivery repair, **Why** identifies the
+instructions and the fold is titled **Exact call and repair instructions**.
+A command line always appears whole above its summary rows. The CLI prints the
+complete account after its summary.
 
 The buttons name the act. An approval retains its confirmation and binds
 the exact stored call. The raiser’s label can never supply the title, effect,
