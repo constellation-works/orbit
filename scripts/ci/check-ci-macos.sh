@@ -97,23 +97,12 @@ def indentation(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
 
-def inline_branch_entries(stripped: str) -> list[str]:
-    # Entries of a one-line `branches: [a, b]` list, with quotes removed. A
-    # word-boundary match would also accept `agent-main-experimental`, because
-    # `-` is a non-word character.
-    match = re.fullmatch(r"branches:\s*\[([^\]]*)\]", stripped)
-    if match is None:
-        return []
-    return [entry.strip().strip("'\"") for entry in match.group(1).split(",")]
-
-
-def runs_on_agent_main_pushes() -> bool:
-    # The macOS workflow runs on agent-main pushes, not pull requests: its
-    # checks are not required, and its failures are repaired after merge.
-    # Read the block-form `on:` mapping without an optional YAML dependency.
+def workflow_events() -> set[str]:
+    # The event names of the block-form `on:` mapping, read without an optional
+    # YAML dependency.
+    events: set[str] = set()
     in_events = False
-    in_push = False
-    push_indent = None
+    event_indent = None
     for line in lines:
         stripped = re.sub(r"\s+#.*$", "", line).strip()
         if not stripped or stripped.startswith("#"):
@@ -124,14 +113,11 @@ def runs_on_agent_main_pushes() -> bool:
             continue
         if indent == 0:
             break
-        if in_push and indent <= push_indent:
-            in_push = False
-        if stripped == "push:":
-            in_push, push_indent = True, indent
-            continue
-        if in_push and "agent-main" in inline_branch_entries(stripped):
-            return True
-    return False
+        if event_indent is None:
+            event_indent = indent
+        if indent == event_indent:
+            events.add(stripped.split(":", 1)[0])
+    return events
 
 
 # A filter whose tests compile only on Darwin carries this marker. The Linux
@@ -266,8 +252,17 @@ def filtered_cargo_tests() -> list[FilteredTest]:
 
 errors: list[str] = []
 
-if not runs_on_agent_main_pushes():
-    errors.append("workflow must run on agent-main pushes (push: branches: [..., agent-main])")
+# The macOS checks run on request: a push must never take a Mac runner, and a
+# release starts them by hand on its exact commit.
+events = workflow_events()
+if "workflow_dispatch" not in events:
+    errors.append("workflow must be startable by hand (workflow_dispatch:)")
+mac_jobs = sum(re.match(r"\s+runs-on:\s*macos", line) is not None for line in lines)
+labeled_jobs = sum(re.match(r"\s+if:.*labels\.\*\.name, 'mac-ci'\)", line) is not None for line in lines)
+if labeled_jobs < mac_jobs:
+    errors.append("every macOS job must require the pull request label mac-ci in its `if:`")
+if "push" in events:
+    errors.append("workflow must not run on pushes; Mac runners are for requested checks")
 
 filtered_tests = filtered_cargo_tests()
 if not filtered_tests:
@@ -456,7 +451,7 @@ if errors:
         print(f"check-ci-macos: {error}", file=sys.stderr)
     raise SystemExit(1)
 
-print("check-ci-macos: workflow push coverage and filtered tests passed")
+print("check-ci-macos: workflow triggers and filtered tests passed")
 
 if evidence_output is not None:
     required_environment = {

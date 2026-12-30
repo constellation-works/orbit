@@ -4,25 +4,27 @@ name: macOS Platform
 # `macos_sandbox_test_guard()`) compile generated SBPL profiles through the real
 # `/usr/bin/sandbox-exec`. The primary CI workflow runs on Linux, where those
 # tests are compiled out entirely — which is how ORB-00366's `(?i)` SBPL
-# breakage (ORB-00372) reached agent-main undetected. This leg runs them on a
-# real macOS runner on pushes to main and agent-main so those checks report.
+# breakage (ORB-00372) reached agent-main undetected.
+#
+# [ORB-43975] Mac runners are few, so these jobs run only on request: on a pull
+# request labeled `mac-ci`, or started by hand on a chosen commit, as every
+# release needs (RELEASING.md). On any other pull request they report as skipped.
+# The conditions stand on the jobs, never on the trigger, so that a check is
+# skipped and not missing.
+# `labeled` is no trigger: the event for any other label would add skipped jobs
+# that stand over a failed result of the same commit. The label therefore counts
+# from the next push.
 
 on:
-  push:
-    branches: [main, agent-main]
+  pull_request:
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
-# Push runs share one group per branch and are never cancelled: GitHub keeps at
-# most one running and one pending run there, and a newer push replaces the
-# pending one. An intermediate agent-main commit can therefore get no macOS
-# run, while the newest commit always does. This bounds the queue on the two
-# macOS runners. A workflow_dispatch run instead gets a group per run, so a
-# deploy-candidate dispatch for a chosen SHA is never queued behind, replaced
-# or cancelled by later agent-main pushes (see docs/development/hosted-ci.md).
-# Ordinary pushes keep the exact group below; no extra macOS push runs are added.
+# A newer run of a pull request replaces its older one. A manual run gets a
+# group of its own, so nothing replaces it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('run-{0}', github.run_id) || github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -40,52 +42,15 @@ env:
   UV_MACOS_ARM64_SHA256: 33540eb7c883ab857eff79bd5ac2aa31fe27b595abecb4a9c003a2c998447232
 
 jobs:
-  # A docs-only push skips both build jobs only when BEFORE already has a
-  # successful completed run of each of them. workflow_dispatch is not a push,
-  # and an empty mode fails open, so both still run. The job never fails the
-  # workflow: a classifier error costs the full macOS run.
-  scope:
-    name: Change scope
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    continue-on-error: true
-    permissions:
-      contents: read
-      pull-requests: read
-      checks: read
-    outputs:
-      mode: ${{ steps.scope.outputs.mode }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-
-      - name: Classify the change
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          SHA: ${{ github.sha }}
-          BEFORE: ${{ github.event.before }}
-          DOCS_BEFORE_CHECKS: |
-            macOS Clippy (informational)
-            macOS Sandbox
-        # Markdown paths named by FILE_READERS in scripts/ci/ci-test-affected.py
-        # are not docs-only; the classifier derives that exclusion.
-        run: scripts/ci-change-scope.sh
-
   macos-clippy:
     name: macOS Clippy (informational)
-    needs: scope
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.scope.outputs.mode != 'docs') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'mac-ci') }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
           persist-credentials: false
 
@@ -116,17 +81,15 @@ jobs:
 
   macos-sandbox:
     name: macOS Sandbox
-    needs: scope
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.scope.outputs.mode != 'docs') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'mac-ci') }}
     runs-on: macos-latest
     timeout-minutes: 90 # Run 412443 hit 30 minutes before the sandbox suite finished. Runs 41259996536 and 41263713213 hit 45 minutes: one mid-suite, one in the evidence step after every test passed.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Use github.sha so a run that sat queued still builds and reports
-          # on the commit that triggered it, not whatever the branch points
-          # to once it starts.
-          ref: ${{ github.sha }}
+          # The exact commit that started the run, not whatever the branch
+          # points to once a queued run starts.
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
           persist-credentials: false
 
@@ -315,8 +278,7 @@ jobs:
         run: python3 scripts/qa/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-cli --locked plugin_cli_group::a_uv_locked_python_backend_runs_from_plugin_state_and_follows_a_lockfile_upgrade --test tool -- --exact
 
       # This runs only after every required macOS command above succeeds. The
-      # report records the physical checkout HEAD for the push that triggered
-      # this run.
+      # report records the physical checkout HEAD of this run.
       - name: Emit exact-checkout macOS QA evidence
         run: ./scripts/ci/check-ci-macos.sh --evidence-output macos-platform-evidence.json
 
