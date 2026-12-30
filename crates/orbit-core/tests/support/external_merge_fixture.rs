@@ -36,7 +36,7 @@ use orbit_types::workflow::{
     OwedCriterion, POST_DEPLOY_OWED_EVENT, PostDeployOwed, ReviewTiming, UnmetCriterion,
 };
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};

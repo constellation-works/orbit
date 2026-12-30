@@ -77,8 +77,13 @@ fn complete_landing(pair: &Pair) -> String {
     orbit_core::adapter::tool_execution::run_tool(
         owner,
         "orbit.task.update",
-        json!({"id": delivered.task_id, "model": "codex", "comment": "Run pending completion effects."}),
-    ).unwrap();
+        json!({
+            "id": delivered.task_id,
+            "model": "codex",
+            "comment": "Run pending completion effects.",
+        }),
+    )
+    .unwrap();
     assert_eq!(pair.owner_status(&delivered.task_id), "done");
     delivered.task_id
 }
