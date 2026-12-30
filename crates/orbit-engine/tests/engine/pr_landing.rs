@@ -1641,6 +1641,31 @@ fn private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers(
     }
 }
 
+fn a_pr_merge_batch_waits_for_a_completion_rule(fx: &Fixture, host: &DeliveryHost) {
+    host.set_completion_hold_rules(vec![orbit_types::workflow::CompletionHoldRule {
+        name: Some("all-files".into()),
+        paths: vec!["**".into()],
+        ..Default::default()
+    }]);
+    assert!(matches!(
+        merge_err(fx, host),
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::CompletionHeld,
+            ..
+        }
+    ));
+    assert_nothing_landed(fx, host, TaskStatus::Review, "batch rule");
+    host.set_completion_hold_rules(vec![]);
+    assert!(matches!(
+        merge_err(fx, host),
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::CompletionHeld,
+            ..
+        }
+    ));
+    assert!(fx.merge_requests().is_empty());
+}
+
 fn a_pr_merge_batch_lands_the_checked_head_at_its_pin(fx: &Fixture, host: &DeliveryHost) {
     let merged = merge_ok(fx, host);
     assert_eq!(merged, json!({"merged": true, "strategy": "squash"}));
@@ -5612,6 +5637,7 @@ test_groups! {
         @fx_sb a_pr_claim_validates_before_publication_and_pins_after_it,
         @batch active_linear_history_blocks_merge_only_repositories,
         @fx private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers,
+        @batch a_pr_merge_batch_waits_for_a_completion_rule,
         @batch a_pr_merge_batch_lands_the_checked_head_at_its_pin,
         @batch a_pr_merge_batch_waits_for_the_required_check_gate,
         @batch a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check,

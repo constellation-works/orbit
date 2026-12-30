@@ -1,9 +1,11 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    GITHUB_PR_EXTERNAL_REF_SYSTEM, SECURITY_STATE_REVIEW_TAG, TaskStatus,
-    requires_security_state_review,
+    DecisionRequestState, GITHUB_PR_EXTERNAL_REF_SYSTEM, SECURITY_STATE_REVIEW_TAG, TaskStatus,
+    decision_requests_from_history, requires_security_state_review,
 };
-use orbit_types::workflow::{DeliveryRefusal, RunCompletion, run_completion};
+use orbit_types::workflow::{
+    DeliveryRefusal, RunCompletion, current_completion_hold, run_completion,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -237,6 +239,47 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         base: &base,
         reviewed_head_sha: &reviewed_head_sha,
     };
+    // This strategy completes the whole batch even without a completion
+    // input. A recorded hold outlives a later configuration change.
+    for task in &batch_tasks {
+        let history = host.get_task_history(&task.id)?;
+        let open = decision_requests_from_history(task, &history, None, chrono::Utc::now())
+            .iter()
+            .any(|request| request.state == DecisionRequestState::Open);
+        if open || current_completion_hold(task.status, &history).is_some() {
+            return Err(OrbitError::DeliveryRefused {
+                cause: None,
+                refusal: DeliveryRefusal::CompletionHeld,
+                message: format!(
+                    "task {} still needs an operator decision before merging",
+                    task.id
+                ),
+            });
+        }
+    }
+    let settings = host.run_settings();
+    let rules = &settings.completion_hold_rules;
+    if !rules.is_empty() {
+        let changed = pull_request_changed_paths(
+            &Checkout::local(&settings.execution.delivery, &workspace_path),
+            Some(&base),
+            input_string_field(input, "base_sync").as_deref() == Some("local"),
+            Some(&reviewed_head_sha),
+        );
+        if let Some(hold) = evaluate_completion_hold(rules, &batch_tasks, &changed, batch_id)? {
+            let ids = batch_tasks
+                .iter()
+                .filter(|task| task.status == TaskStatus::Review)
+                .map(|task| task.id.clone())
+                .collect::<Vec<_>>();
+            record_completion_hold(host, &ids, &hold)?;
+            return Err(OrbitError::DeliveryRefused {
+                cause: None,
+                refusal: DeliveryRefusal::CompletionHeld,
+                message: hold.summary(),
+            });
+        }
+    }
     let mut unreported = UnreportedChecks::new();
     let status = batch.checked_head(&view)?;
     let state = checked_pr_state(
