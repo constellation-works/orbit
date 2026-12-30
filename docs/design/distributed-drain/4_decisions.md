@@ -354,10 +354,10 @@ The generic scheduler and unrelated routines remain.
 **Recorded:** 2026-09 · the owner reversed ship-sweep retirement after review of [ORB-12488].
 **Superseded by:** [7.3 Ship sweep](./2_design.md#73-ship-sweep). The original decision below is
 retained as history.
-**Principles:** CP-3 and CP-9 decided it. CP-9 over CP-4: the owner reversed retirement after
-review found the independent CLI dispatch path it missed, so every retained entry point takes
-common claim admission — none rediscovering dispatch around owner serialization or implying
-completion authority — at the cost of claim-aware admission and capacity coverage on each.
+**Principles:** CP-3 over CP-4: every retained entry point uses the same claim admission and
+serialization semantics, at the cost of claim-aware admission and capacity coverage on each.
+CP-9: the owner reversed retirement after review found the independent CLI dispatch path the
+original proposal missed.
 **Code anchors:** retired seeded-copy provenance: `crates/orbit-core/assets/routines/retired/ship_sweep.yaml`;
 current owner dispatch: `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml` and
 `crates/orbit-cli/src/command/run/ship.rs`.
@@ -602,9 +602,11 @@ claim-scoped handoff approval instead of the refused status write.
 `jrun-20260928-0230-c1` and both commit steps failed.
 **Principles:** CP-1 and CP-2 decided it. CP-1 over CP-4: a shared run id resolves to each
 machine's own task instead of refusing the claim or matching a machine-marked string, at the
-cost of one local run-record read per lookup and an older owner build still answering unscoped.
-CP-2: run ids stay unchanged because worktree paths, branch names, role parsing and stored runs
-already depend on the format.
+cost of one local run-record read per lookup. Before ORB-13958 added protocol fingerprint
+negotiation, an older owner's projection could answer a follower's run-keyed read using the run
+id alone. Current pull admission checks the protocol schema and fingerprint before a fresh claim
+sends its pull request, refusing an incompatible owner. CP-2: run ids stay unchanged because
+worktree paths, branch names, role parsing and stored runs already depend on the format.
 **Code anchors:** `crates/orbit-core/src/app/task/query.rs::list_run_tasks`,
 `crates/orbit-runtime/src/stored/task_access/observe.rs::run_task_scope` (local read, owner
 scoped), `crates/orbit-core/src/adapter/tool_host/worker_tools.rs` (`filtered` owner read),
@@ -651,8 +653,9 @@ removing it, and it cannot stop the owner's own drain binding an id a follower a
   a single store.
 - Cost: a local run-keyed lookup reads the run record once more to name `executed_on`; a claimed
   leaf's lookup goes through the owner's filtered projection scoped to its trusted execution
-  machine and reads no run record to determine scope. An owner running an older build still
-  answers a follower's run-keyed read without the scope.
+  machine and reads no run record to determine scope. The older owner's run-id-only response
+  belongs to pre-negotiation behavior; current admission refuses a protocol mismatch before
+  requesting a new leaf.
 
 ## Settlement belongs to the admission record, not to the drain that admitted it
 
@@ -884,6 +887,7 @@ the ceiling.
 - [ORB-13637] — added the owner completion policy ([An owner completion policy lands accepted handoffs without per-task approval](#an-owner-completion-policy-lands-accepted-handoffs-without-per-task-approval)).
 - [ORB-13649] — scoped run-keyed task lookups to the executing machine ([A run is its id plus the machine that executes it](#a-run-is-its-id-plus-the-machine-that-executes-it)).
 - [ORB-13663] — moved settlement from the admitting drain to the admission record ([Settlement belongs to the admission record, not to the drain that admitted it](#settlement-belongs-to-the-admission-record-not-to-the-drain-that-admitted-it)).
+- ORB-13958 — added owner/follower protocol fingerprint negotiation.
 - [ORB-13992] — narrowed [V1 review policy is none](#v1-review-policy-is-none) to the `review.before_pr` switch.
 - [ORB-13895] — prepared [V1 review policy is none](#v1-review-policy-is-none) for before-PR review on claims and handoffs.
 - [ORB-13908] — superseded it ([A claimed leaf runs the before-PR review its claim captured](#a-claimed-leaf-runs-the-before-pr-review-its-claim-captured)).
