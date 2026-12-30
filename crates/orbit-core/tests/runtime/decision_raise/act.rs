@@ -1029,13 +1029,25 @@ fn a_card_shows_only_effects_supported_by_current_records() {
         (
             "missing claim",
             "orbit.task.recover_claim",
-            json!({"claim_id": "claim-missing", "expected_phase": "running", "status": "backlog", "reason": "Paused", "request_key": "recover"}),
+            json!({
+                "claim_id": "claim-missing",
+                "expected_phase": "running",
+                "status": "backlog",
+                "reason": "Paused",
+                "request_key": "recover",
+            }),
             None,
         ),
         (
             "claim completion",
             "orbit.task.recover_claim",
-            json!({"claim_id": "claim-missing", "expected_phase": "handed_off", "status": "done", "reason": "Paused", "request_key": "complete"}),
+            json!({
+                "claim_id": "claim-missing",
+                "expected_phase": "handed_off",
+                "status": "done",
+                "reason": "Paused",
+                "request_key": "complete",
+            }),
             None,
         ),
         (
