@@ -12,8 +12,21 @@ use super::plan::RESUME_LINEAGE_MAX_HOPS;
 use crate::app::run::{get_job_run_backend, held_refusal, read_run_state};
 use crate::runtime::Stored;
 
-/// Actions that act on the tasks a `pr_open` hold recorded.
-const HELD_DELIVERY_ACTIONS: [&str; 3] = ["pr_open", "pr_promote", "pr_complete"];
+/// Actions that act on the tasks a `pr_open` hold recorded. Beyond the
+/// `pr_open` tail itself, a split-set delivery can still run downstream
+/// `git_merge` / `task_complete` steps or post-`pr_open` handoff steps
+/// (`git_push`, `git_rebase`, `pr_prepare`) on those tasks, so a pending
+/// one keeps the ancestral hold in scope.
+const HELD_DELIVERY_ACTIONS: [&str; 8] = [
+    "pr_open",
+    "pr_promote",
+    "pr_complete",
+    "git_merge",
+    "task_complete",
+    "git_push",
+    "git_rebase",
+    "pr_prepare",
+];
 
 /// [`read_run_state`] for resume planning: an unreadable checkpoint names the
 /// run it belongs to, which may be an ancestor of the one being resumed.
