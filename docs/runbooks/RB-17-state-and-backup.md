@@ -417,6 +417,8 @@ Use the source-remote command when a Git repository moves to a different owner, 
 
 The supported operation changes only the logical workspace's registered `git_remote` and task-registry source pairing. Workspace ID, owner identity, task bundles, checkout roles, and checkout/path registrations remain unchanged.
 
+Run the commands from the owner's registered checkout or select its absolute checkout path with `--workspace`. A typed name or ID is refused if it also matches another registered workspace.
+
 Inspect the current registration and save the old URL for rollback:
 
 ```sh
@@ -543,6 +545,7 @@ Unchanged requests do not re-read or re-validate the file and do not serialize o
 - A checkout path that disappears after a registry write that `orbit web` reloads is reported `invalid` (inactive) rather than deleted. Restoring the path changes its checkout fingerprint, so the next request can re-activate it. Re-pointing a binding requires rewriting `workspaces.json`.
 - A malformed or half-written `workspaces.json` (for example an editor mid-save) never replaces the last good in-memory set. The server keeps serving the previous workspaces and logs a credential-safe diagnostic (the registry path plus the parse error, never the file contents) until the file parses again.
 - A malformed registry present *at server startup* is still fatal. Fix the file before launching.
+- If an identified machine reports a missing checkout role, stop local Orbit workers, MCP servers, and dashboards and keep a copy of the current registry. Restore a known-good `workspaces.json` from the same machine with the checkout's declared role and current bindings, then run `orbit workspace show` from the checkout to verify it.
 
 See [remote-access design §2.1](../design/remote-access/2_design.md) and [Registry snapshots are authoritative; runtimes are cached](../design/remote-access/4_decisions.md#registry-snapshots-are-authoritative-runtimes-are-cached).
 

@@ -312,7 +312,10 @@ impl TaskCoordination {
             &merge,
             &task_bundle::task_history_from_events(bundle.events.clone()),
         )?;
-        if self.handoff_authority_revoked(handoff_id)? {
+        if self.handoff_authority_revoked(handoff_id)?
+            || (auth.verified_merge_close.is_some() && self.attempt_row(handoff_id)?.is_none())
+        {
+            self.revoke_handoff_authority(auth, merge.note, params, handoff_effects)?;
             state.claim.phase = ExecutionClaimPhase::Revoked;
             state.landing_invalidated = true;
         } else {
@@ -327,6 +330,9 @@ impl TaskCoordination {
             )
             .with_note(Some(met.note()))
         }));
+        if let Some(close) = &auth.verified_merge_close {
+            params.append_history.extend(close.history.clone());
+        }
         *release = true;
         params.status = Some(TaskStatus::Done);
         params.status_note = Some(merge.note.to_string());

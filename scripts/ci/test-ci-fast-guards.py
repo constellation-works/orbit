@@ -380,21 +380,13 @@ jobs:
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
-    # Real test-* files that ci-guardrails.sh does not run as self-tests
-    # (bench/manual fixtures and a data allowlist), shared with
-    # check-self-test-registration.py so a dropped run_guard line cannot shrink
-    # the expected set together with the actual set.
-    NON_GUARD_TEST_FILES = self_test_inventory.NON_GUARD_TEST_FILES
-
     def assert_self_tests(self, ran, mode="--guards", changed=None):
         """Assert which self-tests ran. `changed` names the candidate's self-test
         inputs; the hosted core route runs only the suites whose declared
         inputs match them, every other route runs all of them. The static lane
         always runs offline pilot-fixture, .gitignore and Rust parser checks."""
-        everything = {path.name for path in SCRIPTS_ROOT.glob("*/test-*")
-                      if path.is_file() and path.suffix in (".py", ".sh")
-                      and path.relative_to(SCRIPTS_ROOT).as_posix() not in self.NON_GUARD_TEST_FILES
-                      and path.name != "test-qa-full-sweep.py"}
+        everything = {Path(path).name for path in self_test_inventory.guarded_self_tests(SCRIPTS_ROOT)
+                      if path != "qa/test-qa-full-sweep.py"}
         expected = everything if ran and mode != "--guards-qa" else set()
         if ran and mode == "--guards-core" and changed is not None:
             selected = self_test_inventory.select_self_tests(changed)
@@ -966,9 +958,12 @@ done
         self.init_ci_git()
         self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
         changed = {
-            ".github/workflows/ci.yml": ("test-pr-state-workflows.py", "test-ci-download-verified.py"),
+            ".github/workflows/ci.yml": ("test-pr-state-workflows.py", "test-ci-download-verified.py",
+                                           "test-ci-fast-guards.py"),
             "plugin/skills/orbit/references/tool-surface-decisions-acts.md":
-                ("test-validate-agent-plugin.sh", "test-validate-codex-plugin.sh"),
+                ("test-validate-agent-plugin.sh", "test-validate-codex-plugin.sh", "test-ci-fast-guards.py"),
+            "crates/orbit-core/assets/skills/orbit/references/task-authoring-new-files-rust.md":
+                ("test-parent-declaration-check.py",),
         }
         for path, readers in changed.items():
             target = self.root / path
@@ -979,12 +974,12 @@ done
                                         env_overrides={"CI_SELF_TESTS": "changed"})
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assert_self_tests(True, "--guards-core", changed=[path])
-                for reader in (*readers, "test-ci-fast-guards.py"):
+                for reader in readers:
                     self.assertTrue((self.guard_calls / reader).exists(), reader)
+                    self.assertNotIn(f"SKIPPED {reader}", result.stdout)
                 self.assertFalse((self.guard_calls / "test-check-dependency-direction.py").exists())
                 self.assertIn("ci-guardrails: SKIPPED test-check-dependency-direction.py "
                               "(declared inputs unchanged)", result.stdout)
-                self.assertNotIn("SKIPPED test-ci-fast-guards.py", result.stdout)
                 # Repository guards are never selected away.
                 for guard in ("check-workflow-yaml.py", "check-self-test-registration.py",
                               "update-auto-task-body-history.py"):
@@ -1012,7 +1007,8 @@ done
         unclaimed.unlink()
         # Commit an undeclared suite into the base so the only change is a
         # workflow edit whose readers are declared.
-        self.write_executable(self.scripts / "qa/test-undeclared.py", "#!/usr/bin/env python3\n")
+        (self.scripts / "qa/sub").mkdir()
+        self.write_executable(self.scripts / "qa/sub/test-undeclared.py", "#!/usr/bin/env python3\n")
         self.git("add", "scripts")
         self.git("commit", "-qm", "undeclared suite")
         self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
@@ -1557,24 +1553,28 @@ sys.exit(3)
         self.prepare_ci()
         events = self.root / "events"
         slow, fast, nxt = (
+            "test-check-dependency-direction.py",
+            "test-pr-state-workflows.py",
             "check-orphan-modules.sh",
-            "check-workflow-action-pins.sh",
-            "test-qa-full-sweep.py",
         )
         # The oldest member outlives the second. Launch-order reaping would
         # keep the second member's slot until the oldest ends; a free slot
         # starts the third while the oldest is still running.
-        self.write_event_stub(slow, events, hold=1.0)
-        self.write_event_stub(fast, events, hold=0)
-        self.write_event_stub(nxt, events, hold=0)
+        left, right = self.root / "left.fifo", self.root / "right.fifo"
+        os.mkfifo(left)
+        os.mkfifo(right)
+        self.write_overlapping_member(slow, events, outgoing=left, incoming=right)
+        self.write_event_stub(fast, events)
+        self.write_overlapping_member(nxt, events, outgoing=right, incoming=left)
         result = self.run_guard("ci-guardrails.sh", "--fast",
                                 env_overrides={"CI_TEST_BASE": "missing-delivery-base",
                                                "ORBIT_CARGO_JOBS": "2"})
         self.assertEqual(result.returncode, 0, result.stderr)
         log = events.read_text().splitlines()
-        # The two first members are both in flight; their start lines can
-        # pass each other. The third must start after the fast one ends and
-        # while the slow oldest is still running.
+        # The pool flushes timings in launch order. The event log records
+        # actual execution, where the first and third members rendezvous.
+        launches = re.findall(r"^ci-guardrails: (\S+) [\d.,]+ s$", result.stderr, re.MULTILINE)
+        self.assertEqual(launches[:3], [slow, fast, nxt], launches)
         self.assertLess(log.index(f"end {fast}"), log.index(f"start {nxt}"), log)
         self.assertLess(log.index(f"start {nxt}"), log.index(f"end {slow}"), log)
 
@@ -1897,7 +1897,8 @@ qa.main()
         shutil.copy2(SCRIPTS.parents[1] / "Makefile", self.root / "Makefile")
         for name in ("check-self-test-registration.py", "self_test_inventory.py"):
             shutil.copy2(SCRIPTS_ROOT / script_path(name), self.scripts / script_path(name))
-        for group in ("ci", "qa"):
+        (self.scripts / "ci/sub").mkdir()
+        for group in ("ci", "ci/sub"):
             self.write_executable(self.scripts / group / "test-example.py", "#!/usr/bin/env python3\n")
 
         guardrails = self.scripts / "ci/ci-guardrails.sh"
@@ -1922,9 +1923,9 @@ qa.main()
         neither = ci_guards()
         self.assertNotEqual(neither.returncode, 0, neither.stdout + neither.stderr)
         self.assertIn("scripts/ci/test-example.py", neither.stderr)
-        self.assertIn("scripts/qa/test-example.py", neither.stderr)
+        self.assertIn("scripts/ci/sub/test-example.py", neither.stderr)
 
-        for registered, missing in (("ci", "qa"), ("qa", "ci")):
+        for registered, missing in (("ci", "ci/sub"), ("ci/sub", "ci")):
             partial = ci_guards(registered=(registered,))
             self.assertNotEqual(partial.returncode, 0, partial.stdout + partial.stderr)
             self.assertIn(f"scripts/{missing}/test-example.py", partial.stderr)
@@ -1935,7 +1936,7 @@ qa.main()
             self.assertIn(f"scripts/{missing}/test-example.py", exempted.stderr)
             self.assertNotIn(f"scripts/{registered}/test-example.py", exempted.stderr)
 
-        both = ci_guards(registered=("ci",), exempt=("qa",))
+        both = ci_guards(registered=("ci",), exempt=("ci/sub",))
         self.assertEqual(both.returncode, 0, both.stdout + both.stderr)
 
     def test_fast_does_not_enumerate_or_compile_tests(self):
@@ -2761,9 +2762,8 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
                          "the partition guard neither builds nor archives; it extracts once")
         self.assertEqual((self.guard_calls / "check-nextest-partitions.py").read_text().splitlines(),
                          ["--shards", "3", *self.partition_listing(archive)])
-        # Hosted CI has three required shard jobs but five partitions: two
-        # additional test runners run one each. An explicit partition
-        # count takes precedence over the legacy shard-count fallback above.
+        # A synthetic five-partition override takes precedence over the
+        # legacy shard-count fallback above.
         result = self.run_guard("ci-guardrails.sh", "--test-partitions", archive,
                                 env_overrides={"NEXTEST_SHARDS": "3", "NEXTEST_PARTITIONS": "5"})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2988,6 +2988,17 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
                 if not accepted:
                     self.assertIn("must require the pull request label mac-ci", result.stderr)
 
+        # A step in the first job cannot supply the second job's condition.
+        self.prepare_ci()
+        workflow = self.root / ".github/workflows/ci-macos.yml"
+        workflow.write_text(workflow.read_text().replace(
+            "  test:\n", "  first:\n" + condition + "    runs-on: macos-latest\n"
+            "    steps:\n      - run: echo ok\n    " + condition
+            + "  second:\n    runs-on: macos-latest\n"))
+        result = self.run_guard("check-ci-macos.sh")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("second must require the pull request label mac-ci", result.stderr)
+
     def test_macos_check_forwards_target_selectors_and_exact_to_the_listing(self):
         self.prepare_ci()
         self.set_targets(("process", "test", ["update::runs"]), ("other", "test", ["update::runs"]))
@@ -3179,6 +3190,7 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
 
         GUARD_TEST_ZERO_LEGS / GUARD_TEST_FAIL_LEGS hold one leg per line as
         comma-separated argv tokens that must all appear for the leg to match;
+        GUARD_TEST_ZERO_ARGV selects a single exact argument list as JSON.
         GUARD_TEST_NO_SUMMARY=1 prints no harness summary."""
         self.write_executable(self.bin / "cargo", '''#!/usr/bin/env python3
 import json, os, sys
@@ -3195,7 +3207,9 @@ if matches("GUARD_TEST_FAIL_LEGS"):
     raise SystemExit(101)
 if os.environ.get("GUARD_TEST_NO_SUMMARY") == "1":
     raise SystemExit(0)
-passed = 0 if matches("GUARD_TEST_ZERO_LEGS") else 1
+zero_argv = os.environ.get("GUARD_TEST_ZERO_ARGV")
+zero = sys.argv[1:] == json.loads(zero_argv) if zero_argv else matches("GUARD_TEST_ZERO_LEGS")
+passed = 0 if zero else 1
 print(f"test result: ok. {passed} passed; 0 failed; 0 ignored; "
       "0 measured; 0 filtered out; finished in 0.00s")
 ''')
@@ -3377,7 +3391,7 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         # A successful cargo with no harness summary is missing evidence,
         # not a pass. check-goldens.sh runs under `set -euo pipefail`, so
         # the first summary-less leg's refusal exits the script: only that
-        # first refusal is exercised here, not all fourteen legs.
+        # first refusal is exercised here.
         self.write_executable(
             self.bin / "cargo",
             '#!/usr/bin/env python3\nimport json, os, sys\n'
@@ -3388,137 +3402,28 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no test-result summary", result.stderr)
 
-    def test_goldens_dead_filter_beside_live_filter_fails(self):
-        """A dead filter must fail even when a sibling filter matches (ORB-24436).
-
-        libtest runs the union of its filters and prints one aggregate
-        summary per binary, so a leg passing two filters to one invocation
-        reports passes while one filter matches nothing. The fake cargo
-        below emulates that union: every golden filter matches a canned
-        test except ``mcp_definitions::``."""
-        self.write_executable(
-            self.bin / "cargo",
-            '''#!/usr/bin/env python3
-import json, os, sys
-with open(os.environ["GUARD_TEST_LOG"], "a") as log:
-    log.write(json.dumps(sys.argv[1:]) + "\\n")
-LIVE = [
-    "ci_failure_fixture_goldens",
-    "public_tool_surface::github_log_goldens::case_one",
-    "help_goldens::case_help",
-    "output_goldens::case_output",
-    "mcp_roundtrip::mcp_serve_tools_list_matches_production_snapshot",
-    "entry::tests::help_row::every_short_help_row_fits_one_short_line",
-    "entry::tests::help_row::every_option_shares_one_line_with_its_text",
-    "property_description::advertised_property_descriptions_stay_within_length_bound",
-    "mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets",
-    "sandbox_profile_goldens_case",
-    "driver::sqlite::host::schema::tests::ledger::registry::store_schema_prefix_goldens",
-    "driver::sqlite::host::schema::tests::ledger::registry::task_registry_schema_prefix_goldens",
-]
-args = sys.argv[2:]
-split = args.index("--") if "--" in args else len(args)
-cargo_args, libtest_args = args[:split], args[split + 1:]
-exact = "--exact" in libtest_args
-filters = []
-index = 0
-while index < len(cargo_args):
-    token = cargo_args[index]
-    if token in ("-p", "--test", "--bin"):
-        index += 2
-        continue
-    if not token.startswith("-"):
-        filters.append(token)
-    index += 1
-filters += [token for token in libtest_args if not token.startswith("-")]
-if not filters:
-    matched = list(LIVE)
-elif exact:
-    matched = [test for test in LIVE if test in filters]
-else:
-    matched = [test for test in LIVE if any(f in test for f in filters)]
-for test in matched:
-    print(f"test {test} ... ok")
-print(f"test result: ok. {len(matched)} passed; 0 failed; 0 ignored; "
-      "0 measured; 0 filtered out; finished in 0.00s")
-''',
-        )
-        result = self.run_guard("check-goldens.sh")
+    def assert_dead_golden_filter(self, expected):
+        # libtest runs a union of filters. Only this exact invocation is dead.
+        # Combining it with a live sibling must leave the stub reporting a pass.
+        self.stub_goldens_cargo()
+        result = self.run_guard("check-goldens.sh", env_overrides={
+            "GUARD_TEST_ZERO_ARGV": json.dumps(expected),
+        })
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("matched zero tests", result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertIn(
-            ["test", "-p", "orbit-tools", "-p", "orbit-cli",
-             "--test", "tools", "--", "mcp_definitions::"],
-            calls,
-            "the dead filter must run in its own invocation to be judged alone",
-        )
+        self.assertEqual(calls[-1], expected, "the dead filter must stop the script on its own leg")
+
+    def test_goldens_dead_filter_beside_live_filter_fails(self):
+        self.assert_dead_golden_filter([
+            "test", "-p", "orbit-tools", "-p", "orbit-cli", "--test", "tools", "--", "mcp_definitions::",
+        ])
 
     def test_goldens_dead_length_bound_filter_fails(self):
-        """A dead length-bound filter must fail the golden script (F2026-12-361).
-
-        Mirrors the dead-filter test above with the new short-help bound
-        filter removed from the live set: the script must refuse the
-        zero-match leg instead of passing vacuously."""
-        self.write_executable(
-            self.bin / "cargo",
-            '''#!/usr/bin/env python3
-import json, os, sys
-with open(os.environ["GUARD_TEST_LOG"], "a") as log:
-    log.write(json.dumps(sys.argv[1:]) + "\\n")
-LIVE = [
-    "ci_failure_fixture_goldens",
-    "public_tool_surface::github_log_goldens::case_one",
-    "mcp_definitions::case_live",
-    "help_goldens::case_help",
-    "output_goldens::case_output",
-    "mcp_roundtrip::mcp_serve_tools_list_matches_production_snapshot",
-    "role_surface::role_surface_budget",
-    "property_description::advertised_property_descriptions_stay_within_length_bound",
-    "mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets",
-    "sandbox_profile_goldens_case",
-    "driver::sqlite::host::schema::tests::ledger::registry::store_schema_prefix_goldens",
-    "driver::sqlite::host::schema::tests::ledger::registry::task_registry_schema_prefix_goldens",
-]
-args = sys.argv[2:]
-split = args.index("--") if "--" in args else len(args)
-cargo_args, libtest_args = args[:split], args[split + 1:]
-exact = "--exact" in libtest_args
-filters = []
-index = 0
-while index < len(cargo_args):
-    token = cargo_args[index]
-    if token in ("-p", "--test", "--bin"):
-        index += 2
-        continue
-    if not token.startswith("-"):
-        filters.append(token)
-    index += 1
-filters += [token for token in libtest_args if not token.startswith("-")]
-if not filters:
-    matched = list(LIVE)
-elif exact:
-    matched = [test for test in LIVE if test in filters]
-else:
-    matched = [test for test in LIVE if any(f in test for f in filters)]
-for test in matched:
-    print(f"test {test} ... ok")
-print(f"test result: ok. {len(matched)} passed; 0 failed; 0 ignored; "
-      "0 measured; 0 filtered out; finished in 0.00s")
-''',
-        )
-        result = self.run_guard("check-goldens.sh")
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("matched zero tests", result.stderr)
-        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertIn(
-            ["test", "-p", "orbit-cli",
-             "--bin", "orbit",
-             "entry::tests::help_row::every_short_help_row_fits_one_short_line",
-             "--", "--exact"],
-            calls,
-            "the dead length-bound filter must run in its own invocation to be judged alone",
-        )
+        self.assert_dead_golden_filter([
+            "test", "-p", "orbit-cli", "--bin", "orbit",
+            "entry::tests::help_row::every_short_help_row_fits_one_short_line", "--", "--exact",
+        ])
 
     def test_goldens_missing_sandbox_target_fails(self):
         """A deleted sandbox golden target must fail even if the other package still has one.
@@ -3804,7 +3709,7 @@ class SelfTestSelectionTests(unittest.TestCase):
     # the path selects every declared self-test.
     DEPENDENCY_DIRECTION = "architecture/test-check-dependency-direction.py"
     TABLE = (
-        ("scripts/ci/ci-await-jobs.py", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
+        ("scripts/ci-await-jobs.py", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
         ("scripts/docs/check-doc-links.py", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
         ("scripts/pilot-fixtures/cases.yaml", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
         *((path, {"architecture/test-check-dependency-direction.py"}, ()) for path in (
@@ -3875,6 +3780,8 @@ class SelfTestSelectionTests(unittest.TestCase):
         ("RELEASING.md",
          {"release/test-release-promotion.py", "release/test-release-readiness-adapter.py"}, ()),
         ("docs/runbooks/RB-15-release.md", {"release/test-release-promotion.py"}, ()),
+        ("crates/orbit-core/assets/skills/orbit/references/task-authoring-new-files-rust.md",
+         {"plugins/test-parent-declaration-check.py"}, {"ci/test-ci-fast-guards.py"}),
         ("crates/orbit-core/assets/activities/task_pilot.yaml",
          {"pilot-fixtures/test-pilot-fixtures.py"}, ()),
         ("docs/design/task-pilot/specs/instruction-core.md",

@@ -625,13 +625,6 @@ pub(super) fn the_owner_recovers_a_dead_completion_only_from_verified_landing_ev
     );
     forge.merge.lock().unwrap().base_branch = "main".into();
     forge.checks_ready.store(false, Ordering::SeqCst);
-    let held = task::settle_externally_merged_task(&runtime, &f.task).unwrap_err();
-    assert!(held.to_string().contains("passing proof"), "{held}");
-    assert_eq!(
-        task::get_task(runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Review
-    );
-    forge.checks_ready.store(true, Ordering::SeqCst);
     let settlements = task::settle_externally_merged_tasks(&runtime).unwrap();
     assert_eq!(settlements.len(), 1);
     assert_eq!(settlements[0].task_id, f.task);

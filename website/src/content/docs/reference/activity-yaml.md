@@ -148,9 +148,11 @@ spec:
 | `max_rounds` | Required. Maximum continuation rounds allowed without progress. `0` admits no continuations. |
 | `min_remaining_seconds` | Required. Unspent wall-clock budget a continuation needs before it starts. |
 
-Progress means the latest incomplete request has strictly fewer `remaining_work` entries than the request before it. The shipped `agent_implement` activity sets `max_rounds: 2`. This is the no-progress limit: an initial list of three entries that shrinks to two and then one may start a third continuation under this policy.
+Progress is measured against the previous incomplete request. The latest request counts as progress if it has strictly fewer `remaining_work` entries or if a task artifact was added or its contents changed. When either artifact snapshot is unavailable, only a shorter work list counts. The first request has no previous request to compare against.
 
-For a nonzero policy, the total limit is the larger of `max_rounds` and six. With `max_rounds: 2`, a shrinking chain can run up to six continuation rounds; a request for a seventh is refused as `round_ceiling`. A policy such as `max_rounds: 8` allows up to eight total rounds. If the chain stops shrinking at its configured limit, the refusal is `rounds_exhausted`.
+The shipped `agent_implement` activity sets `max_rounds: 2`. Once that many continuation rounds have run, a request without progress is refused as `rounds_exhausted`. With progress on each request past the limit, the activity can run up to six rounds. A request with progress for a seventh round is refused as `round_ceiling`.
+
+For any nonzero policy, the total limit is the larger of `max_rounds` and six. When `max_rounds` is six or more, reaching it causes `rounds_exhausted` even with progress.
 
 A continuation starts only when the invocation exits cleanly and its envelope carries:
 

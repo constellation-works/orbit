@@ -1267,9 +1267,22 @@ fn checkout_path_and_cwd_resolve_an_id_that_collides_with_another_workspace_name
         "absolute checkout path must list the id-owning workspace: {path_list}"
     );
 
+    let registry_path = home.join(".orbit/workspaces.json");
+    let before = fs::read(&registry_path).expect("registry before ambiguous selectors");
     for args in [
         ["workspace", "remove", "ws_alpha"].as_slice(),
         ["workspace", "role", "ws_alpha", "owner"].as_slice(),
+        ["--workspace", "ws_alpha", "workspace", "ship-mode", "local"].as_slice(),
+        [
+            "--workspace",
+            "ws_alpha",
+            "workspace",
+            "source-remote",
+            "rebind",
+            "--remote",
+            "https://github.com/example/renamed.git",
+        ]
+        .as_slice(),
     ] {
         let assert = if args[1] == "remove" {
             run_orbit_as_operator(&alpha_repo, &home, args).failure()
@@ -1288,6 +1301,10 @@ fn checkout_path_and_cwd_resolve_an_id_that_collides_with_another_workspace_name
             "typed selector {args:?} must fail closed: {combined}"
         );
     }
+    assert_eq!(
+        fs::read(&registry_path).expect("registry after ambiguous selectors"),
+        before
+    );
 }
 
 /// A workspace whose ID equals another workspace's name must still allow publication

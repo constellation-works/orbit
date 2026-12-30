@@ -80,7 +80,7 @@ fn update_task(f: &Fixture, id: &str, update: TaskAutomationUpdate) {
     host(f).apply_task_automation_update(id, update).unwrap();
 }
 
-fn set_status(f: &Fixture, id: &str, status: TaskStatus) {
+pub(super) fn set_status(f: &Fixture, id: &str, status: TaskStatus) {
     let update = TaskAutomationUpdate {
         status: Some(status),
         ..Default::default()
@@ -345,7 +345,7 @@ fn reload_config(f: &mut Fixture, edit: impl FnOnce(String) -> String) {
     f.runtime = orbit_core::runtime::with_automation_execution_location(rt, Some(loc));
 }
 
-fn add_holder_task(f: &Fixture, title: &str, status: TaskStatus) -> String {
+pub(super) fn add_holder_task(f: &Fixture, title: &str, status: TaskStatus) -> String {
     let params = task::TaskAddParams {
         title: title.into(),
         description: "Changes the same file".into(),
@@ -363,7 +363,7 @@ fn add_holder_task(f: &Fixture, title: &str, status: TaskStatus) -> String {
     id
 }
 
-fn next_deferred(f: &Fixture) -> (JobRun, Value) {
+pub(super) fn next_deferred(f: &Fixture) -> (JobRun, Value) {
     next_with(
         f,
         json!({"task_ids":[f.task],"footprint_deferred":true,"footprint_wait_seconds":0}),
@@ -381,7 +381,7 @@ fn published_requeue(drained: bool) -> (Fixture, PathBuf) {
     (f, checkout)
 }
 
-fn finalize_footprint_hold(
+pub(super) fn finalize_footprint_hold(
     f: &Fixture,
     run_id: &str,
     activity: &str,

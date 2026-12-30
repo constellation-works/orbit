@@ -1077,6 +1077,28 @@ fn auto_fix_resume_adopts_only_source_lineage_publication_chains() {
             );
             if case == "published" {
                 let next = fx.commit("repair2.txt", "next repair\n");
+                for (by, from, to) in [
+                    ("system", next.as_str(), "earlier-tip"),
+                    ("operator", repair.as_str(), "retained-tip"),
+                ] {
+                    let note = serde_json::to_string(&PrAutoFixPush {
+                        pr_number: PR_NUMBER.into(),
+                        from_head_sha: from.into(),
+                        to_head_sha: to.into(),
+                        blocker: PrAutoFixBlocker::Conflict,
+                        run_id: "jrun-middle".into(),
+                    })
+                    .unwrap();
+                    host.history
+                        .lock()
+                        .unwrap()
+                        .entry(TASK_ID.into())
+                        .or_default()
+                        .push(
+                            TaskHistoryEntry::new(Utc::now(), by, PR_AUTO_FIX_PUSHED_EVENT)
+                                .with_note(Some(note)),
+                        );
+                }
                 seed_auto_fix_history(
                     &host,
                     PR_AUTO_FIX_ADMITTED_EVENT,

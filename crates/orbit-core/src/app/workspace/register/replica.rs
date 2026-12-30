@@ -363,27 +363,29 @@ fn run(
     if plan.already_registered && plan.rename_sync_needed {
         let registry_path = workspace_registry::registry_path_for(global_root);
         workspace_registry::with_registry_lock(&registry_path, || {
-            let mut registry = workspace_registry::load_registry_from(&registry_path)?;
+            let mut registry =
+                workspace_registry::load_registry_from_read_only(&registry_path)?.registry;
+            let new_name = request.workspace.name.trim();
             let old_name =
                 workspace_registry::find_workspace_by_id(&registry, &request.workspace.id)
                     .map(|recorded| recorded.name.clone());
             let changed = workspace_registry::sync_replica_workspace_name(
                 &mut registry,
                 &request.workspace.id,
-                &request.workspace.name,
+                new_name,
                 &request.workspace.retired_names,
             )?;
             if changed {
                 // Host-local breaker and fire rows are keyed by workspace name;
                 // move them before the registry save so a failure here leaves the
                 // rename pending for a retry rather than hiding open breakers.
-                if let Some(old_name) = old_name.filter(|old| *old != request.workspace.name) {
+                if let Some(old_name) = old_name.filter(|old| old != new_name) {
                     rename_host_routine_source(
                         store_opener(),
                         env,
                         global_root,
                         &old_name,
-                        &request.workspace.name,
+                        new_name,
                     )?;
                 }
                 workspace_registry::save_registry_to(&registry, &registry_path)?;
@@ -529,7 +531,7 @@ fn plan(
     // Observational: planning (a dry run, or a refusal) must not persist a
     // registry migration. `register_checkout` migrates under the registry lock
     // when an accepted request writes.
-    let registry = workspace_registry::load_registry_from_read_only(
+    let mut registry = workspace_registry::load_registry_from_read_only(
         &workspace_registry::registry_path_for(global_root),
     )?
     .registry;
@@ -568,7 +570,14 @@ fn plan(
                     .iter()
                     .any(|retired| !recorded.retired_names.contains(retired)))
         {
-            rename_sync_needed = true;
+            // Preflight the same mutation that run rechecks under the lock.
+            // This snapshot is discarded and planning leaves the registry untouched.
+            rename_sync_needed = workspace_registry::sync_replica_workspace_name(
+                &mut registry,
+                &workspace.id,
+                &workspace.name,
+                &workspace.retired_names,
+            )?;
         }
     } else if let Some(checkout) = registry
         .checkouts

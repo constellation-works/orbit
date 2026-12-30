@@ -104,7 +104,7 @@ crate::scenario_table!(
     blocked_task_without_authored_plan_recovers_via_remedy,
     an_unreadable_unmet_criteria_report_holds_settlement_fail_closed,
     an_unreadable_unmet_criteria_report_on_an_unclaimed_blocked_task_holds_fail_closed,
-    a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared,
+    a_revoked_handoff_files_a_follow_up_only_for_a_standing_shortfall,
     a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command,
     a_claimed_shortfall_is_accepted_by_its_claim_recovery_not_refused_by_the_merge_path,
     a_revoked_handoff_owing_a_partial_to_the_merge_names_claim_recovery_first,
@@ -706,7 +706,7 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
 
 fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_orbit() {
     for owner_pass in [false, true] {
-        let fx = Fixture::new();
+        let fx = Fixture::with_config(close_refusal::LANDS_ON_BASE);
         let handoff = fx.handed_off(4930, Authority::Revoked);
         let task = handoff.task.as_str();
         fx.assert_phase(&handoff.claim_id, HandedOff, "revoked claim handed off");
@@ -724,7 +724,8 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
             auth["summary"].as_str().unwrap().contains(cmd),
             "summary carries cmd: {auth}"
         );
-        fx.merge(4930, task, "alice", LANDING);
+        close_refusal::merge_outside_at(&fx, &handoff, Authority::Revoked, 4930, false);
+        let merge_commit = fx.forge.0.lock().unwrap().recent[0].merge_commit.clone();
         let reqs = landing_start_requests(fx.runtime.stored()).unwrap();
         let atts = landing::landing_attempts(fx.runtime.stored()).unwrap();
         assert_eq!(
@@ -749,7 +750,7 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
                 4930,
                 Review,
                 &LANDING.to_string(),
-                &MERGE_COMMIT.to_string()
+                &merge_commit
             ),
             "revoked settlement"
         );
@@ -763,8 +764,15 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
             settled.external_refs
         );
         fx.history_is(task, Review, Done, "revoked history");
-        fx.note_has(task, &["#4930", MERGE_COMMIT, LANDING], "revoked note");
-        check_evidence(&fx, task, 4930, LANDING, MERGE_COMMIT, "revoked settlement");
+        fx.note_has(task, &["#4930", &merge_commit, LANDING], "revoked note");
+        check_evidence(
+            &fx,
+            task,
+            4930,
+            LANDING,
+            &merge_commit,
+            "revoked settlement",
+        );
         for st in task::inspect_execution_claims(fx.runtime.stored())
             .unwrap()
             .iter()
@@ -1062,12 +1070,12 @@ fn a_handed_off_claim_refuses_settlement_unless_its_revoked_handoffs_own_pr_merg
         (
             "unapproved",
             Authority::Unapproved,
-            "awaits completion approval",
+            "does not verify the accepted handoff",
         ),
         (
             "authorized",
             Authority::Authorized,
-            "holds completion authority",
+            "does not verify the accepted handoff",
         ),
         (
             "dispatched",
@@ -1122,7 +1130,7 @@ fn external_merge_recovery_suggestions_include_the_observed_claim_phase() {
     ] {
         let fx = Fixture::new();
         let handoff = fx.handed_off(4936, auth);
-        fx.merge(4936, &handoff.task, BOT, LANDING);
+        fx.mark_unmerged(4936, "open");
         assert!(
             fx.settle_err(&handoff.task, case)
                 .contains(&rec(&handoff.claim_id, "handed_off")),
@@ -1935,7 +1943,7 @@ fn an_unreadable_unmet_criteria_report_holds_settlement_fail_closed() {
     assert_unmet_hold_everywhere(&fx, &task, "unreadable", "newest unreadable");
 }
 
-fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
+fn a_revoked_handoff_files_a_follow_up_only_for_a_standing_shortfall() {
     // Earlier report precedes claim bind; an all-met handoff clears any earlier report.
     let reports = [
         (None, Some(partial_criterion()), Some("criterion 2 partial")),
@@ -1958,69 +1966,33 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
         (Some("not json".to_string()), None, Some("unreadable")),
     ];
     for (idx, (earlier, carried, held)) in reports.into_iter().enumerate() {
-        let fx = Fixture::new();
+        let fx = Fixture::with_config(close_refusal::LANDS_ON_BASE);
         let pr = 4931 + idx as u64;
         *fx.report_before_claim.borrow_mut() = earlier;
         *fx.handoff_unmet_criteria.borrow_mut() = carried;
         let handoff = fx.handed_off(pr, Authority::Revoked);
         let task = handoff.task.as_str();
-        fx.merge(pr, task, "alice", LANDING);
-        match held {
-            Some(expected) => {
-                let err = fx.settle_err(task, "revoked handoff");
-                has_none(
-                    &err.to_ascii_lowercase(),
-                    &["approve"],
-                    "revoked handoff hold",
-                );
-                let rec = format!(
-                    "orbit task recover-claim {} --phase handed_off --status",
-                    handoff.claim_id
-                );
-                assert!(err.contains(&rec), "must suggest claim recovery: {err}");
-                assert!(
-                    task::approve_task(&fx.runtime, task, None, None).is_err(),
-                    "approval fails under claim"
-                );
-                assert_unmet_hold_everywhere(&fx, task, expected, "revoked handoff");
-                fx.assert_phase(
-                    &handoff.claim_id,
-                    HandedOff,
-                    "claim stays handed off while held",
-                );
-            }
-            None => {
-                assert_eq!(fx.settle_one(task).pr_number, pr);
-                fx.assert_done(task, "cleared report settles revoked handoff");
-            }
-        }
+        close_refusal::merge_outside_at(&fx, &handoff, Authority::Revoked, pr, false);
+        assert_eq!(fx.settle_one(task).pr_number, pr);
+        fx.assert_done(task, "verified revoked handoff");
+        let history = task::get_task_history(fx.runtime.stored(), task).unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| entry.event == "merged_delivery_follow_up")
+                .count(),
+            usize::from(held.is_some()),
+            "{history:?}"
+        );
     }
 }
 
-/// For a claimed shortfall that no merge can discharge, settlement refuses the
-/// merge and names the claim recovery, and that recovery accepts the shortfall.
 fn a_claimed_shortfall_is_accepted_by_its_claim_recovery_not_refused_by_the_merge_path() {
-    // A partial with no `owed_to` cannot be discharged by a merge: settlement
-    // refuses it and names the claim recovery, which must accept it.
-    let fx = Fixture::new();
+    let fx = Fixture::with_config(close_refusal::LANDS_ON_BASE);
     *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion());
     let handoff = fx.handed_off(4971, Authority::Revoked);
     let task = handoff.task.as_str();
-    fx.merge(4971, task, "alice", LANDING);
-    let msg = fx.settle_err(task, "a merge cannot discharge the held partial");
-    has_all(
-        &msg,
-        &["held for review", "criterion 2 partial", "recover-claim"],
-        "non-dischargeable hold",
-    );
-    // The refusal names the claim recovery that accepts the shortfall; the
-    // attention item's first step for this claimed hold is that command
-    // (`attention_observation` seeds this state and asserts it, since a live
-    // claim refuses the history writes that would record the hold here).
-    assert!(
-        msg.contains(&handoff.claim_id),
-        "refusal names the claim: {msg}"
-    );
+    close_refusal::merge_outside_at(&fx, &handoff, Authority::Revoked, 4971, false);
     let out = recover_claim_as_operator(
         &fx.runtime,
         &handoff.claim_id,
@@ -2035,27 +2007,16 @@ fn a_claimed_shortfall_is_accepted_by_its_claim_recovery_not_refused_by_the_merg
     fx.assert_done(task, "the named step accepted the shortfall");
 }
 
-/// A merge could discharge a `partial` owed to it, but revoked authority
-/// observes no post-handoff evidence: settlement refuses the merge, so
-/// attention must not send the operator there first.
+/// An unresolved shortfall under revoked authority retains explicit recovery.
 fn a_revoked_handoff_owing_a_partial_to_the_merge_names_claim_recovery_first() {
-    let fx = Fixture::new();
+    let fx = Fixture::with_config(close_refusal::LANDS_ON_BASE);
     let mut report = partial_criterion_report();
     report["criteria"][0]["owed_to"] = json!("merged");
     *fx.report_before_claim.borrow_mut() = Some(report.to_string());
     fx.hold_report_before_claim.set(true);
-    // The handoff carries no report of its own, so the held one stays current.
     *fx.handoff_unmet_criteria.borrow_mut() = None;
     let handoff = fx.handed_off(4972, Authority::Revoked);
     let task = handoff.task.as_str();
-    fx.merge(4972, task, "alice", LANDING);
-    let refusal = fx.settle_err(task, "revoked authority discharges nothing");
-    has_all(
-        &refusal,
-        &["held for review", "criterion 2 partial", "recover-claim"],
-        "revoked merged-owed hold",
-    );
-
     let resp = dispatch_tool(
         &fx.runtime,
         "orbit.attention",
@@ -2090,6 +2051,7 @@ fn a_revoked_handoff_owing_a_partial_to_the_merge_names_claim_recovery_first() {
     assert_eq!(next["also"][0]["tool"], "orbit.task.show", "{resp}");
     assert!(!next.to_string().contains("settle-merged"), "{resp}");
 
+    close_refusal::merge_outside_at(&fx, &handoff, Authority::Revoked, 4972, false);
     recover_claim_as_operator(
         &fx.runtime,
         &handoff.claim_id,
@@ -2175,23 +2137,12 @@ fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_clai
     };
 
     for (idx, target) in [Done, Blocked].into_iter().enumerate() {
-        let fx = Fixture::new();
+        let fx = Fixture::with_config(close_refusal::LANDS_ON_BASE);
         let pr = 4961 + idx as u64;
         *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion());
         let handoff = fx.handed_off(pr, Authority::Revoked);
         let task = handoff.task.as_str();
-        fx.merge(pr, task, "alice", LANDING);
-        let msg = fx.settle_err(task, "revoked handoff with unmet criteria");
-        let rec = format!(
-            "orbit task recover-claim {} --phase handed_off --status done --reason <reason> --request <key>",
-            handoff.claim_id
-        );
-        has_all(
-            &msg,
-            &["held for review", "criterion 2 partial", &rec],
-            "revoked held",
-        );
-        has_none(&msg.to_ascii_lowercase(), &["approve"], "revoked held");
+        close_refusal::merge_outside_at(&fx, &handoff, Authority::Revoked, pr, false);
         let app_err = task::approve_task(&fx.runtime, task, None, None)
             .expect_err("approval refuses")
             .to_string();
@@ -2568,6 +2519,7 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
         fx.merge(4938, &handoff.task, "alice", LANDING);
         {
             let mut st = fx.forge.0.lock().unwrap();
+            st.recent[0].url = format!("https://github.com/{}/pull/4938", cand.repository);
             (st.recent[0].head_sha, st.recent[0].merge_commit) = (head.clone(), merge.clone());
         }
         if foreign {
@@ -2811,6 +2763,8 @@ fn stopped_handoff_verification_read_failures_stay_unexpected_execution_errors()
             &["remote", "add", "origin", missing_remote.to_str().unwrap()],
         );
         fx.merge(4941, &handoff.task, "alice", LANDING);
+        fx.forge.0.lock().unwrap().recent[0].url =
+            "https://github.com/owner/repository/pull/4941".into();
         let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
         assert!(settled.is_empty(), "broken origin: sweep empty");
         assert!(
@@ -2869,6 +2823,7 @@ fn stopped_handoff_verification_read_failures_stay_unexpected_execution_errors()
         fx.merge(4942, &handoff.task, "alice", LANDING);
         {
             let mut st = fx.forge.0.lock().unwrap();
+            st.recent[0].url = format!("https://github.com/{}/pull/4942", cand.repository);
             (st.recent[0].head_sha, st.recent[0].merge_commit) = (head, merge);
         }
         let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
@@ -2947,7 +2902,11 @@ fn stopped_handoff_verification_read_failures_stay_unexpected_execution_errors()
             &["update-ref", "-d", &format!("refs/heads/{LANDING}")],
         );
         fx.merge(4945, &handoff.task, "alice", LANDING);
-        fx.forge.0.lock().unwrap().recent[0].head_sha = cand.candidate.commit.clone();
+        {
+            let mut state = fx.forge.0.lock().unwrap();
+            state.recent[0].url = format!("https://github.com/{}/pull/4945", cand.repository);
+            state.recent[0].head_sha = cand.candidate.commit.clone();
+        }
         let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
         assert!(settled.is_empty() && codes.is_empty(), "{codes:?}");
         assert_unexpected_execution(&fx, &handoff, "ancestor read failure");
@@ -3005,6 +2964,8 @@ fn stopped_handoff_proven_branch_and_tree_differences_are_expected_mismatches() 
         let merge = commit_tree(&repo, &tree_of(&repo, head), &[base], "external merge");
         update_ref(&repo, &format!("refs/heads/{LANDING}"), &merge);
         fx.merge(number, &handoff.task, "alice", LANDING);
+        fx.forge.0.lock().unwrap().recent[0].url =
+            format!("https://github.com/{}/pull/{number}", cand.repository);
         {
             let mut st = fx.forge.0.lock().unwrap();
             let pull = &mut st.recent[0];

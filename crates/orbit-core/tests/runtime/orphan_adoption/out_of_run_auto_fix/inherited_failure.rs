@@ -1,14 +1,16 @@
 //! [ORB-36562] An `--auto-fix` drain pass revisits a stopped delivery's pull
 //! request whose head failed as its base did, once the base turns green: a
-//! clean pull request is refreshed onto the base tip through the audited
-//! refresh, once per head and base tip, and a conflicting one behind a held
+//! clean head missing the tip is refreshed once. A head containing the tip
+//! goes to the repair ledger. A conflicting pull request behind a held
 //! successor is repaired through the newest delivery that opened it. A red
 //! base waits without spending a repair; an unrelated failure, a changed
 //! head, a stopped drain and an opted-out task keep their ordinary handling.
 
 use orbit_core::runtime::task_pr_forge::{BaseBranchChecks, BaseCommitChecks};
 use orbit_engine::CheckState;
-use orbit_types::workflow::{CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_BASE_RED_EVENT};
+use orbit_types::workflow::{
+    CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PullRequestRefreshOutcome,
+};
 
 use super::*;
 
@@ -138,6 +140,7 @@ fn an_inherited_failure_waits_on_a_red_base_and_is_refreshed_once_it_turns_green
     let pass = fx.pass(&drain, "review", true);
     let started = started_of(&pass, &leaf.task);
     assert_eq!(started["action"], "inherited_refresh", "{pass}");
+    assert_eq!(started["blocker"], "failed_checks");
     assert_eq!(started["head_sha"], PUBLISHED);
     assert_eq!(started["base_sha"], "base-2");
     assert_eq!(started["new_head_sha"], format!("{PUBLISHED}-refreshed"));
@@ -287,14 +290,9 @@ fn skipped_or_neutral_tip_waits_for_the_newest_finished_ancestor() {
     }
 }
 
-/// A recorded red commit older than the commits the forge lists is found in
-/// the local checkout; one the checkout does not know keeps the wait.
-#[test]
-fn a_recorded_red_commit_behind_the_listed_history_is_found_in_the_checkout() {
-    let fx = fixture();
-    let drain = fx.drain();
+fn base_commits(fx: &Fixture) -> (impl Fn(&[&str]) -> String, String, String) {
     let repo = fx.runtime.base().paths().repo_root.clone();
-    let git = |args: &[&str]| {
+    let git = move |args: &[&str]| {
         let output = std::process::Command::new("git")
             .current_dir(&repo)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
@@ -308,6 +306,17 @@ fn a_recorded_red_commit_behind_the_listed_history_is_found_in_the_checkout() {
     let tree = git(&["write-tree"]);
     let red = git(&["commit-tree", &tree, "-m", "red"]);
     let green = git(&["commit-tree", &tree, "-p", &red, "-m", "green"]);
+    (git, red, green)
+}
+
+/// A recorded red commit older than the commits the forge lists is found in
+/// the local checkout; one the checkout does not know keeps the wait.
+#[test]
+fn a_recorded_red_commit_behind_the_listed_history_is_found_in_the_checkout() {
+    let fx = fixture();
+    let drain = fx.drain();
+    let (git, red, green) = base_commits(&fx);
+    let tree = git(&["write-tree"]);
     let unrelated = git(&["commit-tree", &tree, "-m", "unrelated"]);
     let leaf = fx.stopped_leaf(153, "review", Shelf::Review);
     fx.blocked(&leaf, PUBLISHED, BOT, false, &[SHARD]);
@@ -355,13 +364,24 @@ fn a_head_is_refreshed_at_most_once_per_base_tip() {
     let leaf = fx.stopped_leaf(142, "review", Shelf::Review);
     fx.blocked(&leaf, PUBLISHED, BOT, false, &[SHARD]);
     record_inherited(&fx, &leaf, PUBLISHED, false);
-    fx.forge.0.lock().unwrap().refresh_refusal = Some("branch protection".into());
+    fx.forge.0.lock().unwrap().refresh_outcome = Some(PullRequestRefreshOutcome::Refused {
+        reason: "branch protection".into(),
+    });
     base(&fx, "base-1", true);
 
+    let ready = fx.fix_pr_readiness(&leaf.task, false);
+    assert_eq!(ready["available"], true, "{ready}");
+    assert_eq!(ready["blocker"], "failed_checks", "{ready}");
     let pass = fx.pass(&drain, "review", true);
     assert_skip_with(&pass, &leaf.task, "refresh_refused", &["branch protection"]);
     let pass = fx.pass(&drain, "review", true);
     assert_skip(&pass, &leaf.task, "already_refreshed");
+    let ready = fx.fix_pr_readiness(&leaf.task, false);
+    assert_eq!(ready["reason"], "already_refreshed", "{ready}");
+    assert_eq!(
+        refusal_of(&leaf.task, fx.dashboard_start(&leaf.task, false)).reason(),
+        "already_refreshed"
+    );
     assert_eq!(refreshes(&fx).len(), 1, "{pass}");
     fx.assert_not_resumed(&leaf);
 
@@ -537,4 +557,89 @@ fn a_stopped_drain_and_an_opted_out_task_refresh_nothing() {
     assert_skip(&pass, &opted_out.task, "opted_out");
     assert_eq!(started_of(&pass, &leaf.task)["action"], "inherited_refresh");
     assert_eq!(refreshes(&fx).len(), 1);
+}
+
+#[test]
+fn a_head_containing_the_green_tip_spends_a_repair_instead_of_refreshing() {
+    let fx = fixture();
+    let (git, _, green) = base_commits(&fx);
+    let tree = git(&["write-tree"]);
+    let head = git(&["commit-tree", &tree, "-p", &green, "-m", "head"]);
+    let leaf = fx.stopped_leaf(154, "review", Shelf::Review);
+    fx.blocked(&leaf, &head, BOT, false, &[SHARD]);
+    record_inherited(&fx, &leaf, &head, false);
+    base(&fx, &green, true);
+    let ready = fx.fix_pr_readiness(&leaf.task, false);
+    let started = fx.dashboard_start(&leaf.task, false).unwrap();
+    assert_eq!(started["blocker"], "failed_checks", "{started}");
+    assert_eq!(ready["blocker"], "failed_checks", "{ready}");
+    fx.assert_resumed(&leaf, 1);
+    assert!(refreshes(&fx).is_empty());
+}
+
+#[test]
+fn a_forge_confirmed_base_tip_routes_the_next_pass_to_repair() {
+    let fx = fixture();
+    let leaf = fx.stopped_leaf(157, "review", Shelf::Review);
+    fx.blocked(&leaf, PUBLISHED, BOT, false, &[SHARD]);
+    record_inherited(&fx, &leaf, PUBLISHED, false);
+    base(&fx, "base-1", true);
+    fx.forge.0.lock().unwrap().refresh_outcome = Some(PullRequestRefreshOutcome::AlreadyUpToDate {
+        head_sha: PUBLISHED.into(),
+    });
+
+    let drain = fx.drain();
+    let pass = fx.pass(&drain, "review", true);
+    assert_skip(&pass, &leaf.task, "base_contained");
+    let ready = fx.fix_pr_readiness(&leaf.task, false);
+    assert_eq!(ready["available"], true, "{ready}");
+    let pass = fx.pass(&drain, "review", true);
+    assert_eq!(started_of(&pass, &leaf.task)["blocker"], "failed_checks");
+    fx.assert_resumed(&leaf, 1);
+    assert_eq!(refreshes(&fx).len(), 1);
+}
+
+#[test]
+fn withdrawn_suspicion_does_not_wait_on_the_base() {
+    let fx = fixture();
+    let leaf = fx.stopped_leaf(155, "review", Shelf::Review);
+    fx.blocked(&leaf, PUBLISHED, BOT, false, &[SHARD]);
+    record_inherited(&fx, &leaf, PUBLISHED, false);
+    append_history(
+        &fx.runtime,
+        &leaf.task,
+        vec![history_entry(
+            orbit_types::workflow::CI_BASE_SUSPECT_RECLASSIFIED_EVENT,
+            json!({
+                "head": PUBLISHED, "check": format!("CI / {SHARD}"),
+                "signature": "fail sandbox_profile_goldens",
+                "from": "base-suspect", "to": "candidate",
+                "base_sha": "base-0", "base_tip": "base-1", "pr_number": leaf.number
+            })
+            .to_string(),
+        )],
+    );
+    base(&fx, "base-1", false);
+    let pass = fx.pass(&fx.drain(), "review", true);
+    assert_eq!(
+        started_of(&pass, &leaf.task)["blocker"],
+        "failed_checks",
+        "{pass}"
+    );
+}
+
+#[test]
+fn a_repair_admission_supersedes_the_inherited_failure() {
+    let fx = fixture();
+    let leaf = fx.stopped_leaf(156, "review", Shelf::Review);
+    fx.blocked(&leaf, PUBLISHED, BOT, false, &[SHARD]);
+    record_inherited(&fx, &leaf, PUBLISHED, true);
+    fx.record_attempts(&leaf, PUBLISHED, &leaf.run, 1);
+    base(&fx, "base-1", false);
+    let pass = fx.pass(&fx.drain(), "review", true);
+    assert_eq!(
+        started_of(&pass, &leaf.task)["blocker"],
+        "failed_checks",
+        "{pass}"
+    );
 }

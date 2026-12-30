@@ -427,7 +427,7 @@ if [[ "$qa_only" == true ]]; then
 fi
 
 # --fast runs formatting and script guardrails, never the Rust test suite.
-# `make ci-test-affected` supplies the separate pre-handoff test gate.
+# Use `make ci-test-affected` to run complete targets for affected crates.
 if [[ "$static" == false && "$guards" == false && "$apple_only" == false ]]; then
   run_phase fmt cargo fmt --all -- --check
 fi

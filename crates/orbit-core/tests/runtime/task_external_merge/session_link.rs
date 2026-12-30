@@ -29,12 +29,12 @@ crate::scenario_table!(
     only_an_identified_session_of_its_own_is_admitted,
     a_session_link_never_replaces_an_operators,
     a_session_link_written_late_closes_nothing,
-    a_session_link_stands_over_no_hold_decision_or_review,
-    a_session_link_is_held_by_a_hold_rule_that_matches_its_diff,
-    a_rule_is_not_answered_by_a_link_an_agent_writes,
-    a_link_that_records_no_actor_answers_no_rule,
-    a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt,
-    a_recorded_task_hold_keeps_a_session_link_open,
+    a_verified_session_link_closes_under_review_but_waits_for_a_decision,
+    a_verified_session_link_settles_and_records_one_matching_path_rule,
+    an_agent_link_keeps_a_matching_rule_in_history,
+    a_link_that_records_no_actor_keeps_the_matching_rule_in_history,
+    an_exact_session_link_closes_when_the_hold_diff_cannot_be_read,
+    a_recorded_task_hold_is_kept_in_history_after_settlement,
     an_answered_decision_re_surfaces_the_refusal_under_since,
     a_blocked_task_triage_decision_does_not_hold_a_session_link
 );
@@ -96,7 +96,7 @@ fn settlement_attention(fx: &Fixture, task: &str, case: &str) -> Value {
 /// The item of an operator's own link, which an earlier hold still refuses.
 fn assert_operator_refusal(fx: &Fixture, task: &str, act: &str, case: &str) -> Value {
     let item = settlement_attention(fx, task, case);
-    assert_eq!(item["detail"]["code"], "settlement_refused", "{item}");
+    assert_eq!(item["detail"]["code"], "open_operator_decision", "{item}");
     assert_eq!(item["detail"]["operator_act"], act, "{item}");
     assert_eq!(item["awaits"], "operator", "{item}");
     item
@@ -466,89 +466,27 @@ fn require_review(fx: &Fixture, task: &str) {
     task::update_task_as_human(&fx.runtime, task, params, "human:fixture".to_string()).unwrap();
 }
 
-fn a_session_link_stands_over_no_hold_decision_or_review() {
+fn a_verified_session_link_closes_under_review_but_waits_for_a_decision() {
     let session_linked = |fx: &Fixture, title: &str| {
         let task = open_review_task(fx, title);
         let_sessions_link(fx);
         agent_link(fx, &task, REVIEW_HEAD).expect("the session links");
         task
     };
-    let code = "approval_insufficient";
-
     let fx = Fixture::new();
     let task = session_linked(&fx, "Security review asked for");
     require_review(&fx, &task);
     merge_linked(&fx);
-    let why = "the required review does not cover that head";
-    assert_doubt(&fx, &task, code, why, "a required review");
-    let remedy = "Only Orbit's review certificate for that head ends this";
-    assert_doubt(&fx, &task, code, remedy, "its remedy");
-    let item = settlement_attention(&fx, &task, "missing review certificate");
-    assert_eq!(item["detail"]["code"], code, "{item}");
-    assert_eq!(item["awaits"], "operator", "{item}");
-    let cmd = item["next"]["command"].as_str().unwrap();
-    assert!(cmd.contains(&format!("gh pr view {REVIEW_PR}")), "{item}");
-    assert!(!cmd.contains("--delivery-pr"), "{item}");
-    assert!(
-        item["next"]["summary"]
-            .as_str()
-            .unwrap()
-            .contains("linking again will not clear it"),
-        "{item}"
-    );
-    let alts = also_commands(&item);
-    assert!(
-        alts.iter()
-            .any(|alt| alt.contains(&format!("task update {task} --approve")))
-            && alts
-                .iter()
-                .any(|alt| alt.contains(&format!("task settle-merged {task}")))
-            && alts
-                .iter()
-                .any(|alt| alt.contains(&format!("task show {task}"))),
-        "{item}"
-    );
-    // An operator's link meets the same required review.
-    link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the operator links the head");
-    for route in Route::ALL {
-        route.refusal(&fx, &task, "review also holds an operator's link");
-    }
-    let case = "operator link missing review";
-    let op_item = assert_operator_refusal(&fx, &task, "review_certificate", case);
-    assert!(
-        op_item["next"]["command"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("gh pr view {REVIEW_PR}")),
-        "{op_item}"
-    );
-    assert!(
-        also_commands(&op_item)
-            .iter()
-            .any(|alt| alt.contains(&format!("task update {task} --approve"))),
-        "{op_item}"
-    );
-    record_review(&fx, &task, REVIEW_HEAD, |_| {});
-    assert_eq!(fx.settle_all().len(), 1, "Orbit's certificate ends it");
-    fx.assert_done(&task, "reviewed at the linked head");
+    assert_eq!(fx.settle_all().len(), 1);
+    fx.assert_done(&task, "verified session link");
 
-    // The operator may still approve the task itself, which certifies no head.
-    let fx = Fixture::new();
-    let task = session_linked(&fx, "Approved by the operator");
-    require_review(&fx, &task);
-    merge_linked(&fx);
-    assert_doubt(&fx, &task, code, why, "held before the approval");
-    let approve = json!({TASK_CLI_OPTIONS_PARAM: {"approve": true}});
-    cli_upd(&fx, &task, approve).expect("the guarded approval");
-    fx.assert_done(&task, "approved from review");
-
+    let code = "open_operator_decision";
     let fx = Fixture::new();
     let task = session_linked(&fx, "Waiting on a decision");
     let request_id = raise_decision(&fx, &task);
     merge_linked(&fx);
     let why = "an operator decision is still open";
     assert_doubt(&fx, &task, code, why, "an open decision");
-    assert_doubt(&fx, &task, code, "answers the decision", "its remedy");
     let item = settlement_attention(&fx, &task, "open decision");
     assert_eq!(item["detail"]["code"], code, "{item}");
     assert_eq!(item["next"]["tool"], "orbit.decision", "{item}");
@@ -737,44 +675,26 @@ fn merged_under_a_path_rule(guarded: &str) -> (Fixture, String) {
     (fx, task)
 }
 
-fn a_session_link_is_held_by_a_hold_rule_that_matches_its_diff() {
+fn a_verified_session_link_settles_and_records_one_matching_path_rule() {
     for (guarded, held) in [("guarded.txt", true), ("elsewhere.txt", false)] {
         let (fx, task) = merged_under_a_path_rule(guarded);
-        if held {
-            let case = "a matching rule";
-            assert_doubt(&fx, &task, "approval_insufficient", "owner sign-off", case);
-            let head = links(&fx, &task).pop().unwrap()["head_sha"]
-                .as_str()
-                .unwrap()
-                .to_string();
-            let item = settlement_attention(&fx, &task, "matched completion hold rule");
-            assert_eq!(item["detail"]["code"], "approval_insufficient", "{item}");
-            assert!(item["next"]["tool"].is_null(), "{item}");
-            assert!(
-                item["next"]["summary"]
-                    .as_str()
-                    .unwrap()
-                    .contains("completion hold rule"),
-                "{item}"
-            );
-            assert!(
-                item["next"]["command"].as_str().unwrap().contains(&format!(
-                    "task update {task} --delivery-pr {REVIEW_PR} --delivery-head {head}"
-                )),
-                "{item}"
-            );
-            assert!(
-                also_commands(&item)
-                    .iter()
-                    .any(|cmd| cmd.contains(&format!("task show {task}"))),
-                "{item}"
-            );
-            operator_command(&fx, &task, link_fields(REVIEW_PR, &head))
-                .expect("the operator approves the head");
-            assert_eq!(fx.settle_all().len(), 1, "the operator's link ends it");
-        } else {
-            assert_eq!(fx.settle_all().len(), 1, "a rule that does not match");
-            fx.assert_done(&task, "no rule matched");
+        assert_eq!(tick(&fx, false, false).external_merge_settlements.len(), 1);
+        fx.assert_done(&task, "verified delivery closes");
+        assert!(
+            tick(&fx, false, false)
+                .external_merge_settlements
+                .is_empty()
+        );
+        let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+        let records: Vec<_> = history
+            .iter()
+            .filter(|entry| entry.event == "merged_past_hold")
+            .collect();
+        assert_eq!(records.len(), usize::from(held));
+        if let Some(entry) = records.first() {
+            let note: Value = serde_json::from_str(entry.note.as_deref().unwrap()).unwrap();
+            assert_eq!(note["pull_request"], REVIEW_PR);
+            assert!(note["hold"].as_str().unwrap().contains("owner sign-off"));
         }
     }
 }
@@ -782,26 +702,25 @@ fn a_session_link_is_held_by_a_hold_rule_that_matches_its_diff() {
 /// A rule that keeps the task for the operator is answered by the link they
 /// make themself, not by one an agent writes in a session served with their
 /// authority, which never takes their approval back either.
-fn a_rule_is_not_answered_by_a_link_an_agent_writes() {
+fn an_agent_link_keeps_a_matching_rule_in_history() {
     let (fx, task) = merged_under_a_path_rule("guarded.txt");
     let head = links(&fx, &task).pop().unwrap()["head_sha"]
         .as_str()
         .unwrap()
         .to_string();
     link(&fx, &task, REVIEW_PR, &head).expect("the captain links");
-    let case = "an agent's link from an operator session";
-    assert_doubt(&fx, &task, "approval_insufficient", "owner sign-off", case);
-
-    // The same head through the same kind of session, written by a person.
-    persons_update(&fx, &task, link_fields(REVIEW_PR, &head))
-        .expect("the operator links it themself");
-    link(&fx, &task, REVIEW_PR, &head).expect("and the captain links it again");
     assert_eq!(fx.settle_all().len(), 1);
-    fx.assert_done(&task, "closed on the operator's own link");
+    fx.assert_done(&task, "verified session link");
+    assert!(
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.event == "merged_past_hold")
+    );
 }
 
 /// A link entry that records no actor is nobody's, whatever name it bears.
-fn a_link_that_records_no_actor_answers_no_rule() {
+fn a_link_that_records_no_actor_keeps_the_matching_rule_in_history() {
     let (fx, task) = merged_under_a_path_rule("guarded.txt");
     let linked = links(&fx, &task).pop().unwrap();
     let by = "daniel";
@@ -829,34 +748,27 @@ fn a_link_that_records_no_actor_answers_no_rule() {
         .pop()
         .unwrap();
     assert!(written.by == by && written.actor.is_none(), "{written:?}");
-    let case = "a link that records no actor";
-    assert_doubt(&fx, &task, "approval_insufficient", "owner sign-off", case);
+    assert_eq!(fx.settle_all().len(), 1);
+    assert!(
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.event == "merged_past_hold")
+    );
 }
 
-fn a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt() {
+fn an_exact_session_link_closes_when_the_hold_diff_cannot_be_read() {
     let (fx, task) = merged_under_a_path_rule("elsewhere.txt");
     let repo = fx.runtime.base().paths().repo_root.clone();
     let git = |args: &[&str]| settlement_git(&repo, args);
     git(&["remote", "add", "origin", "/nonexistent/origin.git"]);
 
-    for route in Route::ALL {
-        let reason = route.refusal(&fx, &task, "the commits cannot be fetched");
-        match route {
-            Route::Sweep => assert_eq!(reason, None, "a failed read records no doubt"),
-            Route::Targeted => {
-                let reason = reason.unwrap();
-                assert!(reason.contains("could not be read"), "{reason}");
-                assert!(reason.contains("retry once it can be read"), "{reason}");
-            }
-        }
-    }
-
-    git(&["remote", "remove", "origin"]);
-    assert_eq!(fx.settle_all().len(), 1, "a later pass reads it and closes");
-    fx.assert_done(&task, "settled once the diff could be read");
+    assert_eq!(fx.settle_all().len(), 1);
+    assert!(refusals(&fx, &task).is_empty());
+    fx.assert_done(&task, "exact linked head and confirmed merge");
 }
 
-fn a_recorded_task_hold_keeps_a_session_link_open() {
+fn a_recorded_task_hold_is_kept_in_history_after_settlement() {
     let fx = Fixture::new();
     let task = open_review_task(&fx, "Held by the task's own record");
     let_sessions_link(&fx);
@@ -881,47 +793,18 @@ fn a_recorded_task_hold_keeps_a_session_link_open() {
         )
         .unwrap();
     merge_linked(&fx);
-    let code = "approval_insufficient";
-    let why = "held for review: paths guarded.txt";
-    assert_doubt(&fx, &task, code, why, "a recorded hold");
-    let remedy = format!("orbit task update {task} --approve");
-    assert_doubt(&fx, &task, code, &remedy, "its remedy");
-    let item = settlement_attention(&fx, &task, "recorded completion hold");
-    assert_eq!(item["detail"]["code"], code, "{item}");
-    assert_eq!(item["next"]["tool"], "orbit.task.update", "{item}");
-    assert_eq!(item["next"]["input"]["status"], "done", "{item}");
-    let cmd = item["next"]["command"].as_str().unwrap();
+    fx.settle_one(&task);
+    fx.assert_done(&task, "verified linked head");
     assert!(
-        cmd.contains(&format!("task update {task} --approve")),
-        "{item}"
-    );
-    assert!(!cmd.contains("--delivery-pr"), "{item}");
-    assert!(
-        also_commands(&item)
-            .iter()
-            .any(|alt| alt.contains(&format!("task show {task}"))),
-        "{item}"
-    );
-    link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the operator links the head");
-    for route in Route::ALL {
-        route.refusal(
-            &fx,
-            &task,
-            "the hold also stands against an operator's link",
-        );
-    }
-    let case = "operator link recorded hold";
-    let op_item = assert_operator_refusal(&fx, &task, "completion_hold", case);
-    assert_eq!(op_item["next"]["tool"], "orbit.task.update", "{op_item}");
-    assert!(
-        op_item["next"]["command"]
-            .as_str()
+        task::get_task_history(fx.runtime.stored(), &task)
             .unwrap()
-            .contains(&format!("task update {task} --approve")),
-        "{op_item}"
+            .iter()
+            .any(|entry| entry.event == "merged_past_hold"
+                && entry
+                    .note
+                    .as_deref()
+                    .is_some_and(|note| note.contains("owner sign-off")))
     );
-    task::approve_task(&fx.runtime, &task, None, None).expect("approval answers the hold");
-    fx.assert_done(&task, "the operator answered the hold");
 }
 
 fn a_blocked_task_triage_decision_does_not_hold_a_session_link() {
@@ -934,7 +817,10 @@ fn a_blocked_task_triage_decision_does_not_hold_a_session_link() {
         raise_decision_for_gate(&fx, &task, DecisionGate::BlockTriage);
         merge_linked(&fx);
         assert_eq!(route.settle(&fx, &task).len(), 1, "{route:?}");
-        fx.assert_done(&task, "triage question does not hold a session link");
+        fx.assert_done(
+            &task,
+            "triage question is answered by the verified delivery",
+        );
     }
 
     let fx = Fixture::new();
@@ -948,7 +834,7 @@ fn a_blocked_task_triage_decision_does_not_hold_a_session_link() {
     assert_doubt(
         &fx,
         &task,
-        "approval_insufficient",
+        "open_operator_decision",
         "an operator decision is still open",
         "non-triage decision on blocked task",
     );

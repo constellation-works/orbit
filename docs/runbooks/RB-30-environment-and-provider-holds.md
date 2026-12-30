@@ -141,7 +141,7 @@ Step recovery, final recovery, and the failure handoff do not run. The task stay
 
 Each `orbit clock tick` resumes the held run from its checkpoints, the saved step state. The resumed run skips implementation and review, pushes the same head, and continues to the pull request. If the forge still refuses, that run holds again, and the next tick resumes it.
 
-The clock retries for 2 hours from the first hold. After that, it expires the hold once and blocks only in-progress tasks still coupled to that run, including a resumed attempt that retains its checkpoint's earlier batch binding.
+The clock retries for 2 hours from the first hold on the same push step, ref and commit. A later push gets its own window. After that, it expires the hold once and blocks only in-progress tasks still coupled to that run, including a resumed attempt that retains its checkpoint's earlier batch binding.
 
 The `forge_unavailable_expired` history event names the held run. The run stays `held` with its expiry recorded, so later ticks leave it alone. A task re-queued and admitted under an unrelated run is also left alone, even if its old hold has not expired.
 

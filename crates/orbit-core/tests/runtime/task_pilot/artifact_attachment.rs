@@ -70,7 +70,7 @@ fn ui_task(workspace: &Workspace, criteria: Vec<String>) -> Task {
 
 /// A running auto drain that started with `approve_proposed` and dispatched a
 /// running pilot, so the pilot's apply carries the drain's verified authority.
-fn drain_and_pilot(workspace: &Workspace) -> (String, String) {
+pub(super) fn drain_and_pilot(workspace: &Workspace) -> (String, String) {
     let drain = workspace
         .jobs
         .insert_job_run(

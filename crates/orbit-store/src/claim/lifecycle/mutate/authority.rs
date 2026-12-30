@@ -47,12 +47,34 @@ impl TaskCoordination {
             return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
         }
         let bundle = self.boundary.read_bundle_lightweight(&claim.task_id)?;
-        check_current_pull(&bundle, &claim)?;
-        let expected_status = expected_task_status(claim.phase);
-        if bundle.envelope.status != expected_status {
-            return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
-        }
-        check_bound_leaf(&bundle, &state)?;
+        // Verified merge recovery retires a leftover claim alongside an older
+        // delivery. Its task can still name that delivery instead of the leaf.
+        let recovering_verified_merge = auth.operator
+            && recovering
+            && auth.verified_merge_close.is_some()
+            && claim.phase.is_unsettled()
+            && claim.phase != ExecutionClaimPhase::HandedOff;
+        let expected_status = if recovering_verified_merge {
+            let status = bundle.envelope.status;
+            if !matches!(
+                status,
+                TaskStatus::Backlog
+                    | TaskStatus::Blocked
+                    | TaskStatus::InProgress
+                    | TaskStatus::Review
+            ) {
+                return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
+            }
+            status
+        } else {
+            check_current_pull(&bundle, &claim)?;
+            let expected_status = expected_task_status(claim.phase);
+            if bundle.envelope.status != expected_status {
+                return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
+            }
+            check_bound_leaf(&bundle, &state)?;
+            expected_status
+        };
         Ok(ClaimAuthority {
             row,
             claim,

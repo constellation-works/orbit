@@ -953,6 +953,18 @@ pub(super) fn linked_delivery_merge<'a>(
             ),
         );
     }
+    // A session's first link after the merge cannot establish which version
+    // it delivered. A link already recorded for the open PR can.
+    if link
+        .session
+        .as_ref()
+        .is_some_and(|session| !session.open_at_link || merged.merged_at <= linked.at)
+    {
+        return refuse(
+            MergeSettlementRefusalCode::NotApproved,
+            "the session's link was not written while the pull request was open".into(),
+        );
+    }
     Ok(Some(DeliveryLanding {
         manual_link: Some(linked.clone()),
         ..DeliveryLanding::exact(merged.clone())

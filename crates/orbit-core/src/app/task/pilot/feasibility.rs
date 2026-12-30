@@ -18,8 +18,9 @@ pub(in crate::app::task::pilot) const FEASIBILITY_RULES: &str = "pilot_feasibili
 /// `claimed_decision_route` classifier fixes in `unrouted_decision_raise_action`;
 /// `"3"` restores coordinated prose raises, negated verb checks on family-action
 /// invocations, and direct-object tool cues; `"4"` clears opening an existing
-/// decision and negated read verbs beside a non-raise decision tool.
-pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "4";
+/// decision and negated read verbs beside a non-raise decision tool; `"5"`
+/// preserves identifiers and recognizes additional open decision noun phrases.
+pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "5";
 
 pub(in crate::app::task::pilot) const SANDBOXED_GIT_METADATA: &str = "sandboxed_git_metadata";
 
@@ -773,6 +774,17 @@ fn is_open_adjective(words: &[String], index: usize) -> bool {
     if words[index] != "open" {
         return false;
     }
+    // A coordinated noun phrase such as "hold or open decision request" is
+    // distinct from the verb in "check or open a decision request".
+    if index >= 2
+        && words[index - 1] == "or"
+        && words.get(index + 1).is_some_and(|word| word == "decision")
+        && words.get(index + 2).is_some_and(|word| word == "request")
+        && !TOOL_RAISE_CUES.contains(&words[index - 2].as_str())
+        && !DECISION_READ_VERBS.contains(&words[index - 2].as_str())
+    {
+        return true;
+    }
     index
         .checked_sub(1)
         .and_then(|prev| words.get(prev))
@@ -784,6 +796,7 @@ fn is_open_adjective(words: &[String], index: usize) -> bool {
                     | "this"
                     | "that"
                     | "any"
+                    | "other"
                     | "each"
                     | "every"
                     | "existing"
@@ -807,7 +820,7 @@ fn is_negated_before(words: &[String], index: usize) -> bool {
 
 fn normalized_words(text: &str) -> Vec<String> {
     text.replace("n't", " not")
-        .split(|ch: char| !ch.is_alphanumeric() && ch != '-' && ch != '\'')
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '_' && ch != '-' && ch != '\'')
         .filter(|word| !word.is_empty())
         .map(|word| word.trim_matches('\'').to_string())
         .filter(|word| !word.is_empty())

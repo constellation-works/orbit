@@ -182,6 +182,13 @@ pub(crate) trait TaskPublicationPort {
         task: &Task,
     ) -> Result<Option<NativePublicationIdentity>, OrbitError>;
 
+    /// Authenticate a stopped publication for an already-merged delivery.
+    /// The settlement writer records any applicable hold with the verified merge.
+    fn stopped_publication_for_settlement(
+        &self,
+        task: &Task,
+    ) -> Result<Option<NativePublicationIdentity>, OrbitError>;
+
     /// The PR a final-recovery requeue preserved from the task's bound owner run.
     fn preserved_owner_settlement_pr(&self, task: &Task) -> Result<Option<u64>, OrbitError>;
 

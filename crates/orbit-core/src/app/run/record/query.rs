@@ -229,6 +229,7 @@ pub(crate) fn job_run_query(params: JobRunListParams) -> JobRunQuery {
         among_newest_of_job: None,
         state: params.state,
         states: params.states,
+        last_step_error_codes: Vec::new(),
         terminal_only: params.terminal_only,
         active_only: false,
         created_since: params.since,

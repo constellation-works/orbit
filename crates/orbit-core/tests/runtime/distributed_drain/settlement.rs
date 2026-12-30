@@ -5,7 +5,7 @@ use orbit_core::app::run::JobRunCancelOutcome;
 use orbit_core::app::task;
 use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
 use orbit_core::unit::crew_pool;
-use orbit_engine::{HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate};
+use orbit_engine::HostEnvironment;
 use orbit_store::contract::InvocationInsertParams;
 use orbit_types::identity::ReasoningEffort;
 use orbit_types::telemetry::{AgentExecutionIdentity, InvocationTrace, TokenUsage};
@@ -1621,20 +1621,7 @@ fn land_handed_off_leaf(pair: &Pair, delivered: TaskHandoff) {
         },
     )
     .unwrap();
-    ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner),
-        &HandoffLandingUpdate {
-            handoff_id,
-            step: HandoffLandingStep::Complete,
-            observed: Some(delivered.candidate),
-            evidence: json!({
-                "delivery": {"merge_commit": "e".repeat(40), "pr_number": "42"},
-                "pull_request": 42,
-            })
-            .to_string(),
-        },
-    )
-    .unwrap();
+    record_legacy_pr_completion(owner, &context, handoff_id);
     assert_eq!(pair.owner_status(&delivered.task_id), "done");
 }
 

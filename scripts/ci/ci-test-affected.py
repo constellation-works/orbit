@@ -1,36 +1,25 @@
 #!/usr/bin/env python3
 """Run complete test targets for changed crates and their workspace dependents.
 
-Orbit's validation runner sets two environment variables [ORB-15131]. When
-ORBIT_VALIDATION_SUMMARY names a file, the run writes a JSON summary there:
-the selection it ran and how many tests nextest executed. When
-ORBIT_VALIDATION_SELECTION holds such a selection (from a candidate run), the
-run executes exactly those packages instead of selecting from a diff, so a
-rerun on the base commit tests what the candidate tested. A selection that
-also names `failing_tests` (each a nextest `<binary-id> <test>` or a bare test
-name, as a failed candidate run printed them) runs only those tests, building
-only the packages their binary ids name [ORB-15328]; the
-summary still reports the selection it was handed.
+Set ORBIT_VALIDATION_SELECTION to a candidate selection to replay those
+packages on the base commit. Its optional `failing_tests` list accepts
+nextest `<binary-id> <test>` pairs or bare names. Qualified pairs require
+nextest. If every test is qualified, only the named packages build. Bare
+names match across the selected packages.
 
-The summary also records what an implementer's deferred-sandbox handoff
-needs, so Orbit derives that record instead of the implementer writing it
-[ORB-15516]: the gate's own command (ORBIT_VALIDATION_GATE, which the make
-target sets), the base it compared against, its exit status once it finishes,
-and every skip or deferral notice its tests printed under nextest.
+Set ORBIT_VALIDATION_SUMMARY to a file to record the request, the command
+from ORBIT_VALIDATION_GATE, the comparison base and the final exit status.
+The executed count and identities come from nextest's JUnit report.
+The summary keeps up to 1,000 prefixed host notices of up to 2,048 characters
+each. Long notices carry a cut marker. An extra entry counts omitted notices.
+The full nextest log retains the original bytes.
 
-Doctests are disabled workspace-wide (`[lib] doctest = false`), so this gate
-never invokes `cargo test --doc`; `scripts/docs/check-doctest-fences.sh` fails a
-runnable fence instead of running it.
+compile_ms and test_ms sum Cargo unit and nextest testcase durations,
+including overlapping work. package_timings lists each package's share.
+Without a report the gate uses Cargo and libtest console totals when
+available. Libtest provides no per-package split. Unmeasured values are null.
 
-It records where that time went. compile_ms and test_ms are millisecond
-totals, and package_timings lists each package's share. A total equals the
-sum of the per-package values for that phase, except under the cargo test
-fallback. Compile time is Cargo's unit durations (they overlap when the build
-is parallel). Test time is nextest testcase time (testcase
-time overlaps when tests are parallel). A phase that was not measured is null.
-The cargo test fallback has no per-package test split: its libtest time has no
-package, so those package test_ms values stay null while test_ms is that
-libtest time.
+The workspace disables doctests, so this gate never runs `cargo test --doc`.
 """
 
 import argparse
@@ -202,12 +191,9 @@ def undeclared_markdown_reads(repo, readers):
     return issues
 
 
-# Security and recovery invariants every pull request runs, whatever it
-# changed: the sandbox and Bubblewrap boundary (orbit-exec, whose presence also
-# admits shard 1's Linux sandbox gate), authorization (orbit-policy) and
-# store migrations (orbit-store). The partition guard runs on
-# every test build. Their tests are about 2% of the suite's test time. A
-# pushed agent-main commit still runs every crate.
+# Include the sandbox boundary, authorization and store migrations whenever
+# a pull request runs an affected subset. Full test builds already cover the
+# workspace. Docs-only and skipped runs bypass this selection.
 ALWAYS_RUN = ("orbit-exec", "orbit-policy", "orbit-store")
 
 # ci-macos.yml names test paths and filters that a moved or deleted test leaves
@@ -300,7 +286,7 @@ def pull_request_scope(metadata, paths):
     which crates read it, or it is Markdown outside crates/ and plugin/.
     Markdown read by Cargo tests must have FILE_READERS entries selecting their
     readers. The CI guardrails job still
-    runs the scripts/test-* self-tests whose inputs changed, such as
+    runs the scripts/**/test-* self-tests whose inputs changed, such as
     test-release-promotion.py for RELEASING.md. A member manifest can change
     the features of the whole workspace build, so it runs everything too.
     Inside crates/, affected_packages adds FILE_READERS' cross-crate readers
@@ -447,7 +433,7 @@ def given_selection(metadata, text):
 
 def failing_test_runs(packages, tests):
     """The packages to build and the filters to run only `tests`: a nextest
-    filterset, and libtest names for the cargo test fallback."""
+    filterset, and exact libtest names when no binary ID is required."""
     matches = [TEST_ID.fullmatch(test) for test in tests]
     # A bare name could be in any selected package; only binary ids narrow the build.
     owners = {match.group(1) for match in matches}
@@ -455,7 +441,7 @@ def failing_test_runs(packages, tests):
     filterset = " | ".join(
         f"(binary_id(={test.split(' ', 1)[0]}) & test(={test.split(' ', 1)[1]}))" if " " in test
         else f"test(={test})" for test in tests)
-    names = sorted({test.split(" ", 1)[-1] for test in tests})
+    names = sorted(set(tests)) if owners == {None} else None
     return run_packages, filterset, names
 
 
@@ -513,34 +499,14 @@ def deferred_bubblewrap_tests(junit, notices):
 def milliseconds(seconds):
     """Round a non-negative duration to milliseconds, or None."""
     try:
-        value = float(seconds)
-    except (TypeError, ValueError):
+        value = float(seconds) * 1000
+        return round(value) if value >= 0 else None
+    except (TypeError, ValueError, OverflowError):
         return None
-    if value < 0:
-        return None
-    return int(round(value * 1000))
 
 
 def text_lines(text):
     return ANSI_ESCAPE.sub("", text).replace("\r", "\n").splitlines()
-
-
-def timing_report_paths(text):
-    """HTML reports this cargo invocation said it wrote.
-
-    The file name and parent directory are Cargo's, so a test's captured
-    output cannot point the parser at an arbitrary path.
-    """
-    paths = []
-    for line in text_lines(text):
-        marker = "Timing report saved to "
-        if marker not in line:
-            continue
-        candidate = Path(line.split(marker, 1)[1].strip())
-        if (candidate.name.startswith("cargo-timing") and candidate.suffix == ".html"
-                and candidate.parent.name == "cargo-timings" and candidate.is_file()):
-            paths.append(candidate)
-    return paths
 
 
 def unit_milliseconds(path):
@@ -581,31 +547,7 @@ def unit_milliseconds(path):
 
 
 FINISHED_SECONDS = re.compile(r"^\s*Finished\b.*\bin\s+([0-9]*\.?[0-9]+)s\s*$")
-COMPILING_PACKAGE = re.compile(r"^\s*Compiling (\S+) v\d")
 TEST_RESULT_SECONDS = re.compile(r"test result:.*\bfinished in ([0-9]*\.?[0-9]+)s\s*$")
-
-
-def finished_milliseconds(text):
-    total = 0
-    saw = False
-    for line in text_lines(text):
-        match = FINISHED_SECONDS.match(line)
-        if match:
-            ms = milliseconds(match.group(1))
-            if ms is not None:
-                total += ms
-                saw = True
-    return total if saw else None
-
-
-def mentioned_packages(text):
-    names = []
-    for line in text_lines(text):
-        match = COMPILING_PACKAGE.match(line)
-        name = match.group(1) if match else None
-        if name and name not in names:
-            names.append(name)
-    return names
 
 
 def suite_milliseconds(suite):
@@ -634,124 +576,79 @@ def package_test_milliseconds(junit):
     return totals if saw else None
 
 
-def libtest_milliseconds(text):
-    """Sum of libtest finished-in times."""
-    total = 0
-    saw = False
-    for line in text_lines(text):
-        match = TEST_RESULT_SECONDS.search(line)
-        if match:
-            ms = milliseconds(match.group(1))
-            if ms is not None:
-                total += ms
-                saw = True
-    return total if saw else None
-
-
 class PhaseTimings:
-    """Compile and test durations that sum to their per-package parts.
+    """Collect evidence for one command before verbose output evicts it.
 
-    Cargo's `--timings` report lists every unit. Those durations overlap
-    under a parallel build, so compile_ms is their sum, not the build's wall
-    time. Test durations overlap the same way. The two totals are defined as
-    those sums, which is what a later reader can check, except for libtest
-    time under the cargo test fallback, which has no package to credit.
+    Keep a bounded partial line per pipe, scalar fallback totals and the
+    Cargo report locations. Parse files only after the readers have drained.
+    Cargo unit times and JUnit testcase times supersede console totals.
     """
 
-    def __init__(self, packages, metadata=None):
-        self.packages = list(packages)
-        self.compile = None
-        self.test = None
-        self.unsplit_compile = 0
-        self.unsplit_compile_seen = False
-        self.unsplit_test = 0
-        self.unsplit_test_seen = False
+    def __init__(self, packages):
+        self.packages = packages
+        self.pending = {}
+        self.reports = set()
+        self.report_bytes = 0
+        self.finished_ms = None
+        self.libtest_ms = None
 
-    def add_compile_units(self, totals):
-        if self.compile is None:
-            self.compile = {name: 0 for name in self.packages}
-        for name, value in totals.items():
-            self.compile[name] = self.compile.get(name, 0) + value
+    def observe(self, raw, stream):
+        """Consume one bounded read. A None prefix skips an oversized line to its end."""
+        parts = raw.replace(b"\r", b"\n").split(b"\n")
+        prefix = self.pending.get(stream, b"")
+        for part in parts[:-1]:
+            if prefix is not None and len(prefix) + len(part) <= RELAY_CHUNK_BYTES:
+                self.line(prefix + part)
+            prefix = b""
+        last = parts[-1]
+        self.pending[stream] = (prefix + last if prefix is not None
+                                and len(prefix) + len(last) <= RELAY_CHUNK_BYTES else None)
 
-    def add_tests(self, totals):
-        if not totals:
-            return
-        if self.test is None:
-            self.test = {name: 0 for name in self.packages}
-        for name, value in totals.items():
-            self.test[name] = self.test.get(name, 0) + value
+    def line(self, raw):
+        line = ANSI_ESCAPE.sub("", raw.decode("utf-8", errors="replace"))
+        marker = "Timing report saved to "
+        if marker in line and self.report_bytes + len(raw) <= COMMAND_EVIDENCE_BYTES:
+            # Only accept Cargo's report directory and file naming convention.
+            path = Path(line.split(marker, 1)[1].strip())
+            if (path.name.startswith("cargo-timing") and path.suffix == ".html"
+                    and path.parent.name == "cargo-timings" and path not in self.reports):
+                self.reports.add(path)
+                self.report_bytes += len(raw)
+        if match := FINISHED_SECONDS.match(line):
+            if (ms := milliseconds(match[1])) is not None:
+                self.finished_ms = (self.finished_ms or 0) + ms
+        if match := TEST_RESULT_SECONDS.search(line):
+            if (ms := milliseconds(match[1])) is not None:
+                self.libtest_ms = (self.libtest_ms or 0) + ms
 
-    def add_unsplit_compile(self, ms, names):
-        if ms is None:
-            return
-        targets = list(names)
-        if not targets and len(self.packages) == 1:
-            targets = list(self.packages)
-        if self.compile is not None:
-            if not targets:
-                targets = sorted(self.packages)[:1] or sorted(self.compile)[:1]
-            if not targets:
-                return
-            base, extra = divmod(ms, len(targets))
-            for index, name in enumerate(sorted(targets)):
-                self.compile[name] = self.compile.get(name, 0) + base + (1 if index < extra else 0)
-            return
-        self.unsplit_compile += ms
-        self.unsplit_compile_seen = True
-
-    def observe(self, text, junit=None):
+    def record(self, junit=None):
+        """Return totals and package shares, or None when nothing was measured."""
+        for tail in self.pending.values():
+            if tail:
+                self.line(tail)
+        self.pending.clear()
         units = None
-        for path in timing_report_paths(text):
-            parsed = unit_milliseconds(path)
-            if parsed is None:
-                continue
-            if units is None:
-                units = {}
-            for name, value in parsed.items():
-                units[name] = units.get(name, 0) + value
-        if units is not None:
-            self.add_compile_units(units)
-        else:
-            self.add_unsplit_compile(finished_milliseconds(text), mentioned_packages(text))
-        if junit is not None:
-            self.add_tests(package_test_milliseconds(junit))
-        if self.test is None:
-            ms = libtest_milliseconds(text)
-            if ms is not None:
-                self.unsplit_test += ms
-                self.unsplit_test_seen = True
-
-    def record(self):
-        """`(compile_ms, test_ms, package_timings)`, or None when nothing was measured."""
-        if (self.compile is None and self.test is None
-                and not self.unsplit_compile_seen and not self.unsplit_test_seen):
+        for path in self.reports:
+            parsed = unit_milliseconds(path) if path.is_file() else None
+            if parsed is not None:
+                if units is None:
+                    units = {}
+                for name, value in parsed.items():
+                    units[name] = units.get(name, 0) + value
+        tests = package_test_milliseconds(junit) if junit is not None else None
+        compile_ms = sum(units.values()) if units is not None else self.finished_ms
+        test_ms = sum(tests.values()) if tests is not None else self.libtest_ms
+        if compile_ms is None and test_ms is None:
             return None
-        names = set(self.packages)
-        if self.compile is not None:
-            names.update(self.compile)
-        if self.test is not None:
-            names.update(self.test)
-        ordered = sorted(names)
-        compile_split = self.compile is not None
-        if not compile_split and self.unsplit_compile_seen and len(ordered) == 1:
-            self.compile = {ordered[0]: self.unsplit_compile}
-            compile_split = True
-        # libtest time from the cargo test fallback has no package to credit, so
-        # the per-package test split is withheld rather than shown as zero.
-        test_split = self.test is not None and not self.unsplit_test_seen
+        names = sorted(set(self.packages).union(units or {}, tests or {}))
+        if units is None and len(names) == 1:
+            units = {names[0]: compile_ms}
+        # Libtest has no package attribution. Leave those rows unmeasured.
         entries = [dict(
             package=name,
-            compile_ms=self.compile.get(name, 0) if compile_split else None,
-            test_ms=self.test.get(name, 0) if test_split else None,
-        ) for name in ordered]
-        compile_ms = (sum(entry["compile_ms"] for entry in entries) if compile_split
-                      else (self.unsplit_compile if self.unsplit_compile_seen else None))
-        if test_split:
-            test_ms = sum(entry["test_ms"] for entry in entries)
-        elif self.unsplit_test_seen:
-            test_ms = self.unsplit_test
-        else:
-            test_ms = None
+            compile_ms=units.get(name, 0) if units is not None else None,
+            test_ms=tests.get(name, 0) if tests is not None else None,
+        ) for name in names]
         return compile_ms, test_ms, entries
 
 
@@ -770,8 +667,8 @@ def write_summary(path, selection, tests_run, base=None, exit_code=None, notices
             compile_ms=compile_ms, test_ms=test_ms, package_timings=package_timings)))
 
 
-# Keep every notice the required-command host judge refuses, including ones
-# from a passing test. Ordinary passing-test output stays in the full log.
+# Relay host notices even from a passing test. Ordinary passing-test
+# output stays in the full log.
 HOST_NOTICE_PREFIXES = ("SKIP:", "DEFERRED:", "skipping:", "skipping ")
 # A Git-version skip (`orbit_types::workflow::GIT_FEATURE_NOTE_PREFIX`). The host
 # judge does not refuse it, so a passing test's copy is relayed to the gate output
@@ -829,9 +726,8 @@ def report_command_evidence(log_path):
 class BoundedCapture:
     """Tail-bounded in-memory copy; the full stream still goes to its log/relay.
 
-    Keeps at most ``limit`` characters/bytes, dropping oldest whole lines, so a
-    verbose or runaway test cannot grow gate memory without limit. The tail
-    retains harness summaries and timing lines callers parse.
+    Keeps at most ``limit`` characters/bytes, dropping oldest chunks.
+    Timing evidence is collected separately as each chunk arrives.
     """
 
     def __init__(self, limit, is_str=True):
@@ -903,7 +799,7 @@ def relay_pieces(stream, log):
         yield pending, starts_line
 
 
-def run_nextest(command, environment):
+def run_nextest(command, environment, timings=None):
     """Retain the complete merged stream, relaying diagnostics and failed blocks.
 
     Nextest prints a status header before each captured test-output block.
@@ -926,14 +822,20 @@ def run_nextest(command, environment):
         passing_block = False
         # Decided where a line starts and kept for the pieces that continue it.
         relay_line = prefixed = noted = False
+        overlap = max(map(len, HOST_NOTICE_MARKERS)) - 1
+        previous = ""
+        previous_relayed = False
         with subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT) as process:
             try:
                 for raw, starts_line in relay_pieces(process.stdout, log):
                     line = raw.decode("utf-8", errors="replace")
                     plain = ANSI_ESCAPE.sub("", line)
+                    if timings is not None:
+                        timings.observe(raw, "merged")
                     captured.append(plain)
                     if starts_line:
+                        previous = ""
                         status = NEXTEST_STATUS.match(plain)
                         # Nextest right-aligns the status in a 12-column field.
                         # Captured payload has its own indentation: a test printing
@@ -954,9 +856,22 @@ def run_nextest(command, environment):
                             unlisted += 1
                         noted = plain.lstrip().startswith(GIT_FEATURE_NOTE_PREFIX)
                         relay_line = bool(status) or not passing_block or prefixed or noted
+                    # A marker may start in a suppressed piece and end in
+                    # this one. Relay just its missing prefix before this piece.
                     marked = any(marker in plain for marker in HOST_NOTICE_MARKERS)
+                    if previous:
+                        boundary = previous + plain[:overlap]
+                        for marker in HOST_NOTICE_MARKERS:
+                            start = boundary.find(marker, max(0, len(previous) - len(marker) + 1))
+                            if 0 <= start < len(previous):
+                                if not previous_relayed:
+                                    print(previous[start:], end="", file=sys.stderr)
+                                marked = True
+                                break
                     if relay_line or marked:
                         print(plain if prefixed or noted or marked else line, end="", file=sys.stderr, flush=True)
+                    previous = plain[-overlap:] if not relay_line else ""
+                    previous_relayed = relay_line or marked
                 exit_code = process.wait()
                 log.flush()
                 if unlisted:
@@ -990,13 +905,12 @@ def _stop_observed_group(process):
         process.wait()
 
 
-def run_observed(command, environment):
-    """Run a command, relay both streams, and return its exit code and merged output.
+def run_observed(command, environment, timings=None):
+    """Run a command, relay both streams, and return its exit code and bounded output tails.
 
-    Cargo compile lines and the test harness result are on different streams.
-    Both are needed to attribute compile time to a package. Each pipe has its
-    own reader and bounded capture. Chunks relay even without a newline; the
-    separate captures keep bytes from the other stream out of timing lines.
+    Each pipe has its own reader and bounded capture. Chunks relay even
+    without a newline. The timing parser keeps separate partial lines so
+    one pipe cannot interrupt a measurement on the other.
 
     A relay failure wakes the supervisor before it joins either reader. The
     command owns a session so cleanup can stop descendants holding the pipes,
@@ -1037,10 +951,12 @@ def run_observed(command, environment):
                     raw = pipe.read1(RELAY_CHUNK_BYTES)
                     if raw == b"":
                         return
-                    # Publish the line before relaying it. The relay write can
+                    # Record the chunk before relaying it. The relay write can
                     # block on the consumer; holding the lock across it would
                     # stop the other pipe from being drained.
                     with lock:
+                        if timings is not None:
+                            timings.observe(raw, pipe)
                         capture.append(raw)
                     dest.write(raw)
                     dest.flush()
@@ -1095,7 +1011,9 @@ def run_observed(command, environment):
 
 
 def build_budget_command():
-    return shlex.split(os.environ.get("BUILD_BUDGET", str(ROOT / "scripts/build-budget.py")))
+    if "BUILD_BUDGET" in os.environ:
+        return shlex.split(os.environ["BUILD_BUDGET"])
+    return [str(ROOT / "scripts/build-budget.py")]
 
 
 def test_process_environment():
@@ -1173,14 +1091,14 @@ def main():
         print(f"ci-test-affected: base={base}", file=sys.stderr, flush=True)
     target_flags = test_target_flags(metadata, packages)
     selection = dict(packages=packages, target_flags=target_flags)
-    filters, libtest_filters = [], []
+    filters, names = [], []
     run_packages, run_target_flags = packages, target_flags
     if failing_tests is not None:
-        # Reported as handed, so the base run is shown to have replayed them.
+        # Echo the request separately from proof of what the runner executed.
         selection[FAILING_TESTS] = failing_tests
         run_packages, filterset, names = failing_test_runs(packages, failing_tests)
         run_target_flags = test_target_flags(metadata, run_packages)
-        filters, libtest_filters = ["-E", filterset, "--test-threads", "1", "--retries", "0"], ["--", "--exact", *names, "--test-threads", "1"]
+        filters = ["-E", filterset, "--test-threads", "1", "--retries", "0"]
     # Checked before the empty-selection return, so a workflow-only change still runs it.
     # A replayed selection carries no diff, so the candidate run that named it decided.
     if changed is not None and not arguments.list and touches_macos_workflow(changed):
@@ -1207,7 +1125,7 @@ def main():
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # One timings object across the test command.
     # `--timings` is a report of the build that command already does.
-    timings = PhaseTimings(run_packages, metadata)
+    timings = PhaseTimings(run_packages) if summary else None
     with tempfile.TemporaryDirectory(prefix="ci-test-affected-") as report:
         junit = Path(report) / "junit.xml"
         if nextest.returncode == 0:
@@ -1226,6 +1144,9 @@ def main():
             command = [*cargo, "nextest", "run", "--timings", "--no-fail-fast", "--success-output", "immediate",
                        *report_flags, *package_flags, *run_target_flags, *filters]
         else:
+            if names is None:
+                raise ValueError("binary-qualified failing tests require cargo-nextest for exact replay")
+            libtest_filters = ["--", "--exact", *names, "--test-threads", "1"] if names else []
             # cargo test reports no executed-test count, so the summary records none.
             print("ci-test-affected: cargo-nextest unavailable; falling back to cargo test", file=sys.stderr)
             command = [*cargo, "test", "--timings", "--no-fail-fast", *package_flags, *run_target_flags, *libtest_filters]
@@ -1234,21 +1155,17 @@ def main():
         write_summary(summary, selection, None, base)
         notices = []
         if nextest.returncode == 0:
-            exit_code, notices, output = run_nextest([*budget, "--", *command], test_environment)
-            timings.observe(output, junit if summary else None)
+            exit_code, notices, _ = run_nextest([*budget, "--", *command], test_environment, timings)
         else:
-            exit_code, output = run_observed([*budget, "--", *command], test_environment)
-            timings.observe(output)
+            exit_code, _ = run_observed([*budget, "--", *command], test_environment, timings)
+        measured = timings.record(junit) if timings else None
         tests_run = executed_tests(junit)
         executed = executed_test_identities(junit)
         bubblewrap_tests = deferred_bubblewrap_tests(junit, notices)
 
-    def finished(code):
-        write_summary(summary, selection, tests_run, base, code, notices, timings.record(),
-                      executed, bubblewrap_tests)
-        return code
-
-    return finished(exit_code)
+    write_summary(summary, selection, tests_run, base, exit_code, notices, measured,
+                  executed, bubblewrap_tests)
+    return exit_code
 
 
 if __name__ == "__main__":

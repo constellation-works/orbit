@@ -17,13 +17,13 @@ use crate::app::port;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::ensure_post_deploy_criteria_met;
+use crate::app::task::external_merge::manual_link;
 use crate::app::task::external_merge::model::BacklogDelivery;
 use crate::app::task::external_merge::persistence::owner_publication_revision;
 use crate::app::task::external_merge::refusal::refused;
 use crate::app::task::external_merge::refusal::{
     MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError,
 };
-use crate::app::task::external_merge::{manual_link, session_link};
 use crate::app::task::{TaskPublicationPort, TaskReviewPort, TaskRunReadPort};
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -133,18 +133,14 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
     if let Some(linked) = &candidate.manual_link {
         // The operator's link is the only proof a hand-opened pull request
         // has: it never falls through to the delivery-identity match.
-        let landing = manual_link::linked_delivery_merge(&task.id, linked, matching)?;
-        if let Some(landing) = &landing {
-            session_link::require_approval(rt, &task.id, linked, &landing.merged)?;
-        }
-        return Ok(landing);
+        return manual_link::linked_delivery_merge(&task.id, linked, matching);
     }
     if matches!(
         candidate.backlog_delivery,
         Some(BacklogDelivery::OwnerPublication(_))
     ) {
         let task = task::get_task(rt.stored(), &task.id)?;
-        let Some(proof) = port::TaskJob(rt).stopped_publication_identity(&task)? else {
+        let Some(proof) = port::TaskJob(rt).stopped_publication_for_settlement(&task)? else {
             return Ok(None);
         };
         let Some(owner_revision) = owner_publication_revision(rt, &task, Some(&proof.publisher))?
@@ -172,7 +168,7 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
     }
     if candidate.revoked.is_none()
         && candidate.backlog_delivery.is_none()
-        && let Some(proof) = port::TaskJob(rt).stopped_publication_identity(task)?
+        && let Some(proof) = port::TaskJob(rt).stopped_publication_for_settlement(task)?
     {
         let number = proof.number.parse::<u64>().map_err(|_| {
             SweepMergeError::other(refused(&task.id, "publication PR number is invalid"))
@@ -188,10 +184,11 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
             return Err(wrong_target_refusal(&task.id, merged, &proof.base_branch));
         }
         let mut landing = DeliveryLanding::exact(merged.clone());
+        let revision = owner_publication_revision(rt, task, Some(&proof.publisher))?;
         if merged.head_sha == proof.head && proof.replaced_head.is_none() {
+            landing.owner_revision = revision;
             return Ok(Some(landing));
         }
-        let revision = owner_publication_revision(rt, task, Some(&proof.publisher))?;
         let verify = |head: &str| {
             orbit_engine::verify_merged_base_refresh(
                 rt.base().env(),
@@ -249,6 +246,8 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
                 base_sha: proof.base_sha,
                 review,
             });
+        } else {
+            landing.owner_revision = revision;
         }
         return Ok(Some(landing));
     }
@@ -310,7 +309,10 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
         .filter(|merged| merged.base_branch == expected(merged))
         .max_by_key(|merged| merged.pull.number)
     {
-        return Ok(Some(DeliveryLanding::exact(merged.clone())));
+        return Ok(Some(DeliveryLanding {
+            head_verified: false,
+            ..DeliveryLanding::exact(merged.clone())
+        }));
     }
     if let Some(merged) = identified
         .into_iter()

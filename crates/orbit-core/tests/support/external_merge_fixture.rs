@@ -36,7 +36,7 @@ use orbit_types::workflow::{
     OwedCriterion, POST_DEPLOY_OWED_EVENT, PostDeployOwed, ReviewTiming, UnmetCriterion,
 };
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -62,6 +62,7 @@ const FOLLOWER_ID: &str = "hm_follower";
 pub(crate) enum Authority {
     Unapproved,      // `review` contract: awaits approval
     Authorized,      // `done` contract: owner's landing job carries it
+    Dispatched,      // an active owner landing for a real published candidate
     Stopped,         // landing stopped, claim still holds authority
     ApprovedStopped, // `review` contract: operator approved, then the landing stopped
     Revoked,         // stopped, then operator-revoked
@@ -623,6 +624,8 @@ pub(crate) struct Fixture {
     pub(crate) runtime: Run,
     pub(crate) forge: FakeForge,
     pub(crate) base: String,
+    /// Tags on the next task before its follower claim binds.
+    pub(crate) tags_before_claim: std::cell::RefCell<Vec<String>>,
     /// An `unmet_criteria_reported` note recorded on the next claimed task
     /// before its claim binds, as an earlier delivery's report: a bound claim
     /// refuses the owner's history writes.
@@ -662,16 +665,30 @@ impl Fixture {
             "reservation_expires_at": (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
             "phase": phase,
         });
-        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db"))
-            .unwrap()
-            .execute(
+        let db = rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
+        let now = Utc::now().to_rfc3339();
+        let insert = |kind: &str, payload: Value| {
+            db.execute(
                 "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
-                 VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
-                rusqlite::params![
-                    runtime.base().workspace_id().unwrap(),
-                    claim_id,
-                    claim.to_string(),
-                    Utc::now().to_rfc3339() ], ) .unwrap();
+                 VALUES (?1, ?2, ?3, ?4, 'fixture', ?5)",
+                rusqlite::params![workspace, kind, claim_id, payload.to_string(), now],
+            ).unwrap();
+        };
+        insert("distributed-execution-claim-v1", claim.clone());
+        if phase == "repair_pending" {
+            insert(
+                "distributed-claim-lifecycle-v1",
+                json!({
+                    "claim": claim,
+                    "bound_run": {"machine_id": "machine-1", "run_id": run_id},
+                    "created_at": now,
+                    "updated_at": now,
+                    "last_event": "landing_repair_pending",
+                    "landing_invalidated": true,
+                }),
+            );
+        }
     }
 
     pub(crate) fn with_config(config: &str) -> Self {
@@ -697,6 +714,7 @@ impl Fixture {
             runtime,
             forge,
             base,
+            tags_before_claim: std::cell::RefCell::new(Vec::new()),
             report_before_claim: std::cell::RefCell::new(None),
             hold_report_before_claim: std::cell::Cell::new(false),
             handoff_unmet_criteria: std::cell::RefCell::new(Some(Vec::new())),
@@ -805,6 +823,19 @@ impl Fixture {
         mode: &str,
     ) -> (String, String, ClaimInvocation) {
         let task = self.add_task("Claimed delivery", TaskStatus::Backlog, &[]);
+        let tags = self.tags_before_claim.take();
+        if !tags.is_empty() {
+            task::update_task_as_human(
+                &self.runtime,
+                &task,
+                task::TaskUpdateParams {
+                    tags: Some(tags),
+                    ..Default::default()
+                },
+                "operator".into(),
+            )
+            .unwrap();
+        }
         if let Some(note) = self.report_before_claim.borrow_mut().take() {
             self.report_unmet_criteria(&task, &note);
         }
@@ -1026,7 +1057,11 @@ impl Fixture {
         };
         let (task, claim_id, worker) =
             self.bound_claim_with_mode(number, LANDING, authorized, mode);
-        let (candidate_revision, base_revision) = if authority.stopped() {
+        let (candidate_revision, base_revision) = if authority.stopped()
+            || authority == Authority::Dispatched
+            || authority == Authority::Revoked
+                && matches!(delivery, HandoffDelivery::PullRequest { .. })
+        {
             let repo = self.runtime.base().paths().repo_root.clone();
             settlement_git(&repo, &["init", "-q", "-b", &self.base]);
             settlement_git(&repo, &["add", "shared.txt"]);
@@ -1100,14 +1135,14 @@ impl Fixture {
                 "approve",
                 &ClaimMutation::ApproveHandoff {
                     handoff_id: handoff_id.clone(),
-                    candidate: observation.candidate,
+                    candidate: observation.candidate.clone(),
                 },
             )
             .expect("the operator approves the handoff");
         }
         if matches!(
             authority,
-            Authority::Revoked | Authority::RevokedWhileDispatched
+            Authority::Revoked | Authority::RevokedWhileDispatched | Authority::Dispatched
         ) || authority.stopped()
         {
             landing(
@@ -1142,8 +1177,8 @@ impl Fixture {
                 self.runtime.host(),
                 &handoff_id,
                 &ExpectedCandidate {
-                    candidate_commit: "a".repeat(40),
-                    base_commit: "c".repeat(40),
+                    candidate_commit: observation.candidate.candidate.commit.clone(),
+                    base_commit: observation.candidate.base.commit.clone(),
                 },
                 "operator",
                 "the release PR will be merged by hand",

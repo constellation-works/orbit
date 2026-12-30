@@ -20,7 +20,7 @@ use tempfile::tempdir;
 
 use crate::child_guard::ChildGuard;
 use crate::git_repo;
-use crate::host_dashboard::{Dashboard, ok};
+use crate::host_dashboard::{Dashboard, ok, refused};
 use crate::host_fleet::Fleet;
 
 struct McpStdioClient {
@@ -1283,24 +1283,79 @@ fn two_host_replica_publication_binding_and_dashboard_survive_rename() {
     .expect("seed replica routine fire");
     drop(conn);
 
+    let registry_path = workspace_registry::registry_path_for(&fleet.local.home.join(".orbit"));
+    let mut registry = workspace_registry::load_registry_from(&registry_path)
+        .expect("load registry before collision");
+    let mut other = workspace_registry::find_workspace_by_id(&registry, "ws_boson")
+        .expect("registered replica")
+        .clone();
+    other.id = "ws_other".into();
+    other.name = "other".into();
+    other.retired_names = vec!["reserved-on-replica".into()];
+    workspace_registry::register_workspace(&mut registry, other).expect("register retired forward");
+    workspace_registry::save_registry_to(&registry, &registry_path)
+        .expect("save collision fixture");
+    let original_registry = fs::read(&registry_path).expect("read registry before sync");
+    let routine_sources = || {
+        let conn = Connection::open(&replica_db).expect("reopen replica orbit.db");
+        ["routine_breakers", "routine_fires"].map(|table| {
+            conn.query_row(
+                &format!(
+                    "SELECT source_workspace, updated_at FROM {table} \
+                     WHERE routine_name = 'boson-check'"
+                ),
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .expect("read replica routine row")
+        })
+    };
+    let sync = |name, dry_run| {
+        replica_dashboard.send(
+            "POST",
+            "/api/workspaces",
+            Some(json!({
+                "root": replica_repo,
+                "owner": owner.machine_id,
+                "dry_run": dry_run,
+                "workspace": {
+                    "id": "ws_boson",
+                    "name": name,
+                    "retired_names": ["boson"],
+                    "base_branch": "main",
+                    "ship_mode": "pr",
+                    "git_remote": source_remote,
+                }
+            })),
+        )
+    };
+    let original_sources = routine_sources();
+    let preview = sync("reserved-on-replica", true);
+    let applied = sync("reserved-on-replica", false);
+    assert_eq!(
+        fs::read(&registry_path).expect("read registry after refusal"),
+        original_registry
+    );
+    assert_eq!(
+        routine_sources(),
+        original_sources,
+        "refusal must preserve breaker and fire rows (preview {preview:?}, apply {applied:?})"
+    );
+    for reply in [preview, applied] {
+        let body = refused(reply, 400, "invalid_input");
+        assert!(
+            body["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("retired forward")
+                    && message.contains("reserved-on-replica")
+                    && message.contains("ws_other")),
+            "{body}"
+        );
+    }
+
     // Reconcile the existing replica on the second host with the owner's renamed workspace record
     // (proving `id != canonical_workspace_id(name)` is accepted and updates name + retired_names).
-    let reg_synced = ok(replica_dashboard.send(
-        "POST",
-        "/api/workspaces",
-        Some(json!({
-            "root": replica_repo,
-            "owner": owner.machine_id,
-            "workspace": {
-                "id": "ws_boson",
-                "name": "limbus",
-                "retired_names": ["boson"],
-                "base_branch": "main",
-                "ship_mode": "pr",
-                "git_remote": source_remote,
-            }
-        })),
-    ));
+    let reg_synced = ok(sync("limbus", false));
     assert_eq!(reg_synced["workspace_id"], "ws_boson");
     assert_eq!(reg_synced["name"], "limbus");
 
@@ -1366,18 +1421,11 @@ fn two_host_replica_publication_binding_and_dashboard_survive_rename() {
     );
 
     // Host-local routine state followed the rename, so the open breaker stays in attention.
-    let conn = Connection::open(&replica_db).expect("reopen replica orbit.db");
-    for table in ["routine_breakers", "routine_fires"] {
-        let source: String = conn
-            .query_row(
-                &format!("SELECT source_workspace FROM {table} WHERE routine_name = 'boson-check'"),
-                [],
-                |row| row.get(0),
-            )
-            .expect("read replica routine source_workspace");
-        assert_eq!(source, "limbus", "{table} must follow the replica rename");
-    }
-    drop(conn);
+    assert!(
+        routine_sources()
+            .iter()
+            .all(|(source, _)| source == "limbus")
+    );
     let (attention, _) = orbit_json_with_env(
         &fleet.local.home,
         &fleet.local.home,

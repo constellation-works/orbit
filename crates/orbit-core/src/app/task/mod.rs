@@ -248,7 +248,10 @@ pub(crate) use external_merge::{
     linked_delivery_head, links_a_delivery, managed_delivery, manual_delivery_link_entry,
     observe_manual_delivery, operator_approved,
 };
-pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
+pub(crate) use external_merge::{
+    check_verified_close, close_owner_merged_handoff, offer_completion_wait,
+    pending_operator_merge, verify_owner_handoff_merge,
+};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use final_recovery::{

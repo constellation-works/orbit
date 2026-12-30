@@ -28,6 +28,9 @@ pub struct JobRunQuery {
     /// Match any listed state before ordering and limiting. Empty means
     /// unrestricted; other state predicates are intersected with this set.
     pub states: Vec<JobRunState>,
+    /// Match the last step's error code before loading run inputs and steps.
+    /// An empty list imposes no restriction.
+    pub last_step_error_codes: Vec<String>,
     /// Whether to include only states for which `JobRunState::is_terminal()`
     /// returns true. Applied before ordering and limiting.
     pub terminal_only: bool,
@@ -67,6 +70,7 @@ impl Default for JobRunQuery {
             among_newest_of_job: None,
             state: None,
             states: Vec::new(),
+            last_step_error_codes: Vec::new(),
             terminal_only: false,
             active_only: false,
             created_since: None,

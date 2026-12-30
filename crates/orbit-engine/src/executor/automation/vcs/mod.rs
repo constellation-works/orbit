@@ -84,7 +84,8 @@ pub use validation::{
     ClaimedKnownRed, KnownRedUnconfirmed, verify_claimed_known_red, verify_claimed_known_red_base,
 };
 pub use worktree::{
-    WORKTREE_IDENTITY_INPUT_KEYS, WorktreeGcOptions, WorktreeGcResult, run_worktree_paths,
+    WORKTREE_IDENTITY_INPUT_KEYS, WorktreeGcOptions, WorktreeGcResult, prune_worktrees,
+    run_worktree_paths,
 };
 
 #[cfg(feature = "test-support")]

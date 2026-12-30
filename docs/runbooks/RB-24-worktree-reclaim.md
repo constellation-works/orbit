@@ -291,7 +291,8 @@ then collect it.
 Another reason can keep a settled worktree before or after these cases: a Git
 lock, a parked task's live claim, or a sweep that rescues no dirty candidate.
 A deleting sweep still saves the commit of any put-aside edits under
-`refs/orbit/autostash/<commit>` and reports it in `recovery`. The action, its
+`refs/orbit/autostash/<commit>`: each one that is valid, with the first named in
+`recovery`. The action, its
 reason and the lock do not change. A state file that cannot be proven saved is
 named in `detail`. Restore with `git worktree add --detach <directory>
 '<ref>^1'` and `git -C <directory> stash apply --index '<ref>'`.
@@ -300,7 +301,9 @@ named in `detail`. Restore with `git worktree add --detach <directory>
 
 Any `git worktree prune` drops the entry of a deleted checkout, with the edits
 a rebase or merge put aside there. Every sweep looks for such entries first,
-whatever `--run` names:
+whatever `--run` names. Run setup, worktree removal and recovery look for them
+too, as a deleting sweep does, before each prune of their own, and skip the prune
+when they cannot look:
 
 - A deleting sweep saves each commit under `refs/orbit/autostash/<commit>` and
   reports `saved_autostash`; a dry run reports `would_save_autostash`. The

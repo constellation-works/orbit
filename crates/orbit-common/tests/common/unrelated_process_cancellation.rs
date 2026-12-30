@@ -110,11 +110,11 @@ fn cancel_nested_harness(dir: &Path, fail_before_ready: bool) {
         std::fs::read_to_string(&log).unwrap_or_default()
     );
     for pid in read_pids(&ready) {
-        assert_eq!(
-            unsafe { libc::kill(pid, 0) },
-            0,
-            "fixture {pid} must be live"
-        );
+        // SAFETY: the private readiness file lists the harness's owner,
+        // sentinel and watchdog. Each PID is positive, and signal 0 only
+        // probes existence and permission without delivering a signal.
+        let result = unsafe { libc::kill(pid, 0) };
+        assert_eq!(result, 0, "fixture {pid} must be live");
     }
     // The harness and owner share a group, as under the outside runner.
     harness.signal_group(libc::SIGKILL).unwrap();
@@ -132,6 +132,7 @@ fn read_pids(path: &Path) -> Vec<libc::pid_t> {
         .map(|pid| pid.parse().unwrap())
         .collect();
     assert_eq!(pids.len(), 3, "owner, sentinel and watchdog");
+    assert!(pids.iter().all(|&pid| pid > 0), "expected individual PIDs");
     pids
 }
 
@@ -142,9 +143,19 @@ fn reap_descendants() -> bool {
     let started = Instant::now();
     let mut on_their_own = true;
     while started.elapsed() < Duration::from_secs(20) {
+        // SAFETY: the isolated subreaper owns the harness and its adopted
+        // children. -1 waits only for its own children, and a null status
+        // pointer requests no status write.
         match unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } {
-            // ECHILD: nothing is left to reap.
-            -1 => return on_their_own,
+            -1 => {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::ECHILD) {
+                    return on_their_own;
+                }
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return false;
+                }
+            }
             0 => {
                 if started.elapsed() >= Duration::from_secs(10) {
                     on_their_own = false;
@@ -204,7 +215,10 @@ fn harness() {
     let pid_file = dir.join("sentinel.pid");
     orbit_common::test_env::wait_until("sentinel ready", || pid_file.exists());
     let pid: libc::pid_t = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
-    // The ready signal is published only after the watchdog is armed.
+    assert!(pid > 0, "expected an individual sentinel PID");
+    // SAFETY: the owner publishes its sentinel's PID after arming the
+    // watchdog. Signal 0 only probes that individual PID without delivering
+    // a signal.
     assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "sentinel must be live");
     if let Some(dir) = std::env::var_os(CANCEL_HARNESS) {
         let children = std::fs::read_to_string(dir_path_children(parent.0.id())).unwrap();
@@ -225,10 +239,7 @@ fn harness() {
             std::thread::park();
         }
     }
-    assert_eq!(
-        unsafe { libc::kill(parent.0.id() as libc::pid_t, libc::SIGKILL) },
-        0
-    );
+    parent.0.kill().unwrap();
     parent.0.wait().unwrap();
 
     let started = Instant::now();
@@ -241,8 +252,11 @@ fn harness() {
         }
         assert_eq!(result, 0, "waitpid: {}", std::io::Error::last_os_error());
         if started.elapsed() >= Duration::from_secs(10) {
-            // Reap even when the behavior under test is broken.
+            // SAFETY: the preceding wait returned 0 for this adopted child.
+            // No other waiter can reap it and release its PID before the kill.
             unsafe { libc::kill(pid, libc::SIGKILL) };
+            // SAFETY: the sentinel is still this harness's unreaped child.
+            // status is a writable c_int that lives through the blocking wait.
             unsafe { libc::waitpid(pid, &mut status, 0) };
             panic!("sentinel survived parent cancellation");
         }
@@ -281,14 +295,14 @@ fn dir_path_children(pid: u32) -> std::path::PathBuf {
 // Also bind each nested group leader to its direct parent: the verifier can
 // itself be interrupted before it has finished setting up the harness.
 fn kill_with_parent(command: &mut Command) {
-    let parent = unsafe { libc::getpid() };
+    let parent = std::process::id();
     // Only async-signal-safe system calls run between fork and exec.
     unsafe {
         command.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if libc::getppid() != parent {
+            if libc::getppid() as u32 != parent {
                 return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
             }
             Ok(())

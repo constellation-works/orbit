@@ -396,8 +396,29 @@ fn a_local_base_refresh_merge_does_not_block_a_merge_recovery() {
     );
 }
 
+fn a_missing_checkout_does_not_starve_the_next_merge() {
+    let fx = fixture();
+    let now = Utc::now();
+    let reset = now.timestamp() - 600;
+    let first = quota_leaf(&fx, 701, now - TimeDelta::hours(2), reset);
+    let next = quota_leaf(&fx, 702, now - TimeDelta::hours(1), reset);
+    let mut state = fx.state(&first.run);
+    state.pipeline["worktree"]["workspace_path"] = json!(fx._root.path().join("gone"));
+    state.record_step(
+        0,
+        JobRunState::Success,
+        Some(state.pipeline["worktree"].clone()),
+        None,
+    );
+    fx.jobs.write_run_state(&first.run, &state).unwrap();
+    let pass = pass_at(&fx, &fx.drain(), "done", now);
+    assert_eq!(recovered(&pass), vec![next.task], "{pass}");
+    fx.assert_not_resumed(&first);
+}
+
 crate::scenario_table!(
     merge_quota_recovery_scenarios,
+    a_missing_checkout_does_not_starve_the_next_merge,
     an_unreadable_recovery_record_refuses_the_recovery,
     held_merges_recover_one_at_a_time_oldest_first_after_the_reset,
     held_merges_that_are_owned_held_or_maybe_sent_are_left_alone,

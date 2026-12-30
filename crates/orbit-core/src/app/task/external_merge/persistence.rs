@@ -1,11 +1,13 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimInvocation, ClaimMutation};
-use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
     ExternalRef, Task, TaskDecision, TaskHistoryEntry, TaskStatus, push_external_ref_if_missing,
 };
 use orbit_types::workflow::handoff::ExternalMergeSettlementEvidence;
-use orbit_types::workflow::{ObservedEvidence, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT};
+use orbit_types::workflow::{
+    ObservedEvidence, PostHandoffEvidence, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+    UnmetCriteriaReport,
+};
 
 use super::base_ci_scope::explain_missing_scope;
 use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
@@ -13,15 +15,10 @@ use super::candidate::{
     SettlementStage, delivery_target_branch, merged_evidence, proven_while_held,
     recorded_pre_merge, settlement_candidate, settlement_hold_detail, settlement_met,
 };
-use super::handoff::{
-    check_handoff_fences, external_handoff_settlement_context, stopped_handoff_evidence,
-};
-use super::interrupted::write_hold;
+use super::handoff::external_handoff_settlement_context;
+use super::interrupted::{open_settlement_decision, write_hold};
 use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
-use super::refusal::{
-    MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
-    SweepMergeError,
-};
+use super::refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError};
 use super::rescued::check_recovered_merge;
 use super::{refusal, rescued};
 use crate::app::port::TaskJob;
@@ -160,33 +157,13 @@ fn write_settlement_as_checked(
         ),
         None => {
             let observed;
-            // A manually linked delivery passes the same independent gates:
-            // the link names the delivery, it never stands for its review.
-            // So does a pull request a requeue preserved: its run stopped
-            // before it saw the required checks pass [ORB-42822].
-            let requeued = candidate.backlog_delivery.is_some();
-            let pre_merge = if candidate.interrupted_completion
-                || requeued
-                || landing.replacement.is_some()
-                || landing.manual_link.is_some()
-            {
-                // The sweep carries the indexed envelope of a backlog task. Its
-                // review certificate binds the description it leaves out.
-                let task = task::get_task(rt.stored(), &candidate.task.id)?;
-                observed = super::interrupted::merged_landing_evidence(
-                    rt,
-                    &task,
-                    &landing.merged,
-                    landing.replacement.as_ref(),
-                    &if requeued {
-                        super::interrupted::leave_backlog_action(&candidate.task.id)
-                    } else {
-                        super::interrupted::approve_action(&candidate.task.id)
-                    },
-                )
-                .map_err(|error| {
-                    classify_merged_refusal(&candidate.task.id, &landing.merged, error)
-                })?;
+            let pre_merge = if landing.head_verified {
+                let history = task::get_task_history(rt.stored(), &candidate.task.id)?;
+                observed = [
+                    pre_merge,
+                    &observed_merge_checks(rt, &history, &landing.merged),
+                ]
+                .concat();
                 observed.as_slice()
             } else {
                 pre_merge
@@ -235,6 +212,178 @@ fn merged_rule_hold(
     Ok(hold.map(|hold| hold.summary()))
 }
 
+pub(crate) fn verified_close(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    merge: &MergedPullRequest,
+    evidence: &[ObservedEvidence],
+    approved: bool,
+    rule: Option<String>,
+) -> Result<orbit_store::contract::VerifiedMergeClose, OrbitError> {
+    let hold = orbit_types::workflow::current_completion_hold(task.status, history)
+        .map(|hold| hold.summary())
+        .or_else(|| (!approved).then_some(rule).flatten());
+    let history = super::follow_up::close_records(rt, task, history, merge, evidence, hold)?;
+    Ok(orbit_store::contract::VerifiedMergeClose {
+        evidence: ExternalMergeSettlementEvidence {
+            pr_number: merge.pull.number,
+            base_branch: merge.base_branch.clone(),
+            merge_commit: merge.merge_commit.clone(),
+        },
+        history,
+    })
+}
+
+pub(crate) fn check_verified_close(rt: &Run, observed: &Task) -> Result<(), OrbitError> {
+    let task = task::get_task(rt.stored(), &observed.id)?;
+    let history = task::get_task_history(rt.stored(), &task.id)?;
+    if let Some(reason) = open_settlement_decision(&task, &history) {
+        return Err(refusal::refused(&task.id, &reason));
+    }
+    if task.status != observed.status {
+        return Err(refusal::refused(
+            &task.id,
+            &format!(
+                "its status changed to '{}' after the merge was matched",
+                task.status
+            ),
+        ));
+    }
+    if task.updated_at != observed.updated_at {
+        return Err(refusal::refused(
+            &task.id,
+            "its delivery changed after the merge was matched",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_owner_handoff_merge(
+    rt: &Run,
+    accepted: &orbit_types::workflow::handoff::AcceptedHandoff,
+    completion_evidence: &str,
+) -> Result<Option<MergedPullRequest>, OrbitError> {
+    use orbit_types::workflow::handoff::HandoffDelivery;
+    let task_id = &accepted.handoff.task_id;
+    let candidate = &accepted.handoff.candidate;
+    let HandoffDelivery::PullRequest { number } = candidate.delivery else {
+        return Ok(None);
+    };
+    let merge = rt
+        .host()
+        .task_pr_forge()
+        .merged_pull_request(&rt.base().paths().repo_root, number)?
+        .ok_or_else(|| {
+            refusal::refused(task_id, "its delivery pull request has no confirmed merge")
+        })?;
+    if candidate.landing_branch != merge.base_branch {
+        return Err(refusal::refused(
+            task_id,
+            "the pull request merged into another target branch",
+        ));
+    }
+    super::handoff::verify_merged_handoff(rt, candidate, &merge)
+        .map_err(|error| refusal::refused(task_id, &error.to_string()))?;
+    let delivery: serde_json::Value = serde_json::from_str(completion_evidence)
+        .map_err(|error| refusal::refused(task_id, &error.to_string()))?;
+    if delivery
+        .pointer("/delivery/head_sha")
+        .and_then(serde_json::Value::as_str)
+        != Some(&merge.head_sha)
+        || delivery
+            .pointer("/delivery/merge_commit")
+            .and_then(serde_json::Value::as_str)
+            != Some(&merge.merge_commit)
+    {
+        return Err(refusal::refused(
+            task_id,
+            "its verified merge changed during landing",
+        ));
+    }
+    Ok(Some(merge))
+}
+
+pub(crate) fn close_owner_merged_handoff(
+    rt: &Run,
+    task: &Task,
+    accepted: &orbit_types::workflow::handoff::AcceptedHandoff,
+    completion_evidence: &str,
+) -> Result<Option<orbit_store::contract::VerifiedMergeClose>, OrbitError> {
+    let Some(merge) = verify_owner_handoff_merge(rt, accepted, completion_evidence)? else {
+        return Ok(None);
+    };
+    check_verified_close(rt, task)?;
+    let history = task::get_task_history(rt.stored(), &task.id)?;
+    let mut evidence = ObservedEvidence::from_completion_evidence(completion_evidence);
+    evidence.push(merged_evidence(&merge));
+    let rule = merged_rule_hold(rt, task, &merge).ok().flatten();
+    verified_close(
+        rt,
+        task,
+        &history,
+        &merge,
+        &evidence,
+        super::candidate::operator_approved(rt.stored(), accepted),
+        rule,
+    )
+    .map(Some)
+}
+
+fn observed_merge_checks(
+    rt: &Run,
+    history: &[TaskHistoryEntry],
+    merge: &MergedPullRequest,
+) -> Vec<HeadObservedEvidence> {
+    let Ok(Some(report)) = UnmetCriteriaReport::current_unmet(history) else {
+        return Vec::new();
+    };
+    let owed = report.owed_kinds();
+    let bubblewrap = owed.contains(&PostHandoffEvidence::BubblewrapTests);
+    if !bubblewrap && !owed.contains(&PostHandoffEvidence::RequiredChecks) {
+        return Vec::new();
+    }
+    let repo = &rt.base().paths().repo_root;
+    let forge = rt.host().task_pr_forge();
+    let number = merge.pull.number;
+    let Some(checks) = forge
+        .merged_pull_request_checks(repo, merge)
+        .ok()
+        .flatten()
+        .filter(|checks| {
+            checks.head_sha == merge.head_sha
+                && checks.pull.number == number
+                && checks.pull.head_branch == merge.pull.head_branch
+                && checks
+                    .merge_base
+                    .as_ref()
+                    .is_none_or(|base| base.base_branch == merge.base_branch)
+        })
+    else {
+        return Vec::new();
+    };
+    let Some(proof) = super::land::required_checks_evidence(number, &checks, &merge.merge_commit)
+        .filter(|_| {
+            checks.requires_status_checks == Some(true) && checks.merged_proof_gap.is_none()
+        })
+    else {
+        return Vec::new();
+    };
+    let mut evidence = vec![proof];
+    if bubblewrap
+        && let Ok(Some(observed)) =
+            forge.hosted_bubblewrap_tests(repo, number, &merge.head_sha, false)
+    {
+        evidence.push(HeadObservedEvidence::new(
+            number,
+            &merge.head_sha,
+            Some(merge.merge_commit.clone()),
+            observed,
+        ));
+    }
+    evidence
+}
+
 fn classify_merged_refusal(
     task_id: &str,
     landing: &MergedPullRequest,
@@ -244,7 +393,11 @@ fn classify_merged_refusal(
         let reason = refusal::bare_reason(task_id, OrbitError::InvalidInput(message.clone()));
         return SweepMergeError::refused_with_error(
             MergeSettlementRefusal {
-                code: MergeSettlementRefusalCode::SettlementRefused,
+                code: if reason == "an operator decision is still open" {
+                    MergeSettlementRefusalCode::OpenOperatorDecision
+                } else {
+                    MergeSettlementRefusalCode::SettlementRefused
+                },
                 pull_request: landing.pull.number,
                 head_sha: landing.head_sha.clone(),
                 merge_commit: Some(landing.merge_commit.clone()),
@@ -264,51 +417,28 @@ pub(super) fn record_sweep_refusal(
     refusal: &MergeSettlementRefusal,
 ) -> Result<bool, OrbitError> {
     let id = observed.id.as_str();
-    task::with_task_write_locked(rt, id, || {
+    task::with_task_comment_write_locked(rt, id, || {
         let task = task::get_task(rt, id)?;
         if task.status != observed.status {
             return Ok(false);
         }
         let history = task::get_task_history(rt, id)?;
-        let slice = refusal::history_since_status(&history, task.status);
-        let already_recorded = slice
-            .iter()
-            .rev()
-            .filter(|entry| {
-                entry.event == MERGE_SETTLEMENT_REFUSED_EVENT && is_automation_actor(&entry.by)
-            })
-            .filter_map(|entry| {
-                serde_json::from_str::<MergeSettlementRefusal>(entry.note.as_deref()?).ok()
-            })
-            .next()
-            .is_some_and(|recorded| {
-                recorded.pull_request == refusal.pull_request
-                    && recorded.head_sha.eq_ignore_ascii_case(&refusal.head_sha)
-                    && recorded.code == refusal.code
-                    && recorded.reason == refusal.reason
-            });
-        if already_recorded {
+        if refusal::hold_refusal_already_recorded(
+            &history,
+            task.status,
+            refusal.pull_request,
+            Some(&refusal.head_sha),
+            refusal.code,
+            &refusal.reason,
+        ) {
             return Ok(false);
         }
         let note = serde_json::to_string(refusal).map_err(|error| {
             OrbitError::Execution(format!("encode merge settlement refusal: {error}"))
         })?;
-        rt.stores().task_records().update(
-            id,
-            TaskRecordUpdateParams {
-                actor: SYSTEM_ACTOR_LABEL.to_string(),
-                append_history: vec![
-                    TaskHistoryEntry::new(
-                        chrono::Utc::now(),
-                        SYSTEM_ACTOR_LABEL,
-                        MERGE_SETTLEMENT_REFUSED_EVENT,
-                    )
-                    .with_note(Some(note)),
-                ],
-                expected_status: Some(vec![observed.status]),
-                ..TaskRecordUpdateParams::default()
-            },
-        )?;
+        rt.stores()
+            .task_history()
+            .record_merge_settlement_refusal(id, observed.status, note)?;
         Ok(true)
     })
 }
@@ -343,34 +473,6 @@ fn write_revoked_handoff_settlement_checked(
     if let Some(live) = task::live_task_run(rt.stored(), observed) {
         return Err(SweepMergeError::other(refusal::refused(id, &live)));
     }
-    let anticipated = task::get_task_history(rt.stored(), id)
-        .map(|history| revoked.anticipated_evidence(&history))
-        .unwrap_or_default();
-    if let Some(hold) = settlement_hold_detail(rt, id, observed.status, Some(revoked), &anticipated)
-    {
-        return Err(SweepMergeError::refused(
-            id,
-            MergeSettlementRefusal {
-                code: hold.code,
-                pull_request: number,
-                head_sha: landing.head_sha.clone(),
-                merge_commit: Some(landing.merge_commit.clone()),
-                reason: hold.message,
-            },
-        ));
-    }
-    task::ensure_mutation_proposals_applied(rt.stored(), observed).map_err(|error| {
-        SweepMergeError::refused(
-            id,
-            MergeSettlementRefusal {
-                code: MergeSettlementRefusalCode::SettlementRefused,
-                pull_request: number,
-                head_sha: landing.head_sha.clone(),
-                merge_commit: Some(landing.merge_commit.clone()),
-                reason: refusal::reason(error),
-            },
-        )
-    })?;
     task::ensure_resolves_are_workspace_local(rt.stored(), observed)?;
     let history_actor = actor.unwrap_or(SYSTEM_ACTOR_LABEL).to_string();
     let context = external_handoff_settlement_context(
@@ -379,7 +481,26 @@ fn write_revoked_handoff_settlement_checked(
         landing,
         ClaimInvocation::trusted_operator(id.to_string(), revoked.claim_id.clone(), history_actor),
     )?;
-    let evidence = stopped_handoff_evidence(rt, observed, revoked, landing)?;
+    check_verified_close(rt, observed)
+        .map_err(|error| classify_merged_refusal(id, landing, error))?;
+    let history = task::get_task_history(rt.stored(), id)?;
+    let checks = observed_merge_checks(rt, &history, landing);
+    let history = task::get_task_history(rt.stored(), id)?;
+    let evidence: Vec<_> = std::iter::once(merged_evidence(landing))
+        .chain(checks.iter().map(|proof| proof.evidence().clone()))
+        .collect();
+    let approved = revoked.operator_approved;
+    let rule = (!approved)
+        .then(|| {
+            super::handoff::accepted_diff_hold(rt, observed, revoked)
+                .ok()
+                .flatten()
+                .map(|hold| hold.summary())
+        })
+        .flatten();
+    let context = context.with_verified_merge_close(verified_close(
+        rt, observed, &history, landing, &evidence, approved, rule,
+    )?);
     task::mutate_execution_claim_guarded(
         rt.host(),
         Some(&context),
@@ -393,14 +514,12 @@ fn write_revoked_handoff_settlement_checked(
             base_branch: landing.base_branch.clone(),
             merge_commit: landing.merge_commit.clone(),
             note: note.clone(),
-            verified_candidate_head: revoked.candidate.as_ref().map(|_| landing.head_sha.clone()),
-            observed: evidence.clone().unwrap_or_default(),
+            verified_candidate_head: Some(landing.head_sha.clone()),
+            observed: Vec::new(),
         },
-        || check_handoff_fences(rt.stored(), id, evidence.as_deref(), revoked),
+        || check_verified_close(rt, observed),
     )
-    .map_err(|error| {
-        SweepMergeError::other(refusal::refused(id, &refusal::bare_reason(id, error)))
-    })?;
+    .map_err(|error| classify_merged_refusal(id, landing, error))?;
     let task = task::get_task(rt.stored(), id)?;
     tracing::info!(
         target: "orbit.core.external_merge",
@@ -486,11 +605,129 @@ fn write_external_merge_settlement_checked(
     // meets them. A link the operator made themself names a head they approve,
     // which answers a rule; a recorded hold or an open decision stands against
     // it. A link an agent's session wrote answers none of them.
-    let rule_hold = match delivery.and_then(|d| d.manual_link.as_ref()) {
-        Some(linked) if linked.by_the_operator => None,
-        _ => merged_rule_hold(rt, &task::get_task(rt.stored(), id)?, landing)
-            .map_err(SweepMergeError::other)?,
+    let verified = delivery.is_some_and(|delivery| delivery.head_verified);
+    let approved = delivery
+        .and_then(|delivery| delivery.manual_link.as_ref())
+        .is_some_and(|linked| linked.by_the_operator);
+    let rule_hold = if approved {
+        None
+    } else {
+        match merged_rule_hold(rt, &task::get_task(rt.stored(), id)?, landing) {
+            Ok(rule) => rule,
+            Err(error) if verified => {
+                tracing::warn!(task_id = id, %error, "could not read the merged diff's hold rule");
+                None
+            }
+            Err(error) => return Err(error.into()),
+        }
     };
+    let close = if verified {
+        check_verified_close(rt, observed)
+            .map_err(|error| classify_merged_refusal(id, landing, error))?;
+        let current = task::get_task(rt.stored(), id)?;
+        task::ensure_resolves_are_workspace_local(rt.stored(), &current)?;
+        let history = task::get_task_history(rt.stored(), id)?;
+        Some(verified_close(
+            rt,
+            &current,
+            &history,
+            landing,
+            &evidence,
+            approved,
+            rule_hold.clone(),
+        )?)
+    } else {
+        None
+    };
+    if let Some(close) = &close
+        && let Some(claim) = task::inspect_task_execution_claims(rt.stored(), id)?
+            .into_iter()
+            .find(|claim| claim.claim.phase.is_unsettled())
+    {
+        if claim.claim.phase == orbit_store::contract::ExecutionClaimPhase::HandedOff
+            || claim.unresolved_merge_intent.is_some()
+            || (matches!(
+                claim.claim.phase,
+                orbit_store::contract::ExecutionClaimPhase::Claimed
+                    | orbit_store::contract::ExecutionClaimPhase::Running
+            ) && (claim.fresh_leaf_observation(chrono::Utc::now()).is_some()
+                || chrono::DateTime::parse_from_rfc3339(&claim.claim.reservation_expires_at)
+                    .is_ok_and(|expiry| expiry > chrono::Utc::now())))
+        {
+            return Err(refusal::refused(id, &task::unsettled_claim_reason(&claim)).into());
+        }
+        let claim_id = claim.claim.claim_id;
+        let context = ClaimInvocation::trusted_operator(
+            id.to_string(),
+            claim_id.clone(),
+            history_actor.clone(),
+        )
+        .with_verified_merge_close(close.clone());
+        task::mutate_execution_claim_guarded(
+            rt.host(),
+            Some(&context),
+            &format!("merge-close:{}", landing.merge_commit),
+            &ClaimMutation::Recover {
+                status: TaskStatus::Done,
+                reason: note.clone(),
+                expected_phase: claim.claim.phase,
+                observed_updated_at: Some(claim.updated_at),
+            },
+            || {
+                check_verified_close(rt, observed)?;
+                let claims = task::inspect_task_execution_claims(rt.stored(), id)?;
+                if claims.iter().any(|current| {
+                    current.claim.phase.is_unsettled() && current.claim.claim_id != claim_id
+                }) {
+                    return Err(refusal::refused(id, "another claim now owns the task"));
+                }
+                let task = task::get_task(rt.stored(), id)?;
+                let current = match (delivery, owner_revision) {
+                    (Some(delivery), Some(revision)) => {
+                        owner_publication_revision(rt, &task, revision.publisher())?.as_ref()
+                            == Some(revision)
+                            && match delivery
+                                .replacement
+                                .as_ref()
+                                .and_then(|r| r.review.as_ref())
+                            {
+                                Some(cert) => {
+                                    TaskReview(rt).confirm_replacement_review(&task, cert)?
+                                }
+                                None => true,
+                            }
+                    }
+                    (Some(delivery), None) if delivery.manual_link.is_some() => {
+                        super::manual_link::standing_manual_link(rt, &task)
+                            .map_err(|reason| refusal::refused(id, &reason))?
+                            == delivery.manual_link
+                    }
+                    (Some(delivery), None) if delivery.handoff.is_some() => {
+                        task::handoff_receipt(rt, &task)? == delivery.handoff
+                            && delivery_target_branch(rt.stored(), &task) == landing.base_branch
+                    }
+                    _ => false,
+                };
+                if !current {
+                    return Err(refusal::refused(
+                        id,
+                        "its verified delivery changed during settlement",
+                    ));
+                }
+                Ok(())
+            },
+        )?;
+        let task = task::get_task(rt.stored(), id)?;
+        task::record_resolves_side_effects(rt, observed.status, &task);
+        task::close_task_prs_after_transition(rt.host(), observed.status, &task, Some(&note));
+        return Ok(ExternalMergeSettlement {
+            task_id: task.id,
+            previous_status: observed.status,
+            pr_number: number,
+            base_branch: landing.base_branch.clone(),
+            merge_commit: landing.merge_commit.clone(),
+        });
+    }
     let mut refused_detail: Option<MergeSettlementRefusal> = None;
     let locked = task::with_task_write_locked(rt.stored(), id, || {
         let task = task::get_task(rt.stored(), id)?;
@@ -586,12 +823,18 @@ fn write_external_merge_settlement_checked(
             }
         }
         let history = task::get_task_history(rt.stored(), id)?;
-        let held = write_hold(&task, &history)
-            .map(|why| (MergeSettlementRefusalCode::SettlementRefused, why))
-            .or_else(|| {
-                let why = rule_hold.clone()?;
-                Some((MergeSettlementRefusalCode::ApprovalInsufficient, why))
-            });
+        let held = if verified {
+            open_settlement_decision(&task, &history)
+                .map(|why| (MergeSettlementRefusalCode::OpenOperatorDecision, why))
+        } else {
+            write_hold(&task, &history)
+                .map(|why| (MergeSettlementRefusalCode::SettlementRefused, why))
+                .or_else(|| {
+                    rule_hold
+                        .clone()
+                        .map(|why| (MergeSettlementRefusalCode::ApprovalInsufficient, why))
+                })
+        };
         if let Some((code, why)) = held {
             let error = refusal::refused(id, &why);
             refused_detail = Some(MergeSettlementRefusal {
@@ -603,7 +846,9 @@ fn write_external_merge_settlement_checked(
             });
             return Err(error);
         }
-        if let Some(hold) = settlement_hold_detail(rt, id, task.status, None, &evidence) {
+        if !verified
+            && let Some(hold) = settlement_hold_detail(rt, id, task.status, None, &evidence)
+        {
             // The merge is verified: record what it proves, keep the task in
             // its status for the criteria it does not.
             let Some(proven) = proven_while_held(rt.stored(), id, &evidence) else {
@@ -646,18 +891,24 @@ fn write_external_merge_settlement_checked(
             });
             return Err(error);
         }
-        let met = settlement_met(rt.stored(), id, &evidence)
-            .map(|met| {
-                TaskHistoryEntry::new(
-                    chrono::Utc::now(),
-                    SYSTEM_ACTOR_LABEL,
-                    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
-                )
-                .with_note(Some(met.note()))
-            })
-            .into_iter()
-            .collect();
-        if let Err(error) = task::ensure_mutation_proposals_applied(rt.stored(), &task) {
+        let met = close
+            .as_ref()
+            .map(|close| close.history.clone())
+            .unwrap_or_else(|| {
+                settlement_met(rt.stored(), id, &evidence)
+                    .map(|met| {
+                        TaskHistoryEntry::new(
+                            chrono::Utc::now(),
+                            SYSTEM_ACTOR_LABEL,
+                            UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+                        )
+                        .with_note(Some(met.note()))
+                    })
+                    .into_iter()
+                    .collect()
+            });
+        if !verified && let Err(error) = task::ensure_mutation_proposals_applied(rt.stored(), &task)
+        {
             let reason = refusal::reason(error);
             let error = refusal::refused(id, &reason);
             refused_detail = Some(MergeSettlementRefusal {

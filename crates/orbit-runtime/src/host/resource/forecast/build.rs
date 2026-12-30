@@ -86,11 +86,7 @@ pub(crate) fn build_forecast(
             workspace_id: reservation.workspace_id.clone(),
             work_class: reservation.work_class.clone(),
             complexity: reservation.complexity.clone(),
-            base_class: if reservation.base_class == BaseClass::NoDiff.as_str() {
-                BaseClass::NoDiff
-            } else {
-                BaseClass::Change
-            },
+            base_class: BaseClass::from_key(&reservation.base_class),
             // A reservation does not record the crew it drew, so the key's
             // union prices it.
             crew_model: None,

@@ -1,5 +1,5 @@
 use orbit_common::OrbitError;
-use orbit_types::workflow::{PrAutoFixBlocker, pr_auto_fix_attempts, pr_auto_fix_pushes};
+use orbit_types::workflow::{PrAutoFixBlocker, pr_auto_fix_attempts, pr_auto_fix_head_chain};
 use serde_json::Value;
 
 use super::admission;
@@ -26,12 +26,14 @@ pub(in crate::executor::automation::vcs::delivery) fn adopt_published_repairs<
     pin: &mut DeliveryPin,
 ) -> Result<(), OrbitError> {
     let history = host.get_task_history(auto_fix.primary_task()?)?;
-    for push in pr_auto_fix_pushes(&history, pr_number)? {
-        if auto_fix.ledger_runs.contains(&push.run_id)
-            && pin.candidate_sha() == Some(&push.from_head_sha)
-        {
-            pin.adopt_refreshed_candidate(Some(&push.to_head_sha));
-        }
+    let Some(published) = pin.candidate_sha() else {
+        return Ok(());
+    };
+    let chain = pr_auto_fix_head_chain(&history, pr_number, published, |run_id| {
+        auto_fix.ledger_runs.contains(run_id)
+    })?;
+    for candidate in chain.iter().skip(1) {
+        pin.adopt_refreshed_candidate(Some(candidate));
     }
     Ok(())
 }
@@ -48,13 +50,10 @@ pub(crate) fn recovery_published_head(
 ) -> Result<String, OrbitError> {
     let ledger_runs = repair_ledger_runs(host, run_id)?;
     let history = host.get_task_history(task_id)?;
-    let mut head = published_head.to_string();
-    for push in pr_auto_fix_pushes(&history, pr_number)? {
-        if ledger_runs.contains(&push.run_id) && head == push.from_head_sha {
-            head = push.to_head_sha;
-        }
-    }
-    Ok(head)
+    let mut chain = pr_auto_fix_head_chain(&history, pr_number, published_head, |run_id| {
+        ledger_runs.contains(run_id)
+    })?;
+    Ok(chain.pop().unwrap_or_else(|| published_head.to_string()))
 }
 
 /// Whether the host's auto-fix ledger records a conflict repair that this

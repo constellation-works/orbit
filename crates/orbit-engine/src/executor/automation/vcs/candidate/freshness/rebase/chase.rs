@@ -12,11 +12,11 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use super::{OntoBase, discard_rewrite, perform_rebase_onto_base};
+use super::{OntoBase, RebaseStep, discard_rewrite, perform_rebase_onto_base};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::dispatch_contract::DispatchError;
 use crate::context::{RebaseRecoveryAttemptScope, Recovery, RunLifecycle};
-use crate::executor::automation::input::{input_string_field, required_input_string};
+use crate::executor::automation::input::required_input_string;
 use crate::executor::automation::vcs::candidate::freshness::checkpoint::recovery_run_id;
 use crate::executor::automation::vcs::candidate::freshness::divergence::{
     branch_freshness_against_ref, original_base_sha,
@@ -131,18 +131,17 @@ pub(super) fn chase_advanced_base<H: RunLifecycle + Recovery + RuntimeHostRunSet
         }
         let head_sha = commit_sha(&host.run_settings().execution.delivery, workspace, head)?;
         certify_chase(host, input, context, checkpoint, recovered, &head_sha)?;
-        return Ok(json!({
-            "phase": "rebase",
-            "decision": "chased_recovery",
-            "head": head,
-            "head_sha": head_sha,
-            "head_sha_before": head_sha_before,
-            "base": required_input_string(input, "base")?,
-            "base_ref": base_ref,
-            "base_sha": base_sha,
-            "remote_sha_before": input_string_field(input, "remote_sha"),
-            "rewritten": true,
-        }));
+        return Ok(RebaseStep {
+            decision: "chased_recovery",
+            head,
+            head_sha: &head_sha,
+            head_sha_before,
+            base: required_input_string(input, "base")?,
+            base_ref,
+            base_sha,
+            rewritten: true,
+        }
+        .into_output(input));
     }
 
     let conflicting_paths = if chased.timed_out {
@@ -216,18 +215,17 @@ pub(super) fn chase_advanced_base<H: RunLifecycle + Recovery + RuntimeHostRunSet
         }
         other => other,
     })?;
-    Ok(json!({
-        "phase": "rebase",
-        "decision": decision,
-        "head": head,
-        "head_sha": head_sha,
-        "head_sha_before": head_sha_before,
-        "base": required_input_string(input, "base")?,
-        "base_ref": base_ref,
-        "base_sha": base_sha,
-        "remote_sha_before": input_string_field(input, "remote_sha"),
-        "rewritten": rewritten,
-    }))
+    Ok(RebaseStep {
+        decision,
+        head,
+        head_sha: &head_sha,
+        head_sha_before,
+        base: required_input_string(input, "base")?,
+        base_ref,
+        base_sha,
+        rewritten,
+    }
+    .into_output(input))
 }
 
 /// Certify a clean chase as `checkpoint`'s step's newest recovery: the

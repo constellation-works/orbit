@@ -191,7 +191,33 @@ pub(crate) fn record_handoff_landing(
     {
         context = context.with_handoff_observation(landing_observation(rt, update, &accepted)?);
     }
-    task::mutate_execution_claim(rt.host(), Some(&context), &mutation_id, &mutation)?;
+    if claim.claim.phase.is_unsettled()
+        && matches!(
+            update.step,
+            HandoffLandingStep::ResolveIntent { merged: true, .. }
+        )
+    {
+        task::verify_owner_handoff_merge(rt, &accepted, &update.evidence)?;
+    }
+    let verified = if claim.claim.phase.is_unsettled()
+        && let Some(task) = previous_task.as_ref()
+    {
+        task::close_owner_merged_handoff(rt, task, &accepted, &update.evidence)?
+    } else {
+        None
+    };
+    if let (Some(close), Some(task)) = (verified, previous_task.as_ref()) {
+        let context = context.with_verified_merge_close(close);
+        task::mutate_execution_claim_guarded(
+            rt.host(),
+            Some(&context),
+            &mutation_id,
+            &mutation,
+            || task::check_verified_close(rt, task),
+        )?;
+    } else {
+        task::mutate_execution_claim(rt.host(), Some(&context), &mutation_id, &mutation)?;
+    }
     if let Some(previous_task) = previous_task {
         let task = task::get_task(rt.stored(), &previous_task.id)?;
         task::record_resolves_side_effects(rt, previous_task.status, &task);

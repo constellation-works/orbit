@@ -137,25 +137,30 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
   `review` -> `done`. The transition is chosen from the current status, so it
   cannot be combined with field edits or an explicit `--status`; `--note` is
   recorded on that status history entry.
-- A task in `review` closes as `done` only when something landed for it: a
-  landing record in its history, a linked pull request merged into its landing
-  branch, or a commit on that branch, as last fetched, that names the task.
-  Otherwise the write is refused, and says whether nothing landed or the
-  landing is not known because the forge or the branch could not be read.
+- When a task is expected to land a change, moving it from `review` to `done`
+  requires a landing record in its history, a linked pull request merged into
+  its landing branch, or a commit on that branch, as last fetched, that names
+  the task. Without that evidence, Orbit reports whether nothing landed or the
+  landing is unknown because the forge or the branch could not be read.
   - Land the change first. If the task lands nothing, give the reason with
     `--lands-nothing <reason>` (`lands_nothing` on `orbit.task.update`); it also
     goes with `--approve` and `--force`, and task history keeps it.
-  - Not asked: `no-diff-expected` tasks, records tagged `orchestration` or
-    `resident`, decision and act requests, and Orbit's own completions.
+  - See the [shared landing rules](lifecycle-essentials.md) for tasks that can
+    close without a landing or reason, including `no-diff-expected` tasks, a
+    human crew's decision or act request, and workspaces without a Git
+    repository.
   - A guarded review with `complete` and `orbit task recover-claim --status
     done` take no reason. Record the verdict without `complete`, or recover the
     claim to `review`, then close the task with the reason.
-  - The dashboard asks in its close dialog instead, and records the answer.
+  - The dashboard asks for landing confirmation only when its close preview
+    reports that nothing landed or the landing is unknown. Orbit records the
+    confirmation in task history.
 - `--status` on a task assigned to a human crew takes any status directly, with
   no plan, evidence or review and no `--force`; task history records it as a
-  human-crew bypass. Closing it from `review` still needs a landing or a reason. Such a task needs `--force` only to leave `done` or
-  `archived`. For a target other than `done`, a run-owned refusal can be retried
-  with `--force`; the dashboard asks before retrying.
+  human-crew bypass. Closing from `review` follows the shared landing rules
+  above. Leaving `done` or `archived` needs `--force`. For a target other than
+  `done`, a run-owned refusal can be retried with `--force`; the dashboard asks
+  before retrying.
   - That retry records a normal `forced` event, without the human-crew bypass
     note. Completion to `done` has a separate guard: even with `--force`, it is
     refused while a linked run or recorded child has a verified live owner. Stop

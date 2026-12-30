@@ -346,3 +346,72 @@ fn a_pre_approved_line_refused_before_it_starts_claims_no_run() {
     );
     assert!(!cwd.join("made").exists(), "nothing was created");
 }
+
+#[test]
+fn a_moved_head_warns_press_refusal_and_keeps_request_open() {
+    if crate::isolated_test::run_in_child(
+        "free_form_act_cli::a_moved_head_warns_press_refusal_and_keeps_request_open",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let (holders, _) = tasks(&fixture, 1);
+    let cwd = fixture.repo.canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::git_repo::command()
+            .args(args)
+            .current_dir(&cwd)
+            .env("HOME", &fixture.home)
+            .env("GIT_AUTHOR_NAME", "Orbit Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@orbit.local")
+            .env("GIT_COMMITTER_NAME", "Orbit Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@orbit.local")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    std::fs::write(cwd.join("file.txt"), "first\n").unwrap();
+    git(&["add", "file.txt"]);
+    git(&["commit", "-m", "initial"]);
+    let head = git(&["rev-parse", "HEAD"]);
+
+    let mut act = line("true", &cwd);
+    act["at_head"] = json!(head);
+    let request_id = raise(&fixture, &holders[0], act);
+
+    std::fs::write(cwd.join("file.txt"), "second\n").unwrap();
+    git(&["add", "file.txt"]);
+    git(&["commit", "-m", "advance head"]);
+
+    let card = card_of(&fixture, &request_id);
+    assert!(
+        card.contains(concat!(
+            "The directory is not at that commit now. ",
+            "Approving is refused: nothing runs and the request stays open."
+        )),
+        "expected immediate refusal warning: {card}"
+    );
+    assert!(!card.contains("script_act_head_moved"), "{card}");
+
+    if defer_confined_answer(
+        "free_form_act_cli::a_moved_head_warns_press_refusal_and_keeps_request_open",
+    ) {
+        return;
+    }
+    let output = fixture
+        .command(&["decision", "answer", &request_id, "1", "--json"])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let payload: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(payload["code"], "request_superseded", "{payload}");
+    let shown = fixture.json(&["decision", "show", &request_id, "--json"]);
+    assert_eq!(shown["state"], "open", "{shown}");
+}

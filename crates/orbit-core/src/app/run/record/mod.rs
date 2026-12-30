@@ -221,6 +221,10 @@ pub(crate) const WORKER_RESOURCE_LIMIT_ERROR_CODE: &str = "worker_resource_limit
 /// Diagnostic code for a strict launch refused before any worker process ran.
 pub(crate) const WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE: &str = "worker_containment_unavailable";
 
+/// Diagnostic code for a worker that exited before claiming its run because
+/// the workspace's effective configuration failed admission.
+pub(crate) const WORKER_STARTUP_CONFIG_INVALID_ERROR_CODE: &str = "worker_startup_config_invalid";
+
 /// [ORB-12038] `error_code` recorded on the diagnostic step for a routine-
 /// dispatch workspace mismatch, so `orbit run show` names the cause rather
 /// than an operator finding only a bare `cancelled` state.

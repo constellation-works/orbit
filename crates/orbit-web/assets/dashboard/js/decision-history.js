@@ -7,6 +7,7 @@
 
 import { recordActorValue } from './record-actor.js';
 import { createFilterFold } from './filter-fold.js';
+import { recommendationMark } from './decision-act.js';
 import {
   el, enableRovingRows, fetchJson, formatAge, formatDateTime, getWorkspaceRevision, isAggregateView,
   isPanelPoll, makeCopyButton, makeRowDisclosure, onWorkspaceChange,
@@ -378,7 +379,7 @@ function renderRow(row, expanded, accordion) {
     el("div", { class: "meta" }, [
       chosen,
       ...(row.off_recommendation ? [
-        el("span", { class: "badge", "data-tone": "warning", text: "Not the recommended option" }),
+        el("span", { class: "badge", "data-tone": "warning", text: "Not the suggested option" }),
       ] : []),
       ...(row.topic ? [el("span", { class: "badge mono", text: row.topic, title: row.topic })] : []),
       el("span", { class: "decision-gate", text: gateLabel(row.gate) }),
@@ -667,10 +668,10 @@ function buildOptions(request) {
   const answers = Array.isArray(request.answers) ? request.answers : [];
   const items = answers.map((answer) => {
     const chosen = chosenId === answer.id;
-    const recommended = request.recommended === answer.id;
+    const mark = recommendationMark(request, answer);
     const marks = [
       ...(chosen ? [el("span", { class: "badge", "data-tone": "accent", text: "Chosen" })] : []),
-      ...(recommended ? [el("span", { class: "badge", "data-tone": "warning", text: "Recommended" })] : []),
+      ...(mark ? [el("span", { class: "badge", "data-tone": mark.checked ? "warning" : "muted", text: mark.label })] : []),
     ];
     return el("li", { class: chosen ? "decision-history-option chosen" : "decision-history-option" }, [
       el("div", { class: "decision-option-head" }, [el("span", { text: answer.label || answer.id }), ...marks]),
@@ -720,7 +721,7 @@ function buildSameTopic(detail) {
         el("span", { text: truncate(questionOf(row), 140) }),
         el("span", {
           class: "decision-topic-meta",
-          text: `${answeredLine(row)}${row.off_recommendation ? " · not the recommended option" : ""} · ${formatDateTime(row.answered_at || row.raised_at)}`,
+          text: `${answeredLine(row)}${row.off_recommendation ? " · not the suggested option" : ""} · ${formatDateTime(row.answered_at || row.raised_at)}`,
         }),
       ]);
       open.addEventListener("click", () => ctx.openRoute?.(`knowledge/decisions/${encodeURIComponent(row.id)}`));
