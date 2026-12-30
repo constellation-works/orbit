@@ -3,12 +3,14 @@
 
 use chrono::Utc;
 use orbit_common::{ClaimRefusalKind, OrbitError};
+use orbit_types::workflow::current_completion_hold;
 use orbit_types::workflow::handoff::*;
 
 use super::{LandingCommit, RETRY};
 use crate::claim::TaskCoordination;
 use crate::claim::lifecycle::{decode, invalid, row};
 use crate::contract::*;
+use crate::repository::task_bundle::{TaskBundleV2, task_history_from_events};
 
 impl TaskCoordination {
     /// The immutable operator receipt for this handoff and request key.
@@ -95,9 +97,10 @@ impl TaskCoordination {
         auth: &ClaimInvocation,
         state: &ClaimInspection,
         request: &LandingRetryRequest,
-        params: &mut TaskCoordinationCommitParams,
-        effects: &mut ClaimCommitEffects,
+        bundle: &TaskBundleV2,
+        commit: LandingCommit<'_>,
     ) -> Result<(), OrbitError> {
+        let LandingCommit { params, effects } = commit;
         if !auth.operator || state.claim.phase != ExecutionClaimPhase::HandedOff {
             return Err(invalid("current operator handed-off context required"));
         }
@@ -136,6 +139,11 @@ impl TaskCoordination {
             }
             LandingAttemptState::Dispatched if state.unresolved_merge_intent.is_some() => {}
             _ => return Err(invalid("retry requires a stopped or uncertain landing")),
+        }
+        // A retry can reconcile an already-sent merge intent. For a new
+        // landing, check the same standing hold the landing would stop on.
+        if state.unresolved_merge_intent.is_none() {
+            self.check_retry_completion_hold(&accepted, bundle)?;
         }
         self.dispatch_landing_attempt(auth, state, &request.handoff_id, None, params, effects)?;
         let number =
@@ -210,6 +218,33 @@ impl TaskCoordination {
             "Owner landing job '{run_id}' is terminal ({}); retained for guarded recovery",
             run.state
         ))
+    }
+
+    fn check_retry_completion_hold(
+        &self,
+        accepted: &AcceptedHandoff,
+        bundle: &TaskBundleV2,
+    ) -> Result<(), OrbitError> {
+        if matches!(
+            self.current_landing_authorization(accepted)?.source,
+            HandoffAuthorizationSource::Operator
+        ) {
+            return Ok(());
+        }
+        let history = task_history_from_events(bundle.events.clone());
+        let Some(hold) = current_completion_hold(bundle.envelope.status, &history) else {
+            return Ok(());
+        };
+        let remedy = match &accepted.handoff.candidate.delivery {
+            HandoffDelivery::PullRequest { .. } => {
+                "Review the pull request and merge it on GitHub if it is still open."
+            }
+            _ => "Review it, then land the candidate yourself.",
+        };
+        Err(invalid(&format!(
+            "landing retry refused: {}. {remedy}",
+            hold.summary()
+        )))
     }
 }
 

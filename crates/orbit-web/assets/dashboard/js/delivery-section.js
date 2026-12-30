@@ -174,11 +174,11 @@ const CAPABILITIES = { approve: "handoff_approve", retry: "handoff_retry", withd
 const ACTION_WORDS = { approve: "approve", retry: "try the landing again", withdraw: "withdraw approval", end: "end this attempt" };
 
 /// Each owner action that applies to this claim, as `{ allowed, reason }`.
-function offersFor(claim, capabilities) {
+function offersFor(claim, state, capabilities) {
   const refusal = hostWriteRefusal();
   const offers = {};
   for (const [key, applies] of Object.entries(claimActions(claim))) {
-    if (!applies) continue;
+    if (!applies || (key === "retry" && state.kind === "held")) continue;
     const entry = capabilities?.[CAPABILITIES[key]];
     if (refusal || !entry?.authorized) {
       offers[key] = { allowed: false, reason: refusal || entry?.reason || "the owner did not say that it is allowed" };
@@ -276,15 +276,14 @@ function openActionDialog({ title, body, confirm, problem, targets = null, tone 
 
 /// The dialogs, each naming what the action does and what is lost.
 /// `run(key, args, onAnswer)` sends the decision.
-function dialogFor(key, claim, state, run) {
+function dialogFor(key, claim, run) {
   const version = shortCommit(claim.handoff?.candidate?.candidate?.commit);
   const subject = claim.handoff ? subjectText(claim) : null;
   const submit = (reason, status, onAnswer) => run(key, { reason, status }, onAnswer);
   if (key === "retry") {
     return openActionDialog({
       title: `Try landing ${subject} again?`,
-      body: [el("p", {}, ["Orbit runs the landing once more for the same version, ", mono(version), "."]),
-        state.kind === "held" ? el("p", { text: "The same rule holds it again unless the version or the rules have changed." }) : null],
+      body: [el("p", {}, ["Orbit runs the landing once more for the same version, ", mono(version), "."])],
       confirm: "Try again", problem: "Try again needs a reason.", submit,
     });
   }
@@ -546,19 +545,19 @@ function earlierText(claim, state) {
 export function buildDeliverySection(claims, { capabilities, completion, hold, pullRequest, run }) {
   const current = currentClaim(claims);
   const settings = { completion, hold };
-  const pressFor = (claim, state) => (key, button) => (key === "approve"
+  const pressFor = (claim) => (key, button) => (key === "approve"
     ? run(key, claim, {}, () => {}, button)
-    : dialogFor(key, claim, state, (action, args, onAnswer) => run(action, claim, args, onAnswer, button)));
+    : dialogFor(key, claim, (action, args, onAnswer) => run(action, claim, args, onAnswer, button)));
 
   const state = deliveryState(current, settings);
-  const offers = offersFor(current, capabilities);
+  const offers = offersFor(current, state, capabilities);
   const told = new Set();
   const attempt = el("div", { class: "delivery-attempt" }, [
-    buildStateBlock(current, state, offers, { pullRequest, press: pressFor(current, state), told }),
+    buildStateBlock(current, state, offers, { pullRequest, press: pressFor(current), told }),
     buildProgressStrip(deliverySteps(current, state), { className: "delivery-progress", label: "Delivery progress" }),
     factLines(current),
     technicalDetail(current, state),
-    buildFoot(current, state, offers, pressFor(current, state), told),
+    buildFoot(current, state, offers, pressFor(current), told),
   ]);
   attempt.dataset.claimId = current.claim_id || "";
 
@@ -569,7 +568,7 @@ export function buildDeliverySection(claims, { capabilities, completion, hold, p
     el("h3", { text: `Earlier attempts · ${earlier.length}` }),
     ...earlier.map((claim) => {
       const past = deliveryState(claim, settings);
-      const pastOffers = offersFor(claim, capabilities);
+      const pastOffers = offersFor(claim, past, capabilities);
       return fold("delivery-old", [
         el("span", { class: `delivery-status tone-${claim.handoff?.authority?.state === "revoked" ? "danger" : past.tone}`, text: earlierText(claim, past) }),
         el("span", { class: "delivery-when" }, [whenNode(claim.created_at)]),
@@ -577,7 +576,7 @@ export function buildDeliverySection(claims, { capabilities, completion, hold, p
         line("Run", runNodes(claim)),
         factLines(claim),
         technicalDetail(claim, past),
-        buildFoot(claim, { kind: "earlier" }, pastOffers, pressFor(claim, past), new Set()),
+        buildFoot(claim, { kind: "earlier" }, pastOffers, pressFor(claim), new Set()),
       ])]);
     }),
   ])]);
@@ -598,5 +597,5 @@ export function buildDeliveryWarning(claims, { capabilities, completion, hold, p
   const claim = currentClaim(claims);
   const state = claim ? deliveryState(claim, { completion, hold }) : null;
   if (!state || !WARNINGS.has(state.kind)) return null;
-  return buildStateBlock(claim, state, offersFor(claim, capabilities), { pullRequest, press: onAction, warning: true, idPrefix, readError, reading });
+  return buildStateBlock(claim, state, offersFor(claim, state, capabilities), { pullRequest, press: onAction, warning: true, idPrefix, readError, reading });
 }

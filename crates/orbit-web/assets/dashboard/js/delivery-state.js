@@ -107,34 +107,34 @@ function firstLine(text) {
 
 /// Whether a completion rule holds this stopped landing for a person: the only
 /// place that decides it. `hold` is the task's record. It can be about an
-/// earlier try, so it counts only for the run that stopped; without it the
-/// landing reads as stopped, whatever its message says. An absent or null
+/// earlier try, so use a matching run or the owner's explicit `hold`
+/// observation. Without a record the landing reads as stopped. An absent or null
 /// `awaiting_approval` does not prove that a matching hold ended (approval
 /// evidence may be missing, unreadable, stale, or not yet green); only an
 /// explicit `way === "review"` observation clears it.
 export function heldForPerson(claim, hold) {
   const run = claim.handoff.landing.job_run_id;
-  if (!hold?.rule || !run || hold.run_id !== run) return false;
-  if (claim.awaiting_approval && claim.awaiting_approval.way === "review") return false;
-  return true;
+  if (!hold?.rule || claim.awaiting_approval?.way === "review") return false;
+  return claim.awaiting_approval?.way === "hold" || Boolean(run && hold.run_id === run);
 }
+
+export const REVIEW_AND_MERGE = "Review it, then merge it on GitHub.";
 
 /// Why a completion rule held the landing, in parts the view can set: strings,
 /// and `{ mono }` for the names.
-function holdReason(hold, taskId) {
-  const settle = [" After the merge, run ", { mono: `orbit task settle-merged ${taskId}` }, "."];
+function holdReason(hold) {
   const rule = ["Rule ", { mono: hold.rule }];
   const subject = hold.matched_task_id ? ["Task ", { mono: hold.matched_task_id }] : ["This one"];
   if (hold.field === "paths") {
     const unread = /^changed files unreadable/.test(hold.matched);
     return [...rule, " holds changes to ", { mono: hold.pattern }, ". ",
-      ...(unread ? [sentence(hold.matched)] : ["This one changes ", { mono: hold.matched }, "."]), ...settle];
+      ...(unread ? [sentence(hold.matched)] : ["This one changes ", { mono: hold.matched }, "."])];
   }
   if (hold.field === "complexity_at_least") {
-    return [...rule, ` holds tasks of complexity ${hold.pattern} or above. `, ...subject, ` is ${hold.matched}.`, ...settle];
+    return [...rule, ` holds tasks of complexity ${hold.pattern} or above. `, ...subject, ` is ${hold.matched}.`];
   }
-  if (hold.field === "types") return [...rule, ` holds tasks of type ${hold.pattern}. `, ...subject, " has that type.", ...settle];
-  return [...rule, " holds tasks tagged ", { mono: hold.pattern }, ". ", ...subject, " has that tag.", ...settle];
+  if (hold.field === "types") return [...rule, ` holds tasks of type ${hold.pattern}. `, ...subject, " has that type."];
+  return [...rule, " holds tasks tagged ", { mono: hold.pattern }, ". ", ...subject, " has that tag."];
 }
 
 // What Orbit waits for before it lands the same version by itself.
@@ -153,7 +153,9 @@ function stoppedLanding(claim, evidence, hold) {
   if (heldForPerson(claim, hold)) {
     return {
       kind: "held", tone: "warn", needs: "person", title: [SUBJECT, " is held for a person"],
-      next: "Review it, then merge it yourself.", why: holdReason(hold, claim.task_id), landing: "held",
+      next: claim.handoff.candidate?.delivery?.kind === "pull_request"
+        ? REVIEW_AND_MERGE : "Review it, then land the candidate yourself.",
+      why: holdReason(hold), landing: "held",
     };
   }
   const stopped = { kind: "stopped", tone: "danger", needs: "retry", title: ["Landing of ", SUBJECT, " stopped"], landing: "failed" };
