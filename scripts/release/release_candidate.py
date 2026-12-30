@@ -2,7 +2,8 @@
 """Decide what a release workflow run does, and check a release candidate.
 
 A candidate is a run of the release workflow started by hand on agent-main for
-one commit and version. It builds every file and records their digests, unsigned.
+the commit that is then its head, and its version. It builds that commit only,
+and records every file's digest, unsigned.
 A tag push takes those files when everything about the run fits, builds as usual
 when the commit is proven to have no candidate, and stops when a candidate only
 half fits or the list of runs may be cut short.
@@ -26,8 +27,6 @@ import sys
 
 WORKFLOW = ".github/workflows/release.yml"
 BRANCH = "agent-main"
-# What a candidate run executes besides the commit it builds.
-RECIPE_FILES = (WORKFLOW, "scripts/release/release_candidate.py")
 # Outside every `pattern:` the workflow downloads.
 ARTIFACT = "orbit-release-candidate"
 RECORD = "candidate.json"
@@ -59,7 +58,6 @@ DESKTOP_ASSETS = (
 )
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?")
-COMMIT = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -110,22 +108,13 @@ def workspace_version(commit):
     return found[1]
 
 
-def changed_recipe(revision, commit):
-    """The first file a candidate run executes that differs between the two commits."""
-    for path in RECIPE_FILES:
-        if command("git", "rev-parse", f"{revision}:{path}") != command(
-                "git", "rev-parse", f"{commit}:{path}"):
-            return path
-    return None
-
-
 def candidate_title(version, commit):
     """The run-name release.yml gives a candidate run."""
     return f"release candidate {version} {commit}"
 
 
 def find_candidate(repository, commit, version):
-    """(run id, artifact id, revision) to publish, or None when the commit has none."""
+    """(run id, artifact id) to publish, or None when the commit has none."""
     runs = [run for run in listing(f"repos/{repository}/actions/workflows/release.yml/runs",
                                    "workflow_runs")
             if str(run.get("display_title", "")).startswith("release candidate ")
@@ -152,14 +141,11 @@ def find_candidate(repository, commit, version):
     # A re-run keeps the run id, so only a first attempt says which jobs made
     # and checked the files.
     check("its attempt", run.get("run_attempt"), 1)
-    # A branch name alone proves little: the workflow that ran must be one that
-    # agent-main holds, started at or after the commit it built.
-    head = str(run.get("head_sha"))
-    require(COMMIT.fullmatch(head), f"{refuse}its head commit is {head!r}")
-    require(is_ancestor(head, f"origin/{BRANCH}"), f"{refuse}{head} is not on {BRANCH}")
-    require(is_ancestor(commit, head), f"{refuse}{commit} is not on the branch it ran from")
-    changed = changed_recipe(head, commit)
-    require(not changed, f"{refuse}it ran with another {changed} than {commit} holds")
+    # The run built what it was started on, so its head is this commit, and the
+    # workflow and this script it ran are the commit's own. A branch name alone
+    # proves little: the commit must be one that agent-main holds.
+    check("its head commit", run.get("head_sha"), commit)
+    require(is_ancestor(commit, f"origin/{BRANCH}"), f"{refuse}{commit} is not on {BRANCH}")
 
     artifacts = [artifact for artifact in
                  listing(f"repos/{repository}/actions/runs/{int(run['id'])}/artifacts", "artifacts")
@@ -170,14 +156,14 @@ def find_candidate(repository, commit, version):
     check("its artifact's run", (artifacts[0].get("workflow_run") or {}).get("id"), run["id"])
     require(DIGEST.fullmatch(str(artifacts[0].get("digest"))),
             f"{refuse}its artifact carries no sha256 digest")
-    return int(run["id"]), int(artifacts[0]["id"]), head
+    return int(run["id"]), int(artifacts[0]["id"])
 
 
 def plan(env):
-    """Outputs: mode, build_cli, source, commit, version, run_id, artifact_id, revision."""
+    """Outputs: mode, build_cli, source, version, run_id, artifact_id."""
     event = env["GITHUB_EVENT_NAME"]
-    outputs = dict(mode="publish", build_cli="true", source="build", commit=env["GITHUB_SHA"],
-                   version="", run_id="", artifact_id="", revision="")
+    outputs = dict(mode="publish", build_cli="true", source="build", version="", run_id="",
+                   artifact_id="")
     if event == "push":
         name = env["GITHUB_REF_NAME"]
         require(name.startswith("v") and VERSION.fullmatch(name[1:]),
@@ -186,7 +172,7 @@ def plan(env):
         found = find_candidate(env["GITHUB_REPOSITORY"], env["GITHUB_SHA"], name[1:])
         if found:
             outputs.update(build_cli="false", source="candidate",
-                           run_id=str(found[0]), artifact_id=str(found[1]), revision=found[2])
+                           run_id=str(found[0]), artifact_id=str(found[1]))
         return outputs
 
     require(event == "workflow_dispatch", f"release.yml does not run on {event}")
@@ -203,14 +189,14 @@ def plan(env):
     require(env["GITHUB_REF"] == f"refs/heads/{BRANCH}",
             f"start a release candidate on {BRANCH}")
     require(VERSION.fullmatch(version), "candidate_version must be MAJOR.MINOR.PATCH, without v")
-    require(COMMIT.fullmatch(commit), "candidate_commit must be a full lowercase commit id")
-    require(is_ancestor(commit, env["GITHUB_SHA"]), f"{commit} is not on {BRANCH}")
+    # Every job builds the commit that started the run; the input only guards
+    # against starting on another one than meant.
+    require(commit == env["GITHUB_SHA"],
+            f"this run was started on {env['GITHUB_SHA']}, not on candidate_commit {commit!r}; "
+            f"a candidate is the full id of the head of {BRANCH}")
     built = workspace_version(commit)
     require(built == version, f"{commit} is version {built}, not {version}")
-    changed = changed_recipe(env["GITHUB_SHA"], commit)
-    require(not changed, f"{BRANCH} holds another {changed} than {commit}, so no tag run "
-                         "would take this candidate")
-    outputs.update(mode="candidate", source="build", commit=commit, version=version)
+    outputs.update(mode="candidate", source="build", version=version)
     return outputs
 
 
@@ -270,7 +256,7 @@ def identity(arguments):
     # A candidate is always a first attempt.
     return dict(schema=SCHEMA, repository=arguments.repository, commit=arguments.commit,
                 version=arguments.version, run_id=arguments.run_id, run_attempt=1,
-                revision=arguments.revision, desktop=arguments.desktop)
+                desktop=arguments.desktop)
 
 
 def require_version_file(root, version):
@@ -322,7 +308,6 @@ def main(argv):
         sub.add_argument("--commit", required=True)
         sub.add_argument("--version", required=True)
         sub.add_argument("--run-id", type=int, required=True)
-        sub.add_argument("--revision", required=True, help="the commit the candidate run ran from")
         sub.add_argument("--recipe", type=Path, required=True,
                          help="the commit's build-bundled-bwrap.sh")
         sub.add_argument("--desktop", action="store_true", help="the run ships desktop bundles")

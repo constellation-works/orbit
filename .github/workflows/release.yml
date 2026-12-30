@@ -15,9 +15,12 @@ on:
   # - tag: desktop-only backfill for a release that already exists. It builds
   #   the desktop bundles from the tag's source with this workflow and attaches
   #   the missing ones under the same publication rules. It runs no CLI job.
-  # - candidate_version and candidate_commit, started on agent-main: build and
-  #   check every file of that release before the tag. It signs and publishes
-  #   nothing; the tag push takes these files (scripts/release/release_candidate.py).
+  # - candidate_version and candidate_commit, started on agent-main while that
+  #   commit is its head: build and check every file of that release before the
+  #   tag. It signs and publishes nothing; the tag push takes these files
+  #   (scripts/release/release_candidate.py).
+  # No job checks out a commit that an input names: a run on the default branch
+  # that executes one could poison its caches.
   workflow_dispatch:
     inputs:
       tag:
@@ -29,7 +32,7 @@ on:
         required: false
         type: string
       candidate_commit:
-        description: "Release candidate: full id of the agent-main commit"
+        description: "Release candidate: full id of the agent-main head"
         required: false
         type: string
 
@@ -54,11 +57,9 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       build_cli: ${{ steps.plan.outputs.build_cli }}
       source: ${{ steps.plan.outputs.source }}
-      commit: ${{ steps.plan.outputs.commit }}
       version: ${{ steps.plan.outputs.version }}
       run_id: ${{ steps.plan.outputs.run_id }}
       artifact_id: ${{ steps.plan.outputs.artifact_id }}
-      revision: ${{ steps.plan.outputs.revision }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,7 +79,9 @@ jobs:
 
   build-release:
     name: Build ${{ matrix.slug }}
-    # A tag push without a candidate, or a candidate run.
+    # A tag push without a candidate, or a candidate run. No cache: a candidate
+    # runs on the default branch, where every later tag run would restore what it
+    # saved, and a cache one tag saved is of no use to another.
     needs: plan
     if: ${{ needs.plan.outputs.build_cli == 'true' }}
     runs-on: ${{ matrix.runs_on }}
@@ -114,7 +117,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
 
       - name: Set up Rust
@@ -123,17 +125,6 @@ jobs:
           toolchain: "1.98.1"
           components: clippy, rustfmt
           targets: ${{ matrix.target }}
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.slug }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-${{ matrix.slug }}-cargo-release-
-            ${{ runner.os }}-${{ runner.arch }}-cargo-release-
 
       - name: Build release binary
         shell: bash
@@ -198,7 +189,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
 
       - name: Build static Bubblewrap
@@ -498,8 +488,9 @@ jobs:
           if-no-files-found: error
 
   build-candidate-desktop:
-    # build-desktop's Linux legs without any signing secret. Keep the steps in
-    # step with that job; scripts/release/test-release-candidate.py compares them.
+    # build-desktop's Linux legs without any signing secret, and without a cache
+    # (see build-release). Keep the other steps in step with that job;
+    # scripts/release/test-release-candidate.py compares them.
     name: Build candidate desktop ${{ matrix.slug }}
     needs: plan
     if: ${{ needs.plan.outputs.mode == 'candidate' && vars.ORBIT_DESKTOP_RELEASE != 'false' }}
@@ -521,7 +512,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
 
       - name: Set up Rust
@@ -539,12 +529,6 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
             libxdo-dev libssl-dev patchelf file
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: desktop
-          key: release-${{ matrix.slug }}
-          cache-bin: "false"
 
       - name: Check desktop version matches the tag
         shell: bash
@@ -664,18 +648,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      # This workflow's own checkout holds the check; the second holds the
-      # candidate commit's installer.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-
-      - name: Checkout the candidate commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.commit }}
-          path: source
           persist-credentials: false
 
       - name: Download packaged artifacts
@@ -696,19 +671,18 @@ jobs:
       - name: Record the candidate
         shell: bash
         env:
-          COMMIT: ${{ needs.plan.outputs.commit }}
           VERSION: ${{ needs.plan.outputs.version }}
           DESKTOP_RELEASE: ${{ vars.ORBIT_DESKTOP_RELEASE }}
         run: |
           set -euo pipefail
-          cp source/install.sh candidate/cli/
+          cp install.sh candidate/cli/
           printf '%s\n' "$VERSION" > candidate/cli/orbit-version.txt
           desktop=(--desktop)
           if [ "${DESKTOP_RELEASE:-}" = false ]; then desktop=(); fi
           python3 scripts/release/release_candidate.py record --dir candidate \
-            --repository "$GITHUB_REPOSITORY" --commit "$COMMIT" --version "$VERSION" \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --version "$VERSION" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
-            --revision "$GITHUB_SHA" --recipe source/scripts/build/build-bundled-bwrap.sh \
+            --recipe scripts/build/build-bundled-bwrap.sh \
             ${desktop[@]+"${desktop[@]}"}
           cat candidate/candidate.json
 
@@ -766,18 +740,16 @@ jobs:
         if: ${{ needs.plan.outputs.source == 'candidate' }}
         shell: bash
         env:
-          COMMIT: ${{ needs.plan.outputs.commit }}
           VERSION: ${{ needs.plan.outputs.version }}
           RUN_ID: ${{ needs.plan.outputs.run_id }}
-          REVISION: ${{ needs.plan.outputs.revision }}
           DESKTOP: ${{ needs.desktop-preflight.outputs.enabled }}
         run: |
           set -euo pipefail
           desktop=()
           if [ "$DESKTOP" = true ]; then desktop=(--desktop); fi
           python3 scripts/release/release_candidate.py verify --dir candidate \
-            --repository "$GITHUB_REPOSITORY" --commit "$COMMIT" --version "$VERSION" \
-            --run-id "$RUN_ID" --revision "$REVISION" \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --version "$VERSION" \
+            --run-id "$RUN_ID" \
             --recipe scripts/build/build-bundled-bwrap.sh ${desktop[@]+"${desktop[@]}"}
           # The candidate's installer must be this commit's, byte for byte.
           cmp install.sh candidate/cli/install.sh

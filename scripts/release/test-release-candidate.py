@@ -57,9 +57,6 @@ class PlanTests(Fixture):
         self.git("init", "--quiet", "--initial-branch=agent-main")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
-        for name in candidate.RECIPE_FILES:
-            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.repo / name).write_text("first\n")
         self.commit = self.commit_version("1.2.3")
         self.head = self.commit_version("1.2.3", "later")
         self.git("update-ref", "refs/remotes/origin/agent-main", self.head)
@@ -107,7 +104,7 @@ class PlanTests(Fixture):
                    head_branch="agent-main", path=".github/workflows/release.yml",
                    event="workflow_dispatch", repository={"full_name": REPOSITORY},
                    head_repository={"full_name": REPOSITORY}, status="completed",
-                   conclusion="success", head_sha=self.head, run_attempt=1)
+                   conclusion="success", head_sha=self.commit, run_attempt=1)
         run.update(changes)
         return run
 
@@ -133,7 +130,7 @@ class PlanTests(Fixture):
         output.write_text("")
         values = dict(GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY=REPOSITORY,
                       GITHUB_REF="refs/heads/agent-main", GITHUB_REF_NAME="v1.2.3",
-                      GITHUB_SHA=self.commit if event == "push" else self.head,
+                      GITHUB_SHA=self.commit,
                       GITHUB_OUTPUT=str(output))
         values.update(env)
         result = self.run_in([sys.executable, str(SCRIPT), "plan"], self.repo, "plan", **values)
@@ -152,8 +149,7 @@ class PlanTests(Fixture):
         result, outputs = self.plan()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outputs, dict(mode="publish", build_cli="false", source="candidate",
-                                       commit=self.commit, version="1.2.3", run_id="7",
-                                       artifact_id="70", revision=self.head))
+                                       version="1.2.3", run_id="7", artifact_id="70"))
 
     def test_a_tag_builds_when_the_commit_has_no_candidate(self):
         other = self.good_run(display_title=f"release candidate 1.2.3 {self.head}")
@@ -177,18 +173,18 @@ class PlanTests(Fixture):
             ("its conclusion", dict(conclusion="failure")),
             ("its attempt", dict(run_attempt=2)),
             ("its attempt", dict(run_attempt=None)),
-            ("is not on agent-main", dict(head_sha=self.stray)),
+            ("its head commit", dict(head_sha=self.head)),
             ("its head commit", dict(head_sha="agent-main")),
+            ("its head commit", dict(head_sha=None)),
         ):
             with self.subTest(words=words):
                 self.answer([self.good_run(**changes)])
                 self.assert_refused(words)
 
-    def test_a_commit_the_run_did_not_hold_is_refused(self):
-        # The run started from a commit older than the one its title names.
-        self.answer([self.good_run(display_title=f"release candidate 1.2.3 {self.head}",
-                                   head_sha=self.commit)])
-        self.assert_refused("is not on the branch it ran from", GITHUB_SHA=self.head)
+    def test_a_tag_off_agent_main_takes_no_candidate(self):
+        self.answer([self.good_run(display_title=f"release candidate 1.2.3 {self.stray}",
+                                   head_sha=self.stray)])
+        self.assert_refused("is not on agent-main", GITHUB_SHA=self.stray)
 
     def test_each_wrong_artifact_is_refused(self):
         for words, artifacts in (
@@ -212,19 +208,6 @@ class PlanTests(Fixture):
         result, outputs = self.plan()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(outputs["run_id"], "7")
-
-    def test_a_run_from_another_recipe_is_refused(self):
-        for name in candidate.RECIPE_FILES:
-            with self.subTest(name=name):
-                (self.repo / name).write_text(f"changed {name}\n")
-                later = self.commit_version("1.2.3", name)
-                self.git("update-ref", "refs/remotes/origin/agent-main", later)
-                self.answer([self.good_run(head_sha=later)])
-                self.assert_refused(f"another {name}")
-                self.assert_refused(
-                    f"another {name}", "workflow_dispatch", GITHUB_SHA=later,
-                    INPUT_CANDIDATE_VERSION="1.2.3", INPUT_CANDIDATE_COMMIT=self.commit)
-                (self.repo / name).write_text("first\n")
 
     def test_the_candidate_is_found_on_a_later_page(self):
         other = self.good_run(8, display_title="release")
@@ -264,15 +247,19 @@ class PlanTests(Fixture):
         inputs = dict(INPUT_CANDIDATE_VERSION="1.2.3", INPUT_CANDIDATE_COMMIT=self.commit)
         result, outputs = self.plan("workflow_dispatch", **inputs)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((outputs["mode"], outputs["build_cli"], outputs["commit"]),
-                         ("candidate", "true", self.commit))
+        self.assertEqual((outputs["mode"], outputs["build_cli"], outputs["version"]),
+                         ("candidate", "true", "1.2.3"))
         for words, changes in (
             ("start a release candidate on agent-main", dict(GITHUB_REF="refs/heads/topic")),
             ("start a release candidate on agent-main", dict(GITHUB_REF="refs/tags/agent-main")),
             ("without v", dict(INPUT_CANDIDATE_VERSION="v1.2.3")),
-            ("full lowercase commit id", dict(INPUT_CANDIDATE_COMMIT=self.commit[:12])),
-            ("full lowercase commit id", dict(INPUT_CANDIDATE_COMMIT="agent-main")),
-            ("is not on agent-main", dict(INPUT_CANDIDATE_COMMIT=self.stray)),
+            # Only the commit the run was started on: not a short id, a ref, an
+            # older or newer commit, or one from elsewhere.
+            ("this run was started on", dict(INPUT_CANDIDATE_COMMIT=self.commit[:12])),
+            ("this run was started on", dict(INPUT_CANDIDATE_COMMIT="agent-main")),
+            ("this run was started on", dict(INPUT_CANDIDATE_COMMIT=self.head)),
+            ("this run was started on", dict(INPUT_CANDIDATE_COMMIT=self.stray)),
+            ("this run was started on", dict(GITHUB_SHA=self.head)),
             ("is version 1.2.3, not 1.2.4", dict(INPUT_CANDIDATE_VERSION="1.2.4")),
             ("give either tag", dict(INPUT_TAG="v1.2.3")),
             ("give either tag", dict(INPUT_CANDIDATE_COMMIT="")),
@@ -310,7 +297,7 @@ class FileTests(Fixture):
 
     def call(self, command, root=None, desktop=True, **changes):
         values = dict(repository=REPOSITORY, commit="a" * 40, version="1.2.3", run_id="7",
-                      revision="c" * 40, recipe=str(self.recipe))
+                      recipe=str(self.recipe))
         if command == "record":
             values["run_attempt"] = "1"
         values.update(changes)
@@ -339,7 +326,7 @@ class FileTests(Fixture):
     def test_each_wrong_identity_is_refused(self):
         root = self.recorded()
         for name, value in (("repository", "fork/orbit"), ("commit", "b" * 40),
-                            ("version", "1.2.4"), ("run_id", "8"), ("revision", "b" * 40)):
+                            ("version", "1.2.4"), ("run_id", "8")):
             with self.subTest(name=name):
                 self.assert_refused(self.call("verify", root, **{name: value}),
                                     f"record's {name} is")
@@ -536,6 +523,20 @@ class WorkflowTests(Fixture):
         for leg in legs:
             self.assertIn(json.dumps(leg, separators=(",", ":")), planned)
 
+    def test_only_the_backfill_desktop_build_names_a_checkout_ref(self):
+        # A run on the default branch that executes a commit named by an input
+        # can poison its caches, so every other job builds what started the run.
+        named = {name for name, job in self.jobs.items() for step in job.get("steps", [])
+                 if step.get("uses", "").startswith("actions/checkout@")
+                 and "ref" in step.get("with", {})}
+        self.assertEqual(named, {"build-desktop"})
+
+    def test_a_candidate_run_uses_no_cache(self):
+        # On the default branch a saved cache reaches every later tag run.
+        for name in self.ran(self.outputs("candidate"), "workflow_dispatch"):
+            for step in self.jobs[name]["steps"]:
+                self.assertNotIn("cache", step.get("uses", "").lower(), name)
+
     def step(self, job, name):
         return next(step for step in self.jobs[job]["steps"] if step.get("name") == name)
 
@@ -552,12 +553,9 @@ class WorkflowTests(Fixture):
             with self.subTest(ORBIT_DESKTOP_RELEASE=desktop_release):
                 work = Path(tempfile.mkdtemp(dir=self.root))
                 shutil.copytree(ROOT / "scripts/release", work / "scripts/release")
-                (work / "source").mkdir()
-                (work / "source/install.sh").write_text("installer\n")
                 (work / "install.sh").write_text("installer\n")
-                for recipe in (work / RECIPE, work / "source" / RECIPE):
-                    recipe.parent.mkdir(parents=True, exist_ok=True)
-                    recipe.write_text(PINS)
+                (work / RECIPE).parent.mkdir(parents=True, exist_ok=True)
+                (work / RECIPE).write_text(PINS)
                 (work / "candidate/cli").mkdir(parents=True)
                 for name in (*candidate.CLI_ASSETS, *SOURCES):
                     if name not in ("install.sh", "orbit-version.txt"):
@@ -566,8 +564,8 @@ class WorkflowTests(Fixture):
                     (work / "candidate/desktop").mkdir()
                     for name in candidate.DESKTOP_ASSETS:
                         (work / "candidate/desktop" / name).write_text(f"built {name}\n")
-                env = dict(COMMIT="a" * 40, VERSION="1.2.3", RUN_ID="7", GITHUB_RUN_ID="7",
-                           GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="c" * 40, REVISION="c" * 40,
+                env = dict(VERSION="1.2.3", RUN_ID="7", GITHUB_RUN_ID="7",
+                           GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="a" * 40,
                            GITHUB_REPOSITORY=REPOSITORY, DESKTOP_RELEASE=desktop_release,
                            DESKTOP="false" if desktop_release else "true")
                 for job, name in (("record-candidate", "Record the candidate"),
