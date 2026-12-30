@@ -279,10 +279,10 @@ A session's link closes less than an operator's. The merged pull request leaves 
 | `not_approved` | The link was not written while the pull request was open. A session that links the same head again after the merge records nothing, so an earlier link still counts. | The operator reads the merged head and links it. A review certificate alone does not end it. |
 | `approval_insufficient` | A [`completion.hold` rule](../config/11-review.md#completionhold--keep-risky-completions-in-review) matches the linked diff. | The operator reads the merged head and links it. |
 | `approval_insufficient` | A hold is recorded on the task. | The operator answers it with `orbit task update <task-id> --approve`. |
-| `approval_insufficient` | A decision request is open. | The operator answers it. A later pass settles. |
+| `approval_insufficient` | A decision request other than a blocked task's triage question (`block_triage`) is open. | The operator answers it. A later pass settles. |
 | `approval_insufficient` | A required review does not cover the head. | Orbit's review certificate for that head. |
 
-A recorded hold, an open decision and a required review apply to an operator's link too, so linking the head again ends none of them. A pull request whose required checks were skipped also keeps the task open, for either kind of link.
+A recorded hold, an open decision covered by the table and a required review apply to an operator's link too, so linking the head again ends none of them. A pull request whose required checks were skipped also keeps the task open, for either kind of link.
 
 When Orbit cannot read what a session's link is held to, such as the pull request's commits, it decides and records nothing. The sweep tries again on its next pass, and `settle-merged` says that it could not read.
 
@@ -308,7 +308,7 @@ Everything under [What a task needs before it settles](#what-a-task-needs-before
 - The link still stands. It goes stale when the task's description or acceptance criteria change, a run is bound to the task afterwards, the task leaves `blocked`, `in-progress` and `review`, the task's delivery branch changes, or the workspace's repository changes. The refusal names the reason. Link the delivered head again.
 - The forge proves the required checks on the merged head: a readable policy and no failed, pending, unreported, skipped or neutral required check. Where the base branch requires no checks and the forge flags none required, every check reported on the merged head is treated as required and must pass; only a head reporting no check settles without one. Missing check evidence keeps the task open.
 - Any review Orbit requires covers the merged head. See [A link is not a review](#a-link-is-not-a-review).
-- No completion hold or open decision request stands. [Unmet criteria](#unmet-criteria-and-settlement) and post-deploy criteria hold as for any task.
+- Completion holds and open decision requests hold settlement for both operator and agent-session links. A blocked task's open triage question (`block_triage`) is the sole decision exception. [Unmet criteria](#unmet-criteria-and-settlement) and post-deploy criteria hold as for any task.
 
 The landing note names who linked which head, how they were admitted and the run it followed.
 
