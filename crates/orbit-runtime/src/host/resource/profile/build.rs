@@ -147,7 +147,7 @@ pub(crate) fn build_profiles(
                     BaseClass::Change
                 }
             }
-            None => base_of(&key.work_class),
+            None => BaseClass::from_key(&key.work_class),
         };
         by_class
             .entry(ProfileKey {
@@ -200,7 +200,7 @@ pub(crate) fn build_profiles(
                     .then(b.admitted_at.cmp(&a.admitted_at))
             });
             deliveries.truncate(bounds.window);
-            let base = base_of(&key.work_class);
+            let base = BaseClass::from_key(&key.work_class);
             Arc::new(profile(
                 key,
                 base,
@@ -218,14 +218,6 @@ pub(crate) fn build_profiles(
         class_profiles,
         crew_models,
         workspace_json: Default::default(),
-    }
-}
-
-fn base_of(work_class: &str) -> BaseClass {
-    if work_class == BaseClass::NoDiff.as_str() {
-        BaseClass::NoDiff
-    } else {
-        BaseClass::Change
     }
 }
 
