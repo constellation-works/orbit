@@ -1051,7 +1051,6 @@ STD-12 §R22	2	crates/orbit-store/src/contract/routine.rs
 STD-12 §R22	3	crates/orbit-store/src/contract/task/coordination/census.rs
 STD-12 §R22	2	crates/orbit-store/src/contract/task/coordination/claim.rs
 STD-12 §R22	1	crates/orbit-store/src/contract/task/coordination/journal.rs
-STD-12 §R22	2	crates/orbit-store/src/contract/task/coordination/settlement.rs
 STD-12 §R22	15	crates/orbit-store/src/driver/sqlite/host/connection.rs
 STD-12 §R22	1	crates/orbit-store/src/driver/sqlite/task_index/connection.rs
 STD-12 §R22	1	crates/orbit-store/src/migrate/task/publication.rs
