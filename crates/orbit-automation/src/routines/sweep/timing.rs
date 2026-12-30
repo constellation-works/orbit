@@ -35,6 +35,8 @@ pub enum SweepStep {
     ExternalMerges,
     /// Landing delivered pull requests nobody else will finish.
     AutoLanding,
+    /// Withdrawing act requests that lost their target to a terminal transition.
+    ActWithdrawal,
     /// Labelling pull requests that wait only for a person's approval.
     ApprovalLabels,
     /// Closing fleet notices whose linked task is done.
@@ -71,7 +73,7 @@ pub enum SweepStep {
 
 impl SweepStep {
     /// Every step, in pass order.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Setup,
         Self::Discovery,
         Self::RoutineCollection,
@@ -80,6 +82,7 @@ impl SweepStep {
         Self::ProviderUsage,
         Self::ExternalMerges,
         Self::AutoLanding,
+        Self::ActWithdrawal,
         Self::ApprovalLabels,
         Self::NoticeClosure,
         Self::MandateExpiry,
@@ -110,6 +113,7 @@ impl SweepStep {
             Self::ProviderUsage => "provider_usage",
             Self::ExternalMerges => "external_merges",
             Self::AutoLanding => "auto_landing",
+            Self::ActWithdrawal => "act_withdrawal",
             Self::ApprovalLabels => "approval_labels",
             Self::NoticeClosure => "notice_closure",
             Self::MandateExpiry => "mandate_expiry",

@@ -85,7 +85,7 @@ pub(crate) fn submit_delivery_recovery(
                 )
             }
             DeliveryRecoveryAuthority::Operator { actor, provenance } => {
-                let key = format!("operator-resume:{source_id}");
+                let key = SourceRepairAdmission::operator_resume_key(source_id);
                 let prior = history(rt.stored(), task_id)?
                     .into_iter()
                     .find(|record| record.request_key == key);

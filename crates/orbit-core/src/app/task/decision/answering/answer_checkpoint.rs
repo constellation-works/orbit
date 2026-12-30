@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 thread_local! {
     static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    static WITHDRAWAL_HOOK: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
     static LANDING_HOOK: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
     static LOCK_PROBE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
@@ -57,6 +58,18 @@ fn with_hook<T>(
 
 pub(in crate::app::task::decision) fn notify() {
     take_and_run(&HOOK);
+}
+
+pub(in crate::app::task::decision) fn notify_withdrawal() {
+    take_and_run(&WITHDRAWAL_HOOK);
+}
+
+/// Run `hook` once after the owner pass finds a stale act, before it locks the holder.
+pub fn with_act_withdrawal_checkpoint<T>(
+    hook: impl FnOnce() + 'static,
+    operation: impl FnOnce() -> T,
+) -> T {
+    with_hook(&WITHDRAWAL_HOOK, hook, operation)
 }
 
 pub(in crate::app::task::decision) fn notify_landing_merge() {

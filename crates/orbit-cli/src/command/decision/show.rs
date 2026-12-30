@@ -34,6 +34,9 @@ fn show_blocks(value: &Value) -> Vec<Block> {
     if let Some(actor) = record_actor::read_actor(&value["actor"]) {
         let _ = write!(out, "\nrequester: {}", safe_str(&actor.to_string()));
     }
+    if let Some(reason) = value["superseded_reason"].as_str() {
+        let _ = write!(out, "\nwithdrawn because {}", safe_str(reason));
+    }
     // A request whose options carry acts shows Orbit's account of each call
     // first and the raiser's label, consequence and topic last.
     let acts = card::has_acts(value);
