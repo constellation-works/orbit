@@ -47,8 +47,8 @@ pub(super) fn read_resume_state(
 /// A hold on the reused checkpoints themselves is unresolved. A resumed run
 /// clears the hold it was seeded from, so otherwise the nearest ancestral hold
 /// on the same reused batch counts, and only while a delivery step is still
-/// pending: once each is checkpointed, no step this resume runs acts on those
-/// tasks, and siblings and older deliveries never expand its task set.
+/// pending. Completed checkpoints and steps that always skip leave no delivery
+/// work to run. Siblings and older deliveries never expand its task set.
 ///
 /// Only an ancestor whose run row can carry such a hold has its checkpoint
 /// read, so damage to any other one does not block the resume.
@@ -90,18 +90,29 @@ pub(super) fn quota_delivery_task_ids(
 
 /// Whether any step the resume would still run acts on delivery tasks.
 fn delivery_is_pending(definition: &JobV2, state: &PipelineState) -> bool {
+    let steering_round = definition
+        .steering_gate
+        .as_ref()
+        .map(|gate| gate.round.as_str());
     (0u32..).zip(&definition.steps).any(|(index, step)| {
         !matches!(
             state.step_states.get(&index),
             Some(JobRunState::Success | JobRunState::Skipped)
-        ) && runs_delivery(step)
+        ) && runs_delivery(step, steering_round == Some(step.id.as_str()))
     })
 }
 
-fn runs_delivery(step: &JobV2Step) -> bool {
+fn runs_delivery(step: &JobV2Step, can_bypass_when: bool) -> bool {
+    // A literal false skips the entire step unless a steering round can force it.
+    if !can_bypass_when && step.when.as_deref().map(str::trim) == Some("false") {
+        return false;
+    }
     step.deterministic_action()
         .is_some_and(|action| HELD_DELIVERY_ACTIONS.contains(&action))
-        || step.children().iter().any(runs_delivery)
+        || step
+            .children()
+            .iter()
+            .any(|child| runs_delivery(child, false))
 }
 
 /// Whether `run`'s row leaves room for a quota hold in its checkpoint: the
