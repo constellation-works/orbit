@@ -25,7 +25,9 @@ pub(crate) use orchestrator::{CliDispatchContext, run_cli_backend_for_step};
 #[cfg(feature = "test-support")]
 pub use inspection::with_source_inspection_fetch_deadline;
 #[cfg(feature = "test-support")]
-pub use orchestrator::{ComposedActivityToolPolicy, composed_activity_tool_policy};
+pub use orchestrator::{
+    ComposedActivityToolPolicy, composed_activity_tool_policy, with_cli_continuation_clock,
+};
 #[cfg(feature = "test-support")]
 pub use supervisor::with_cli_supervision_clock;
 
