@@ -733,6 +733,7 @@ function isHiddenAntigravityWindow(provider, scope, windowId) {
 const isHiddenProviderReading = reading =>
   isHiddenAntigravityWindow(reading?.provider, reading?.scope, reading?.window);
 
+// compat-until: 2027-01-16 (69bc3e258be7)
 // An older host's payload may still carry a hidden Antigravity window as the
 // binding pressure_window; reset that entry to neutral without inventing one.
 function sanitizeProviderPressure(value) {

@@ -95,6 +95,7 @@ pub struct ConnectArgs {
     #[arg(long, value_name = "SELECTOR")]
     pub workspace: Option<String>,
 
+    // compat-until: 2026-08-04 (124e5b1c8543)
     /// Deprecated; does nothing
     #[arg(long)]
     pub global: bool,
@@ -270,6 +271,7 @@ fn remote_serve_command(cfg: &ConnectArgs) -> String {
         cmd.push_str(" --operator");
     }
     cmd.push_str(&format!(" --port {}", cfg.remote_port));
+    // compat-until: 2026-08-04 (124e5b1c8543)
     if cfg.global {
         cmd.push_str(" --global");
     }

@@ -133,6 +133,7 @@ struct FeedCursor {
 }
 
 impl FeedCursor {
+    // compat-until: 2026-11-21 (86ff53dff4a8)
     fn legacy(offset: u64) -> Self {
         Self {
             offset,
@@ -298,6 +299,7 @@ pub(super) async fn stream_log(
     let cursor = last_event_id_header(&headers)
         .and_then(parse_stream_cursor)
         .or_else(|| q.cursor.as_deref().and_then(parse_stream_cursor));
+    // compat-until: 2026-11-21 (86ff53dff4a8)
     let (resume, agent_resume) = match cursor {
         Some((operational, agent)) => (
             Some(operational),

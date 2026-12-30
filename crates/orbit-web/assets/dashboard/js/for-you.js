@@ -376,6 +376,7 @@ function othersOf(body) {
       .reduce((sum, [kind, n]) => (kind === "host_unhealthy" ? sum : sum + n), 0);
     return { count: count - incidents.length, incidents: [...listedIncidents, ...incidents] };
   }
+  // compat-until: 2027-01-27 (aede06a0e469)
   const count = body.items.filter((item) => !waitsForOperator(item) && item.kind !== "host_unhealthy" && !isIncident(item)).length;
   return { count, incidents: listedIncidents };
 }
