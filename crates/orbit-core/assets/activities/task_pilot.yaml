@@ -854,11 +854,8 @@ spec:
       `auto-task:pilot-block-patterns`) with `set: true` may edit the mapped
       corpus, so it is not a `verified_no_diff` deliverable: return selectors
       for the corpus paths the pass would change, or the paths the brief
-      names. Apply does not add `no-diff-expected` while a mapping is set.
-      A tag already on the task stays until an operator removes it. With
-      `set: false`, a clean no-diff handoff may
-      be `verified_no_diff`, and apply may add `no-diff-expected`. Work that
-      already landed, duplicates another
+      names. With `set: false`, a clean no-diff handoff may
+      be `verified_no_diff`. Work that already landed, duplicates another
       task, needs an operator release action or rests on an invalid finding
       keeps its typed `already_landed`, `duplicate_of`,
       `release_action_required` or `finding_invalid` finding, and a task you
@@ -1177,8 +1174,6 @@ spec:
       `in-progress`, `review`, `blocked` or `someday`) or `done` raises no
       entry, and neither does a task id that does not resolve. Do not put a
       rejected or archived task in `blocked_by`: it cannot gate execution.
-      Apply also attaches this entry when the wording is present and the
-      assessment omitted it.
     - **Artifacts.** Screenshots and task artifacts are always feasible; never
       report them. Owner mode attaches with `artifact_attachment.owner` when
       `owner_granted` is true; claimed mode always attaches declared files
@@ -1473,10 +1468,7 @@ spec:
 
     `recommended_crew` is optional and advisory. Omit it or return null when
     the configured crews are unknown. Do not read workspace configuration or
-    fail an otherwise complete assessment to obtain a crew name. Orbit selects
-    the implementation crew from the assessed complexity pool, retaining an
-    explicit crew assignment. `crew_config_key` selects the crew running this
-    pilot; it does not ask you to resolve or recommend that crew.
+    fail an otherwise complete assessment to obtain a crew name.
 
     {"schemaVersion":1,"status":"success","result":{
       "partition_index":0,
