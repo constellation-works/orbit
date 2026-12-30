@@ -30,7 +30,9 @@ For `delivery_task_held`, `reason` carries the hold and `next` releases it. That
 
 A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task when no claim is open. On one task, delivery holds precede completion holds, which precede unmet-criteria holds.
 
-While an open `handed_off` claim blocks approval (for `completion_hold`, `unmet_criteria_held`, or `approval`), `next` names `orbit --workspace '<ws>' task settle-merged <id>` with `orbit.task.recover` `recover_claim` (`--phase handed_off --status done`) in `also`, or names `recover_claim` directly for a non-PR/local candidate.
+For a `completion_hold` on a pull request with an open `handed_off` claim, `next` asks the operator to review and merge it on GitHub and `also` shows the task. A non-PR/local candidate names `recover_claim` after landing.
+
+For `unmet_criteria_held` or `approval` with an open `handed_off` claim, `next` names `orbit --workspace '<ws>' task settle-merged <id>` with `orbit.task.recover` `recover_claim` (`--phase handed_off --status done`) in `also`, or names `recover_claim` directly for a non-PR/local candidate.
 
 For `unmet_criteria_held` whose held criteria a merge cannot discharge (an `unmet` criterion, or a `partial` with no `owed_to` or owed to `base_ci`), `settle-merged` would be refused, so `next` names that `recover_claim` directly: its `summary` names the unmet criteria, and `orbit.task.show` is in `also`.
 

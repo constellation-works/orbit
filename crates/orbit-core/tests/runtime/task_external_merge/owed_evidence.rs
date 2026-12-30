@@ -114,17 +114,6 @@ fn an_older_report_owing_base_ci_answers_scope_missing_with_the_runs_found() {
 
 fn a_preserved_backlog_merge_files_a_follow_up_for_base_ci() {
     let fx = Fixture::new();
-    let repo = &fx.runtime.base().paths().repo_root;
-    settlement_git(repo, &["init", "-q"]);
-    settlement_git(
-        repo,
-        &[
-            "remote",
-            "add",
-            "origin",
-            "https://github.com/owner/repo.git",
-        ],
-    );
     let number = 733;
     let task = fx.add_task("Backlog owed to base CI", TaskStatus::Backlog, &[number]);
     let run_id = auto_landing::delivery_run(&fx, &task, "done", JobRunState::Failed, None);
@@ -140,6 +129,7 @@ fn a_preserved_backlog_merge_files_a_follow_up_for_base_ci() {
         output: json!({
             "decision": FailureHandoffDecision::BlockedFailurePr.as_str(),
             "pr_number": number.to_string(),
+            "pr_url": format!("https://github.com/owner/repo/pull/{number}"),
             "branch": format!("orbit/{task}-47642870"),
             "head_sha": LAND_HEAD,
             "task_spec_digest": stored.spec_digest(),

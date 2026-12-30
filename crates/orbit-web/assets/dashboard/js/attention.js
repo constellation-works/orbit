@@ -133,18 +133,6 @@ function tellReadListeners({ redraw = false } = {}) {
   for (const listener of readListeners) listener({ redraw });
 }
 
-/// The shared read for the current visit: the last good envelope (or null),
-/// when it arrived, the last failure (or null), and whether a read runs.
-export function attentionRead() {
-  const good = visitIsCurrent(current) ? current : null;
-  return {
-    body: good ? good.body : null,
-    receivedAt: good ? good.receivedAt : null,
-    failure: failure && failure.visit.isCurrent() ? failure : null,
-    busy: Boolean(running && running.visit.isCurrent()),
-  };
-}
-
 onWorkspaceChange(() => {
   current = null;
   failure = null;

@@ -259,17 +259,6 @@ pub(super) fn review_hold_attention_item(
     hold: &ReviewHold,
     operator: bool,
 ) -> AttentionItem {
-    let mut also = Vec::new();
-    if hold.kind == ReviewHoldKind::CompletionHold
-        && let Some(claim) = &hold.handed_off_claim
-        && !claim.local_candidate
-    {
-        also.push(subject.recover_handed_off_claim_next(
-            &claim.claim_id,
-            "If settle-merged refuses, or for a local candidate, recover the handed-off claim to done after merging or landing",
-        ));
-    }
-    also.push(subject.show_next());
     // `next_tool` names the serving operation; store its family call.
     let mut hold_next = AttentionNext {
         summary: if hold.kind == ReviewHoldKind::DeliveryHold && !hold.task_held && !operator {
@@ -284,7 +273,7 @@ pub(super) fn review_hold_attention_item(
         input: hold.next_input(&subject.workspace.id, &subject.task.id, operator),
         command: hold.next_command(&subject.workspace.id, &subject.task.id),
         needs: hold.next_needs(),
-        also,
+        also: vec![subject.show_next()],
     };
     hold_next.name_tool_family();
     let mut item = subject.item(

@@ -1449,13 +1449,12 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
 
     // Both completion_hold (ReviewHold::next_command) and unmet_criteria_held
     // (Subject::approve_next) keep --approve when no handed-off claim is open.
-    // While an open claim blocks approval, a hold that settle-merged clears
-    // (completion_hold, or a partial criterion owed to merged evidence) names
-    // settle-merged with recover-claim in `also`. An unmet or non-dischargeable
-    // partial criterion names recover-claim first: settle-merged refuses it.
-    // (waiting_on, held criterion, whether settle-merged clears the hold)
+    // With an open claim, a completion hold asks for a manual merge.
+    // A partial criterion owed to merged evidence names settle-merged with
+    // recover-claim in `also`; other criteria name recover-claim first.
+    // (waiting_on, held criterion, whether merge can discharge a shortfall)
     let holds = [
-        ("completion_hold", json!(null), true),
+        ("completion_hold", json!(null), false),
         (
             "unmet_criteria_held",
             json!({"criterion": 1, "status": "unmet", "reason": "not started"}),
@@ -1540,7 +1539,19 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
             let item = one_item(&r, &case);
             let next = &item["next"];
             assert_eq!(item["detail"]["waiting_on"], waiting_on, "{case}: {r}");
-            if with_claim && !merge_clears {
+            if with_claim && waiting_on == "completion_hold" {
+                assert_eq!(item["refs"]["claim_id"], claim_id, "{case}: {r}");
+                assert_eq!(
+                    next["summary"], "Review it, then merge it on GitHub.",
+                    "{case}: {r}"
+                );
+                assert_eq!(next["command"], "", "{case}: {r}");
+                assert!(next.get("tool").is_none(), "{case}: {r}");
+                assert!(next.get("input").is_none(), "{case}: {r}");
+                let also = next["also"].as_array().unwrap();
+                assert_eq!(also.len(), 1, "{case}: {r}");
+                assert_eq!(also[0]["tool"], "orbit.task.show", "{case}: {r}");
+            } else if with_claim && !merge_clears {
                 assert_eq!(item["refs"]["claim_id"], claim_id, "{case}: {r}");
                 assert_eq!(next["tool"], "orbit.task.recover", "{case}: {r}");
                 assert_eq!(

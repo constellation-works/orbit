@@ -356,14 +356,16 @@ fn failure_handoff_merge<'a>(
     if !delivers_candidate(rt.stored(), candidate, number, author, &base, authors) {
         return Ok(None);
     }
-    let origin = task::origin_repository(&rt.base().paths().repo_root);
-    let repository = super::super::manual_link::pull_request_repository(&merged.url, number);
+    let repository = manual_link::pull_request_repository(&merged.url, number);
+    let matches_repository = match receipt.pull_request_url.as_deref() {
+        Some(url) => url == merged.url && repository.is_some(),
+        None => task::origin_repository(&rt.base().paths().repo_root)
+            .zip(repository)
+            .is_some_and(|(origin, repo)| origin.eq_ignore_ascii_case(&repo)),
+    };
     if !orbit_types::plugin::is_sha1_commit_id(&merged.merge_commit)
         || !merged.url.starts_with("https://github.com/")
-        || origin
-            .as_deref()
-            .zip(repository.as_deref())
-            .is_none_or(|(origin, repo)| !origin.eq_ignore_ascii_case(repo))
+        || !matches_repository
     {
         return Err(unverified_head(
             task,

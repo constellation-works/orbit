@@ -278,6 +278,7 @@ fn distributed_claim_console_filtered_at(
                     request,
                     attempt,
                     claim.unresolved_merge_intent.as_deref(),
+                    task::operator_approved(rt.stored(), accepted),
                 )
             });
         let mut row = claim_json(claim, &facts, handoff, local_machine.as_deref());

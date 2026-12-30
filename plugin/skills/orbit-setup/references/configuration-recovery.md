@@ -96,8 +96,11 @@ Behavior:
   sets, and a failure whose log is only a ci-await timeout keep their existing
   single rerun instead of this budget.
 - Reservations are durable per head across restarts and workflow runs,
-  including unknown send outcomes; an unchanged provider attempt is never
-  resent. A new head gets its own budget.
+  including unknown send outcomes. If no send outcome was recorded, later polls
+  only observe the reservation. A new head gets its own budget.
+- After a recorded first `ci_check_rerun_send_failed`, Orbit retries the request
+  once under the same reservation after 60 seconds if a fresh authenticated read
+  confirms the same workflow run attempt is still completed.
 - The watch or completion deadline is never extended. Backoff uses durable
   reservation timestamps and avoids re-reading completed-job logs or
   authenticating another rerun while one is owed. Provider throttling uses the

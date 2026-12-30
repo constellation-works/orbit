@@ -400,7 +400,7 @@ Pin the commit with a throwaway `deploy-candidate/*` ref first. Pushing that ref
 
 ```bash
 SHA=<full agent-main commit>
-git push origin "$SHA:refs/heads/deploy-candidate/${SHA:0:12}"
+git push origin "${SHA}:refs/heads/deploy-candidate/${SHA:0:12}"
 gh workflow run ci.yml --ref "deploy-candidate/${SHA:0:12}"
 gh workflow run ci-macos.yml --ref "deploy-candidate/${SHA:0:12}"
 gh workflow run desktop-macos.yml --ref "deploy-candidate/${SHA:0:12}"

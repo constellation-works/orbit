@@ -522,7 +522,13 @@ fn a_merge_with_an_unreadable_diff_still_records_the_hold() {
         *fx.tags_before_claim.borrow_mut() = vec!["security-review".into()];
         let handoff = fx.handed_off(LAND_PR, Authority::Stopped);
         merge_outside_at(&fx, &handoff, Authority::Stopped, LAND_PR, false);
-        fx.forge.0.lock().unwrap().recent[0].merge_commit = "f".repeat(40);
+        let head = fx.forge.0.lock().unwrap().recent[0].head_sha.clone();
+        update_ref(
+            &fx._root.path().join("remote.git"),
+            &format!("refs/heads/{LANDING}"),
+            &head,
+        );
+        fx.forge.0.lock().unwrap().recent[0].merge_commit = head;
         fx.settle_one(&handoff.task);
         let history = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
         let notes: Vec<_> = history

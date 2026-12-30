@@ -150,6 +150,7 @@ pub(super) fn handoff_json(
     request: Option<&LandingStartRequest>,
     attempt: Option<&LandingAttempt>,
     unresolved_merge_intent: Option<&str>,
+    operator_approved: bool,
 ) -> serde_json::Value {
     let candidate = &accepted.handoff.candidate;
     let no_diff = matches!(
@@ -255,6 +256,7 @@ pub(super) fn handoff_json(
         "validation": accepted.handoff.validation,
         "authority": {
             "state": authority_state,
+            "operator_approved": operator_approved,
             "summary": authority_summary,
             "authorization_id": request.map(|request| request.authorization_id.clone()),
             "recorded_at": request.map(|request| request.created_at.to_rfc3339()),

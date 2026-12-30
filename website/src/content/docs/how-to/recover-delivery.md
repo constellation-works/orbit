@@ -495,26 +495,28 @@ review reconciliation that is already waiting for a baseline disposition —
 for a recovered follower delivery whose pull request merged, first run
 `inspect` and `submit`, then read the outcome (see
 [Attention](/how-to/attention/), which names the same steps for an
-unverified merged head). `status` returns the reconciliation record. Its
-`record.outcome.commands` lists the baseline failures originally awaiting
-disposition, while `record.dispositions[].command` lists failures already
-disposed. After one of several failures is accepted, subtract those disposed
-command values from the original list to see what remains; the status record
-keeps the original list intact.
+unverified merged head). Request JSON to see both lists, even when filtering
+to a single reconciliation.
 
 ```bash
 TASK_ID='task-id-from-the-reconciliation'
 RECONCILIATION_ID='reconciliation-id-from-status'
-orbit task reconcile-review status "$TASK_ID" --reconciliation "$RECONCILIATION_ID"
+orbit task reconcile-review status \
+  "$TASK_ID" --json \
+  --reconciliation "$RECONCILIATION_ID"
 ```
 
-Choose a command from `record.outcome.commands` that is not already in
-`record.dispositions[].command`:
+`reconciliations[].record.outcome.commands` keeps the original list of
+commands awaiting disposition. Subtract the commands listed at
+`reconciliations[].record.dispositions[].command` to see what remains.
+The record omits `dispositions` when it is empty.
+
+Choose one of the remaining commands and record its remediation.
 
 ```bash
 TASK_ID='task-id-from-the-reconciliation'
 RECONCILIATION_ID='reconciliation-id-from-status'
-COMMAND='exact command from record.outcome.commands'
+COMMAND='exact remaining command from the status JSON'
 REMEDIATION_COMMIT='full-remediation-commit'
 REASON='Why this pre-existing failure is accepted'
 orbit task reconcile-review accept-baseline "$TASK_ID" \
