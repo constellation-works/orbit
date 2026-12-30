@@ -37,10 +37,8 @@ impl ProfileLookup {
             } else {
                 BaseClass::Change
             }
-        } else if work_class == BaseClass::NoDiff.as_str() {
-            BaseClass::NoDiff
         } else {
-            BaseClass::Change
+            BaseClass::from_key(&work_class)
         };
         Self {
             workspace_id: workspace_id.into(),
