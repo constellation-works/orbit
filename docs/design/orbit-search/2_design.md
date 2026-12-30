@@ -2,12 +2,12 @@
 title: Task Search — Design
 owner: codex
 created_date: 2026-11-28
-updated_date: 2026-12-22
+updated_date: 2026-12-30
 status: Draft
 feature: orbit-search
 doc_role: design
 type: design
-summary: "Index of the task-search mechanisms: the regenerable FTS5 index, its synchronous maintenance, ranked candidates and federated fan-out"
+summary: "Index of the task-search mechanisms: the regenerable FTS5 index, deferred repairs, ranked candidates and federated fan-out"
 tags: [orbit-search]
 ---
 
@@ -19,9 +19,12 @@ records the limits. Decisions that qualify are kept in [4_decisions.md](./4_deci
 
 ## 1. Index and maintenance
 
-The regenerable SQLite FTS5 index, the chunks each task mutation replaces synchronously,
-claim-backed evidence writes and rebuilds are
-[1_overview.md §2](./1_overview.md#2-core-concepts).
+Task writes normally refresh the SQLite FTS5 index after releasing task
+and admission locks. If the search shard or SQLite stays busy, the task
+remains saved and Orbit marks it for repair. An owner sweep or a later write
+can settle that mark. A manual rebuild refreshes the corpus and leaves marks
+in place. See [1_overview.md §2](./1_overview.md#2-core-concepts) for
+claim-backed writes, partial sidecar coverage and retry behavior.
 
 ## 2. Query surfaces
 

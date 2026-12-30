@@ -23,7 +23,7 @@ use crate::driver::file::task_bundle::{
     bundle_writer_holds, check_envelope_pending_write, is_unpublished_stub,
     manifest_payload_fault_message, read_artifact_manifest_at, read_bundle_at,
     read_bundle_lightweight_at, read_comments_at, read_envelope_at, read_events_at,
-    read_search_docs_at, read_verified_manifest_blob,
+    read_search_docs_at, read_task_search_fields_at, read_verified_manifest_blob,
 };
 #[cfg(feature = "test-support")]
 use crate::repository::task_bundle::lock_timeout_hook;
@@ -89,6 +89,14 @@ impl TaskBundleStoreV2 {
     ) -> Result<TaskBundleV2, OrbitError> {
         let bundle_dir = self.bundle_path(task_id)?;
         read_bundle_lightweight_consistently(&bundle_dir)
+    }
+
+    /// Task-only fallback for the lexical index when search sidecars fail.
+    pub(crate) fn read_task_search_fields(
+        &self,
+        task_id: &str,
+    ) -> Result<TaskBundleV2, OrbitError> {
+        read_under_bundle_lock(&self.bundle_path(task_id)?, read_task_search_fields_at)
     }
 
     /// Read only a task's artifact manifest, under the same shared lock and
@@ -409,14 +417,21 @@ fn read_bundle_lightweight_consistently(bundle_dir: &Path) -> Result<TaskBundleV
     .entered();
     #[cfg(any(test, feature = "test-support"))]
     LIGHTWEIGHT_BUNDLE_READS.with(|reads| reads.set(reads.get() + 1));
+    read_under_bundle_lock(bundle_dir, read_bundle_lightweight_at)
+}
+
+fn read_under_bundle_lock<T>(
+    bundle_dir: &Path,
+    read: fn(&Path) -> Result<T, OrbitError>,
+) -> Result<T, OrbitError> {
     if !bundle_dir.try_exists()? {
-        return read_bundle_lightweight_at(bundle_dir);
+        return read(bundle_dir);
     }
 
     hold_step(BUNDLE_READ_STEP, || {
         with_shared_file_lock(&bundle_lock_target(bundle_dir), "task artifact v2", || {
             refuse_interrupted_commit(bundle_dir)?;
-            read_bundle_lightweight_at(bundle_dir)
+            read(bundle_dir)
         })
     })
 }
@@ -426,16 +441,7 @@ fn read_bundle_lightweight_consistently(bundle_dir: &Path) -> Result<TaskBundleV
 fn read_artifact_manifest_consistently(
     bundle_dir: &Path,
 ) -> Result<Option<ArtifactManifestV2>, OrbitError> {
-    if !bundle_dir.try_exists()? {
-        return read_artifact_manifest_at(bundle_dir);
-    }
-
-    hold_step(BUNDLE_READ_STEP, || {
-        with_shared_file_lock(&bundle_lock_target(bundle_dir), "task artifact v2", || {
-            refuse_interrupted_commit(bundle_dir)?;
-            read_artifact_manifest_at(bundle_dir)
-        })
-    })
+    read_under_bundle_lock(bundle_dir, read_artifact_manifest_at)
 }
 
 pub(super) fn read_bundle_tolerating_in_flight(

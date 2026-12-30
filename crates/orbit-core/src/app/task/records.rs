@@ -217,50 +217,40 @@ impl TaskRecordService<'_> {
             // Observe the repair token before reading the bundle so a newer
             // pending mark written concurrently can never be cleared below.
             let repair_state = self.stores.task_coordination().search_repair_state(id)?;
-            let row = match self.store.get_task_row_uncached(id) {
-                Ok(Some(row)) => row,
-                Ok(None) => {
-                    self.stores
-                        .task_coordination()
-                        .settle_search_repair_if_unchanged(id, repair_state.as_deref())?;
-                    return Ok(true);
-                }
-                Err(row_error) => {
-                    // Retain task-only indexing if sidecars cannot be read,
-                    // keeping any pending repair due.
-                    return match self.store.get_task(id) {
-                        Ok(Some(task)) => {
-                            index.store()?.index_task(&task).inspect_err(|error| {
-                                *database_busy = error.is_lock_busy();
-                            })?;
-                            orbit_common::tracing::warn!(
-                                task_id = %id, error = %row_error,
-                                "search repair indexed task fields only; sidecars unreadable, retrying on the next pass"
-                            );
-                            Ok(false)
-                        }
-                        Ok(None) => {
-                            self.stores
-                                .task_coordination()
-                                .settle_search_repair_if_unchanged(id, repair_state.as_deref())?;
-                            Ok(true)
-                        }
-                        Err(_) => Err(row_error),
+            let write = match self.store.get_task_row_uncached(id) {
+                Ok(Some(row)) => {
+                    let sidecars = TaskSidecarSearchText {
+                        comments: row.comments.into_iter().map(|c| c.message).collect(),
+                        artifact_paths: row.artifacts.into_iter().map(|a| a.path).collect(),
                     };
+                    #[cfg(feature = "test-support")]
+                    search_index_checkpoint::notify_before_index_write();
+                    index
+                        .store()?
+                        .index_task_with_sidecar_text(&row.task, &sidecars)
+                        .map(|_| ())
+                }
+                // A delete queues the same post-lock refresh as an update. An
+                // earlier snapshot must finish under this shard before we retract
+                // its chunks and coverage, including on a retry after contention.
+                Ok(None) => index.store()?.delete_source("task", id),
+                Err(row_error) => {
+                    let Ok(task) = self.store.get_task_search_fields(id) else {
+                        return Err(row_error);
+                    };
+                    index.store()?.index_task(&task).inspect_err(|error| {
+                        *database_busy = error.is_lock_busy();
+                    })?;
+                    orbit_common::tracing::warn!(
+                        task_id = %id, error = %row_error,
+                        "search repair indexed task fields only; sidecars unreadable, retrying on the next pass"
+                    );
+                    return Ok(false);
                 }
             };
-            let sidecars = TaskSidecarSearchText {
-                comments: row.comments.into_iter().map(|c| c.message).collect(),
-                artifact_paths: row.artifacts.into_iter().map(|a| a.path).collect(),
-            };
-            #[cfg(feature = "test-support")]
-            search_index_checkpoint::notify_before_index_write();
-            index
-                .store()?
-                .index_task_with_sidecar_text(&row.task, &sidecars)
-                .inspect_err(|error| {
-                    *database_busy = error.is_lock_busy();
-                })?;
+            write.inspect_err(|error| {
+                *database_busy = error.is_lock_busy();
+            })?;
             if self
                 .stores
                 .task_coordination()
@@ -270,6 +260,19 @@ impl TaskRecordService<'_> {
             }
         }
         Ok(false)
+    }
+
+    fn refresh_search(&self, id: &str) {
+        if !TaskCommitBoundary::actions_deferred() {
+            self.index_task_outside_boundary(id);
+            return;
+        }
+        let stores = self.stores.clone();
+        let task_id = id.to_owned();
+        let dedupe_key = search_post_boundary_key(self.stores.search_index_path(), &task_id);
+        TaskCommitBoundary::run_outside_boundary(Some(dedupe_key), move || {
+            stores.task_records().index_task_outside_boundary(&task_id);
+        });
     }
 
     fn index_task_outside_boundary(&self, task_id: &str) {
@@ -282,24 +285,24 @@ impl TaskRecordService<'_> {
                 {
                     Ok(()) if scheduled_search_repair_active(self.stores.global_root()) => {
                         orbit_common::tracing::warn!(task_id = %task_id, %error,
-                            "task saved; search will catch up automatically");
+                            "task change saved; search will catch up automatically");
                     }
                     Ok(()) => {
                         orbit_common::tracing::warn!(task_id = %task_id, %error,
-                            "task saved but search indexing was busy and no scheduled sweep is active; run orbit search reindex to repair");
+                            "task change saved but search indexing was busy and no scheduled sweep is active; run orbit search reindex to repair");
                     }
                     Err(mark_error) => {
                         orbit_common::tracing::warn!(task_id = %task_id, %error, %mark_error,
-                            "task saved but search indexing failed; run orbit search reindex to repair");
+                            "task change saved but search indexing failed; run orbit search reindex to repair");
                     }
                 }
             } else if error.is_readonly_or_access_failure() {
                 orbit_common::tracing::debug!(
                     target: "orbit.search.indexer", task_id = %task_id, %error,
-                    "search index refused the write; task stays unindexed until the next reindex");
+                    "search index refused the change; run orbit search reindex to refresh results");
             } else {
                 orbit_common::tracing::warn!(task_id = %task_id, %error,
-                    "task saved but search indexing failed; run orbit search reindex to repair");
+                    "task change saved but search indexing failed; run orbit search reindex to repair");
             }
         }
     }
@@ -307,16 +310,7 @@ impl TaskRecordService<'_> {
 
 impl TaskRecordService<'_> {
     pub(crate) fn index_task(&self, task: &Task) {
-        if !TaskCommitBoundary::actions_deferred() {
-            self.index_task_outside_boundary(&task.id);
-            return;
-        }
-        let stores = self.stores.clone();
-        let task_id = task.id.clone();
-        let dedupe_key = search_post_boundary_key(self.stores.search_index_path(), &task_id);
-        TaskCommitBoundary::run_outside_boundary(Some(dedupe_key), move || {
-            stores.task_records().index_task_outside_boundary(&task_id);
-        });
+        self.refresh_search(&task.id);
     }
 
     pub(crate) fn create(&self, mut params: TaskCreateParams) -> Result<Task, OrbitError> {
@@ -431,6 +425,14 @@ impl TaskRecordService<'_> {
                 .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, id.to_string()))?,
         };
         Ok((row, has_changes))
+    }
+
+    pub(crate) fn delete(&self, id: &str) -> Result<bool, OrbitError> {
+        let deleted = self.store.delete_task(id)?;
+        if deleted {
+            self.refresh_search(id);
+        }
+        Ok(deleted)
     }
 
     /// The artifact, document and history commits of one record write, in
@@ -587,27 +589,6 @@ impl TaskRecordService<'_> {
             });
         }
         Ok(written)
-    }
-
-    pub(crate) fn delete(&self, id: &str) -> Result<bool, OrbitError> {
-        let deleted = self.store.delete_task(id)?;
-        // A workspace with no index has nothing to retract, so an unavailable
-        // index reports here exactly like a failed cascade: the task is gone
-        // either way, and the index reconciles on its next reindex.
-        if deleted {
-            if !TaskCommitBoundary::actions_deferred() {
-                delete_search_source(self.stores, id);
-            } else {
-                let stores = self.stores.clone();
-                let task_id = id.to_string();
-                let dedupe_key =
-                    search_post_boundary_key(self.stores.search_index_path(), &task_id);
-                TaskCommitBoundary::run_outside_boundary(Some(dedupe_key), move || {
-                    delete_search_source(&stores, &task_id);
-                });
-            }
-        }
-        Ok(deleted)
     }
 }
 
@@ -776,17 +757,9 @@ fn mutate_execution_claim_inner(
         }
         None => tasks.mutate_execution_claim_outcome(context, mutation_id, mutation)?,
     };
-    // A committed claim mutation writes searchable text (evidence
-    // summary, comments, artifact paths, plan, external refs, and any
-    // deferred branch observation it lands in the same commit) outside
-    // `TaskRecordService::update`, so its recorded sidecar coverage
-    // would otherwise vouch for chunks the index does not hold. Refresh
-    // this task's chunks from its settled row before returning, so an
-    // ordinary owner search sees the evidence without a reindex or a
-    // later ordinary write. A replay committed nothing and leaves the
-    // index untouched; indexing is best-effort, so a refresh failure
-    // (read-only index, unreadable row) never fails the committed
-    // mutation — the next reindex repairs it, as for ordinary writes.
+    // Claim evidence and deferred branch observations can change searchable
+    // text outside TaskRecordService::update. Queue the same best-effort
+    // refresh as an ordinary write. Replays leave the index untouched.
     if outcome.committed
         && let Some(task_id) = context.map(|invocation| invocation.task_id())
         && let Ok(Some(task)) = tasks.get_task(task_id)
@@ -794,21 +767,6 @@ fn mutate_execution_claim_inner(
         rt.stored().stores().task_records().index_task(&task);
     }
     Ok(outcome)
-}
-
-fn delete_search_source(stores: &OrbitStores, id: &str) {
-    if let Err(error) = stores
-        .lexical_index()
-        .and_then(orbit_search::LexicalIndex::store)
-        .and_then(|index| index.delete_source("task", id))
-    {
-        orbit_common::tracing::debug!(
-            target: "orbit.search.indexer",
-            task_id = id,
-            error = %error,
-            "search delete cascade failed after task deletion",
-        );
-    }
 }
 
 fn search_post_boundary_key(search_index_path: &Path, task_id: &str) -> String {

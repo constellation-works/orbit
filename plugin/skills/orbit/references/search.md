@@ -34,8 +34,14 @@ These hits
 carry `matched_by: ["partial", "terms:1/2"]`, also shown in the CLI MATCH column.
 The `terms:n/m` label counts query terms in the best matching chunk.
 Terms are quoted literally before FTS parsing. Prefer a few distinctive terms from
-the task; search does not infer synonyms. Task create/update writes chunks
-synchronously in both CLI and long-lived hosts; deletion retracts them.
+the task; search does not infer synonyms.
+
+Task writes normally refresh search after releasing task and admission locks.
+If the search shard or SQLite stays busy, the task is saved but results can
+lag. Orbit marks the task for retry by the owner's scheduled sweep. Without
+an active sweep, run `orbit search reindex` to refresh results. A rebuild
+leaves repair marks in place until a later write or sweep refreshes the task.
+Deletion retracts the task's chunks and coverage.
 
 Comments, external references, and artifact manifest paths are indexed as
 chunks too, so BM25 ranks them like the other indexed fields: their query
