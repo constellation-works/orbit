@@ -109,8 +109,10 @@ spec:
     no concrete diagnostic (only the step-name fallback), is listed in
     `no_diagnostic` per run and job with `outcome: no_diagnostic`, `reason`,
     and `evidence_source`. It files no task, starts no pilot, records no
-    deferral and does not fail the sweep; a snapshot holding only such failures
-    reports `current_failures` and is not a CI pass. Wrong or ambiguous
+    deferral and does not fail the sweep. Dependency-only waiters whose failed
+    dependencies all lead to such jobs in the same run appear in `folded`
+    with the jobs they awaited. A snapshot holding only these failures and
+    waiters reports `current_failures` and is not a CI pass. Wrong or ambiguous
     checkouts, wrong jobs, incomplete log sources and invalid failure regions
     still fail with `retryable_error` (`job_evidence_identity`).
     Schema version 2 requires one job per failure row, matching diagnostic
