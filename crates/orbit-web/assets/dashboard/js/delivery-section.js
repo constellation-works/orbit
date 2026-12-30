@@ -174,11 +174,11 @@ const CAPABILITIES = { approve: "handoff_approve", retry: "handoff_retry", withd
 const ACTION_WORDS = { approve: "approve", retry: "try the landing again", withdraw: "withdraw approval", end: "end this attempt" };
 
 /// Each owner action that applies to this claim, as `{ allowed, reason }`.
-function offersFor(claim, state, capabilities) {
+function offersFor(claim, hold, capabilities) {
   const refusal = hostWriteRefusal();
   const offers = {};
-  for (const [key, applies] of Object.entries(claimActions(claim))) {
-    if (!applies || (key === "retry" && state.kind === "held")) continue;
+  for (const [key, applies] of Object.entries(claimActions(claim, hold))) {
+    if (!applies) continue;
     const entry = capabilities?.[CAPABILITIES[key]];
     if (refusal || !entry?.authorized) {
       offers[key] = { allowed: false, reason: refusal || entry?.reason || "the owner did not say that it is allowed" };
@@ -562,7 +562,7 @@ export function buildDeliverySection(claims, { capabilities, completion, hold, p
     : dialogFor(key, claim, (action, args, onAnswer) => run(action, claim, args, onAnswer, button)));
 
   const state = deliveryState(current, settings);
-  const offers = offersFor(current, state, capabilities);
+  const offers = offersFor(current, hold, capabilities);
   const told = new Set();
   const attempt = el("div", { class: "delivery-attempt" }, [
     buildStateBlock(current, state, offers, { pullRequest, press: pressFor(current), told }),
@@ -580,7 +580,7 @@ export function buildDeliverySection(claims, { capabilities, completion, hold, p
     el("h3", { text: `Earlier attempts · ${earlier.length}` }),
     ...earlier.map((claim) => {
       const past = deliveryState(claim, settings);
-      const pastOffers = offersFor(claim, past, capabilities);
+      const pastOffers = offersFor(claim, hold, capabilities);
       return fold("delivery-old", [
         el("span", { class: `delivery-status tone-${claim.handoff?.authority?.state === "revoked" ? "danger" : past.tone}`, text: earlierText(claim, past) }),
         el("span", { class: "delivery-when" }, [whenNode(claim.created_at)]),
@@ -609,5 +609,5 @@ export function buildDeliveryWarning(claims, { capabilities, completion, hold, p
   const claim = currentClaim(claims);
   const state = claim ? deliveryState(claim, { completion, hold }) : null;
   if (!state || !WARNINGS.has(state.kind)) return null;
-  return buildStateBlock(claim, state, offersFor(claim, state, capabilities), { pullRequest, press: onAction, warning: true, idPrefix, readError, reading });
+  return buildStateBlock(claim, state, offersFor(claim, hold, capabilities), { pullRequest, press: onAction, warning: true, idPrefix, readError, reading });
 }

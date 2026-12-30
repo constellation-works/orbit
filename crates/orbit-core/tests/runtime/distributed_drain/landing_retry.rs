@@ -755,6 +755,10 @@ fn a_standing_completion_hold_refuses_retry_before_reservation() {
             evidence: reason,
         })
         .unwrap();
+    assert_eq!(
+        fx.console_authority(&handoff.task)["operator_approved"],
+        false
+    );
     let before = landing::landing_attempts(runtime.stored()).unwrap();
     let prior = &before[0];
     let request = LandingRetryRequest {
