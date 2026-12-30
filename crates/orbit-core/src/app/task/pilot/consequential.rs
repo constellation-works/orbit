@@ -34,12 +34,18 @@ const OPEN_COPULAS: [&str; 17] = [
     "seem", "seems", "appear", "appears", "become", "becomes",
 ];
 
+/// Participles that sit between a copula and `undecided` / `unsettled`
+/// ("was left undecided", "is left unsettled"). They are not copulas, so
+/// the backward scan steps over them to reach the copula.
+const PREDICATIVE_PARTICIPLES: [&str; 6] =
+    ["left", "kept", "held", "marked", "considered", "deemed"];
+
 const CLAUSE_VERBS: [&str; 21] = [
     "do", "does", "did", "is", "are", "was", "were", "be", "has", "have", "had", "can", "cannot",
     "could", "will", "would", "shall", "should", "may", "might", "must",
 ];
 
-const CHOICE_OR_LINK_WORDS: [&str; 28] = [
+const CHOICE_OR_LINK_WORDS: [&str; 29] = [
     "choice",
     "choices",
     "decision",
@@ -56,6 +62,7 @@ const CHOICE_OR_LINK_WORDS: [&str; 28] = [
     "settings",
     "behavior",
     "behaviour",
+    "policies",
     "of",
     "about",
     "on",
@@ -70,9 +77,19 @@ const CHOICE_OR_LINK_WORDS: [&str; 28] = [
     "with",
 ];
 
-const NON_ATTRIBUTIVE_STARTS: [&str; 23] = [
+/// Conjunctions that open a following clause ("undecided until the team can
+/// agree"). They are not the start of an attributive noun phrase, including
+/// when earlier tokens in that span were already counted.
+const SUBORDINATING_CONJUNCTIONS: [&str; 12] = [
+    "because", "until", "while", "since", "unless", "although", "though", "before", "after", "as",
+    "whereas", "once",
+];
+
+const NON_ATTRIBUTIVE_STARTS: [&str; 35] = [
     "the", "a", "an", "this", "that", "these", "those", "whether", "if", "who", "what", "which",
-    "when", "where", "why", "how", "and", "or", "but", "yet", "so", "nor", "not",
+    "when", "where", "why", "how", "and", "or", "but", "yet", "so", "nor", "not", "because",
+    "until", "while", "since", "unless", "although", "though", "before", "after", "as", "whereas",
+    "once",
 ];
 
 /// Same-sentence phrases that cancel an ownership or policy reading.
@@ -331,6 +348,8 @@ fn open_marker_applies(lower: &str, cue: &str) -> bool {
 /// Whether an adjectival open marker (`undecided`, `unsettled`) clearly
 /// modifies a separate subject noun phrase before a clause verb, such as
 /// "says undecided fork evidence does not establish candidate ownership".
+/// A copula, choice noun, or subordinating conjunction ("was left undecided
+/// until", "policy still undecided because") is not that noun phrase.
 /// Returns `false` whenever the wording is unclear so the hold stays in place.
 fn modifies_unrelated_subject(lower: &str, at: usize, end: usize) -> bool {
     let before = lower[..at].trim_end();
@@ -367,7 +386,12 @@ fn modifies_unrelated_subject(lower: &str, at: usize, end: usize) -> bool {
         if token.ends_with("n't") || CLAUSE_VERBS.contains(&token.as_str()) {
             return subject_words > 0;
         }
-        if subject_words == 0 && NON_ATTRIBUTIVE_STARTS.contains(&token.as_str()) {
+        // A subordinating conjunction opens a clause at any point in the
+        // span. Other non-attributive words only count as the first token,
+        // so a real noun phrase ("fork evidence") is unchanged.
+        if SUBORDINATING_CONJUNCTIONS.contains(&token.as_str())
+            || (subject_words == 0 && NON_ATTRIBUTIVE_STARTS.contains(&token.as_str()))
+        {
             return false;
         }
         if ends_clause {
@@ -386,16 +410,21 @@ fn preceded_by_choice_or_copula(before: &str) -> bool {
             continue;
         }
         scanned += 1;
-        if scanned == 1 && (contains_term(&token, "ownership") || contains_term(&token, "policy")) {
-            return true;
-        }
+        // An adverb or predicative participle may sit between the choice
+        // noun or copula and the marker ("policy still undecided",
+        // "was left undecided"). Only the three tokens nearest the marker
+        // count; the first other word ends the scan.
         if scanned > 3 {
             break;
+        }
+        if contains_term(&token, "ownership") || contains_term(&token, "policy") {
+            return true;
         }
         if OPEN_COPULAS.contains(&token.as_str()) {
             return true;
         }
         if token.ends_with("ly")
+            || PREDICATIVE_PARTICIPLES.contains(&token.as_str())
             || matches!(
                 token.as_str(),
                 "still" | "yet" | "now" | "just" | "also" | "even" | "always" | "not"
