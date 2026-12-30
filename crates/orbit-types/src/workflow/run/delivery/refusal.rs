@@ -366,3 +366,16 @@ pub fn github_quota_reset_text(reset_epoch_seconds: u64) -> String {
         .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
         .map_or_else(|| reset_epoch_seconds.to_string(), |time| time.to_rfc3339())
 }
+
+/// What an operator does about an explicit source repair that GitHub quota
+/// held at `pr_open`. Its authority covers one attempt, so neither the clock
+/// nor `orbit job resume` continues it.
+#[must_use]
+pub fn pr_open_quota_source_repair_guidance(run_id: &str) -> String {
+    format!(
+        "the clock does not resume this run and `orbit job resume {run_id}` is refused, because \
+         operator source-repair authority covers one attempt only; after the reset, either review \
+         and merge the pull request and run `orbit task settle-merged <task-id>`, or start over \
+         with `orbit task requeue <task-id> --discard-candidate --reason '<why>'`"
+    )
+}

@@ -211,10 +211,10 @@ pub use record::{
 pub(crate) use record::{CANCELLATION_WORKER_EXIT_AUDIT, active_cancellation_request};
 pub(crate) use record::{
     CodebaseDeliveryScan, DrainAdmissionWindow, JOB_FAILURE_STREAK_WARN, NO_EXIT_OBSERVED,
-    PipelineAuditRow, RunFailureContextProfile, RunFailureContextWarning, RunFailureEvidence,
-    RunFailureRead, RunOwnerLiveness, RunPullDrainSource, SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX,
-    ScopeEvidence, SignalSender, SupervisedRuns, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT,
-    WORKER_TERMINATED_ERROR_CODE, WorkerExit, WorkerLifetime, WorkerScopeCgroup,
+    PipelineAuditRow, PrOpenQuotaRecovery, RunFailureContextProfile, RunFailureContextWarning,
+    RunFailureEvidence, RunFailureRead, RunOwnerLiveness, RunPullDrainSource, SCOPE_UNIT_PREFIX,
+    SCOPE_UNIT_SUFFIX, ScopeEvidence, SignalSender, SupervisedRuns, WORKER_CLAIM_AUDIT,
+    WORKER_EXIT_AUDIT, WORKER_TERMINATED_ERROR_CODE, WorkerExit, WorkerLifetime, WorkerScopeCgroup,
     active_drain_run_id, add_bounded_display_steps_to_json, bound_bounded_agent_invocation_answer,
     build_budget_capacity_warnings, cancel_timed_out_child, close_pull_window,
     complete_graceful_drain_cancel, count_job_runs, diagnostic_step, drain_admission_windows_since,

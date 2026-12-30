@@ -22,8 +22,8 @@ use crate::app::run::record::{
     LiveRunSteps, RunStateCreation, finalize_job_run_transition, update_or_create_run_state,
 };
 use crate::app::run::record_held_deferral;
-use crate::app::run::record_pr_open_quota_hold;
 use crate::app::run::stamp_run_starter;
+use crate::app::run::{PrOpenQuotaRecovery, record_pr_open_quota_hold};
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -171,6 +171,7 @@ pub(crate) fn finalize_v2_pipeline_run(
     let mut deferral = None;
     // Commented on the delivery's tasks only once this worker's hold is the run's.
     let mut pr_open_quota = None;
+    let mut pr_open_quota_recovery = PrOpenQuotaRecovery::Operator;
     let final_state = match outcome {
         Ok(result) if result.evidence_hold.is_some() => {
             // Final summaries are best-effort for every outcome: a store
@@ -367,28 +368,33 @@ pub(crate) fn finalize_v2_pipeline_run(
             };
             if let Some((reset_epoch_seconds, delivery_task_ids)) = pr_open_quota
                 && !is_claimed_run(input)
-                && input.get(SOURCE_REPAIR_KEY).is_none()
-                && persist_pr_open_graphql_quota_hold(
-                    rt.stored(),
-                    run,
-                    input,
-                    PrOpenGraphqlQuotaHold {
-                        reset_epoch_seconds,
-                        held_at: finished_at,
-                        delivery_task_ids: delivery_task_ids.clone(),
-                    },
-                )
-                .unwrap_or_else(|error| {
-                    log_best_effort(
-                        "persist pr_open quota hold",
-                        &run.run_id,
-                        Err::<(), _>(error),
-                    );
-                    false
-                })
             {
-                release_late_worker(rt, &run.run_id, finished_at);
-                return Ok(());
+                if input.get(SOURCE_REPAIR_KEY).is_some() {
+                    pr_open_quota_recovery = PrOpenQuotaRecovery::SourceRepair;
+                } else {
+                    match persist_pr_open_graphql_quota_hold(
+                        rt.stored(),
+                        run,
+                        input,
+                        PrOpenGraphqlQuotaHold {
+                            reset_epoch_seconds,
+                            held_at: finished_at,
+                            delivery_task_ids: delivery_task_ids.clone(),
+                        },
+                    ) {
+                        Ok(true) => {
+                            release_late_worker(rt, &run.run_id, finished_at);
+                            return Ok(());
+                        }
+                        Ok(false) => pr_open_quota_recovery = PrOpenQuotaRecovery::Clock,
+                        // The clock reads only the stored hold.
+                        Err(error) => log_best_effort(
+                            "persist pr_open quota hold",
+                            &run.run_id,
+                            Err::<(), _>(error),
+                        ),
+                    }
+                }
             }
             log_best_effort(
                 "record failure step",
@@ -428,7 +434,13 @@ pub(crate) fn finalize_v2_pipeline_run(
         record_held_deferral(rt.stored(), run, held, &message);
     }
     if let Some((reset_epoch_seconds, delivery_task_ids)) = pr_open_quota {
-        record_pr_open_quota_hold(rt, &run.run_id, delivery_task_ids, reset_epoch_seconds);
+        record_pr_open_quota_hold(
+            rt,
+            &run.run_id,
+            delivery_task_ids,
+            reset_epoch_seconds,
+            pr_open_quota_recovery,
+        );
     }
     if final_state == JobRunState::Success {
         record_delivered_worktree_cleanup(rt, &run.run_id);

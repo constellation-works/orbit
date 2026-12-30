@@ -570,16 +570,18 @@ fn post_recovery_attempt(
                 ),
             }))
         }
-        // Keep the typed lookup refusal so `execute` holds the run until the
+        // Keep the typed quota refusal so `execute` holds the run until the
         // quota resets. A claimed leaf keeps the ordinary failure below.
         Err(DispatchError::PrOpenGraphqlQuota {
             reset_epoch_seconds,
             delivery_task_ids,
+            resource,
             message,
         }) if !is_claimed_run(&ctx.input) => {
             PostRecovery::Settled(Err(DispatchError::PrOpenGraphqlQuota {
                 reset_epoch_seconds,
                 delivery_task_ids,
+                resource,
                 message: format!(
                     "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
                 ),
