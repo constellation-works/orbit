@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::gc::prune_worktrees;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     git_failure_error, git_output_raw, git_run, git_success,
@@ -47,7 +48,7 @@ pub(super) fn remove_worktree(
             remove_worktree_without_force(process_env, repo_root, workspace_path)?;
         }
     }
-    git_success(process_env, repo_root, &["worktree", "prune"])?;
+    prune_worktrees(process_env, repo_root)?;
     if let Some(branch_name) = branch_name {
         git_success(process_env, repo_root, &["branch", "-D", branch_name])?;
     }

@@ -106,8 +106,8 @@ pub use executor::automation::vcs::{
     WorktreeGcOptions, WorktreeGcResult, baseline_hold_status, capture_uncommitted_diff,
     classify_owed_rollup_context, classify_rollup_context, collect_worktrees,
     compose_squash_merge_message, delivery_commit, fetch_remote_base, judge_light_delivery,
-    paths_have_unresolved_adoption_conflicts, recorded_baseline_hold_status, review_skip_decision,
-    run_deferral_probe, run_worktree_has_reclaim_output, run_worktree_paths,
+    paths_have_unresolved_adoption_conflicts, prune_worktrees, recorded_baseline_hold_status,
+    review_skip_decision, run_deferral_probe, run_worktree_has_reclaim_output, run_worktree_paths,
     undelivered_dependency_for_admission, validate_claim_new_paths, verify_claimed_known_red,
     verify_claimed_known_red_base, verify_refreshed_head_from_base,
 };

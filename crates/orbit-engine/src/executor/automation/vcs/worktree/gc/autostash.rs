@@ -142,8 +142,8 @@ pub(super) fn pin(
 }
 
 /// For a worktree that stays: pin, on a deleting sweep, each commit holding
-/// edits that a merge or a rebase put aside, and report the first. One that
-/// cannot be proven saved is named in the detail.
+/// edits that a merge or a rebase put aside, and report the first. Each one
+/// that cannot be proven saved is named in the detail.
 pub(super) fn retain(
     env: &dyn VcsEnvironment,
     repo: &Path,
@@ -151,7 +151,7 @@ pub(super) fn retain(
     delete: bool,
     report: &mut WorktreeGcReport,
 ) {
-    let mut unsaved = None;
+    let mut unsaved = Vec::new();
     match admin_dir(env, path) {
         Ok(admin) => {
             for name in REBASE_FILES.into_iter().chain([MERGE_FILE]) {
@@ -161,19 +161,18 @@ pub(super) fn retain(
                 });
                 match pinned {
                     Ok(recovery) => report.recovery = report.recovery.take().or(recovery),
-                    Err(reason) => unsaved = Some(reason),
+                    Err(reason) => unsaved.push(reason),
                 }
             }
         }
-        Err(error) => unsaved = Some(format!("cannot look for put-aside edits: {error}")),
+        Err(error) => unsaved.push(format!("cannot look for put-aside edits: {error}")),
     }
-    // That action's detail already says why the edits are not safe.
-    if report.action != UNSAVED_ACTION
-        && let Some(unsaved) = unsaved
-    {
+    for reason in unsaved {
         report.detail = Some(match report.detail.take() {
-            Some(detail) => format!("{detail}; {unsaved}"),
-            None => unsaved,
+            // The keep that answered for this worktree may have named it.
+            Some(detail) if detail.contains(&reason) => detail,
+            Some(detail) => format!("{detail}; {reason}"),
+            None => reason,
         });
     }
 }

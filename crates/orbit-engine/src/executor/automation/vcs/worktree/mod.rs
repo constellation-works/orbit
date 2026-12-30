@@ -15,7 +15,7 @@ pub(super) mod setup;
 
 pub(super) use checkout::Checkout;
 pub(super) use fast_forward::LocalBase;
-pub use gc::{WorktreeGcOptions, WorktreeGcResult, run_worktree_paths};
+pub use gc::{WorktreeGcOptions, WorktreeGcResult, prune_worktrees, run_worktree_paths};
 pub use identity::WORKTREE_IDENTITY_INPUT_KEYS;
 pub(in crate::executor::automation) use identity::WorktreeIdentity;
 pub(super) use identity::require_run_id;

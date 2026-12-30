@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::command::{git_output, git_run};
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::worktree::prune_worktrees;
 
 /// Where a short-lived detached checkout (a base rerun, host evidence) goes:
 /// the managed worktree root of the primary checkout that owns `repo`'s Git
@@ -147,7 +148,7 @@ fn remove_worktree(process_env: &dyn VcsEnvironment, workspace_path: &Path, work
             );
         }
     }
-    let _ = git_run(process_env, workspace_path, &["worktree", "prune"]);
+    let _ = prune_worktrees(process_env, workspace_path);
 }
 
 /// Resolve a commit-ish to its commit and tree ids.
