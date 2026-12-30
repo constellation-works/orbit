@@ -670,7 +670,13 @@ fn pr_open_recovers_only_section_gap_drafts_on_resume() {
                     );
                     let now = u64::try_from(chrono::Utc::now().timestamp()).unwrap();
                     let (core_reset, graphql_reset) = (now + 600, now + 1_800);
-                    let bucket = |remaining: u64, reset: u64| json!({"limit": 5000, "remaining": remaining, "reset": reset});
+                    let bucket = |remaining: u64, reset: u64| {
+                        json!({
+                            "limit": 5000,
+                            "remaining": remaining,
+                            "reset": reset,
+                        })
+                    };
                     for (core_left, known) in [(4_000, None), (0, Some(core_reset))] {
                         let resources = json!({
                             "core": bucket(core_left, core_reset),
