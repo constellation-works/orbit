@@ -4,7 +4,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task, TaskStatus};
+use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task, TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 
 use super::Workspace;
@@ -276,9 +276,124 @@ fn a_task_whose_template_does_not_depend_on_the_corpus_omits_the_mapping() {
     );
 }
 
+fn mapping_and_index_read_warnings_control_promotion() {
+    let mapping_warning = json!({
+        "text": "The [workflow.agent_corpus] mapping is unreadable.",
+        "holds_promotion": true,
+    });
+    let index_warning =
+        json!({"text": "The agent corpus index cannot be read.", "holds_promotion": true});
+    for (config, description, warning, retained, promoted) in [
+        (
+            mapped_config(),
+            "Check [workflow.agent_corpus].",
+            &mapping_warning,
+            false,
+            true,
+        ),
+        (
+            mapped_config(),
+            "Check [workflow.agent_corpus].",
+            &index_warning,
+            true,
+            false,
+        ),
+        (
+            CREW_CONFIG.to_string(),
+            "Check [workflow.agent_corpus].",
+            &mapping_warning,
+            false,
+            true,
+        ),
+        (
+            CREW_CONFIG.to_string(),
+            "Check [workflow.agent_corpus].",
+            &index_warning,
+            true,
+            false,
+        ),
+        (
+            mapped_config(),
+            "Prepare the report.",
+            &mapping_warning,
+            true,
+            false,
+        ),
+        (
+            mapped_config(),
+            "Prepare the report.",
+            &index_warning,
+            true,
+            false,
+        ),
+    ] {
+        let workspace = Workspace::with_config(&config);
+        let task = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
+                title: "corpus warning promotion".into(),
+                description: description.into(),
+                acceptance_criteria: vec!["Inspect the report.".into()],
+                plan: "Inspect README.md.".into(),
+                status: Some(TaskStatus::Proposed),
+                complexity: TaskComplexity::Low,
+                context_files: vec!["file:README.md".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let prepared = workspace.prepare(&[&task.id]);
+        let (drain, pilot) = super::artifact_attachment::drain_and_pilot(&workspace);
+        let applied = workspace.action(
+            "apply_task_pilot_results",
+            json!({
+                "run_id": pilot,
+                "workspace_path": workspace.repo,
+                "prepared": prepared,
+                "promotion_authorized": true,
+                "drain_promotion": {"run_id": drain},
+                "results": [{"partition_index": 0, "task_ids": [task.id], "tasks": [{
+                    "task_id": task.id,
+                    "context_files_before": task.context_files,
+                    "context_files_after": ["file:README.md"],
+                    "disposition": "selectors",
+                    "recommended_crew": "fixture",
+                    "recommended_complexity": "low",
+                    "confidence": "high",
+                    "assessment_rationale": "The report needs a selector.",
+                    "validation_approach": "Inspect the report.",
+                    "evidence_gaps": [], "reassessment_triggers": [],
+                    "blocked_by": [], "adr_conflicts": [],
+                    "utility_warnings": [warning], "surface_warnings": [],
+                    "duplicate_of": null, "already_landed": null
+                }]}]
+            }),
+        );
+        assert_eq!(applied["status"], "succeeded", "{applied}");
+        let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
+        let audit = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
+        let expected = if retained {
+            vec![warning.clone()]
+        } else {
+            vec![]
+        };
+        assert_eq!(
+            audit["assessment"]["utility_warnings"],
+            json!(expected),
+            "{audit}"
+        );
+        let decision = &applied["drain_approval"][0];
+        assert_eq!(decision["decision"] == "promote", promoted, "{decision}");
+        if !promoted {
+            assert_eq!(decision["classification"], "warnings", "{decision}");
+        }
+    }
+}
+
 crate::scenario_table!(
     agent_corpus_mapping_scenarios,
     mapped_pilot_block_patterns_states_the_mapping_and_does_not_tag_no_diff,
     unmapped_pilot_block_patterns_states_none_and_may_tag_no_diff,
     a_task_whose_template_does_not_depend_on_the_corpus_omits_the_mapping,
+    mapping_and_index_read_warnings_control_promotion,
 );
