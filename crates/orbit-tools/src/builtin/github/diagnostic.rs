@@ -268,8 +268,8 @@ impl Command {
             self.in_captured_section = false;
         }
         let suppress = self.in_passing_block
-            && (is_test_output_anchor(payload)
-                || (self.in_captured_section && is_compiler_anchor(payload)));
+            && self.in_captured_section
+            && (is_test_output_anchor(payload) || is_compiler_anchor(payload));
         // Anchored forms avoid passing tests whose names contain "failure".
         // Keep every anchor, not just the last failure in a multi-test command.
         let anchor = !printed && !suppress && is_failure_anchor(payload);
@@ -288,7 +288,9 @@ impl Command {
         }
         if !printed && is_captured_section_header(payload) {
             self.in_captured_section = true;
-            if !self.in_passing_block && self.seen_test_failure && !self.block_cut {
+            if self.in_passing_block {
+                self.context_left = 0;
+            } else if self.seen_test_failure && !self.block_cut {
                 self.block_open = true;
                 self.context_left = 0;
             }
