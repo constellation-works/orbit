@@ -5,6 +5,7 @@
 //! an excluded tag, or a cycle without the right.
 
 use orbit_core::app::task;
+use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     SHORTFALL_ACCEPTED_EVENT, SHORTFALL_DEFERRAL_ACTION_KIND, ShortfallAcceptedNote,
@@ -18,6 +19,13 @@ use super::*;
 
 /// The run whose implementer handed off the held criteria.
 const REPORT_RUN: &str = "jrun-20261209-0000-aa";
+
+enum LocalDeliverySeed<'a> {
+    Unmerged,
+    UnmergedMissingState,
+    UnmergedCorruptSnapshot,
+    Merged(&'a str),
+}
 
 /// A delivered `review` task tagged `tags`, held by completion on a report
 /// naming `criteria` as `(index, "partial"|"unmet")`, and landed when
@@ -655,4 +663,294 @@ fn configured_shortfall_deferral_threshold_controls_when_warn_is_posted() {
     let warns_after_3 = task_warns(&fx, &held);
     assert_eq!(warns_after_3.len(), 1);
     assert_eq!(warns_after_3[0]["reports"]["count"], 1);
+}
+
+/// Record a terminal local `fixture_delivery` run for `task_id` finishing at
+/// `finished_at` (or with no finish timestamp when `None`).
+fn seed_local_delivery_run(
+    fx: &Fixture,
+    task_id: &str,
+    finished_at: Option<DateTime<Utc>>,
+    seed: LocalDeliverySeed<'_>,
+) {
+    use orbit_types::workflow::{JobRunState, PipelineState};
+    use std::path::Path;
+
+    let res = fx.runtime.base().paths().global_dir.join("resources");
+    std::fs::create_dir_all(res.join("activities")).unwrap();
+    std::fs::create_dir_all(res.join("jobs")).unwrap();
+    for act in ["git_commit", "pr_complete"] {
+        let dest = res.join(format!("activities/{act}.yaml"));
+        if !dest.exists() {
+            let src =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/activities/{act}.yaml"));
+            std::fs::copy(src, dest).unwrap();
+        }
+    }
+    let job_path = res.join("jobs/fixture_delivery.yaml");
+    if !job_path.exists() {
+        let job_yaml = "\
+schemaVersion: 2
+kind: Job
+metadata:
+  name: fixture_delivery
+spec:
+  state: enabled
+  task_delivery: {}
+  steps:
+    - id: commit
+      target: activity:git_commit
+    - id: complete_pr
+      target: activity:pr_complete
+";
+        std::fs::write(job_path, job_yaml).unwrap();
+    }
+    let started_at = finished_at.unwrap_or_else(Utc::now) - Duration::minutes(10);
+    let mut run = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .insert_job_run(
+            "fixture_delivery",
+            1,
+            started_at,
+            Some(json!({"task_ids": [task_id]})),
+            None,
+        )
+        .unwrap();
+    let merged_commit = match seed {
+        LocalDeliverySeed::Merged(commit) => Some(commit),
+        _ => None,
+    };
+    run.state = if merged_commit.is_some() {
+        JobRunState::Success
+    } else {
+        JobRunState::Failed
+    };
+    run.finished_at = finished_at;
+    fx.runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| {
+            tx.job_run()
+                .put(&fx.runtime.base().workspace_id().unwrap(), &run, None)
+        })
+        .unwrap();
+    match seed {
+        LocalDeliverySeed::UnmergedMissingState => {
+            let ws = fx.runtime.base().workspace_id().unwrap();
+            let db = rusqlite::Connection::open(fx.runtime.base().global_root().join("orbit.db"))
+                .unwrap();
+            db.execute(
+                "DELETE FROM job_run_states WHERE workspace_id = ?1 AND run_id = ?2",
+                rusqlite::params![ws, run.run_id],
+            )
+            .unwrap();
+        }
+        LocalDeliverySeed::UnmergedCorruptSnapshot => {
+            let runs_dir = &fx.runtime.base().paths().job_runs_dir;
+            std::fs::create_dir_all(runs_dir).unwrap();
+            std::fs::write(
+                runs_dir.join(format!("{}.job.yaml", run.run_id)),
+                ":\n  [bad",
+            )
+            .unwrap();
+        }
+        LocalDeliverySeed::Unmerged => {
+            let state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
+            orbit_core::app::run::write_run_state(fx.runtime.stored(), &run.run_id, &state)
+                .unwrap();
+        }
+        LocalDeliverySeed::Merged(landed) => {
+            let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
+            let base = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            let c_out = json!({
+                "phase": "commit",
+                "decision": "performed",
+                "committed": true,
+                "commit_sha": landed,
+                "base_sha": base,
+                "job_run_id": run.run_id,
+                "task_id": task_id,
+            });
+            let m_out = json!({
+                "phase": "complete",
+                "merge": {"merged": true, "pr_number": "3507", "landed_commit": landed},
+            });
+            for (idx, step_id, output) in [(0, "commit", c_out), (1, "complete_pr", m_out)] {
+                state.record_step(idx, JobRunState::Success, Some(output.clone()), None);
+                state.record_pipeline_output(step_id, output);
+            }
+            orbit_core::app::run::write_run_state(fx.runtime.stored(), &run.run_id, &state)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_cycle_accepts_a_shortfall_after_an_unmerged_local_run_only_for_a_later_owner_landing() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::accept_shortfall::a_cycle_accepts_a_shortfall_after_an_unmerged_local_run_only_for_a_later_owner_landing",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let forge = Arc::new(LandingForge::default());
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge);
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["accept_shortfall"]);
+
+    let t0 = Utc::now() - Duration::hours(2);
+    let local_commit = "1111111111111111111111111111111111111111";
+    let landing_note = |commit: &str| {
+        json!({"delivery": {"merge_commit": commit, "base_ref": "main"}}).to_string()
+    };
+
+    // Positive: unmerged local run followed by a later owner `landing_completed` note.
+    let later_landed = held_task(&fx, &[(1, "partial")], &[], false);
+    seed_local_delivery_run(&fx, &later_landed, Some(t0), LocalDeliverySeed::Unmerged);
+    fx.append_history_at(
+        &later_landed,
+        "landing_completed",
+        landing_note(MERGE_COMMIT),
+        t0 + Duration::hours(1),
+    );
+
+    // Merged local run keeps its own commit even with a later owner note.
+    let merged_local = held_task(&fx, &[(1, "partial")], &[], false);
+    seed_local_delivery_run(
+        &fx,
+        &merged_local,
+        Some(t0),
+        LocalDeliverySeed::Merged(local_commit),
+    );
+    fx.append_history_at(
+        &merged_local,
+        "landing_completed",
+        landing_note(MERGE_COMMIT),
+        t0 + Duration::hours(1),
+    );
+
+    // Refused: unmerged local run with no owner landing note.
+    let no_note = held_task(&fx, &[(1, "partial")], &[], false);
+    seed_local_delivery_run(&fx, &no_note, Some(t0), LocalDeliverySeed::Unmerged);
+
+    // Refused: owner landing note is older than the newest unmerged local run.
+    let older_note = held_task(&fx, &[(1, "partial")], &[], false);
+    fx.append_history_at(
+        &older_note,
+        "landing_completed",
+        landing_note(MERGE_COMMIT),
+        t0 - Duration::hours(1),
+    );
+    seed_local_delivery_run(&fx, &older_note, Some(t0), LocalDeliverySeed::Unmerged);
+
+    // Refused: unmerged local run has no finish timestamp.
+    let no_finish = held_task(&fx, &[(1, "partial")], &[], false);
+    seed_local_delivery_run(&fx, &no_finish, None, LocalDeliverySeed::Unmerged);
+    fx.append_history_at(
+        &no_finish,
+        "landing_completed",
+        landing_note(MERGE_COMMIT),
+        t0 + Duration::hours(1),
+    );
+
+    // Refused: delivery evidence cannot be read (missing pipeline state).
+    let missing_state = held_task(&fx, &[(1, "partial")], &[], false);
+    seed_local_delivery_run(
+        &fx,
+        &missing_state,
+        Some(t0),
+        LocalDeliverySeed::UnmergedMissingState,
+    );
+    fx.append_history_at(
+        &missing_state,
+        "landing_completed",
+        landing_note(MERGE_COMMIT),
+        t0 + Duration::hours(1),
+    );
+
+    // Refused: delivery evidence cannot be read (`find_task_delivery` returns Err).
+    let corrupt_snapshot = held_task(&fx, &[(1, "partial")], &[], false);
+    seed_local_delivery_run(
+        &fx,
+        &corrupt_snapshot,
+        Some(t0),
+        LocalDeliverySeed::UnmergedCorruptSnapshot,
+    );
+    fx.append_history_at(
+        &corrupt_snapshot,
+        "landing_completed",
+        landing_note(MERGE_COMMIT),
+        t0 + Duration::hours(1),
+    );
+
+    // Refused: note has no full commit id.
+    let short_commit = held_task(&fx, &[(1, "partial")], &[], false);
+    seed_local_delivery_run(&fx, &short_commit, Some(t0), LocalDeliverySeed::Unmerged);
+    fx.append_history_at(
+        &short_commit,
+        "landing_completed",
+        landing_note("1234567"),
+        t0 + Duration::hours(1),
+    );
+
+    // Refused: note is not a `landing_completed` owner-landing event.
+    let wrong_event = held_task(&fx, &[(1, "partial")], &[], false);
+    seed_local_delivery_run(&fx, &wrong_event, Some(t0), LocalDeliverySeed::Unmerged);
+    fx.append_history_at(
+        &wrong_event,
+        "updated",
+        landing_note(MERGE_COMMIT),
+        t0 + Duration::hours(1),
+    );
+
+    let run = fx.cycle_run(&mandate, "resident-cycle-shortfall-after-local");
+    let brief = fx.begin_cycle(&run, t0 + Duration::hours(2));
+    let holds = brief["shortfall_holds"].as_array().unwrap();
+    let hold_commit = |task_id: &str| {
+        holds
+            .iter()
+            .find(|hold| hold["task_id"] == task_id)
+            .and_then(|hold| hold["landed_commit"].as_str())
+    };
+    assert_eq!(hold_commit(&later_landed), Some(MERGE_COMMIT), "{holds:?}");
+    assert_eq!(hold_commit(&merged_local), Some(local_commit), "{holds:?}");
+    assert_eq!(holds.len(), 2, "{holds:?}");
+
+    let acceptance = json!([{
+        "criterion": 1,
+        "reason": "QA is tracked separately",
+        "follow_up": "none",
+        "follow_up_reason": "Nothing else remains after landing",
+    }]);
+    for (label, task_id) in [
+        ("no_note", &no_note),
+        ("older_note", &older_note),
+        ("no_finish", &no_finish),
+        ("missing_state", &missing_state),
+        ("corrupt_snapshot", &corrupt_snapshot),
+        ("short_commit", &short_commit),
+        ("wrong_event", &wrong_event),
+    ] {
+        assert_refused(
+            accept(&fx, &run, task_id, acceptance.clone()),
+            "its latest delivery has not landed",
+        );
+        assert_eq!(status(&fx, task_id), TaskStatus::Review, "{label}");
+        assert!(accepted_notes(&fx, task_id).is_empty(), "{label}");
+    }
+
+    let done = accept(&fx, &run, &later_landed, acceptance.clone()).unwrap();
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(
+        accepted_notes(&fx, &later_landed)[0].landed_commit,
+        MERGE_COMMIT
+    );
+
+    let done_local = accept(&fx, &run, &merged_local, acceptance).unwrap();
+    assert_eq!(done_local["status"], "done", "{done_local}");
+    assert_eq!(
+        accepted_notes(&fx, &merged_local)[0].landed_commit,
+        local_commit
+    );
 }

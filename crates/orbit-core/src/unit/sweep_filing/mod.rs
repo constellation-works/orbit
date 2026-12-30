@@ -10,6 +10,7 @@ mod dependabot;
 mod duplicate_task;
 mod task_port;
 
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::canonical_selector_in_workspace;
 use orbit_common::security::redaction::redact_all;
@@ -139,33 +140,59 @@ pub(crate) fn full_revision(value: &str) -> bool {
 /// Read the merged landed commit for `task_id`, if delivery evidence is valid.
 ///
 /// An owner-run delivery is read from this workspace's run store. A pull
-/// follower's run is not in that store, so a missing run falls back to the
-/// owner's `landing_completed` note. A present run, merged or not, stays on
-/// the run-store result.
+/// follower's run is not in that store, so when no local delivery run exists,
+/// or when the newest terminal local delivery run did not merge (and its
+/// delivery evidence is readable), fall back to the owner's `landing_completed`
+/// note. After an unmerged local run, only a note recorded strictly after
+/// `run_finished_at` counts; older notes and runs without a finish timestamp
+/// stay unlanded. A merged local run keeps its own commit, and unreadable
+/// delivery evidence stays refused.
 pub(crate) fn landed_task_commit(runtime: &Run, task_id: &str) -> Option<String> {
-    match find_task_delivery(runtime, task_id) {
-        Ok(Some(observation)) => {
-            return (observation.landing.status == LandingObservationStatus::Merged)
-                .then_some(observation.landing.landed_commit)
-                .flatten()
-                .filter(|commit| full_revision(commit));
-        }
-        Ok(None) => {}
+    let not_before = match find_task_delivery(runtime, task_id) {
+        Ok(Some(observation)) => match observation.landing.status {
+            LandingObservationStatus::Merged => {
+                return observation
+                    .landing
+                    .landed_commit
+                    .filter(|commit| full_revision(commit));
+            }
+            LandingObservationStatus::Pending | LandingObservationStatus::Unavailable => {
+                return None;
+            }
+            LandingObservationStatus::NotRequested
+            | LandingObservationStatus::NotApplicable
+            | LandingObservationStatus::NotReached => {
+                if !observation.run_state.is_terminal() {
+                    return None;
+                }
+                Some(observation.run_finished_at?)
+            }
+        },
+        Ok(None) => None,
         Err(_) => return None,
-    }
+    };
     let history = task::get_task_history(runtime.stored(), task_id).ok()?;
-    owner_landing_commit(&history).filter(|commit| full_revision(commit))
+    owner_landing_commit(&history, not_before).filter(|commit| full_revision(commit))
 }
 
-/// Merge commit on the latest owner `landing_completed` note.
+/// Merge commit on the latest owner `landing_completed` note, optionally
+/// requiring the entry timestamp to be strictly after `not_before`.
 ///
 /// Pull-request evidence is `delivery.merge_commit`. A local landing records
 /// `delivery` as `local_candidate`, or `reconciled` as
 /// `local_target_contains_candidate`, and the commit in `candidate`. The
 /// codebase landing receipt reads the same note; the sweep only needs the
 /// commit.
-fn owner_landing_commit(history: &[TaskHistoryEntry]) -> Option<String> {
+fn owner_landing_commit(
+    history: &[TaskHistoryEntry],
+    not_before: Option<DateTime<Utc>>,
+) -> Option<String> {
     history.iter().rev().find_map(|entry| {
+        if let Some(cutoff) = not_before
+            && entry.at <= cutoff
+        {
+            return None;
+        }
         LandingCompletedNote::from_history_entry(entry)?
             .landed_commit()
             .map(str::to_string)
