@@ -528,6 +528,15 @@ impl TaskV2Store {
         self.in_boundary(|| TaskV2Store::registered_task_bare(self, id))
     }
 
+    /// Tasks across every registered workspace that depend on `id`
+    /// (`blocked_by -> id`), in ascending task-ID order.
+    pub fn registered_dependent_ids(&self, id: &str) -> Result<Vec<String>, OrbitError> {
+        self.in_boundary(|| {
+            self.registry
+                .relation_sources_for_target(orbit_types::task::TaskRelationType::BlockedBy, id)
+        })
+    }
+
     /// Status history of a dependency target through its registered owner.
     pub fn registered_task_history(
         &self,

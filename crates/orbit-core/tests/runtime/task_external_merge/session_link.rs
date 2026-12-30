@@ -7,6 +7,7 @@
 use orbit_common::governance::authorization::{GOVERNED_OPERATIONS, governed_tool};
 use orbit_core::app::config::{ConfigScope, ConfigWriteInit};
 use orbit_core::runtime::task_pr_forge::MergedPullRequest;
+use orbit_store::contract::TaskHistoryUpdateParams;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::task::{
     DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
@@ -30,6 +31,8 @@ crate::scenario_table!(
     a_session_link_written_late_closes_nothing,
     a_session_link_stands_over_no_hold_decision_or_review,
     a_session_link_is_held_by_a_hold_rule_that_matches_its_diff,
+    a_rule_is_not_answered_by_a_link_an_agent_writes,
+    a_link_that_records_no_actor_answers_no_rule,
     a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt,
     a_recorded_task_hold_keeps_a_session_link_open,
     an_answered_decision_re_surfaces_the_refusal_under_since
@@ -580,7 +583,7 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
 }
 
 /// Records an open agent request on `task`, returning its id.
-fn raise_decision(fx: &Fixture, task: &str) -> String {
+pub(super) fn raise_decision(fx: &Fixture, task: &str) -> String {
     let bound = task::get_task(fx.runtime.stored(), task).unwrap();
     let request = DecisionRequest::new(
         task.to_string(),
@@ -680,9 +683,10 @@ fn an_answered_decision_re_surfaces_the_refusal_under_since() {
     assert_eq!(items[0]["awaits"], "operator", "{back}");
 }
 
-/// A workspace with a `paths` hold rule on `guarded`, whose pull request
-/// changes `guarded.txt` and merged after a session linked it.
-fn merged_under_a_path_rule(guarded: &str) -> (Fixture, String) {
+/// A workspace with a `paths` hold rule on `guarded`, and a repository whose
+/// delivery changes `guarded.txt` and is merged into the base. Returns the
+/// delivered head and the merge commit.
+pub(super) fn path_rule_repo(guarded: &str) -> (Fixture, String, String) {
     let fx = Fixture::with_config(&format!(
         "[[completion.hold]]\nname = \"owner sign-off\"\npaths = [\"{guarded}\"]\n"
     ));
@@ -706,7 +710,12 @@ fn merged_under_a_path_rule(guarded: &str) -> (Fixture, String) {
     git(&["checkout", "-q", &fx.base]);
     git(&["merge", "-q", "--no-ff", "-m", "merge", BRANCH]);
     let merge_commit = git(&["rev-parse", "HEAD"]);
+    (fx, head, merge_commit)
+}
 
+/// [`path_rule_repo`] with a session's link written before the merge.
+fn merged_under_a_path_rule(guarded: &str) -> (Fixture, String) {
+    let (fx, head, merge_commit) = path_rule_repo(guarded);
     let task = fx.add_task("Delivered by hand under a hold rule", Review, &[]);
     open_pr(&fx, REVIEW_PR, &head, &fx.base);
     let_sessions_link(&fx);
@@ -754,13 +763,68 @@ fn a_session_link_is_held_by_a_hold_rule_that_matches_its_diff() {
                     .any(|cmd| cmd.contains(&format!("task show {task}"))),
                 "{item}"
             );
-            link(&fx, &task, REVIEW_PR, &head).expect("the operator approves the head");
+            operator_command(&fx, &task, link_fields(REVIEW_PR, &head))
+                .expect("the operator approves the head");
             assert_eq!(fx.settle_all().len(), 1, "the operator's link ends it");
         } else {
             assert_eq!(fx.settle_all().len(), 1, "a rule that does not match");
             fx.assert_done(&task, "no rule matched");
         }
     }
+}
+
+/// A rule that keeps the task for the operator is answered by the link they
+/// make themself, not by one an agent writes in a session served with their
+/// authority, which never takes their approval back either.
+fn a_rule_is_not_answered_by_a_link_an_agent_writes() {
+    let (fx, task) = merged_under_a_path_rule("guarded.txt");
+    let head = links(&fx, &task).pop().unwrap()["head_sha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    link(&fx, &task, REVIEW_PR, &head).expect("the captain links");
+    let case = "an agent's link from an operator session";
+    assert_doubt(&fx, &task, "approval_insufficient", "owner sign-off", case);
+
+    // The same head through the same kind of session, written by a person.
+    persons_update(&fx, &task, link_fields(REVIEW_PR, &head))
+        .expect("the operator links it themself");
+    link(&fx, &task, REVIEW_PR, &head).expect("and the captain links it again");
+    assert_eq!(fx.settle_all().len(), 1);
+    fx.assert_done(&task, "closed on the operator's own link");
+}
+
+/// A link entry that records no actor is nobody's, whatever name it bears.
+fn a_link_that_records_no_actor_answers_no_rule() {
+    let (fx, task) = merged_under_a_path_rule("guarded.txt");
+    let linked = links(&fx, &task).pop().unwrap();
+    let by = "daniel";
+    let mut note = linked.clone();
+    note["authority"] = json!("operator_session");
+    note.as_object_mut().unwrap().remove("session");
+    let entry = TaskHistoryEntry::new(Utc::now(), by, "manual_delivery_linked")
+        .with_note(Some(note.to_string()));
+    // Written straight to the store, as before actors were recorded.
+    fx.runtime
+        .stored()
+        .stores()
+        .task_history()
+        .update_task_history(
+            &task,
+            TaskHistoryUpdateParams {
+                actor: by.to_string(),
+                append_history: vec![entry],
+                ..TaskHistoryUpdateParams::default()
+            },
+        )
+        .unwrap();
+    let written = task::get_task_history(fx.runtime.stored(), &task)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(written.by == by && written.actor.is_none(), "{written:?}");
+    let case = "a link that records no actor";
+    assert_doubt(&fx, &task, "approval_insufficient", "owner sign-off", case);
 }
 
 fn a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt() {

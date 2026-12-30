@@ -2,8 +2,8 @@
 title: Distributed Drain — Vision
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-11-16
-last_validated: 2026-11-16
+updated_date: 2026-12-29
+last_validated: 2026-12-29
 status: Draft
 feature: distributed-drain
 doc_role: vision

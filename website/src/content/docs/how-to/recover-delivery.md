@@ -450,8 +450,10 @@ has spent the budget captured for it. Copy the exact lineage key from the
 refusal or the review manifest; the task must belong to that lineage.
 
 ```bash
-orbit task review-reset "$TASK_ID" --lineage <lineage-key> \
-  --reason "Why this lineage gets a renewed budget"
+TASK_ID='task-id-from-review-refusal'
+LINEAGE_KEY='exact-lineage-key-from-refusal-or-manifest'
+REASON='Why this lineage gets a renewed budget'
+orbit task review-reset "$TASK_ID" --lineage "$LINEAGE_KEY" --reason "$REASON"
 ```
 
 The reset closes any open review attempt without a verdict, records the
@@ -462,31 +464,61 @@ renewed budget is the budget captured for the lineage. Add
 configured limits instead:
 
 ```bash
-orbit task review-reset "$TASK_ID" --lineage <lineage-key> \
-  --reason "Adopt the configured review limits" --adopt-configured-budget
+TASK_ID='task-id-from-review-refusal'
+LINEAGE_KEY='exact-lineage-key-from-refusal-or-manifest'
+REASON='Adopt the configured review limits'
+orbit task review-reset "$TASK_ID" --lineage "$LINEAGE_KEY" \
+  --reason "$REASON" --adopt-configured-budget
 ```
 
 Resetting approves nothing and touches no other lineage. After a local
 `review_budget_exhausted` hold, the held run resumes with
-`orbit job resume <run>` once the reset is recorded. There is no replay key:
-if the reply is lost, inspect the returned ledger before repeating the
-command, because a second call records a second decision.
+`orbit job resume <run>` once the reset is recorded. A lost reply has no replay
+key. If the task has a settled review projection for this lineage, the task
+show reads the current ledger's remaining budget:
+
+```bash
+TASK_ID='task-id-from-review-refusal'
+orbit task show "$TASK_ID" --json | jq '.review | {lineage_key, remaining, attempts}'
+```
+
+Confirm the `lineage_key` matches and the remaining budget is restored. The
+projection is absent until review evidence exists, so it cannot confirm every
+reset. If it is absent or the outcome is still unclear, the CLI cannot confirm
+the decision. Keep the run held and have the owner verify the ledger before
+deciding whether to retry: a second successful call appends another audited
+decision and resets the lineage again.
 
 **Accept a baseline failure during reconciliation.** Use this only inside a
 review reconciliation that is already waiting for a baseline disposition —
 for a recovered follower delivery whose pull request merged, first run
 `inspect` and `submit`, then read the outcome (see
 [Attention](/how-to/attention/), which names the same steps for an
-unverified merged head). `status` names the reconciliation and the exact
-commands it still waits on:
+unverified merged head). `status` returns the reconciliation record. Its
+`record.outcome.commands` lists the baseline failures originally awaiting
+disposition, while `record.dispositions[].command` lists failures already
+disposed. After one of several failures is accepted, subtract those disposed
+command values from the original list to see what remains; the status record
+keeps the original list intact.
 
 ```bash
-orbit task reconcile-review status "$TASK_ID"
+TASK_ID='task-id-from-the-reconciliation'
+RECONCILIATION_ID='reconciliation-id-from-status'
+orbit task reconcile-review status "$TASK_ID" --reconciliation "$RECONCILIATION_ID"
+```
+
+Choose a command from `record.outcome.commands` that is not already in
+`record.dispositions[].command`:
+
+```bash
+TASK_ID='task-id-from-the-reconciliation'
+RECONCILIATION_ID='reconciliation-id-from-status'
+COMMAND='exact command from record.outcome.commands'
+REMEDIATION_COMMIT='full-remediation-commit'
+REASON='Why this pre-existing failure is accepted'
 orbit task reconcile-review accept-baseline "$TASK_ID" \
-  --reconciliation <reconciliation-id> \
-  --command "<exact command the status named>" \
-  --remediation <commit> \
-  --reason "Why this pre-existing failure is accepted"
+  --reconciliation "$RECONCILIATION_ID" --command "$COMMAND" \
+  --remediation "$REMEDIATION_COMMIT" --reason "$REASON"
 ```
 
 The command must be one the reconciliation is waiting on, with its failure
@@ -514,9 +546,13 @@ the exact candidate and base commits it was accepted with, plus a durable
 request key:
 
 ```bash
-orbit task revoke-handoff "$HANDOFF_ID" --candidate <candidate-commit> \
-  --base <base-commit> --reason "Why landing authority is withdrawn" \
-  --request <key>
+HANDOFF_ID='accepted-handoff-id'
+CANDIDATE_COMMIT='full-candidate-commit'
+BASE_COMMIT='full-base-commit'
+REASON='Why landing authority is withdrawn'
+REQUEST_KEY='operator-chosen-durable-key'
+orbit task revoke-handoff "$HANDOFF_ID" --candidate "$CANDIDATE_COMMIT" \
+  --base "$BASE_COMMIT" --reason "$REASON" --request "$REQUEST_KEY"
 ```
 
 The expected commits must match the accepted handoff; a mismatch is refused

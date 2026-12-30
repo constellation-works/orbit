@@ -141,11 +141,14 @@ pixels even when the capture script sanitizes text.
 | `dashboard-automation.png` | 2880 × 2084 | Automation → Routines with the sweep clock, filter, Next hour, two enabled routines and collapsed Paused group | Use the Dashboard, Schedule Recurring Work |
 | `dashboard-hosts.png` | 2382 × 974 | Fleet tabs and compact Hosts rows, with six unreachable remotes before the local host | Use the Dashboard |
 
-The Tasks and Automation images were regenerated on 2026-12-23 from this
-checkout's dashboard assets (`crates/orbit-web/assets/dashboard`), not from the
-installed `orbit` binary, which serves an older build. Their nav rail lists
-Attention under Work and has no Leases item. The Tasks dock tabs are Drain,
-Notices, Residents and Log. The `--fixture-core` fixture answers
+The Automation image was regenerated on 2026-12-29 from this checkout's
+dashboard assets (`crates/orbit-web/assets/dashboard`), not from the installed
+`orbit` binary, which serves an older build. It shows the current For you
+destination and Attention under Work, with no Leases item. At its 1440px
+desktop capture width, the Drain rail link is hidden because the Tasks dock
+sits beside the list; the link appears at 1315px and below. The Tasks image is
+still the 2026-12-23 capture. Its dock tabs are Drain, Notices, Residents and
+Log. The `--fixture-core` fixture answers
 `/api/tasks?group=status` with one section per status, as the Tasks board reads
 it, and gives the in-progress job the demo host's `machine_id`. It supplies
 three Backlog rows, and its drain readiness lists all three, so the Approve and

@@ -28,7 +28,8 @@ use crate::app::port::TaskReview;
 use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
 use crate::app::task::{
-    TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskWorkspaceAutoPort,
+    TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskRunReadPort,
+    TaskWorkspaceAutoPort,
 };
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -287,6 +288,14 @@ pub fn land_task_pull_request(
     let replacement = publication
         .as_ref()
         .is_some_and(|proof| proof.replaced_head.is_some());
+    // The operator's own link approves the head it names, which answers a rule.
+    let approved_head = candidate
+        .manual_link
+        .as_ref()
+        .filter(|linked| linked.by_the_operator && linked.link.pull_request == number)
+        .map(|linked| linked.link.head_sha.clone());
+    let hold_before_merge =
+        |head: &str| refuse_held_delivery(rt, id, &expected_base, head, approved_head.as_deref());
     let landed = merge_delivery_pull_request(
         rt,
         id,
@@ -308,7 +317,7 @@ pub fn land_task_pull_request(
             step: LAND_TOOL_MERGE_STEP,
             task_id: Some(id),
         },
-        || Ok(()),
+        hold_before_merge,
     )?
     .into_merge(id, number)?;
     // The work has landed, so a settlement that fails now is not a failed
@@ -464,6 +473,49 @@ pub(super) fn open_delivery_pull_request(
     })
 }
 
+/// Refuse a merge of `head` into `base` that would land a task a hold keeps:
+/// `id`, or another its newest delivery run carried, since a hold keeps its
+/// task open after any merge. `approved_head` is the head the operator's own
+/// link of `id` approves. It answers the rules for `id` alone.
+pub(super) fn refuse_held_delivery(
+    rt: &Run,
+    id: &str,
+    base: &str,
+    head: &str,
+    approved_head: Option<&str>,
+) -> Result<(), OrbitError> {
+    let mut delivered = TaskJob(rt).delivery_run_task_ids(id)?;
+    delivered.insert(id.to_string());
+    for task_id in &delivered {
+        let task = task::get_task(rt.stored(), task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
+        let own = task_id == id;
+        let refuse = |hold: String| match own {
+            true => landing_refused(id, hold),
+            false => landing_refused(id, format_args!("it also delivers {task_id}: {hold}")),
+        };
+        if let Some(hold) = super::interrupted::standing_hold(&task, &history) {
+            return Err(refuse(hold));
+        }
+        let rules = rt.base().completion_hold_rules();
+        if !rules.is_empty()
+            && !(own && approved_head == Some(head))
+            && let Some(hold) = orbit_engine::candidate_completion_hold(
+                rt.base().env(),
+                rules,
+                &task,
+                &rt.base().paths().repo_root,
+                base,
+                head,
+                task.job_run_id.as_deref().unwrap_or_default(),
+            )?
+        {
+            return Err(refuse(hold.summary()));
+        }
+    }
+    Ok(())
+}
+
 /// Merge at the checked head on the expected target. An owner may also
 /// require a previously judged head or a complete required-check read.
 pub(super) fn merge_delivery_pull_request(
@@ -473,7 +525,7 @@ pub(super) fn merge_delivery_pull_request(
     pin: DeliveryMergePin<'_>,
     require_passed_check: bool,
     attribution: &super::PullRequestMergeAttribution<'_>,
-    before_merge: impl FnOnce() -> Result<(), OrbitError>,
+    before_merge: impl FnOnce(&str) -> Result<(), OrbitError>,
 ) -> Result<DeliveryMergeOutcome, OrbitError> {
     let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.host().task_pr_forge();
@@ -594,7 +646,7 @@ pub(super) fn merge_delivery_pull_request(
             ),
         });
     }
-    before_merge()?;
+    before_merge(&fresh.head_sha)?;
     match super::audited_forge_merge(
         rt.stored(),
         forge,

@@ -156,6 +156,7 @@ pub(super) fn apply_option_answer(
         resolution_history,
         inputs,
         backlog_preflight,
+        answers_reopening,
         ..
     } = admission;
     let inputs = &inputs;
@@ -400,6 +401,7 @@ pub(super) fn apply_option_answer(
                 reason,
                 Some(comment),
                 blocked,
+                answers_reopening,
                 resolution_history,
             )?;
             return Ok(DecisionAnswerEffects {

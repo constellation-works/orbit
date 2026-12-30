@@ -490,7 +490,8 @@ fn authenticated_previous_head_metadata_settles_without_republication() {
         assert_eq!(opened["pr_created"], false);
         assert_eq!(waits.get(), stale_reads);
         let records = p.evidence();
-        assert_eq!(records.len(), stale_reads + 1);
+        // The last record is the check right before the reuse.
+        assert_eq!(records.len(), stale_reads + 2);
         for (index, record) in records.iter().enumerate() {
             assert_eq!(record["settling"]["rereads"], (index + 1).min(stale_reads));
             assert_eq!(
@@ -500,7 +501,7 @@ fn authenticated_previous_head_metadata_settles_without_republication() {
         }
         assert_eq!(records.last().unwrap()["settling"]["decision"], "settled");
         if stale_reads > 0 {
-            for record in &records {
+            for record in &records[..=stale_reads] {
                 assert_eq!(record["remote_branch"]["sha"], p.candidate);
             }
             // A later regression to the previous head cannot restart settling.

@@ -86,6 +86,6 @@ Desktop uses the root `clippy.toml` and enforces source ordering with `-D warnin
 
 The workflow triggers on changes to `desktop/`, the workflow itself, `clippy.toml`, `rustfmt.toml`, `deny.toml`, the cargo-deny or download wrappers, or the advisory regression. See [Supply-chain](toolchain.md#supply-chain-cargo-deny) for commands and exceptions.
 
-A manual run also bundles unsigned packages: a macOS disk image, and Linux `.deb` and `.AppImage` packages from the same runners, targets and command as the release's Linux legs. Release tags build the signed bundles in `release.yml` ([Releases](../../desktop/README.md#releases)).
+A manual run also bundles unsigned packages: a macOS disk image, and Linux `.deb` and `.AppImage` packages from the same runners, targets and command as the release's Linux legs. Release tags build the signed bundles in `release.yml` ([Release the desktop app](../runbooks/RB-52-desktop-release.md)).
 
-Process lifecycle, binary discovery and the security model are in [`desktop/README.md`](../../desktop/README.md).
+The security rules are in [`desktop/README.md`](../../desktop/README.md#security-rules).

@@ -76,7 +76,13 @@ Set `pr.publish_held_task_text = true` to publish them like any other task's. Th
 
 ### Name the logins that author Orbit's PRs
 
-`pr.delivery_authors` is the delivery-login test for which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes) and to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit). For that login test, authorship is decided by login alone: a PR you opened by hand under a delivery login counts as Orbit-authored — by default, your own `gh` login — and Orbit may close it when it also passes the [branch and body tests](#which-prs-orbit-may-close). It settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand) — or, when the owning host turns on [`machine.delivery.agent_link`](02-machine.md#let-agent-sessions-link-pull-requests) (off by default), after an identified agent session links it while open and the merge meets the [agent-session settlement conditions](../runbooks/RB-33-settle-merged-delivery-prs.md#a-session-the-host-lets-link). An accepted follower handoff is the second way in: its PR needs no listed login, but closure still requires the branch and body tests, and delivery requires the handoff's recorded landing branch.
+`pr.delivery_authors` is the delivery-login test for which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes) and to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit).
+
+For that login test, authorship is decided by login alone: a PR you opened by hand under a delivery login counts as Orbit-authored — by default, your own `gh` login — and Orbit may close it when it also passes the [branch and body tests](#which-prs-orbit-may-close).
+
+That PR settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand) — or, when the owning host turns on [`machine.delivery.agent_link`](02-machine.md#let-agent-sessions-link-pull-requests) (off by default), after an identified agent session links it while open and the merge meets the [agent-session settlement conditions](../runbooks/RB-33-settle-merged-delivery-prs.md#a-session-the-host-lets-link).
+
+An accepted follower handoff is the second way in: its PR needs no listed login, but closure still requires the branch and body tests, and delivery requires the handoff's recorded landing branch.
 
 Empty means the login `gh` is authenticated as on this machine. Add a follower's login if it opens PRs this owner has not accepted as a handoff. A follower is another machine that pulls work from this one, the owner. See the [distributed drain runbook](../runbooks/RB-39-owner-landing.md).
 
@@ -189,7 +195,7 @@ Set `pr.awaiting_approval_label` to a label name to find, in GitHub's own list, 
 awaiting_approval_label = "awaiting approval"
 ```
 
-Unset, the default, Orbit sends no such label request. The owner's setting applies, also to pull requests a follower opens. The scheduler pass on the owner host adds the label while all of these hold for the pull request's current head:
+Unset, the default, Orbit sends no such label request. The owner's setting applies, also to pull requests a follower opens. The owner's scheduler pass always refreshes the same cached state for the dashboard's **Waiting for you** pill, whether or not this label is set; reading a task list sends no request to GitHub. When that cached observation is missing, null, or unreadable, the pill stays hidden. A matching recorded completion hold still shows while its stopped landing is held, as **Held for a person** in Delivery. After that approval is withdrawn, Delivery shows the withdrawal instead, and the hold's facts stay visible on the task's Overview while the task remains in review. When the label is set, the scheduler pass adds the label while all of these hold for the pull request's current head:
 
 1. A person must approve the landing: a [`completion.hold`](11-review.md#completionhold--keep-risky-completions-in-review) rule holds the delivery, or `workflow.distributed_completion` is `review`, and nobody has approved yet. An operator's `--delivery-pr` link approves the head it names; it does not end a hold.
 2. Someone other than the author accepted exactly this head. That is Orbit's own review certificate, or an accepted review verdict recorded through `orbit.task.update`. A comment never counts. A later verdict on the same head that requests changes cancels it.
@@ -200,6 +206,7 @@ Orbit takes the label off after an approval, a new head, a merge or a close. It 
 The label is a sign. Orbit never reads it as an approval or a hold, so adding or removing it by hand changes nothing about the delivery. It has these limits:
 
 - A verdict needs a task in review with its pull request linked. Link one you opened by hand at its current head with `--delivery-pr` and `--delivery-head` before the review. An operator's own link already approves that head, so only an [agent session's link](02-machine.md) leads to the label. A pull request without a task never gets it.
+- Neither the label nor the **Waiting for you** pill can see a review that exists only as a comment or a mail.
 - Orbit refuses a verdict while a follower's claim on the task is open. Such a delivery gets the label only through Orbit's own review certificate.
 - "Someone other than the author" compares what the records say about who wrote and who reviewed. The sessions that started the task, moved it to review or linked its pull request count as the author's. If a part of the current attempt names no session, the reviewer must also have another name than the recorded implementer. When the author cannot be told, there is no label. Agents report their own names and sessions, so it is not proof of an independent review.
 

@@ -789,7 +789,7 @@ export function renderTasks(tasks, context) {
       const run = RUN_GROUPS.has(t.status);
       // Basic hash based on row presentation parameters (selection is painted
       // apart, by syncRowSelection)
-      const rowHash = `${small}-${JSON.stringify(t.pilot_warnings || [])}-${JSON.stringify(t.active_triage || [])}-${JSON.stringify(t.delivery_attention || null)}-${JSON.stringify(t.delivery_attention_error || null)}-${JSON.stringify(t.open_decisions_error || null)}-${t.id}-${t.title}-${t.degraded}-${t.status}-${JSON.stringify(t.os_requirement || null)}-${rowTagSignature(t)}-${t.not_before || ""}-${t.scheduled_hold}-${Boolean(t.not_before && Date.parse(t.not_before) > Date.now())}-${taskReadiness.readinessSignature(t)}-${t.status === "backlog" ? drainWaitSignature(t) : ""}-${run ? runCellSignature(t) : ""}-${t.crew || ""}-${t.resolved_crew || ""}-${t.workspace_id || ""}-${t.workspace_name || ""}-${aggregate ? workspaceColor(t.workspace_id) : ""}-${aggregate}-${JSON.stringify(t.human_crew || null)}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskDispatchIdentity(t))}-${quickActionSignature(t)}-${foldedStatusSignature(t)}-${riskinessSignature(t)}-${JSON.stringify(recordedHold(t))}-${recordedHold(t) ? holdUntilText(recordedHold(t)) : ""}-${hostWriteRefusal()}`;
+      const rowHash = `${small}-${JSON.stringify(t.pilot_warnings || [])}-${JSON.stringify(t.active_triage || [])}-${JSON.stringify(t.delivery_attention || null)}-${JSON.stringify(t.delivery_attention_error || null)}-${JSON.stringify(t.awaiting_approval || null)}-${JSON.stringify(t.open_decisions_error || null)}-${t.id}-${t.title}-${t.degraded}-${t.status}-${JSON.stringify(t.os_requirement || null)}-${rowTagSignature(t)}-${t.not_before || ""}-${t.scheduled_hold}-${Boolean(t.not_before && Date.parse(t.not_before) > Date.now())}-${taskReadiness.readinessSignature(t)}-${t.status === "backlog" ? drainWaitSignature(t) : ""}-${run ? runCellSignature(t) : ""}-${t.crew || ""}-${t.resolved_crew || ""}-${t.workspace_id || ""}-${t.workspace_name || ""}-${aggregate ? workspaceColor(t.workspace_id) : ""}-${aggregate}-${JSON.stringify(t.human_crew || null)}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskDispatchIdentity(t))}-${quickActionSignature(t)}-${foldedStatusSignature(t)}-${riskinessSignature(t)}-${JSON.stringify(recordedHold(t))}-${recordedHold(t) ? holdUntilText(recordedHold(t)) : ""}-${hostWriteRefusal()}`;
       const existingRow = existingRowNodes.get(rowKey);
       let row = existingRow && existingRow.dataset.hash === rowHash ? existingRow : null;
       if (!row) {
@@ -821,6 +821,7 @@ export function renderTasks(tasks, context) {
           ...taskReadiness.buildPilotWarningBadge(t),
           ...taskReadiness.buildActiveTriageBadges(t),
           ...taskReadiness.buildDeliveryAttentionBadge(t),
+          ...taskReadiness.buildWaitingForYouBadge(t),
           ...buildOpenDecisionsUnavailableBadge(t),
           ...prefixBadges,
         ].filter(Boolean);

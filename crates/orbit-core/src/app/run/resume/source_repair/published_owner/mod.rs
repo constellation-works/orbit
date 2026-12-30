@@ -17,6 +17,7 @@ use requeue::published_source_through_footprint_hold;
 pub(super) use candidate::read_owner_publication_binding_with;
 pub(crate) use candidate::{
     owner_publication_binding, owner_published_candidate, read_owner_publication_binding,
+    recorded_push,
 };
 pub(crate) use requeue::{
     failure_handoff_local_gate, failure_handoff_requeue_record_with, footprint_held_adopted_source,

@@ -24,7 +24,21 @@ use crate::app::task::desktop::pull_number;
 use crate::app::task::{self, DeliveryCompletion, TaskReviewPort, TaskRunReadPort};
 use crate::runtime::Run;
 
-pub use label::refresh_awaiting_approval_labels;
+pub use label::{
+    AwaitingApprovalCache, awaiting_approval_state_map, cached_awaited_approval,
+    refresh_awaiting_approval, refresh_awaiting_approval_labels,
+};
+
+/// How a person is asked to approve a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalWay {
+    /// A `completion.hold` rule holds the pull request; the operator merges it on GitHub.
+    Hold,
+    /// The workspace asks the operator to approve every landing
+    /// (`distributed_completion = "review"`).
+    Review,
+}
 
 /// A pull request that only a person's approval keeps from landing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,13 +83,26 @@ fn accepted_heads(rt: &Run, task: &Task) -> Result<Option<AcceptedHeads>, OrbitE
         return Ok(None);
     }
     let history = task::get_task_history(rt.stored(), &task.id)?;
-    let Some(pull_request) = pull_request_awaiting_a_person(rt, task, &history)? else {
+    Ok(accepted_heads_with_history(rt, task, &history)?.map(|(asked, _)| asked))
+}
+
+/// [`accepted_heads`] over an already-loaded `history`, also reporting which
+/// way asks for the person's approval. Reads no forge.
+fn accepted_heads_with_history(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+) -> Result<Option<(AcceptedHeads, ApprovalWay)>, OrbitError> {
+    if task.status != TaskStatus::Review {
+        return Ok(None);
+    }
+    let Some((pull_request, way)) = pull_request_awaiting_a_person(rt, task, history)? else {
         return Ok(None);
     };
     // An operator's link approves the head it names, but ends no hold.
-    let approved = current_completion_hold(task.status, &history)
+    let approved = current_completion_hold(task.status, history)
         .is_none()
-        .then(|| task::linked_delivery_head(&history))
+        .then(|| task::linked_delivery_head(history))
         .flatten()
         .filter(|link| link.by_operator && link.pull_request == pull_request)
         .map(|link| link.head);
@@ -87,16 +114,19 @@ fn accepted_heads(rt: &Run, task: &Task) -> Result<Option<AcceptedHeads>, OrbitE
         .chain(certified.clone())
         .filter(|head| approved.as_ref() != Some(head))
         .filter(
-            |head| match newest_independent_verdict(task, &history, pull_request, head) {
+            |head| match newest_independent_verdict(task, history, pull_request, head) {
                 Some(verdict) => verdict.decision == DesktopReviewDecision::Accept,
                 None => certified.as_ref() == Some(head),
             },
         )
         .collect();
-    Ok((!heads.is_empty()).then_some(AcceptedHeads {
-        pull_request,
-        heads,
-    }))
+    Ok((!heads.is_empty()).then_some((
+        AcceptedHeads {
+            pull_request,
+            heads,
+        },
+        way,
+    )))
 }
 
 /// Whether the pull request's current head is one of the `accepted` ones, with
@@ -122,13 +152,13 @@ fn read_awaited_approval(
     )
 }
 
-/// The task's pull request while a person is asked to approve its landing and
-/// has not.
+/// The task's pull request and way of approval while a person is asked to
+/// approve its landing and has not.
 fn pull_request_awaiting_a_person(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
-) -> Result<Option<u64>, OrbitError> {
+) -> Result<Option<(u64, ApprovalWay)>, OrbitError> {
     let completion = TaskJob(rt).delivery_completion(&task.id)?;
     if matches!(completion, DeliveryCompletion::Live) || task::manual_merge_pending(rt, task)? {
         return Ok(None);
@@ -139,14 +169,23 @@ fn pull_request_awaiting_a_person(
         .into_iter()
         .find(|claim| claim.claim.phase == ExecutionClaimPhase::HandedOff);
     let Some(claim) = handed_off else {
-        let asked = held
-            || asks_for_every_landing && matches!(completion, DeliveryCompletion::NotAuthorized);
+        let way = if held {
+            Some(ApprovalWay::Hold)
+        } else if asks_for_every_landing && matches!(completion, DeliveryCompletion::NotAuthorized)
+        {
+            Some(ApprovalWay::Review)
+        } else {
+            None
+        };
+        let Some(way) = way else {
+            return Ok(None);
+        };
         // A pull request opened by hand is known only by its link.
         let number = match task.github_pr_number() {
             Some(number) => number.parse().ok(),
             None => task::linked_delivery_head(history).map(|link| link.pull_request),
         };
-        return Ok(number.filter(|_| asked));
+        return Ok(number.map(|number| (number, way)));
     };
     // Revocation before the first start request leaves the row absent and
     // marks the claim invalidated; approval and landing both refuse it.
@@ -162,17 +201,25 @@ fn pull_request_awaiting_a_person(
     };
     // The start request exists once the landing is authorized, by the owner's
     // policy or by an operator's approval.
-    let asked = match tasks
+    let way = match tasks
         .observe_landing_start_request(&accepted.handoff_id)?
         .map(|start| start.state)
     {
-        None => held || asks_for_every_landing,
-        Some(LandingStartState::Pending) => {
-            held && !task::operator_approved(rt.stored(), &accepted)
+        None => {
+            if held {
+                Some(ApprovalWay::Hold)
+            } else if asks_for_every_landing {
+                Some(ApprovalWay::Review)
+            } else {
+                None
+            }
         }
-        Some(LandingStartState::Revoked | LandingStartState::Completed) => false,
+        Some(LandingStartState::Pending) => {
+            (held && !task::operator_approved(rt.stored(), &accepted)).then_some(ApprovalWay::Hold)
+        }
+        Some(LandingStartState::Revoked | LandingStartState::Completed) => None,
     };
-    Ok(asked.then_some(number))
+    Ok(way.map(|way| (number, way)))
 }
 
 /// The newest verdict on `head` of `pull_request` from someone other than the

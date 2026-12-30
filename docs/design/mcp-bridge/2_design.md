@@ -2,8 +2,8 @@
 title: Orbit MCP — Design
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-12-28
-last_validated: 2026-12-28
+updated_date: 2026-12-30
+last_validated: 2026-12-30
 status: Accepted
 feature: mcp-bridge
 doc_role: design
@@ -243,7 +243,7 @@ server with neither a role nor extra toolsets serves the core profile.
 `orbit mcp serve --mode remote` always resolves the client's selection
 (defaulting to the default tier, or `operator` when `--operator` is set) and
 forwards it with `--remote-surface` plus `--role`/`--toolset`, so the destination
-ignores its host defaults and serves that exact selection. Only internal Orbit
+ignores its host defaults and serves that exact selection [ORB-36174]. Only internal Orbit
 SSH routes (the federated mux, a worker, or a drain route) invoking
 `orbit mcp serve --remote-caller-machine-id ...` without `--remote-surface`,
 `--role`, or `--toolset` serve every toolset for caller-side filtering

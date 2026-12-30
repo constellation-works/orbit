@@ -261,9 +261,9 @@ pub(crate) use resume::{
     owner_published_candidate, pipeline_conflict_source_repair_route, plan_job_run_resume,
     preservation_to_append_with, published_completion_policy, published_owner_requeue_record,
     published_owner_requeue_refusal, published_resume, read_owner_publication_binding,
-    reconcile_resume_task_ownership, record_completion_core_quota_hold, source_repair_request,
-    source_repair_retained_patch, stopped_native_settlement_proof, submit_delivery_recovery,
-    unbound_publication_on_record_with, validate_source_repair_admission,
+    reconcile_resume_task_ownership, record_completion_core_quota_hold, recorded_push,
+    source_repair_request, source_repair_retained_patch, stopped_native_settlement_proof,
+    submit_delivery_recovery, unbound_publication_on_record_with, validate_source_repair_admission,
 };
 pub(crate) use resume::{DrainResume, PublishedResume, ResumePlan, task_ids_from_input};
 pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};

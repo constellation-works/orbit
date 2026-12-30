@@ -239,6 +239,15 @@ impl Subject<'_> {
     }
 }
 
+pub(super) struct SubjectInputs<'a> {
+    pub(super) comments: &'a [TaskComment],
+    pub(super) history: &'a [TaskHistoryEntry],
+    pub(super) request: Option<&'a DecisionRequest>,
+    pub(super) tasks: &'a [Task],
+    pub(super) dependencies: Option<&'a DependencyReadiness>,
+    pub(super) operator: bool,
+}
+
 struct KindDerivation {
     item: AttentionItem,
     state: Value,
@@ -329,17 +338,21 @@ pub(super) fn decision_answers(
 pub(super) fn derive_subject_kind(
     subject: &Subject<'_>,
     kind: AttentionKind,
-    comments: &[TaskComment],
-    history: &[TaskHistoryEntry],
-    request: Option<&DecisionRequest>,
-    tasks: &[Task],
-    dependencies: Option<&DependencyReadiness>,
+    inputs: &SubjectInputs<'_>,
 ) -> Result<Option<AttentionItem>, OrbitError> {
+    let SubjectInputs {
+        comments,
+        history,
+        request,
+        tasks,
+        dependencies,
+        operator,
+    } = *inputs;
     let derived = match kind {
         AttentionKind::PilotWarning => derive_pilot_warning(subject, comments)?,
         AttentionKind::PilotHold => derive_pilot_hold(subject, comments, history, request, tasks)?,
         AttentionKind::Blocked => derive_blocked(subject, comments, history, tasks, dependencies)?,
-        AttentionKind::ReviewWaiting => derive_review_waiting(subject, history)?,
+        AttentionKind::ReviewWaiting => derive_review_waiting(subject, history, operator)?,
         _ => return Ok(None),
     };
     let Some(derived) = derived else {
@@ -658,11 +671,12 @@ fn derive_blocked(
 fn derive_review_waiting(
     subject: &Subject<'_>,
     history: &[TaskHistoryEntry],
+    operator: bool,
 ) -> Result<Option<KindDerivation>, OrbitError> {
     if subject.task.status != TaskStatus::Review {
         return Ok(None);
     }
-    if let Some(derived) = derive_review_hold(subject, history)? {
+    if let Some(derived) = derive_review_hold(subject, history, operator)? {
         return Ok(Some(derived));
     }
     if let Some(derived) = derive_shortfall_hold(subject, history)? {
@@ -674,6 +688,7 @@ fn derive_review_waiting(
 fn derive_review_hold(
     subject: &Subject<'_>,
     history: &[TaskHistoryEntry],
+    operator: bool,
 ) -> Result<Option<KindDerivation>, OrbitError> {
     let Some(hold) = current_review_hold(subject.runtime.stored(), subject.task, history)? else {
         return Ok(None);
@@ -692,7 +707,12 @@ fn derive_review_hold(
         }
     }
     Ok(Some(KindDerivation {
-        item: item::review_hold_attention_item(subject, AttentionKind::ReviewWaiting, &hold),
+        item: item::review_hold_attention_item(
+            subject,
+            AttentionKind::ReviewWaiting,
+            &hold,
+            operator,
+        ),
         state,
         high: false,
     }))
@@ -745,6 +765,7 @@ fn derive_shortfall_hold(
                 "criteria": criteria_state,
             });
             let mut item = subject.item(kind, since, &reason, detail, next);
+            item::name_pull_request(&mut item, task);
             if let Some(claim) = &handed_off_claim {
                 item.refs["claim_id"] = json!(claim.claim_id);
                 state["claim_id"] = json!(claim.claim_id);
@@ -770,8 +791,11 @@ fn derive_shortfall_hold(
                 "excluded": false,
             });
             let state = detail.clone();
+            let mut item =
+                subject.item(kind, task.updated_at, &reason, detail, subject.show_next());
+            item::name_pull_request(&mut item, task);
             Ok(Some(KindDerivation {
-                item: subject.item(kind, task.updated_at, &reason, detail, subject.show_next()),
+                item,
                 state,
                 high: false,
             }))

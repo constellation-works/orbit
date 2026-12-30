@@ -8,7 +8,7 @@ use orbit_types::workflow::{
     run_completion,
 };
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::TaskPort;
 #[cfg(unix)]
@@ -36,6 +36,7 @@ use crate::app::run::{RunOwnerLiveness, run_owner_liveness, running_run_has_veri
 use crate::app::task::{
     DeliveryAttentionRead, DeliveryCompletion, TaskPageRunReads, TaskRow, TaskRunReadPort,
 };
+use crate::runtime::run_input::carried_task_ids;
 
 impl TaskRunReadPort for TaskPort<'_> {
     fn observed_job_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {
@@ -146,6 +147,14 @@ impl TaskRunReadPort for TaskPort<'_> {
             .as_ref()
             .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done));
         Ok(live || authorized)
+    }
+
+    fn delivery_run_task_ids(&self, task_id: &str) -> Result<BTreeSet<String>, OrbitError> {
+        let run = newest_delivery_run(self.0.stored(), task_id)?;
+        Ok(run
+            .and_then(|run| run.input)
+            .map(|input| carried_task_ids(&input).into_iter().collect())
+            .unwrap_or_default())
     }
 
     fn pr_repairs_spent(

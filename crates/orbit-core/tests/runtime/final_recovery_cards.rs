@@ -819,6 +819,64 @@ fn an_attention_item_names_only_a_web_page_of_its_pull_request() {
     }
 }
 
+/// A non-PR external ref sharing the pull request's numeric ID must never
+/// supply `refs.pr_url`, whether the PR ref lacks a URL or already has one.
+fn a_non_pr_external_ref_does_not_supply_a_pull_request_url() {
+    for (pr_url, expected) in [
+        (None, Value::Null),
+        (
+            Some("https://forge.example/pull/42"),
+            json!("https://forge.example/pull/42"),
+        ),
+    ] {
+        let fx = fixture();
+        let (task, _) = blocked_on_decision(&fx, data_semantics_decision());
+        let host = orbit_core::test_support::EngineHost::new(&fx.runtime);
+        let pr_ref = orbit_types::task::ExternalRef::try_new(
+            "github-pr".into(),
+            "42".into(),
+            pr_url.map(str::to_string),
+        )
+        .unwrap();
+        let issue_ref = orbit_types::task::ExternalRef::try_new(
+            "github-issue".into(),
+            "42".into(),
+            Some("https://forge.example/issues/42".into()),
+        )
+        .unwrap();
+        host.apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                external_refs: vec![pr_ref, issue_ref],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let read = execute_tool_command_dispatch_with_session_context(
+            &fx.runtime,
+            "orbit.attention",
+            json!({"task": task}),
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            ToolSessionContext {
+                effective_capabilities: [McpCapability::Operator].into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .value;
+        let item = read["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["refs"]["decision_id"].is_string())
+            .unwrap_or_else(|| panic!("no request in {read}"));
+        assert_eq!(item["refs"]["pr_number"], "42", "{item}");
+        assert_eq!(item["refs"]["pr_url"], expected, "{pr_url:?}: {item}");
+    }
+}
+
 /// A block-triage reject is refused while a live local run still owns the
 /// blocked task, as the archive and requeue answers on the same request are:
 /// the request stays open and the task stays blocked.
@@ -890,6 +948,7 @@ crate::scenario_table!(
     a_reject_option_settles_the_blocked_task_once,
     a_reject_option_records_its_resolution_before_pull_request_closure,
     an_attention_item_names_only_a_web_page_of_its_pull_request,
+    a_non_pr_external_ref_does_not_supply_a_pull_request_url,
     deferred_rejection_respects_reconsideration,
     a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task,
     a_requeue_option_rewrites_comments_the_choice_and_closes_the_request,

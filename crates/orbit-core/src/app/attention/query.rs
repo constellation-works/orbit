@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use super::partial::ReadProgress;
 use super::{awaited_party, host, provider, runtime_source, source};
+use crate::app::resident::ResidentAttentionScope;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
@@ -108,10 +109,16 @@ impl ResidentDueAttention<'_> {
         if let Some(object) = input.as_object_mut() {
             object.insert("candidate_read".into(), Value::Bool(true));
         }
+        // A due check reads items to decide a wake; it calls none of their
+        // steps, so it is offered no claim inspection.
+        let scope = ResidentAttentionScope {
+            workspaces: covered_workspaces.clone(),
+            reads_claims: false,
+        };
         AttentionQueryExec(self.0).envelope(
             input,
             &ToolSessionContext::default(),
-            Some(covered_workspaces),
+            Some(&scope),
             source::ProviderRead::CacheOnly,
             AttentionReadBounds {
                 workspace_read_timeout: Duration::from_secs(
@@ -139,7 +146,7 @@ impl AttentionQueryExec<'_> {
         &self,
         input: Value,
         session_context: &ToolSessionContext,
-        resident_scope: Option<&BTreeSet<String>>,
+        resident_scope: Option<&ResidentAttentionScope>,
         workspace_read_timeout: Duration,
         ci_source_timeout: Duration,
     ) -> Result<Value, OrbitError> {
@@ -164,7 +171,7 @@ impl AttentionQueryExec<'_> {
         &self,
         input: Value,
         session_context: &ToolSessionContext,
-        resident_scope: Option<&BTreeSet<String>>,
+        resident_scope: Option<&ResidentAttentionScope>,
         provider_read: source::ProviderRead,
         bounds: AttentionReadBounds<'_>,
         now: DateTime<Utc>,
@@ -358,7 +365,8 @@ impl AttentionQueryExec<'_> {
             runtime: runtime.clone(),
             current: current.clone(),
             session_context: session_context.clone(),
-            resident_scope: resident_scope.cloned(),
+            resident_workspaces: resident_scope.map(|scope| scope.workspaces.clone()),
+            resident_reads_claims: resident_scope.is_some_and(|scope| scope.reads_claims),
             host: host.clone(),
             filter: filter.clone(),
             now,
@@ -556,7 +564,8 @@ struct WorkspaceRead {
     /// The call's own checkout, read through `runtime` without reopening it.
     current: Option<AttentionWorkspace>,
     session_context: ToolSessionContext,
-    resident_scope: Option<BTreeSet<String>>,
+    resident_workspaces: Option<BTreeSet<String>>,
+    resident_reads_claims: bool,
     host: AttentionHost,
     filter: AttentionFilter,
     now: chrono::DateTime<Utc>,
@@ -570,11 +579,18 @@ struct WorkspaceRead {
 impl WorkspaceRead {
     /// Whether the runtime kinds and host health of `target` may be read.
     fn reads_runtime(&self, target: &FederatedWorkspaceTarget) -> bool {
-        self.operator
-            || self
-                .resident_scope
-                .as_ref()
-                .is_some_and(|covered| covered.contains(&target.workspace_id))
+        self.operator || self.resident_covers(target)
+    }
+
+    /// Whether the caller may call `orbit.drain.claims` on `target`.
+    fn reads_claims(&self, target: &FederatedWorkspaceTarget) -> bool {
+        self.operator || (self.resident_reads_claims && self.resident_covers(target))
+    }
+
+    fn resident_covers(&self, target: &FederatedWorkspaceTarget) -> bool {
+        self.resident_workspaces
+            .as_ref()
+            .is_some_and(|covered| covered.contains(&target.workspace_id))
     }
 
     fn read(
@@ -586,11 +602,12 @@ impl WorkspaceRead {
             runtime,
             current,
             session_context,
-            resident_scope: _,
+            resident_workspaces: _,
+            resident_reads_claims: _,
             host,
             filter,
             now,
-            operator: _,
+            operator,
             provider_read,
             workspace_deadline,
             ci_source_timeout,
@@ -638,6 +655,7 @@ impl WorkspaceRead {
             session_context,
             *provider_read,
             progress,
+            *operator,
         ) {
             Ok(candidates) => candidates,
             // Only the shared task listing fails the whole read; what was
@@ -677,6 +695,7 @@ impl WorkspaceRead {
         runtime_source::read_runtime_attention(
             &source_context,
             reads_runtime,
+            self.reads_claims(target),
             &mut candidates,
             &open_tasks,
         );
@@ -809,13 +828,13 @@ fn attention_local_workspace(runtime: &Stored) -> Result<AttentionWorkspace, Orb
 ///
 /// The runtime kinds and host health need the Operator capability, except
 /// that a live resident cycle reads them, read-only, for the workspaces in
-/// `resident_scope` (canonical workspace IDs its mandate covers). The session
-/// gains no capability: every write stays operator-only.
+/// `resident_scope` (those its mandate covers). The session gains no
+/// capability: every write stays operator-only.
 pub(crate) fn attention_query(
     runtime: &Run,
     input: Value,
     session_context: &ToolSessionContext,
-    resident_scope: Option<&BTreeSet<String>>,
+    resident_scope: Option<&ResidentAttentionScope>,
 ) -> Result<Value, OrbitError> {
     AttentionQueryExec(runtime).query_json(
         input,

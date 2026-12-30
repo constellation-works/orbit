@@ -141,14 +141,16 @@ pub(super) fn run_pre_admission_maintenance(
     );
 
     // Runs after settlement and landing, so a pull request that just landed
-    // loses its label in the same pass. Owner entries only.
+    // loses its label and cached waiting state in the same pass. Owner entries
+    // only. Refreshes the cached waiting state even when no label is set,
+    // sending no label request in that case.
     workspaces::each_workspace_in_tick(
         discovered.entries.iter(),
         deadline,
         skipped_workspaces,
         Some("sweep.approval_labels_failed"),
         (&mut *timer, SweepStep::ApprovalLabels),
-        |_, runtime| task::refresh_awaiting_approval_labels(runtime, now_utc),
+        |_, runtime| task::refresh_awaiting_approval(runtime, now_utc),
     );
 
     // Fleet notices linked to a done task in another workspace this host
