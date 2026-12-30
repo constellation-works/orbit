@@ -63,8 +63,8 @@ The common `agent_loop` fields are:
   bounds the fresh invocations an implementer that declares the typed
   `implementation_incomplete` signal may get inside its own wall-clock budget;
   `max_rounds` bounds the rounds that make no progress, and a shrinking
-  `remaining_work` earns more up to a fixed ceiling —
-  see §7.6a; only `agent_implement` declares it)
+  `remaining_work` or a new/modified task artifact earns more up to a fixed
+  ceiling — see §7.6a; only `agent_implement` declares it)
 - optional `response_correction` (`{max_rounds, min_remaining_seconds}`; bounds
   the fresh invocations a read-only activity may get to replace a reply that
   says `success` and carries `error`, or a clean ending with a missing or
@@ -1263,16 +1263,20 @@ in `task_pr_pipeline`:
   authority), with `input.implementation_continuation` carrying the round,
   `remaining_work`, the original error and the remaining budget. It refuses,
   in order, once `max_rounds` continuations have run and either the request
-  now asking did not leave strictly fewer `remaining_work` items than the one
-  before it (the first request has no predecessor, so it counts as not
-  shrinking) or `max_rounds` is already at least six (`rounds_exhausted`; a
-  request that did shrink earns another round only while `max_rounds` is below
-  six, so an exhaustive audit that clears its list in steps is not cut off
-  while its budget is unspent [ORB-37267]; a policy of six or more reports
-  even a still-shrinking chain at its own bound as `rounds_exhausted` because
-  the progress ceiling equals `max_rounds`), once `max(max_rounds, 6)`
-  continuations have run for a still-shrinking chain under a smaller policy
-  (`round_ceiling`; only a policy below six can reach it, under its own name),
+  now asking made no observable progress since the one before it — neither
+  strictly fewer `remaining_work` items nor a new or modified task artifact
+  (the first request has no predecessor, so it counts as no progress; artifact
+  snapshots are best-effort by path, byte length and SHA-256 digest when
+  `input` carries a singular task ID, falling back to `remaining_work` length
+  if unavailable) — or `max_rounds` is already at least six (`rounds_exhausted`;
+  a progressing round earns another only while `max_rounds` is below six, so an
+  exhaustive audit that clears its list in steps or persists partial artifacts
+  is not cut off while its budget is unspent [ORB-37267]; a policy of six or
+  more reports even a still-progressing chain at its own bound as
+  `rounds_exhausted` because the progress ceiling equals `max_rounds`), once
+  `max(max_rounds, 6)` continuations have run for a still-progressing chain
+  under a smaller policy (`round_ceiling`; only a policy below six can reach
+  it, under its own name),
   when less than
   `min_remaining_seconds` of the activity's original wall-clock budget is
   unspent (each continuation's timeout is that remainder; build-admission

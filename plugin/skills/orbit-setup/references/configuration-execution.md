@@ -35,9 +35,10 @@ The override resolves once per activity step: implementation continuations
 and response corrections consume the remaining budget, not a fresh one.
 
 An implementer that declares unfinished work gets at most two fresh sessions
-while its `remaining_work` list does not shrink. A session that leaves strictly
-fewer items than the one before it earns another, up to six in all. Each starts
-only while 15 minutes of the budget remain.
+while it makes no observable progress. A session that leaves strictly fewer
+`remaining_work` items than the one before it, or adds or modifies a task
+artifact, earns another, up to six in all. Each starts only while 15 minutes
+of the budget remain.
 
 The step output's `incomplete_continuation` records `rounds`, `max_rounds`,
 `max_progress_rounds` and the `refusal`: `rounds_exhausted`, `round_ceiling`,

@@ -25,6 +25,9 @@ const MISSING_PARTIAL: &str = r#"{"schemaVersion":1,"status":"failed","result":{
 struct ContinuationHost {
     cli: ScriptHost,
     terminal: bool,
+    task_unavailable: bool,
+    artifacts_dir: PathBuf,
+    artifact_error: bool,
 }
 
 impl_test_host! {
@@ -52,6 +55,9 @@ impl_test_host! {
             _step_id: &str,
             _input: &Value,
         ) -> Result<Option<Value>, DispatchError> {
+            if self.task_unavailable {
+                return Ok(None);
+            }
             Ok(Some(json!({
                 "id": "fixture-task",
                 "title": "Fixture",
@@ -75,7 +81,37 @@ impl_test_host! {
 
 impl_test_host! { impl RuntimeHostRunSettings for ContinuationHost {} }
 
-impl_test_host! { impl RunLifecycle for ContinuationHost {} }
+impl_test_host! {
+    impl RunLifecycle for ContinuationHost {
+        fn get_task_artifacts(
+            &self,
+            _task_id: &str,
+        ) -> Result<Vec<orbit_types::task::TaskArtifact>, orbit_common::OrbitError> {
+            if self.artifact_error {
+                return Err(orbit_common::OrbitError::Io(
+                    "simulated artifact lookup failure".to_string(),
+                ));
+            }
+            if !self.artifacts_dir.exists() {
+                return Ok(Vec::new());
+            }
+            let mut entries = fs::read_dir(&self.artifacts_dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.is_file())
+                .collect::<Vec<_>>();
+            entries.sort();
+            Ok(entries
+                .into_iter()
+                .map(|path| {
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    let bytes = fs::read(&path).unwrap();
+                    orbit_types::task::TaskArtifact::from_bytes(name, bytes)
+                })
+                .collect())
+        }
+    }
+}
 
 impl_test_host! {
     impl Recovery for ContinuationHost {
@@ -108,10 +144,15 @@ impl Fixture {
     /// A scripted implementer: invocation 1 writes a partial edit and prints
     /// `first`; each later invocation prints `later` (a shell fragment).
     fn new(first: &str, later: &str) -> Self {
+        Self::new_with_first_action("", first, later)
+    }
+
+    fn new_with_first_action(first_action: &str, first: &str, later: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let state = temp.path();
         let worktree = state.join("worktree");
         fs::create_dir_all(&worktree).unwrap();
+        fs::create_dir_all(state.join("artifacts")).unwrap();
         git(&worktree, &["init", "-q"]);
         fs::write(worktree.join("feature.txt"), "base\n").unwrap();
         git(&worktree, &["add", "feature.txt"]);
@@ -137,6 +178,7 @@ impl Fixture {
              cat > \"$state/prompt-$n\"\n\
              if [ \"$n\" = 1 ]; then\n\
              echo partial >> \"$state/worktree/feature.txt\"\n\
+             {first_action}\n\
              echo '{first}'\n\
              else\n\
              {later}\n\
@@ -184,11 +226,24 @@ impl Fixture {
         policy: Option<IncompleteContinuationPolicy>,
         terminal: bool,
     ) -> orbit_engine::DispatchOutcome {
+        self.dispatch_with_options(policy, terminal, false, false)
+    }
+
+    fn dispatch_with_options(
+        &self,
+        policy: Option<IncompleteContinuationPolicy>,
+        terminal: bool,
+        task_unavailable: bool,
+        artifact_error: bool,
+    ) -> orbit_engine::DispatchOutcome {
         let run_id = "incomplete-continuation";
         let (writer, _store) = build_writer(self.temp.path(), run_id).unwrap();
         let host = ContinuationHost {
             cli: ScriptHost::new(self._fake.cli_path()),
             terminal,
+            task_unavailable,
+            artifacts_dir: self.temp.path().join("artifacts"),
+            artifact_error,
         };
         let mut spec = cli_agent_loop_spec(None);
         spec.wall_clock_timeout_seconds = 30;
@@ -652,5 +707,186 @@ fn a_failed_provider_exit_is_not_a_continuation_request() {
             .contains("exited with code 3"),
         "{:?}",
         outcome.message
+    );
+}
+
+#[test]
+fn constant_remaining_work_with_new_artifacts_continues_past_max_rounds() {
+    let constant = incomplete_with(3);
+    let later = format!(
+        "case \"$n\" in\n\
+         2) echo 'round 2' > \"$state/artifacts/cont-1.json\"; echo '{constant}';;\n\
+         3) echo 'round 3' > \"$state/artifacts/cont-2.json\"; echo '{constant}';;\n\
+         *) echo 'round 4' > \"$state/artifacts/cont-3.json\"; {finish};;\n\
+         esac",
+        finish = finish_from_partial()
+    );
+    let fixture = Fixture::new_with_first_action(
+        "echo 'round 1' > \"$state/artifacts/partial.json\"",
+        &constant,
+        &later,
+    );
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(outcome.success, "{:?}", outcome.message);
+    assert_eq!(fixture.invocations(), 4, "three continuations");
+    assert_eq!(fixture.feature(), "base\npartial\nfinished\n");
+    assert_eq!(
+        outcome.output["incomplete_continuation"],
+        json!({
+            "rounds": 3,
+            "max_rounds": 2,
+            "max_progress_rounds": 6,
+            "refusal": Value::Null
+        })
+    );
+    assert_eq!(
+        fixture.git_state(),
+        ("1".to_string(), "M feature.txt".to_string()),
+        "nothing was committed between rounds"
+    );
+}
+
+#[test]
+fn constant_remaining_work_with_updated_artifact_continues_past_max_rounds() {
+    let constant = incomplete_with(3);
+    // Every update keeps the same path and byte length so progress must come
+    // from the content digest.
+    let later = format!(
+        "case \"$n\" in\n\
+         2) printf '{{\"round\":2}}' > \"$state/artifacts/progress.json\"; echo '{constant}';;\n\
+         3) printf '{{\"round\":3}}' > \"$state/artifacts/progress.json\"; echo '{constant}';;\n\
+         *) {finish};;\n\
+         esac",
+        finish = finish_from_partial()
+    );
+    let fixture = Fixture::new_with_first_action(
+        "printf '{\"round\":1}' > \"$state/artifacts/progress.json\"",
+        &constant,
+        &later,
+    );
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(outcome.success, "{:?}", outcome.message);
+    assert_eq!(fixture.invocations(), 4, "three continuations");
+    assert_eq!(fixture.feature(), "base\npartial\nfinished\n");
+    assert_eq!(
+        outcome.output["incomplete_continuation"],
+        json!({
+            "rounds": 3,
+            "max_rounds": 2,
+            "max_progress_rounds": 6,
+            "refusal": Value::Null
+        })
+    );
+}
+
+#[test]
+fn constant_remaining_work_without_artifact_changes_stops_at_max_rounds() {
+    let constant = incomplete_with(3);
+    let fixture = Fixture::new_with_first_action(
+        "echo 'round 1' > \"$state/artifacts/partial.json\"",
+        &constant,
+        &format!("echo '{constant}'"),
+    );
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(!outcome.success, "unfinished work earns no success");
+    assert_eq!(fixture.invocations(), 3, "two continuations, then stop");
+    let message = outcome.message.as_deref().unwrap();
+    assert!(
+        message.contains(
+            "after 2 implementation continuation(s) (continuation refused: rounds_exhausted)"
+        ),
+        "{message}"
+    );
+    assert_eq!(
+        outcome.output["incomplete_continuation"]["refusal"],
+        "rounds_exhausted"
+    );
+    assert_eq!(fixture.feature(), "base\npartial\n");
+    assert_eq!(fixture.git_state().0, "1", "nothing was committed");
+}
+
+#[test]
+fn the_round_ceiling_stops_an_artifact_progressing_chain_under_its_own_name() {
+    let constant = incomplete_with(3);
+    let later = format!("echo \"round $n\" > \"$state/artifacts/part-$n.json\"; echo '{constant}'");
+    let fixture = Fixture::new_with_first_action(
+        "echo 'round 1' > \"$state/artifacts/part-1.json\"",
+        &constant,
+        &later,
+    );
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(!outcome.success, "unfinished work earns no success");
+    assert_eq!(fixture.invocations(), 7, "six continuations, then stop");
+    let message = outcome.message.as_deref().unwrap();
+    assert!(
+        message.contains(
+            "after 6 implementation continuation(s) (continuation refused: round_ceiling)"
+        ),
+        "{message}"
+    );
+    assert_eq!(
+        outcome.output["incomplete_continuation"],
+        json!({
+            "rounds": 6,
+            "max_rounds": 2,
+            "max_progress_rounds": 6,
+            "refusal": "round_ceiling"
+        })
+    );
+    assert_eq!(fixture.feature(), "base\npartial\n");
+    assert_eq!(fixture.git_state().0, "1", "nothing was committed");
+}
+
+#[test]
+fn an_unavailable_task_refuses_continuation() {
+    let fixture = Fixture::new(INCOMPLETE, &finish_from_partial());
+    let outcome = fixture.dispatch_with_options(admitted(2), false, true, false);
+
+    assert!(!outcome.success);
+    assert_eq!(fixture.invocations(), 1);
+    assert_eq!(
+        outcome.output["incomplete_continuation"]["refusal"],
+        "task_unavailable"
+    );
+    assert_eq!(fixture.feature(), "base\npartial\n");
+}
+
+#[test]
+fn artifact_lookup_failure_falls_back_to_remaining_work_progress() {
+    // Even with new artifacts written every round, a failed artifact lookup
+    // falls back to `remaining_work` length without becoming `task_unavailable`.
+    let constant = incomplete_with(3);
+    let constant_later =
+        format!("echo \"round $n\" > \"$state/artifacts/part-$n.json\"; echo '{constant}'");
+    let constant_fixture = Fixture::new_with_first_action(
+        "echo 'round 1' > \"$state/artifacts/part-1.json\"",
+        &constant,
+        &constant_later,
+    );
+    let constant_outcome = constant_fixture.dispatch_with_options(admitted(2), false, false, true);
+
+    assert!(!constant_outcome.success);
+    assert_eq!(constant_fixture.invocations(), 3);
+    assert_eq!(
+        constant_outcome.output["incomplete_continuation"]["refusal"],
+        "rounds_exhausted"
+    );
+
+    let shrinking_fixture = Fixture::new(
+        &incomplete_with(3),
+        &scripted_replies(&[incomplete_with(2), incomplete_with(1)]),
+    );
+    let shrinking_outcome =
+        shrinking_fixture.dispatch_with_options(admitted(2), false, false, true);
+
+    assert!(shrinking_outcome.success, "{:?}", shrinking_outcome.message);
+    assert_eq!(shrinking_fixture.invocations(), 4);
+    assert_eq!(
+        shrinking_outcome.output["incomplete_continuation"]["rounds"],
+        3
     );
 }
