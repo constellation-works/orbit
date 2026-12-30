@@ -21,28 +21,12 @@ pub(in crate::app::task) fn reopen_from_dashboard(
     actor: &str,
 ) -> Result<Value, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    task::with_task_write_locked(rt.stored(), id, || {
+    dashboard_close_at(rt.stored(), id)?;
+    let tasks = rt.stored().stores().tasks();
+    tasks.with_registered_dependent_write_lock(id, |dependents| {
         super::ensure_task_not_closing(rt.stored(), id)?;
-        let current = task::get_task(rt.stored(), id)?;
-        let history = task::get_task_history(rt.stored(), id)?;
-        let Some(closed) =
-            standing_dashboard_close(&history).filter(|_| current.status == TaskStatus::Done)
-        else {
-            return Err(OrbitError::InvalidInput(
-                if current.status == TaskStatus::Done && ended_claim(&history) {
-                    format!(
-                        "Task {id} cannot be reopened: its close also ended a worker's claim, and \
-                         that cannot be taken back. File a new task for what is still missing."
-                    )
-                } else {
-                    format!(
-                        "Task {id} cannot be reopened: only the operator's own close on the \
-                         dashboard can be taken back, while it is the task's latest change."
-                    )
-                },
-            ));
-        };
-        if let Some(dependent) = started_dependent(rt.stored(), id, closed.at)? {
+        let closed_at = dashboard_close_at(rt.stored(), id)?;
+        if let Some(dependent) = started_dependent(dependents, closed_at) {
             return Err(OrbitError::InvalidInput(format!(
                 "Task {id} cannot be reopened: task {dependent} depends on it and has started \
                  since. File a new task for what is still missing."
@@ -62,6 +46,30 @@ pub(in crate::app::task) fn reopen_from_dashboard(
     })
 }
 
+/// Check the close before scanning and again under the task write lock.
+fn dashboard_close_at(rt: &Stored, id: &str) -> Result<DateTime<Utc>, OrbitError> {
+    let current = task::get_task(rt, id)?;
+    let history = task::get_task_history(rt, id)?;
+    let Some(closed) =
+        standing_dashboard_close(&history).filter(|_| current.status == TaskStatus::Done)
+    else {
+        return Err(OrbitError::InvalidInput(
+            if current.status == TaskStatus::Done && ended_claim(&history) {
+                format!(
+                    "Task {id} cannot be reopened: its close also ended a worker's claim, and \
+                     that cannot be taken back. File a new task for what is still missing."
+                )
+            } else {
+                format!(
+                    "Task {id} cannot be reopened: only the operator's own close on the \
+                     dashboard can be taken back, while it is the task's latest change."
+                )
+            },
+        ));
+    };
+    Ok(closed.at)
+}
+
 /// Whether the newest status change also ended a worker's claim.
 fn ended_claim(history: &[TaskHistoryEntry]) -> bool {
     history
@@ -71,23 +79,17 @@ fn ended_claim(history: &[TaskHistoryEntry]) -> bool {
         .is_some_and(|(event, _)| event == CLAIM_REVOKED_EVENT)
 }
 
-/// A task in any workspace registered on this machine that depends on `id`
-/// and entered work after `closed`. Fails closed if a dependent's workspace
-/// bundle cannot be read.
+/// The first dependent whose canonical history records a start since the close.
 fn started_dependent(
-    rt: &Stored,
-    id: &str,
+    dependents: Vec<(String, Vec<TaskHistoryEntry>)>,
     closed: DateTime<Utc>,
-) -> Result<Option<String>, OrbitError> {
-    let tasks = rt.stores().tasks();
-    for dependent in tasks.registered_dependent_ids(id)? {
-        if let Some(history) = tasks.registered_task_history(&dependent)?
-            && history.iter().any(|entry| starts_work_after(entry, closed))
-        {
-            return Ok(Some(dependent));
-        }
-    }
-    Ok(None)
+) -> Option<String> {
+    dependents.into_iter().find_map(|(id, history)| {
+        history
+            .iter()
+            .any(|entry| starts_work_after(entry, closed))
+            .then_some(id)
+    })
 }
 
 fn starts_work_after(entry: &TaskHistoryEntry, closed: DateTime<Utc>) -> bool {

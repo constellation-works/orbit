@@ -47,7 +47,7 @@ pub use error::{
     SourceRepairReaderText, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
     TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
     UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
-    is_lock_busy_message, json_rpc_peer_request_response, not_found_guidance,
+    is_lock_busy_message, is_usable_reset, json_rpc_peer_request_response, not_found_guidance,
     source_repair_reader_text,
 };
 pub use model::pricing::derive_cost_usd;

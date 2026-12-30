@@ -45,6 +45,7 @@ fi
 case "$1 ${2:-} ${4:-}" in
     'api repos/{owner}/{repo}/pulls/42 PATCH')
         echo "PATCH $2" >> "$forge/calls"
+        if [ -s "$forge/edit-failure" ]; then cat "$forge/edit-failure" >&2; exit 1; fi
         if [ -f "$forge/edit-failure" ]; then echo 'gh: Forbidden (HTTP 403)' >&2; exit 1; fi
         [ "$3 $5 $6" = '--method --silent --raw-field' ] || exit 2
         printf '%s' "${7#body=}" > "$forge/pr-body"
@@ -349,6 +350,10 @@ status() {
     fi
 }
 create() {
+    if [ -f "$forge/pr-create-failure" ]; then
+        cat "$forge/pr-create-failure" >&2
+        exit 1
+    fi
     attempt=$(awk '$0 == "pr create" { n++ } END { print n }' "$forge/calls")
     outcome=success
     if [ -f "$forge/create-outcomes" ]; then
@@ -885,6 +890,7 @@ case "$1 ${2:-}" in
         fi ;;
     "pr create") create "$@" ;;
     "pr ready")
+        if [ -s "$forge/ready-failure" ]; then cat "$forge/ready-failure" >&2; exit 1; fi
         if [ -f "$forge/ready-failure" ]; then echo 'HTTP 403: forbidden' >&2; exit 1; fi
         rm "$forge/pr-draft"
         echo Ready ;;

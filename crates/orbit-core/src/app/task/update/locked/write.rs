@@ -1,26 +1,21 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
 use orbit_common::security::redaction::redact_all;
-use orbit_types::identity::{RecordActorKind, normalize_attribution_label};
+use orbit_types::identity::normalize_attribution_label;
 use orbit_types::task::{
     ArtifactWriter, CANDIDATE_DISCARDED_EVENT, CREW_ASSIGNED_EVENT, CrewAssignmentState,
     CrewSource, FINAL_RECOVERY_DECIDED_EVENT, FINDING_ACCEPTANCE_EVENT,
-    GRANTED_TOOLS_CHANGED_EVENT, RecordedCrewAssignment, RecordedFinalRecovery, Task, TaskDecision,
+    GRANTED_TOOLS_CHANGED_EVENT, RecordedCrewAssignment, RecordedFinalRecovery, TaskDecision,
     TaskHistoryEntry, TaskStatus, canonical_artifact_path, granted_tools_change_note,
 };
-use orbit_types::workflow::{
-    RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, SHORTFALL_ACCEPTED_EVENT, SOURCE_REPAIR_KEY,
-    SOURCE_REPAIR_LINKED, SourceRepairLink,
-};
-use serde_json::Value;
+use orbit_types::workflow::SHORTFALL_ACCEPTED_EVENT;
 
-use super::artifacts::admit_task_artifact;
-use super::entry::{
-    AppliedTaskUpdate, LockedTaskUpdate, StatusAuthority, TaskFieldWriter, TaskUpdateContext,
-    task_field_writer,
+use super::admission::{
+    ensure_seat_admitted, human_crew_close_refusal, live_source_repair_owned_by,
+    refuse_operator_only_write,
 };
+use super::apply::ForgeObservations;
 use crate::app::port::TaskAutomation;
-use crate::app::port::TaskJob;
 use crate::app::port::TaskResident;
 use crate::app::port::TaskReview;
 use crate::app::task;
@@ -37,365 +32,22 @@ use crate::app::task::transition::{
     ensure_status_change_not_run_owned, refuse_resident_comment_in_transition,
     run_ownership_recovery_for_caller,
 };
-use crate::app::task::update::hold_notice::claimed_hold_refusal;
-use crate::app::task::what_landed::{TaskLanding, admit_done, observe_for_done};
+use crate::app::task::update::artifacts::admit_task_artifact;
+use crate::app::task::update::entry::{
+    LockedTaskUpdate, StatusAuthority, TaskFieldWriter, TaskUpdateContext, task_field_writer,
+};
+use crate::app::task::update::field::validate_and_normalize_task_field_edits;
+use crate::app::task::update::publication_preview;
+use crate::app::task::what_landed::admit_done;
 use crate::app::task::{
     ClaimAdmittedEffect, SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort,
-    TaskRecordUpdateParams, TaskRecords, TaskResidentPort, TaskReviewPort, TaskRunReadPort,
-    TaskUpdateParams, assemble_task_attribution, build_task_comments,
-    describe_optional_field_value,
+    TaskRecordUpdateParams, TaskRecords, TaskResidentPort, TaskReviewPort, TaskUpdateParams,
+    assemble_task_attribution, build_task_comments, describe_optional_field_value,
 };
 use crate::runtime::Run;
 use crate::runtime::context::trusted_write_identity;
 
-/// What an update read from the forge before it took the task lock.
-#[derive(Default)]
-pub(super) struct ForgeObservations {
-    manual_delivery: Option<task::ObservedManualDelivery>,
-    landing: Option<TaskLanding>,
-    asks_landing: bool,
-}
-
-/// Post-lock side effects of a task update: lexical search indexing,
-/// cascading resolves bookkeeping, and pull-request closure on terminal or
-/// requeue transitions.
-#[must_use = "a task update's deferred effects must run after the caller's task lock"]
-pub(crate) struct DeferredTaskUpdateEffects {
-    previous_status: TaskStatus,
-    task: Task,
-    status_note: Option<String>,
-    attributed_requeue: bool,
-    discarded: bool,
-    needs_search_index: bool,
-}
-
-/// Run the side effects a task update deferred until its caller released the
-/// task's write lock and partition commit boundary.
-pub(crate) fn run_deferred_task_update_effects(rt: &Run, effects: DeferredTaskUpdateEffects) {
-    let DeferredTaskUpdateEffects {
-        previous_status,
-        task: updated,
-        status_note,
-        attributed_requeue,
-        discarded,
-        needs_search_index,
-    } = effects;
-    // Search indexing (and any lock-busy clock probe) runs outside the task
-    // bundle lock, seat admission, and task-commit boundary so SQLite
-    // contention or native clock-manager probes never stall same-partition
-    // admissions.
-    if needs_search_index {
-        rt.stored().stores().task_records().index_task(&updated);
-    }
-    // Cascading friction/task resolution touches *other* records, so it
-    // stays outside this task's lock.
-    task::record_resolves_side_effects(rt, previous_status, &updated);
-    // So does the forge round trip that closes the task's PRs.
-    task::close_task_prs_after_transition(
-        rt.host(),
-        previous_status,
-        &updated,
-        status_note.as_deref(),
-    );
-    if attributed_requeue {
-        task::close_task_prs_after_requeue(
-            rt.host(),
-            previous_status,
-            &updated,
-            status_note.as_deref(),
-            discarded,
-            false,
-        );
-    }
-}
-
-/// Apply an update, holding the task's write lock across the whole
-/// read-modify-write.
-///
-/// ORB-10988: the body below reads the task, derives history entries and
-/// status-transition validity from that snapshot, and only then writes. The
-/// store locks each write, but not the read that decided it — so two
-/// concurrent updates to the same task each validated against the same
-/// pre-state and the later write silently discarded the earlier one. The
-/// lock is re-entrant per thread, so the store's own per-write locking
-/// still holds underneath this one.
-pub(super) fn update_task_with_context(
-    rt: &Run,
-    id: &str,
-    params: TaskUpdateParams,
-    context: TaskUpdateContext,
-) -> Result<Task, OrbitError> {
-    Ok(update_task_applied(rt, id, params, context)?.task)
-}
-
-/// [`update_task_with_context`], also returning the post-write row
-/// when the write did not change status or attach evidence, and the
-/// warnings of a write that approved a proposal.
-pub(super) fn update_task_applied(
-    rt: &Run,
-    id: &str,
-    params: TaskUpdateParams,
-    context: TaskUpdateContext,
-) -> Result<AppliedTaskUpdate, OrbitError> {
-    let (applied, effects) = update_task_applied_deferring_effects(rt, id, params, context)?;
-    run_deferred_task_update_effects(rt, effects);
-    Ok(applied)
-}
-
-/// [`update_task_applied`], returning post-lock side effects (resolves and PR
-/// closure) to its caller so a caller holding an outer task write lock can run
-/// them only after releasing that lock.
-pub(super) fn update_task_applied_deferring_effects(
-    rt: &Run,
-    id: &str,
-    params: TaskUpdateParams,
-    context: TaskUpdateContext,
-) -> Result<(AppliedTaskUpdate, DeferredTaskUpdateEffects), OrbitError> {
-    // An operator's or agent's own move back to backlog or someday may
-    // also close the task's undelivered PRs; Orbit's own holds and
-    // requeues keep them for the run that continues the candidate.
-    let attributed_requeue = matches!(
-        context.status_authority,
-        StatusAuthority::Lifecycle | StatusAuthority::Forced
-    ) && !context.system_writer;
-    let discarded = params.discard_candidate;
-    // A manual delivery link reads the forge before the task lock.
-    let manual_delivery = (params.manual_delivery.as_ref())
-        .map(|bind| {
-            task::ensure_link_update_keeps_its_terms(id, &params)?;
-            task::observe_manual_delivery(rt, id, bind)
-        })
-        .transpose()?;
-    // So does the check of what landed. A resident's accepted shortfall was
-    // admitted by an audit that proved the landed commit.
-    let asks_landing = context.asks_landing && params.shortfall_acceptance.is_none();
-    let landing = if asks_landing {
-        match context.observed_landing.clone() {
-            Some(observed) => observed,
-            None => observe_for_done(rt, id, params.status)?,
-        }
-    } else {
-        None
-    };
-    let forge = ForgeObservations {
-        manual_delivery,
-        landing,
-        asks_landing,
-    };
-    let mut provenance = task::current_task_write_provenance().unwrap_or_default();
-    if provenance.actor.is_none() {
-        let actor = match context.calling_run_id.as_deref() {
-            Some(run_id) => rt.host().automated_record_actor(Some(run_id)),
-            None => rt.host().local_record_actor(),
-        };
-        if actor.job_run_id.is_some()
-            || (context.calling_run_id.is_none()
-                && context.actor_override.is_none()
-                && context.agent.is_none()
-                && context.model.is_none()
-                && !context.system_writer
-                && (actor.actor_kind == RecordActorKind::Human
-                    || actor.actor_kind == RecordActorKind::Routine
-                    || actor.os_user.is_some()))
-        {
-            provenance.actor = Some(Box::new(actor));
-        }
-    }
-    // [ORB-16723, ORB-40870] An operator's comment-only update (including a
-    // post-deploy measurement record under a `handed_off` claim) may land under
-    // an execution claim. Its lock admits the claim; the write itself is
-    // re-classified below and by the store, which refuses anything more.
-    // Setting or releasing the hold alone is admitted the same way: a held
-    // delivery would otherwise merge, or wait for a release nobody can give.
-    let changes_hold = params.hold.is_some();
-    let claim_admitted = context.operator_decision_authority
-        && !context.system_writer
-        && context.agent.is_none()
-        && context.model.is_none()
-        && !agent_context_declared(&orbit_common::Env::capture())
-        && params.claim_admitted_effect().is_some();
-    // A write that can publish a live mandate takes the seat admission
-    // boundary before the task lock: the seat check scans other tasks'
-    // bundles, which must never happen while waiting on a writer that holds
-    // one of them and waits on this one.
-    let needs_seat_admission = may_publish_live_mandate(&params, || {
-        task::get_task(rt.stored(), id)
-            .map(|task| task.tags.iter().any(|tag| tag == RESIDENT_TAG))
-            .unwrap_or(true)
-    });
-    let write = move || {
-        task::with_task_write_provenance(provenance, || {
-            if claim_admitted {
-                task::with_task_comment_write_locked(rt.stored(), id, || {
-                    update_task_locked(rt, id, params, context, forge)
-                })
-            } else {
-                task::with_task_write_locked(rt.stored(), id, || {
-                    update_task_locked(rt, id, params, context, forge)
-                })
-            }
-        })
-    };
-    let locked = if needs_seat_admission {
-        let mut write = Some(write);
-        let mut output = None;
-        TaskResident(rt).with_seat_admission(&mut || {
-            if let Some(write) = write.take() {
-                output = Some(write()?);
-            }
-            Ok(())
-        })?;
-        output.ok_or_else(|| {
-            OrbitError::Execution("seat admission did not run the task update".into())
-        })?
-    } else {
-        write().map_err(|error| {
-            if changes_hold {
-                claimed_hold_refusal(rt.stored(), id, error)
-            } else {
-                error
-            }
-        })?
-    };
-    let LockedTaskUpdate {
-        task: updated,
-        row,
-        previous_status,
-        status_note,
-        approval_warnings,
-        needs_search_index,
-    } = locked;
-
-    // A status change can append history after this lock (resolves, pull
-    // request closure). Keep the in-memory row only while that cannot
-    // have happened, so a full response does not serve a stale sidecar.
-    let row = if previous_status == updated.status {
-        row
-    } else {
-        None
-    };
-    let effects = DeferredTaskUpdateEffects {
-        previous_status,
-        task: updated.clone(),
-        status_note,
-        attributed_requeue,
-        discarded,
-        needs_search_index,
-    };
-    Ok((
-        AppliedTaskUpdate {
-            task: updated,
-            row,
-            approval_warnings,
-        },
-        effects,
-    ))
-}
-
-/// Whether `params` may reach the seat check in [`update_task_locked`]: a
-/// mandate artifact upsert, or a tag or status write on a task that is or
-/// becomes `resident`. A move to `review` or a terminal status never reaches
-/// the seat check, so it takes no admission (a handoff settles under the
-/// assignment's lock, which the keeper's scan waits on). A superset by design;
-/// the locked check itself refuses a write this misjudged rather than waiting
-/// on the boundary.
-pub(crate) fn may_publish_live_mandate(
-    params: &TaskUpdateParams,
-    stored_task_is_resident: impl FnOnce() -> bool,
-) -> bool {
-    let mandate_upsert = params.upsert_artifacts.iter().any(|artifact| {
-        canonical_artifact_path(&artifact.path).ok().as_deref() == Some(RESIDENT_MANDATE_ARTIFACT)
-    });
-    if !mandate_upsert && params.tags.is_none() && params.status.is_none() {
-        return false;
-    }
-    if params
-        .status
-        .is_some_and(|status| status == TaskStatus::Review || status.is_terminal())
-    {
-        return false;
-    }
-    match params.tags.as_ref() {
-        Some(tags) => orbit_types::task::normalize_task_tags(tags.clone())
-            .iter()
-            .any(|tag| tag == RESIDENT_TAG),
-        None => stored_task_is_resident(),
-    }
-}
-
-/// Refuse a write that would leave `task` a live seated mandate while its
-/// seat already has another. Runs under the seat admission boundary that
-/// [`may_publish_live_mandate`] asks for; a mandate upsert is checked by its
-/// new bytes, a tag or status write by the stored mandate. Shared by the
-/// ordinary update and the guarded start, so neither can publish a second
-/// live mandate the other would refuse.
-pub(crate) fn ensure_seat_admitted(
-    resident: &dyn TaskResidentPort,
-    id: &str,
-    task: &Task,
-    params: &TaskUpdateParams,
-) -> Result<(), OrbitError> {
-    let resident_after_write = match params.tags.as_ref() {
-        Some(tags) => orbit_types::task::normalize_task_tags(tags.clone())
-            .iter()
-            .any(|tag| tag == RESIDENT_TAG),
-        None => task.tags.iter().any(|tag| tag == RESIDENT_TAG),
-    };
-    let status_after_write = params.status.unwrap_or(task.status);
-    if !resident_after_write
-        || status_after_write.is_terminal()
-        || status_after_write == TaskStatus::Review
-    {
-        return Ok(());
-    }
-    if let Some(artifact) = params.upsert_artifacts.iter().rev().find(|artifact| {
-        canonical_artifact_path(&artifact.path).ok().as_deref() == Some(RESIDENT_MANDATE_ARTIFACT)
-    }) {
-        resident.ensure_seat_mandate_bytes_allowed(id, &artifact.content)
-    } else if params.tags.is_some() || params.status.is_some() {
-        resident.ensure_stored_seat_mandate_allowed(id)
-    } else {
-        Ok(())
-    }
-}
-
-/// The refusal of a move to `done` of a human `crew`'s task by a caller that
-/// is not an operator.
-pub(in crate::app::task) fn human_crew_close_refusal(id: &str, crew: &str) -> OrbitError {
-    OrbitError::PolicyDenied(format!(
-        "task {id} is assigned to human crew '{crew}': only an operator may move it to done"
-    ))
-}
-
-/// Hold a forced status and a discarded candidate to an operator, whichever
-/// entry point asks for them.
-///
-/// Each is judged by the caller its entry point resolved, not by what this
-/// process's environment declares: a dashboard's operator session outranks the
-/// shell its server was started from. An answered decision may discard too, and
-/// Orbit may apply one it answered itself, so a discard needs its entry point's
-/// authority and no more.
-fn refuse_operator_only_write(
-    id: &str,
-    unproven_force: bool,
-    unproven_discard: bool,
-) -> Result<(), OrbitError> {
-    let act = if unproven_force {
-        "force a status change on"
-    } else if unproven_discard {
-        "discard the preserved candidate of"
-    } else {
-        return Ok(());
-    };
-    Err(OrbitError::CapabilityDenied(format!(
-        "only an operator can {act} task {id}, so nothing was written. Run `orbit task update` \
-         from the operator's own terminal without naming an agent or a model, set \
-         `ORBIT_OPERATOR=1` to act as the operator, or use a dashboard started with \
-         `orbit web serve --operator`. An agent asks the operator and does not set the override"
-    )))
-}
-
-pub(super) fn update_task_locked(
+pub(in crate::app::task::update) fn update_task_locked(
     rt: &Run,
     id: &str,
     mut params: TaskUpdateParams,
@@ -602,8 +254,7 @@ pub(super) fn update_task_locked(
     // Only the caller's own replacement counts: normalization may write
     // back a re-canonicalized stored list for an unrelated edit.
     let explicit_context_files = params.context_files.is_some();
-    let validated =
-        super::field::validate_and_normalize_task_field_edits(rt, id, &task, params, writer)?;
+    let validated = validate_and_normalize_task_field_edits(rt, id, &task, params, writer)?;
     let crew_assignment = validated.crew_assignment;
     let crew_source = validated.crew_source;
     let crew_redraw_history = validated.crew_redraw_history;
@@ -661,7 +312,7 @@ pub(super) fn update_task_locked(
         match authenticated_backlog_preservation {
             Some(pre_authenticated) => pre_authenticated,
             None => {
-                let preview = super::publication_preview(&task, &params, &crew_source);
+                let preview = publication_preview(&task, &params, &crew_source);
                 task::authenticate_published_backlog_return(rt, &preview)?
             }
         }
@@ -999,41 +650,4 @@ pub(super) fn update_task_locked(
         approval_warnings,
         needs_search_index: has_changes,
     })
-}
-
-/// Whether `owner` is the live source-repair run this task's history
-/// links to it [ORB-21019].
-///
-/// Read under the task's write lock from the run store and the system
-/// `source_repair_linked` history entry; request input and actor labels
-/// contribute nothing. A run that is terminal, carries no source-repair
-/// admission for this task, or was never linked by the system is not one.
-fn live_source_repair_owned_by(rt: &Run, task: &Task, owner: &str) -> Result<bool, OrbitError> {
-    let Some(run) = TaskJob(rt).stored_job_run(owner)? else {
-        return Ok(false);
-    };
-    if run.state.is_terminal() {
-        return Ok(false);
-    }
-    let Some(admission) = run
-        .input
-        .as_ref()
-        .and_then(|input| input.get(SOURCE_REPAIR_KEY))
-    else {
-        return Ok(false);
-    };
-    let Some(request_key) = admission.get("request_key").and_then(Value::as_str) else {
-        return Ok(false);
-    };
-    if admission["binding"]["task_id"].as_str() != Some(task.id.as_str()) {
-        return Ok(false);
-    }
-    Ok(task::get_task_history(rt.stored(), &task.id)?
-        .iter()
-        .any(|entry| {
-            entry.event == SOURCE_REPAIR_LINKED
-                && entry.by == SYSTEM_ACTOR_LABEL
-                && SourceRepairLink::from_history_entry(entry)
-                    .is_ok_and(|link| link.run_id == owner && link.request_key == request_key)
-        }))
 }

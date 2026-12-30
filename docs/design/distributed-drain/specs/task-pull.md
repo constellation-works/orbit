@@ -963,6 +963,13 @@ transport, and `orbit run auto --pull <selector>` runs the refill loop as the
 receipt for closes as `Refused` (a new terminal phase that releases its slot);
 see the caller-side implementation status in design §3.
 
+A settlement can carry a list of completed leaf invocations for usage
+attribution. The owner retains up to 256 readable entries. An unreadable entry
+or an entry with an execution crew name longer than 200 bytes is skipped.
+When the owner drops such entries, the settlement answer includes
+`dropped_invocations` with each entry's zero-based `index`, diagnostic `kind`,
+and `field`. The owner logs the same diagnostic without the reported value.
+
 ## Task References
 
 - [ORB-12488] — authored this design folder.

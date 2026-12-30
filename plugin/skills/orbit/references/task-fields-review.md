@@ -70,6 +70,11 @@ approves nothing.
 
 ### Hand-delivered completion
 
+Setting `complete` needs operator authority: only an operator-authorized
+session may complete reviewed work that way. An agent instead raises
+`orbit.task.update` (with `status: "done"`) as an `orbit` act with
+`orbit.decision` (`action: "raise"`) for the operator to approve.
+
 When a change was delivered by hand and no artifact holds its evidence:
 
 1. If the task is `blocked` by a run whose uncommitted candidate may be

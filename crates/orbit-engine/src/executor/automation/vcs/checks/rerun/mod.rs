@@ -12,9 +12,11 @@ mod send;
 mod step;
 mod unreadable_log;
 
-pub(super) use classification::request_classification_rerun;
 pub(in crate::executor::automation::vcs) use classification::{
     RerunLanding, request_no_edit_repair_rerun,
+};
+pub(super) use classification::{
+    pending_classification_send_failure, request_classification_rerun,
 };
 pub(in crate::executor::automation::vcs) use plan::{CiRerunPlanInputs, plan_ci_rerun};
 pub(super) use send::infrastructure_backoff;

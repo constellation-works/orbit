@@ -173,11 +173,12 @@ pub enum DispatchError {
         message: String,
     },
 
-    /// A local GraphQL quota refusal of the delivery PR lookup.
+    /// A GitHub quota refusal inside `pr_open` with a known reset.
     #[error("deterministic action `pr_open` failed: execution failed: {message}")]
     PrOpenGraphqlQuota {
         reset_epoch_seconds: u64,
         delivery_task_ids: Vec<String>,
+        resource: Option<String>,
         message: String,
     },
 
