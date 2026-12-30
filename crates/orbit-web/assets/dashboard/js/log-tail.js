@@ -1205,6 +1205,7 @@ function connectLogStream() {
     scheduleLogStreamRetry();
     return;
   }
+  // compat-until: 2026-11-21 (86ff53dff4a8)
   const query = new URLSearchParams({ from: String(logStreamOffset), agent_from: String(logAgentStreamOffset) });
   if (logStreamCursor !== null) query.set("cursor", logStreamCursor);
   logStream = new EventSource(withHost(`/api/log/stream?${query}`));
