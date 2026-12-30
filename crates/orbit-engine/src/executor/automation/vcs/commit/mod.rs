@@ -37,7 +37,7 @@ pub use delivery_marker::delivery_commit;
 pub(super) use detached::{
     commit_claimed_partial, commit_snapshot_detached, commit_worktree_detached,
 };
-pub(super) use diagnostics::{changed_head_error, empty_stage_error};
+pub(super) use diagnostics::{changed_head_error, empty_stage_error, with_context};
 pub use diff_capture::capture_uncommitted_diff;
 pub(crate) use diff_capture::persist_uncommitted_diff_artifact;
 pub(super) use evidence_tree::write_evidence_tree;

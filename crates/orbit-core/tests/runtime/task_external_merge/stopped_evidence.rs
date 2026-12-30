@@ -152,7 +152,7 @@ fn append_raw(log: &std::path::Path, entry: TaskHistoryEntry) {
     writeln!(file, "{}", serde_json::to_string(&row).unwrap()).unwrap();
 }
 
-fn append_event(fx: &Fixture, task: &str, entry: TaskHistoryEntry) {
+pub(super) fn append_event(fx: &Fixture, task: &str, entry: TaskHistoryEntry) {
     append_raw(&events_log(fx._root.path(), task), entry);
 }
 

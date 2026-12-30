@@ -542,7 +542,7 @@ pub const DESKTOP_TASK_COMPLETE: GovernedOperation = GovernedOperation {
     surface: OperationSurface::Tool,
     consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
-    rationale: "desktop acceptance may complete reviewed work only through an existing operator-authorized session; opening the UI grants no authority",
+    rationale: "completing a reviewed task needs an operator-authorized session",
 };
 
 /// Which entry surface reaches a governed operation.

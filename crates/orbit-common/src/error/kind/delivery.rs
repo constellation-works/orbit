@@ -154,6 +154,11 @@ pub struct ProviderReadThrottle {
     /// The provider's rate-limit reset instant, in Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset_epoch_seconds: Option<u64>,
+    /// `reset_epoch_seconds` is the end of the host guard's own cooldown,
+    /// chosen because the provider gave no time. It says when a call may leave
+    /// the host again, never when the provider's quota resets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_cooldown: bool,
     /// The rate-limit resource the provider named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<String>,
@@ -169,6 +174,25 @@ pub struct ProviderReadThrottle {
     pub local_core_hold: Option<GithubCoreQuotaHold>,
 }
 
+impl ProviderReadThrottle {
+    /// When the provider said its limit ends: the later of its reset and its
+    /// `Retry-After` counted from `now`. `None` when it gave no usable time.
+    #[must_use]
+    pub fn provided_reset(&self, now: u64) -> Option<u64> {
+        if self.local_cooldown {
+            return None;
+        }
+        let retry_after = self
+            .retry_after_seconds
+            .and_then(|wait| now.checked_add(wait));
+        [self.reset_epoch_seconds, retry_after]
+            .into_iter()
+            .flatten()
+            .filter(|reset| is_usable_reset(*reset, now))
+            .max()
+    }
+}
+
 /// The credential binding and reset of a delivery request refused by the local
 /// GitHub core quota guard. Provider diagnostics cannot construct this evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,4 +205,12 @@ pub struct GithubCoreQuotaHold {
     /// The hold to preserve when the current delivery cannot reuse its prefix.
     #[serde(skip)]
     pub fallback: Option<orbit_types::workflow::DeliveryRefusal>,
+}
+
+/// Whether `reset` lies after `now` and is an instant the host can represent.
+#[must_use]
+pub fn is_usable_reset(reset: u64, now: u64) -> bool {
+    reset > now
+        && i64::try_from(reset)
+            .is_ok_and(|seconds| chrono::DateTime::from_timestamp(seconds, 0).is_some())
 }

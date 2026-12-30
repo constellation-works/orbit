@@ -39,7 +39,9 @@ crate::scenario_table!(
     an_open_decision_keeps_a_published_delivery_merged_by_hand,
     a_hold_rule_keeps_a_published_delivery_merged_by_hand,
     a_blocked_task_triage_decision_does_not_hold_an_operator_link,
-    a_blocked_task_triage_decision_does_not_hold_an_authenticated_replacement
+    a_blocked_task_triage_decision_does_not_hold_an_authenticated_replacement,
+    managed_delivery_rule_hold_recommends_approve_not_relink,
+    held_handed_off_claim_recommends_recover_claim_and_awaits_operator
 );
 
 pub(super) fn query_attention(fx: &Fixture, fields: Value) -> Value {
@@ -1211,4 +1213,258 @@ fn a_blocked_task_triage_decision_does_not_hold_an_authenticated_replacement() {
     let last = recorded.last().expect("the sweep records the refusal");
     assert_eq!(last["code"], "settlement_refused", "{last}");
     fx.assert_status(&task, TaskStatus::Blocked, "non-triage decision holds task");
+}
+
+fn managed_delivery_rule_hold_recommends_approve_not_relink() {
+    let bind_published_run = |fx: &Fixture, task_id: &str, pr_number: u64, head: &str| {
+        let run = delivery_run(fx, task_id, "done", JobRunState::Success, None);
+        let mut state = PipelineState::new(
+            run.clone(),
+            "task_pr_pipeline".into(),
+            json!({"task_ids": [task_id], "completion": "done"}),
+        );
+        state.record_pipeline_output(
+            "pr_open",
+            json!({
+                "phase": "pr_open",
+                "pr_number": pr_number.to_string(),
+                "head": BRANCH,
+                "head_sha": head,
+                "base": fx.base,
+            }),
+        );
+        orbit_core::app::run::write_run_state(fx.runtime.stored(), &run, &state).unwrap();
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                task_id,
+                TaskAutomationUpdate {
+                    job_run_id: Some(run),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+
+    // Managed Orbit delivery matching a `completion.hold` rule refuses
+    // `--delivery-pr`, so attention recommends `--approve` instead.
+    let (fx, head, merge_commit) = path_rule_repo("guarded.txt");
+    let managed = fx.add_task("Managed delivery under a rule", TaskStatus::Review, &[821]);
+    bind_published_run(&fx, &managed, 821, &head);
+    fx.merge(821, &managed, BOT, &fx.base.clone());
+    {
+        let mut forge = fx.forge.0.lock().unwrap();
+        let merged = forge.recent.last_mut().unwrap();
+        merged.head_sha = head.clone();
+        merged.merge_commit = merge_commit.clone();
+    }
+    assert_merge_held(
+        &fx,
+        &managed,
+        "approval_insufficient",
+        "owner sign-off",
+        "managed delivery under rule",
+    );
+    let item = single_refusal_item(&fx, &managed);
+    assert_eq!(item["detail"]["code"], "approval_insufficient", "{item}");
+    assert_eq!(item["awaits"], "operator", "{item}");
+    assert_eq!(item["next"]["tool"], "orbit.task.update", "{item}");
+    assert_eq!(item["next"]["input"]["status"], "done", "{item}");
+    let cmd = item["next"]["command"].as_str().unwrap();
+    assert!(
+        cmd.contains(&format!("task update {managed} --approve")),
+        "{item}"
+    );
+    assert!(!cmd.contains("--delivery-pr"), "{item}");
+    assert!(
+        item["next"]["also"].as_array().unwrap().iter().any(|alt| {
+            alt["command"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(&format!("task show {managed}"))
+        }),
+        "{item}"
+    );
+    // Confirm the manual link command really is refused on this task.
+    fx.forge.0.lock().unwrap().recent[0].pull.head_branch = BRANCH.into();
+    open_pr(&fx, 821, &head, &fx.base);
+    let link_error = operator_command(&fx, &managed, link_fields(821, &head))
+        .expect_err("manual link must refuse managed delivery")
+        .to_string();
+    assert!(
+        link_error.contains("a manual link never replaces a delivery Orbit recorded"),
+        "{link_error}"
+    );
+
+    // Unmanaged delivery with the same rule hold keeps `--delivery-pr`.
+    let (fx, head, merge_commit) = path_rule_repo("guarded.txt");
+    let unmanaged = fx.add_task(
+        "Unmanaged delivery under a rule",
+        TaskStatus::Review,
+        &[822],
+    );
+    fx.merge(822, &unmanaged, BOT, &fx.base.clone());
+    {
+        let mut forge = fx.forge.0.lock().unwrap();
+        let merged = forge.recent.last_mut().unwrap();
+        merged.head_sha = head.clone();
+        merged.merge_commit = merge_commit;
+    }
+    assert_merge_held(
+        &fx,
+        &unmanaged,
+        "approval_insufficient",
+        "owner sign-off",
+        "unmanaged delivery under rule",
+    );
+    let item = single_refusal_item(&fx, &unmanaged);
+    assert_eq!(item["detail"]["code"], "approval_insufficient", "{item}");
+    assert_eq!(item["awaits"], "operator", "{item}");
+    assert!(
+        item["next"]["command"].as_str().unwrap().contains(&format!(
+            "task update {unmanaged} --delivery-pr 822 --delivery-head {head}"
+        )),
+        "{item}"
+    );
+}
+
+fn held_handed_off_claim_recommends_recover_claim_and_awaits_operator() {
+    use super::close_refusal::{LANDS_ON_BASE, merge_outside_at};
+    use orbit_core::app::review::recover_claim_as_operator;
+
+    const GUARDED: &str = "[[completion.hold]]\nname = \"guarded\"\npaths = [\"delivery.txt\"]\n";
+
+    let assert_recover_claim_next = |item: &Value, claim_id: &str, task_id: &str, act: &str| {
+        assert_eq!(item["detail"]["code"], "settlement_refused", "{item}");
+        assert_eq!(item["detail"]["operator_act"], act, "{item}");
+        assert_eq!(item["awaits"], "operator", "{item}");
+        assert_eq!(item["next"]["tool"], "orbit.task.recover", "{item}");
+        assert_eq!(item["next"]["input"]["action"], "recover_claim", "{item}");
+        assert_eq!(item["next"]["input"]["claim_id"], claim_id, "{item}");
+        assert_eq!(
+            item["next"]["input"]["expected_phase"], "handed_off",
+            "{item}"
+        );
+        assert_eq!(item["next"]["input"]["status"], "done", "{item}");
+        let cmd = item["next"]["command"].as_str().unwrap();
+        assert!(
+            cmd.contains(&format!(
+                "task recover-claim {claim_id} --phase handed_off --status done"
+            )),
+            "{item}"
+        );
+        assert!(!cmd.contains("--approve"), "{item}");
+        assert!(!cmd.contains("settle-merged"), "{item}");
+        assert!(
+            item["next"]["also"].as_array().unwrap().iter().any(|alt| {
+                alt["command"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(&format!("task show {task_id}"))
+            }),
+            "{item}"
+        );
+    };
+
+    let record_claim_refusal = |fx: &Fixture, task_id: &str, pr: u64, reason: String| {
+        // The owner sweep cannot yet write `merge_settlement_refused` while a
+        // `handed_off` claim protects the task (tracked separately), so append
+        // the exact refusal reason the settlement path returned.
+        let refusal = MergeSettlementRefusal {
+            code: MergeSettlementRefusalCode::SettlementRefused,
+            pull_request: pr,
+            head_sha: LAND_HEAD.into(),
+            merge_commit: Some(MERGE_COMMIT.into()),
+            reason,
+        };
+        super::stopped_evidence::append_event(
+            fx,
+            task_id,
+            TaskHistoryEntry::new(Utc::now(), "system", MERGE_SETTLEMENT_REFUSED_EVENT)
+                .with_note(Some(serde_json::to_string(&refusal).unwrap())),
+        );
+    };
+
+    for authority in [Authority::Stopped, Authority::Revoked] {
+        // 1. Recorded completion hold on a stopped/revoked `handed_off` claim.
+        let fx = Fixture::with_config(LANDS_ON_BASE);
+        let handoff = fx.handed_off(831, authority);
+        merge_outside_at(&fx, &handoff, authority, 831, false);
+        let hold = CompletionHold {
+            rule: "release-freeze".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "delivery.txt".into(),
+            matched: "delivery.txt".into(),
+            matched_task_id: None,
+            run_id: "jrun-held".into(),
+        };
+        super::stopped_evidence::append_event(
+            &fx,
+            &handoff.task,
+            TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                .with_decision(Some(TaskDecision::CompletionHeld(hold.clone()))),
+        );
+        let reason = fx.settle_err(&handoff.task, "recorded hold on handoff");
+        assert!(
+            reason.contains(&hold.summary()) && reason.contains("recover-claim"),
+            "{reason}"
+        );
+        record_claim_refusal(&fx, &handoff.task, 831, reason);
+        let item = single_refusal_item(&fx, &handoff.task);
+        assert_recover_claim_next(&item, &handoff.claim_id, &handoff.task, "completion_hold");
+
+        // Even a recorded completion hold refusal without `recover-claim` text
+        // recommends `recover-claim` while the `handed_off` claim is open.
+        record_claim_refusal(
+            &fx,
+            &handoff.task,
+            831,
+            format!(
+                "task '{}' is not settled yet: {}",
+                handoff.task,
+                hold.summary()
+            ),
+        );
+        let item = single_refusal_item(&fx, &handoff.task);
+        assert_recover_claim_next(&item, &handoff.claim_id, &handoff.task, "completion_hold");
+
+        // 2. Matching `completion.hold` rule with no recorded hold.
+        let fx = Fixture::with_config(&format!("{LANDS_ON_BASE}{GUARDED}"));
+        let handoff = fx.handed_off(832, authority);
+        merge_outside_at(&fx, &handoff, authority, 832, false);
+        let reason = fx.settle_err(&handoff.task, "rule hold on handoff");
+        assert!(
+            reason.contains("guarded") && reason.contains("recover-claim"),
+            "{reason}"
+        );
+        record_claim_refusal(&fx, &handoff.task, 832, reason);
+        let item = single_refusal_item(&fx, &handoff.task);
+        assert_recover_claim_next(&item, &handoff.claim_id, &handoff.task, "recover_claim");
+
+        // Once the operator recovers the claim to `review`, the item
+        // re-surfaces as `awaits: "agent"` with `settle-merged`.
+        let cursor = query_attention(
+            &fx,
+            json!({"kind": "merge_settlement_refused", "task": handoff.task}),
+        )["cursor"]["next"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        recover_claim_as_operator(
+            &fx.runtime,
+            &handoff.claim_id,
+            "handed_off",
+            TaskStatus::Review,
+            "operator",
+            "recover claim for review",
+            ("operator-recover", &format!("recover-{}", handoff.claim_id)),
+        )
+        .expect("recover-claim to review succeeds");
+        let after = query_attention(
+            &fx,
+            json!({"kind": "merge_settlement_refused", "task": handoff.task, "since": cursor}),
+        );
+        let items = after["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{after}");
+        assert_settle_merged_next(&items[0], &handoff.task);
+    }
 }

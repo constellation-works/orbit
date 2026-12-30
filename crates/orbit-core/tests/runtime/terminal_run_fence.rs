@@ -289,7 +289,7 @@ model = "fixture-model"
 
     /// Make the job deliver `input.delivery_task_ids`, as a custom workflow
     /// may, and queue a run whose `task_ids` names `job_task_id` instead.
-    fn queue_split_task_set_run(&self, job_task_id: &str) -> String {
+    fn queue_split_task_set_run(&self, job_task_id: &str, source_repair: bool) -> String {
         let job = self.global.join(format!("resources/jobs/{JOB_NAME}.yaml"));
         let yaml = std::fs::read_to_string(&job).unwrap();
         std::fs::write(
@@ -297,12 +297,16 @@ model = "fixture-model"
             yaml.replace("input.task_ids", "input.delivery_task_ids"),
         )
         .unwrap();
-        self.queue_run(json!({
+        let mut input = json!({
             "task_ids": [job_task_id],
             "delivery_task_ids": [self.task_id],
             "base_branch": "main",
             "base_sync": "remote",
-        }))
+        });
+        if source_repair {
+            input[orbit_types::workflow::SOURCE_REPAIR_KEY] = json!({});
+        }
+        self.queue_run(input)
     }
 
     fn queue_run(&self, input: Value) -> String {
@@ -685,7 +689,8 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
 fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
     use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
 
-    for cancel_wins in [false, true] {
+    for case in ["clock", "cancel wins", "hold not stored", "source repair"] {
+        let cancel_wins = case == "cancel wins";
         let script = rendezvous_provider_script(None, ProviderOutcome::LateSuccess);
         let fx = FenceFixture::new(Some(&script));
         let job_task_id = task::add_task(
@@ -700,7 +705,7 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
         )
         .unwrap()
         .id;
-        let run_id = fx.queue_split_task_set_run(&job_task_id);
+        let run_id = fx.queue_split_task_set_run(&job_task_id, case == "source repair");
         let now = u64::try_from(Utc::now().timestamp()).unwrap();
         let reset = now + 3_600;
         let quota = GithubQuotaStore::new(fx._root.path().join("quota"));
@@ -714,6 +719,36 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
             },
             now,
         );
+        let trigger = match case {
+            // The clock's record of the hold cannot be written.
+            "hold not stored" => Some(
+                "CREATE TRIGGER hold_not_stored BEFORE UPDATE ON job_run_states \
+                 WHEN NEW.pipeline_state_json LIKE '%pr_open_graphql_quota_hold%' \
+                 BEGIN SELECT RAISE(ABORT, 'hold not stored'); END;",
+            ),
+            // The worker keeps the input it was started with. The stored copy
+            // loses the key, so that no step asks for a complete admission.
+            // This proves only the comment, not source-repair admission or that
+            // a generic resume is refused.
+            "source repair" => Some(
+                "CREATE TRIGGER admission_unread AFTER UPDATE ON job_run_states \
+                 BEGIN UPDATE job_runs \
+                 SET input_json = json_remove(input_json, '$.__source_repair') \
+                 WHERE run_id = NEW.run_id; END;",
+            ),
+            _ => None,
+        };
+        if let Some(trigger) = trigger {
+            fx.runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .connection()
+                .lock()
+                .unwrap()
+                .execute_batch(trigger)
+                .unwrap();
+        }
         if cancel_wins {
             // The worker writes its held diagnostic after the job returned and
             // before it settles the run: the cancel lands between the two.
@@ -745,7 +780,7 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
             fx.jobs.get_job_run(&run_id).unwrap().unwrap().state
         };
         let settled = work();
-        if !cancel_wins {
+        if case == "clock" {
             // Settle the same run again, so that it notifies a second time.
             assert_eq!(settled, JobRunState::Held);
             fx.runtime
@@ -785,19 +820,28 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
             continue;
         }
         let [comment] = held.as_slice() else {
-            panic!("expected one held-handoff comment: {comments:?}");
+            panic!("{case}: expected one held-handoff comment: {comments:?}");
         };
+        assert_eq!(settled, JobRunState::Held, "{case}");
         let state = fx
             .jobs
             .read_run_state(&run_id)
             .unwrap()
             .expect("held run keeps pipeline state");
-        let recorded_hold = state
-            .pull_drain
-            .pr_open_graphql_quota_hold
-            .expect("held run persists typed pr_open graphql quota hold");
-        assert_eq!(recorded_hold.reset_epoch_seconds, reset);
-        assert_eq!(recorded_hold.delivery_task_ids, vec![fx.task_id.clone()]);
+        // The clock resumes only a stored hold, and nothing resumes an explicit
+        // source repair: the comment promises only what will happen.
+        let recorded_hold = state.pull_drain.pr_open_graphql_quota_hold;
+        assert_eq!(recorded_hold.is_some(), case == "clock", "{case}");
+        let promised = match case {
+            "clock" => "the clock resumes this run automatically",
+            "hold not stored" => "the clock does not resume this run",
+            _ => "covers one attempt only",
+        };
+        assert!(comment.message.contains(promised), "{case}: {comment:?}");
+        if let Some(recorded_hold) = recorded_hold {
+            assert_eq!(recorded_hold.reset_epoch_seconds, reset);
+            assert_eq!(recorded_hold.delivery_task_ids, vec![fx.task_id.clone()]);
+        }
         let reset = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
             .unwrap()
             .to_rfc3339();
