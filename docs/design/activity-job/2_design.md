@@ -615,8 +615,11 @@ the published head, `chased_from` the recovered HEAD), so a further retry
 reuses it and the guard keeps judging the checkpoint the current attempt
 prepared. A conflicting advance is aborted and the rebase redone from the
 published head, the shape `pr_conflict_recovery` is admitted on, whose
-diagnostic names the earlier resolution. The distinct pinned bases the host
-reserved attempts for (`RuntimeHost::rebase_recovery_attempts`) bound the
+diagnostic names the earlier resolution. If the replay drops every candidate
+commit, it follows the ordinary empty-rebase checks. Only a single-task
+`sync_base` with a verified covering commit may settle as absorbed. Completion
+refuses the empty branch before it can republish it. The distinct pinned bases
+the host reserved attempts for (`RuntimeHost::rebase_recovery_attempts`) bound the
 chase: past two chases per step per run, the retry yields the typed
 `base_chase_exhausted` delivery hold, keeping the last certified recovery
 and the PR in review. The next authorized owner drain adoption pass resumes

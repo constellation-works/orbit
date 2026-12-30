@@ -16,8 +16,8 @@ use crate::executor::automation::vcs::candidate::freshness::branch_freshness_aga
 use crate::executor::automation::vcs::candidate::freshness::checkpoint::recovery_run_id;
 use crate::executor::automation::vcs::candidate::freshness::preparation;
 use crate::executor::automation::vcs::candidate::freshness::rebase_recovery::{
-    RecoveredRewrite, certify_empty_rebase, rebase_conflict_error, recovered_rewrite,
-    refuse_or_recover_existing_rebase, unmerged_paths,
+    RecoveredRewrite, rebase_conflict_error, recovered_rewrite, refuse_or_recover_existing_rebase,
+    unmerged_paths,
 };
 use crate::executor::automation::vcs::commit::handoff::{
     FailedHandoffPhase, HandoffContext, executing_git_run, load_handoff_context,
@@ -302,12 +302,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
         )?
     };
 
-    if rewritten && head_sha == base_sha {
-        let checkpoint = certify_empty_rebase(host, input, context, base_sha)?;
-        return Err(absorbed_outcome(host, input, context, head, &checkpoint));
-    }
-
-    Ok(RebaseStep {
+    RebaseStep {
         decision,
         head,
         head_sha: &head_sha,
@@ -317,14 +312,14 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
         base_sha,
         rewritten,
     }
-    .into_output(input))
+    .finish(host, input, context)
 }
 
 /// The step failure for a recovered HEAD whose certified checkpoint says the
 /// pinned base absorbed the candidate: a typed settlement failure once
 /// [`verify_absorbed_candidate`] re-observes it, otherwise today's empty-branch
 /// refusal with the typed reason.
-fn absorbed_outcome<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized>(
+pub(super) fn absorbed_outcome<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,

@@ -593,6 +593,74 @@ fn a_candidate_the_advanced_base_absorbed_is_certified_on_that_tip() {
     );
 }
 
+fn an_empty_chase_conflict_replay_settles_only_for_sync_base() {
+    let [(advanced, sync), (_, completion)] =
+        ["sync_base", "complete_pr"].map(replay_chase_conflict_to_empty);
+    let (Err(OrbitError::CandidateAbsorbed(candidate)), Err(OrbitError::Execution(refusal))) =
+        (&sync, &completion)
+    else {
+        panic!("expected sync absorption and completion refusal, got {sync:?} and {completion:?}");
+    };
+    assert_eq!(candidate.base_sha, advanced);
+    assert_eq!(candidate.covering_commit, advanced);
+    assert!(
+        refusal.contains("only a single-task sync_base may settle an empty rebase"),
+        "{refusal}"
+    );
+}
+
+fn replay_chase_conflict_to_empty(step: &str) -> (String, Result<Value, OrbitError>) {
+    let prepared = PreparedRebase::new("jrun-chase-replay-empty", "README.md", "README.md");
+    let host = resolving_host(&prepared, "printf 'resolved\\n' > README.md");
+    let conflict = stopped_conflict(&prepared);
+    let mut recovery = recovery_input_for(&prepared, &prepared.prepared, &conflict);
+    if step == "complete_pr" {
+        recovery["failed_step_id"] = json!(step);
+        recovery["activity_name"] = json!("pr_complete");
+        recovery["failed_step_input"]["completion"] = json!("done");
+        recovery["failed_step_input"]["pr_number"] = json!("42");
+        recovery["failed_step_input"]["published_head_sha"] = json!(prepared.candidate);
+        recovery["failed_step_input"]["remote_sha"] = json!(prepared.candidate);
+    }
+    let remote_sha = recovery["failed_step_input"]["remote_sha"].clone();
+    let outcome = recover(&host, &prepared.run_id, recovery).expect("the recovery is certified");
+    assert!(outcome.success, "{:?}", outcome.message);
+    let checkpoint = certified(&host);
+    assert_eq!(checkpoint["step_id"], step);
+    assert_eq!(checkpoint["base_sha"], prepared.target);
+    assert_ne!(prepared.head(), prepared.target);
+
+    // The new base takes the original candidate's edit to the same line
+    // the certified recovery changed. Chasing that recovery conflicts;
+    // replaying the original candidate onto the advanced base is empty.
+    let advanced = commit_file(&prepared.fixture.repo, "README.md", "candidate\n");
+    let result = action(
+        &host,
+        "git_rebase",
+        &json!({
+            "job_run_id": prepared.run_id,
+            "step_id": step,
+            "completed_task_ids": ["T-REBASE"],
+            "workspace_path": prepared.checkout.path,
+            "head": prepared.prepared["head"],
+            "head_sha": prepared.candidate,
+            "base": BASE,
+            "base_ref": prepared.prepared["base_ref"],
+            "base_sha": advanced,
+            "remote_sha": remote_sha,
+            "commits_behind": 2,
+            "sync_required": true,
+        }),
+    );
+    assert_eq!(
+        prepared.head(),
+        advanced,
+        "{step} on the replayed base: {result:?}"
+    );
+    assert_eq!(status(&prepared.checkout.path), "");
+    (advanced, result)
+}
+
 /// The resolution also reverted a path no base commit touched: the candidate
 /// was dropped, not absorbed, and the continuation is refused as before.
 fn a_dropped_candidate_is_refused_at_the_continuation() {
@@ -1085,6 +1153,10 @@ fn absorption_contracts_2() {
             (
                 "a_candidate_the_advanced_base_absorbed_is_certified_on_that_tip",
                 a_candidate_the_advanced_base_absorbed_is_certified_on_that_tip,
+            ),
+            (
+                "an_empty_chase_conflict_replay_settles_only_for_sync_base",
+                an_empty_chase_conflict_replay_settles_only_for_sync_base,
             ),
             (
                 "a_dropped_candidate_is_refused_at_the_continuation",

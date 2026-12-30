@@ -131,7 +131,7 @@ pub(super) fn chase_advanced_base<H: RunLifecycle + Recovery + RuntimeHostRunSet
         }
         let head_sha = commit_sha(&host.run_settings().execution.delivery, workspace, head)?;
         certify_chase(host, input, context, checkpoint, recovered, &head_sha)?;
-        return Ok(RebaseStep {
+        return RebaseStep {
             decision: "chased_recovery",
             head,
             head_sha: &head_sha,
@@ -141,7 +141,7 @@ pub(super) fn chase_advanced_base<H: RunLifecycle + Recovery + RuntimeHostRunSet
             base_sha,
             rewritten: true,
         }
-        .into_output(input));
+        .finish(host, input, context);
     }
 
     let conflicting_paths = if chased.timed_out {
@@ -215,7 +215,7 @@ pub(super) fn chase_advanced_base<H: RunLifecycle + Recovery + RuntimeHostRunSet
         }
         other => other,
     })?;
-    Ok(RebaseStep {
+    RebaseStep {
         decision,
         head,
         head_sha: &head_sha,
@@ -225,7 +225,7 @@ pub(super) fn chase_advanced_base<H: RunLifecycle + Recovery + RuntimeHostRunSet
         base_sha,
         rewritten,
     }
-    .into_output(input))
+    .finish(host, input, context)
 }
 
 /// Certify a clean chase as `checkpoint`'s step's newest recovery: the
