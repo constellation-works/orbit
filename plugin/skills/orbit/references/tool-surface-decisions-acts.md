@@ -45,9 +45,7 @@ archives it when the request ends):
   a core-written `"Leave it"` option.
 - An option carries one to eight acts, called in the order given.
 - `kind` is `orbit`, `script` or `free_form`. For `orbit`, `tool` is a
-  registered tool, `input` the JSON object it takes, and `reason` one short line
-  in your own words saying why the act is needed. Put longer instructions in
-  the call input when its schema has a field for them.
+  registered tool, `input` its JSON object, and `reason` one short line in your own words.
 - Omit `workspace` from each act's `input`: an act runs in the workspace that
   holds the request.
 - Pass `host` on `raise` for another registered host or an unbound MCP
@@ -188,10 +186,9 @@ The raise is refused, naming the act, when:
 
 ## What the operator reads
 
-The dashboard card and `orbit decision show <id>` put Orbit’s effect and undo
-guidance before the raiser’s quoted Why. Write a short reason that stands on its
-own. Open the exact call for all inputs, the approval digest and the full
-instructions. A call without a complete preview and every command stay open.
+Read Orbit’s effect, undo and quoted Why in the card or `orbit decision show
+<id>`. Open **Exact call and instructions** for the input and digest. Commands
+and unpreviewed calls stay open.
 
 Each call's `approval` line says who may release it under the host's `[acts]`
 table. It reads the kind's threshold (`single`, `quorum` or `all`) only when

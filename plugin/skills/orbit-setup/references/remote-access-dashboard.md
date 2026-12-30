@@ -84,6 +84,7 @@ Use **Work › For you** (`#for-you`) as the dashboard inbox for open operator
 decisions, approvals and held deliveries. Read each card's reason and details;
 decision cards list the available answers, and held-delivery cards show the
 approval, review or return action that can move the delivery forward.
+
 For an act request, read **What happens** and **Undo** before answering.
 **Exact call and instructions** shows the entire call when it folds. Commands
 and calls without a complete preview stay visible.
