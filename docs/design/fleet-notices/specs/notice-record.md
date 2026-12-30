@@ -41,15 +41,15 @@ unattended, and dedupe keeps forty agents hitting one bug from producing forty n
 | `dedupe_key` | string, required | 1–128 characters of `[a-z0-9._:/-]`. Supplied or derived ([Dedupe](#dedupe)). |
 | `author` | object, required | `{class, crew, model, task_id, run_id, machine_id}`; `class` is `operator`, `orchestrator` or `agent` ([notice-authority](./notice-authority.md#poster-classes)). `task_id` and `run_id` are present exactly when `class` is `agent`. `crew` is the orchestrator crew for `orchestrator`, the run's crew for `agent`, absent for `operator`. |
 | `linked_task` | object | `{id, workspace_id}` of a task the notice is about, usually its fix. Same owner host as the home workspace ([notice-federation](./notice-federation.md#linked-tasks)). |
-| `close_on_linked_done` | boolean | Default `true` when `linked_task` is set. `false` keeps the notice in force after the fix lands (for example "deployed, restart your drains"). |
-| `evidence` | array | Up to 8 references, each `{type, value}` with `type` one of `task`, `run`, `friction`, `pull_request`, `decision`, `url`, `commit`. Values are at most 256 characters. Stored and shown; never dereferenced by Orbit. |
+| `close_on_linked_done` | boolean | Enables the ordinary `linked_task_done` rule. Defaults to `true` with a link, subject to the resident decision and workspace PR warning rules. Set `false` for a background link. |
+| `evidence` | array | Up to 8 references, each `{type, value}` with `type` one of `task`, `run`, `friction`, `pull_request`, `decision`, `url`, `commit`. Values are at most 256 characters. The owner can compare PR evidence with local task records without fetching the referenced PR. |
 | `hosts` | array | Up to 32 `machine_id`s a `maintenance` notice concerns. Display and filtering only in v1; reserved for the [dispatch-hold extension](../2_design.md#7-extension-point-maintenance-dispatch-hold). Refused on other kinds. |
 | `expires_at` | RFC 3339, required | Set at post from `expires_in_hours` or an explicit instant, bounded by [Expiry](#expiry). |
 | `opened_at` | RFC 3339, required | First post. |
 | `updated_at` | RFC 3339, required | Last post that changed content or expiry. A [repeat](#retries) changes neither, so it never moves `updated_at`. |
 | `revision` | integer, required | Starts at 1; each post that changes a content field (`title`, `body`, `kind`, `evidence`, `hosts`, `scope`) increments it. An expiry-only renewal updates `expires_at` and `updated_at` without incrementing it. The brief records `id@revision` ([notice-delivery](./notice-delivery.md#delivery-record)). |
 | `reports` | object, required | `{count, last_at}`: matching posts on this open notice, including the first, except [repeats](#retries). Each bumping post increments `count` and sets `last_at`. A corroborating post bumps it without changing content. |
-| `closed` | object | Present once closed: `{at, by, cause}` plus `reason` for manual closes. `cause` is `manual`, `linked_task_done` or `resident_mandate_ended`. For `cause: manual`, `by` has the `author` shape and `reason` is required, 1–240 characters (supplied to `orbit.notice.close`). For either system cause, `by` is exactly `{class: "system"}` — not an `author` value, carrying none of the author fields (`crew`, `model`, `task_id`, `run_id`, `machine_id`) and never valid as a poster class — and `reason` is absent; readers render the cause as written. |
+| `closed` | object | Present once closed: `{at, by, cause}`. A `manual` close carries a required `reason` of 1–240 characters and `by` has the `author` shape. System causes are `linked_task_done`, `linked_pull_request_task_finished`, `resident_mandate_ended` and `resident_warning_resolved`. Their `by` is exactly `{class: "system"}` and `reason` is absent. A `linked_pull_request_task_finished` close also stores `task: {id, status}` as observed at closure. |
 | `status` | enum, required in output | The effective state, below. Never stored as `expired`. |
 
 The owner store keeps the stored fields in a new table added by a store migration in slice 1
@@ -62,7 +62,7 @@ retention sweep. Purge is the only delete.
 Computed per read, in this order:
 
 1. `closed` is set → **closed**.
-2. `linked_task` is set, `close_on_linked_done` is true and the linked task's status is `done`
+2. The ordinary linked-task rule applies, `linked_task` is set, `close_on_linked_done` is true and the linked task's status is `done`
    → **closed**, with `closed.cause: linked_task_done`, `closed.at` the task's `done` time,
    `closed.by` `{class: "system"}` and no `closed.reason`. The read reports it; the [materializer](#materializing-closure)
    persists it.
@@ -75,9 +75,9 @@ Ordinary reads deliver only **open** notices: the `fleet_notices` block of an op
 quotes every state in its mandate's scope, open notices first, then retained closed and expired
 ones, at most 20 (`crates/orbit-core/src/app/resident/notice_brief.rs`). The resident cycle
 activity declares no `fleet_notices` opt-in, so it never receives the open-only block.
-A linked task that is terminal but not `done` (`archived` or `rejected`) does not close the
-notice; the list output carries `linked_task.status` and attention raises the notice's severity
-one step so a human or orchestrator decides ([notice-delivery](./notice-delivery.md#attention-kind)).
+A notice that stays open with an `archived` or `rejected` linked task carries `linked_task.status`.
+Attention raises its severity one step so a human or orchestrator decides
+([notice-delivery](./notice-delivery.md#attention-kind)).
 A linked task that cannot be read (deleted, or its workspace unreachable) leaves the notice open
 and reports `linked_task.status: unknown`.
 
@@ -87,10 +87,21 @@ Effective closure on read is the correctness boundary; materialization only keep
 honest for consumers that read rows. For linked notices, two writers persist
 `linked_task_done` closure:
 
-- the owner's task-status transition to `done`, in the same store transaction, for notices whose
-  linked task is in that store; and
+- the owner's task-status transition to `done`, followed by a notice write for links in that store; and
 - the existing scheduler sweep, for anything the transition missed (a linked task in another
   workspace on the same owner).
+
+The sweep also closes an open workspace `warn` with `linked_pull_request_task_finished` when
+its linked task is `done`, `archived` or `rejected` and typed `pull_request` evidence matches the
+task's current recorded PR. Evidence can be a number, `#335`, `owner/repo#335` or a PR URL.
+A named repository must match the recorded PR's repository, or the linked workspace's origin
+when both records are local to the same workspace and the PR has no saved URL. The event and
+audit name the task and its terminal state. This rule also applies when the warning carries
+decision evidence or `close_on_linked_done` is false. Workspace warnings with PR evidence use
+this rule for task-based closure. Warnings elevated to critical because they expire within two
+hours stay open until expiry or another applicable close. Incidents and global notices are outside
+this rule. Missing or unreadable tasks and missing or mismatched PR evidence give no basis for a
+PR warning close.
 
 Resident mandate endings close the notice whose dedupe key is that mandate's status key. The
 control path closes it when stopping, including a deadline stop; task transitions close it on

@@ -28,7 +28,7 @@ use orbit_types::record::{EffectiveStatus, Notice, NoticeCloseCause, NoticeEvide
 use orbit_types::workflow::ResidentCheckpoint;
 use serde_json::{Value, json};
 
-use crate::app::task;
+use crate::app::{notice, task};
 use crate::runtime::Run;
 
 /// Action kind of a posted or re-posted warn.
@@ -84,15 +84,6 @@ impl Standing {
     }
 }
 
-/// A pull request a `pull_request` evidence value names.
-#[derive(Debug, PartialEq, Eq)]
-struct PullRequestRef {
-    /// The `owner/repo` it names; a repository on another host keeps its host
-    /// (`gitlab.com/o/r`). `None` for the unqualified `412` and `#412`.
-    repository: Option<String>,
-    number: u64,
-}
-
 /// Reads the standing asks of a mandate against the workspace.
 pub(super) struct StandingWarns<'a>(pub(super) &'a Run);
 
@@ -126,6 +117,7 @@ impl StandingWarns<'_> {
                             closed.cause,
                             NoticeCloseCause::ResidentWarningResolved
                                 | NoticeCloseCause::LinkedTaskDone
+                                | NoticeCloseCause::LinkedPullRequestTaskFinished
                         )
                     })
                 {
@@ -220,16 +212,16 @@ impl StandingWarns<'_> {
             .evidence
             .iter()
             .filter(|evidence: &&NoticeEvidence| evidence.kind == "pull_request")
-            .find_map(|evidence| parse_pull_request(&evidence.value))
+            .find_map(|evidence| notice::parse_notice_pull_request(&evidence.value))
         {
-            Some(PullRequestRef {
+            Some(notice::PullRequestRef {
                 repository: Some(named),
                 number,
             }) => self
                 .home_repository()
                 .is_some_and(|home| home.eq_ignore_ascii_case(&named))
                 .then_some(number),
-            Some(PullRequestRef {
+            Some(notice::PullRequestRef {
                 repository: None,
                 number,
             }) => Some(number),
@@ -334,49 +326,6 @@ fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
         });
     }
     found
-}
-
-/// A `pull_request` evidence value: `412`, `#412`, `owner/repo#412`, or a
-/// `.../pull/412` URL with an optional sub-page (`/checks`, `/files`), query or
-/// fragment.
-fn parse_pull_request(value: &str) -> Option<PullRequestRef> {
-    let value = value.trim();
-    let url_path = value.split(['?', '#']).next().unwrap_or(value);
-    let (qualifier, number) = match url_path.rsplit_once("/pull/") {
-        Some((qualifier, rest)) => (
-            qualifier,
-            rest.split(|c: char| !c.is_ascii_digit())
-                .next()
-                .unwrap_or_default(),
-        ),
-        None => value.rsplit_once('#').unwrap_or(("", value)),
-    };
-    Some(PullRequestRef {
-        repository: named_repository(qualifier),
-        number: number.parse().ok()?,
-    })
-}
-
-/// The repository a qualifier names, lowercase: `owner/repo`, optionally
-/// behind `github.com/` or a URL scheme. A qualifier that is not empty always
-/// names a repository, so one that cannot be read is never the local one.
-fn named_repository(qualifier: &str) -> Option<String> {
-    let qualifier = qualifier.trim().trim_end_matches('/');
-    if qualifier.is_empty() {
-        return None;
-    }
-    let qualifier = qualifier.to_ascii_lowercase();
-    let host_path = qualifier
-        .strip_prefix("https://")
-        .or_else(|| qualifier.strip_prefix("http://"))
-        .unwrap_or(&qualifier);
-    let host_path = host_path.strip_prefix("www.").unwrap_or(host_path);
-    Some(
-        host_path
-            .strip_prefix("github.com/")
-            .unwrap_or(host_path)
-            .to_string(),
-    )
 }
 
 /// The number in a dedupe key whose last segment is `pr-<number>`.

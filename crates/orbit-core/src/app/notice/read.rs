@@ -5,7 +5,7 @@ use orbit_common::governance::notice::NOTICE_LIST_MAX_LIMIT;
 use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_store::contract::{NoticeRow, NoticeScopeFilter};
 use orbit_types::record::{EffectiveStatus, Notice, NoticeKind};
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskStatus};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
@@ -16,20 +16,44 @@ use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 
+/// A pull request a `pull_request` evidence value names.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PullRequestRef {
+    /// The `owner/repo` it names. Another host keeps its hostname.
+    pub(crate) repository: Option<String>,
+    pub(crate) number: u64,
+}
+
+pub(super) struct LinkedNoticeTask {
+    pub(super) status: TaskStatus,
+    updated_at: DateTime<Utc>,
+    pub(super) pull_request: Option<ExternalRef>,
+}
+
 /// One listing's linked-task resolutions, by task id: each distinct id is
 /// read through its registered owner at most once, however many notices
 /// link to it and whether auto-close or linked status asks first. `None`
 /// keeps the unknown case (no workspace on this host holds the task).
 #[derive(Default)]
-struct LinkedTaskCache {
-    resolved: BTreeMap<String, Option<(TaskStatus, DateTime<Utc>)>>,
+pub(super) struct LinkedTaskCache {
+    resolved: BTreeMap<String, Option<LinkedNoticeTask>>,
 }
 
 impl LinkedTaskCache {
-    fn resolve(&mut self, runtime: &Stored, id: &str) -> Option<(TaskStatus, DateTime<Utc>)> {
-        *self.resolved.entry(id.to_string()).or_insert_with(|| {
-            notice_linked_task(runtime, id).map(|task| (task.status, task.updated_at))
-        })
+    pub(super) fn resolve(&mut self, runtime: &Stored, id: &str) -> Option<&LinkedNoticeTask> {
+        self.resolved
+            .entry(id.to_string())
+            .or_insert_with(|| {
+                notice_linked_task(runtime, id).map(|task| LinkedNoticeTask {
+                    status: task.status,
+                    updated_at: task.updated_at,
+                    pull_request: task
+                        .external_refs
+                        .into_iter()
+                        .rfind(|reference| reference.system == GITHUB_PR_EXTERNAL_REF_SYSTEM),
+                })
+            })
+            .as_ref()
     }
 }
 
@@ -55,7 +79,7 @@ pub(super) fn linked_done_tasks(rt: &Stored, rows: &[NoticeRow]) -> LinkedDone {
     linked_done_tasks_cached(rt, rows.iter(), &mut cache)
 }
 
-fn linked_done_tasks_cached<'a>(
+pub(super) fn linked_done_tasks_cached<'a>(
     rt: &Stored,
     rows: impl IntoIterator<Item = &'a NoticeRow>,
     cache: &mut LinkedTaskCache,
@@ -66,8 +90,8 @@ fn linked_done_tasks_cached<'a>(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .filter_map(|id| {
-            let (status, updated_at) = cache.resolve(rt, id)?;
-            (status == TaskStatus::Done).then(|| (id.to_string(), updated_at))
+            let task = cache.resolve(rt, id)?;
+            (task.status == TaskStatus::Done).then(|| (id.to_string(), task.updated_at))
         })
         .collect()
 }
@@ -388,8 +412,46 @@ fn fill_linked_status(rt: &Stored, notice: &mut Notice, cache: &mut LinkedTaskCa
         linked.status = Some(
             cache
                 .resolve(rt, &linked.id)
-                .map(|(status, _)| status.to_string())
+                .map(|task| task.status.to_string())
                 .unwrap_or_else(|| "unknown".to_string()),
         );
     }
+}
+
+/// A `pull_request` evidence value: `412`, `#412`, `owner/repo#412`, or a
+/// `.../pull/412` URL with an optional sub-page (`/checks`, `/files`), query or
+/// fragment.
+pub(crate) fn parse_notice_pull_request(value: &str) -> Option<PullRequestRef> {
+    let value = value.trim();
+    let url_path = value.split(['?', '#']).next().unwrap_or(value);
+    let (qualifier, number) = match url_path.rsplit_once("/pull/") {
+        Some((qualifier, rest)) => (qualifier, rest.split('/').next().unwrap_or_default()),
+        None => value.rsplit_once('#').unwrap_or(("", value)),
+    };
+    Some(PullRequestRef {
+        repository: named_repository(qualifier),
+        number: number.parse().ok()?,
+    })
+}
+
+/// The repository a qualifier names, lowercase: `owner/repo`, optionally
+/// behind `github.com/` or a URL scheme. A qualifier that is not empty always
+/// names a repository, so one that cannot be read is never the local one.
+fn named_repository(qualifier: &str) -> Option<String> {
+    let qualifier = qualifier.trim();
+    if qualifier.is_empty() {
+        return None;
+    }
+    let qualifier = qualifier.trim_end_matches('/').to_ascii_lowercase();
+    let host_path = qualifier
+        .strip_prefix("https://")
+        .or_else(|| qualifier.strip_prefix("http://"))
+        .unwrap_or(&qualifier);
+    let host_path = host_path.strip_prefix("www.").unwrap_or(host_path);
+    Some(
+        host_path
+            .strip_prefix("github.com/")
+            .unwrap_or(host_path)
+            .to_string(),
+    )
 }
