@@ -5,7 +5,7 @@ import { absTimeNode, canMutateTask, isSmallViewport, pullRequestLink, refreshTa
 import { lastKnownConsole } from './distributed.js';
 import { buildDeliveryPanel } from './delivery-panel.js';
 import { buildDeliveryWarning } from './delivery-section.js';
-import { currentClaim, deliveryShowsHold } from './delivery-state.js';
+import { currentClaim, deliveryShowsHold, deliveryState } from './delivery-state.js';
 import { buildTaskMeta, buildStageStrip } from './task-lifecycle.js';
 import { buildActionsRow } from './task-actions.js';
 import { forgetTaskDetailLoad, taskDetailState } from './task-data.js';
@@ -20,8 +20,8 @@ import * as taskFields from './task-fields.js';
 import * as taskComments from './task-comments.js';
 import * as taskWhyStuck from './task-why-stuck.js';
 
-// The pane's tab is a page-wide choice: moving the selection keeps it.
-let activeDetailTab = "overview";
+// Only an explicit choice carries over to another task.
+let rememberedDetailTab = "overview";
 // The Runs tab's read per task (`GET /api/job-runs?task_id=`), kept so a
 // rebuilt detail repaints the last answer while a fresh read is in flight.
 export let taskRunLoads = new Map();
@@ -29,7 +29,8 @@ const TASK_RUNS_LIMIT = 20;
 const TASK_RUNS_FRESH_MS = 15000;
 
 export function taskRunsTabActive() {
-  return activeDetailTab === "runs";
+  const selected = document.querySelector("#task-detail-body .task-detail")?.tabChoice;
+  return (selected || rememberedDetailTab) === "runs";
 }
 
 export function primeTaskRuns(task, payload) {
@@ -507,7 +508,10 @@ export function buildTaskDetail(task, context, drain = null) {
   placeTaskHold(detail);
   delivery.appendChild(buildDeliveryPanel(task.id, {
     onTaskChanged: () => refreshTasks(context),
-    onConsole: paintDelivery,
+    onConsole: (console) => {
+      paintDelivery(console);
+      detail.openDefaultTab(console);
+    },
     onConsoleError: (error) => paintDeliveryUnread(error),
     onConsoleRetry: (error) => paintDeliveryUnread(error, true),
     onContent: (rendered) => detail.setTabAvailable("delivery", rendered),
@@ -516,7 +520,7 @@ export function buildTaskDetail(task, context, drain = null) {
   }));
   renderTaskRuns(runs, task, context);
   // Activated once the panels exist: the Runs tab reads its runs then.
-  detail.activateTab(activeDetailTab);
+  detail.openDefaultTab();
 
   return detail;
 }
@@ -530,6 +534,11 @@ const DETAIL_TAB_OVERFLOW_ORDER = ["runs", "delivery", "artifacts", "history", "
 // the strip until `detail.setTabAvailable` adds it.
 function buildDetailTabs(task, detail, tabs, context) {
   const base = `detail-${task.id}`;
+  // A refresh builds the replacement before removing the mounted detail.
+  // Closing the pane or changing task or workspace starts a new choice.
+  const mounted = document.getElementById(base);
+  detail.taskIdentity = taskDispatchIdentity(task);
+  detail.tabChoice = mounted?.taskIdentity === detail.taskIdentity ? mounted.tabChoice : null;
   const strip = el("div", { class: "detail-tabs" });
   const list = el("div", { class: "detail-tablist", role: "tablist", "aria-label": "Task detail sections" });
   const buttons = new Map();
@@ -568,7 +577,6 @@ function buildDetailTabs(task, detail, tabs, context) {
     const next = panels.has(name) && available.has(name) ? name : "overview";
     waiting = next === name ? null : name;
     current = next;
-    if (next === name) activeDetailTab = next;
     for (const [key, button] of buttons) {
       const on = key === next;
       button.setAttribute("aria-selected", String(on));
@@ -581,6 +589,27 @@ function buildDetailTabs(task, detail, tabs, context) {
     syncTabLayout();
     if (focus) buttons.get(next).focus();
     if (next === "runs") loadTaskRuns(task, context, runsNode);
+  };
+  const choose = (name, opts) => {
+    detail.tabChoice = name;
+    if (available.has(name)) rememberedDetailTab = name;
+    activate(name, opts);
+  };
+  detail.openDefaultTab = (console) => {
+    // Wait for the panel's first successful read, not the stale warning.
+    // A late read must neither hide an editor nor undo a deliberate choice.
+    if (console && !detail.tabChoice) {
+      const claim = currentClaim(console.claims);
+      const needs = claim && deliveryState(claim, {
+        completion: console.completion, hold: task.completion_hold,
+      }).needs;
+      const editor = document.activeElement;
+      const editing = detail.contains(editor) && editor.matches("input, textarea, select, [contenteditable]");
+      const preferred = needs ? "delivery" : rememberedDetailTab;
+      detail.tabChoice = editing ? current : preferred;
+    }
+    const name = detail.tabChoice || rememberedDetailTab;
+    if (name !== (waiting || current)) activate(name);
   };
   for (const tab of tabs) {
     const countText = formatTabCountText(tab.count, tab.showZeroCount);
@@ -600,7 +629,7 @@ function buildDetailTabs(task, detail, tabs, context) {
     button.dataset.tab = tab.name;
     button.addEventListener("click", (event) => {
       event.stopPropagation();
-      activate(tab.name);
+      choose(tab.name);
     });
     buttons.set(tab.name, button);
     if (available.has(tab.name)) list.appendChild(button);
@@ -616,7 +645,7 @@ function buildDetailTabs(task, detail, tabs, context) {
       event.stopPropagation();
       clearPointerInside();
       closeMenu();
-      activate(tab.name, { focus: true });
+      choose(tab.name, { focus: true });
     });
     menuItems.set(tab.name, item);
     menu.appendChild(item);
@@ -642,9 +671,9 @@ function buildDetailTabs(task, detail, tabs, context) {
     else if (event.key === "End") next = names[names.length - 1];
     if (!next) return;
     event.preventDefault();
-    activate(next, { focus: true });
+    choose(next, { focus: true });
   });
-  detail.activateTab = (name, opts) => activate(DETAIL_TAB_NAMES.includes(name) ? name : "overview", opts);
+  detail.activateTab = (name, opts) => choose(DETAIL_TAB_NAMES.includes(name) ? name : "overview", opts);
   detail.setTabCount = countController.setTabCount;
   detail.setTabAvailable = (name, on) => {
     const button = buttons.get(name);
