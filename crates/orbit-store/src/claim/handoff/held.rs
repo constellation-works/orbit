@@ -66,11 +66,15 @@ impl TaskCoordination {
         let stale = || OrbitError::claim_refused(ClaimRefusalKind::StaleClaim);
         let id = &accepted.handoff_id;
         let prior = self.current_landing_authorization(accepted)?;
+        let policy = auth
+            .handoff_observation
+            .as_ref()
+            .and_then(|o| o.owner_completion_authority.as_ref());
         if !auth.operator
             || auth.run.is_some()
             || state.unresolved_merge_intent.is_some()
             || !matches!(&prior.source, HandoffAuthorizationSource::OwnerPolicy { reference }
-                if auth.handoff_observation.as_ref().and_then(|o| o.owner_completion_authority.as_ref()) == Some(reference))
+                if policy == Some(reference))
             || prior.workspace_id != self.boundary.workspace_id()
             || prior.task_id != auth.task_id
             || prior.claim_id != auth.claim_id

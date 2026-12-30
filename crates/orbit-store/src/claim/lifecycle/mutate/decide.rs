@@ -9,7 +9,7 @@ use orbit_types::workflow::handoff::TaskHandoff;
 
 use super::landing::LandingHistoryRecord;
 use crate::claim::TaskCoordination;
-use crate::claim::landing::ExternalMerge;
+use crate::claim::landing::{ExternalMerge, LandingCommit};
 use crate::claim::lifecycle::codec::{HANDOFF_SETTLEMENT, LEAF_INVOCATIONS, LEAF_RUN_EVIDENCE};
 use crate::claim::lifecycle::{decode_state, invalid, row};
 use crate::contract::*;
@@ -102,7 +102,7 @@ impl TaskCoordination {
                     &decision.state,
                     &accepted,
                     shown,
-                    crate::claim::landing::LandingCommit {
+                    LandingCommit {
                         params: &mut decision.params,
                         effects: &mut decision.handoff_effects,
                     },

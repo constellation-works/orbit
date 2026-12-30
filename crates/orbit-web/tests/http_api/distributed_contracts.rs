@@ -562,7 +562,8 @@ fn handoff_approval_respects_open_revision_decisions() {
                     Fixture::new()
                 };
                 let runtime = &fixture.runtime;
-                let hold = json!({"rule":"security", "field":"tags", "pattern":"security", "matched":"security", "run_id":"held-1"});
+                let hold = json!({"rule":"security", "field":"tags", "pattern":"security",
+                     "matched":"security", "run_id":"held-1"});
                 let task = task::add_task(
                     runtime,
                     TaskAddParams {
@@ -723,27 +724,42 @@ fn handoff_approval_respects_open_revision_decisions() {
                     let accepted = json!({"handoff_id":"handoff-fixture", "handoff":handoff,
                         "required_commands":[], "accepted_at":now});
                     if held {
+                        use orbit_core::unit::distributed::OWNER_COMPLETION_POLICY;
                         for (kind, payload) in [
                             (
                                 "distributed-handoff-authorization-v1",
                                 json!({
-                                "authorization_id":"prior","handoff_id":"handoff-fixture","claim_id":"claim-fixture",
-                                "workspace_id":workspace,"task_id":task.id,"candidate":candidate,
-                                "approver":"workspace","created_at":now,"source":{"kind":"owner_policy",
-                                    "reference":"workspace-config:workflow.distributed_completion"}}),
+                                    "authorization_id":"prior","handoff_id":"handoff-fixture",
+                                    "claim_id":"claim-fixture","workspace_id":workspace,
+                                    "task_id":task.id,"candidate":candidate,
+                                    "approver":"workspace","created_at":now,
+                                    "source":{
+                                        "kind":"owner_policy",
+                                        "reference":OWNER_COMPLETION_POLICY
+                                    }
+                                }),
                             ),
                             (
                                 "distributed-landing-start-v1",
-                                json!({"authorization_id":"prior","handoff_id":"handoff-fixture","state":"pending","created_at":now}),
+                                json!({"authorization_id":"prior",
+                                    "handoff_id":"handoff-fixture","state":"pending",
+                                    "created_at":now}),
                             ),
                             (
                                 "distributed-landing-attempt-v1",
                                 json!({"authorization_id":"prior","handoff_id":"handoff-fixture",
-                                "claim_id":"claim-fixture","task_id":task.id,"attempt":1,"state":"stopped","job_run_id":"held-1","created_at":now,"updated_at":now}),
+                                    "claim_id":"claim-fixture","task_id":task.id,"attempt":1,
+                                    "state":"stopped","job_run_id":"held-1","created_at":now,
+                                    "updated_at":now}),
                             ),
                         ] {
-                            conn.execute("INSERT INTO task_coordination_rows (workspace_id,kind,row_id,payload_json,journal_id,created_at) VALUES (?1,?2,'handoff-fixture',?3,'fixture',?4)",
-                                (&workspace,kind,payload.to_string(),&now)).unwrap();
+                            conn.execute(
+                                "INSERT INTO task_coordination_rows \
+                                (workspace_id,kind,row_id,payload_json,journal_id,created_at) \
+                                VALUES (?1,?2,'handoff-fixture',?3,'fixture',?4)",
+                                (&workspace, kind, payload.to_string(), &now),
+                            )
+                            .unwrap();
                         }
                     }
                     for (kind, id, payload) in [
@@ -801,8 +817,14 @@ fn handoff_approval_respects_open_revision_decisions() {
                     {
                         use std::os::unix::fs::PermissionsExt;
                         let gh = bin.path().join("gh");
-                        let pull = json!({"number":42,"state":"OPEN","author":{"login":"worker"},"url":"https://github.com/owner/repo/pull/42","headRefOid":"a".repeat(40),"headRefName":"orbit/task","baseRefName":"agent-main",
-                            "isDraft":false,"mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"oid":"a".repeat(40),"statusCheckRollup":null}}]}});
+                        let pull = json!({"number":42,"state":"OPEN",
+                            "author":{"login":"worker"},
+                            "url":"https://github.com/owner/repo/pull/42",
+                            "headRefOid":"a".repeat(40),"headRefName":"orbit/task",
+                            "baseRefName":"agent-main",
+                            "isDraft":false,"mergeable":"MERGEABLE",
+                                "commits":{"nodes":[{"commit":{"oid":"a".repeat(40),
+                                "statusCheckRollup":null}}]}});
                         let answer = json!({"data":{"repository":{"pullRequest":pull}}});
                         std::fs::write(&gh, format!("#!/bin/sh\necho '{answer}'\n")).unwrap();
                         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700))
@@ -827,7 +849,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                         if !has_decision {
                             let console = body_json(get(
                                 &dashboard,
-                                "/distributed/claims?workspace=ws_http_fixture&state=all&detail=true",
+                                "/distributed/claims?workspace=ws_http_fixture&detail=true",
                             ));
                             assert_eq!(
                                 console["claims"][0]["held_pull_request"],
@@ -920,9 +942,17 @@ fn handoff_approval_respects_open_revision_decisions() {
                     body["request_id"] = json!("approve-2");
                     assert!(!server.send("POST", uri, body.clone()).status().is_success());
                     let read = |kind: &str| -> Value {
-                        let row:String=store.connection().lock().unwrap().query_row(
-                            "SELECT payload_json FROM task_coordination_rows WHERE workspace_id=?1 AND kind=?2 AND row_id='handoff-fixture'",
-                            (&workspace,kind),|row|row.get(0)).unwrap();
+                        let row: String = store
+                            .connection()
+                            .lock()
+                            .unwrap()
+                            .query_row(
+                                "SELECT payload_json FROM task_coordination_rows \
+                             WHERE workspace_id=?1 AND kind=?2 AND row_id='handoff-fixture'",
+                                (&workspace, kind),
+                                |row| row.get(0),
+                            )
+                            .unwrap();
                         serde_json::from_str(&row).unwrap()
                     };
                     let record = read("distributed-held-pr-approval-v1");

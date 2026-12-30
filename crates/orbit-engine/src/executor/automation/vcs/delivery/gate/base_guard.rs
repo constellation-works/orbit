@@ -34,14 +34,6 @@ pub(in crate::executor::automation::vcs) struct MergeBaseEvidence {
 }
 
 impl MergeBaseEvidence {
-    pub(in crate::executor::automation::vcs) fn matches_base(
-        &self,
-        branch: &str,
-        commit: &str,
-    ) -> bool {
-        self.base == branch && self.tip.as_deref() == Some(commit)
-    }
-
     pub(super) fn new(base: &str, tip: Option<&str>, document: &Value) -> Self {
         Self {
             base: base.to_string(),
@@ -51,6 +43,14 @@ impl MergeBaseEvidence {
                 .map(ToOwned::to_owned),
             policy: policy_of(document),
         }
+    }
+
+    pub(in crate::executor::automation::vcs) fn matches_base(
+        &self,
+        branch: &str,
+        commit: &str,
+    ) -> bool {
+        self.base == branch && self.tip.as_deref() == Some(commit)
     }
 }
 
