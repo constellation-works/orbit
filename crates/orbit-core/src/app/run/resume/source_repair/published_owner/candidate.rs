@@ -62,6 +62,24 @@ pub(crate) fn read_owner_publication_binding_with(
     observational: bool,
     history: Option<&[TaskHistoryEntry]>,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
+    read_publication_binding(rt, run_id, active, observational, history, false)
+}
+
+pub(super) fn read_publication_binding_for_settlement(
+    rt: &Host,
+    run_id: &str,
+) -> Result<Option<SourceRepairBinding>, OrbitError> {
+    read_publication_binding(rt, run_id, false, false, None, true)
+}
+
+fn read_publication_binding(
+    rt: &Host,
+    run_id: &str,
+    active: bool,
+    observational: bool,
+    history: Option<&[TaskHistoryEntry]>,
+    settling: bool,
+) -> Result<Option<SourceRepairBinding>, OrbitError> {
     let Some(run) = get_job_run_backend(rt.stored(), run_id)? else {
         return Ok(None);
     };
@@ -81,7 +99,11 @@ pub(crate) fn read_owner_publication_binding_with(
     } else {
         task::get_task(rt.stored(), &binding.task_id)?
     };
-    owner_source_identity_with(rt.stored(), &run, &task, observational)?;
+    if settling {
+        super::requeue::source_identity_for_settlement(rt.stored(), &run, &task)?;
+    } else {
+        owner_source_identity_with(rt.stored(), &run, &task, observational)?;
+    }
     let job = source_repair_definition(rt, &run)?;
     if !authenticated_adoption_checkpoint(&job, &state, &run, output)?
         || (active
@@ -346,7 +368,7 @@ fn resolve_owner_published_candidate(
         // adopted this publication [ORB-24993], or the bound publisher whose
         // held review-decision completion retry was preserved on requeue.
         Some(id) => {
-            recovered_source = published_source_through_footprint_hold(rt.host(), id)?;
+            recovered_source = published_source_through_footprint_hold(rt.host(), id, false)?;
             if let Ok(pred_id) = predecessor()
                 && pred_id != recovered_source
                 && records.iter().any(|(_, r)| r.source_run_id == pred_id)

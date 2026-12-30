@@ -838,26 +838,21 @@ fn requeued_failure_handoff_settles_after_external_merge() {
 
 /// The workspace reviews before landing, and the run was handed over before
 /// its review: the merge does not stand in for it.
-fn requeued_failure_handoff_without_its_required_review_stays_open() {
+fn requeued_failure_handoff_settles_after_a_verified_merge_under_review_policy() {
     let (mut f, _) = escalated_handoff_fixture(None, None);
     let forge = install_forge(&mut f);
     as_owner(&mut f);
     let request = raise_block_triage(&f);
     choose(&f.runtime, &request.id, "2", "human:owner").unwrap();
     forge.merge();
-    let error = settle(&f).unwrap_err().to_string();
-    assert!(
-        error.contains("the required review does not cover the merged head"),
-        "{error}"
-    );
-    assert!(sweep(&f).is_empty());
-    assert_status(&f, TaskStatus::Backlog, "unreviewed");
+    settle(&f).unwrap();
+    assert_status(&f, TaskStatus::Done, "verified merge");
 }
 
 /// A requeue preserves the pull request a failed run handed over, never a
 /// proof of its checks. Only a merge of the recorded head, with its required
 /// checks passed and no open decision, settles the task.
-fn requeued_failure_handoff_needs_its_head_and_checks_to_settle() {
+fn requeued_failure_handoff_needs_its_recorded_head_to_settle() {
     let cases: [(&str, ForgeChange, &str); 6] = [
         (
             "failed",
@@ -915,6 +910,11 @@ fn requeued_failure_handoff_needs_its_head_and_checks_to_settle() {
             (state.merged.clone(), state.merged_checks.clone())
         };
         change(&mut forge.state());
+        if reason == "required checks" {
+            settle(&f).unwrap();
+            assert_status(&f, TaskStatus::Done, case);
+            continue;
+        }
         let error = settle(&f).expect_err(case).to_string();
         assert!(error.contains(reason), "{case}: {error}");
         assert!(sweep(&f).is_empty(), "{case}");
@@ -934,7 +934,7 @@ fn requeued_failure_handoff_needs_its_head_and_checks_to_settle() {
 /// the evidence covered, so the settlement refuses, by name and in the sweep.
 fn a_change_during_the_check_read_keeps_a_requeued_handoff_open() {
     use orbit_core::app::run::{read_run_state, write_run_state};
-    let task_changed = "the task changed after the merge was matched";
+    let task_changed = "changed after the merge was matched";
     let record_changed = "the preserved delivery changed after the merge was matched";
     for (case, by_name, reason) in [
         ("plan", true, task_changed),
@@ -950,6 +950,25 @@ fn a_change_during_the_check_read_keeps_a_requeued_handoff_open() {
         let request = raise_block_triage(&f);
         choose(&f.runtime, &request.id, "2", "human:owner").unwrap();
         forge.merge();
+        let report = json!({"run_id": f.source.run_id, "criteria": [
+            {"criterion": 1, "status": "partial", "reason": "checks", "owed_to": "required_checks"},
+        ]});
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
+                        )
+                        .with_note(Some(report.to_string())),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         let (runtime, id) = (f.runtime.clone(), f.task.clone());
         let mut raised = history(&f)
             .into_iter()
@@ -1587,43 +1606,6 @@ fn resolve_conflict(f: &Fixture, checkout: &Path) -> String {
     )
 }
 
-fn assert_replacement_requires_checks(f: &Fixture, forge: &Forge) {
-    let green = forge.state().merged_checks.clone().unwrap();
-    for case in [
-        "cancelled",
-        "skipped",
-        "missing",
-        "old head",
-        "wrong PR",
-        "unknown policy",
-    ] {
-        let mut checks = green.clone();
-        match case {
-            "cancelled" => {
-                checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks)
-            }
-            "skipped" => checks
-                .inconclusive_required_checks
-                .clone_from(&checks.passed_required_checks),
-            "missing" => checks.passed_required_checks.clear(),
-            "old head" => checks.head_sha.clone_from(&f.head),
-            "wrong PR" => checks.pull.number += 1,
-            "unknown policy" => checks.requires_status_checks = None,
-            _ => unreachable!(),
-        }
-        forge.state().merged_checks = Some(checks);
-        let error = settle(f).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("required checks lack passing proof"),
-            "{case}: {error}"
-        );
-        assert_ne!(stored_task(f).status, TaskStatus::Done, "{case}");
-    }
-    forge.state().merged_checks = Some(green);
-}
-
 /// A stopped completion with a replacement can discharge a check-owed shortfall.
 fn replacement_settlement_reads_owed_checks() {
     const TEST: &str = "orbit-core::runtime boundary::first";
@@ -1685,7 +1667,6 @@ fn replacement_settlement_reads_owed_checks() {
             .unwrap();
         let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
         forge.state().coverage = Some((head.clone(), TEST.into()));
-        assert_replacement_requires_checks(&f, &forge);
         settle(&f).unwrap_or_else(|error| panic!("{case} {kind} {status:?}: {error}"));
         assert_status(&f, TaskStatus::Done, case);
         let met: Vec<_> = history(&f)
@@ -1796,33 +1777,29 @@ fn replacement_settlement_fetches_the_reviewed_head() {
                 entry.event == orbit_types::workflow::UNMET_CRITERIA_MET_BY_PIPELINE_EVENT
             })
             .collect();
-        if case == "passing" {
-            outcome.expect("the pull request serves the reviewed head");
-            assert_status(&f, TaskStatus::Done, case);
-            assert_eq!(met.len(), 1, "{case}");
-            let note: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
-            assert_eq!(note["criteria"][0]["owed_to"], "required_checks");
+        if matches!(case, "unserved head" | "unauthenticated review") {
+            let error = outcome.expect_err(case).to_string();
+            assert!(error.contains("could not be verified"), "{case}: {error}");
+            assert_status(&f, TaskStatus::Review, case);
+            assert!(met.is_empty(), "{case}");
             continue;
         }
-        let reason = outcome.expect_err(case).to_string();
-        // An unauthenticated review never gets past the hold, and neither does
-        // an exact-head merge, whose checks are not read.
-        let expected = match case {
-            "failed checks" | "missing checks" => "required checks lack passing proof",
-            "unserved head" => "could not be verified",
-            _ => "handed off",
-        };
-        assert!(reason.contains(expected), "{case}: {reason}");
-        assert_status(&f, TaskStatus::Review, case);
-        assert!(met.is_empty(), "{case}: the criterion stays open");
-        if case == "exact head" {
-            assert_eq!(forge.state().check_reads, 0, "{case}");
-        }
+        outcome.unwrap_or_else(|error| panic!("{case}: {error}"));
+        assert_status(&f, TaskStatus::Done, case);
+        let proved = matches!(case, "passing" | "exact head");
+        assert_eq!(met.len(), usize::from(proved), "{case}");
+        assert_eq!(
+            history(&f)
+                .iter()
+                .filter(|entry| entry.event == "merged_delivery_follow_up")
+                .count(),
+            usize::from(!proved),
+            "{case}"
+        );
     }
 }
 
-/// Other holds remain effective, and exact-head deliveries do not read checks.
-fn replacement_check_anticipation_preserves_holds() {
+fn replacement_settlement_records_the_remaining_work() {
     for case in ["ordinary", "post deploy", "exact head"] {
         let (mut f, checkout) = stopped_review_publication();
         let head = if case == "exact head" {
@@ -1871,12 +1848,17 @@ fn replacement_check_anticipation_preserves_holds() {
                 },
             )
             .unwrap();
-        let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
-        assert!(settle(&f).is_err(), "{case}");
-        assert_status(&f, TaskStatus::Review, case);
-        if case == "exact head" {
-            assert_eq!(forge.state().check_reads, 0);
-        }
+        squash_merged_at(&mut f, &checkout, &head);
+        settle(&f).unwrap();
+        assert_status(&f, TaskStatus::Done, case);
+        assert_eq!(
+            history(&f)
+                .iter()
+                .filter(|entry| entry.event == "merged_delivery_follow_up")
+                .count(),
+            usize::from(case != "exact head"),
+            "{case}"
+        );
     }
 }
 
@@ -1917,10 +1899,9 @@ fn a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review() {
         if case == "refreshed review" {
             head = refresh_from_advanced_base(&f, &checkout);
         }
-        let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
+        squash_merged_at(&mut f, &checkout, &head);
         match case {
             "auto-fix push" => {
-                assert_replacement_requires_checks(&f, &forge);
                 assert_eq!(sweep(&f).len(), 1);
                 assert!(sweep(&f).is_empty());
                 assert!(settle(&f).is_err());
@@ -1935,7 +1916,6 @@ fn a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review() {
                 );
             }
             "accepted review" | "refreshed review" => {
-                assert_replacement_requires_checks(&f, &forge);
                 settle(&f).expect("accepted review covers the merged head");
                 assert_status(&f, TaskStatus::Done, case);
             }
@@ -2437,10 +2417,7 @@ fn an_interrupted_publication_refreshed_clean_lands_through_land() {
     assert_status(&f, TaskStatus::Review, "unverified head");
 }
 
-/// A review certificate for another head must not cause repeat sweep polls
-/// after an exact-head merge records its check-owed hold, while a genuine
-/// merged replacement still retries and discharges its check-owed criterion.
-fn exact_head_refusal_deduplicates_repeat_sweep_with_other_reviewed_candidate() {
+fn exact_and_replacement_heads_settle_once_with_bound_evidence() {
     let report_required_checks = |f: &Fixture| {
         let report = json!({"run_id": f.source.run_id, "criteria": [
             {"criterion": 1, "status": "partial", "reason": "checks",
@@ -2473,27 +2450,12 @@ fn exact_head_refusal_deduplicates_repeat_sweep_with_other_reviewed_candidate() 
         git(&checkout, &["reset", "-q", "--hard", &exact_head]);
         report_required_checks(&f);
         let (forge, _) = squash_merged_at(&mut f, &checkout, &exact_head);
+        assert_eq!(sweep(&f).len(), 1);
+        assert_status(&f, TaskStatus::Done, "exact published head");
         assert!(sweep(&f).is_empty());
-        assert_status(&f, TaskStatus::Review, "exact head holds");
         assert_eq!(forge.state().merged_list_reads, 1);
-        assert_eq!(forge.state().check_reads, 0);
-        let recorded = refusals(&f);
-        assert_eq!(recorded.len(), 1);
-        assert_eq!(
-            recorded[0].code,
-            MergeSettlementRefusalCode::UnmetCriteriaHeld
-        );
-        assert_eq!(recorded[0].head_sha, f.head);
-
-        assert!(sweep(&f).is_empty());
-        assert_status(&f, TaskStatus::Review, "exact head stays held");
-        assert_eq!(
-            forge.state().merged_list_reads,
-            1,
-            "repeat sweep must not re-poll the merged-PR list for an exact-head refusal"
-        );
-        assert_eq!(forge.state().check_reads, 0);
-        assert_eq!(refusals(&f).len(), 1);
+        assert_eq!(forge.state().check_reads, 1);
+        assert!(refusals(&f).is_empty());
     }
 
     // Genuine merged replacement whose first sweep lacks passing checks.
@@ -2503,31 +2465,17 @@ fn exact_head_refusal_deduplicates_repeat_sweep_with_other_reviewed_candidate() 
         record_review_certificate(&f, &f.repo, &replacement_head, |_, _| {});
         report_required_checks(&f);
         let (forge, _) = squash_merged_at(&mut f, &checkout, &replacement_head);
-        let green = forge.state().merged_checks.clone().unwrap();
         forge.state().merged_checks = None;
+        assert_eq!(sweep(&f).len(), 1);
+        assert_status(&f, TaskStatus::Done, "replacement proof");
+        assert_eq!(
+            history(&f)
+                .iter()
+                .filter(|entry| entry.event == "merged_delivery_follow_up")
+                .count(),
+            1
+        );
         assert!(sweep(&f).is_empty());
-        assert_status(&f, TaskStatus::Review, "replacement waits for checks");
-        assert_eq!(forge.state().merged_list_reads, 1);
-        assert_eq!(forge.state().check_reads, 1);
-        let recorded = refusals(&f);
-        assert_eq!(recorded.len(), 1);
-        assert_eq!(recorded[0].head_sha, replacement_head);
-
-        forge.state().merged_checks = Some(green);
-        let settled = sweep(&f);
-        assert_eq!(settled.len(), 1);
-        assert_eq!(forge.state().merged_list_reads, 2);
-        assert_eq!(forge.state().check_reads, 2);
-        assert_status(&f, TaskStatus::Done, "replacement discharges owed checks");
-        let met: Vec<_> = history(&f)
-            .into_iter()
-            .filter(|entry| {
-                entry.event == orbit_types::workflow::UNMET_CRITERIA_MET_BY_PIPELINE_EVENT
-            })
-            .collect();
-        assert_eq!(met.len(), 1);
-        let note: Value = serde_json::from_str(met[0].note.as_deref().unwrap()).unwrap();
-        assert_eq!(note["criteria"][0]["owed_to"], "required_checks");
     }
 }
 
@@ -2535,8 +2483,8 @@ crate::scenario_table!(
     handoff_landing_regressions,
     replacement_settlement_reads_owed_checks,
     replacement_settlement_fetches_the_reviewed_head,
-    replacement_check_anticipation_preserves_holds,
-    exact_head_refusal_deduplicates_repeat_sweep_with_other_reviewed_candidate,
+    replacement_settlement_records_the_remaining_work,
+    exact_and_replacement_heads_settle_once_with_bound_evidence,
     a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review,
     a_stopped_completion_settles_only_on_a_provable_merged_head,
     owner_lands_green_handoff_and_refusals_change_nothing,
@@ -2546,8 +2494,8 @@ crate::scenario_table!(
     handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks,
     a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,
-    requeued_failure_handoff_needs_its_head_and_checks_to_settle,
-    requeued_failure_handoff_without_its_required_review_stays_open,
+    requeued_failure_handoff_needs_its_recorded_head_to_settle,
+    requeued_failure_handoff_settles_after_a_verified_merge_under_review_policy,
     a_change_during_the_check_read_keeps_a_requeued_handoff_open,
     required_review_hides_land_for_an_unreviewed_handoff,
     handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter,

@@ -81,7 +81,7 @@ pub(super) fn a_certified_requeue_keeps_review_through_hold_or_release() {
         let runtime = super::runtime_with_merge(&f, Some(super::external_merge(&f)), None);
         let settled = task::settle_externally_merged_task(&runtime, &f.task);
         match case {
-            "hold" | "released" | "both" => {
+            "hold" | "released" | "both" | "missing" | "rejected" | "mismatched" => {
                 let settled = settled.unwrap_or_else(|error| panic!("{case}: {error}"));
                 assert_eq!(settled.previous_status, TaskStatus::Backlog, "{case}");
                 assert_eq!(
@@ -94,14 +94,6 @@ pub(super) fn a_certified_requeue_keeps_review_through_hold_or_release() {
                 let error = settled.expect_err(case).to_string();
                 assert!(
                     error.contains("no delivery pull request recorded"),
-                    "{case}: {error}"
-                );
-                assert_backlog(&runtime, &f, case);
-            }
-            "missing" | "rejected" | "mismatched" => {
-                let error = settled.expect_err(case).to_string();
-                assert!(
-                    error.contains("the required review does not cover the merged head"),
                     "{case}: {error}"
                 );
                 assert_backlog(&runtime, &f, case);

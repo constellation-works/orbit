@@ -122,6 +122,15 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held_adoption(
     run: &JobRun,
     observational: bool,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
+    read_footprint_held_adoption(rt, run, observational, false)
+}
+
+fn read_footprint_held_adoption(
+    rt: &Host,
+    run: &JobRun,
+    observational: bool,
+    settling: bool,
+) -> Result<Option<SourceRepairBinding>, OrbitError> {
     if !footprint_held(run) {
         return Ok(None);
     }
@@ -134,11 +143,19 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held_adoption(
     {
         return Ok(None);
     }
-    Ok(
+    let binding = if settling {
+        super::candidate::read_publication_binding_for_settlement(rt, &run.run_id)
+    } else {
         read_owner_publication_binding_with(rt, &run.run_id, false, observational, None)
-            .ok()
-            .flatten(),
-    )
+    };
+    Ok(binding.ok().flatten())
+}
+
+pub(crate) fn footprint_held_settlement_source(
+    rt: &Host,
+    run: &JobRun,
+) -> Result<Option<String>, OrbitError> {
+    Ok(read_footprint_held_adoption(rt, run, false, true)?.map(|binding| binding.source_run_id))
 }
 
 /// `run_id`, or the publication it adopted when it is a footprint-held
@@ -146,8 +163,10 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held_adoption(
 pub(super) fn published_source_through_footprint_hold(
     rt: &Host,
     run_id: &str,
+    settling: bool,
 ) -> Result<String, OrbitError> {
     let adopted = match get_job_run_backend(rt.stored(), run_id)? {
+        Some(run) if settling => footprint_held_settlement_source(rt, &run)?,
         Some(run) => footprint_held_adopted_source(rt, &run)?,
         None => None,
     };
@@ -272,6 +291,21 @@ pub(crate) fn published_resume(
     rt: &Run,
     task: &Task,
 ) -> Result<Option<PublishedResume>, OrbitError> {
+    preserved_publication(rt, task, false)
+}
+
+pub(crate) fn published_resume_for_settlement(
+    rt: &Run,
+    task: &Task,
+) -> Result<Option<PublishedResume>, OrbitError> {
+    preserved_publication(rt, task, true)
+}
+
+fn preserved_publication(
+    rt: &Run,
+    task: &Task,
+    settling: bool,
+) -> Result<Option<PublishedResume>, OrbitError> {
     let Some(bound_id) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
@@ -282,7 +316,7 @@ pub(crate) fn published_resume(
     // which only adopted this publication [ORB-24993]. A held review-decision
     // completion retry leaves `task.job_run_id` on the bound publisher while
     // preserving the publication under the held retry's id.
-    let base_source_id = published_source_through_footprint_hold(rt.host(), bound_id)?;
+    let base_source_id = published_source_through_footprint_hold(rt.host(), bound_id, settling)?;
     let (source_id, source, discard_since) =
         match TaskPort(rt).held_review_decision_completion_retry(task, &base_source_id)? {
             Some((retry_id, retry, _)) => {
@@ -691,6 +725,21 @@ pub(in crate::app::run::resume::source_repair) fn owner_source_identity_with(
         }
         Some(reason) => Err(refuse_operator_decision(format!(
             "published candidate is not an exact owner-local single-task execution: {reason}"
+        ))),
+    }
+}
+
+/// A completed publication can be verified beside a later claim. Its
+/// claim remains fenced by settlement until the identified merge is proven.
+pub(super) fn source_identity_for_settlement(
+    rt: &Stored,
+    source: &JobRun,
+    task: &Task,
+) -> Result<(), OrbitError> {
+    match owner_source_identity_refusal_with(rt, source, task, false)? {
+        None | Some(OwnerSourceIdentityRefusal::ExecutionClaim) => Ok(()),
+        Some(reason) => Err(refuse(format!(
+            "published candidate identity differs: {reason}"
         ))),
     }
 }

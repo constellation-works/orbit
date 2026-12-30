@@ -244,7 +244,27 @@ impl TaskCoordination {
         }
         // Full recheck: operator context, current authorization, no revocation,
         // trusted candidate observation and digest-pinned validation evidence.
-        self.check_handoff_landing(auth, state)?;
+        if let Some(close) = &auth.verified_merge_close {
+            let accepted = self.accepted_handoff(&auth.claim_id)?;
+            let candidate = &accepted.handoff.candidate;
+            if !auth.operator
+                || state.claim.phase != ExecutionClaimPhase::HandedOff
+                || auth
+                    .handoff_observation
+                    .as_ref()
+                    .map(|proof| &proof.candidate)
+                    != Some(candidate)
+                || candidate.delivery
+                    != (HandoffDelivery::PullRequest {
+                        number: close.evidence.pr_number,
+                    })
+                || candidate.landing_branch != close.evidence.base_branch
+            {
+                return Err(invalid("verified merge does not match the current landing"));
+            }
+        } else {
+            self.check_handoff_landing(auth, state)?;
+        }
         let (old, mut attempt) = self.live_attempt(auth, handoff_id)?;
         let completion_run = attempt
             .job_run_id
@@ -257,6 +277,16 @@ impl TaskCoordination {
             .replacements
             .push((old, row(ATTEMPT, handoff_id, &attempt)?));
         self.settle_landing_request(handoff_id, LandingStartState::Completed, effects)?;
+        if let Some(close) = &auth.verified_merge_close {
+            params.status = Some(TaskStatus::Done);
+            params.status_note = Some(evidence.into());
+            params.status_event = Some(LANDING_COMPLETED_EVENT.into());
+            params.status_decision = Some(orbit_types::task::TaskDecision::ExternalMergeSettled(
+                close.evidence.clone(),
+            ));
+            params.append_history.extend(close.history.clone());
+            return Ok(None);
+        }
         let owes =
             PostDeployRecord::read(history)?.is_some_and(|record| !record.outstanding().is_empty());
         // An owed post-deploy criterion and an unmet acceptance criterion are
@@ -300,7 +330,7 @@ impl TaskCoordination {
         }))
     }
 
-    pub(super) fn attempt_row(
+    pub(in crate::claim) fn attempt_row(
         &self,
         handoff_id: &str,
     ) -> Result<Option<TaskCoordinationRow>, OrbitError> {

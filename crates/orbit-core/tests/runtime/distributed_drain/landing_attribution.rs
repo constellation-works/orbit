@@ -4,8 +4,8 @@
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
-use orbit_engine::{HandoffLandingStep, HandoffLandingUpdate, TaskAutomationUpdate};
-use orbit_engine::{ReviewGate, RunLifecycle};
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{ExternalRef, TaskComplexity, TaskStatus};
@@ -73,15 +73,12 @@ fn complete_landing(pair: &Pair) -> String {
         },
     )
     .unwrap();
-    ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner),
-        &HandoffLandingUpdate {
-            handoff_id,
-            step: HandoffLandingStep::Complete,
-            observed: Some(delivered.candidate),
-            evidence: json!({"delivery": {"merge_commit": "e".repeat(40), "pr_number": "42"}, "pull_request": 42}).to_string(),
-        })
-        .unwrap();
+    record_legacy_pr_completion(owner, &context, handoff_id);
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": delivered.task_id, "model": "codex", "comment": "Run pending completion effects."}),
+    ).unwrap();
     assert_eq!(pair.owner_status(&delivered.task_id), "done");
     delivered.task_id
 }

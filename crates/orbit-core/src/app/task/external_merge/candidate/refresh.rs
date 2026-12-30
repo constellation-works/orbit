@@ -19,9 +19,10 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::landing::settlement_hold_detail;
-use crate::app::port::{TaskJob, TaskReview};
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::HandoffReceipt;
+use crate::app::task::TaskPublicationPort;
 use crate::app::task::ensure_post_deploy_criteria_met;
 use crate::app::task::execution_claim_phase_label;
 use crate::app::task::external_merge::base_ci_scope::criteria_missing_scope;
@@ -38,7 +39,6 @@ use crate::app::task::external_merge::refusal::{
     MergeSettlementRefusalCode, hold_refusal_already_recorded,
 };
 use crate::app::task::unsettled_claim_reason;
-use crate::app::task::{TaskPublicationPort, TaskReviewPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::MergedPullRequest;
@@ -175,6 +175,7 @@ pub(in crate::app::task::external_merge) struct Replacement {
 /// The merged pull request that delivered a candidate.
 pub(in crate::app::task::external_merge) struct DeliveryLanding {
     pub(in crate::app::task::external_merge) merged: MergedPullRequest,
+    pub(in crate::app::task::external_merge) head_verified: bool,
     pub(in crate::app::task::external_merge) owner_revision: Option<OwnerPublicationRevision>,
     pub(in crate::app::task::external_merge) replacement: Option<Replacement>,
     /// The record of the failed run that handed this pull request over.
@@ -192,6 +193,7 @@ impl DeliveryLanding {
     pub(in crate::app::task::external_merge) fn exact(merged: MergedPullRequest) -> Self {
         Self {
             merged,
+            head_verified: true,
             owner_revision: None,
             replacement: None,
             handoff: None,
@@ -406,12 +408,18 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
         );
     }
     let claims = settlement_claims(rt.stored(), claims_cache);
-    if matches!(backlog_delivery, Some(BacklogDelivery::OwnerPublication(_)))
+    if stage == SettlementStage::PreMerge
+        && matches!(backlog_delivery, Some(BacklogDelivery::OwnerPublication(_)))
         && let Some(claim) = task::unsettled_task_claim_with_claims(&task, claims)?
     {
         return Err(unsettled_claim_reason(&claim));
     }
-    let revoked = revoked_handoff_with_claims(rt.stored(), &task, claims)?;
+    let revoked = merged_handoff_with_claims(
+        rt.stored(),
+        &task,
+        claims,
+        stage != SettlementStage::PreMerge,
+    )?;
     let interrupted_completion =
         revoked.is_none() && interrupted::interrupted_completion(rt, &task).map_err(reason)?;
     let mut anticipated: Vec<ObservedEvidence> = match &revoked {
@@ -430,75 +438,36 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
     } else {
         Ok(None)
     };
-    // These settlements read the merged head's checks before they write, so
-    // what those checks decide waits for that read. The sweep anticipates
-    // nothing for a linked task: it already keeps a held one, below, until
-    // that hold is recorded.
-    // A replacement is only a possibility at this point. The merge and its
-    // current publication/review authority are verified before any write.
-    // Reading that merge is what fetches a reviewed head this checkout lacks,
-    // so selection must not require the head's objects.
-    let stopped_publication = (stage != SettlementStage::PreMerge
+    let has_stopped_publication = stage != SettlementStage::PreMerge
         && revoked.is_none()
         && backlog_delivery.is_none()
-        && !interrupted_completion)
-        .then(|| {
-            TaskJob(rt)
-                .stopped_publication_identity(&task)
-                .ok()
-                .flatten()
-        })
-        .flatten();
-    let mut replacement = stopped_publication.as_ref().is_some_and(|proof| {
-        proof.replaced_head.is_some()
-            || TaskReview(rt)
-                .recorded_review_candidate(&task, proof)
-                .ok()
-                .flatten()
-                .is_some_and(|cert| cert.final_candidate.commit != proof.head)
-    });
-    if stage == SettlementStage::PostMergeSweep
-        && replacement
-        && let Some(proof) = stopped_publication
-            .as_ref()
-            .filter(|proof| proof.replaced_head.is_none())
-        && let Ok(number) = proof.number.parse::<u64>()
-        && let Ok(history) = task::get_task_history(rt.stored(), &task.id)
+        && !interrupted_completion
+        && TaskJob(rt)
+            .stopped_publication_for_settlement(&task)
+            .ok()
+            .flatten()
+            .is_some();
+    // A publication, an accepted handoff or a standing link can verify the
+    // delivered head. Ask the forge before applying the legacy criteria gate.
+    if stage != SettlementStage::PreMerge
+        && (revoked.is_some()
+            || backlog_delivery.is_some()
+            || interrupted_completion
+            || has_stopped_publication
+            || matches!(linked, Ok(Some(_))))
     {
-        // A certificate for another head does not change an exact-head merge
-        // that the sweep already refused for this same hold.
-        let mut base_anticipated = anticipated.clone();
-        let mut owed = settlement_hold_detail(rt, &task.id, task.status, None, &base_anticipated);
-        if owed.is_some() {
-            let recorded = recorded_pre_merge(rt.stored(), &task.id);
-            if !recorded.is_empty() {
-                base_anticipated.extend(recorded.iter().map(|bound| bound.evidence().clone()));
-                owed = settlement_hold_detail(rt, &task.id, task.status, None, &base_anticipated);
-            }
-        }
-        if owed.is_some_and(|owed| {
-            hold_refusal_already_recorded(
-                &history,
-                task.status,
-                number,
-                Some(&proof.head),
-                owed.code,
-                &owed.message,
-            )
-        }) {
-            replacement = false;
-        }
+        return build_settlement_candidate(
+            rt,
+            task,
+            claims,
+            backlog_delivery,
+            revoked,
+            interrupted_completion,
+            linked,
+        );
     }
-    let reads_after_merge = interrupted_completion || backlog_delivery.is_some() || replacement;
-    let reads_merged_checks = match stage {
-        SettlementStage::PreMerge => false,
-        SettlementStage::PostMerge => reads_after_merge || matches!(linked, Ok(Some(_))),
-        SettlementStage::PostMergeSweep => reads_after_merge,
-    };
-    if reads_merged_checks {
-        anticipated.extend(anticipated_landing_evidence(
-            &task::get_task_history(rt.stored(), &task.id).map_err(reason)?,
-        ));
+    if stage != SettlementStage::PreMerge {
+        revoked_handoff_with_claims(rt.stored(), &task, claims)?;
     }
     let mut hold =
         settlement_hold_detail(rt, &task.id, task.status, revoked.as_ref(), &anticipated);
@@ -541,10 +510,7 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
                 interrupted_completion,
                 linked,
             )?;
-            let refusal_pr = stopped_publication
-                .as_ref()
-                .and_then(|proof| proof.number.parse::<u64>().ok())
-                .or_else(|| candidate.settlement_pr_numbers().first().copied());
+            let refusal_pr = candidate.settlement_pr_numbers().first().copied();
             if refusal_pr.is_some_and(|pr| {
                 task::get_task_history(rt.stored(), &candidate.task.id)
                     .map(|history| {
@@ -801,12 +767,24 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
     task: &Task,
     claims: Option<&[ClaimInspection]>,
 ) -> Result<Option<RevokedHandoff>, String> {
+    merged_handoff_with_claims(rt, task, claims, false)
+}
+
+fn merged_handoff_with_claims(
+    rt: &Stored,
+    task: &Task,
+    claims: Option<&[ClaimInspection]>,
+    post_merge: bool,
+) -> Result<Option<RevokedHandoff>, String> {
     let Some(claim) = task::unsettled_task_claim_with_claims(task, claims)? else {
         return Ok(None);
     };
     let unsettled = unsettled_claim_reason(&claim);
     let phase = execution_claim_phase_label(claim.claim.phase);
     if claim.claim.phase != ExecutionClaimPhase::HandedOff {
+        if post_merge {
+            return Ok(None);
+        }
         return Err(format!(
             "{unsettled}; that run lands or fails the task itself; if the attempt is over, \
              recover it with `orbit task recover-claim {} --phase {phase} --status blocked --reason <reason> \
@@ -821,6 +799,7 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
     } = load_unsettled_handoff_state(rt.stores().tasks(), &claim, &unsettled)?;
     match authority {
         Some(LandingStartState::Revoked) => {}
+        None if post_merge => {}
         None => {
             return Err(format!(
                 "{unsettled}: its handoff awaits completion approval, which completes it; \
@@ -832,9 +811,10 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
             ));
         }
         Some(LandingStartState::Pending)
-            if attempt
-                .as_ref()
-                .is_some_and(|attempt| attempt.state == LandingAttemptState::Stopped) => {}
+            if post_merge
+                || attempt
+                    .as_ref()
+                    .is_some_and(|attempt| attempt.state == LandingAttemptState::Stopped) => {}
         Some(LandingStartState::Pending) => {
             return Err(format!(
                 "{unsettled}: its handoff holds completion authority, and the owner's \

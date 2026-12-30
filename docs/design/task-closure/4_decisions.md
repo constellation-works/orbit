@@ -53,6 +53,14 @@ a task from a merge, and a new kind of owed evidence, follow the same split.
 - Cost: a pull request the operator repairs by hand and merges closes its task only after the
   operator approves the merged head, which is one more act.
 
+## December 30, 2026 — An existing merge closes the delivered version
+
+The operator decided:
+
+> I approved ORB-43704 and retried the landing but still failing. I think this is a pointless ceremony. if the PR is already merged, then the task should just close automatically. security tagged tasks are already excluded from auto merge. so merged PR indicates it was approved and landed.
+
+The owner closes on proof of the delivered version and target. An open operator decision and an unverified merged version each keep the task open. A merge past a standing hold is recorded in task history. The merge is the reason for releasing a leftover claim or handoff, and outstanding criteria go to an idempotent follow-up.
+
 ## Task References
 
 - [ORB-39798] — asks for a governed way to close a task whose merged head was repaired by hand

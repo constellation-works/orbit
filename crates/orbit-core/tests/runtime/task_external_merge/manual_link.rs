@@ -14,24 +14,19 @@
 //! Every forge answer is the fixture's; nothing reads a live task.
 
 use orbit_core::app::task::{self, MERGE_SETTLEMENT_REFUSED_EVENT};
-use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, MergedPullRequest, PullRequestBlockers, PullRequestIdentity,
 };
-use orbit_store::contract::TaskArtifactUpdateParams;
 use orbit_types::identity::RecordActorKind;
 use orbit_types::task::{
-    ArtifactWriter, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate,
-    DecisionRequest, TaskArtifact,
+    DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::AgentSessionMetadata;
 use orbit_types::workflow::{
     COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, POST_DEPLOY_OWED_EVENT,
-    REVIEW_ADMISSION_KEY, REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewAdmission,
-    ReviewAssurance, ReviewBudget, ReviewCertificate, ReviewConsumption, ReviewTiming,
-    ReviewValidation, ReviewVerdict, ReviewerIdentity, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
-    ValidationOutcome, ValidationRole,
+    REVIEW_ADMISSION_KEY, REVIEW_CONTRACT_VERSION, ReviewAdmission, ReviewBudget, ReviewTiming,
+    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
 };
 use serde_json::{Value, json};
 
@@ -43,14 +38,14 @@ crate::scenario_table!(
     a_held_run_with_no_pull_request_settles_from_the_owner_sweep_after_a_captain_handoff,
     a_held_run_that_published_no_pull_request_settles_by_targeted_settlement,
     a_held_run_owing_its_required_checks_settles_from_the_linked_head_by_either_route,
-    a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route,
+    a_linked_merge_respects_open_decisions_and_live_claims,
     a_link_is_bound_only_to_what_the_forge_and_the_task_confirm,
     a_link_is_refused_beside_an_edit_to_what_it_records,
     only_an_operator_links_and_free_text_links_nothing,
     a_link_never_overrides_live_work_or_a_delivery_orbit_recorded,
     a_merge_that_differs_from_the_link_is_refused_and_recorded_once,
-    a_linked_merge_settles_only_with_passing_required_checks,
-    a_linked_merge_settles_only_with_the_review_orbit_requires_of_its_exact_head,
+    a_linked_merge_closes_without_passing_check_proof,
+    a_linked_merge_closes_under_before_landing_review,
     a_stale_link_settles_nothing_until_the_operator_links_again,
     a_linked_task_keeps_its_holds_and_is_never_landed_by_orbit
 );
@@ -238,32 +233,6 @@ pub(super) fn session_update(
 
 /// `orbit.task.update` on `task` through the operator's own session: one that
 /// names no agent and writes as a person.
-pub(super) fn persons_update(
-    fx: &Fixture,
-    task: &str,
-    mut fields: Value,
-) -> Result<(), OrbitError> {
-    fields["id"] = json!(task);
-    let session = ToolSessionContext {
-        effective_capabilities: [McpCapability::Agent, McpCapability::Operator]
-            .into_iter()
-            .collect(),
-        ..Default::default()
-    };
-    let person = ActorIdentity::human("human:operator");
-    let runtime = orbit_core::runtime::with_actor(fx.runtime.clone(), person);
-    dispatch_tool(
-        &runtime,
-        "orbit.task.update",
-        fields,
-        None,
-        None,
-        ToolEntryPoint::Mcp,
-        session,
-    )
-    .map(|_| ())
-}
-
 pub(super) fn link_fields(number: u64, head: &str) -> Value {
     json!({"delivery_pr": number, "delivery_head": head})
 }
@@ -760,7 +729,6 @@ fn linked_held_run_owing_its_checks(fx: &Fixture) -> String {
 /// route refuses the task for that criterion before it reads them.
 fn a_held_run_owing_its_required_checks_settles_from_the_linked_head_by_either_route() {
     type Change = fn(&mut PullRequestBlockers);
-    const UNPROVEN: &str = "its required checks lack passing proof";
     let unproven: [(&str, Option<Change>); 5] = [
         ("no check evidence for the merge", None),
         (
@@ -802,16 +770,6 @@ fn a_held_run_owing_its_required_checks_settles_from_the_linked_head_by_either_r
                 ..merged_pr(HELD_PR, HELD_HEAD, &fx.base)
             },
         );
-        for (case, change) in &unproven {
-            if let Some(change) = change {
-                checks(&fx, HELD_PR, HELD_HEAD, change);
-            }
-            let case = format!("{route:?}: {case}");
-            let reason = route.refusal(&fx, &task, &case).expect(&case);
-            assert!(reason.contains(UNPROVEN), "{case}: {reason}");
-            assert!(met().is_empty(), "{case}: no criterion is recorded met");
-        }
-
         checks(&fx, HELD_PR, HELD_HEAD, |_| {});
         let settled = route.settle(&fx, &task);
         assert_eq!(
@@ -854,24 +812,29 @@ fn a_held_run_owing_its_required_checks_settles_from_the_linked_head_by_either_r
         );
     }
 
-    // A repository that requires no checks proves none: the criterion stays.
-    for route in Route::ALL {
-        let fx = Fixture::new();
-        let task = linked_held_run_owing_its_checks(&fx);
-        merge(&fx, merged_pr(HELD_PR, HELD_HEAD, &fx.base));
-        checks(&fx, HELD_PR, HELD_HEAD, |c| {
-            c.requires_status_checks = Some(false);
-            c.passed_required_checks.clear();
-        });
-        let case = format!("{route:?}: no required checks");
-        let reason = route.refusal(&fx, &task, &case).expect(&case);
-        assert!(reason.contains("criterion 1 partial"), "{case}: {reason}");
+    for (case, change) in unproven {
+        for route in Route::ALL {
+            let fx = Fixture::new();
+            let task = linked_held_run_owing_its_checks(&fx);
+            merge(&fx, merged_pr(HELD_PR, HELD_HEAD, &fx.base));
+            if let Some(change) = change {
+                checks(&fx, HELD_PR, HELD_HEAD, change);
+            }
+            let case = format!("{route:?}: {case}");
+            assert_eq!(route.settle(&fx, &task).len(), 1, "{case}");
+            fx.assert_done(&task, &case);
+            assert!(notes(&fx, &task, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT).is_empty());
+            assert!(
+                task::get_task_history(fx.runtime.stored(), &task)
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry.event == "merged_delivery_follow_up")
+            );
+        }
     }
 }
 
-/// Reading the linked head's checks settles nothing else: with that evidence
-/// passing, every other hold still refuses the task on both routes.
-fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route() {
+fn a_linked_merge_respects_open_decisions_and_live_claims() {
     struct Hold {
         case: &'static str,
         config: &'static str,
@@ -879,8 +842,8 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
         why: &'static str,
         /// The sweep skips a task a claim owns without recording a refusal.
         claimed: bool,
-        /// How many times the verified checks record criterion 1 met.
         met: usize,
+        follow_up: bool,
     }
     const HOLD: Hold = Hold {
         case: "",
@@ -888,7 +851,8 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
         place: |_, _| {},
         why: "",
         claimed: false,
-        met: 0,
+        met: 1,
+        follow_up: false,
     };
     fn record(fx: &Fixture, task: &str, entry: TaskHistoryEntry) {
         EngineHost::new(&fx.runtime)
@@ -914,8 +878,7 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
                     ]),
                 );
             },
-            why: "criterion 2 unmet",
-            met: 1,
+            follow_up: true,
             ..HOLD
         },
         Hold {
@@ -925,7 +888,8 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
                 owed["owed_to"] = json!("base_ci");
                 report_shortfall(fx, task, json!([owed]));
             },
-            why: "criterion 1 partial",
+            follow_up: true,
+            met: 0,
             ..HOLD
         },
         Hold {
@@ -944,7 +908,7 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
                     .to_string(),
                 );
             },
-            why: "post-deploy met record",
+            follow_up: true,
             ..HOLD
         },
         Hold {
@@ -973,7 +937,6 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
                         }))),
                 );
             },
-            why: "release-freeze",
             ..HOLD
         },
         Hold {
@@ -999,12 +962,12 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
                 );
             },
             why: "an operator decision is still open",
+            met: 0,
             ..HOLD
         },
         Hold {
             case: "a required review",
             config: "[review]\ntiming = \"before_landing\"\n",
-            why: "the required review does not cover the merged head",
             ..HOLD
         },
         Hold {
@@ -1012,6 +975,7 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
             place: |fx, task| fx.claim(task, "jrun-own-claim"),
             why: "jrun-own-claim",
             claimed: true,
+            met: 0,
             ..HOLD
         },
         Hold {
@@ -1019,6 +983,7 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
             place: |fx, task| fx.claim_with_phase(task, "jrun-handed-off", "handed_off"),
             why: "jrun-handed-off",
             claimed: true,
+            met: 0,
             ..HOLD
         },
     ];
@@ -1031,15 +996,30 @@ fn a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route()
             merge(&fx, merged_pr(HELD_PR, HELD_HEAD, &fx.base));
             checks(&fx, HELD_PR, HELD_HEAD, |_| {});
 
-            for pass in ["first", "repeated"] {
-                match route.refusal(&fx, &task, &case) {
-                    Some(reason) => {
-                        assert!(reason.contains(hold.why), "{case}, {pass}: {reason}");
+            if hold.why.is_empty() {
+                assert_eq!(route.settle(&fx, &task).len(), 1, "{case}");
+                fx.assert_done(&task, &case);
+                assert!(fx.settle_all().is_empty(), "{case}: settled once");
+                assert_eq!(
+                    task::get_task_history(fx.runtime.stored(), &task)
+                        .unwrap()
+                        .iter()
+                        .filter(|entry| entry.event == "merged_delivery_follow_up")
+                        .count(),
+                    usize::from(hold.follow_up),
+                    "{case}"
+                );
+            } else {
+                for pass in ["first", "repeated"] {
+                    match route.refusal(&fx, &task, &case) {
+                        Some(reason) => {
+                            assert!(reason.contains(hold.why), "{case}, {pass}: {reason}");
+                        }
+                        None => assert!(
+                            route == Route::Sweep && hold.claimed,
+                            "{case}, {pass}: the sweep records why it refused"
+                        ),
                     }
-                    None => assert!(
-                        route == Route::Sweep && hold.claimed,
-                        "{case}, {pass}: the sweep records why it refused"
-                    ),
                 }
             }
             assert_eq!(
@@ -1539,7 +1519,7 @@ fn a_merge_that_differs_from_the_link_is_refused_and_recorded_once() {
     );
 }
 
-fn a_linked_merge_settles_only_with_passing_required_checks() {
+fn a_linked_merge_closes_without_passing_check_proof() {
     type Change = fn(&mut PullRequestBlockers);
     let unproven: [(&str, Option<Change>); 6] = [
         ("no check evidence for the merge", None),
@@ -1571,32 +1551,8 @@ fn a_linked_merge_settles_only_with_passing_required_checks() {
         if let Some(change) = change {
             checks(&fx, REVIEW_PR, REVIEW_HEAD, change);
         }
-        assert!(
-            fx.settle_all().is_empty(),
-            "{case}: the sweep settles nothing"
-        );
-        let refused = fx.settle_err(&task, case);
-        assert!(
-            refused.contains("its required checks lack passing proof"),
-            "{case}: {refused}"
-        );
-        fx.assert_status(&task, Review, case);
-        fx.assert_no_settled(&task, case);
-        assert_eq!(refusals(&fx, &task).len(), 1, "{case}: recorded once");
-        let item = settlement_refusal::query_attention(
-            &fx,
-            json!({"kind": "merge_settlement_refused", "task": task}),
-        )["items"][0]
-            .clone();
-        assert_eq!(
-            item["detail"]["operator_act"], "check_proof",
-            "{case}: {item}"
-        );
-        assert_eq!(item["awaits"], "operator", "{case}: {item}");
-
-        // The same link settles once the forge proves the checks.
-        checks(&fx, REVIEW_PR, REVIEW_HEAD, |_| {});
-        assert_eq!(fx.settle_all().len(), 1, "{case}: settles when proven");
+        assert_eq!(fx.settle_all().len(), 1, "{case}: verified head settles");
+        assert!(refusals(&fx, &task).is_empty(), "{case}");
         fx.assert_done(&task, case);
     }
 
@@ -1612,166 +1568,14 @@ fn a_linked_merge_settles_only_with_passing_required_checks() {
     fx.assert_done(&task, "a known policy with no required checks settles");
 }
 
-/// Record Orbit's own review of `task` at `reviewed`: the certificate its
-/// review gate writes to the owner ledger and the task's system artifact.
-/// `change` varies what the review certified.
-pub(super) fn record_review(
-    fx: &Fixture,
-    task: &str,
-    reviewed: &str,
-    change: impl FnOnce(&mut ReviewCertificate),
-) {
-    let stored = fx.runtime.stored();
-    let ws = fx.runtime.base().workspace_id().unwrap();
-    let digest = orbit_automation::review::combined_task_meaning_digest(&[(
-        task.to_string(),
-        orbit_automation::review::task_meaning_digest(&task::get_task(stored, task).unwrap())
-            .unwrap(),
-    )])
-    .unwrap();
-    let candidate = SourceRevision {
-        commit: reviewed.into(),
-        tree: "2".repeat(40),
-    };
-    let mut certificate = ReviewCertificate {
-        schema_version: REVIEW_CONTRACT_VERSION,
-        attempt_id: format!("review-{task}-{reviewed}"),
-        lineage_key: format!("{ws}/{task}/{}", fx.base),
-        task_ids: vec![task.to_string()],
-        task_meaning_digest: digest,
-        repository: "owner/repo".into(),
-        base: rev("1", "3"),
-        reviewed_candidate: candidate.clone(),
-        final_candidate: candidate,
-        implementation_commits: Vec::new(),
-        repair_commits: Vec::new(),
-        verdict: ReviewVerdict::Accept,
-        assurance: Some(ReviewAssurance::IndependentReview),
-        findings: Vec::new(),
-        validation: vec![ReviewValidation {
-            id: Some("V1".into()),
-            command: "make ci-fast".into(),
-            outcome: ValidationOutcome::Passed,
-            role: ValidationRole::Required,
-            note: None,
-            check: None,
-            control: None,
-            sources: Vec::new(),
-            mutation_target: Vec::new(),
-            repaired_blob: Default::default(),
-            deferred: Vec::new(),
-            baseline: None,
-        }],
-        required_validation_commands: Some(Vec::new()),
-        baseline_commands: Vec::new(),
-        validation_complete: true,
-        retained_obligations: Vec::new(),
-        retired_validation: Vec::new(),
-        validation_scope: Vec::new(),
-        reviewer: ReviewerIdentity {
-            crew: "reviewers".into(),
-            provider: "codex".into(),
-            model: "review-model".into(),
-            reasoning_effort: None,
-            implementer_model: None,
-            same_model_as_implementer: false,
-        },
-        consumed: ReviewConsumption { seconds: 1 },
-        budget: ReviewBudget { minutes: 10 },
-        escalation: None,
-        selectors_widened: Vec::new(),
-        evidence_carried: None,
-        baseline_red: Vec::new(),
-        host_overrides: Vec::new(),
-        known_red: Vec::new(),
-        host_evidence: Vec::new(),
-        owed_evidence: Vec::new(),
-        owner_owed_evidence: Vec::new(),
-        host_validation: Vec::new(),
-        resumed_hold_attempt: None,
-        issued_at: Utc::now(),
-    };
-    change(&mut certificate);
-    stored
-        .sqlite_store()
-        .unwrap()
-        .write(|tx| {
-            orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &certificate)
-        })
-        .unwrap();
-    stored
-        .stores()
-        .task_artifacts()
-        .upsert_task_artifacts(
-            task,
-            TaskArtifactUpdateParams {
-                actor: "system".into(),
-                writer: Some(ArtifactWriter::System),
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    REVIEW_GATE_ARTIFACT,
-                    serde_json::to_string(&certificate).unwrap(),
-                )],
-                ..Default::default()
-            },
-        )
-        .unwrap();
-}
-
-/// A link names the delivery; it is never the delivery's review. Where the
-/// workspace or the task requires Orbit's review, the linked merge settles
-/// only with that review's certificate for exactly the merged head.
-fn a_linked_merge_settles_only_with_the_review_orbit_requires_of_its_exact_head() {
-    const UNREVIEWED: &str = "the required review does not cover the merged head";
-    let refused = |fx: &Fixture, task: &str, case: &str| {
-        assert!(
-            fx.settle_all().is_empty(),
-            "{case}: the sweep settles nothing"
-        );
-        let refusal = fx.settle_err(task, case);
-        assert!(refusal.contains(UNREVIEWED), "{case}: {refusal}");
-        fx.assert_status(task, Review, case);
-        fx.assert_no_settled(task, case);
-    };
-
+fn a_linked_merge_closes_under_before_landing_review() {
     // The workspace reviews every delivery before it lands.
     let fx = Fixture::with_config("[review]\ntiming = \"before_landing\"\n");
     let task = linked_review_task(&fx, "Review required by policy", REVIEW_PR, REVIEW_HEAD);
     merge(&fx, merged_pr(REVIEW_PR, REVIEW_HEAD, &fx.base));
     checks(&fx, REVIEW_PR, REVIEW_HEAD, |_| {});
-    refused(&fx, &task, "no review of the linked delivery");
-    assert_eq!(
-        refusals(&fx, &task).len(),
-        1,
-        "the refusal is recorded once"
-    );
-    // A comment, or a second link, is no review.
-    task::update_task_as_human(
-        &fx.runtime,
-        &task,
-        task::TaskUpdateParams {
-            comment: Some(format!("Reviewed {REVIEW_HEAD} by hand, approved.")),
-            ..Default::default()
-        },
-        OPERATOR.to_string(),
-    )
-    .unwrap();
-    link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the same link stands");
-    refused(&fx, &task, "a claimed review");
-    record_review(&fx, &task, OTHER_HEAD, |_| {});
-    refused(&fx, &task, "a review of another head");
-    record_review(&fx, &task, REVIEW_HEAD, |certificate| {
-        certificate.validation_complete = false;
-    });
-    refused(&fx, &task, "a review whose validation is incomplete");
-    record_review(&fx, &task, REVIEW_HEAD, |certificate| {
-        certificate.attempt_id.push_str("-complete");
-    });
-    assert_eq!(
-        fx.settle_all().len(),
-        1,
-        "Orbit's review of the exact head settles it"
-    );
-    fx.assert_done(&task, "reviewed at the linked head");
+    assert_eq!(fx.settle_all().len(), 1);
+    fx.assert_done(&task, "exact linked head under workspace review");
     assert!(fx.forge.merges().is_empty(), "Orbit merged nothing");
 
     // A security-state task needs that review whatever the workspace policy.
@@ -1797,26 +1601,10 @@ fn a_linked_merge_settles_only_with_the_review_orbit_requires_of_its_exact_head(
     .expect("the handoff links the pull request");
     merge(&fx, merged_pr(REVIEW_PR, REVIEW_HEAD, &fx.base));
     checks(&fx, REVIEW_PR, REVIEW_HEAD, |_| {});
-    refused(&fx, &task, "an unreviewed security-state delivery");
-    record_review(&fx, &task, OTHER_HEAD, |_| {});
-    refused(&fx, &task, "a security review of another head");
-    record_review(&fx, &task, REVIEW_HEAD, |certificate| {
-        certificate.assurance = None
-    });
-    refused(&fx, &task, "a review that assures nothing");
-    record_review(&fx, &task, REVIEW_HEAD, |certificate| {
-        certificate.attempt_id.push_str("-assured");
-    });
-    assert_eq!(
-        fx.settle_all().len(),
-        1,
-        "the assured exact-head review settles it"
-    );
-    fx.assert_done(&task, "security review of the linked head");
+    fx.settle_one(&task);
+    fx.assert_done(&task, "exact linked head under security state review");
 
-    // A run admitted under a review keeps that review owed after it stops,
-    // whatever the workspace policy says now: linking the hand-opened pull
-    // request does not discharge what the run captured.
+    // A held run can still prove its delivery through its standing link.
     let fx = Fixture::new();
     let task = fx.add_task("Held under a captured review", InProgress, &[]);
     let admission = ReviewAdmission {
@@ -1848,26 +1636,8 @@ fn a_linked_merge_settles_only_with_the_review_orbit_requires_of_its_exact_head(
     );
     merge(&fx, merged_pr(HELD_PR, HELD_HEAD, &fx.base));
     checks(&fx, HELD_PR, HELD_HEAD, |_| {});
-    let held = |case: &str| {
-        assert!(
-            fx.settle_all().is_empty(),
-            "{case}: the sweep settles nothing"
-        );
-        let refusal = fx.settle_err(&task, case);
-        assert!(refusal.contains(UNREVIEWED), "{case}: {refusal}");
-        fx.assert_status(&task, Blocked, case);
-        fx.assert_no_settled(&task, case);
-    };
-    held("the run's captured review is absent");
-    record_review(&fx, &task, OTHER_HEAD, |_| {});
-    held("the run's captured review covers another head");
-    record_review(&fx, &task, HELD_HEAD, |_| {});
-    assert_eq!(
-        fx.settle_all().len(),
-        1,
-        "the captured review of the exact head settles it"
-    );
-    fx.assert_done(&task, "captured review of the linked head");
+    fx.settle_one(&task);
+    fx.assert_done(&task, "exact linked head under the run's review policy");
     assert!(fx.forge.merges().is_empty(), "Orbit merged nothing");
 }
 
@@ -1963,8 +1733,7 @@ fn a_linked_task_keeps_its_holds_and_is_never_landed_by_orbit() {
     assert!(fx.forge.merges().is_empty(), "nothing merged the linked PR");
     fx.assert_status(&task, Review, "the task waits for a person to merge");
 
-    // A blocked task's open criterion still holds it after the linked merge:
-    // the link proves the delivery, not that the work is complete.
+    // An unmet criterion gets a follow-up once the linked head merges.
     let held = fx.add_task("Linked with an open criterion", Blocked, &[]);
     open_pr(&fx, HELD_PR, HELD_HEAD, &fx.base);
     link(&fx, &held, HELD_PR, HELD_HEAD).expect("the operator links the pull request");
@@ -1978,17 +1747,14 @@ fn a_linked_task_keeps_its_holds_and_is_never_landed_by_orbit() {
     );
     merge(&fx, merged_pr(HELD_PR, HELD_HEAD, &fx.base));
     checks(&fx, HELD_PR, HELD_HEAD, |_| {});
+    assert_eq!(fx.settle_all().len(), 1);
+    fx.assert_done(&held, "verified merge");
     assert!(
-        fx.settle_all().is_empty(),
-        "an unmet criterion holds the task"
+        task::get_task_history(fx.runtime.stored(), &held)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.event == "merged_delivery_follow_up")
     );
-    fx.assert_status(&held, Blocked, "held for its unmet criterion");
-    fx.assert_no_settled(&held, "held, not settled");
-    let refused = fx.settle_err(&held, "unmet criterion");
-    assert!(refused.contains("criterion 1 unmet"), "{refused}");
-    let recorded = refusals(&fx, &held);
-    assert_eq!(recorded.len(), 1, "the hold is recorded once: {recorded:?}");
-    assert_eq!(recorded[0]["code"], json!("unmet_criteria_held"));
     fx.assert_status(&task, Review, "the unmerged linked task still waits");
     assert!(fx.forge.merges().is_empty(), "Orbit merged nothing");
 }
