@@ -75,9 +75,10 @@ The roles, not another add-on toolset, are how those surfaces are served.
 4. A managed run uses the default profile plus explicitly allowed activity tools and its admitted required and granted tools, ignoring the host selection.
 
 With no role the server advertises the core profile, recorded in
-`crates/orbit-cli/tests/snapshots/mcp_tools_list.json`. An Orbit SSH route (`--remote-caller-machine-id`) that names
-neither `--role` nor `--toolset` serves every toolset, because its caller
-filters. `orbit mcp listen` takes the same `--role` and `--toolset`.
+`crates/orbit-cli/tests/snapshots/mcp_tools_list.json`. An Orbit SSH route
+(`--remote-caller-machine-id`) that names none of `--remote-surface`,
+`--role`, or `--toolset` serves every toolset, because its caller filters.
+`orbit mcp listen` takes the same `--role` and `--toolset`.
 
 ## Enforcement
 
