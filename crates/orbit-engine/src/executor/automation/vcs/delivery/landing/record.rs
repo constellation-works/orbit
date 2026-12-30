@@ -319,7 +319,9 @@ pub(super) fn completion_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironmen
     if !rules_apply(host, context) {
         return Ok(None);
     }
-    let task = host.get_task(&context.task_id)?;
+    let task = host
+        .get_task(&context.task_id)
+        .map_err(|error| unreadable_hold(host, context, &error))?;
     rule_hold_stop(host, context, &task, changed, run_id, when)
 }
 
@@ -370,6 +372,28 @@ fn stop_held<H: ReviewGate + ?Sized>(
     })
 }
 
+/// Before intent, an unreadable task or decision history needs the same
+/// durable wait as an unreadable final clearance. Do not mask write errors.
+fn unreadable_hold<H: ReviewGate + ?Sized>(
+    host: &H,
+    context: &LandingPass,
+    error: &OrbitError,
+) -> OrbitError {
+    let id = &context.task_id;
+    tracing::warn!(task_id = %id, %error, "landing waits for a readable task and history");
+    match hold_pr(
+        host,
+        context,
+        &json!({}),
+        false,
+        DeliveryRefusal::TaskHeld,
+        &format!("task {id} or its history could not be read before landing"),
+    ) {
+        Ok(wait) => wait,
+        Err(write) => write,
+    }
+}
+
 /// The holds that stand whatever the rules say: an open operator decision and,
 /// unless an operator approved the handoff, a recorded completion hold.
 /// Someone else's merge or branch move answers neither, and neither does the
@@ -380,7 +404,9 @@ pub(super) fn standing_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
     context: &LandingPass,
     when: &str,
 ) -> Result<Option<OrbitError>, OrbitError> {
-    let task = host.get_task(&context.task_id)?;
+    let task = host
+        .get_task(&context.task_id)
+        .map_err(|error| unreadable_hold(host, context, &error))?;
     task_hold_stop(host, context, &task, when)
 }
 
@@ -391,7 +417,9 @@ fn task_hold_stop<H: RunLifecycle + ReviewGate + ?Sized>(
     task: &Task,
     when: &str,
 ) -> Result<Option<OrbitError>, OrbitError> {
-    let history = host.get_task_history(&context.task_id)?;
+    let history = host
+        .get_task_history(&context.task_id)
+        .map_err(|error| unreadable_hold(host, context, &error))?;
     let open = decision_requests_from_history(task, &history, None, chrono::Utc::now())
         .iter()
         .any(|request| request.state == DecisionRequestState::Open);
@@ -421,7 +449,9 @@ pub(super) fn delivered_elsewhere_hold<H: RunLifecycle + ReviewGate + HostEnviro
     if context.unresolved_merge_intent.is_some() {
         return Ok(None);
     }
-    let task = host.get_task(&context.task_id)?;
+    let task = host
+        .get_task(&context.task_id)
+        .map_err(|error| unreadable_hold(host, context, &error))?;
     if let Some(held) = task_hold_stop(host, context, &task, WHEN)? {
         return Ok(Some(held));
     }

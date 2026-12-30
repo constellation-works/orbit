@@ -37,6 +37,21 @@ fn gate_of(evidence: &str) -> Option<LandingWaitGate> {
 }
 
 #[test]
+fn unreadable_before_intent_waits_for_a_fresh_landing() {
+    let (_sandbox, forge, head, _) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    forge.with_state(|s| s.task_unreadable = true);
+    assert_waits(
+        &land_now(&forge).expect_err("unreadable"),
+        LastRead::Unreadable,
+    );
+    assert_eq!(gate_of(&forge.last_evidence()), Some(GATE));
+    assert_not_sent(&forge, NO_RERUN_UPDATE_OR_MERGE, "unreadable");
+    forge.with_state(|s| s.task_unreadable = false);
+    assert_landed(land_now(&forge), "readable");
+}
+
+#[test]
 fn a_held_pull_request_landing_merges_once_the_hold_is_released() {
     let (_sandbox, forge, head, _) = forge_fixture(false, false);
     forge.job(&head, passed(1, 11));
