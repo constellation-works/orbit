@@ -33,6 +33,7 @@ import {
   closedDecisionLine,
   effectiveRecommended,
   isStaleDecisionRefusal,
+  recommendationMark,
   requestHasActs,
   staleDecisionLine,
 } from './decision-act.js';
@@ -635,12 +636,16 @@ function decisionCardSection(item, decisionId, hooks) {
 
   const rawAnswers = Array.isArray(request.answers) ? request.answers : [];
   const recommendedId = effectiveRecommended(request);
-  const options = rawAnswers.map((answer) => ({
-    id: answer.id,
-    label: answer.label,
-    consequence: answer.consequence,
-    recommended: recommendedId === String(answer.id),
-  }));
+  const options = rawAnswers.map((answer) => {
+    const mark = recommendationMark(request, answer);
+    return {
+      id: answer.id,
+      label: answer.label,
+      consequence: answer.consequence,
+      recommended: recommendedId === String(answer.id),
+      recommendationNote: mark && !mark.checked ? mark.label : "",
+    };
+  });
   if (!hasActs) {
     options.sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)));
   }
@@ -707,7 +712,11 @@ function decisionCardSection(item, decisionId, hooks) {
         void submitDecisionAnswer(item, request, answerId, note.value.trim(), hooks);
       });
       option.appendChild(btn);
-      if (answer.recommended) option.appendChild(el("span", { class: "decision-recommended", text: "Recommended" }));
+      if (answer.recommended) {
+        option.appendChild(el("span", { class: "decision-recommended", text: "Recommended" }));
+      } else if (answer.recommendationNote) {
+        option.appendChild(el("span", { class: "decision-recommended unchecked", text: answer.recommendationNote }));
+      }
       if (answer.consequence) option.appendChild(el("span", { class: "decision-consequence", text: answer.consequence }));
       list.appendChild(option);
     }

@@ -1722,3 +1722,166 @@ fn decision_cli_shows_script_act_output_caps() {
         assert!(plain.contains(expected), "want {expected:?}: {plain}");
     }
 }
+
+/// `orbit decision show` on a stale `script` act explains that pressing
+/// refuses with `request_superseded` and leaves the request open, while a
+/// change after preflight records `grant_stale` on the failed row.
+#[test]
+fn decision_cli_warns_stale_script_refuses_press_and_keeps_request_open() {
+    if crate::isolated_test::run_in_child(
+        "decision_cli::decision_cli_warns_stale_script_refuses_press_and_keeps_request_open",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap()).to_path_buf();
+    // The holder must pass human-crew admission before the script is checked.
+    let config_path = workspace_root.join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    config.push_str("\n[crews.dk]\nkind = \"human\"\n");
+    std::fs::write(config_path, config).unwrap();
+    let repo = fixture.repo.clone();
+    std::fs::create_dir_all(repo.join("tools")).unwrap();
+    std::fs::write(repo.join("tools/report.sh"), "#!/bin/sh\necho '{}'\n").unwrap();
+    for scripts in [
+        workspace_root.join("resources/scripts"),
+        repo.join(".orbit/resources/scripts"),
+    ] {
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(
+            scripts.join("report.yaml"),
+            "schemaVersion: 1\nkind: Script\nmetadata:\n  name: report\nspec:\n  description: Fixture report.\n  entry: tools/report.sh\n",
+        )
+        .unwrap();
+    }
+    let request_id = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        runtime
+            .stored()
+            .grant_script("report", &ScriptGrantOptions::default())
+            .unwrap();
+        let holder = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Run the stale script".into(),
+                crew: Some("dk".into()),
+                description: "stale script warning fixture".into(),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let digest = runtime
+            .stored()
+            .script_status("report")
+            .unwrap()
+            .unwrap()
+            .asset
+            .unwrap()
+            .digest;
+        let task_record = task::get_task(runtime.stored(), &holder.id).unwrap();
+        let mut approve = DecisionAnswer::plain("1", "Run it", "The script runs once.");
+        approve.acts.push(DecisionAct::Script(ScriptAct {
+            script: "report".into(),
+            input: serde_json::json!({}),
+            reason: "Check stale script warning.".into(),
+            script_digest: digest,
+            grant_and_run: false,
+            digest: "stale-script-warning".into(),
+        }));
+        let request = DecisionRequest::new(
+            holder.id.to_string(),
+            DecisionGate::ActRequest,
+            vec![
+                approve,
+                DecisionAnswer::plain("2", "Leave it", "Nothing runs."),
+            ],
+            DecisionBinding::for_task(&task_record, None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        )
+        .with_summary("Run the stale script?".into(), Some("1".into()))
+        .with_topic_and_filer(None, "codex".into());
+        let request_id = request.id.clone();
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &holder.id,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("codex")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        request_id
+    };
+
+    std::fs::write(
+        repo.join("tools/report.sh"),
+        "#!/bin/sh\necho '{\"v\":2}'\n",
+    )
+    .unwrap();
+    let plain = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &request_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(
+        plain.contains(
+            "approving refuses the press (request_superseded) and leaves the request open"
+        ),
+        "expected immediate press refusal warning: {plain}"
+    );
+    assert!(
+        plain.contains("after preflight, the failed row records grant_stale"),
+        "expected post-preflight failure code: {plain}"
+    );
+    assert!(
+        !plain.contains("approving it fails as grant_stale"),
+        "stale warning must not predict late row failure for preflight refusal: {plain}"
+    );
+
+    if defer_confined_answer(
+        "decision_cli::decision_cli_warns_stale_script_refuses_press_and_keeps_request_open",
+    ) {
+        return;
+    }
+    let output = fixture
+        .command(&["decision", "answer", &request_id, "1", "--json"])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let stderr = std::str::from_utf8(&output.stderr).expect("stderr is UTF-8");
+    let refusal_start = stderr
+        .rfind("\n{")
+        .map(|start| start + 1)
+        .or_else(|| stderr.starts_with('{').then_some(0))
+        .expect("stderr contains the JSON error after any debug logs");
+    let payload: serde_json::Value =
+        serde_json::from_str(&stderr[refusal_start..]).expect("stderr ends with the JSON error");
+    assert_eq!(payload["code"], "request_superseded", "{payload}");
+    assert!(
+        payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("the script changed since it was asked"),
+        "{payload}"
+    );
+    let shown = fixture.json(&["decision", "show", &request_id, "--json"]);
+    assert_eq!(shown["state"], "open", "{shown}");
+}

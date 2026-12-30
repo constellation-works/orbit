@@ -7,6 +7,7 @@
 
 import { recordActorValue } from './record-actor.js';
 import { createFilterFold } from './filter-fold.js';
+import { recommendationMark } from './decision-act.js';
 import {
   el, enableRovingRows, fetchJson, formatAge, formatDateTime, getWorkspaceRevision, isAggregateView,
   isPanelPoll, makeCopyButton, makeRowDisclosure, onWorkspaceChange,
@@ -667,10 +668,10 @@ function buildOptions(request) {
   const answers = Array.isArray(request.answers) ? request.answers : [];
   const items = answers.map((answer) => {
     const chosen = chosenId === answer.id;
-    const recommended = request.recommended === answer.id;
+    const mark = recommendationMark(request, answer);
     const marks = [
       ...(chosen ? [el("span", { class: "badge", "data-tone": "accent", text: "Chosen" })] : []),
-      ...(recommended ? [el("span", { class: "badge", "data-tone": "warning", text: "Recommended" })] : []),
+      ...(mark ? [el("span", { class: "badge", "data-tone": mark.checked ? "warning" : "muted", text: mark.label })] : []),
     ];
     return el("li", { class: chosen ? "decision-history-option chosen" : "decision-history-option" }, [
       el("div", { class: "decision-option-head" }, [el("span", { text: answer.label || answer.id }), ...marks]),
