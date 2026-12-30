@@ -18,6 +18,7 @@ This page covers how those jobs run, what narrows or skips them, how caches and 
 - [Narrow a run with Change scope](#narrow-a-run-with-change-scope)
 - [Choose tests on a pull request](#choose-tests-on-a-pull-request)
 - [Keep workflow helpers separate from candidate code](#keep-workflow-helpers-separate-from-candidate-code)
+- [Compile for Windows by hand](#compile-for-windows-by-hand)
 - [Get a completed result for a chosen agent-main SHA](#get-a-completed-result-for-a-chosen-agent-main-sha)
 - [How builds, lints, and profiles behave in CI](#how-builds-lints-and-profiles-behave-in-ci)
 - [How hosted CI caches dependencies and workspace outputs](#how-hosted-ci-caches-dependencies-and-workspace-outputs)
@@ -348,6 +349,19 @@ Candidate validation scripts stay in the primary checkout so they validate the P
 Every checkout sets `persist-credentials: false`, so the job token stays out of `.git/config` while build and test steps run. No job here pushes or fetches from the remote after checkout, and the one authenticated push (`release.yml`'s tap update) passes its credential to that command only. `CheckoutCredentialTests` in `scripts/ci/test-pr-state-workflows.py` fails when a `ci.yml` checkout omits the key.
 
 Orbit's CI-failure sweep (the host pipeline that reads failed GitHub runs and files remediation tasks) reads the workspace-root checkout as the commit under test. It ignores any checkout whose directory is a strict descendant of another checkout directory in the same job log. That keeps `.orbit/tmp/workflow-ci` and `.orbit/tmp/dependency-producer` from looking like a second commit identity. Two workspace checkouts naming different commits remain ambiguous.
+
+## Compile for Windows by hand
+
+`.github/workflows/windows-check.yml` compiles the workspace for `x86_64-pc-windows-msvc` on a hosted Windows runner. It starts only by hand and is not a gate:
+
+```bash
+gh workflow run windows-check.yml --ref agent-main
+```
+
+- **A green run does not mean that Orbit compiles.** The run ends green even when the compile fails, so that it never holds a merged delivery that waits for base CI. Read the run's summary, which names each crate that failed.
+- **The full compiler output is the run's artifact**, `windows-check-<run>-<attempt>`, kept for 14 days.
+- **The list can be incomplete.** Cargo goes on after errors, but skips every crate whose dependency failed.
+- **Do not start it on a commit that a delivery waits on.** Until the run ends, such a delivery waits for it too.
 
 <a id="getting-a-completed-result-for-a-chosen-agent-main-sha"></a>
 
