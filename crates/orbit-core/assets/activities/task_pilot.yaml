@@ -122,13 +122,14 @@ spec:
             description: >
               Maps each task whose template depends on the agent corpus to the
               effective `[workflow.agent_corpus]` mapping the host read from
-              workspace configuration. `set: false` means none is set.
-              `set: true` names the shared `index` and every mapped activity
-              under `activities`. Absent when no task in the partition depends
-              on the corpus. This object is authoritative: do not read
-              `.orbit/config.toml` or a home config to rediscover it, and do
-              not warn that the mapping is not established, unreadable, or
-              outside the pinned tree.
+              workspace configuration outside the pinned tree. `set: false`
+              means none is set. `set: true` names the shared `index` and
+              every mapped activity under `activities`. Absent when no task
+              in the partition depends on the corpus. This object is
+              authoritative: do not read `.orbit/config.toml` or a home
+              config to rediscover it, and do not return a
+              `utility_warnings` finding that the mapping is not
+              established, unreadable, or outside the pinned tree.
             type: object
             additionalProperties:
               type: object
@@ -843,13 +844,8 @@ spec:
       a task and attaches `surface-parity.json`. Apply tags such a task
       `no-diff-expected` itself, so do not return `context_files_after` to
       satisfy the readiness gap. When `partition.agent_corpus_mappings`
-      includes this task, that object is the effective
-      `[workflow.agent_corpus]` mapping. `set: false` means none is set.
-      `set: true` names the shared index and every mapped activity. The
-      mapping lives in workspace configuration the pinned tree does not
-      contain. Do not read `.orbit/config.toml` or a home config to
-      rediscover it, and do not return a `utility_warnings` finding that the
-      mapping is not established, unreadable, or outside the pinned tree.
+      includes this task, treat it as authoritative per the input schema
+      (do not rediscover it from config or warn on it).
       A pilot-block-patterns task (tag `pilot-block-patterns` or
       `auto-task:pilot-block-patterns`) with `set: true` may edit the mapped
       corpus, so it is not a `verified_no_diff` deliverable: return selectors
