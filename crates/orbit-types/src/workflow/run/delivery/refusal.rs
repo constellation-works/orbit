@@ -264,9 +264,15 @@ impl DeliveryRefusal {
                 "resume this held run."
             )
             .into(),
-            Self::TaskHeld => format!(
-                "If the task is still held, release it on the operator command line. Orbit checks the delivery again. The owner clock resumes eligible batch and local merges unless the drain is paused or a retry exists. Inspect run {run_id} if it still waits."
-            ),
+            Self::TaskHeld => concat!(
+                "Release the task's hold. Manual resume stays disabled. The owner checks ",
+                "single-task pull requests and accepted handoffs again. The clock retries ",
+                "eligible batch and local merges once when the drain is active. If you ",
+                "finish the delivery yourself, review and merge the candidate, fetch the ",
+                "base for a pull request or move local tasks to `review`, then run ",
+                "`orbit task update <task-id> --approve` for each task."
+            )
+            .into(),
             Self::RequirementsUnsatisfied => {
                 concat!(
                     "Satisfy the named gate. A stopped authorized owner landing with typed ",

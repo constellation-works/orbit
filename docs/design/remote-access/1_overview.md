@@ -3,7 +3,7 @@ title: "Remote Access — Overview"
 id: DS-11
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-12-23
+updated_date: 2026-12-29
 last_validated: 2026-12-17
 status: Accepted
 stage: shipped
@@ -13,7 +13,7 @@ doc_role: overview
 type: design
 summary: "Multi-workspace Orbit Web serving and loopback-safe remote access over an SSH local forward."
 tags: [remote-access, orbit-web, ssh]
-paths: ["crates/orbit-web/**", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-cli/src/command/web.rs", "crates/orbit-cli/src/command/operation/spec.rs"]
+paths: ["crates/orbit-web/**", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-cli/src/command/web.rs", "crates/orbit-cli/src/command/operation/spec/**"]
 related_features: [remote-access, user-interface, host-registry]
 related_artifacts: []
 ---

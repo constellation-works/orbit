@@ -557,14 +557,21 @@ fn a_released_batch_waits_for_every_member_and_resumes_once() {
             Some(json!({(name): output})),
         );
     }
+    state.completion_deadlines.insert("42".into(), 1);
     fx.jobs.write_run_state(&run, &state).unwrap();
     crate::task_hold_fixture::set(&fx.runtime, &peer);
     fx.tick();
     assert_eq!(fx.retries(&run), 0);
     crate::task_hold_fixture::release(&fx.runtime, &peer);
+    orbit_core::app::run::submit_resume_run(&fx.runtime, &run, Some("operator"), None)
+        .expect_err("only the clock may continue the batch");
+    assert_eq!(fx.retries(&run), 0);
     fx.tick();
     fx.tick();
     assert_eq!(fx.retries(&run), 1);
+    let child = fx.jobs.job_run_retries(&run, 1).unwrap().remove(0);
+    let fresh = fx.jobs.read_run_state(&child.run_id).unwrap().unwrap();
+    assert!(!fresh.completion_deadlines.contains_key("42"));
 }
 
 #[test]
@@ -605,17 +612,17 @@ fn a_released_local_delivery_has_one_clock_continuation() {
     fx.tick();
     assert_eq!(fx.retries(&source), 0);
     crate::task_hold_fixture::release(&fx.runtime, &task);
+    assert!(matches!(manual(&source), Err(OrbitError::JobValidation(_))));
+    assert_eq!(fx.retries(&source), 0);
     fx.tick();
     assert_eq!(fx.retries(&source), 1);
-    assert!(matches!(
-        manual(&source),
-        Err(OrbitError::ResumeRunInFlight { .. })
-    ));
+    assert!(matches!(manual(&source), Err(OrbitError::JobValidation(_))));
     fx.tick();
     assert_eq!(fx.retries(&source), 1);
 
     let (_, second) = held();
-    let child = manual(&second).unwrap();
+    fx.tick();
+    let child = fx.jobs.job_run_retries(&second, 1).unwrap().remove(0);
     fx.jobs
         .finalize_job_run(&child.run_id, JobRunState::Cancelled, Utc::now(), None)
         .unwrap();
@@ -625,15 +632,15 @@ fn a_released_local_delivery_has_one_clock_continuation() {
         1,
         "even a terminal child consumes the clock continuation"
     );
-    // Simulate a tick whose earlier observation preceded the manual child.
+    // Simulate a tick whose earlier observation preceded the first child.
     assert!(
         fx.jobs
             .insert_resume_job_run("test_pipeline", 2, Utc::now(), None, &second, true)
             .is_err()
     );
     assert_eq!(fx.retries(&second), 1);
-    manual(&second).expect("a person may retry after the child ended");
-    assert_eq!(fx.retries(&second), 2);
+    assert!(matches!(manual(&second), Err(OrbitError::JobValidation(_))));
+    assert_eq!(fx.retries(&second), 1);
 }
 
 #[test]

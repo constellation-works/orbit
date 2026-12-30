@@ -3,7 +3,7 @@ title: Operations as Data — Overview
 id: DS-19
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-12-23
+updated_date: 2026-12-29
 last_validated: 2026-12-03
 status: Accepted
 stage: shipped
@@ -136,7 +136,7 @@ and again in the tool handler.
 | Friction CLI surface tables (request shaping, renderers) | [crates/orbit-cli/src/command/friction/command.rs](../../../crates/orbit-cli/src/command/friction/command.rs) | [ORB-10358], [ORB-15932] |
 | Auto-task CLI surface tables (flag composition, renderers) | [crates/orbit-cli/src/command/auto_task/](../../../crates/orbit-cli/src/command/auto_task/) | [ORB-15935] |
 | Task CLI surface tables (request shaping, renderers) | [crates/orbit-cli/src/command/task/operation.rs](../../../crates/orbit-cli/src/command/task/operation.rs) | [ORB-15937] |
-| CLI audit metadata and runtime need (`registry_operation`; `task_operation` adds task-owner binding and `lint`'s read-only runtime) | [crates/orbit-cli/src/command/operation/spec.rs](../../../crates/orbit-cli/src/command/operation/spec.rs) | [ORB-15932], [ORB-15937] |
+| CLI audit metadata and runtime need (`registry_operation`; `task_operation` adds task-owner binding and `lint`'s read-only runtime) | [crates/orbit-cli/src/command/operation/spec/declare.rs](../../../crates/orbit-cli/src/command/operation/spec/declare.rs) | [ORB-15932], [ORB-15937] |
 | Generic tool and MCP dispatch through Core and app entry points | [crates/orbit-core/src/adapter/tool_host/dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs) | [ORB-28406] |
 | Claim handoff commands through `app::review` | [crates/orbit-core/src/app/review/mod.rs](../../../crates/orbit-core/src/app/review/mod.rs) | [ORB-28616] |
 | Web handlers over registry field names | [crates/orbit-web/src/api/frictions.rs](../../../crates/orbit-web/src/api/frictions.rs) | [ORB-10358] |

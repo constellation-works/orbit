@@ -9,7 +9,7 @@ on:
     branches: [agent-main]
 
 # Push runs share one group and are never cancelled: one runs, one waits, and
-# a newer push replaces the waiting run, as in ci-macos.yml.
+# a newer push replaces the waiting run, as in ci.yml.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false

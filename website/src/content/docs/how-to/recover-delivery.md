@@ -345,7 +345,7 @@ not failed.
 | `delivery_check_runs_absent` | The head reported no workflow run for five minutes, after one automatic re-request of checks. Confirm the forge runs workflows, then start the checks by hand or push a new head. |
 | `delivery_completion_budget_expired` | The completion deadline passed with the pull request unmerged. Check the forge: forge auto-merge that was already enabled, or another actor, may have merged it since; completion newly requests no auto-merge. |
 | `delivery_merge_in_progress` | GitHub already has a merge in flight. Check the pull request and do not send another merge. |
-| `delivery_task_held` | A task of the delivery is held, or could not be read directly before the merge. If still held, ask the hold owner to release it. Orbit checks the delivery again. The owner clock resumes eligible batch and local merges when the drain is active. An operator source repair needs a new request. |
+| `delivery_task_held` | A task of the delivery is held, or could not be read directly before the merge. If still held, ask the hold owner to release it. Orbit checks the delivery again. The owner clock resumes eligible batch and local merges when the drain is active. `orbit job resume` refuses the held run even after release. An operator source repair needs a new request. |
 | `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge before it was sent. |
 | `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` | Check or pull request status could not be read conclusively. |
 | `delivery_runner_or_network` | A failed job's log shows the runner or the network failed, not the candidate. No repair runs. The next auto-fix pass rereads the job. |
@@ -358,7 +358,6 @@ Resolve the named refusal before you start a new delivery attempt. Generic
 `orbit job resume <run>` works only for `delivery_forge_observation_unavailable`
 (except for an explicit source-repair run, whose authority covers one attempt
 only), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
-`delivery_task_held` after the release,
 `base_chase_exhausted`, and a local `review_budget_exhausted` after a
 review reset; the other holds do not enable it. For a completion hold after a
 declined local `core` quota record, the reason names the reset and stores no

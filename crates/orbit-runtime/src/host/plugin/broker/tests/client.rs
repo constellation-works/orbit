@@ -370,18 +370,19 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         .unwrap();
     let socket = dir.path().join("broker.sock");
     let listener = UnixListener::bind(&socket).unwrap();
+    let reply_delay = Duration::from_secs(2);
     let broker = BrokerFixture::spawn(
         &socket,
         listener,
         "read-request",
-        |listener, phase_tx, done_tx| {
+        move |listener, phase_tx, done_tx| {
             let (mut stream, _) = listener.accept().unwrap();
             if read_frame(&mut stream).is_err() {
                 let _ = done_tx.send(());
                 return;
             }
             let _ = phase_tx.send(());
-            thread::sleep(Duration::from_millis(250));
+            thread::sleep(reply_delay);
             let mut frame = u32::try_from(RESPONSE.len())
                 .unwrap()
                 .to_be_bytes()
@@ -391,7 +392,7 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
             let _ = done_tx.send(());
         },
     );
-    let deadline_ms = deadline_ms_from_now(Duration::from_millis(40));
+    let deadline_ms = deadline_ms_from_now(Duration::from_millis(500));
     let started = Instant::now();
     let result = forward_call_with_status(
         &socket,
@@ -423,7 +424,7 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         !error.to_string().contains("connect to plugin broker"),
         "{error}"
     );
-    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    assert!(elapsed < reply_delay, "{elapsed:?}");
     // `finish` first asserts the broker read the request, so the budget
     // error above cannot be a pre-connect refusal that passed by timing.
     broker.finish();

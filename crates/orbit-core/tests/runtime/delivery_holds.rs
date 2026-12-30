@@ -643,18 +643,26 @@ fn completion_outcome(
             !std::fs::read_to_string(&calls).unwrap().contains("merge"),
             "a held delivery sends no merge"
         );
-        let refused = orbit_core::app::run::submit_resume_run(
-            &fx.runtime,
-            &run.run_id,
-            Some("operator"),
-            None,
-        )
-        .expect_err("a resume is no way around the hold")
-        .to_string();
-        assert!(refused.contains("Wait for the vendor"), "{refused}");
-        crate::task_hold_fixture::release(&fx.runtime, &task);
+        // Neither the hold nor its release lets a resume finish the delivery.
+        for released in [false, true] {
+            if released {
+                crate::task_hold_fixture::release(&fx.runtime, &task);
+            }
+            let refused = orbit_core::app::run::submit_resume_run(
+                &fx.runtime,
+                &run.run_id,
+                Some("operator"),
+                None,
+            )
+            .expect_err("a delivery stopped at a hold is not resumed")
+            .to_string();
+            assert!(
+                refused.contains("cannot be resumed") && refused.contains("--approve"),
+                "released: {released}: {refused}"
+            );
+        }
     }
-    if matches!(case, "forge_read" | "task_held") {
+    if case == "forge_read" {
         // The forge answers again, and the PR merged meanwhile: resuming the
         // held run reads it and completes the delivery.
         std::fs::write(&gh, &working_gh).unwrap();
@@ -708,10 +716,9 @@ fn completion_outcome(
         );
         let calls = std::fs::read_to_string(&calls).unwrap();
         assert!(
-            calls.lines().all(|line| line == "pr view"
-                    || line == "api graphql"
-                    // The held attempt read the merge policy as well.
-                    || (case == "task_held" && !line.contains("/merge"))),
+            calls
+                .lines()
+                .all(|line| line == "pr view" || line == "api graphql"),
             "the resumed completion only reads the forge: {calls}"
         );
     }

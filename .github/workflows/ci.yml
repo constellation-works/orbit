@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 # Superseded PR heads must not compete with their replacement. Pushes share
-# one group per branch without cancellation, as in ci-macos.yml: one run
+# one group per branch without cancellation: one run
 # executes and one waits, and a newer push replaces the waiting run. Scope
 # narrowing must account for an untested previous tip (see the scope job).
 # A workflow_dispatch run falls through to the per-run group below, so a

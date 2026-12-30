@@ -33,7 +33,6 @@ use crate::app::task::{RunResumableCheck, SYSTEM_ACTOR_LABEL, TaskRecordUpdatePa
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
-use crate::runtime::run_input::carried_task_ids;
 
 /// Maximum `retry_source_run_id` hops walked upward from the resume source.
 /// A lineage this deep is pathological; the bound keeps a corrupted cycle from
@@ -400,16 +399,15 @@ fn plan_resume(
     let check_evidence_held =
         held_refusal(&source) == Some(DeliveryRefusal::CheckEvidenceInconclusive);
     let merge_quota_held = held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
-    // The merge step asks for the hold again. While it stands, a resumed run
-    // would only stop there, so it is refused with the hold's own words.
+    // Only the clock may continue a held delivery. It must also prove
+    // the merge checkpoint below and win the first-child reservation.
+    let first_child_only = mode == ResumePlanMode::ContinueDelivery;
     let task_held = held_refusal(&source) == Some(DeliveryRefusal::TaskHeld);
-    if task_held && let Some(input) = &source.input {
-        for id in carried_task_ids(input) {
-            let task = task::get_task(rt.stored(), &id)?;
-            if let Some(refusal) = orbit_engine::held_merge_refusal(&task) {
-                return Err(refusal);
-            }
-        }
+    if task_held && !first_child_only {
+        return Err(OrbitError::JobValidation(format!(
+            "job run '{source_run_id}' stopped at a task's hold and cannot be resumed. {}",
+            DeliveryRefusal::TaskHeld.operator_next_step(source_run_id)
+        )));
     }
     // A moving-base yield is resumable through the same certified
     // checkpoints; recovery attempts are scoped to the new run.
@@ -460,8 +458,7 @@ fn plan_resume(
         return Err(OrbitError::JobValidation(format!(
             "job run '{}' is {} — resume requires an interrupted, failed, or timed-out run, \
                  one held because the host manager stopped its worker, or one held because the \
-                 forge refused its push, could not be read, a merge was held on local quota \
-                 or for a task's hold, \
+                 forge refused its push, could not be read, a merge was held on local quota, \
                  check evidence was inconclusive, \
                  the base chase exhausted, review admission exhausted its budget, an auto-fix \
                  stop's pull request now reports green required checks, or an unrepaired check \
@@ -596,7 +593,6 @@ fn plan_resume(
         mode.is_observational(),
     )?;
 
-    let first_child_only = mode == ResumePlanMode::ContinueDelivery;
     if first_child_only
         && (!task_held
             || !super::forge_hold_resume::at_delivery_step(

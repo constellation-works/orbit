@@ -2,7 +2,7 @@
 title: "Remote Access — Design"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-12-06
+updated_date: 2026-12-29
 last_validated: 2026-12-06
 status: Accepted
 feature: remote-access
@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: "Current Orbit Web state, registered runtime composition, and SSH local-forward lifecycle."
 tags: [remote-access, orbit-web, ssh]
-paths: ["crates/orbit-web/**", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-cli/src/command/web.rs", "crates/orbit-cli/src/command/operation/spec.rs"]
+paths: ["crates/orbit-web/**", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-cli/src/command/web.rs", "crates/orbit-cli/src/command/operation/spec/**"]
 related_features: [remote-access, user-interface, host-registry]
 related_artifacts: []
 ---
