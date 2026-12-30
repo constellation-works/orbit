@@ -222,16 +222,21 @@ keeps an agent crew. An approve-proposed drain does not select the task.
 
 **Closed by the operator.** The operator's `orbit task update <id> --status
 <status>` or the dashboard status control (which offers every status) moves a
-human-crew task between any statuses, e.g. proposed to done, with no plan,
-review, completion evidence or `--force`; a note is optional.
+human-crew task between statuses, e.g. proposed to done, with no plan,
+review, completion evidence or `--force`; a note is optional. Closing from
+`review` as `done` still needs a landing on record or `--lands-nothing
+<reason>` (`lands_nothing` on `orbit.task.update`); the dashboard asks and
+records the confirmation.
 
 Each move is recorded as a `forced` status entry with the actor, from and to
 statuses and a note naming the human crew (`human-crew bypass`). Only the
 operator's CLI and dashboard get this; tool and MCP updates keep the normal
 lifecycle, so a human crew never lets an agent skip review.
 
-A non-terminal local run owning the task still refuses the move, and leaving
-`done` or `archived` still needs `--force`.
+A non-terminal local run owning the task still refuses the move; for a target
+other than `done`, the operator can retry with `--force`. Completion to `done`
+is refused even with `--force` while a linked run or recorded child has a
+verified live owner. Leaving `done` or `archived` still needs `--force`.
 
 **Out of agent analytics.** Crew analytics, performance rankings and provider
 usage exclude human crews. The dashboard tags each such task `for <name>`.
@@ -260,21 +265,16 @@ refuses any crew name containing a colon, where defined and in
 `orbit config set crews.<name>.<field>`, checking each config file on its own
 before the layers merge.
 
-A `config.toml` already defining one, such as `[crews."gpt-5:codex"]`, stops
-every command that loads configuration, including `orbit config show`,
-`orbit config set` and `orbit doctor`. The refusal names the file:
-
-```
-error: invalid input: [crews]: crew name 'gpt-5:codex' must not contain ':' or '@'; ... The crew is defined in '~/.orbit/config.toml'; Orbit refuses to load that config, so `orbit config set` cannot repair it either. Edit '~/.orbit/config.toml' and rename or remove the [crews."gpt-5:codex"] table, then rerun the command
-```
+A `config.toml` defining one, such as `[crews."gpt-5:codex"]`, stops
+commands that load configuration, including `orbit config show`, `orbit
+config set` and `orbit doctor`. The refusal names the file and directs you to
+rename or remove the table by hand.
 
 Two apparent repairs fail:
 
-- `orbit config set` loads the same files first and is refused too; edit the
-  file by hand.
-- A workspace override does not help: the global file is checked before the
-  merge, so a valid `<workspace>/.orbit/config.toml` leaves the refusal, and a
-  workspace table with the same colon name is refused too.
+- `orbit config set` loads the same files first and is refused too.
+- A workspace override cannot repair the global file, which is checked before
+  the merge; a workspace table with the same colon name is also refused.
 
 Edit only the file the refusal names:
 
