@@ -533,7 +533,9 @@ cases:
   ORB-30104:
     rule: A mapped agent corpus uses the host-provided paths even without source-tree configuration.
     tree:
-      corpus/INDEX.md: "# Index of activity instructions"
+      corpus/INDEX.md: |
+        # Index of activity instructions
+        Task pilot instructions: [pilot.md](pilot.md)
       corpus/pilot.md: "# Task pilot instructions"
     task:
       title: Clean up pilot block patterns in the mapped corpus
@@ -543,7 +545,7 @@ cases:
     prepared:
       partition:
         agent_corpus_mappings:
-          "@{task}": {set: true, index: corpus/INDEX.md, activities: {task_pilot: corpus/pilot.md}}
+          "@{task}": {set: true, index: corpus/INDEX.md, activities: {task_pilot: corpus/INDEX.md}}
     expect:
       holds: false
       equals: {disposition: selectors}
