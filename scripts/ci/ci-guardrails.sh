@@ -9,7 +9,7 @@ workflow_source_cap_bytes=$((256 * 1024))
 workflow_source_guard_bytes=$((workflow_source_cap_bytes * 3 / 4))
 shopt -s nullglob
 workflow_files=("$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml)
-for workflow in "${workflow_files[@]}"; do
+for workflow in ${workflow_files[@]+"${workflow_files[@]}"}; do
   size=$(wc -c <"$workflow")
   size=${size//[[:space:]]/}
   if ((size > workflow_source_guard_bytes)); then
@@ -662,17 +662,13 @@ start_guard() {
     # bash 3.2 drops TIMEFORMAT when errexit aborts a failing timed command,
     # so a guard that exits non-zero would publish no duration line. Suspend
     # errexit only around `time` and return the command status unchanged.
-    # The command does not inherit the completion fifo or the progress fds.
     set +e
-    (
-      exec 3>&- 4>&- 5>&-
-      TIMEFORMAT="ci-guardrails: $name %3R s"
-      if [[ "$slot_prefix" == exclusive- ]]; then
-        time { "$@"; }
-      else
-        time { run_lowered "$@"; }
-      fi
-    )
+    TIMEFORMAT="ci-guardrails: $name %3R s"
+    if [[ "$slot_prefix" == exclusive- ]]; then
+      time { sh -c 'exec 3>&- 4>&- 5>&-; exec "$@"' run-guard "$@"; }
+    else
+      time { run_lowered "$@"; }
+    fi
     status=$?
     : >"$guard_logs/$slot.done"
     echo "ci-guardrails-progress: $name finished in $((SECONDS - started)) s" >&4
@@ -836,7 +832,7 @@ fi
 # Runs an external command and its descendants at lowered priority. Keep nice
 # errors visible if the environment also denies changing one's own priority.
 run_lowered() {
-  "${lowered_command[@]}" "$@"
+  "${lowered_command[@]}" sh -c 'exec 3>&- 4>&- 5>&-; exec "$@"' run-lowered "$@"
 }
 
 # Runs the clippy/documentation chain in the background while nextest
