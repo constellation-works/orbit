@@ -7,11 +7,14 @@
 //! The provider is a scripted `claude` that numbers its invocations, saves
 //! each prompt, and edits a Git worktree the way an implementer would.
 
-use orbit_engine::test_support::impl_test_host;
+use orbit_engine::test_support::{impl_test_host, with_cli_continuation_clock};
 use orbit_engine::{Dispatch, HostEnvironment, Recovery};
 use orbit_types::workflow::activity_job::IncompleteContinuationPolicy;
 use serde_json::json;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -28,6 +31,7 @@ struct ContinuationHost {
     task_unavailable: bool,
     artifacts_dir: PathBuf,
     artifact_error: bool,
+    after_artifact_read: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl_test_host! {
@@ -101,14 +105,18 @@ impl_test_host! {
                 .filter(|path| path.is_file())
                 .collect::<Vec<_>>();
             entries.sort();
-            Ok(entries
+            let artifacts = entries
                 .into_iter()
                 .map(|path| {
                     let name = path.file_name().unwrap().to_string_lossy().into_owned();
                     let bytes = fs::read(&path).unwrap();
                     orbit_types::task::TaskArtifact::from_bytes(name, bytes)
                 })
-                .collect())
+                .collect();
+            if let Some(after_read) = &self.after_artifact_read {
+                after_read();
+            }
+            Ok(artifacts)
         }
     }
 }
@@ -226,7 +234,7 @@ impl Fixture {
         policy: Option<IncompleteContinuationPolicy>,
         terminal: bool,
     ) -> orbit_engine::DispatchOutcome {
-        self.dispatch_with_options(policy, terminal, false, false)
+        self.dispatch_with_options(policy, terminal, false, false, None)
     }
 
     fn dispatch_with_options(
@@ -235,6 +243,7 @@ impl Fixture {
         terminal: bool,
         task_unavailable: bool,
         artifact_error: bool,
+        after_artifact_read: Option<Box<dyn Fn() + Send + Sync>>,
     ) -> orbit_engine::DispatchOutcome {
         let run_id = "incomplete-continuation";
         let (writer, _store) = build_writer(self.temp.path(), run_id).unwrap();
@@ -244,6 +253,7 @@ impl Fixture {
             task_unavailable,
             artifacts_dir: self.temp.path().join("artifacts"),
             artifact_error,
+            after_artifact_read,
         };
         let mut spec = cli_agent_loop_spec(None);
         spec.wall_clock_timeout_seconds = 30;
@@ -622,6 +632,53 @@ fn a_spent_wall_clock_budget_refuses_continuation() {
 }
 
 #[test]
+fn artifact_snapshot_time_counts_against_the_continuation_budget() {
+    // The dispatch admits 30 seconds and continuation needs at least five.
+    for (read_seconds, should_continue) in [(26, false), (25, true)] {
+        let fixture = Fixture::new_with_first_action(
+            "echo 'round 1' > \"$state/artifacts/partial.json\"",
+            INCOMPLETE,
+            &finish_from_partial(),
+        );
+        let start = Instant::now();
+        let elapsed_seconds = Arc::new(AtomicU64::new(0));
+        let clock = Arc::clone(&elapsed_seconds);
+        let outcome = with_cli_continuation_clock(
+            move || start + Duration::from_secs(clock.load(Ordering::Relaxed)),
+            || {
+                fixture.dispatch_with_options(
+                    admitted(2),
+                    false,
+                    false,
+                    false,
+                    Some(Box::new(move || {
+                        elapsed_seconds.store(read_seconds, Ordering::Relaxed);
+                    })),
+                )
+            },
+        );
+
+        assert_eq!(outcome.success, should_continue, "{:?}", outcome.message);
+        if should_continue {
+            assert_eq!(fixture.invocations(), 2);
+            let second = fixture.envelope(2);
+            assert_eq!(
+                second["input"]["implementation_continuation"]["remaining_budget_seconds"],
+                5
+            );
+        } else {
+            assert_eq!(fixture.invocations(), 1);
+            assert_eq!(outcome.output["incomplete_continuation"]["rounds"], 0);
+            assert_eq!(
+                outcome.output["incomplete_continuation"]["refusal"],
+                "wall_clock_exhausted"
+            );
+            assert_eq!(fixture.feature(), "base\npartial\n");
+        }
+    }
+}
+
+#[test]
 fn a_terminal_task_refuses_continuation() {
     let fixture = Fixture::new(INCOMPLETE, &finish_from_partial());
     let outcome = fixture.dispatch(admitted(2), true);
@@ -844,7 +901,7 @@ fn the_round_ceiling_stops_an_artifact_progressing_chain_under_its_own_name() {
 #[test]
 fn an_unavailable_task_refuses_continuation() {
     let fixture = Fixture::new(INCOMPLETE, &finish_from_partial());
-    let outcome = fixture.dispatch_with_options(admitted(2), false, true, false);
+    let outcome = fixture.dispatch_with_options(admitted(2), false, true, false, None);
 
     assert!(!outcome.success);
     assert_eq!(fixture.invocations(), 1);
@@ -867,7 +924,8 @@ fn artifact_lookup_failure_falls_back_to_remaining_work_progress() {
         &constant,
         &constant_later,
     );
-    let constant_outcome = constant_fixture.dispatch_with_options(admitted(2), false, false, true);
+    let constant_outcome =
+        constant_fixture.dispatch_with_options(admitted(2), false, false, true, None);
 
     assert!(!constant_outcome.success);
     assert_eq!(constant_fixture.invocations(), 3);
@@ -881,7 +939,7 @@ fn artifact_lookup_failure_falls_back_to_remaining_work_progress() {
         &scripted_replies(&[incomplete_with(2), incomplete_with(1)]),
     );
     let shrinking_outcome =
-        shrinking_fixture.dispatch_with_options(admitted(2), false, false, true);
+        shrinking_fixture.dispatch_with_options(admitted(2), false, false, true, None);
 
     assert!(shrinking_outcome.success, "{:?}", shrinking_outcome.message);
     assert_eq!(shrinking_fixture.invocations(), 4);

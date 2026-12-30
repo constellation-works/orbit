@@ -20,6 +20,9 @@
 //! smaller; a policy of six or more stops at its own `max_rounds` as
 //! `rounds_exhausted` even while the chain keeps progressing.
 
+mod clock;
+
+use orbit_common::OrbitError;
 use orbit_types::identity::sha256_hex;
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, IncompleteContinuationPolicy};
@@ -33,6 +36,9 @@ use super::response_correction;
 use crate::activity_job::cli_runner::envelope;
 use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
 use crate::context::{Dispatch, RunLifecycle};
+
+#[cfg(feature = "test-support")]
+pub use clock::with_cli_continuation_clock;
 
 /// Orbit-owned step output key carrying the typed request the projection
 /// read from the invocation's envelope, or null. Written over any
@@ -112,7 +118,7 @@ impl ArtifactSnapshot {
 
 /// Best-effort snapshot of the task's artifacts for continuation progress.
 /// Returns `None` when `input` names no singular task ID or the lookup fails,
-/// leaving `task_unavailable` handling to [`refuse_continuation`].
+/// leaving `task_unavailable` handling to [`admit_continuation`].
 fn snapshot_task_artifacts(
     host: &(impl RunLifecycle + ?Sized),
     run_id: &str,
@@ -123,12 +129,18 @@ fn snapshot_task_artifacts(
     match host.get_task_artifacts(task_id) {
         Ok(artifacts) => Some(ArtifactSnapshot::from_artifacts(&artifacts)),
         Err(error) => {
+            let error_class = match error {
+                OrbitError::Io(_) => "io",
+                OrbitError::NotFound { .. } => "not_found",
+                OrbitError::Store(_) | OrbitError::TaskBundleCorrupt { .. } => "store",
+                _ => "read_failed",
+            };
             tracing::debug!(
                 target: "orbit.engine.cli_runner",
                 run_id,
                 step_id,
                 task_id,
-                error = %error,
+                error_class,
                 "could not snapshot task artifacts for continuation progress; falling back to remaining_work"
             );
             None
@@ -181,7 +193,11 @@ pub(crate) fn run_cli_backend_for_step(
         resolved
     });
     let spec = resolved_spec.as_ref().unwrap_or(spec);
-    let started = Instant::now();
+    let started = if spec.incomplete_continuation.is_some() {
+        clock::now()
+    } else {
+        Instant::now()
+    };
     let invoke = |spec: &AgentLoopSpec, input: &Value| {
         dispatch_cli_invocation(CliDispatchContext {
             spec,
@@ -223,6 +239,8 @@ pub(crate) fn run_cli_backend_for_step(
     let Some(policy) = spec.incomplete_continuation else {
         return Ok(outcome);
     };
+    let remaining_budget =
+        || budget.saturating_sub(clock::now().saturating_duration_since(started));
 
     let mut rounds = 0u32;
     let mut original_message: Option<String> = None;
@@ -232,7 +250,6 @@ pub(crate) fn run_cli_backend_for_step(
     // Best-effort artifact snapshot taken after the request before the current one.
     let mut previous_artifacts: Option<ArtifactSnapshot> = None;
     while let Some(remaining_work) = continuation_request(&outcome) {
-        let remaining = budget.saturating_sub(started.elapsed());
         let current_artifacts = snapshot_task_artifacts(host, run_id, step_id, input);
         let list_shrank = previous_items.is_some_and(|previous| remaining_work.len() < previous);
         let artifacts_changed = previous_artifacts
@@ -240,7 +257,7 @@ pub(crate) fn run_cli_backend_for_step(
             .zip(current_artifacts.as_ref())
             .is_some_and(|(previous, current)| current.has_new_or_modified_since(previous));
         let progressed = list_shrank || artifacts_changed;
-        if let Some(refused) = refuse_continuation(
+        let remaining = match admit_continuation(
             host,
             run_id,
             step_id,
@@ -250,11 +267,14 @@ pub(crate) fn run_cli_backend_for_step(
                 completed: rounds,
                 progressed,
             },
-            remaining,
+            remaining_budget,
         ) {
-            refusal = Some(refused);
-            break;
-        }
+            Ok(remaining) => remaining,
+            Err(refused) => {
+                refusal = Some(refused);
+                break;
+            }
+        };
         previous_items = Some(remaining_work.len());
         previous_artifacts = current_artifacts;
         rounds += 1;
@@ -281,7 +301,7 @@ pub(crate) fn run_cli_backend_for_step(
             "continuing an implementation declared incomplete"
         );
         let mut continuation_spec = spec.clone();
-        continuation_spec.wall_clock_timeout_seconds = remaining.as_secs().max(1);
+        continuation_spec.wall_clock_timeout_seconds = remaining.as_secs();
         let continuation_input = continuation_input(
             input,
             rounds,
@@ -345,43 +365,52 @@ fn round_ceiling(policy: IncompleteContinuationPolicy) -> u32 {
     policy.max_rounds.max(PROGRESS_ROUND_CEILING)
 }
 
-/// The first bound a requested continuation would cross, if any, checked in
+/// The budget available for a continuation, or the first bound it crosses, in
 /// refusal order: `rounds_exhausted` once `completed >= max_rounds` without
 /// progress (the first request has no predecessor, so it counts as no
 /// progress) or whenever `max_rounds` is at least the ceiling even with
 /// progress; then `round_ceiling` once `completed >= ceiling` for a
 /// still-progressing chain under a smaller policy; then the wall-clock and
 /// task-record bounds.
-fn refuse_continuation(
+fn admit_continuation(
     host: &(impl Dispatch + ?Sized),
     run_id: &str,
     step_id: &str,
     input: &Value,
     policy: IncompleteContinuationPolicy,
     round: Round,
-    remaining: Duration,
-) -> Option<ContinuationRefusal> {
+    remaining_budget: impl Fn() -> Duration,
+) -> Result<Duration, ContinuationRefusal> {
     if round.completed >= policy.max_rounds {
         // Past `max_rounds` only a chain that is making progress goes on.
         if !round.progressed || round_ceiling(policy) <= policy.max_rounds {
-            return Some(ContinuationRefusal::RoundsExhausted);
+            return Err(ContinuationRefusal::RoundsExhausted);
         }
         if round.completed >= round_ceiling(policy) {
-            return Some(ContinuationRefusal::RoundCeiling);
+            return Err(ContinuationRefusal::RoundCeiling);
         }
     }
-    if remaining < Duration::from_secs(policy.min_remaining_seconds.max(1)) {
-        return Some(ContinuationRefusal::WallClockExhausted);
+    let minimum = Duration::from_secs(policy.min_remaining_seconds.max(1));
+    // Reading artifacts and hashing their bytes have already spent time.
+    if remaining_budget() < minimum {
+        return Err(ContinuationRefusal::WallClockExhausted);
     }
     // The task's live record, not the prompt's snapshot: an operator may
     // have closed or cancelled it while the first invocation ran.
     match host.task_context_for_agent_input(run_id, step_id, input) {
         Ok(Some(task)) if task.get("terminal").and_then(Value::as_bool) == Some(true) => {
-            Some(ContinuationRefusal::TaskTerminal)
+            return Err(ContinuationRefusal::TaskTerminal);
         }
-        Ok(Some(_)) => None,
-        Ok(None) | Err(_) => Some(ContinuationRefusal::TaskUnavailable),
+        Ok(Some(_)) => {}
+        Ok(None) | Err(_) => return Err(ContinuationRefusal::TaskUnavailable),
     }
+    // The live task read can also block. Cap the next timeout at what the
+    // original invocation budget still has after both reads.
+    let remaining = remaining_budget();
+    if remaining < minimum {
+        return Err(ContinuationRefusal::WallClockExhausted);
+    }
+    Ok(remaining)
 }
 
 fn continuation_input(

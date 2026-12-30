@@ -22,4 +22,6 @@ pub use limit::record_direct_provider_usage;
 pub use policy::activity_tool_policy_env;
 
 #[cfg(feature = "test-support")]
+pub use continuation::with_cli_continuation_clock;
+#[cfg(feature = "test-support")]
 pub use policy::{ComposedActivityToolPolicy, composed_activity_tool_policy};
