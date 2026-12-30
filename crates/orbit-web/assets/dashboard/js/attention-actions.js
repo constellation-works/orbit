@@ -366,6 +366,12 @@ async function pressNext(item, alsoIndex, hooks) {
 /// Load a live decision or act request card for an item carrying `refs.decision_id`.
 function ensureDecisionLoad(item, decisionId, hooks) {
   const key = decisionKey(item, decisionId);
+  const outcome = decisionOutcomes.get(key);
+  // The answer response is authoritative even while an older attention list
+  // still carries the item during refresh.
+  if (outcome?.state === "applied") {
+    return outcome.request ? { state: "loaded", request: outcome.request } : { state: "answered" };
+  }
   const existing = decisionLoads.get(key);
   if (existing) return existing;
   const endpoint = itemEndpoint(
@@ -430,14 +436,15 @@ export function rereadDecision(item, hooks) {
 }
 
 /// Send one answer to a request, with the note recorded beside it.
+/// The caller refreshes after an applied answer.
 export async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
   const key = decisionKey(item, request.id);
-  if (decisionAnswering.has(key)) return;
+  if (decisionAnswering.has(key)) return { applied: false };
   const endpoint = itemEndpoint(
     item,
     `/api/decisions/${encodeURIComponent(request.id)}/answer`,
   );
-  if (!endpoint.url || endpoint.refusal) return;
+  if (!endpoint.url || endpoint.refusal) return { applied: false };
   const visit = captureWorkspaceVisit();
   decisionAnswering.add(key);
   decisionOutcomes.delete(key);
@@ -446,21 +453,20 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
     const body = { answer: answerId };
     if (noteText) body.note = noteText;
     const response = await postJson(endpoint.url, body);
-    if (!visit.isCurrent()) return;
+    if (!visit.isCurrent()) return { applied: false };
     const answered = response?.request || null;
     decisionAnswering.delete(key);
     decisionNotes.delete(key);
-    decisionLoads.set(key, answered ? { state: "loaded", request: answered } : { state: "answered" });
+    decisionLoads.delete(key);
     const label = (request.answers || []).find((option) => option.id === answerId)?.label;
     decisionOutcomes.set(key, {
       state: "applied",
       request: answered,
       text: (answered && actOutcomeNotice(answered)) || `Answered ${request.id} with ${label ? `“${label}”` : `option ${answerId}`}`,
     });
-    hooks.redrawDetail();
-    hooks.refresh();
+    return { applied: true };
   } catch (error) {
-    if (!visit.isCurrent()) return;
+    if (!visit.isCurrent()) return { applied: false };
     decisionAnswering.delete(key);
     if (isStaleDecisionRefusal(error)) {
       // Reload the request to confirm whether it closed (`superseded`,
@@ -484,19 +490,19 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
           }
         }
       }
-      if (!visit.isCurrent()) return;
+      if (!visit.isCurrent()) return { applied: false };
       if (reloaded && reloaded.state === "open") {
         // Still open (for example, an act request whose bindings moved).
         decisionLoads.set(key, { state: "loaded", request: reloaded });
         decisionOutcomes.set(key, { state: "refused", answer: answerId, text: refusalText(error), lost: error?.unconfirmed === true });
         hooks.redrawDetail();
-        return;
+        return { applied: false, refused: true };
       }
       if (!reloaded && !notFound) {
         decisionLoads.set(key, { state: "error", message: readFailure });
         decisionOutcomes.set(key, { state: "refused", text: refusalText(error), unconfirmed: true });
         hooks.redrawDetail();
-        return;
+        return { applied: false, refused: true };
       }
       const line = staleDecisionLine(error, reloaded?.state || "closed");
       decisionLoads.set(
@@ -507,11 +513,12 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
       hooks.onStaleDecision?.(item, line, reloaded);
       hooks.redrawDetail();
       hooks.refresh();
-      return;
+      return { applied: false };
     }
     decisionLoads.delete(key);
     decisionOutcomes.set(key, { state: "refused", answer: answerId, text: refusalText(error), lost: error?.unconfirmed === true });
     hooks.redrawDetail();
+    return { applied: false, refused: true };
   }
 }
 
@@ -673,6 +680,13 @@ function decisionCardSection(item, decisionId, hooks) {
   note.addEventListener("input", () => decisionNotes.set(key, note.value));
   card.appendChild(readOnly ? answerReadOnlyNote(readOnly) : note);
 
+  const submit = async (answerId) => {
+    const { applied } = await submitDecisionAnswer(item, request, answerId, note.value.trim(), hooks);
+    if (applied) {
+      hooks.redrawDetail();
+      hooks.refresh();
+    }
+  };
   const list = el("div", { class: hasActs ? "decision-answers decision-act-answers" : "decision-answers" });
   if (hasActs) {
     for (const answer of options) {
@@ -686,7 +700,7 @@ function decisionCardSection(item, decisionId, hooks) {
       });
       btn.disabled = disabled;
       btn.addEventListener("click", () => {
-        void submitDecisionAnswer(item, request, String(answer.id), note.value.trim(), hooks);
+        void submit(String(answer.id));
       });
       list.appendChild(btn);
     }
@@ -709,7 +723,7 @@ function decisionCardSection(item, decisionId, hooks) {
           && !window.confirm(`Answer this decision with “${label}”?${answer.consequence ? `\n\n${answer.consequence}` : ""}`)) {
           return;
         }
-        void submitDecisionAnswer(item, request, answerId, note.value.trim(), hooks);
+        void submit(answerId);
       });
       option.appendChild(btn);
       if (answer.recommended) {
