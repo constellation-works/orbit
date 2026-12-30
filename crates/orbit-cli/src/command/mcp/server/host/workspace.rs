@@ -322,13 +322,12 @@ impl ServerMcpHost {
                         ),
                     ));
                 }
-                Err(error) => {
-                    if !host.eq_ignore_ascii_case(&self.process_machine_id)
-                        && !host.eq_ignore_ascii_case(&self.process_machine_name)
-                    {
-                        return Err(error);
-                    }
-                }
+                Err(error)
+                    if error.host_registry_code()
+                        == Some(orbit_common::HostRegistryCode::UnknownHost)
+                        && (host == self.process_machine_id
+                            || host.eq_ignore_ascii_case(&self.process_machine_name)) => {}
+                Err(error) => return Err(error),
             }
         }
         if let Some(selector) = explicit {

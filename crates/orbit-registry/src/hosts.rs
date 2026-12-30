@@ -249,21 +249,45 @@ impl HostRegistry {
         &self.global_root
     }
 
-    /// Resolve `<host>` by exact host name (case-insensitive) or exact
-    /// `machine_id`.
+    /// Find a host by its exact machine ID.
+    pub fn resolve_machine_id(&self, machine_id: &str) -> Option<ResolvedHost<'_>> {
+        self.local()
+            .filter(|local| local.id == machine_id)
+            .map(ResolvedHost::Local)
+            .or_else(|| {
+                self.hosts
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.machine_id == machine_id)
+                    .map(ResolvedHost::Entry)
+            })
+    }
+
+    /// Resolve `<host>` by case-insensitive name or exact machine ID.
+    /// Refuse a selector that identifies different hosts by the two keys.
     pub fn resolve(&self, selector: &str) -> Result<ResolvedHost<'_>, OrbitError> {
         let selector = selector.trim();
-        if let Some(local) = &self.local
-            && (local.id == selector || local.name.eq_ignore_ascii_case(selector))
-        {
-            return Ok(ResolvedHost::Local(local));
-        }
-        if let Some(entry) =
-            self.hosts.entries().iter().find(|entry| {
-                entry.machine_id == selector || entry.name.eq_ignore_ascii_case(selector)
-            })
-        {
-            return Ok(ResolvedHost::Entry(entry));
+        let by_name = self
+            .local()
+            .filter(|local| local.name.eq_ignore_ascii_case(selector))
+            .map(ResolvedHost::Local)
+            .or_else(|| {
+                self.hosts
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.name.eq_ignore_ascii_case(selector))
+                    .map(ResolvedHost::Entry)
+            });
+        match (by_name, self.resolve_machine_id(selector)) {
+            (Some(named), Some(by_id)) if named.machine_id() != by_id.machine_id() => {
+                return Err(ambiguous_host_selector(
+                    selector,
+                    named.machine_id(),
+                    by_id.machine_id(),
+                ));
+            }
+            (Some(host), _) | (_, Some(host)) => return Ok(host),
+            (None, None) => {}
         }
         let mut known = self
             .local
@@ -326,6 +350,14 @@ impl HostRegistry {
             Ok(())
         })
     }
+}
+
+/// Report that a host selector identifies more than one machine.
+pub fn ambiguous_host_selector(selector: &str, first_id: &str, second_id: &str) -> OrbitError {
+    OrbitError::AmbiguousDestination(format!(
+        "host selector '{selector}' matches machines '{first_id}' and '{second_id}'. \
+         Run `orbit host list` and use a name or machine_id that identifies only one host"
+    ))
 }
 
 /// The refusal for an id whose prefix no host claims. Routing never searches

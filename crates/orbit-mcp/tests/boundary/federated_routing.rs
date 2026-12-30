@@ -1952,6 +1952,39 @@ fn decision_raise_routes_by_act_task_prefix_and_by_explicit_host() {
         "{conflict:?}"
     );
     assert_eq!(log.calls().len(), 2);
+
+    let mux = mux.with_attention_fanout(AttentionFanout {
+        host_names: BTreeMap::from([(LOCAL.to_string(), OWNER_MACHINE.to_uppercase())]),
+        ..AttentionFanout::default()
+    });
+    let collision = mux
+        .call_tool(
+            "orbit.decision",
+            json!({
+                "action": "raise",
+                "host": OWNER_MACHINE,
+                "model": "claude",
+                "question": "Post maintenance notice?",
+                "options": [{
+                    "label": "Post notice",
+                    "consequence": "Notice appears on the selected host.",
+                    "acts": [{
+                        "kind": "orbit",
+                        "tool": "orbit.notice.post",
+                        "input": { "severity": "info", "summary": "Maintenance", "ttl": "1h" },
+                        "reason": "Scheduled maintenance."
+                    }]
+                }]
+            }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("the local alias and remote ID must not select a destination");
+    assert_eq!(
+        collision.wire_code(),
+        "ambiguous_destination",
+        "{collision}"
+    );
+    assert_eq!(log.calls().len(), 2, "ambiguity must precede delivery");
 }
 
 #[test]
