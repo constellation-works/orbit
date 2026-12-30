@@ -1,4 +1,4 @@
-import { captureWorkspaceVisit, compareWorkspacePickerOrder, requestPanel, el, fetchJson, formatDateTime, getHost, getServingHost, getWorkspaceRevision, postJson, isAggregateView, workspaceCatalogEntries, workspaceDisplayName, findRegisteredHost, hostWriteRefusal, writeFailureText } from './common.js';
+import { captureWorkspaceVisit, compareWorkspacePickerOrder, requestPanel, el, fetchJson, formatDateTime, getHost, getServingHost, getWorkspaceRevision, postJson, isAggregateView, workspaceCatalogEntries, workspaceDisplayName, findRegisteredHost, findRegisteredHostByMachineId, hostWriteRefusal, writeFailureText } from './common.js';
 import { drainCrewNote, drainPilotNote, drainTaskPilotOffNote, setDrainReadiness, setDrainReadinessFailure } from './drain-waits.js';
 import { drainCheckout } from './drain-start.js';
 import { autoDrainForecast, captureBacklogForecastFocus, placeBacklogForecast, refreshBacklogForecast, restoreBacklogForecastFocus } from './operations-forecast.js';
@@ -152,7 +152,7 @@ function aggregateWorkspaceHosts(fleet, workspaceId, ownerFallback) {
   let owner = rows.find(row => row.host && !row.error && !row.owner_machine_id)?.host || null;
   if (!owner) {
     for (const row of rows) {
-      owner = findRegisteredHost(row.owner_machine_id)?.name || null;
+      owner = findRegisteredHostByMachineId(row.owner_machine_id)?.name || null;
       if (owner) break;
     }
   }

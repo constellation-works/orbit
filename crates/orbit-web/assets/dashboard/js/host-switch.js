@@ -15,7 +15,7 @@ import {
   compareIds,
   el,
   fetchJson,
-  findRegisteredHost,
+  findRegisteredHostByMachineId,
   getHost,
   getHostRevision,
   getRegisteredHosts,
@@ -24,6 +24,8 @@ import {
   hostLabel,
   hostWriteRefusal,
   onRegisteredHostsChange,
+  registeredHostToken,
+  resolveRegisteredHost,
   setHost,
   setHostUnavailable,
   setHostWrites,
@@ -39,6 +41,7 @@ const REMEMBERED_HOST_KEY = "orbit.dashboard.host";
 /// Any panel failing with one of these means the host cannot be shown.
 const HOST_LEVEL_CODES = new Set([
   "unknown_host",
+  "ambiguous_destination",
   "unreachable_destination",
   "process_timeout",
   "host_identity_mismatch",
@@ -47,6 +50,7 @@ const HOST_LEVEL_CODES = new Set([
 
 const FAILURE_HEADLINES = {
   unknown_host: "is not a registered host",
+  ambiguous_destination: "matches more than one host",
   unreachable_destination: "is unreachable",
   process_timeout: "did not answer in time",
   host_identity_mismatch: "is not the machine its host file names",
@@ -56,14 +60,14 @@ const FAILURE_HEADLINES = {
 let failure = null;
 let connection = null;
 let onSelect = () => {};
-onRegisteredHostsChange((previous, hosts) => {
+onRegisteredHostsChange((previous) => {
   const selected = getHost();
-  const old = previous.find((row) => row.name === selected);
-  const renamed = old && hosts.find((row) => row.machine_id === old.machine_id && !row.local);
+  const old = resolveRegisteredHost(selected, previous).host;
+  const renamed = old && findRegisteredHostByMachineId(old.machine_id);
   buildPicker();
   renderHostChrome();
-  if (renamed && renamed.name !== selected) {
-    queueMicrotask(() => { if (getHost() === selected) onSelect(renamed.name); });
+  if (renamed && !renamed.local && renamed.name !== old.name) {
+    queueMicrotask(() => { if (getHost() === selected) onSelect(registeredHostToken(renamed)); });
   }
 });
 
@@ -108,9 +112,9 @@ export async function initHostSwitcher({ select }) {
     setHost(params.get("host"));
   } else {
     const remembered = rememberedHost();
-    const row = remembered && hostsKnown ? findRegisteredHost(remembered) : null;
-    if (remembered && hostsKnown && (!row || row.local)) rememberHost(null);
-    setHost(row && !row.local ? row.name : null);
+    const { host, ambiguous } = resolveRegisteredHost(remembered);
+    if (remembered && hostsKnown && !ambiguous && (!host || host.local)) rememberHost(null);
+    setHost(host || ambiguous ? remembered : null);
   }
   buildPicker();
   renderHostChrome();
@@ -151,16 +155,18 @@ function buildPicker() {
   // navigation and each option's accessible name distinguish hosts that
   // share a prefix and suffix (STD-07 §R32). The native select stays
   // compact when closed because its rail-constrained width clips the
-  // selected text (STD-07 §R37); the option value is the same full name.
+  // selected text (STD-07 §R37); the option value addresses the named host.
   // Every host, the serving host included, is listed alphabetically by name.
   // The serving host's option keeps the empty value.
   const choices = [{ name: servingName, value: "" }];
   for (const row of getRegisteredHosts()) {
     if (row.local) continue;
-    choices.push({ name: row.name, value: row.name });
+    choices.push({ name: row.name, value: registeredHostToken(row) });
   }
-  if (current && !findRegisteredHost(current)) {
-    choices.push({ name: current, value: current, text: `${current} (not registered)` });
+  if (current && !choices.some((choice) => choice.value === current)) {
+    const { ambiguous } = resolveRegisteredHost(current);
+    const state = ambiguous ? "ambiguous" : "not registered";
+    choices.push({ name: current, value: current, text: `${current} (${state})` });
   }
   choices.sort((left, right) => compareDisplayNames(left.name, right.name) || compareIds(left.value, right.value));
   for (const choice of choices) {
@@ -262,10 +268,13 @@ export function showHostFailure(next) {
   retry.addEventListener("click", () => onSelect(host));
   const title = el("h2", { text: `${host} ${FAILURE_HEADLINES[next.code] || "cannot be shown"}` });
   title.id = "host-state-title";
+  const guidance = next.code === "ambiguous_destination"
+    ? "Pick a host above to continue."
+    : `Panels for ${host} return when it can be reached. Pick another host above, or go back to the host serving this dashboard.`;
   section.replaceChildren(
     title,
     el("p", {}, [el("span", { class: "host-state-code", text: next.code }), `: ${next.message}`]),
-    el("p", { text: `Panels for ${host} return when it can be reached. Pick another host above, or go back to the host serving this dashboard.` }),
+    el("p", { text: guidance }),
     el("div", { class: "host-state-actions" }, [retry, back]),
   );
   announce(`${host} ${FAILURE_HEADLINES[next.code] || "cannot be shown"}: ${next.code}`);

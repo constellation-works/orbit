@@ -9,14 +9,14 @@ import {
   el,
   fetchJson,
   findRegisteredHost,
+  findRegisteredHostByMachineId,
   formatAge,
   formatDateTime,
   getHost,
-  getServingHost,
   hostWriteRefusal,
-  isCurrentHostToken,
   postJson,
   pushScopedHash,
+  registeredHostToken,
   statusPill,
   refusalText,
 } from './common.js';
@@ -216,31 +216,16 @@ function resolveItemTarget(item) {
   const hostName = item?.host?.name || "";
   const wsId = item?.workspace?.id || "";
   const selectedHost = getHost();
-  const serving = getServingHost();
-
-  const matchesServing = !hostId
-    || (serving && (hostId === serving.machine_id || (hostName && hostName.toLowerCase() === serving.name.toLowerCase())));
-
-  if (!selectedHost && matchesServing) {
-    return { prefix: "", wsId, refusal: "" };
-  }
-  if (selectedHost && (isCurrentHostToken(hostId) || isCurrentHostToken(hostName))) {
-    return {
-      prefix: `/api/on/${encodeURIComponent(selectedHost)}`,
-      wsId,
-      refusal: hostWriteRefusal(),
-    };
-  }
-  const registered = findRegisteredHost(hostId) || findRegisteredHost(hostName);
+  const registered = hostId ? findRegisteredHostByMachineId(hostId) : findRegisteredHost(hostName);
   if (registered) {
     if (registered.local) return { prefix: "", wsId, refusal: "" };
     return {
       prefix: `/api/on-id/${encodeURIComponent(registered.machine_id)}`,
       wsId,
-      refusal: "",
+      refusal: registered === findRegisteredHost(selectedHost) ? hostWriteRefusal() : "",
     };
   }
-  if (!selectedHost) return { prefix: "", wsId, refusal: "" };
+  if (!hostId && !selectedHost) return { prefix: "", wsId, refusal: "" };
   return {
     prefix: null,
     wsId,
@@ -262,28 +247,25 @@ export function itemEndpoint(item, route, extraParams = {}) {
   return { url: qs ? `${path}?${qs}` : path, refusal: target.refusal };
 }
 
-/// The host to name in a link to the item's records; null is the serving host.
+/// The host selector for a link. Null selects the serving host; undefined
+/// means the item's machine ID is absent from the registry.
 export function linkHostFor(item) {
   const hostId = item?.host?.machine_id || "";
   const hostName = item?.host?.name || "";
-  const registered = findRegisteredHost(hostId) || findRegisteredHost(hostName);
-  if (registered) return registered.local ? null : registered.name;
-  const serving = getServingHost();
-  if (serving && (hostId === serving.machine_id || (hostName && hostName.toLowerCase() === serving.name.toLowerCase()))) {
-    return null;
-  }
-  return getHost();
+  const registered = hostId ? findRegisteredHostByMachineId(hostId) : findRegisteredHost(hostName);
+  if (registered) return registeredHostToken(registered);
+  return hostId ? undefined : getHost();
 }
 
 /// Point `link` at `hash` in the item's own host and workspace.
 export function bindItemNavLink(link, hash, item) {
   const host = linkHostFor(item);
+  if (host === undefined) return link;
   const workspace = item?.workspace?.id || null;
   const params = new URLSearchParams();
-  if (host) params.set("host", host);
+  params.set("host", host || "");
   if (workspace) params.set("workspace", workspace);
-  const qs = params.toString();
-  link.href = `${qs ? `?${qs}` : ""}${hash}`;
+  link.href = `?${params}${hash}`;
   link.addEventListener("click", (event) => {
     event.stopPropagation();
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -815,6 +797,7 @@ function subjectLinks(item, omitKeys = null) {
   const refs = item?.refs && typeof item.refs === "object" ? item.refs : {};
   const links = [];
   const host = linkHostFor(item);
+  if (host === undefined) return links;
   const workspace = item?.workspace?.id || null;
   const skip = (key, id) => omitKeys && omitKeys.has(`${key}:${id}`);
 
