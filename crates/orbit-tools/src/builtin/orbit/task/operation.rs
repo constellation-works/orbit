@@ -528,8 +528,9 @@ fn task_update_preview(id: &str, input: &Value) -> Option<String> {
             "execution_summary" => fields.push("execution summary"),
             "pr_status" => fields.push("recorded pull request status"),
             "relations" => fields.push("task links"),
-            "dependencies" | "description" | "plan" | "priority" | "complexity" | "title"
-            | "type" | "tags" | "crew" => fields.push(field),
+            "description" | "plan" | "priority" | "complexity" | "title" | "type" | "crew" => {
+                fields.push(field);
+            }
             _ => return None,
         }
     }

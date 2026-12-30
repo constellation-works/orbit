@@ -138,6 +138,16 @@ fn requested_act_previews_name_the_target_and_the_material_effect() {
             None,
         ),
         (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "backlog", "tags": []}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "comment": "Ready to proceed.", "dependencies": []}),
+            None,
+        ),
+        (
             "orbit.task.recover",
             json!({
                 "action": "recover_claim", "claim_id": "claim-1", "expected_phase": "handed_off",
