@@ -21,7 +21,7 @@ created_date: 2026-10-05
 
 # Run Orbit on Windows through WSL2
 
-Run Orbit's Linux build inside a WSL2 Linux distribution, because native Windows is not built, checked in CI, or supported. Nothing in this runbook has been verified on a Windows host yet; start in an administrator PowerShell by listing available WSL distributions.
+Run Orbit's Linux build inside a WSL2 Linux distribution, because native Windows is unsupported and no required CI check builds it. Nothing in this runbook has been verified on a Windows host yet; start in an administrator PowerShell by listing available WSL distributions.
 
 ```powershell
 wsl --list --online          # distributions available to install
@@ -50,6 +50,8 @@ wsl --list --online          # distributions available to install
 > **NOT VERIFIED ON WINDOWS.** Nobody has executed this procedure on a Windows host. Orbit commands below were checked against the Linux CLI help and source of the version in the [verification matrix](#verification-matrix). The Windows-side commands come from Microsoft's documentation.
 >
 > Treat every step that depends on WSL behaviour as unproven until its check passes on your machine. That includes the Bubblewrap probe, systemd user units, Windows MCP clients launching `wsl.exe`, and background lifetime. Linux test success does not prove it.
+
+The manually started `windows-check.yml` workflow compiles the workspace for `x86_64-pc-windows-msvc`, but it is not a gate (see [Compile for Windows by hand](../development/hosted-ci.md#compile-for-windows-by-hand)).
 
 Inside WSL2, Orbit's [Linux sandbox](RB-11-linux-sandbox.md), scheduler clock, and setup paths apply unchanged. Review three rules before changing your host:
 
