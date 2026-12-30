@@ -11,7 +11,7 @@ created_date: 2026-12-29
 
 # Release the desktop app
 
-A release tag builds the app and attaches its packages to the GitHub Release. Use this page to see what a release carries, to retry a failed publication, and to set up Apple signing once. [RB-15](./RB-15-release.md) covers the rest of the release.
+On a fresh tag build, `build-desktop` builds the app at the tag and `publish-desktop` attaches its packages after `publish-release` creates the GitHub Release. When reusing a release candidate, the candidate run already built the Linux packages (without signing secrets); the tag push skips `build-desktop`, stages those bundles in `prepare-release`, and attaches them in `publish-desktop` after `publish-release` succeeds. On a manual backfill, `plan` runs first, then `desktop-preflight`, `build-desktop` (at the tag) and `publish-desktop` against an existing release with no CLI jobs. In all three paths, `publish-desktop` separately writes `orbit-desktop-version.txt` and signs `orbit-desktop-checksums.txt`. Use this page to see what a release carries, to retry a failed publication, and to set up Apple signing once. [RB-15](./RB-15-release.md) covers the rest of the release.
 
 ## What a release carries
 
@@ -26,11 +26,12 @@ A release tag builds the app and attaches its packages to the GitHub Release. Us
 - Asset names never change, so `releases/latest/download/<asset>` always leads to the newest stable build.
 - The version in `desktop/Cargo.toml` must match the tag, or the build fails.
 - Without all six [Apple secrets](#set-up-apple-signing-one-time), the release ships only the Linux packages. It never carries an unsigned macOS app.
-- The repository variable `ORBIT_DESKTOP_RELEASE` set to `false` turns the desktop jobs off.
+- The repository variable `ORBIT_DESKTOP_RELEASE` set to exact lowercase `false` turns the desktop jobs off for tag pushes and candidate runs (desktop assets are omitted). Unset or any other value (including `False`) leaves them on. Backfills ignore it.
+- With a candidate and desktop enabled, having all six Apple secrets set causes `desktop-preflight` to fail before CLI signing and publication.
 
 ## Retry a failed publication
 
-Fix the cause and re-run the failed job in Actions. A desktop failure never holds back the CLI release.
+Fix the cause and re-run the failed job in Actions. On a fresh tag build or backfill, a `build-desktop` or `publish-desktop` failure never holds back the CLI release. On a candidate run, a `build-candidate-desktop` failure prevents `record-candidate` from producing a usable candidate (start a new candidate run instead of re-running it). On a tag push reusing a candidate, a candidate-specific `desktop-preflight` failure stops `prepare-release` and blocks CLI signing and publication until resolved.
 
 - A retry adds only what is missing. It never replaces an attached file, and it computes the checksums from the published files.
 - The manifest and its signature go up last. Once they are published, the set is final.

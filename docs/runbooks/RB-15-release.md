@@ -95,7 +95,7 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
 
    To have the long build done before the tag, first start a release candidate for `release` ([RELEASING.md §9c](../../RELEASING.md#9c-build-the-release-candidate)) and wait for it to succeed. Never re-run a candidate run or its failed jobs; start a new one. A candidate builds only the commit it is started on, so if `agent-main` has moved past `release`, skip dispatch: a tag with no candidate builds normally. If you already started a candidate and it failed this check, follow [§10](../../RELEASING.md#10-tag-and-publish) for a failed candidate before tagging. If the tag run then stops at the candidate, follow [§10](../../RELEASING.md#10-tag-and-publish).
 
-8. **Watch [`.github/workflows/release.yml`](../../.github/workflows/release.yml).** Review every job in [Release workflow jobs](#release-workflow-jobs). Verify an open repair task covers any failed job, or file one. Desktop failures never block steps 9, 10 or promotion. Promotion waits for all applicable CLI checks; prereleases skip `bump-homebrew-tap` by design.
+8. **Watch [`.github/workflows/release.yml`](../../.github/workflows/release.yml).** Review every job in [Release workflow jobs](#release-workflow-jobs). Verify an open repair task covers any failed job, or file one. Fresh-build and backfill desktop build/publish failures (`build-desktop`, `publish-desktop`) never block steps 9, 10 or promotion. On a tag push reusing a candidate, however, a candidate-specific `desktop-preflight` failure (for example, desktop enabled with all six Apple secrets set) stops `prepare-release` and blocks CLI signing and publication until resolved. Promotion waits for all applicable CLI checks; prereleases skip `bump-homebrew-tap` by design.
 
 9. **Publish npm manually** from the merged commit, once step 8's `publish-release` job creates the GitHub Release. The signed candidate must already have passed all four native installer checks. The tap update and public download checks can finish later. Keep the gap short: plugin MCP configs pin `@orbit-tools/cli@<version>` and fail before npm publish. Manual publication cannot use GitHub OIDC provenance.
 
@@ -149,7 +149,7 @@ Homebrew formula inputs pass through environment variables and are validated bef
 | Job | What it does |
 |---|---|
 | `plan` | Decides what the run does and, for a tag push, whether a [release candidate](../../RELEASING.md#9c-build-the-release-candidate) fits. |
-| `build-candidate-desktop`, `candidate-install`, `record-candidate` | Candidate runs only. They name no signing or publishing secret. |
+| `build-candidate-desktop`, `candidate-install`, `record-candidate` | Candidate runs only. They name no signing or publishing secret. `build-candidate-desktop` is skipped when `ORBIT_DESKTOP_RELEASE` is exact lowercase `false`; if it runs and fails, `record-candidate` does not run. |
 | `build-release` | Builds four platform CLI tarballs. Skipped when a candidate is published. |
 | `prepare-release` | Checks required assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release) and signs the combined checksum manifest. |
 | `verify-install` | Installs the signed candidate and matches its version and the signed `orbit-version.txt` entry to the tag on each supported CLI target. |
@@ -158,11 +158,11 @@ Homebrew formula inputs pass through environment variables and are validated bef
 | `bump-homebrew-tap` | Updates the Homebrew tap on stable tags; skipped by design when `prerelease` is not `false`. |
 | `smoke-install-macos` / `smoke-install-ubuntu` | Smokes the tagged shell installer and `orbit search --help` on macOS and Ubuntu. |
 | `smoke-install-ubuntu-2204-bundled-bwrap` | Smokes the bundled-Bubblewrap fallback on Ubuntu 22.04. |
-| `desktop-preflight`, `build-desktop`, `publish-desktop` | Builds Linux `.deb`/`.AppImage` (x86_64, arm64) and, with all six Apple secrets, signed notarized macOS `.dmg`, attaching built bundles, `orbit-desktop-version.txt` and signed `orbit-desktop-checksums.txt`. |
+| `desktop-preflight`, `build-desktop`, `publish-desktop` | `desktop-preflight` plans the desktop legs (and refuses a candidate before CLI signing when desktop is enabled and all six Apple secrets are set). `build-desktop` runs only on fresh tag builds and manual backfills (Linux `.deb`/`.AppImage` and, with all six Apple secrets, signed notarized macOS `.dmg`); candidate reuse skips it and stages the candidate's prebuilt Linux bundles in `prepare-release`. `publish-desktop` runs after `publish-release` succeeds (or after `build-desktop` on a backfill), attaching the bundles, `orbit-desktop-version.txt` and separately signed `orbit-desktop-checksums.txt`. |
 
 With a candidate, the signed part of a tag run is `prepare-release` and the four `verify-install` jobs; keep it to those short jobs. A hosted machine can still be slow to arrive: in v0.63.0 the `macos-15` check waited 28 minutes for one and then ran for under a minute.
 
-`desktop-preflight` skips all desktop jobs when `ORBIT_DESKTOP_RELEASE` is `false`. A missing Apple secret skips only macOS and names it in a warning. A failed Linux leg holds back desktop assets until fixed and re-run. Desktop jobs run beside the CLI release and never block it.
+Setting `ORBIT_DESKTOP_RELEASE` to exact lowercase `false` skips desktop jobs on tag pushes and candidate runs (omitting desktop assets); unset or any other value (including `False`) leaves them on, and backfills ignore it. A missing Apple secret skips only macOS and names it in a warning. On a fresh tag build, `build-desktop` and `publish-desktop` run beside the CLI release and never block it; a failed Linux leg holds back desktop assets until fixed and re-run. On a candidate run, a failed `build-candidate-desktop` job prevents `record-candidate` from recording a usable candidate. On a tag push reusing a candidate, a candidate-specific `desktop-preflight` failure blocks `prepare-release`, CLI signing and `publish-release`. Desktop checksums are signed separately in `publish-desktop`, after `publish-release` succeeds (or after `build-desktop` on a backfill).
 
 These jobs run after the tag exists, so they are not PR checks and cannot gate step 6's preparation PR. Step 6's four required checks gate `agent-main`.
 
@@ -333,7 +333,7 @@ GitHub Releases require Actions secret `ORBIT_RELEASE_SIGNING_KEY_PEM`, a PEM-en
 
 The same key signs `orbit-desktop-checksums.txt` for the desktop app (Orbit's Tauri dashboard shell). The app verifies that signature before offering an update. An app older than the release that first ships a successor key rejects that key's first update; update it by hand once.
 
-Desktop release jobs run on every release tag unless repository variable `ORBIT_DESKTOP_RELEASE` is `false`. Linux bundles need no extra secret. The macOS bundle needs six Apple signing and notarization secrets ([RB-52](./RB-52-desktop-release.md#set-up-apple-signing-one-time)); without all six, the release skips only macOS and warns which secrets are missing.
+Desktop release jobs run on tag pushes and candidate runs unless repository variable `ORBIT_DESKTOP_RELEASE` is exact lowercase `false` (unset or any other value, including `False`, leaves them on; backfills ignore it). Fresh tag builds and backfills build desktop bundles at the tag in `build-desktop`, while candidate runs prebuild Linux bundles without signing secrets for the tag push to reuse (and omit them when desktop is off). Linux bundles need no extra secret. The macOS bundle needs six Apple signing and notarization secrets ([RB-52](./RB-52-desktop-release.md#set-up-apple-signing-one-time)); without all six, fresh builds and backfills skip only macOS and warn which secrets are missing. With a candidate and desktop enabled, setting all six Apple secrets causes `desktop-preflight` to fail before CLI signing. In all paths, `publish-desktop` separately signs `orbit-desktop-checksums.txt` after `publish-release` succeeds (or after `build-desktop` on a backfill).
 
 <a id="signed-release-version"></a>
 

@@ -427,7 +427,7 @@ git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-re
 - One source choice holds for the whole tag run. `plan` picks the candidate or a new build, `desktop-preflight` refuses a candidate the run could not publish whole, and both `prepare-release` and the desktop jobs wait for it.
 - A job downstream of one that a mode skips needs `!cancelled()` in its `if`, with each result it needs spelled out. Without it GitHub skips the job too, and a candidate would never be published.
 - `scripts/release/release_candidate.py` holds the asset list and every check on a candidate. The list matches `prepare-release`'s. A candidate fits only a tag on the commit the run was started on.
-- A candidate run builds the commit that started it. `candidate_commit` only guards against starting on the wrong one, and only the desktop backfill names a checkout `ref`: a run on the default branch that executes a commit named by an input could poison its caches.
+- A candidate run builds the commit that started it. `candidate_commit` only guards against starting on the wrong one, and only the shared `build-desktop` job names a checkout `ref` (`refs/tags/${{ needs.desktop-preflight.outputs.tag }}`), which runs for fresh tag builds and manual backfills only; candidate jobs check out the run commit. A run on the default branch that executes a commit named by an input could poison its caches.
 - The `orbit-release-candidate` artifact name stays outside every `pattern:` the workflow downloads.
 - No job that a candidate runs restores or saves a cache. It runs on the default branch, whose caches every later tag run can restore.
 

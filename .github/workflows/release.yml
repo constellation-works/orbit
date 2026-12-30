@@ -60,6 +60,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       run_id: ${{ steps.plan.outputs.run_id }}
       artifact_id: ${{ steps.plan.outputs.artifact_id }}
+      desktop: ${{ steps.desktop.outputs.enabled }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,6 +77,21 @@ jobs:
           INPUT_CANDIDATE_VERSION: ${{ inputs.candidate_version }}
           INPUT_CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
         run: python3 scripts/release/release_candidate.py plan
+
+      - name: Check desktop setting
+        id: desktop
+        shell: bash
+        env:
+          DESKTOP_RELEASE: ${{ vars.ORBIT_DESKTOP_RELEASE }}
+        run: |
+          set -euo pipefail
+          # Match desktop-preflight's exact lowercase check; Actions expressions
+          # ignore case.
+          if [ "${DESKTOP_RELEASE:-}" = false ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
 
   build-release:
     name: Build ${{ matrix.slug }}
@@ -493,7 +509,7 @@ jobs:
     # scripts/release/test-release-candidate.py compares them.
     name: Build candidate desktop ${{ matrix.slug }}
     needs: plan
-    if: ${{ needs.plan.outputs.mode == 'candidate' && vars.ORBIT_DESKTOP_RELEASE != 'false' }}
+    if: ${{ needs.plan.outputs.mode == 'candidate' && needs.plan.outputs.desktop == 'true' }}
     runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 180
     permissions:
@@ -643,7 +659,7 @@ jobs:
         && needs.build-bundled-bwrap.result == 'success'
         && needs.candidate-install.result == 'success'
         && (needs.build-candidate-desktop.result == 'success'
-          || (needs.build-candidate-desktop.result == 'skipped' && vars.ORBIT_DESKTOP_RELEASE == 'false')) }}
+          || (needs.build-candidate-desktop.result == 'skipped' && needs.plan.outputs.desktop == 'false')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -672,13 +688,19 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-          DESKTOP_RELEASE: ${{ vars.ORBIT_DESKTOP_RELEASE }}
+          DESKTOP: ${{ needs.plan.outputs.desktop }}
         run: |
           set -euo pipefail
           cp install.sh candidate/cli/
           printf '%s\n' "$VERSION" > candidate/cli/orbit-version.txt
-          desktop=(--desktop)
-          if [ "${DESKTOP_RELEASE:-}" = false ]; then desktop=(); fi
+          case "${DESKTOP:-}" in
+            true) desktop=(--desktop) ;;
+            false) desktop=() ;;
+            *)
+              echo "plan did not say whether desktop bundles are enabled" >&2
+              exit 1
+              ;;
+          esac
           python3 scripts/release/release_candidate.py record --dir candidate \
             --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --version "$VERSION" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
