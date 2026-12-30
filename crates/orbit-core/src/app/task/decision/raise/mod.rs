@@ -53,6 +53,7 @@ pub(crate) mod raise_checkpoint {
 
 pub(in crate::app::task) use agent::ACT_REQUEST_DECISION_TAG;
 pub use agent::AgentDecisionRaise;
+pub(super) use agent::can_archive_act_request_holder;
 pub(crate) use agent::{
     DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,
     decision_human_crew, raise_orbit_decision_request,

@@ -13,9 +13,10 @@ use super::gates::{CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, DecisionGate}
 use super::model::{
     ConsensusResolutionSource, DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT,
     DECISION_APPLY_UNKNOWN_GRACE_SECS, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
-    DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS,
-    DecisionApplied, DecisionApplyState, DecisionRequest, DecisionRequestState, DecisionResolution,
-    MODEL_ANSWER_ACTOR, ModelAnswerConfirmation, reader_window_start,
+    DECISION_SUPERSEDED_EVENT, DECISION_SUPERSESSION_REASON_EVENT, DECISION_WITHDRAWN_EVENT,
+    DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionApplied, DecisionApplyState, DecisionRequest,
+    DecisionRequestState, DecisionResolution, DecisionSupersessionReason, MODEL_ANSWER_ACTOR,
+    ModelAnswerConfirmation, reader_window_start,
 };
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{
@@ -86,6 +87,7 @@ pub fn decision_requests_from_history(
     let mut applied: BTreeMap<String, DecisionApplied> = BTreeMap::new();
     let mut withdrawn = BTreeSet::new();
     let mut superseded = BTreeSet::new();
+    let mut supersession_reasons = BTreeMap::new();
     let mut last_close = None;
     let mut actions_by_key: BTreeMap<String, ResidentActionRow> = BTreeMap::new();
     // The latest council seated on each act request, with its run's ballots.
@@ -208,6 +210,16 @@ pub fn decision_requests_from_history(
             && let Some(id) = entry.note.as_deref()
         {
             superseded.insert(id);
+        }
+        if entry.event == DECISION_SUPERSESSION_REASON_EVENT
+            && let Some(reason) = entry
+                .note
+                .as_deref()
+                .and_then(|note| serde_json::from_str::<DecisionSupersessionReason>(note).ok())
+        {
+            supersession_reasons
+                .entry(reason.request_id)
+                .or_insert(reason.reason);
         }
         if entry.event == DECISION_ANSWERED_EVENT {
             let Some(note) = entry.note.as_deref() else {
@@ -584,6 +596,7 @@ pub fn decision_requests_from_history(
                     .any(|key| *key != request.binding.key()))
         {
             request.state = DecisionRequestState::Superseded;
+            request.superseded_reason = supersession_reasons.get(&request.id).cloned();
         } else if now >= request.expires_at {
             request.state = DecisionRequestState::Expired;
         } else {

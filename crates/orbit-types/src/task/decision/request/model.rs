@@ -20,8 +20,11 @@ pub const DECISION_REQUESTED_EVENT: &str = "decision_requested";
 /// History event with the id of a plugin request the raiser withdrew.
 pub const DECISION_WITHDRAWN_EVENT: &str = "decision_withdrawn";
 
-/// History event with the id of an approval retired by a plugin decision.
+/// History event retiring a request, with its id in the note.
 pub const DECISION_SUPERSEDED_EVENT: &str = "decision_superseded";
+
+/// Optional reason written alongside a supersession, linked by the request id.
+pub(super) const DECISION_SUPERSESSION_REASON_EVENT: &str = "decision_supersession_reason";
 
 /// History event that records an applied answer to a [`DecisionRequest`].
 pub const DECISION_ANSWERED_EVENT: &str = "decision_answered";
@@ -71,6 +74,12 @@ pub const DEFAULT_DECISION_REQUEST_TTL_HOURS: i64 = 72;
 /// How close to expiry an open request must be for the decision digest
 /// to return it as nearing expiry, in hours.
 pub const DECISION_DIGEST_EXPIRY_WINDOW_HOURS: i64 = 24;
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct DecisionSupersessionReason {
+    pub(super) request_id: String,
+    pub(super) reason: String,
+}
 
 /// Lifecycle state of a [`DecisionRequest`]. `Superseded` and `Expired`
 /// are derived on read; only `Open` is written when a request is raised.
@@ -613,6 +622,9 @@ pub struct DecisionRequest {
     /// Stored state; effective state is derived by
     /// [`decision_requests_from_history`](super::history::decision_requests_from_history).
     pub state: DecisionRequestState,
+    /// Why Orbit superseded the request, when recorded in history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_reason: Option<String>,
     /// Recorded when the request is answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<DecisionResolution>,
@@ -733,6 +745,7 @@ impl DecisionRequest {
             raised_at,
             expires_at: raised_at + chrono::Duration::hours(DEFAULT_DECISION_REQUEST_TTL_HOURS),
             state: DecisionRequestState::Open,
+            superseded_reason: None,
             resolution: None,
             resident_grant: None,
             script_grant: None,
@@ -810,6 +823,26 @@ impl DecisionRequest {
     pub fn with_operator_detail(mut self, operator_detail: String) -> Self {
         self.operator_detail = Some(operator_detail);
         self
+    }
+
+    /// Build the history entries for the withdrawal and its reason.
+    pub fn supersession_events(
+        &self,
+        at: chrono::DateTime<chrono::Utc>,
+        by: &str,
+        reason: String,
+    ) -> [TaskHistoryEntry; 2] {
+        let reason = serde_json::json!(DecisionSupersessionReason {
+            request_id: self.id.clone(),
+            reason,
+        });
+        [
+            TaskHistoryEntry::new(at, by, DECISION_SUPERSEDED_EVENT)
+                .with_note(Some(self.id.clone()))
+                .with_operation_id(Some(self.id.clone())),
+            TaskHistoryEntry::new(at, by, DECISION_SUPERSESSION_REASON_EVENT)
+                .with_note(Some(reason.to_string())),
+        ]
     }
 
     /// Whether this open request belongs in the operator's queue.

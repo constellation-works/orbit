@@ -3,6 +3,9 @@
 //! dashboard makes them, in order, after checking that nothing they read has
 //! moved.
 
+#[path = "withdraw.rs"]
+mod withdraw;
+
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_core::app::task::{
