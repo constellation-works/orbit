@@ -54,6 +54,9 @@ For `final_recovery_wait`, a provider hold lifts when the outage ends, whereas a
 gating usage limit clears on reset or a below-limit reading. The `review_delivery_stalled`
 warning also appears on the task board row and in the detail view.
 
+For a `review_waiting` item with a completion hold on a handed-off pull request,
+review it, then merge it on GitHub. For you also lets you send the task back.
+
 `merge_settlement_refused` reads the refusal that the external-merge sweep recorded in
 the task's history. `detail.code` says why the merged PR did not settle the task:
 

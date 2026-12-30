@@ -11,7 +11,7 @@ import { captureWorkspaceVisit, el, fetchJson, formatClock, isHttpUrl, patchJson
 import { itemEndpoint } from './attention-actions.js';
 import { handoffApprovalRequest, newRequestId, taskConsole } from './distributed.js';
 import { againstClosing, asSentence } from './for-you-words.js';
-import { claimActions, currentClaim, deliveryState } from './delivery-state.js';
+import { REVIEW_AND_MERGE, claimActions, currentClaim, deliveryState } from './delivery-state.js';
 
 // What an open card has read, by item.
 const deliveries = new Map();
@@ -153,7 +153,7 @@ export function mergeCard(item, redraw) {
       id: "open",
       label: `Open #${number}`,
       href: url,
-      does: "Review it, then merge it yourself. The task then waits here to be closed.",
+      does: REVIEW_AND_MERGE,
       undo: { state: "no", sentence: "A merge cannot be undone." },
     }
     : null;

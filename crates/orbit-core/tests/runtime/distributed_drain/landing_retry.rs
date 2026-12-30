@@ -653,6 +653,157 @@ fn retry_fixture_with_evidence(
     (owner, task, request, stopped)
 }
 
+/// Retrying a held handoff must leave its attempt and receipt ledger alone.
+#[cfg(unix)]
+fn a_standing_completion_hold_refuses_retry_before_reservation() {
+    use crate::external_merge_fixture::{Authority, Fixture, LAND_PR};
+    use orbit_core::unit::distributed::OWNER_COMPLETION_POLICY;
+    use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+    use orbit_types::workflow::handoff::LandingRetryRequest;
+    use orbit_types::workflow::{COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField};
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = Fixture::with_config("[workflow]\ndistributed_completion = \"done\"\n");
+    let handoff = fx.handed_off(LAND_PR, Authority::Stopped);
+    let runtime = &fx.runtime;
+    let accepted =
+        orbit_core::app::review::accepted_task_handoff(runtime.stored(), &handoff.claim_id)
+            .unwrap();
+    let candidate = &accepted.handoff.candidate;
+
+    // The fixture's follower handed off a real local Git revision. From this
+    // point the owner reads the published PR identity through the stubbed CLI.
+    let bin = PathBuf::from(std::env::var(HOME).unwrap()).join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(
+        bin.join("held-pr.json"),
+        json!({
+            "number": LAND_PR, "state": "OPEN", "mergeable": "MERGEABLE",
+            "headRefName": candidate.source_branch, "headRefOid": candidate.candidate.commit,
+            "baseRefName": candidate.base_branch, "statusCheckRollup": [],
+            "url": format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\n[ \"$1 $2 $3\" = 'pr view {LAND_PR}' ] || exit 1\n\
+             exec cat \"$HOME/bin/held-pr.json\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    )
+    .with_handoff_observation(HandoffObservation {
+        candidate: candidate.clone(),
+        footprint_widening: vec![],
+        required_commands: vec![],
+        owner_completion_authority: Some(OWNER_COMPLETION_POLICY.into()),
+        review: None,
+        known_red: vec![],
+        light_delivery: vec![],
+    });
+    task::mutate_execution_claim(
+        runtime.host(),
+        Some(&operator),
+        "dispatch-before-hold",
+        &ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: None,
+        },
+    )
+    .unwrap();
+    let hold = CompletionHold {
+        rule: "security-tag".into(),
+        field: CompletionHoldField::Tags,
+        pattern: "security".into(),
+        matched: "security".into(),
+        matched_task_id: None,
+        run_id: "jrun-held".into(),
+    };
+    let reason = hold.summary();
+    let history = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+        .with_note(Some(reason.clone()))
+        .with_decision(Some(TaskDecision::CompletionHeld(hold)));
+    let engine = orbit_core::test_support::EngineHost::new(runtime);
+    engine
+        .record_handoff_landing_completion_hold(&handoff.handoff_id, &history, &reason)
+        .unwrap();
+    engine
+        .record_handoff_landing(&orbit_engine::HandoffLandingUpdate {
+            handoff_id: handoff.handoff_id.clone(),
+            step: orbit_engine::HandoffLandingStep::Stop { repairable: false },
+            observed: None,
+            evidence: reason,
+        })
+        .unwrap();
+    assert_eq!(
+        fx.console_authority(&handoff.task)["operator_approved"],
+        false
+    );
+    let before = landing::landing_attempts(runtime.stored()).unwrap();
+    let prior = &before[0];
+    let request = LandingRetryRequest {
+        handoff_id: handoff.handoff_id,
+        expected_candidate_commit: candidate.candidate.commit.clone(),
+        expected_base_commit: candidate.base.commit.clone(),
+        expected_latest_attempt: prior.attempt,
+        expected_latest_state: LandingAttemptState::Stopped,
+        reason: "approved".into(),
+        request_key: "held-pr-retry".into(),
+    };
+
+    let error = orbit_core::test_support::with_landing_retry_reservation_hook(
+        || panic!("a standing hold allowed a durable retry reservation"),
+        || retry_tool(runtime, &request, McpCapability::Operator),
+    )
+    .expect_err("a reason cannot authorize a new run through a standing hold");
+    let message = error.to_string();
+    assert!(message.contains("security-tag"), "{message}");
+    assert!(message.contains("merge it on GitHub"), "{message}");
+    let stores = runtime.stored().stores();
+    assert!(
+        stores
+            .tasks()
+            .landing_retry_receipt(&request.handoff_id, &request.request_key)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        stores
+            .jobs()
+            .automation_job_for_key(&format!(
+                "landing:{}:{}",
+                request.handoff_id,
+                prior.attempt + 1
+            ))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(landing::landing_attempts(runtime.stored()).unwrap(), before);
+    assert!(matches!(
+        fx.boundary()
+            .current_landing_authorization(&accepted)
+            .unwrap()
+            .source,
+        orbit_types::workflow::handoff::HandoffAuthorizationSource::OwnerPolicy { .. }
+    ));
+}
+
+#[cfg(unix)]
+crate::scenario_table!(
+    held_handoff_retry,
+    a_standing_completion_hold_refuses_retry_before_reservation,
+);
+
 /// Independent competing requests compare-and-reserve once. Replays keep
 /// naming the winner rather than opening a further landing attempt.
 fn competing_operator_retries_reserve_one_attempt_and_refuse_stale_inputs() {
