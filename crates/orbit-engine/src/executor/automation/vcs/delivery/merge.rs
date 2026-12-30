@@ -177,17 +177,26 @@ pub(super) fn held_delivery_state<H: RunLifecycle + ?Sized>(
     batch: &str,
     tasks: &[orbit_types::task::Task],
 ) -> Result<Option<orbit_types::workflow::PipelineState>, OrbitError> {
-    let Some(id) = input_string_field(input, "run_id").filter(|id| id != batch) else {
+    // Explicit run_id inputs can be worktree tokens. A host-bound run
+    // identifies the execution even when its input names another run.
+    let admitted = host.admitted_run_id();
+    let supplied = input_string_field(input, "run_id");
+    let Some(id) = admitted.or(supplied.as_deref().filter(|id| *id != batch)) else {
         return Ok(None);
     };
     let unread = |error: OrbitError| {
         tracing::warn!(%error, run_id = %id, "could not verify delivery ancestry");
         changed_delivery()
     };
-    let run = host
-        .get_job_run(&id)
-        .map_err(unread)?
-        .ok_or_else(changed_delivery)?;
+    let Some(run) = host.get_job_run(id).map_err(unread)? else {
+        // A direct engine invocation can reuse a worktree without storing
+        // either run. Never extend this to a missing admitted run, a known
+        // batch, or a missing link in an actual retry chain.
+        if admitted.is_none() && host.get_job_run(batch).map_err(unread)?.is_none() {
+            return Ok(None);
+        }
+        return Err(changed_delivery());
+    };
     if run.run_id != id {
         return Err(changed_delivery());
     }

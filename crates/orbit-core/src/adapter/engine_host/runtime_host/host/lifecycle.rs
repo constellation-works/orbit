@@ -139,6 +139,10 @@ impl RunLifecycle for EngineHost<'_> {
         claims::finalize_job_run(self.runtime, run_id, state, finished_at, duration_ms)
     }
 
+    fn admitted_run_id(&self) -> Option<&str> {
+        self.bound_run_id()
+    }
+
     fn get_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
         claims::get_job_run(self.runtime, run_id)
     }

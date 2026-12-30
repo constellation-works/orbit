@@ -277,6 +277,10 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for DeliveryHost {
+        fn admitted_run_id(&self) -> Option<&str> {
+            self.admitted_run.as_deref()
+        }
+
         fn get_job_run(&self, run_id: &str) -> Res<Option<JobRun>> {
             Ok(locked(&self.runs).get(run_id).cloned())
         }

@@ -140,9 +140,18 @@ fn resumed_single_pr_checks_the_pin_holds_and_review() {
         "held_task::resumed_single_pr_checks_the_pin_holds_and_review",
         |sandbox| {
             for case in [
-                "pin", "review", "standing", "history", "clear", "cycle", "missing",
+                "bound-missing",
+                "token",
+                "pin",
+                "review",
+                "standing",
+                "history",
+                "clear",
+                "cycle",
+                "missing",
+                "missing-execution",
             ] {
-                let (fx, host) = fx_approved_batch(sandbox);
+                let (fx, mut host) = fx_approved_batch(sandbox);
                 assert_eq!(host.task(TASK_ID).github_pr_number(), Some(PR_NUMBER));
                 let child = "jrun-child";
                 let mut state = held_pr_state(&fx, &host, child, json!({"task_ids": [TASK_ID]}));
@@ -164,7 +173,18 @@ fn resumed_single_pr_checks_the_pin_holds_and_review() {
                 }
                 let mut request = fx.complete_input();
                 request["run_id"] = json!(child);
-                if case != "pin" {
+                if matches!(case, "bound-missing" | "token") {
+                    host.admitted_run = Some(child.into());
+                    // The dispatch input may carry a worktree token instead
+                    // of the host's execution identity.
+                    request["run_id"] = json!("worktree-token");
+                }
+                if case == "bound-missing" {
+                    locked(&host.runs).clear();
+                } else if case == "missing-execution" {
+                    locked(&host.runs).remove(child);
+                }
+                if !matches!(case, "pin" | "token") {
                     state.pipeline["push"]["local_sha"] = json!(fx.candidate);
                 }
                 locked(&host.run_states).insert(RUN_ID.into(), state);

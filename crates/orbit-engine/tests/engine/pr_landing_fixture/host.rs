@@ -84,6 +84,7 @@ pub(super) struct DeliveryHost {
     pub(super) owed_criteria: Mutex<BTreeMap<String, Vec<usize>>>,
     recovery_attempts: Mutex<Vec<(String, String, RebaseRecoveryAttemptScope)>>,
     recovery_certificates: Mutex<Vec<(String, String, Value)>>,
+    pub(super) admitted_run: Option<String>,
     pub(super) run_states: Mutex<BTreeMap<String, PipelineState>>,
     /// The source-repair publication binding the owner run publishes under.
     pub(super) publication_binding: Mutex<Option<orbit_types::workflow::SourceRepairBinding>>,

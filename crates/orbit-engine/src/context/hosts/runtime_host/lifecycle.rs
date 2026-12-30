@@ -90,6 +90,12 @@ pub trait RunLifecycle: Send + Sync {
         finished_at: chrono::DateTime<chrono::Utc>,
         duration_ms: Option<u64>,
     ) -> Result<bool, OrbitError>;
+    /// The persisted execution bound by the scheduler. Direct invocations
+    /// can execute without a scheduler record.
+    fn admitted_run_id(&self) -> Option<&str> {
+        None
+    }
+
     fn get_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError>;
     /// Current lifecycle state of `run_id`, observed without triggering
     /// stale-run reconciliation. `Ok(None)` when the host has no persisted
