@@ -636,6 +636,8 @@ pub(crate) struct Fixture {
     /// The `owed_criteria` every handoff this fixture builds carries, which
     /// the owner records as owed after deploy when it accepts the handoff.
     pub(crate) handoff_owed_criteria: std::cell::RefCell<Vec<OwedCriterion>>,
+    /// A completion hold the owner records before the next landing stops.
+    pub(crate) landing_completion_hold: std::cell::RefCell<Option<TaskHistoryEntry>>,
     /// An earlier delivery's owed criterion and the operator's `met` or
     /// `failed` result for it, recorded on the next claimed task before its
     /// claim binds: a bound claim refuses both writes.
@@ -701,6 +703,7 @@ impl Fixture {
             hold_report_before_claim: std::cell::Cell::new(false),
             handoff_unmet_criteria: std::cell::RefCell::new(Some(Vec::new())),
             handoff_owed_criteria: std::cell::RefCell::new(Vec::new()),
+            landing_completion_hold: std::cell::RefCell::new(None),
             measured_before_claim: std::cell::RefCell::new(None),
             update_before_claim: std::cell::RefCell::new(None),
         }
@@ -1119,6 +1122,16 @@ impl Fixture {
             );
         }
         if authority == Authority::Revoked || authority.stopped() {
+            if let Some(history) = self.landing_completion_hold.take() {
+                landing(
+                    "completion-hold",
+                    ClaimMutation::RecordLandingCompletionHold {
+                        handoff_id: handoff_id.clone(),
+                        history,
+                        comment: "held for review".into(),
+                    },
+                );
+            }
             landing(
                 "stop",
                 ClaimMutation::StopLanding {

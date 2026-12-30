@@ -90,14 +90,18 @@ when the next batch is due. While the
 after-landing consumer is enabled the view adds its health: whether it is
 present, whether this host owns it, whether it is wedged on a closed action
 or stalled, whether its branch and review crew resolve, its scheduling state,
-and when its last batch was minted or covered. Anything short of healthy — the
-definition missing, owned by another machine or by none, wedged, stalled, held
-for an operator (`definition_changed` for an edit the evaluator would not adopt
-automatically, which the row names; `needs_attention`;
-`retry_deadline_expired`), on a branch that does not resolve, or naming a crew
-that does not — is an `error`, so `orbit doctor` exits nonzero. So is
-before-PR or before-landing review switched on without a resolvable
-`review_crew`, or on a workspace whose automatic delivery ships locally (§2).
+and when its last batch was minted or covered. The `review` row treats
+`delivery-code-review` as healthy for ownership when its resolved owner
+matches both the replica's configured owner and the workspace's registered
+owner. The `automation-consumers` row also omits the ownership warning in
+this case. The `review` row reports an `error` and `orbit doctor` exits
+nonzero for a missing definition, unexpected ownership refusal, wedged or
+stalled consumer, or unresolvable branch or crew. Holds for an operator also
+cause an error. The row reports `definition_changed` for an edit the
+evaluator would not adopt automatically, `needs_attention`, or
+`retry_deadline_expired`. The row also errors when before-PR or
+before-landing review is enabled without a resolvable `review_crew` or
+when the workspace's automatic delivery ships locally (§2).
 
 **Migration.** `operation.review_policy` and `operation.review_minutes` are
 deprecated: they are translated on load with a warning naming each key, and a

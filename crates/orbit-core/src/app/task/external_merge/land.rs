@@ -238,7 +238,10 @@ pub fn land_task_pull_request(
         settlement_candidate(rt, task, &carried, &anticipated, SettlementStage::PreMerge)
             .map_err(|reason| landing_refused(id, reason))?;
     if let Some(handoff) = &candidate.revoked {
-        return Err(landing_refused(id, handoff.handoff_landing_refusal()));
+        return Err(landing_refused(
+            id,
+            handoff.handoff_landing_refusal(rt.stored(), &candidate.task),
+        ));
     }
     task::ensure_mutation_proposals_applied(rt.stored(), &candidate.task)
         .map_err(|error| landing_refused(id, error))?;

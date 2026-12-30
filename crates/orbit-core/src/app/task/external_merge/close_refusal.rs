@@ -200,7 +200,7 @@ fn ended_handoff(
         return format!(
             "{delivered}. {landing}. Its claim is still open: {}. To close the task as {target}, \
              recover the claim on this owner with {}",
-            handoff.handoff_landing_refusal(),
+            handoff.handoff_landing_refusal(rt, task),
             recover_command(claim, target),
         );
     }
@@ -240,13 +240,13 @@ fn ended_handoff(
         ),
         (Ok(None), _) => format!(
             "The task waits because {}{owed}",
-            handoff.handoff_landing_refusal()
+            handoff.handoff_landing_refusal(rt, task)
         ),
         (Err(_), _) => format!(
             "If it has, `orbit task settle-merged {}` on this owner completes the task or says \
              why not. If it has not, {}{owed}",
             task.id,
-            handoff.handoff_landing_refusal()
+            handoff.handoff_landing_refusal(rt, task)
         ),
     };
     format!("{delivered}. {landing}. {next}")

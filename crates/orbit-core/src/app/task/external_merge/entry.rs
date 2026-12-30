@@ -174,10 +174,10 @@ pub(crate) fn settle_externally_merged_task_as(
     let Some(landing) = delivery_merge(rt, &candidate, &fetched, &OnceCell::new())? else {
         let reason = match (&candidate.revoked, candidate.backlog_delivery) {
             (Some(revoked), _) => candidate::revoked_handoff_unmerged(
-                &rt.base().settings().pr_settings().conventions.branch_name,
+                rt.stored(),
                 revoked,
                 fetched.first(),
-                id,
+                &candidate.task,
             ),
             (None, Some(BacklogDelivery::OwnerPublication(number))) => {
                 format!("pull request #{number} has no merge matching its preserved publication")

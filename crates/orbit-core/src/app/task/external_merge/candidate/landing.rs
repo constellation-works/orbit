@@ -730,16 +730,16 @@ fn unmet_criteria_hold(
 /// forge returned it (`None` when it is not merged), is not merged, names
 /// another task, or merged into another branch.
 pub(in crate::app::task::external_merge) fn revoked_handoff_unmerged(
-    branch_template: &ConventionTemplate,
+    rt: &Stored,
     revoked: &RevokedHandoff,
     fetched: Option<&MergedPullRequest>,
-    task_id: &str,
+    task: &Task,
 ) -> String {
     let number = revoked.pull_request;
     if revoked.candidate.is_some() && fetched.is_none() {
         return format!(
             "{}; the handoff's pull request #{number} is not merged",
-            revoked.handoff_landing_refusal()
+            revoked.handoff_landing_refusal(rt, task)
         );
     }
     let prefix = if revoked.candidate.is_some() {
@@ -747,12 +747,13 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_unmerged(
     } else {
         "its handed-off claim's completion authority was revoked, and"
     };
+    let branch_template = &rt.base().settings().pr_settings().conventions.branch_name;
     match fetched {
         None => format!(
             "{prefix} the handoff's pull request #{number} is not merged; if it will not merge, \
              recover the claim to blocked or backlog"
         ),
-        Some(merged) if !names_delivery(branch_template, merged, task_id) => format!(
+        Some(merged) if !names_delivery(branch_template, merged, &task.id) => format!(
             "{prefix} the handoff's pull request #{number} does not name it as its delivery"
         ),
         Some(merged) => format!(

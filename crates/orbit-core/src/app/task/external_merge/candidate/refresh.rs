@@ -14,6 +14,7 @@ use orbit_types::workflow::handoff::{
 };
 use orbit_types::workflow::{
     MetByPipelineRecord, ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport,
+    current_completion_hold,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,20 +146,37 @@ impl RevokedHandoff {
             .collect()
     }
 
-    pub(in crate::app::task::external_merge) fn handoff_landing_refusal(&self) -> String {
-        if self.candidate.is_some() {
-            format!(
-                "its owner landing stopped: {}; its handoff still holds completion authority. \
-                 Resume it with the owner's Try landing again action, or give a reason and request \
-                 key to `{}` (see `orbit task retry-handoff --help`)",
-                self.stopped_reason
-                    .as_deref()
-                    .unwrap_or("no readable stop reason was recorded"),
-                self.retry_command
-            )
-        } else {
-            "an operator revoked its handoff's completion authority".to_string()
+    pub(in crate::app::task::external_merge) fn handoff_landing_refusal(
+        &self,
+        rt: &Stored,
+        task: &Task,
+    ) -> String {
+        if self.candidate.is_none() {
+            return "an operator revoked its handoff's completion authority".to_string();
         }
+        let stop = format!(
+            "its owner landing stopped: {}; its handoff still holds completion authority",
+            self.stopped_reason
+                .as_deref()
+                .unwrap_or("no readable stop reason was recorded"),
+        );
+        if !self.operator_approved {
+            let history = match task::get_task_history(rt, &task.id) {
+                Ok(history) => history,
+                Err(error) => return format!("{stop}. Its task history cannot be read: {error}"),
+            };
+            if let Some(hold) = current_completion_hold(task.status, &history) {
+                return format!(
+                    "{stop}. A standing completion.hold blocks retry: {hold}. \
+                     Review the pull request and merge it on GitHub if it is still open"
+                );
+            }
+        }
+        format!(
+            "{stop}. Resume it with the owner's Try landing again action, or give a reason and \
+             request key to `{}` (see `orbit task retry-handoff --help`)",
+            self.retry_command
+        )
     }
 }
 

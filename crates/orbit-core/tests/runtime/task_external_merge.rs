@@ -79,7 +79,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     handoff_claims,
     a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_orbit,
-    landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path,
+    a_stopped_handoff_reports_its_stop_and_an_available_next_step,
     a_handed_off_claim_refuses_settlement_unless_its_revoked_handoffs_own_pr_merged,
     external_merge_recovery_suggestions_include_the_observed_claim_phase,
     the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neither,
@@ -788,23 +788,48 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
     }
 }
 
-fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
-    for auth in [Authority::Stopped, Authority::Revoked] {
+fn a_stopped_handoff_reports_its_stop_and_an_available_next_step() {
+    for (auth, held) in [
+        (Authority::Stopped, false),
+        (Authority::Stopped, true),
+        (Authority::ApprovedStopped, true),
+        (Authority::Revoked, false),
+    ] {
         let fx = Fixture::new();
-        let handoff = fx.handed_off(4939, auth);
+        if held {
+            *fx.landing_completion_hold.borrow_mut() = Some(completion_hold_entry());
+        }
+        let handoff = fx.handed_off(LAND_PR, auth);
+        fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
         let before = landing::landing_attempts(fx.runtime.stored()).unwrap();
         let err = task::land_task_pull_request(&fx.runtime, &handoff.task, None)
             .unwrap_err()
             .to_string();
-        let case = format!("{auth:?}");
+        let case = format!("{auth:?}, completion hold: {held}");
         assert!(err.contains("task_landing_refused"), "{case}: {err}");
-        if auth == Authority::Stopped {
-            has_all(
-                &err,
-                &["required checks are not green", "retry-handoff"],
-                &case,
-            );
-            has_none(&err, &["operator revoked"], &case);
+        if auth.stopped() {
+            for refusal in [
+                err,
+                fx.settle_err(&handoff.task, &case),
+                close_refusal::refused(&fx, &handoff.task, Done, &case),
+            ] {
+                has_all(&refusal, &["required checks are not green"], &case);
+                has_none(&refusal, &["operator revoked"], &case);
+                if held && auth == Authority::Stopped {
+                    has_all(
+                        &refusal,
+                        &[
+                            "completion.hold blocks retry",
+                            "rule guarded",
+                            "merge it on GitHub",
+                        ],
+                        &case,
+                    );
+                    has_none(&refusal, &["Try landing again", "retry-handoff"], &case);
+                } else {
+                    has_all(&refusal, &["Try landing again", "retry-handoff"], &case);
+                }
+            }
         } else {
             assert!(err.contains("operator revoked"), "{err}");
         }
@@ -2103,6 +2128,19 @@ fn a_revoked_handoff_owing_a_partial_to_the_merge_names_claim_recovery_first() {
     fx.assert_done(task, "the named step accepted the shortfall");
 }
 
+fn completion_hold_entry() -> TaskHistoryEntry {
+    TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT).with_decision(Some(
+        TaskDecision::CompletionHeld(CompletionHold {
+            rule: "guarded".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "delivery.txt".into(),
+            matched: "delivery.txt".into(),
+            matched_task_id: None,
+            run_id: "jrun-held".into(),
+        }),
+    ))
+}
+
 fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command() {
     let query_review_waiting = |fx: &Fixture, task: &str| -> Value {
         let sess = ToolSessionContext {
@@ -2141,22 +2179,13 @@ fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_clai
             },
         )
         .unwrap();
-        let entry = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
-            .with_decision(Some(TaskDecision::CompletionHeld(CompletionHold {
-                rule: "guarded".into(),
-                field: CompletionHoldField::Paths,
-                pattern: "delivery.txt".into(),
-                matched: "delivery.txt".into(),
-                matched_task_id: None,
-                run_id: "jrun-held".into(),
-            })));
         mutate(
             fx,
             &operator,
             "record-hold",
             ClaimMutation::RecordLandingCompletionHold {
                 handoff_id: handoff.handoff_id.clone(),
-                history: entry,
+                history: completion_hold_entry(),
                 comment: "held for review".into(),
             },
         )
