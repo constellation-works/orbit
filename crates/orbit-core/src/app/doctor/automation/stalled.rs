@@ -90,7 +90,9 @@ pub(in crate::app::doctor) fn doctor_check_job_runs(runtime: &Stored) -> Workspa
 /// ownership resolves to nobody — is refused at every tick and accumulates
 /// coverage debt it can never discharge [ORB-12867]. It carries no stall
 /// marker and its branch may resolve perfectly, so nothing else here would
-/// notice. A disabled definition stays quiet: `disabled` already says why.
+/// notice. After-landing review on a replica whose resolved owner matches its
+/// registered workspace owner is expected to run there. A disabled definition
+/// stays quiet: `disabled` already says why.
 ///
 /// A consumer whose admitted action stopped without acceptable evidence — its
 /// task closed with missing or malformed coverage — is wedged: evaluation
@@ -120,7 +122,7 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
         }
     };
 
-    let unadmittable = match unadmittable_delivery_definitions(runtime.host()) {
+    let mut unadmittable = match unadmittable_delivery_definitions(runtime.host()) {
         Ok(unadmittable) => unadmittable,
         Err(error) => {
             return check(
@@ -130,6 +132,7 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
             );
         }
     };
+    unadmittable.retain(|definition| !definition.is_expected_remote_review(runtime.base()));
 
     let now = chrono::Utc::now();
     let wedged = match wedged_delivery_consumers(runtime, now) {
