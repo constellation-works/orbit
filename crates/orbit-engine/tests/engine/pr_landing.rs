@@ -1693,6 +1693,15 @@ fn held_pr_state(fx: &Fixture, host: &DeliveryHost, child: &str, input: Value) -
     state
 }
 
+fn retry_after_interruption(host: &DeliveryHost, child: &str) {
+    use orbit_types::workflow::JobRunState;
+    let middle = "jrun-interrupted";
+    host.record_run_state(middle, JobRunState::Interrupted);
+    let mut runs = locked(&host.runs);
+    runs.get_mut(middle).unwrap().retry_source_run_id = Some(RUN_ID.into());
+    runs.get_mut(child).unwrap().retry_source_run_id = Some(middle.into());
+}
+
 fn a_continued_batch_rechecks_the_published_head_and_each_hold(fx: &Fixture, host: &DeliveryHost) {
     let child = "jrun-continued";
     let peer_id = "second-task";
@@ -1701,6 +1710,7 @@ fn a_continued_batch_rechecks_the_published_head_and_each_hold(fx: &Fixture, hos
     locked(&host.tasks).insert(peer.id.clone(), peer);
     let mut state = held_pr_state(fx, host, child, json!({"task_ids":[TASK_ID,peer_id]}));
     locked(&host.run_states).insert(RUN_ID.into(), state.clone());
+    retry_after_interruption(host, child);
     let mut request = batch_merge_input(fx);
     request["run_id"] = json!(child);
     assert!(matches!(

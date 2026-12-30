@@ -94,7 +94,13 @@ pub(super) fn merge_batch_worktree_into_base<
                 },
                 clear: &|| {
                     if let Some(head) = pin {
-                        super::merge::recheck_held_delivery(host, batch_id, batch_tasks, head)?;
+                        super::merge::recheck_held_delivery(
+                            host,
+                            batch_id,
+                            batch_tasks,
+                            head,
+                            EngineDeterministicAction::GitMerge,
+                        )?;
                     }
                     clear_merge(host, &task_ids)
                 },

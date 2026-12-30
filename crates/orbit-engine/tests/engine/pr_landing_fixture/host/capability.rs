@@ -373,6 +373,11 @@ impl_test_host! {
         }
 
         fn get_task_history(&self, task_id: &str) -> Res<Vec<TaskHistoryEntry>> {
+            if locked(&self.tasks).get(task_id).is_some_and(|task| {
+                task.tags.iter().any(|tag| tag == "history-lost")
+            }) {
+                return Err(OrbitError::Store("history unavailable".into()));
+            }
             Ok(self.history(task_id))
         }
 
@@ -421,6 +426,9 @@ impl_test_host! {
                 .append_history
                 .iter()
                 .any(|entry| entry.event == PR_COMPLETION_MUTATION_STARTED_EVENT);
+            if intended && task.tags.iter().any(|tag| tag == "lose-history") {
+                task.tags.push("history-lost".into());
+            }
             if intended && task.tags.iter().any(|tag| tag == "change-at-intent") {
                 task.tags.push("stale-review".into());
             }

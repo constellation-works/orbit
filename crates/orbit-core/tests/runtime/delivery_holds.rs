@@ -661,6 +661,23 @@ fn completion_outcome(
                 "released: {released}: {refused}"
             );
         }
+        // Model a stored child from before manual continuation was disabled.
+        let host = orbit_core::test_support::EngineHost::new(&fx.runtime);
+        let child = host
+            .insert_job_run(
+                "delivery_hold_fixture",
+                2,
+                Utc::now(),
+                Some(json!({"workspace_path": fx.repo, "task_ids": [task]})),
+                Some(run.run_id.clone()),
+            )
+            .unwrap();
+        host.mark_job_run_running(&child.run_id, Utc::now(), std::process::id())
+            .unwrap();
+        host.finalize_job_run(&child.run_id, JobRunState::Failed, Utc::now(), None)
+            .unwrap();
+        orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, &child.run_id)
+            .expect_err("a failed retry cannot bypass the original task hold");
     }
     if case == "forge_read" {
         // The forge answers again, and the PR merged meanwhile: resuming the

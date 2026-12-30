@@ -633,13 +633,33 @@ pub(crate) fn resume_lineage_run_ids(
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), OrbitError> {
     let mut lineage = BTreeSet::from([source.run_id.clone()]);
 
+    let invalid = || {
+        OrbitError::JobValidation(format!(
+            "cannot verify the retry history of job run '{}'",
+            source.run_id
+        ))
+    };
     let mut cursor = source.retry_source_run_id.clone();
-    for _ in 0..RESUME_LINEAGE_MAX_HOPS {
-        let Some(run_id) = cursor.take() else { break };
-        if !lineage.insert(run_id.clone()) {
-            break;
+    while let Some(run_id) = cursor {
+        if lineage.len() > RESUME_LINEAGE_MAX_HOPS || !lineage.insert(run_id.clone()) {
+            return Err(invalid());
         }
-        cursor = get_job_run_backend(rt, &run_id)?.and_then(|run| run.retry_source_run_id);
+        let ancestor = get_job_run_backend(rt, &run_id)?.ok_or_else(invalid)?;
+        if ancestor.run_id != run_id || ancestor.job_id != source.job_id {
+            return Err(invalid());
+        }
+        // A later failure or quota stop grants no new resume authority.
+        // A fresh task hold still requires the clock's verified checkpoint.
+        if held_refusal(&ancestor) == Some(DeliveryRefusal::TaskHeld)
+            && held_refusal(source) != Some(DeliveryRefusal::TaskHeld)
+        {
+            return Err(OrbitError::JobValidation(format!(
+                "job run '{}' cannot be resumed because its delivery stopped at a task hold \
+                 in run '{run_id}'",
+                source.run_id
+            )));
+        }
+        cursor = ancestor.retry_source_run_id;
     }
 
     let ancestors = lineage.clone();

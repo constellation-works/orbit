@@ -35,6 +35,18 @@ pub(in crate::executor::automation::vcs) enum LineageStop {
     Bound,
 }
 
+impl LineageStop {
+    pub(in crate::executor::automation::vcs) fn reason(&self) -> &'static str {
+        match self {
+            Self::Root => "the run has no earlier attempt",
+            Self::Cycle => "cyclic retry lineage",
+            Self::Missing(_) => "retry ancestor is missing",
+            Self::CrossJob { .. } | Self::IdentityMismatch => "retry ancestor identity differs",
+            Self::Bound => "retry lineage exceeds its bound",
+        }
+    }
+}
+
 /// Walks retry ancestors upward from a starting run, loading one stored run
 /// per step. The starting run is neither yielded nor counted as seen, so a
 /// lineage that loops back to it yields it once before reporting the cycle.
@@ -133,12 +145,7 @@ pub(in crate::executor::automation::vcs) fn repair_ledger_runs<H: RunLifecycle +
                 }
             }
             LineageStep::Stop(LineageStop::Root) => return Ok(runs),
-            LineageStep::Stop(LineageStop::Cycle) => break "cyclic retry lineage",
-            LineageStep::Stop(LineageStop::Missing(_)) => break "retry ancestor is missing",
-            LineageStep::Stop(LineageStop::CrossJob { .. } | LineageStop::IdentityMismatch) => {
-                break "retry ancestor identity differs";
-            }
-            LineageStep::Stop(LineageStop::Bound) => break "retry lineage exceeds its bound",
+            LineageStep::Stop(stop) => break stop.reason(),
         }
     };
     Err(OrbitError::Execution(format!(

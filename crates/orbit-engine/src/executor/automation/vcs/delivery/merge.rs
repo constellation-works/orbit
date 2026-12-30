@@ -4,7 +4,8 @@ use orbit_types::task::{
     decision_requests_from_history, requires_security_state_review,
 };
 use orbit_types::workflow::{
-    DeliveryRefusal, RunCompletion, current_completion_hold, run_completion,
+    DeliveryRefusal, EngineDeterministicAction, JobRunState, RunCompletion,
+    current_completion_hold, run_completion,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -18,6 +19,9 @@ use crate::executor::automation::merge_clearance::{clear_merge, unread_task_refu
 use crate::executor::automation::review::normalize_review_decision;
 use crate::executor::automation::vcs::candidate::{
     base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
+};
+use crate::executor::automation::vcs::commit::retry_lineage::{
+    LineageStep, LineageStop, RetryLineage,
 };
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::completion_hold::{
@@ -95,7 +99,9 @@ pub(super) fn check_standing_holds<H: RunLifecycle + ?Sized>(
     batch_tasks: &[orbit_types::task::Task],
 ) -> Result<(), OrbitError> {
     for task in batch_tasks {
-        let history = host.get_task_history(&task.id)?;
+        let history = host
+            .get_task_history(&task.id)
+            .map_err(|error| unread_task_refusal(&task.id, &error))?;
         let open = decision_requests_from_history(task, &history, None, chrono::Utc::now())
             .iter()
             .any(|request| request.state == DecisionRequestState::Open);
@@ -120,6 +126,7 @@ pub(super) fn recheck_held_delivery<H: RunLifecycle + ReviewGate + ?Sized>(
     batch: &str,
     tasks: &[orbit_types::task::Task],
     head: &str,
+    action: EngineDeterministicAction,
 ) -> Result<(), OrbitError> {
     for task in tasks {
         let current = host
@@ -132,7 +139,16 @@ pub(super) fn recheck_held_delivery<H: RunLifecycle + ReviewGate + ?Sized>(
             return Err(changed_delivery());
         }
         check_standing_holds(host, std::slice::from_ref(&current))?;
-        if head.is_empty() || !host.security_state_review_ready(&current, head)? {
+        if action == EngineDeterministicAction::GitMerge
+            && requires_security_state_review(&current.tags)
+        {
+            return Err(tagged_candidate_requires_pr_review());
+        }
+        if head.is_empty()
+            || !host
+                .security_state_review_ready(&current, head)
+                .map_err(|error| unread_task_refusal(&task.id, &error))?
+        {
             return Err(OrbitError::DeliveryRefused {
                 cause: None,
                 refusal: DeliveryRefusal::EvidenceStale,
@@ -164,26 +180,57 @@ pub(super) fn held_delivery_state<H: RunLifecycle + ?Sized>(
     let Some(id) = input_string_field(input, "run_id").filter(|id| id != batch) else {
         return Ok(None);
     };
-    let Some(run) = host.get_job_run(&id)? else {
-        return Ok(None);
+    let unread = |error: OrbitError| {
+        tracing::warn!(%error, run_id = %id, "could not verify delivery ancestry");
+        changed_delivery()
     };
-    let Some(parent) = run.retry_source_run_id else {
-        return Ok(None);
-    };
-    let source = host.get_job_run(&parent)?.ok_or_else(changed_delivery)?;
-    if source.state != orbit_types::workflow::JobRunState::Held
-        || source
-            .steps
-            .last()
-            .and_then(|step| step.error_code.as_deref())
-            != Some(DeliveryRefusal::TaskHeld.error_code())
-    {
-        return Ok(None);
+    let run = host
+        .get_job_run(&id)
+        .map_err(unread)?
+        .ok_or_else(changed_delivery)?;
+    if run.run_id != id {
+        return Err(changed_delivery());
     }
-    let state = host.read_run_state(&parent)?.ok_or_else(changed_delivery)?;
+    // A different stop on a later attempt cannot erase an earlier hold.
+    let mut walk = RetryLineage::same_job(&run).checking_identity();
+    let (parent, source) = loop {
+        match walk.step(host).map_err(unread)? {
+            LineageStep::Ancestor(parent, source) => {
+                if source.state == JobRunState::Held
+                    && source
+                        .steps
+                        .last()
+                        .and_then(|step| step.error_code.as_deref())
+                        == Some(DeliveryRefusal::TaskHeld.error_code())
+                {
+                    break (parent, source);
+                }
+                if source.retry_source_run_id.is_none() {
+                    return Ok(None);
+                }
+            }
+            LineageStep::Stop(LineageStop::Root) => return Ok(None),
+            LineageStep::Stop(stop) => {
+                let reason = stop.reason();
+                let message = if input["auto_fix"] == true {
+                    format!("auto_fix: {reason}; refusing inherited repair authority")
+                } else {
+                    format!("cannot verify the delivery's retry history: {reason}")
+                };
+                return Err(OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal: DeliveryRefusal::EvidenceStale,
+                    message,
+                });
+            }
+        }
+    };
+    let state = host
+        .read_run_state(&parent)
+        .map_err(unread)?
+        .ok_or_else(changed_delivery)?;
     if state.run_id != parent
         || state.job_id != source.job_id
-        || source.job_id != run.job_id
         || state.pipeline["worktree"]["job_run_id"].as_str() != Some(batch)
     {
         return Err(changed_delivery());
@@ -456,7 +503,13 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?S
     })?;
     let send_merge = pr::merger(host)?;
     if held.is_some() {
-        recheck_held_delivery(host, batch_id, &batch_tasks, &reviewed_head_sha)?;
+        recheck_held_delivery(
+            host,
+            batch_id,
+            &batch_tasks,
+            &reviewed_head_sha,
+            EngineDeterministicAction::GitMerge,
+        )?;
     }
     let response = send_merge(request, clear_merge(host, &task_ids)?)?;
     batch.confirm(&view, &response)?;

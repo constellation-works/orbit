@@ -139,11 +139,29 @@ fn resumed_single_pr_checks_the_pin_holds_and_review() {
     isolated(
         "held_task::resumed_single_pr_checks_the_pin_holds_and_review",
         |sandbox| {
-            for case in ["review", "standing", "pin", "clear"] {
+            for case in [
+                "pin", "review", "standing", "history", "clear", "cycle", "missing",
+            ] {
                 let (fx, host) = fx_approved_batch(sandbox);
                 assert_eq!(host.task(TASK_ID).github_pr_number(), Some(PR_NUMBER));
                 let child = "jrun-child";
                 let mut state = held_pr_state(&fx, &host, child, json!({"task_ids": [TASK_ID]}));
+                if case == "history" {
+                    locked(&host.tasks)
+                        .get_mut(TASK_ID)
+                        .unwrap()
+                        .tags
+                        .push("lose-history".into());
+                } else {
+                    retry_after_interruption(&host, child);
+                }
+                if matches!(case, "cycle" | "missing") {
+                    let parent = if case == "cycle" { child } else { "absent" };
+                    locked(&host.runs)
+                        .get_mut("jrun-interrupted")
+                        .unwrap()
+                        .retry_source_run_id = Some(parent.into());
+                }
                 let mut request = fx.complete_input();
                 request["run_id"] = json!(child);
                 if case != "pin" {
@@ -180,7 +198,11 @@ fn resumed_single_pr_checks_the_pin_holds_and_review() {
                     result.unwrap();
                     assert_eq!(fx.merge_requests(), squash(&fx.candidate));
                 } else {
-                    let expected = if case == "standing" {
+                    let expected = if case == "history" {
+                        assert!(!pr_completion_has_merge_provenance(&host.history(TASK_ID)));
+                        assert!(host.task(TASK_ID).tags.iter().any(|t| t == "history-lost"));
+                        DeliveryRefusal::TaskHeld
+                    } else if case == "standing" {
                         DeliveryRefusal::CompletionHeld
                     } else {
                         DeliveryRefusal::EvidenceStale

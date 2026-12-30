@@ -93,8 +93,8 @@ impl JobRuns {
                     run_id,
                 });
             }
-            // A manual retry may already have finished between the clock's
-            // observation and this write. Only the clock consumes a hold once.
+            // Another tick may have started and finished the continuation
+            // since this tick observed the hold. Each held run gets one child.
             if first_child_only {
                 let source = runs.get(&self.workspace_id, retry_source_run_id)?;
                 if !source.is_some_and(|run| run.state == JobRunState::Held)

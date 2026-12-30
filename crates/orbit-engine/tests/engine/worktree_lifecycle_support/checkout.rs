@@ -487,6 +487,13 @@ pub(super) fn resumed_local_landing() {
             json!({"worktree":{"job_run_id":parent},"commit":{"commit_sha":candidate}});
         store_record(&host.run_states, parent, state);
         host.runs.lock().unwrap().retain(|run| run.run_id != parent);
+        if case != "renewed" {
+            let mut middle = job_run("jrun-middle", JobRunState::Interrupted, json!({}));
+            middle.job_id = source.job_id.clone();
+            middle.retry_source_run_id = Some(parent.into());
+            run.retry_source_run_id = Some(middle.run_id.clone());
+            host.add_run(middle);
+        }
         host.add_run(source);
         host.add_run(run);
         match case {

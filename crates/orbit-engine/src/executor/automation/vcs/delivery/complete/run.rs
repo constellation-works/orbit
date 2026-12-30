@@ -3,7 +3,8 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_review};
 use orbit_types::workflow::{
-    CompletionHold, DeliveryRefusal, RunCompletion, is_pr_auto_fix_check_repair, run_completion,
+    CompletionHold, DeliveryRefusal, EngineDeterministicAction, RunCompletion,
+    is_pr_auto_fix_check_repair, run_completion,
 };
 use serde_json::{Value, json};
 
@@ -516,5 +517,11 @@ pub(super) fn check_held_pr<H: RunLifecycle + ReviewGate + ?Sized>(
             message: "the held delivery no longer matches its published pull request".into(),
         });
     };
-    merge::recheck_held_delivery(host, &context.batch_id, &context.tasks, head)
+    merge::recheck_held_delivery(
+        host,
+        &context.batch_id,
+        &context.tasks,
+        head,
+        EngineDeterministicAction::PrComplete,
+    )
 }

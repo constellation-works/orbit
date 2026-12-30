@@ -501,6 +501,20 @@ fn isolate_native_clock_manager(_fx: &Fixture) {
     }
 }
 
+fn refuse_interrupted_child(fx: &Fixture, child: &str) {
+    fx.jobs
+        .finalize_job_run(child, JobRunState::Interrupted, Utc::now(), None)
+        .unwrap();
+    let result =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, child, Some("operator"), None);
+    assert!(
+        matches!(result, Err(OrbitError::JobValidation(_))),
+        "{result:?}"
+    );
+    fx.tick();
+    assert_eq!(fx.retries(child), 0);
+}
+
 #[test]
 fn a_released_batch_waits_for_every_member_and_resumes_once() {
     if run_isolated_test(
@@ -572,6 +586,7 @@ fn a_released_batch_waits_for_every_member_and_resumes_once() {
     let child = fx.jobs.job_run_retries(&run, 1).unwrap().remove(0);
     let fresh = fx.jobs.read_run_state(&child.run_id).unwrap().unwrap();
     assert!(!fresh.completion_deadlines.contains_key("42"));
+    refuse_interrupted_child(&fx, &child.run_id);
 }
 
 #[test]
@@ -620,6 +635,8 @@ fn a_released_local_delivery_has_one_clock_continuation() {
     fx.tick();
     assert_eq!(fx.retries(&source), 1);
 
+    let child = fx.jobs.job_run_retries(&source, 1).unwrap().remove(0);
+    refuse_interrupted_child(&fx, &child.run_id);
     let (_, second) = held();
     fx.tick();
     let child = fx.jobs.job_run_retries(&second, 1).unwrap().remove(0);
@@ -641,6 +658,14 @@ fn a_released_local_delivery_has_one_clock_continuation() {
     assert_eq!(fx.retries(&second), 1);
     assert!(matches!(manual(&second), Err(OrbitError::JobValidation(_))));
     assert_eq!(fx.retries(&second), 1);
+
+    // The ordinary forge resumer cannot adopt a stopped clock continuation.
+    let (_, third) = held();
+    fx.tick();
+    let child = fx.jobs.job_run_retries(&third, 1).unwrap().remove(0);
+    fx.hold_run(&child.run_id, Some(Utc::now() - Duration::minutes(1)));
+    fx.tick();
+    assert_eq!(fx.retries(&child.run_id), 0);
 }
 
 #[test]
