@@ -987,6 +987,9 @@ fn raising_same_acts_after_bindings_move_yields_an_approvable_request() {
     );
     let cfg_first = raise_acts(&fx, &config_holder, json!([config_act.clone()])).unwrap();
     let cfg_first_id = cfg_first["id"].as_str().unwrap().to_string();
+    let shown = task::decision_request_shown(&fx.runtime, &cfg_first_id, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["previewed"], false, "{card}");
 
     // Change the setting on disk so the recorded `old_value` binding moves
     // from `[]` to `["manual"]`.
@@ -1006,6 +1009,13 @@ fn raising_same_acts_after_bindings_move_yields_an_approvable_request() {
     let cfg_second_id = cfg_second["id"].as_str().unwrap().to_string();
     assert_eq!(cfg_second["deduplicated"], false, "{cfg_second}");
     assert_ne!(cfg_second_id, cfg_first_id, "{cfg_second}");
+    let shown = task::decision_request_shown(&fx.runtime, &cfg_second_id, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["previewed"], true, "{card}");
+    assert_eq!(
+        card["preview"], r#"Changes pr.labels from ["manual"] to ["auto"]."#,
+        "{card}"
+    );
     let cfg_answered = approve(&fx, &cfg_second_id).unwrap();
     assert_eq!(cfg_answered.state, DecisionRequestState::Answered);
 }

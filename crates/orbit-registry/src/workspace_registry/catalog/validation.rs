@@ -245,7 +245,7 @@ pub fn validate_workspace_registry(
                 changed = true;
             } else {
                 return Err(invalid_registry(format!(
-                    "workspace '{}' is missing a local checkout role; run `orbit workspace role` to declare owner or replica",
+                    "workspace '{}' is missing a local checkout role; restore a known-good copy of this host's `workspaces.json` with the checkout's declared role",
                     checkout.workspace_id
                 )));
             }

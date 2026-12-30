@@ -6,7 +6,7 @@ mod capability;
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::{
-    RebaseRecoveryAttemptScope, ReviewLandingRequest, ReviewReleaseRequest,
+    ExecutionSettings, RebaseRecoveryAttemptScope, ReviewLandingRequest, ReviewReleaseRequest,
     execute_deterministic_action,
 };
 use orbit_exec::ValidationEnvironment;
@@ -48,6 +48,7 @@ type ScriptedHook = (&'static str, Box<dyn FnOnce() + Send>);
 #[derive(Default)]
 pub(super) struct DeliveryHost {
     pub(super) repo: PathBuf,
+    pub(super) execution: Option<ExecutionSettings>,
     pub(super) runs: Mutex<BTreeMap<String, JobRun>>,
     pub(super) tasks: Mutex<BTreeMap<String, Task>>,
     comments: Mutex<BTreeMap<String, Vec<TaskComment>>>,

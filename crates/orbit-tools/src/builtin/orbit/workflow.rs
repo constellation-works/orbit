@@ -106,6 +106,28 @@ impl GuardedModes for WorkflowVerb {
             | WorkflowVerb::Ship => Ok(()),
         }
     }
+
+    fn preview(self, input: &Value) -> Option<String> {
+        match self {
+            WorkflowVerb::Land => {
+                let id = input.get("task_id")?.as_str()?;
+                Some(format!(
+                    "Merges {id}'s delivery pull request and marks the task done."
+                ))
+            }
+            WorkflowVerb::RunResume if input.get("source_repair").is_none() => {
+                let id = input.get("id")?.as_str()?;
+                Some(format!("Starts a new run linked to {id}."))
+            }
+            WorkflowVerb::Auto
+            | WorkflowVerb::Refresh
+            | WorkflowVerb::RunList
+            | WorkflowVerb::RunObserve
+            | WorkflowVerb::RunResume
+            | WorkflowVerb::RunShow
+            | WorkflowVerb::Ship => None,
+        }
+    }
 }
 
 /// A managed run finishes its own leaf mandate; follow-up dispatch is its
