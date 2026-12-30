@@ -389,7 +389,13 @@ fn hung_fetch_child(stub_dir: &Path) {
         assert!(output.success, "git {args:?}: {}", output.stderr);
     }
 
-    let deadline = Duration::from_millis(500);
+    // The stub shell must record leader.pid and child.pid before the
+    // deadline kills the fetch: it creates each file before writing to it,
+    // so a kill in between leaves an empty file to parse. A few seconds
+    // (as in the double-timeout test above) leaves a loaded runner ample
+    // time to start the shell and write both pids, while still proving the
+    // hung fetch is stopped well before the stub's 600 s sleep.
+    let deadline = Duration::from_secs(3);
     let started = Instant::now();
     let fetched = fetch_origin_branch(
         "task_pilot.prepare",
@@ -399,8 +405,10 @@ fn hung_fetch_child(stub_dir: &Path) {
         deadline,
     );
     let elapsed = started.elapsed();
+    // Both the fetch and its one timeout retry run to the deadline, so the
+    // bound covers two deadlines plus the same overhead slack as before.
     assert!(
-        elapsed < deadline + Duration::from_secs(5),
+        elapsed < 2 * deadline + Duration::from_secs(5),
         "the hung fetch ran {elapsed:?}, far past the {deadline:?} fetch deadline"
     );
     let error = fetched.expect_err("a hung fetch must fail, never read as fetched");

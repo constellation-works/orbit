@@ -132,11 +132,12 @@ pub(crate) fn current_merge_settlement_refusal(
 }
 
 /// Whether the latest automation-written refusal in the current status episode
-/// records `(pull_request, code, reason)`.
+/// records `(pull_request, code, reason)`, and `head_sha` when given.
 pub(super) fn hold_refusal_already_recorded(
     history: &[TaskHistoryEntry],
     status: TaskStatus,
     pull_request: u64,
+    head_sha: Option<&str>,
     code: MergeSettlementRefusalCode,
     reason: &str,
 ) -> bool {
@@ -152,6 +153,7 @@ pub(super) fn hold_refusal_already_recorded(
         .next()
         .is_some_and(|recorded| {
             recorded.pull_request == pull_request
+                && head_sha.is_none_or(|head| recorded.head_sha.eq_ignore_ascii_case(head))
                 && recorded.code == code
                 && recorded.reason == reason
         })

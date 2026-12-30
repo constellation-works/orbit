@@ -173,6 +173,7 @@ impl QuotaFixture {
             principal: None,
             request_id: None,
             local_core_hold: None,
+            local_cooldown: false,
         };
         self.store()
             .record_throttle(&self.policy, acct, RESOURCE_CORE, &throttle, at);

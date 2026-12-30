@@ -482,7 +482,7 @@ fn current_lineage(rt: &Run, task: &Task) -> Result<ManualDeliveryLineage, Strin
 /// the linked pull request itself is only a reference; any other recorded
 /// pull request, publication or handoff is a delivery the link must not
 /// override.
-fn managed_delivery(
+pub(crate) fn managed_delivery(
     rt: &Run,
     task: &Task,
     pull_request: u64,

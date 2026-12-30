@@ -23,7 +23,7 @@ pub use kinds::{
     RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
     SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
     UnknownWorkspaceSelector, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind,
-    WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
+    WorkflowEvidenceUnavailable, WorkspaceClaimHeld, is_usable_reset,
 };
 pub use kinds::{FileLockHolderInfo, FileLockTimeout, is_readonly_or_access_error};
 pub(crate) use kinds::{describe_shared_holders, write_access_error_message};

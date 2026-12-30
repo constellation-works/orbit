@@ -171,6 +171,7 @@ fn an_exhausted_hold_still_refuses_the_mutation_class() {
         principal: None,
         request_id: None,
         local_core_hold: None,
+        local_cooldown: false,
     };
     f.store
         .record_throttle(&f.policy, ACCOUNT, RESOURCE_CORE, &throttle, now());

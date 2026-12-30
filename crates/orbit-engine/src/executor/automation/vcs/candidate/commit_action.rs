@@ -26,7 +26,7 @@ use crate::executor::automation::vcs::commit::{
     final_recovery_published_candidate, finding_invalid, head_descends_from_pin,
     head_matches_final_recovery, head_matches_settled_review, record_repairs,
     resolve_regression_landed_commits, staged_changed_files, tagged_no_diff, task_candidate_paths,
-    validate_pinned_head, verify_clean_tree,
+    validate_pinned_head, verify_clean_tree, with_context,
 };
 use crate::executor::automation::vcs::git::{LocalReader, ReadView, git_output};
 use crate::executor::automation::vcs::worktree::resolve_shared_worktree_path;
@@ -545,9 +545,7 @@ where
                             &workspace_path,
                             Some(base_sha),
                         ) {
-                            Ok(OrbitError::Execution(observed)) => {
-                                OrbitError::Execution(format!("{observed}; {error}"))
-                            }
+                            Ok(OrbitError::Execution(observed)) => with_context(observed, error),
                             Ok(observed) | Err(observed) => observed,
                         },
                     );
