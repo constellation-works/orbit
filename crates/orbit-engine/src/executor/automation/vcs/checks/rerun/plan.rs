@@ -9,8 +9,8 @@ use super::conclusion::try_conclusion_transient;
 use super::send::{RerunPurpose, admit_rerun, infrastructure_backoff};
 use super::step::CiRerunStep;
 use super::unreadable_log::{
-    UNREADABLE_LOG_RERUN_PENDING, UnreadableLogRetry, retry_unreadable_log,
-    unreadable_log_rerun_pending,
+    UnreadableLogRetry, recover_pending_unreadable_log, retry_unreadable_log,
+    unreadable_log_rerun_plan,
 };
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::log_signature;
@@ -130,12 +130,11 @@ fn plan_ci_rerun_observed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
         .then(|| tasks.iter().min())
         .flatten()
         .and_then(|task| host.get_task_history(task).ok());
-    if owner_history.as_ref().is_some_and(|history| {
-        unreadable_log_rerun_pending(history, &pr.to_string(), head, &jobs, &runs)
-    }) {
-        return Ok(CiRerunStep::ReservedWait(
-            UNREADABLE_LOG_RERUN_PENDING.into(),
-        ));
+    if let Some(pending) = owner_history
+        .as_ref()
+        .and_then(|history| unreadable_log_rerun_plan(history, &pr.to_string(), head, &jobs, &runs))
+    {
+        return recover_pending_unreadable_log(host, workspace, tasks, &pending, deadline_ms);
     }
     let recover_unreadable_log = |diagnostic: &CiRerunDiagnostic, error| {
         if matches!(error, OrbitError::Execution(_))

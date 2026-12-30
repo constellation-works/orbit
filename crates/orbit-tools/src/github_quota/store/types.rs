@@ -204,6 +204,9 @@ pub struct QuotaRefusal {
     pub reason: QuotaRefusalReason,
     /// When reads of the resource may resume, in Unix seconds.
     pub resume_epoch_seconds: u64,
+    /// `resume_epoch_seconds` ends this host's own cooldown: GitHub gave no
+    /// time, so it is not a known reset.
+    pub local_cooldown: bool,
     pub remaining: Option<u64>,
     pub limit: Option<u64>,
     /// The caller's reserve in calls (0 for an exhausted hold).

@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::SLOW_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::required_string;
-use crate::executor::automation::vcs::operations::process::execute;
+use crate::executor::automation::vcs::operations::process::execute_gh_throttled;
 
 /// Replaces the description through REST. `gh pr edit` first reads the pull
 /// request with a GraphQL field GitHub retired, so older `gh` versions fail.
@@ -22,9 +22,8 @@ pub(in crate::executor::automation::vcs::operations) fn edit_pr_body(
             "draft recovery requires a PR number".into(),
         ));
     }
-    let result = execute(
+    let result = execute_gh_throttled(
         process_env,
-        "gh",
         vec![
             "api".into(),
             format!("repos/{{owner}}/{{repo}}/pulls/{pr}"),

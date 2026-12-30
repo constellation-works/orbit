@@ -55,7 +55,9 @@ def refuse_log(job):
         print("X-RateLimit-Remaining: 0", file=sys.stderr)
         print(f"X-RateLimit-Reset: {config['rate_limit_reset']}", file=sys.stderr)
         raise SystemExit(1)
-    if str(job) in {str(item) for item in config.get("log_404_jobs", [])}:
+    if config.get("clear_log_404_after_send") and (root / "retry-sends").exists():
+        pass
+    elif str(job) in {str(item) for item in config.get("log_404_jobs", [])}:
         print("gh: HTTP 404", file=sys.stderr)
         raise SystemExit(1)
     if str(job) in {str(item) for item in config.get("log_truncated_jobs", [])}:
@@ -130,11 +132,19 @@ def jobs(is_base=False, producing=False, reads=None):
 if args[:2] == ["run", "rerun"]:
     if not (root / "retry-reserved").exists():
         raise SystemExit("rerun without durable reservation")
-    with (root / "retry-sends").open("a") as file:
+    sends_path = root / "retry-sends"
+    send_index = len(sends_path.read_text().splitlines()) if sends_path.exists() else 0
+    with sends_path.open("a") as file:
         file.write(" ".join(args) + "\n")
-    if config.get("reply") != "unknown":
+    replies = config.get("replies")
+    reply = (
+        replies[send_index]
+        if isinstance(replies, list) and send_index < len(replies)
+        else config.get("reply")
+    )
+    if reply != "unknown":
         (root / "retry-applied").write_text(str(phase + 1))
-    if config.get("reply") in ("lost", "unknown"):
+    if reply in ("lost", "unknown"):
         print("lost provider reply", file=sys.stderr)
         raise SystemExit(1)
     raise SystemExit

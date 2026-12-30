@@ -163,6 +163,7 @@ fn an_exhausted_windows_spend_survives_the_reset() {
         principal: None,
         request_id: None,
         local_core_hold: None,
+        local_cooldown: false,
     };
     store.record_throttle(&policy, account, RESOURCE_CORE, &throttle, start + 4);
     assert!(

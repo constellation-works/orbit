@@ -256,6 +256,37 @@ pub(in crate::executor::automation::vcs) fn execute(
     )
 }
 
+/// Run a single-shot `gh` command (such as PR creation or draft recovery
+/// mutations) without blind retries, keeping GitHub's authenticated rate limit
+/// typed on [`PrivateVcsFailure::read_throttle`]. A throttle GitHub named no
+/// resource for is bound to the REST `core` bucket when the request is a REST
+/// call; what a `gh pr` command spent is left to its diagnostic.
+pub(in crate::executor::automation::vcs) fn execute_gh_throttled(
+    process_env: &dyn VcsEnvironment,
+    args: Vec<String>,
+    current_dir: Option<&Path>,
+    timeout_ms: u64,
+    operation: &str,
+) -> Result<orbit_exec::ExecutionResult, OrbitError> {
+    let rest_call = args.first().is_some_and(|arg| arg == "api")
+        && args.get(1).is_some_and(|endpoint| endpoint != "graphql");
+    succeeded_read(
+        run_vcs_process(process_env, "gh", args, current_dir, timeout_ms)?,
+        operation,
+    )
+    .map_err(|mut error| {
+        if rest_call
+            && let OrbitError::PrivateVcs(failure) = &mut error
+            && let Some(throttle) = failure.read_throttle.as_mut()
+        {
+            throttle
+                .resource
+                .get_or_insert_with(|| orbit_tools::github_quota::RESOURCE_CORE.to_string());
+        }
+        error
+    })
+}
+
 fn build_unbound_gh_request(
     program: &str,
     args: Vec<String>,
@@ -420,6 +451,38 @@ pub(in crate::executor::automation::vcs) fn shared_exhausted_reset(
         &request,
         resources,
     ))
+}
+
+/// The reset of `resource` when GitHub's free `rate_limit` endpoint, asked now
+/// with the delivery credential at `workspace`, answers that nothing remains.
+/// Never answered from the host's shared record: its remaining count includes
+/// local debits, so it cannot say what GitHub refused. `None` when unknown.
+pub(in crate::executor::automation::vcs) fn observed_exhausted_quota_reset(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    resource: &str,
+) -> Option<u64> {
+    const UNAUTHENTICATED_LIMIT: u64 = 60;
+    let result = run_vcs_process(
+        process_env,
+        "gh",
+        vec!["api".into(), "rate_limit".into()],
+        Some(workspace),
+        super::DEFAULT_TIMEOUT_MS,
+    )
+    .ok()?;
+    if !result.success {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&result.stdout).ok()?;
+    let core_limit = parsed.pointer("/resources/core/limit")?.as_u64()?;
+    if core_limit <= UNAUTHENTICATED_LIMIT {
+        return None;
+    }
+    let entry = parsed.get("resources")?.get(resource)?;
+    (entry.get("remaining")?.as_u64()? == 0)
+        .then(|| entry.get("reset")?.as_u64())
+        .flatten()
 }
 
 pub(in crate::executor::automation::vcs) fn succeeded(

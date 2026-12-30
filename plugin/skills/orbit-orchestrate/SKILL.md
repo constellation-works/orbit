@@ -46,9 +46,13 @@ stays within its assigned task.
 - Clear each `pilot_warning` and `pilot_hold`: repair the task (criteria,
   context, dependencies; `required_tools` is set only at filing, so re-file to
   change it), then re-pilot only if the hold stays, or record on the task why
-  it stays. Your `context_files` edit on a proposed or backlog task re-pilots it
+  it stays.
+
+  Your `context_files` edit on a proposed or backlog task re-pilots it
   automatically only when the task-pilot routine picks it up; when automatic
-  reassessment does not run, run `task repilot`.
+  reassessment does not run, an agent session raises `orbit.task.recover`
+  action `repilot` as an `orbit` act via `orbit.decision` action `raise`,
+  and an operator shell runs `orbit task repilot <id>`.
 - An empty result is clear only when `degraded` is empty and the read reached
   the owner; a federated read that misses the owner can return nothing. A caller
   with neither the agent nor the operator capability is refused with

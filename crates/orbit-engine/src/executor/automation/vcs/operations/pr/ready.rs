@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::SLOW_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::required_string;
-use crate::executor::automation::vcs::operations::process::execute;
+use crate::executor::automation::vcs::operations::process::execute_gh_throttled;
 
 pub(in crate::executor::automation::vcs::operations) fn mark_pr_ready(
     process_env: &dyn VcsEnvironment,
@@ -20,9 +20,8 @@ pub(in crate::executor::automation::vcs::operations) fn mark_pr_ready(
             "draft recovery requires a PR number".into(),
         ));
     }
-    let result = execute(
+    let result = execute_gh_throttled(
         process_env,
-        "gh",
         vec!["pr".into(), "ready".into(), pr.into()],
         Some(workspace),
         SLOW_TIMEOUT_MS,
