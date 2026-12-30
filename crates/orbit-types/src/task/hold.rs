@@ -98,8 +98,16 @@ impl TaskHold {
         for event in events.iter().rev() {
             match event.event_type.as_str() {
                 HOLD_SET_EVENT => {
-                    let text = serde_json::from_str::<TaskHoldText>(event.note.as_deref()?).ok()?;
-                    text.validate().ok()?;
+                    // A hold nobody can read is still a hold.
+                    let text = event
+                        .note
+                        .as_deref()
+                        .and_then(|note| serde_json::from_str::<TaskHoldText>(note).ok())
+                        .filter(|text| text.validate().is_ok())
+                        .unwrap_or_else(|| TaskHoldText {
+                            reason: "The recorded reason cannot be read".into(),
+                            until: "Someone releases the hold or sets it again".into(),
+                        });
                     return Some(Self {
                         reason: text.reason,
                         until: text.until,

@@ -7,6 +7,7 @@
 //! combined digest matches. Head, verdict, task identity and every other
 //! change stay outside this comparison.
 
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{PublicationOnlyRestore, Task, restore_publication_only_change};
 use orbit_types::workflow::ReviewCertificate;
@@ -28,23 +29,37 @@ pub(super) fn certificate_meaning_current(
     certificate: &ReviewCertificate,
 ) -> Result<bool, OrbitError> {
     let mut tasks = Vec::with_capacity(certificate.task_ids.len());
-    let mut histories = Vec::with_capacity(certificate.task_ids.len());
     for id in &certificate.task_ids {
-        let covered = if id == &task.id {
+        tasks.push(if id == &task.id {
             task.clone()
         } else {
             task::get_task(rt, id)?
-        };
-        histories.push(task::get_task_history(rt, id)?);
-        tasks.push(covered);
+        });
     }
-    if meanings_match(&tasks, certificate)? {
+    meaning_kept_since(rt, tasks, certificate.issued_at, |tasks| {
+        meanings_match(tasks, certificate)
+    })
+}
+
+/// Whether `matches` holds for `tasks`, or for a state of them restored by
+/// undoing publication-only changes recorded at or after `since`.
+pub(super) fn meaning_kept_since(
+    rt: &Stored,
+    mut tasks: Vec<Task>,
+    since: DateTime<Utc>,
+    matches: impl Fn(&[Task]) -> Result<bool, OrbitError>,
+) -> Result<bool, OrbitError> {
+    if matches(&tasks)? {
         return Ok(true);
     }
+    let histories = tasks
+        .iter()
+        .map(|task| task::get_task_history(rt, &task.id))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut window = Vec::new();
     for (task_index, history) in histories.iter().enumerate() {
         for (history_index, entry) in history.iter().enumerate() {
-            if entry.at >= certificate.issued_at {
+            if entry.at >= since {
                 window.push((entry.at, history_index, task_index));
             }
         }
@@ -66,7 +81,7 @@ pub(super) fn certificate_meaning_current(
             PublicationOnlyRestore::Unrelated => {}
             PublicationOnlyRestore::Inconsistent => return Ok(false),
             PublicationOnlyRestore::Restored => {
-                if meanings_match(&tasks, certificate)? {
+                if matches(&tasks)? {
                     return Ok(true);
                 }
             }

@@ -44,6 +44,7 @@ mod git_test_support;
 #[cfg(unix)]
 mod guarded_gh_reads;
 mod handoff_landing;
+mod held_fixture;
 mod history_note;
 mod local_completion_push;
 mod pr_landing;

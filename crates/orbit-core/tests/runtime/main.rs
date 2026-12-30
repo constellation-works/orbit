@@ -246,6 +246,7 @@ mod tag_instructions;
 mod task_context_comment_budget;
 mod task_delivery;
 mod task_external_merge;
+mod task_hold_fixture;
 mod task_lint_paths;
 mod task_pilot;
 mod task_pr_closure;

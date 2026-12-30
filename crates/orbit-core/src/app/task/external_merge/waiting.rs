@@ -489,16 +489,24 @@ pub(super) fn land_waiting_delivery(
                 Ok(())
             },
         );
-        // Only this typed admission failure proves the forge mutation was not
-        // dispatched. Other errors may represent a lost response after a PUT.
-        // A changed target sends no merge either, so it never leaves the
-        // waiter merge-pending.
+        // Only these typed refusals prove the forge mutation was not dispatched:
+        // the quota guard and the hold, both asked directly before it. Other
+        // errors may represent a lost response after a PUT. A changed target
+        // sends no merge either, so it never leaves the waiter merge-pending.
         let quota_refused = outcome.as_ref().err().is_some_and(|error| {
             error.private_vcs_failure().is_some_and(|failure| {
                 failure.class == PrivateVcsFailureClass::LocalMergeQuotaRefused
             })
         });
+        let held = matches!(
+            &outcome,
+            Err(OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::TaskHeld,
+                ..
+            })
+        );
         if quota_refused
+            || held
             || matches!(
                 outcome,
                 Ok(DeliveryMergeOutcome::ForgeRefused { .. }

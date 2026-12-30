@@ -10,6 +10,7 @@ use super::attempt;
 use super::attempt::missing_attempt;
 use super::waiting;
 use crate::app::run::{show_job_run_observed, submit_automation_pipeline_run};
+use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -66,6 +67,19 @@ pub fn dispatch_landing_requests_at(
             }
             Some(attempt) if landing_job_is_live(rt.stored(), attempt)? => continue,
             _ => {}
+        }
+        // An attempt would only stop at the hold; a later pass looks again.
+        let held = task::landing_claim(rt.stored(), &request.handoff_id)
+            .and_then(|(claim, _)| task::get_task(rt.stored(), &claim.claim.task_id))
+            .map(|task| task.hold.is_some());
+        match held {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(error) => {
+                tracing::warn!(%error, handoff_id = %request.handoff_id,
+                    "owner landing dispatch deferred: the task could not be read");
+                continue;
+            }
         }
         // One request whose landing cannot be dispatched stays pending for a
         // later pass and must not stop the other pending landings of this one.

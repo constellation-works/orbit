@@ -4,7 +4,7 @@ use chrono::Utc;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{
     PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT,
-    PrCompletionMutationUnsent, pr_completion_has_merge_provenance,
+    PrCompletionMutationUnsent, UnsentMergeCause, pr_completion_has_merge_provenance,
     pr_completion_has_mutation_provenance,
 };
 use serde_json::json;
@@ -79,8 +79,10 @@ fn a_merge_discharged_by_a_matching_unsent_proof_is_not_merge_provenance() {
                 attempt_id: "attempt-1".into(),
                 run_id: "run-1".into(),
                 pr_number: "42".into(),
-                resource: "core".into(),
-                reset_epoch_seconds: 1_900_000_000,
+                cause: UnsentMergeCause::Quota {
+                    resource: "core".into(),
+                    reset_epoch_seconds: 1_900_000_000,
+                },
             })
             .unwrap(),
         ));

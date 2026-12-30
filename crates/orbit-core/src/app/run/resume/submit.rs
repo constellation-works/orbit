@@ -262,12 +262,13 @@ fn prepare_checkpoint_resume(
         }
         plan.merge_quota_recovery = Some(recovery);
     }
-    if quota_held
+    let task_held = held_refusal(&plan.source) == Some(DeliveryRefusal::TaskHeld);
+    if (quota_held || task_held)
         && let Some(state) = plan.resume_state.as_mut()
         && let Some(pr_number) = state.pipeline["pr_open"]["pr_number"].as_str()
     {
-        // Quota can outlast the stopped watch's deadline. The new watch
-        // checks the durable reset and reuses the original review pins.
+        // Either wait can outlast the stopped watch's deadline. The new watch
+        // asks again and reuses the original review pins.
         state.completion_deadlines.remove(pr_number);
     }
     Ok(plan)

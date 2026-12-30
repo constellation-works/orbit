@@ -121,6 +121,16 @@ impl ReviewedHandoff {
     }
 
     pub(super) fn accept_with_commands(timing: ReviewTiming, commands: Vec<String>) -> Self {
+        Self::accept_after(timing, commands, |_, _| {})
+    }
+
+    /// `while_running` acts on the owner's task under the running claim, after
+    /// the leaf's certificate is recorded and before the handoff.
+    fn accept_after(
+        timing: ReviewTiming,
+        commands: Vec<String>,
+        while_running: impl FnOnce(&Run, &str),
+    ) -> Self {
         let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         if !commands.is_empty() {
             let orbit = root.path().join(OWNER).join("repo/.orbit");
@@ -462,6 +472,7 @@ impl ReviewedHandoff {
             }
             git(&repo, &["checkout", "-q", "main"]);
         }
+        while_running(&owner, &task_id);
         // The provider read and Git observation the settle tool makes, standing
         // in for a published pull request no test here has.
         let observation = HandoffObservation {
@@ -569,4 +580,57 @@ fn install_pull_lookup() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+}
+
+/// A hold set under the running claim and released under the handed-off one
+/// changes nothing the claim, its handoff or its review is judged by: the
+/// owner accepts the candidate as reviewed, and the certificate still covers
+/// the landing.
+#[test]
+fn a_hold_leaves_the_claim_and_its_reviewed_handoff_as_they_are() {
+    if !isolated(
+        module_path!(),
+        "a_hold_leaves_the_claim_and_its_reviewed_handoff_as_they_are",
+    ) {
+        return;
+    }
+    let unchanged = |owner: &Run, task: &str, change: fn(&Run, &str)| {
+        let before = coordination_rows(owner);
+        change(owner, task);
+        assert_eq!(coordination_rows(owner), before);
+    };
+    let mut held_task = String::new();
+    let reviewed = ReviewedHandoff::accept_after(ReviewTiming::BeforePr, vec![], |owner, task| {
+        unchanged(owner, task, crate::task_hold_fixture::set);
+        unchanged(owner, task, crate::task_hold_fixture::release);
+        unchanged(owner, task, crate::task_hold_fixture::set);
+        held_task = task.to_string();
+    });
+    let owner = &reviewed.owner;
+    let task = task::get_task(owner.stored(), &held_task).unwrap();
+    assert!(task.hold.is_some(), "the handoff keeps the hold");
+    unchanged(owner, &held_task, crate::task_hold_fixture::release);
+
+    let landed = reviewed.squash_merge(42, &reviewed.candidate.commit);
+    let state = reviewed.observe();
+    assert_eq!(state.covered.commit, landed, "{state:#?}");
+    assert!(state.pending.is_empty(), "{state:#?}");
+}
+
+/// Every coordination row the owner holds: claims, receipts, reservations,
+/// handoffs and landing attempts.
+fn coordination_rows(owner: &Run) -> Vec<(String, String, String)> {
+    let database = rusqlite::Connection::open(owner.base().global_root().join("orbit.db")).unwrap();
+    let mut rows = database
+        .prepare(
+            "SELECT kind, row_id, payload_json FROM task_coordination_rows
+             WHERE workspace_id = ?1 ORDER BY kind, row_id",
+        )
+        .unwrap();
+    rows.query_map([owner.base().workspace_id().unwrap()], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
 }

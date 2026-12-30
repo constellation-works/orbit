@@ -272,7 +272,7 @@ pub(super) fn review_hold_attention_item(
     also.push(subject.show_next());
     // `next_tool` names the serving operation; store its family call.
     let mut hold_next = AttentionNext {
-        summary: if hold.kind == ReviewHoldKind::DeliveryHold && !operator {
+        summary: if hold.kind == ReviewHoldKind::DeliveryHold && !hold.task_held && !operator {
             format!(
                 "An operator should inspect run {}. {}",
                 hold.run_id, hold.next_summary
