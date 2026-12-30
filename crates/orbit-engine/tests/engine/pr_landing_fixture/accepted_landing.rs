@@ -156,8 +156,17 @@ pub(super) fn setup_with_context(
     source: &str,
     context: &str,
 ) -> (Fixture, DeliveryHost) {
+    setup_with_sibling(sandbox, source, context, None)
+}
+
+pub(super) fn setup_with_sibling(
+    sandbox: &Path,
+    source: &str,
+    context: &str,
+    sibling: Option<(&str, &str)>,
+) -> (Fixture, DeliveryHost) {
     let initial = Fixture::new(sandbox);
-    initial.commit_on_base(
+    let mut base_files = vec![(
         ".github/workflows/ci.yml",
         concat!(
             "name: CI\n",
@@ -168,7 +177,11 @@ pub(super) fn setup_with_context(
             "    steps:\n",
             "      - run: echo test\n",
         ),
-    );
+    )];
+    if let Some((path, contents)) = sibling {
+        base_files.push((path, contents));
+    }
+    initial.commit_files_on_base(&base_files);
     git(
         &initial.repo,
         &["merge", "--no-ff", "-qm", "Seed accepted base", BASE],
