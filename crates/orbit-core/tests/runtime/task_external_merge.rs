@@ -2168,38 +2168,26 @@ fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_clai
         fx.assert_status(task, target, "recovered target status");
     }
 
-    // Completion hold on an open PR handed-off claim names settle-merged
-    // (not --approve) and puts recover-claim in `also`.
+    // Completion hold on an open PR handed-off claim sends the operator to the
+    // pull request. Orbit refuses settle-merged and recovery to done until it
+    // is merged, so neither is named.
     let pr_fx = Fixture::new();
     let pr_handoff = pr_fx.handed_off(4964, Authority::Authorized);
     record_landing_completion_hold(&pr_fx, &pr_handoff);
-    let pr_ws = pr_fx.runtime.base().workspace_id().unwrap();
     let pr_item = query_review_waiting(&pr_fx, &pr_handoff.task);
     assert_eq!(pr_item["detail"]["waiting_on"], "completion_hold");
     assert_eq!(
-        pr_item["next"]["command"],
-        format!(
-            "orbit --workspace '{pr_ws}' task settle-merged {}",
-            pr_handoff.task
-        ),
+        pr_item["next"]["summary"], "Review it, then merge it on GitHub.",
         "{pr_item}"
     );
+    assert_eq!(pr_item["next"]["command"], "", "{pr_item}");
     assert!(pr_item["next"].get("tool").is_none(), "{pr_item}");
-    assert_eq!(
-        pr_item["next"]["also"][0]["command"],
-        format!(
-            "orbit --workspace '{pr_ws}' task recover-claim {} --phase handed_off --status done --reason '<reason>' --request '<key>'",
-            pr_handoff.claim_id
-        ),
-        "{pr_item}"
-    );
-    assert_eq!(
-        pr_item["next"]["also"][0]["tool"], "orbit.task.recover",
-        "{pr_item}"
-    );
+    let pr_next = pr_item["next"].to_string();
+    for refused in ["settle-merged", "recover-claim"] {
+        assert!(!pr_next.contains(refused), "{refused}: {pr_item}");
+    }
 
-    // A local-candidate completion hold cannot use settle-merged and names
-    // recover-claim directly as its primary action.
+    // A local-candidate completion hold names recover-claim as its action.
     let local_fx = Fixture::new();
     let local_handoff = local_fx.handed_off_with_delivery(
         4965,
