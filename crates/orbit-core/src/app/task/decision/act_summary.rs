@@ -1,7 +1,8 @@
 //! Read-only presentation for an approval card. The stored call is still the
 //! source of the digest and the only input to execution.
 
-use orbit_types::task::{DecisionAct, DecisionRequest, OrbitAct, Task};
+use orbit_types::identity::AgentFamily;
+use orbit_types::task::{DecisionAct, DecisionAnswer, DecisionRequest, OrbitAct, Task};
 use serde_json::{Value, json};
 
 use crate::runtime::Host;
@@ -11,6 +12,8 @@ const UNKNOWN_EFFECT: &str = "Orbit can’t say what this call does. Read the ex
 const COMMAND_EFFECT: &str = "Orbit can’t say what this command does. Read the line.";
 
 const SUMMARY_LINE_CHARS: usize = 160;
+
+const ASKER_MAX_CHARS: usize = 40;
 
 struct Words {
     question: String,
@@ -33,7 +36,35 @@ pub(super) fn asker(request: &DecisionRequest) -> Option<String> {
         .filer
         .as_deref()
         .or_else(|| request.actor.as_deref().map(|actor| actor.label.as_str()))?;
-    short_line(claimed)
+    let cleaned = short_line_bounded(claimed, ASKER_MAX_CHARS, true)?;
+    if cleaned.parse::<AgentFamily>().is_ok() {
+        Some(cleaned)
+    } else {
+        Some(format!("“{cleaned}”"))
+    }
+}
+
+/// Whether `answer` is Orbit's own core-added "Leave it" option rather than
+/// words the asker supplied.
+pub(super) fn is_core_leave_it(answer: &DecisionAnswer) -> bool {
+    answer.acts.is_empty()
+        && answer.option.is_none()
+        && answer.label.trim() == "Leave it"
+        && matches!(answer.consequence.trim(), "" | "Nothing changes.")
+}
+
+/// Clean full asker-written text without cutting it: line breaks become one
+/// space, double quotation marks of any form become single quotes, and hidden
+/// or text-reordering characters become U+FFFD like task titles.
+pub(super) fn clean_full_text(text: &str) -> String {
+    text.split(['\n', '\r', '\u{2028}', '\u{2029}'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .map(|ch| clean_char(ch, true))
+        .collect()
 }
 
 pub(super) fn call(rt: &Host, act: &DecisionAct, task: Option<&Task>, card: &Value) -> Value {
@@ -80,7 +111,7 @@ pub(super) fn call(rt: &Host, act: &DecisionAct, task: Option<&Task>, card: &Val
         "label": words.approve,
         "decline": words.decline,
         "effect": effect,
-        "why": short_line(reason),
+        "why": short_quoted_line(reason),
         "repair_instructions": card["repair_pull_request"].is_u64(),
         "command": command_details,
         "task": task.map(|task| json!({
@@ -159,20 +190,39 @@ fn command_time_limit(seconds: u64) -> String {
     }
 }
 
+fn is_double_quote(ch: char) -> bool {
+    matches!(
+        ch,
+        '"' | '“' | '”' | '„' | '‟' | '«' | '»' | '＂' | '″' | '〝' | '〞' | '〟'
+    )
+}
+
+fn clean_char(ch: char, replace_double_quotes: bool) -> char {
+    if replace_double_quotes && is_double_quote(ch) {
+        '\''
+    } else if orbit_types::plugin::is_unsafe_terminal_char(ch) {
+        '\u{fffd}'
+    } else {
+        ch
+    }
+}
+
 fn short_line(text: &str) -> Option<String> {
+    short_line_bounded(text, SUMMARY_LINE_CHARS, false)
+}
+
+fn short_quoted_line(text: &str) -> Option<String> {
+    short_line_bounded(text, SUMMARY_LINE_CHARS, true)
+}
+
+fn short_line_bounded(text: &str, max_chars: usize, replace_double_quotes: bool) -> Option<String> {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let line = lines.next()?;
     let mut chars = line.chars();
     let mut summary: String = chars
         .by_ref()
-        .take(SUMMARY_LINE_CHARS)
-        .map(|ch| {
-            if orbit_types::plugin::is_unsafe_terminal_char(ch) {
-                '�'
-            } else {
-                ch
-            }
-        })
+        .take(max_chars)
+        .map(|ch| clean_char(ch, replace_double_quotes))
         .collect();
     if chars.next().is_some() || lines.next().is_some() {
         summary.push('…');

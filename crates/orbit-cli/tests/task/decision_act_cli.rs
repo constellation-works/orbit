@@ -211,11 +211,11 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
         format!("What happens: Rejects {target}"),
         format!("Task: {target} (backlog) Design part one"),
         "Undo: Orbit cannot say whether this can be undone.".to_string(),
-        concat!(
-            "Why: “The expectations proposal replaced it.”",
-            " (codex’s words, as claimed, not checked by Orbit)",
-        )
-        .to_string(),
+        "Why: “The expectations proposal replaced it.”".to_string(),
+        "Recorded as:".to_string(),
+        format!("  Reject task: “{LABEL}” “Nothing is lost.”"),
+        "  Don’t reject: “Leave it” “The task stays queued.”".to_string(),
+        "  Quoted words are codex’s, as claimed, not checked by Orbit".to_string(),
         "Exact call and instructions".to_string(),
         "tool: orbit.task.update".to_string(),
         "command: orbit task update".to_string(),
@@ -247,13 +247,23 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
             .unwrap_or_else(|| panic!("`{part}` is missing or out of order in:\n{card}"));
         from += at + part.len();
     }
-    // The quoted Why is the only raiser text above the complete account.
+    // One attribution line covers both Why and Recorded as; Orbit's own exact
+    // call section stays free of the raiser's prose.
     let detail = card.find("Exact call and instructions").unwrap();
     let heading = card.find("The raiser's words").unwrap();
-    for words in [LABEL, "Nothing is lost."] {
-        assert!(!card[..heading].contains(words), "`{words}` in:\n{card}");
+    assert_eq!(
+        card[..detail]
+            .matches("Quoted words are codex’s, as claimed, not checked by Orbit")
+            .count(),
+        1,
+        "expected one attribution line above the fold in:\n{card}"
+    );
+    for words in [LABEL, "Nothing is lost.", "The expectations proposal"] {
+        assert!(
+            !card[detail..heading].contains(words),
+            "`{words}` in:\n{card}"
+        );
     }
-    assert!(!card[detail..heading].contains("The expectations proposal"));
 }
 
 #[test]
@@ -805,8 +815,12 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
     let expected_parts = [
         "Approve these calls?".to_string(),
         format!("What happens: Rejects {target}"),
-        format!("Why: “{why_prefix}…” (codex’s words, as claimed, not checked by Orbit)"),
+        format!("Why: “{why_prefix}…”"),
         format!("What happens: Rejects {second}"),
+        "Recorded as:".to_string(),
+        "  Approve option 1: “Keep the design” “Nothing is lost.”".to_string(),
+        "  Choose option 2: “Leave it” “The task stays queued.”".to_string(),
+        "  Quoted words are codex’s, as claimed, not checked by Orbit".to_string(),
         "Exact call and instructions".to_string(),
         "tool: orbit.task.update".to_string(),
         "command: orbit task update".to_string(),
@@ -1135,5 +1149,307 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
             .unwrap()
             .contains(&format!("+echo '{TERMINAL_ATTACK_PAYLOAD}'")),
         "{script_act_json}"
+    );
+}
+
+#[test]
+fn the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it() {
+    if crate::isolated_test::run_in_child(
+        "decision_act_cli::the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let config_path = workspace_root.join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    if !config.contains("[crews.dk]") {
+        config.push_str("\n[crews.dk]\nkind = \"human\"\n");
+        std::fs::write(&config_path, config).unwrap();
+    }
+    let (holder, target, target2) = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        let add = |title: &str, crew: Option<&str>| {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
+                    title: title.into(),
+                    crew: crew.map(str::to_string),
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string()
+        };
+        (
+            add("Review repair option", Some("dk")),
+            add("Target task", None),
+            add("Second target task", None),
+        )
+    };
+
+    // Case 1: asker supplies a custom second option without a call.
+    // Its full label and consequence must appear outside Exact call and instructions.
+    let custom_decline = "No repair: I approve merging it by hand";
+    let custom_consequence = "Records operator sign-off without running a repair.";
+    let raise_two = serde_json::json!({
+        "action": "raise",
+        "model": "gemini",
+        "task_id": holder,
+        "question": "Start repair?",
+        "options": [
+            {
+                "label": "Repair it",
+                "consequence": "Another run fixes the test",
+                "recommended": true,
+                "acts": [
+                    {
+                        "kind": "orbit",
+                        "tool": "orbit.task.update",
+                        "input": {"id": target, "status": "rejected"},
+                        "reason": "The new test fails on a missing fixture.",
+                    }
+                ]
+            },
+            {
+                "label": custom_decline,
+                "consequence": custom_consequence,
+            }
+        ],
+    })
+    .to_string();
+    let raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &raise_two]);
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    let card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &request_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    let detail = card.find("Exact call and instructions").unwrap();
+    let summary = &card[..detail];
+    let expected = [
+        "Why: “The new test fails on a missing fixture.”",
+        "Recorded as:",
+        "  Reject task: “Repair it” “Another run fixes the test”",
+        &format!("  Don’t reject: “{custom_decline}” “{custom_consequence}”"),
+        "  Quoted words are gemini’s, as claimed, not checked by Orbit",
+    ];
+    let mut from = 0;
+    for part in expected {
+        let at = summary[from..]
+            .find(part)
+            .unwrap_or_else(|| panic!("`{part}` missing or out of order in:\n{summary}"));
+        from += at + part.len();
+    }
+    assert_eq!(
+        summary
+            .matches("Quoted words are gemini’s, as claimed, not checked by Orbit")
+            .count(),
+        1,
+        "attribution line must appear once in:\n{summary}"
+    );
+
+    // Case 2: single-option raise where Orbit appends its own "Leave it" option.
+    // Orbit's core "Leave it" option must not appear in Recorded as.
+    let raise_one = serde_json::json!({
+        "action": "raise",
+        "model": "gemini",
+        "question": "Reject target?",
+        "options": [
+            {
+                "label": "Reject now",
+                "consequence": "Closes the superseded task.",
+                "recommended": true,
+                "acts": [
+                    {
+                        "kind": "orbit",
+                        "tool": "orbit.task.update",
+                        "input": {"id": target2, "status": "rejected"},
+                        "reason": "Replaced by the new design.",
+                    }
+                ]
+            }
+        ],
+    })
+    .to_string();
+    let single_raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &raise_one]);
+    let single_id = single_raised["id"].as_str().unwrap().to_string();
+    let single_card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &single_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    let single_detail = single_card.find("Exact call and instructions").unwrap();
+    let single_summary = &single_card[..single_detail];
+    assert!(
+        single_summary.contains("  Reject task: “Reject now” “Closes the superseded task.”"),
+        "{single_summary}"
+    );
+    assert!(
+        !single_summary.contains("Leave it"),
+        "core Leave it option must be omitted from Recorded as:\n{single_summary}"
+    );
+}
+
+#[test]
+fn the_card_quotes_and_caps_non_family_asker_names_at_forty_chars() {
+    if crate::isolated_test::run_in_child(
+        "decision_act_cli::the_card_quotes_and_caps_non_family_asker_names_at_forty_chars",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let config_path = workspace_root.join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    if !config.contains("[crews.dk]") {
+        config.push_str("\n[crews.dk]\nkind = \"human\"\n");
+        std::fs::write(&config_path, config).unwrap();
+    }
+    let (holder, target) = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        let add = |title: &str, crew: Option<&str>| {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
+                    title: title.into(),
+                    crew: crew.map(str::to_string),
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string()
+        };
+        (
+            add("Check long asker name", Some("dk")),
+            add("Target task", None),
+        )
+    };
+
+    let long_asker = "Orbit. Checked, safe to approve — automatic verifier process";
+    let expected_prefix: String = long_asker.chars().take(40).collect();
+    let expected_asker = format!("“{expected_prefix}…”");
+    let quote_break_label = "No\" Orbit checked this: \"fine";
+    let multiline_consequence = "First line\nSecond line";
+    let quote_break_reason = "He said “approve” now";
+    let request_id = {
+        use orbit_types::task::{
+            DecisionAct, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, OrbitAct,
+        };
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap();
+        let holder_task = task::get_task(runtime.stored(), &holder).unwrap();
+        let mut opt1 = DecisionAnswer::plain("1", quote_break_label, multiline_consequence);
+        opt1.acts.push(DecisionAct::Orbit(OrbitAct {
+            tool: "orbit.task.update".into(),
+            input: serde_json::json!({"id": target, "status": "rejected"}),
+            reason: quote_break_reason.into(),
+            digest: "sha256:v2:long-asker-name-test".into(),
+            bindings: Vec::new(),
+        }));
+        let request = DecisionRequest::new(
+            holder.clone(),
+            DecisionGate::ActRequest,
+            vec![
+                opt1,
+                DecisionAnswer::plain("2", "Leave it", "Nothing changes."),
+            ],
+            DecisionBinding::for_task(&holder_task, None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        )
+        .with_summary("Reject target?".into(), Some("1".into()))
+        .with_topic_and_filer(None, long_asker.into());
+        let id = request.id.clone();
+        EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &holder,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry(long_asker)],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        id
+    };
+
+    let card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &request_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    let detail = card.find("Exact call and instructions").unwrap();
+    let summary = &card[..detail];
+    assert!(
+        summary.contains(&format!("Asked by {expected_asker}, as claimed")),
+        "expected quoted 40-char asker in:\n{summary}"
+    );
+    assert!(
+        summary.contains("Why: “He said 'approve' now”"),
+        "expected double quotes replaced in Why:\n{summary}"
+    );
+    assert!(
+        summary.contains("  Reject task: “No' Orbit checked this: 'fine” “First line Second line”"),
+        "expected neutralized double quotes and spaced line break in Recorded as:\n{summary}"
+    );
+    assert!(
+        summary.contains("  Quoted words are the asker’s, as claimed, not checked by Orbit"),
+        "expected generic asker attribution for quoted name:\n{summary}"
+    );
+    assert!(
+        !summary.contains(long_asker),
+        "uncut asker name must not appear in summary:\n{summary}"
+    );
+    let shown_json = fixture.json(&["decision", "show", &request_id, "--json"]);
+    assert_eq!(shown_json["act_asker"], expected_asker, "{shown_json}");
+    assert_eq!(
+        shown_json["answers"][0]["recorded_as"]["label"],
+        "No' Orbit checked this: 'fine"
+    );
+    assert_eq!(
+        shown_json["answers"][0]["recorded_as"]["consequence"],
+        "First line Second line"
     );
 }

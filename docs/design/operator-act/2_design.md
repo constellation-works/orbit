@@ -107,12 +107,19 @@ no seat does.
 
 ### 3.1 What the card says
 
-The summary card starts with Orbit’s question, the requester, when they asked and
-when the request expires. The requester is shown as claimed. Its rows read
-**What happens**, **Task**, **Undo** and **Why**. Orbit writes the effect and
-the undo guidance. Why is a short quotation attributed to the raiser and
-marked as unchecked. A missing reason on an older request leaves the rest of
-the card readable. The decision CLI shows the same facts in the same order.
+The summary card starts with Orbit’s question, the requester, when they asked and,
+while the request is open, when it expires. The requester is shown as claimed; a
+name that is not a known agent family is quoted and cut at 40 characters with an
+ellipsis. Its rows read **What happens**, **Task**, **Undo**, **Why** and
+**Recorded as**. Orbit writes the effect and the undo guidance. Why is a short
+quotation attributed to the raiser and marked as unchecked. **Recorded as** stands
+outside the fold on every card (folded or open) and lists each option the asker
+wrote, with its button label followed by the full quoted option label and
+consequence (omitting Orbit’s own auto-added `"Leave it"` option), sharing one
+unchecked-words attribution line with Why. Hidden and text-reordering characters
+are replaced the same way as task titles. A missing reason on an older request
+leaves the rest of the card readable. The decision CLI shows the same facts in
+the same order.
 
 An operation can provide a preview of the target and effect without making a
 write. A requeue that discards work says that it throws away saved work and

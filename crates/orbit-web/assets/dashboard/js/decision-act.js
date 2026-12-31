@@ -569,6 +569,39 @@ function actAsker(request) {
   return request.act_asker || "an unnamed raiser";
 }
 
+function quotedWordsAttribution(asker) {
+  if (!asker || asker === "an unnamed raiser" || asker.startsWith("“")) {
+    return el("small", { text: "Quoted words are the asker’s, as claimed, not checked by Orbit" });
+  }
+  return el("small", {}, [
+    "Quoted words are ", el("bdi", { text: asker }), "’s, as claimed, not checked by Orbit",
+  ]);
+}
+
+function recordedOptions(request) {
+  const result = [];
+  for (const answer of answers(request)) {
+    if (!answer.recorded_as || typeof answer.recorded_as !== "object") continue;
+    const label = typeof answer.recorded_as.label === "string" ? answer.recorded_as.label : "";
+    const consequence = typeof answer.recorded_as.consequence === "string" ? answer.recorded_as.consequence : "";
+    if (!label && !consequence) continue;
+    result.push({ button: actAnswerLabel(request, answer), label, consequence });
+  }
+  return result;
+}
+
+function recordedRow(recorded, asker) {
+  return el("div", {}, row("Recorded as", el("div", { class: "act-summary-recorded" }, [
+    ...recorded.map((item) => el("div", { class: "act-recorded-line" }, [
+      el("span", { class: "act-recorded-button", text: `${item.button}: ` }),
+      item.label ? el("q", {}, [el("bdi", { text: item.label })]) : null,
+      item.label && item.consequence ? " " : null,
+      item.consequence ? el("q", {}, [el("bdi", { text: item.consequence })]) : null,
+    ])),
+    quotedWordsAttribution(asker),
+  ])));
+}
+
 function taskIdText(text) {
   return text.split(/\b([A-Z][A-Z0-9]{0,19}-[0-9]+)\b/).map((part, index) =>
     index % 2 ? el("span", { class: "act-task-id", text: part }) : part);
@@ -583,7 +616,7 @@ function summaryTask(task, linkTask) {
   ]);
 }
 
-function summaryRows(act, answer, asker, linkTask) {
+function summaryRows(act, answer, asker, linkTask, { hideWhyAttribution = false, recorded = null } = {}) {
   const list = el("dl", { class: "act-summary-rows" });
   const append = (label, value) => list.append(el("div", {}, row(label, value)));
   append("What happens", el("span", {}, taskIdText(actEffect(act))));
@@ -598,10 +631,11 @@ function summaryRows(act, answer, asker, linkTask) {
   if (why || instructions) {
     append("Why", el("div", { class: "act-summary-why" }, [
       why ? el("q", {}, taskIdText(why)) : null,
-      why ? el("small", {}, [el("bdi", { text: asker }), "’s words, as claimed, not checked by Orbit"]) : null,
+      why && !hideWhyAttribution ? quotedWordsAttribution(asker) : null,
       instructions ? el("small", { text: "Includes repair instructions." }) : null,
     ]));
   }
+  if (recorded?.length) list.append(recordedRow(recorded, asker));
   return list;
 }
 
@@ -611,6 +645,7 @@ export function buildActAccount(request, { linkTask } = {}) {
   const single = oneAct(request);
   const commandAbove = isFreeForm(single) ? single : null;
   const entries = answers(request).filter((answer) => actsOf(answer).length);
+  const recorded = recordedOptions(request);
   const question = single?.summary?.question
     || (commandAbove ? "Run this command?" : entries.length > 1 ? "Which option should run?"
       : single ? "Approve this call?" : "Approve these calls?");
@@ -636,6 +671,7 @@ export function buildActAccount(request, { linkTask } = {}) {
   const account = foldable
     ? buildActDetails(request, exact, instructions)
     : el("div", { class: "act-exact-account" }, exact);
+  const inlineRecorded = Boolean(single) && recorded.length > 0;
   return el("div", { class: "act-card" }, [
     el("header", { class: "act-summary-head" }, [
       el("h3", { text: question }), el("p", {}, meta),
@@ -649,10 +685,16 @@ export function buildActAccount(request, { linkTask } = {}) {
           calls.length > 1 ? el(entries.length > 1 ? "h5" : "h4", {
             class: "act-summary-call-heading", text: "Call " + (index + 1),
           }) : null,
-          summaryRows(act, answer, asker, linkTask),
+          summaryRows(act, answer, asker, linkTask, {
+            hideWhyAttribution: recorded.length > 0,
+            recorded: inlineRecorded ? recorded : null,
+          }),
         ]),
       ]);
     }),
+    !inlineRecorded && recorded.length
+      ? el("dl", { class: "act-summary-rows" }, [recordedRow(recorded, asker)])
+      : null,
     account,
     council,
   ]);

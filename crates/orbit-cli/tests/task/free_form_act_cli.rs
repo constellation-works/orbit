@@ -170,11 +170,11 @@ fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
         "Where: audit-qa, as ".to_string(),
         "Time limit: 15 min".to_string(),
         "Undo: Orbit cannot say whether this can be undone.".to_string(),
-        concat!(
-            "Why: “Settle the design from the host.”",
-            " (codex’s words, as claimed, not checked by Orbit)",
-        )
-        .to_string(),
+        "Why: “Settle the design from the host.”".to_string(),
+        "Recorded as:".to_string(),
+        "  Run command: “Run it” “It runs once.”".to_string(),
+        "  Don’t run: “Leave it” “Nothing runs.”".to_string(),
+        "  Quoted words are codex’s, as claimed, not checked by Orbit".to_string(),
         "Exact call and instructions".to_string(),
         "host: audit-qa · user: ".to_string(),
         format!("directory: {}", cwd.display()),
