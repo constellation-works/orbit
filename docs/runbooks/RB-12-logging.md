@@ -14,7 +14,7 @@ created_date: 2026-07-16
 
 # Inspect and Retain Logs
 
-Run `orbit log` to read or filter logs, diagnose missing events, or verify process and routine-sweep log retention. Orbit writes structured JSONL to `~/.orbit/state/logs/orbit.jsonl` and `orbit-agent.jsonl` beside it, rotates them by fixed size and age caps, and merges both feeds in the tail.
+Run `orbit log` to read or filter logs, diagnose missing events, or verify process and routine-sweep log retention. Orbit writes structured operational JSONL to `~/.orbit/state/logs/orbit.jsonl` (with `orbit-agent.jsonl` beside it for `orbit run logs --follow`), rotates both by fixed size and age caps, and keeps operational readers (`orbit log`, `/api/log`, `/api/log/stream`, the Log tab and the bottom status bar) on `orbit.jsonl` only.
 
 ```sh
 orbit log -n 100                        # four-column view of recent events
@@ -32,7 +32,7 @@ orbit log -n 100                        # four-column view of recent events
 
 ## Read and filter logs
 
-Use `orbit log` to read both active JSONL (JSON Lines) feeds together, or filter the sink directly with `jq`:
+Use `orbit log` to read the active operational JSONL (JSON Lines) feed, or filter the sink directly with `jq`:
 
 ```sh
 orbit log -n 100                        # four-column view of recent events
@@ -57,9 +57,9 @@ Before diagnosing a missing or unexpected log, confirm five things:
 
 ### How `orbit log` reads, follows and caps lines
 
-`orbit log` merges both active feeds by default. Passing `--path` or `$ORBIT_LOG_PATH` reads another sink; any filename other than `orbit.jsonl` reads a single file.
+`orbit log` reads the active operational feed (`orbit.jsonl`) only; it never merges `orbit-agent.jsonl`. Passing `--path` or `$ORBIT_LOG_PATH` reads another single sink. Use `orbit run logs <run_id>` (or `--follow`) for an agent's own output.
 
-When neither global feed exists, a one-shot `orbit log` exits non-zero with `orbit log file not found`. With `-f`, it waits for either feed to appear.
+When the operational feed does not exist, a one-shot `orbit log` exits non-zero with `orbit log file not found`. With `-f`, it waits for the file to appear.
 
 In follow mode (`-f`), `orbit log` handles file replacement and truncation automatically:
 
@@ -97,13 +97,17 @@ An Orbit-managed run (a job run executed by Orbit's pipeline) normally uses its 
 
 That keeps a scratch invocation's startup tracing out of the inherited registry. The diversion requires managed-run context; an unmanaged command's `--root` or `ORBIT_ROOT` keeps the home-global paths above.
 
-### Line format, redaction and expected skip levels
+### Line format, redaction, 2 KiB cap and expected skip levels
 
-Each line is one JSON object: `{"timestamp", "level", "target", "fields": {..., "message"}}`. Secret-looking values are redacted before reaching the sink:
+Each line is one JSON object: `{"timestamp", "level", "target", "fields": {..., "message"}}`. Secret-looking values in both event fields and tracing span attributes are redacted before reaching the sink or stderr:
 
 - environment variables matching `TOKEN`, `SECRET`, `PASSWORD` or `API_KEY`;
-- `Authorization` or `x-api-key` headers; and
-- `sk-…` keys.
+- `Authorization`, `x-api-key`, `x-orbit-press-token`, `Cookie` and `Set-Cookie` headers;
+- press tickets in an address (`#press-ticket=`, `?press-ticket=`, `&press-ticket=`);
+- JSON `claim_token` fields; and
+- `sk-…` and other high-confidence provider keys.
+
+Every operational JSONL line (`orbit.jsonl`) is cut to at most 2 KiB (including its trailing newline) after redaction, never before, so a secret crossing the cut cannot survive in part. A cut line stays valid JSON, keeps its fixed top-level keys (`timestamp`, `level`, `target`, `fields`), preserves reader-queried fields (`job_run_id`, `event_id`, `step_id`, `task_id`, etc.) by shrinking large string fields first, and adds `"truncated": true`. `orbit-agent.jsonl` keeps its existing relay lines uncut for `orbit run logs --follow`.
 
 Two skip events intentionally log below `WARN` after their first notice:
 
@@ -115,7 +119,7 @@ Two skip events intentionally log below `WARN` after their first notice:
 
 ### Snapshot and Errors tab scanning
 
-The dashboard log snapshot (`/api/log`) and Errors tab (`/api/diagnostics/errors`) merge both active feeds. Both skip malformed JSON, non-UTF-8 lines and records larger than 1 MiB excluding the newline, keeping valid records on either side.
+The dashboard log snapshot (`/api/log`), SSE stream (`/api/log/stream`) and Errors tab (`/api/diagnostics/errors`) read the operational feed (`orbit.jsonl`) only; agent output stays in the run's own output and `orbit-agent.jsonl`. Readers skip malformed JSON, non-UTF-8 lines and records larger than 1 MiB excluding the newline, keeping valid records on either side.
 
 Reverse scans use bounded memory and linear work even for oversized records. Recent metrics and friction diagnostics readers use the same record cap. File access and read errors still fail the request.
 
@@ -135,13 +139,11 @@ Coverage can therefore start inside the last hour even while older process logs 
 
 ### Tasks dock Log view and status bar
 
-The Tasks dock's **Log** view (`#tasks?dock=log`) and the bottom status bar put the message before structured context.
+The Tasks dock's **Log** view (`#tasks?dock=log`) and the bottom status bar read the operational feed (`orbit.jsonl`) only and put the message before structured context. Agent output does not appear in either view; inspect what an agent printed on its run page or with `orbit run logs <run_id>`.
 
-- Agent relays show the provider event kind (its `type`, else its `event`), its item kind when present, and a compact run ID first. A stdout line with neither shows as `agent output` and its length. The raw line is never shown in a stdout row, tooltips included; the complete line stays in the log file and the run's own output. A stderr relay keeps its first 200 characters.
 - Targets show their last segment; hover for the complete target.
 - Home paths use `~`, and managed worktree paths show the run and relative path; tooltips keep the full value.
-- The **agent** toggle shows stdout relays and is **off by default**: a browser with no stored choice shows none until the operator turns them on, and that choice is remembered in this browser. Stderr and orchestration events stay subject to severity filters.
-- The status bar never shows stdout relays, whatever the toggle says. It holds the newest other event (a stderr relay or an Orbit event), so a drain's agent traffic does not hide an Orbit warning.
+- The status bar holds the newest operational event, so Orbit warnings and errors stay visible across every tab.
 
 <a id="rotation-and-retention"></a>
 
@@ -165,23 +167,23 @@ The former `runtime.log_retention_days`, `runtime.log_max_total_mb` and `runtime
 
 ### SSE stream cursors and rotation-safe resume
 
-Log snapshots return an opaque `cursor` that binds each feed's complete-record byte offset to the identity of the open file scanned by that snapshot. Pass it as `/api/log/stream?cursor=<URL-encoded cursor>`.
+Log snapshots return an opaque `cursor` that binds the operational feed's complete-record byte offset to the identity of the open file scanned by that snapshot (`<offset>@<generation>`). Pass it as `/api/log/stream?cursor=<URL-encoded cursor>`.
 
 Each SSE (Server-Sent Events) event's `id` is the next opaque cursor, and `Last-Event-ID` overrides the query cursor on automatic reconnect. The dashboard saves this full ID when closing a hidden tab's stream and sends it again when the tab becomes visible. Switching hosts clears the cursor and loads that host's snapshot.
 
 | Situation | Stream behavior |
 |---|---|
 | Same open file | Resumes after complete records without duplicates; incomplete records wait for a newline. |
-| Generation mismatch (rotated) | Replays the affected active feed from its beginning, even if the replacement grew past the saved offset; the other feed keeps its position. |
-| File shrunk below cursor | Resets that feed to its beginning. |
+| Generation mismatch (rotated) | Replays the active operational feed from its beginning, even if the replacement grew past the saved offset. |
+| File shrunk below cursor | Resets the feed to its beginning. |
 | Truncated and regrown past cursor between polls | Not detectable by file identity. |
 | Late writes to an old archive | Not replayed after the reader switches to the replacement. |
 
 Identity and extent come from the same open handle, so rotation between a snapshot and stream open behaves like disconnected rotation. Unix uses device and inode for generation identity; other platforms use file creation time (an unavailable creation time fails the read).
 
-Legacy numeric fields (`offset`, `agent_offset`), query parameters (`from`, `agent_from`) and older numeric or `operational:agent` `Last-Event-ID` values remain accepted. They keep historical seek and shrink detection, but cannot detect a larger replacement on reconnect.
+Legacy numeric fields (`offset`), query parameter (`from`) and older numeric `Last-Event-ID` values remain accepted. They keep historical seek and shrink detection, but cannot detect a larger replacement on reconnect.
 
-Clients needing rotation-safe resume must use the opaque snapshot cursor, URL-encode it in the query cursor, and preserve the whole SSE ID rather than parsing it as a number. Malformed IDs fall back to the query cursor, then the byte parameters.
+Clients needing rotation-safe resume must use the opaque snapshot cursor, URL-encode it in the query cursor, and preserve the whole SSE ID rather than parsing it as a number. Malformed IDs fall back to the query cursor, then the byte parameter.
 
 <a id="routine-sweep-log-on-macos"></a>
 

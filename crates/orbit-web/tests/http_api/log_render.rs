@@ -5,9 +5,6 @@ use super::support::{Fixture, Server, isolated, json_ok, spawn_server};
 #[derive(serde::Deserialize)]
 struct Rendered {
     message_html: String,
-    agent_stdout: bool,
-    source: String,
-    target: String,
 }
 
 fn visible_text(html: &str) -> String {
@@ -25,102 +22,6 @@ fn visible_text(html: &str) -> String {
             _ => !in_tag,
         })
         .collect()
-}
-
-#[test]
-fn rendered_agent_relays_put_kind_and_run_in_first_60_characters() {
-    isolated(
-        "log_render::rendered_agent_relays_put_kind_and_run_in_first_60_characters",
-        || {
-            let fixture = Fixture::new();
-            let server = fixture.server(false);
-
-            for (line, stream, kind) in [
-                (
-                    r#"{"type":"item.started","item":{"type":"command_execution"}}"#,
-                    "stdout",
-                    "item.started",
-                ),
-                (
-                    r#"{"type":"assistant","message":{"content":[]}}"#,
-                    "stdout",
-                    "assistant",
-                ),
-                ("plain agent diagnostic", "stderr", "agent stderr"),
-                ("{incomplete", "stdout", "agent output"),
-                (r#"{"type":false}"#, "stdout", "agent output"),
-            ] {
-                let target = "orbit_engine::activity_job::cli_runner::supervisor";
-                let rendered = snapshot_render(
-                    &fixture,
-                    &server,
-                    &json!({
-                        "target": target,
-                        "fields": {
-                            "cwd": "/srv/project/.orbit/state/worktrees/orbit-jrun-20261007-0722-c12",
-                            "job_run_id": "jrun-20261007-0722-c12",
-                            "provider": "codex", "stream": stream, "line": line,
-                        }
-                    }),
-                );
-                let first: String = visible_text(&rendered.message_html)
-                    .chars()
-                    .take(60)
-                    .collect();
-                assert!(
-                    first.starts_with(kind) && first.contains("jrun-…-c12"),
-                    "relay meaning must lead the dock and status bar: {first}"
-                );
-                assert!(
-                    !first.starts_with("cwd="),
-                    "relay context must follow its meaning: {first}"
-                );
-                let text = visible_text(&rendered.message_html);
-                assert_eq!(
-                    text.contains("command_execution"),
-                    line.contains("command_execution"),
-                    "the item kind is the only payload detail a structured relay keeps: {text}"
-                );
-                assert_eq!(
-                    text.contains("line="),
-                    stream == "stderr",
-                    "only a stderr relay keeps its line text; a stdout relay never echoes its provider JSON: {text}"
-                );
-                assert_eq!(rendered.agent_stdout, stream == "stdout");
-                assert_eq!(
-                    rendered.source, "codex",
-                    "agent output is labelled by its provider, not the module path"
-                );
-                assert_eq!(rendered.target, target);
-            }
-            for (target, line, expected) in [
-                (
-                    "orbit_engine::activity_job::cli_runner::supervisor",
-                    Some("agent line"),
-                    true,
-                ),
-                (
-                    "orbit_engine::activity_job::cli_runner::supervisor",
-                    None,
-                    false,
-                ),
-                ("orbit.other", Some("orchestration detail"), false),
-            ] {
-                let rendered = snapshot_render(
-                    &fixture,
-                    &server,
-                    &json!({
-                        "target": target,
-                        "fields": {"message": "orchestration event", "stream": "stdout", "line": line}
-                    }),
-                );
-                assert_eq!(
-                    rendered.agent_stdout, expected,
-                    "only actual stdout relays may be hidden: {target}"
-                );
-            }
-        },
-    );
 }
 
 #[test]

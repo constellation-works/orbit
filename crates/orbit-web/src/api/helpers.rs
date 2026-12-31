@@ -159,9 +159,6 @@ pub(super) struct LogQuery {
     /// Overridden by `Last-Event-ID` when both are present.
     #[serde(default)]
     pub(super) from: Option<u64>,
-    /// Companion agent-feed byte cursor from the snapshot or SSE event ID.
-    #[serde(default)]
-    pub(super) agent_from: Option<u64>,
 }
 
 /// JSON body that is optional only when it is absent or empty.

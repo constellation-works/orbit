@@ -648,12 +648,19 @@ fn redact_credential_json_value(
 
 /// Whether a JSON object key labels its value as a credential, mirroring
 /// the quoted key-context patterns in `compile_http_default`:
-/// `authorization`, `x-api-key`, the `api[_-]?key` family (bare,
+/// `authorization`, `x-api-key`, `x-orbit-press-token`, `claim_token`,
+/// `cookie`, `set-cookie`, the `api[_-]?key` family (bare,
 /// `*_api_key` / `*-api-key` prefixed and `*ApiKey` camel-case) and
 /// `aws_secret_access_key`. Lookalikes the patterns deliberately spare
 /// (`api_keyboard`, `serviceApiKeyboard`, `capiKey`) return false.
-fn is_credential_json_key(key: &str) -> bool {
-    if key.eq_ignore_ascii_case("authorization") || key.eq_ignore_ascii_case("x-api-key") {
+pub(crate) fn is_credential_json_key(key: &str) -> bool {
+    if key.eq_ignore_ascii_case("authorization")
+        || key.eq_ignore_ascii_case("x-api-key")
+        || key.eq_ignore_ascii_case("x-orbit-press-token")
+        || key.eq_ignore_ascii_case("claim_token")
+        || key.eq_ignore_ascii_case("cookie")
+        || key.eq_ignore_ascii_case("set-cookie")
+    {
         return true;
     }
     let lower = key.to_ascii_lowercase();

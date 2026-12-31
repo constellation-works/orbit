@@ -66,14 +66,13 @@ const LOG_STREAM_IDLE_POLL_INTERVAL: StdDuration = StdDuration::from_secs(1);
 /// newline, so partial-line storage never exceeds this.
 pub(super) const LOG_STREAM_MAX_RECORD_BYTES: usize = crate::log_format::MAX_LOG_RECORD_BYTES;
 
-/// Snapshot body for `GET /api/log`. `cursor` binds complete-record offsets
-/// to each scanned file's generation, so `/api/log/stream?cursor=` resumes
+/// Snapshot body for `GET /api/log`. `cursor` binds the complete-record offset
+/// to the scanned file's generation, so `/api/log/stream?cursor=` resumes
 /// without skipping a replacement file. Numeric offsets remain for older clients.
 #[derive(Debug, Serialize)]
 struct LogSnapshot {
     events: Vec<RenderedLogEvent>,
     offset: u64,
-    agent_offset: u64,
     cursor: String,
 }
 
@@ -184,9 +183,6 @@ pub(super) struct LogLineBuffer {
     /// Set once the current record exceeded [`LOG_STREAM_MAX_RECORD_BYTES`];
     /// its remaining bytes are skipped up to and including the next newline.
     pub(super) discarding: bool,
-    /// Cursor after the last complete record. Companion-feed event IDs must
-    /// not advance past an unfinished record that a reconnect cannot rebuild.
-    complete_offset: u64,
     identity: Option<String>,
 }
 
@@ -194,7 +190,6 @@ impl LogLineBuffer {
     fn clear(&mut self) {
         self.partial.clear();
         self.discarding = false;
-        self.complete_offset = 0;
     }
 
     fn push(&mut self, bytes: &[u8]) {
@@ -231,13 +226,6 @@ impl LogLineBuffer {
 pub(super) struct AppendedLogBatch {
     pub(super) events: Vec<(RenderedLogEvent, u64)>,
     pub(super) more: bool,
-    pub(super) cursor: u64,
-}
-
-/// Where each feed starts: an explicit resume cursor, else its current end.
-struct StreamStarts {
-    operational: FeedCursor,
-    agent: FeedCursor,
 }
 
 fn global_log_stream_gate() -> &'static LogStreamGate {
@@ -300,20 +288,11 @@ pub(super) async fn stream_log(
         .and_then(parse_stream_cursor)
         .or_else(|| q.cursor.as_deref().and_then(parse_stream_cursor));
     // compat-until: 2026-11-21 (86ff53dff4a8)
-    let (resume, agent_resume) = match cursor {
-        Some((operational, agent)) => (
-            Some(operational),
-            agent.or_else(|| q.agent_from.map(FeedCursor::legacy)),
-        ),
-        None => (
-            q.from.map(FeedCursor::legacy),
-            q.agent_from.map(FeedCursor::legacy),
-        ),
-    };
-    // Anchor a fresh stream's feeds before the response exists: a record
+    let resume = cursor.or_else(|| q.from.map(FeedCursor::legacy));
+    // Anchor a fresh stream before the response exists: a record
     // appended after the client sees the connection must reach it.
-    let starts = resolve_stream_starts(&path, resume, agent_resume);
-    let rx = match spawn_log_sse_frames(path, filters, permit, starts, home) {
+    let start = resolve_stream_start(&path, resume);
+    let rx = match spawn_log_sse_frames(path, filters, permit, start, home) {
         Ok(rx) => rx,
         Err(error) => {
             return server_error(orbit_common::OrbitError::Execution(format!(
@@ -366,44 +345,16 @@ fn read_log_snapshot_from_path(
         None => LOG_DEFAULT_LIMIT,
     };
     let filters = log_filters(query)?;
-    let mut tail = read_recent_matching_tail(path, &filters, limit)
+    let tail = read_recent_matching_tail(path, &filters, limit)
         .map_err(|e| orbit_common::OrbitError::Io(format!("read log {}: {e}", path.display())))?;
-    let mut agent_offset = 0;
-    let mut agent_cursor = None;
-    if let Some(agent_path) = orbit_common::observability::logging::agent_jsonl_log_path(path) {
-        let agent_tail = read_recent_matching_tail(&agent_path, &filters, limit).map_err(|e| {
-            orbit_common::OrbitError::Io(format!("read log {}: {e}", agent_path.display()))
-        })?;
-        agent_offset = agent_tail.cursor;
-        agent_cursor = Some(FeedCursor {
-            offset: agent_tail.cursor,
-            generation: Some(agent_tail.generation),
-        });
-        tail.events.extend(agent_tail.events);
-        tail.events.sort_by(|left, right| {
-            left.get("timestamp")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .cmp(
-                    right
-                        .get("timestamp")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or(""),
-                )
-        });
-        let discard = tail.events.len().saturating_sub(limit);
-        tail.events.drain(..discard);
-    }
     // The cursor comes from the scanned extent itself, never a later `stat`:
     // a line appended after the scan lies beyond it and reaches the client
     // through `?cursor=` / `Last-Event-ID` instead of being skipped.
-    let cursor = format_stream_cursor(
-        &FeedCursor {
-            offset: tail.cursor,
-            generation: Some(tail.generation),
-        },
-        agent_cursor.as_ref(),
-    );
+    let cursor = FeedCursor {
+        offset: tail.cursor,
+        generation: Some(tail.generation),
+    }
+    .encode();
     let events = tail
         .events
         .iter()
@@ -412,51 +363,32 @@ fn read_log_snapshot_from_path(
     Ok(LogSnapshot {
         events,
         offset: tail.cursor,
-        agent_offset,
         cursor,
     })
 }
 
 /// IDs are opaque to consumers. Accept legacy byte-only IDs deliberately,
 /// but never pair an invalid generation with a trusted offset.
-fn parse_stream_cursor(raw: &str) -> Option<(FeedCursor, Option<FeedCursor>)> {
-    fn feed(raw: &str) -> Option<FeedCursor> {
-        let (offset, generation) = match raw.split_once('@') {
-            Some((offset, generation)) => {
-                if generation.is_empty()
-                    || generation.len() > 128
-                    || !generation
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                {
-                    return None;
-                }
-                (offset, Some(generation.to_owned()))
+fn parse_stream_cursor(raw: &str) -> Option<FeedCursor> {
+    let trimmed = raw.trim();
+    let (offset, generation) = match trimmed.split_once('@') {
+        Some((offset, generation)) => {
+            if generation.is_empty()
+                || generation.len() > 128
+                || !generation
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return None;
             }
-            None => (raw, None),
-        };
-        Some(FeedCursor {
-            offset: offset.parse().ok()?,
-            generation,
-        })
-    }
-    let mut feeds = raw.trim().split(':');
-    let operational = feed(feeds.next()?)?;
-    let agent = match feeds.next() {
-        Some(raw) => Some(feed(raw)?),
-        None => None,
+            (offset, Some(generation.to_owned()))
+        }
+        None => (trimmed, None),
     };
-    if feeds.next().is_some() {
-        return None;
-    }
-    Some((operational, agent))
-}
-
-fn format_stream_cursor(operational: &FeedCursor, agent: Option<&FeedCursor>) -> String {
-    match agent {
-        Some(agent) => format!("{}:{}", operational.encode(), agent.encode()),
-        None => operational.encode(),
-    }
+    Some(FeedCursor {
+        offset: offset.parse().ok()?,
+        generation,
+    })
 }
 
 fn last_event_id_header(headers: &HeaderMap) -> Option<&str> {
@@ -477,52 +409,31 @@ fn log_filters(query: &LogQuery) -> Result<LogFilters, orbit_common::OrbitError>
     )
 }
 
-/// Capture the starting cursors on the caller's thread, before the worker
+/// Capture the starting cursor on the caller's thread, before the worker
 /// spawns and before the response is returned, so worker scheduling cannot
 /// move a fresh stream's start past records appended after the connection.
-fn resolve_stream_starts(
-    path: &std::path::Path,
-    resume_offset: Option<FeedCursor>,
-    agent_resume_offset: Option<FeedCursor>,
-) -> StreamStarts {
-    let operational = resume_offset.unwrap_or_else(|| FeedCursor::at_end(path));
-    let agent = agent_resume_offset.unwrap_or_else(|| {
-        orbit_common::observability::logging::agent_jsonl_log_path(path)
-            .map_or_else(|| FeedCursor::legacy(0), |agent| FeedCursor::at_end(&agent))
-    });
-    StreamStarts { operational, agent }
+fn resolve_stream_start(path: &std::path::Path, resume_offset: Option<FeedCursor>) -> FeedCursor {
+    resume_offset.unwrap_or_else(|| FeedCursor::at_end(path))
 }
 
 fn spawn_log_sse_frames(
     path: PathBuf,
     filters: LogFilters,
     permit: OwnedSemaphorePermit,
-    starts: StreamStarts,
+    start: FeedCursor,
     home: Option<String>,
 ) -> std::io::Result<mpsc::Receiver<String>> {
     let (tx, rx) = mpsc::channel(LOG_STREAM_CHANNEL_DEPTH);
     thread::Builder::new()
         .name("orbit-web-log".into())
         .spawn(move || {
-            let StreamStarts {
-                operational: start,
-                agent: agent_start,
-            } = starts;
-            let agent_path = orbit_common::observability::logging::agent_jsonl_log_path(&path);
             // Permit is dropped when this thread exits, which happens within one
             // idle poll interval — or one batch of a replay — of the client
             // disconnecting (tx.is_closed()).
             let _permit = permit;
             let mut offset = start.offset;
-            let mut agent_offset = agent_start.offset;
-            let mut complete = start.clone();
-            let mut complete_agent = agent_start.clone();
             let mut lines = LogLineBuffer {
                 identity: start.generation,
-                ..LogLineBuffer::default()
-            };
-            let mut agent_lines = LogLineBuffer {
-                identity: agent_start.generation,
                 ..LogLineBuffer::default()
             };
             let mut backoff = PollBackoff::new();
@@ -534,8 +445,7 @@ fn spawn_log_sse_frames(
                 // no sleep between them, re-checking disconnect and shutdown each
                 // time; only a caught-up stream waits for the next poll.
                 let scanned_from = offset;
-                let mut progressed = false;
-                let mut caught_up = match read_appended_log_events(
+                let caught_up = match read_appended_log_events(
                     &path,
                     &filters,
                     &mut offset,
@@ -543,10 +453,6 @@ fn spawn_log_sse_frames(
                     home.as_deref(),
                 ) {
                     Ok(batch) => {
-                        complete = FeedCursor {
-                            offset: batch.cursor,
-                            generation: lines.identity.clone(),
-                        };
                         for (event, event_offset) in batch.events {
                             let frame = match format_feed_sse_frame(
                                 &event,
@@ -554,7 +460,6 @@ fn spawn_log_sse_frames(
                                     offset: event_offset,
                                     generation: lines.identity.clone(),
                                 },
-                                agent_path.as_ref().map(|_| &complete_agent),
                             ) {
                                 Ok(frame) => frame,
                                 Err(_) => continue,
@@ -567,42 +472,9 @@ fn spawn_log_sse_frames(
                     }
                     Err(_) => true,
                 };
-                progressed |= offset != scanned_from;
-                if let Some(agent_path) = &agent_path {
-                    let scanned_from = agent_offset;
-                    if let Ok(batch) = read_appended_log_events(
-                        agent_path,
-                        &filters,
-                        &mut agent_offset,
-                        &mut agent_lines,
-                        home.as_deref(),
-                    ) {
-                        caught_up &= !batch.more;
-                        complete_agent = FeedCursor {
-                            offset: batch.cursor,
-                            generation: agent_lines.identity.clone(),
-                        };
-                        for (event, event_offset) in batch.events {
-                            let frame = match format_feed_sse_frame(
-                                &event,
-                                &complete,
-                                Some(&FeedCursor {
-                                    offset: event_offset,
-                                    generation: agent_lines.identity.clone(),
-                                }),
-                            ) {
-                                Ok(frame) => frame,
-                                Err(_) => continue,
-                            };
-                            if !super::helpers::send_sse_frame(&tx, frame, &SHUTTING_DOWN) {
-                                return;
-                            }
-                        }
-                    }
-                    progressed |= agent_offset != scanned_from;
-                }
                 // Progress means bytes were consumed (even if the filter matched
                 // none of them), so a busy log with a narrow filter stays fast.
+                let progressed = offset != scanned_from;
                 let delay = backoff.next_delay(progressed);
                 if caught_up {
                     thread::sleep(delay);
@@ -647,9 +519,6 @@ pub(super) fn read_appended_log_events(
         *offset = 0;
         lines.clear();
     }
-    if lines.partial.is_empty() && !lines.discarding {
-        lines.complete_offset = *offset;
-    }
     file.seek(SeekFrom::Start(*offset))?;
     let budget = (len - *offset).min(LOG_STREAM_BATCH_BYTES);
     let mut reader = BufReader::new(file.take(budget));
@@ -669,7 +538,6 @@ pub(super) fn read_appended_log_events(
         if newline.is_none() {
             continue;
         }
-        lines.complete_offset = *offset;
         if let Some(event) = lines
             .finish()
             .and_then(|line| parse_matching_event(&line, filters))
@@ -681,15 +549,13 @@ pub(super) fn read_appended_log_events(
     Ok(AppendedLogBatch {
         events,
         more: *offset < len,
-        cursor: lines.complete_offset,
     })
 }
 
 fn format_feed_sse_frame(
     event: &RenderedLogEvent,
     operational: &FeedCursor,
-    agent: Option<&FeedCursor>,
 ) -> Result<String, serde_json::Error> {
-    let cursor = format_stream_cursor(operational, agent);
+    let cursor = operational.encode();
     serde_json::to_string(event).map(|json| format!("id: {cursor}\ndata: {json}\n\n"))
 }

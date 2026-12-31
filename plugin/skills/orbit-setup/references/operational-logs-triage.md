@@ -90,8 +90,18 @@ orbit clock tick --dry-run
 
 The JSONL sink is separate from the sweep-service log. Its active file and
 rename-based archives are disposable; job/run stores are not. Ordinary processes
-use the home-global `~/.orbit/state/logs/orbit.jsonl` and `orbit-agent.jsonl`
-feeds.
+write operational tracing to the home-global `~/.orbit/state/logs/orbit.jsonl`
+and agent stdout/stderr relay to `orbit-agent.jsonl` beside it.
+
+`orbit log`, `/api/log`, `/api/log/stream`, the dashboard Log tab and the
+bottom status bar read `orbit.jsonl` only — they do not merge `orbit-agent.jsonl`.
+Inspect what an agent printed with `orbit run logs <run_id>` (or `--follow`,
+which still reads `orbit-agent.jsonl` alongside stored run captures).
+
+Operational lines in `orbit.jsonl` are redacted (both event fields and tracing
+span attributes, including `x-orbit-press-token`, press tickets, `Cookie` /
+`Set-Cookie` headers and JSON `claim_token`) and then cut to at most 2 KiB
+while staying valid JSON with their fixed keys and `"truncated": true` when cut.
 
 An Orbit-managed run uses its inherited registry root, but a different explicit
 `--root` or `ORBIT_ROOT` diverts both feeds to that root's `state/logs/`,

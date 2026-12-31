@@ -480,7 +480,8 @@ Operational logs (`orbit.jsonl`) and agent relay output (`orbit-agent.jsonl`) us
 - Active `orbit-agent.jsonl` rolls past 50 MiB, and its archives prune oldest first past 200 MiB total.
 - Archives older than 7 days are deleted from both feeds; each feed prunes by its own size and age limits.
 - A full agent queue blocks the relay instead of dropping lines. The operational feed can still drop a line when its queue is full.
-- The dashboard and `orbit log` merge both active feeds.
+- Operational lines in `orbit.jsonl` are redacted (both event fields and tracing span attributes, including press token headers, press tickets, `Cookie`/`Set-Cookie` headers and JSON `claim_token`) and then cut to at most 2 KiB while staying valid JSON with fixed keys and `"truncated": true`.
+- The dashboard (`/api/log`, `/api/log/stream`, the Log tab and the bottom status bar) and `orbit log` read `orbit.jsonl` only. `orbit run logs --follow` continues reading `orbit-agent.jsonl`, and full agent output stays in each run's own captures.
 - Full rotation runs at startup in long-lived processes: `orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick`. Other commands open the log on the first record they emit and roll the active file only when it exceeds its budget.
 
 ### Commit journal and host store size

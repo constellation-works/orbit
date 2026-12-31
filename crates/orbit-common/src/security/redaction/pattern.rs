@@ -102,6 +102,54 @@ impl PatternRedactor {
                 ],
             ),
             PatternRule::new(
+                Regex::new(&format!(
+                    r#"(?i)("x-orbit-press-token"\s*:\s*"){json_string_body}(")"#
+                ))
+                .expect("valid regex"),
+                r#""x-orbit-press-token":"[REDACTED_AUTH]""#,
+                &[
+                    MatchOp::NormalizeGroup(1, "\"x-orbit-press-token\":\""),
+                    MatchOp::RedactGroup(2, "[REDACTED_AUTH]"),
+                    MatchOp::KeepGroup(3),
+                ],
+            ),
+            PatternRule::new(
+                Regex::new(&format!(
+                    r#"(?i)("claim_token"[ \t\r\n]*:[ \t\r\n]*"){json_string_body}(")"#
+                ))
+                .expect("valid regex"),
+                "${1}[REDACTED_AUTH]${3}",
+                &[
+                    MatchOp::KeepGroup(1),
+                    MatchOp::RedactGroup(2, "[REDACTED_AUTH]"),
+                    MatchOp::KeepGroup(3),
+                ],
+            ),
+            PatternRule::new(
+                Regex::new(
+                    r#"(?i)(\\"claim_token\\"[ \t]*:[ \t]*\\")((?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*)(\\")"#,
+                )
+                .expect("valid regex"),
+                "${1}[REDACTED_AUTH]${3}",
+                &[
+                    MatchOp::KeepGroup(1),
+                    MatchOp::RedactGroup(2, "[REDACTED_AUTH]"),
+                    MatchOp::KeepGroup(3),
+                ],
+            ),
+            PatternRule::new(
+                Regex::new(
+                    r#"(?i)("(?:set-)?cookie"[ \t]*:[ \t]*")((?:\\[^\r\n]|[^"\\\r\n])+)(")"#,
+                )
+                .expect("valid regex"),
+                "${1}[REDACTED_AUTH]${3}",
+                &[
+                    MatchOp::KeepGroup(1),
+                    MatchOp::RedactGroup(2, "[REDACTED_AUTH]"),
+                    MatchOp::KeepGroup(3),
+                ],
+            ),
+            PatternRule::new(
                 Regex::new(r#"(?i)("api[_-]?key"\s*:\s*")((?:\\[^\r\n]|[^"\\\r\n])*)(")"#)
                     .expect("valid regex"),
                 r#""api_key":"[REDACTED_AUTH]""#,
@@ -234,6 +282,48 @@ impl PatternRedactor {
                 "${1}[REDACTED_AUTH]",
                 OP_KEEP1_REDACT_AUTH,
             ),
+            PatternRule::new(
+                Regex::new(r"(?im)^([ \t]*x-orbit-press-token[ \t]*:[ \t]*).+$")
+                    .expect("valid regex"),
+                "${1}[REDACTED_AUTH]",
+                OP_KEEP1_REDACT_AUTH,
+            ),
+            PatternRule::new(
+                Regex::new(
+                    r#"(?i)(^|[^\p{L}\p{N}_-])(x-orbit-press-token[ \t]*[:=][ \t]*)(?:\[REDACTED[A-Z_]*\]|\[|[^\s"',;\[\]\)}]+)+"#,
+                )
+                .expect("valid regex"),
+                "${1}${2}[REDACTED_AUTH]",
+                OP_KEEP12_REDACT_AUTH,
+            )
+            .with_bridge_chars(is_api_key_value_char),
+            PatternRule::new(
+                Regex::new(r"(?im)^([ \t]*(?:set-)?cookie[ \t]*:[ \t]*).+$").expect("valid regex"),
+                "${1}[REDACTED_AUTH]",
+                OP_KEEP1_REDACT_AUTH,
+            ),
+            PatternRule::new(
+                Regex::new(
+                    r#"(?im)^([ \t]*"(?:set-)?cookie[ \t]*:[ \t]*)(?:\\[^\r\n]|[^"\\\r\n])+(")$"#,
+                )
+                .expect("valid regex"),
+                "${1}[REDACTED_AUTH]${2}",
+                &[
+                    MatchOp::KeepGroup(1),
+                    MatchOp::RedactGap("[REDACTED_AUTH]"),
+                    MatchOp::KeepGroup(2),
+                ],
+            ),
+            // Press enrolment tickets carried in URL fragments or query strings.
+            PatternRule::new(
+                Regex::new(
+                    r#"(?i)([#?&]press-ticket=)(?:\[REDACTED[A-Z_]*\]|\[|[^&#\s"',;\[\]\)}>\\]+)+"#,
+                )
+                .expect("valid regex"),
+                "${1}[REDACTED_AUTH]",
+                OP_KEEP1_REDACT_AUTH,
+            )
+            .with_bridge_chars(is_press_ticket_value_char),
             // The value stops at JSON / quoting delimiters (`"`, `}`, `]`,
             // `)`, …) as well as `&` and whitespace, so redacting a
             // serialized JSON document cannot consume its terminators and
@@ -876,6 +966,10 @@ fn is_api_key_value_char(c: char) -> bool {
 
 fn is_query_key_value_char(c: char) -> bool {
     is_api_key_value_char(c) && c != '&'
+}
+
+fn is_press_ticket_value_char(c: char) -> bool {
+    is_query_key_value_char(c) && !matches!(c, '#' | '>' | '\\')
 }
 
 /// The text a bridging rule matches in a literal-masked pass: same byte

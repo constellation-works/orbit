@@ -30,6 +30,7 @@ pub use env::{
     redact_sensitive_env_json, redact_sensitive_env_text, register_child_secrets,
     register_process_secret,
 };
+pub(crate) use error::is_credential_json_key;
 pub use error::{
     credential_safe_location, redact_all_and_home, redact_all_and_home_error, redact_all_error,
     redact_all_json, redact_all_json_with_keys, redact_home_dir,

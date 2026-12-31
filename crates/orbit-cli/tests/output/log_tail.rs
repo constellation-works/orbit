@@ -378,7 +378,7 @@ fn one_shot_tail_with_neither_split_feed_fails_naming_the_operational_path() {
 }
 
 #[test]
-fn one_shot_tail_reads_the_agent_feed_when_the_operational_feed_is_absent() {
+fn one_shot_tail_fails_when_only_the_agent_feed_exists() {
     let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     fs::write(
@@ -387,17 +387,20 @@ fn one_shot_tail_reads_the_agent_feed_when_the_operational_feed_is_absent() {
     )
     .unwrap();
     let output = one_shot_tail(&fixture, &path);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
+        !output.status.success(),
+        "orbit log must not read orbit-agent.jsonl when orbit.jsonl is absent; stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("agent-only"), "stdout: {stdout}");
+    assert!(
+        stderr.contains(&format!("orbit log file not found: {}", path.display())),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]
-fn tail_merges_agent_history_and_follows_both_feeds() {
+fn tail_reads_and_follows_operational_feed_only_when_both_feeds_are_filled() {
     let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     let agent = fixture.work.join("orbit-agent.jsonl");
@@ -411,35 +414,41 @@ fn tail_merges_agent_history_and_follows_both_feeds() {
         format!("{}\n", event("agent-history", "WARN", "orbit.test")),
     )
     .unwrap();
-    let follower = Follower::start(&fixture, &path, true);
-    follower.expect_record("agent-history", true);
-    // Live follow polls one feed, then the other, with no merged ordering
-    // across feeds. Appending to both before observing either lets the
-    // follower's poll land between the appends and emit them in either
-    // order. Observe each record before appending the next, so the
-    // sequence the follower can emit is the sequence asserted here.
-    append(
-        &path,
-        format!("{}\n", event("operational-live", "WARN", "orbit.test")).as_bytes(),
+
+    // One-shot tail reads operational only.
+    let one_shot = one_shot_tail(&fixture, &path);
+    assert!(
+        one_shot.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&one_shot.stderr)
     );
-    follower.expect_record("operational-live", true);
+    let stdout = String::from_utf8_lossy(&one_shot.stdout);
+    assert!(stdout.contains("operational"), "stdout: {stdout}");
+    assert!(
+        !stdout.contains("agent-history"),
+        "agent lines must not appear in orbit log: {stdout}"
+    );
+
+    // Follow tail reads and follows operational only.
+    let follower = Follower::start(&fixture, &path, true);
+    follower.expect_record("operational", true);
     append(
         &agent,
         format!("{}\n", event("agent-live", "WARN", "orbit.test")).as_bytes(),
     );
-    follower.expect_record("agent-live", true);
     fs::rename(&agent, fixture.work.join("orbit-agent.jsonl.old")).unwrap();
     fs::write(
         &agent,
         format!("{}\n", event("agent-rotated", "WARN", "orbit.test")),
     )
     .unwrap();
-    follower.expect_record("agent-rotated", true);
+    follower.expect_no_record();
     append(
         &path,
-        format!("{}\n", event("operational-sentinel", "WARN", "orbit.test")).as_bytes(),
+        format!("{}\n", event("operational-live", "WARN", "orbit.test")).as_bytes(),
     );
-    follower.expect_record("operational-sentinel", true);
+    follower.expect_record("operational-live", true);
+    follower.expect_no_record();
 }
 
 #[test]
