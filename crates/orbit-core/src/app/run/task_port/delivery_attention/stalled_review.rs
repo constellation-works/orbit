@@ -1,19 +1,22 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
+use orbit_store::contract::ExecutionClaimPhase;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::handoff::{
-    EXTERNAL_MERGE_SETTLED_EVENT, LANDING_COMPLETED_EVENT, LANDING_WAITING_FOR_BASE_EVENT,
+    EXTERNAL_MERGE_SETTLED_EVENT, HandoffAuthorizationSource, LANDING_COMPLETED_EVENT,
+    LANDING_WAITING_FOR_BASE_EVENT,
 };
 use orbit_types::workflow::{
     self, CI_BASE_SUSPECT_EVENT, CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CI_CHECK_RERUN_EVENT,
     CiBaseSuspectReclassification, CiBaseSuspectRecord, CiCheckRerunRecord,
     PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixBaseRed,
-    PrAutoFixPush,
+    PrAutoFixPush, current_completion_hold,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::task::{STALLED_REVIEW_AFTER, TaskRow};
+use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::ReviewDeliveryHead;
 
 struct Stop {
@@ -76,12 +79,18 @@ pub(super) fn live_check_repair(row: &TaskRow, number: u64, head: &ReviewDeliver
 }
 
 pub(super) fn stalled_review(
+    rt: &Stored,
     row: &TaskRow,
     number: u64,
     head: ReviewDeliveryHead,
     now: DateTime<Utc>,
 ) -> Result<Option<StalledReviewDelivery>, OrbitError> {
-    let stop = latest_stop(&row.history, number, &head.head_sha);
+    let mut stop = latest_stop(&row.history, number, &head.head_sha);
+    if stop.as_ref().is_some_and(|stop| stop.owner_landing)
+        && completion_hold_blocks_retry(rt, row)?
+    {
+        stop = None;
+    }
     let (kind, reason, since, owner_landing) = if let Some(stop) = stop {
         ("landing_stopped", stop.reason, stop.at, stop.owner_landing)
     } else if head.conflicting || !head.failed_required_checks.is_empty() {
@@ -121,6 +130,32 @@ pub(super) fn stalled_review(
         reason,
         kind,
         owner_landing,
+    }))
+}
+
+fn completion_hold_blocks_retry(rt: &Stored, row: &TaskRow) -> Result<bool, OrbitError> {
+    if current_completion_hold(row.task.status, &row.history).is_none() {
+        return Ok(false);
+    }
+    let coordination = rt.stores().task_coordination();
+    let Some(claim) = coordination
+        .observe_task_execution_claims(&row.task.id)?
+        .into_iter()
+        .find(|claim| claim.claim.phase == ExecutionClaimPhase::HandedOff)
+    else {
+        return Ok(false);
+    };
+    // Retry may reconcile a merge that was already sent.
+    if claim.unresolved_merge_intent.is_some() {
+        return Ok(false);
+    }
+    let accepted = coordination.observe_accepted_handoff(&claim.claim.claim_id)?;
+    Ok(!accepted.as_ref().is_some_and(|accepted| {
+        coordination
+            .observe_current_landing_authorization(accepted)
+            .is_ok_and(|authorization| {
+                matches!(authorization.source, HandoffAuthorizationSource::Operator)
+            })
     }))
 }
 

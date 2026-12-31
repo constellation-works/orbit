@@ -14,6 +14,7 @@ import {
   buildNextPressOutcome,
   canDismissCardWithoutOpenRequest,
   dismissClosedItem,
+  linkHostFor,
   readDecision,
   rereadDecision,
   submitDecisionAnswer,
@@ -200,7 +201,11 @@ function plainCard(item, action, hooks) {
   const reason = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
   if (action.press) {
     const node = buildNextPressButton(item, item.next, null, hooks, { label: action.label, className: "delivery-button" });
-    return { why: [[reason]], choices: [{ id: "press", node, does: item.next.summary || "" }] };
+    return {
+      why: [[reason]],
+      before: [buildNextPressOutcome(item, null, hooks)],
+      choices: [{ id: "press", node, does: item.next.summary || "" }],
+    };
   }
   if (action.open) {
     const choices = canDismissCardWithoutOpenRequest(item)
@@ -245,7 +250,10 @@ function residentCard(item, action, hooks) {
       choices: [{ id: "lead", node, does: item.next?.summary || "" }],
     };
   }
-  const node = action.node || bindItemNavLink(el("a", { class: "delivery-button", text: "Open residents" }), "#tasks/residents", item);
+  const node = action.node || (linkHostFor(item) !== undefined
+    ? bindItemNavLink(el("a", { class: "delivery-button", text: "Open residents" }), "#tasks/residents", item)
+    : null);
+  if (!node) return { why, choices: [] };
   return {
     why,
     choices: [{

@@ -472,6 +472,19 @@ impl TaskV2Store {
         self.in_boundary(|| TaskV2Store::get_task_row_uncached_bare(self, id))
     }
 
+    /// Read the current task for lexical repair without requiring readable
+    /// comments or an artifact manifest. This read cannot establish coverage
+    /// of either sidecar.
+    pub fn get_task_search_fields(&self, id: &str) -> Result<Task, OrbitError> {
+        orbit_types::task::validate_orb_task_id(id)?;
+        self.in_boundary(|| {
+            self.ensure_recovered()?;
+            self.bundle_store
+                .read_task_search_fields(id)
+                .map(super::task_from_bundle)
+        })
+    }
+
     /// Envelopes of the listed `ids`, one keyed read per id: no index
     /// validation and no body documents. An id with no settled bundle is absent.
     pub fn task_envelopes_for_ids(

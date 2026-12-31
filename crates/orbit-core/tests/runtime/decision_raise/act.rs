@@ -3,6 +3,9 @@
 //! dashboard makes them, in order, after checking that nothing they read has
 //! moved.
 
+#[path = "withdraw.rs"]
+mod withdraw;
+
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_core::app::task::{
@@ -987,6 +990,9 @@ fn raising_same_acts_after_bindings_move_yields_an_approvable_request() {
     );
     let cfg_first = raise_acts(&fx, &config_holder, json!([config_act.clone()])).unwrap();
     let cfg_first_id = cfg_first["id"].as_str().unwrap().to_string();
+    let shown = task::decision_request_shown(&fx.runtime, &cfg_first_id, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["previewed"], false, "{card}");
 
     // Change the setting on disk so the recorded `old_value` binding moves
     // from `[]` to `["manual"]`.
@@ -1006,8 +1012,161 @@ fn raising_same_acts_after_bindings_move_yields_an_approvable_request() {
     let cfg_second_id = cfg_second["id"].as_str().unwrap().to_string();
     assert_eq!(cfg_second["deduplicated"], false, "{cfg_second}");
     assert_ne!(cfg_second_id, cfg_first_id, "{cfg_second}");
+    let shown = task::decision_request_shown(&fx.runtime, &cfg_second_id, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["previewed"], false, "{card}");
+    assert_eq!(card["targets"], json!([]), "{card}");
     let cfg_answered = approve(&fx, &cfg_second_id).unwrap();
     assert_eq!(cfg_answered.state, DecisionRequestState::Answered);
+}
+
+fn a_card_shows_only_effects_supported_by_current_records() {
+    use orbit_core::test_support::EngineHost;
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{DecisionAct, DecisionAnswer, DecisionBinding, OrbitAct};
+
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let fx = Fixture::new();
+    let target = fx.task("Target without a recorded delivery", "sol");
+    let claimed = fx.task("Target with a failed claim", "sol");
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &claimed,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Blocked),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    crate::attention_observation::seed_bound_claim(
+        &fx.runtime,
+        &claimed,
+        "preview-run",
+        orbit_store::contract::ExecutionClaimPhase::Failed,
+        "fixture-executor",
+    );
+    let claim_preview = format!(
+        "Ends the failed claim claim-preview-run for {claimed} and moves the task to backlog."
+    );
+    for (name, tool, input, expected) in [
+        (
+            "missing claim",
+            "orbit.task.recover",
+            json!({
+                "action": "recover_claim",
+                "claim_id": "claim-missing",
+                "expected_phase": "running",
+                "status": "backlog",
+                "reason": "Paused",
+                "request_key": "recover",
+            }),
+            None,
+        ),
+        (
+            "recover a recorded claim",
+            "orbit.task.recover",
+            json!({
+                "action": "recover_claim",
+                "claim_id": "claim-preview-run",
+                "expected_phase": "failed",
+                "status": "backlog",
+                "reason": "Paused",
+                "request_key": "recover",
+            }),
+            Some(claim_preview.as_str()),
+        ),
+        (
+            "claim completion",
+            "orbit.task.recover",
+            json!({
+                "action": "recover_claim",
+                "claim_id": "claim-preview-run",
+                "expected_phase": "failed",
+                "status": "done",
+                "reason": "Paused",
+                "request_key": "complete",
+            }),
+            None,
+        ),
+        (
+            "crew change",
+            "orbit.task.update",
+            json!({"id": target, "status": "rejected", "crew": "dk"}),
+            None,
+        ),
+        (
+            "resume without a bound publication",
+            "orbit.task.recover",
+            json!({
+                "action": "resume_delivery",
+                "id": target,
+                "run_id": "run-missing",
+                "diagnosis": "Recheck the changes.",
+            }),
+            None,
+        ),
+        (
+            "land without a verified open delivery",
+            "orbit.workflow",
+            json!({"action": "land", "task_id": target}),
+            None,
+        ),
+        (
+            "credential-like key",
+            "orbit.config.set",
+            json!({"key": "x.webhook", "value": "true", "old_value": "null"}),
+            None,
+        ),
+        (
+            "valid boolean",
+            "orbit.config.set",
+            json!({
+                "key": "pr.publish_held_task_text",
+                "value": "  true  ",
+                "old_value": " false ",
+            }),
+            Some("Changes pr.publish_held_task_text from false to true."),
+        ),
+    ] {
+        // Older requests can survive a preview change. Read the stored call
+        // through the same public decision view as a freshly raised one.
+        let holder = fx.task(name, "dk");
+        let task = task::get_task(fx.runtime.stored(), &holder).unwrap();
+        let mut approve = DecisionAnswer::plain("1", "Approve", "Apply the call.");
+        approve.acts.push(DecisionAct::Orbit(OrbitAct {
+            digest: format!("sha256:v2:preview-{name}"),
+            tool: tool.to_string(),
+            input,
+            reason: "Requested for the fixture".into(),
+            bindings: Vec::new(),
+        }));
+        let request = DecisionRequest::new(
+            holder.clone(),
+            DecisionGate::ActRequest,
+            vec![approve, DecisionAnswer::plain("2", "Decline", "Leave it.")],
+            DecisionBinding::for_task(&task, None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        );
+        EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                &holder,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("codex")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let shown = task::decision_request_shown(&fx.runtime, &request.id, None).unwrap();
+        let card = &shown["answers"][0]["acts"][0]["card"];
+        assert_eq!(card["previewed"], expected.is_some(), "{name}: {card}");
+        if let Some(effect) = expected {
+            assert_eq!(card["preview"], effect, "{name}: {card}");
+        }
+        if name == "credential-like key" {
+            assert_eq!(card["targets"], json!([]), "{name}: {card}");
+        }
+    }
 }
 
 crate::scenario_table!(
@@ -1024,6 +1183,7 @@ crate::scenario_table!(
     the_table_decides_who_approves_and_the_floor_stays_the_operators,
     refused_act_is_never_marked_recommended,
     raising_same_acts_after_bindings_move_yields_an_approvable_request,
+    a_card_shows_only_effects_supported_by_current_records,
 );
 
 #[cfg(unix)]

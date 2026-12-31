@@ -188,9 +188,19 @@ impl TaskCoordination {
         &self,
         accepted: &AcceptedHandoff,
     ) -> Result<HandoffAuthorization, OrbitError> {
+        self.boundary
+            .enter_ordinary(|| self.observe_current_landing_authorization(accepted))
+    }
+
+    /// Read the current authorization without entering the commit boundary
+    /// or recovering a pending commit.
+    pub fn observe_current_landing_authorization(
+        &self,
+        accepted: &AcceptedHandoff,
+    ) -> Result<HandoffAuthorization, OrbitError> {
         let raw = self
             .boundary
-            .coordination_row(AUTHORIZATION, &accepted.handoff_id)?
+            .task_coordination_row(AUTHORIZATION, &accepted.handoff_id)?
             .ok_or_else(|| invalid("handoff awaits completion approval"))?;
         let authorization: HandoffAuthorization = decode(&raw.payload_json)?;
         if authorization.handoff_id != accepted.handoff_id
@@ -200,7 +210,7 @@ impl TaskCoordination {
         }
         if self
             .boundary
-            .coordination_row(REVOCATION, &accepted.handoff_id)?
+            .task_coordination_row(REVOCATION, &accepted.handoff_id)?
             .is_some()
         {
             return Err(OrbitError::claim_refused(

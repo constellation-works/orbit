@@ -29,7 +29,7 @@ use orbit_types::tool::{McpCapability, McpIdRoute, ToolSessionContext};
 use serde_json::{Value, json};
 
 use crate::app::task;
-use crate::app::task::TaskDispatchPort;
+use crate::app::task::{TaskDispatchPort, TaskPublicationPort, TaskRunReadPort};
 use crate::app::tool_call::ToolAdmission;
 use crate::runtime::{Base, Host, Run, Stored};
 
@@ -662,7 +662,7 @@ pub(super) fn moved_bindings(rt: &Stored, acts: &[DecisionAct]) -> Result<Vec<St
 /// script.
 pub(super) fn attach_act_cards(
     rt_run: &Run,
-    jobs: &impl TaskDispatchPort,
+    jobs: &(impl TaskDispatchPort + TaskPublicationPort + TaskRunReadPort),
     request: &DecisionRequest,
     value: &mut Value,
     dry_run: &dyn Fn(&OrbitAct) -> Result<ToolAdmission, OrbitError>,
@@ -703,6 +703,21 @@ pub(super) fn attach_act_cards(
                         rt_run, orbit_act,
                     ) {
                         any_refused = true;
+                    }
+                    if card["previewed"] == false
+                        && card["admission"]["allowed"] == true
+                        && let Ok((operation, call)) = rt
+                            .tool_registry()
+                            .resolve_tool_call(&orbit_act.tool, orbit_act.input.clone())
+                        && let Some(observed) =
+                            super::act_preview::observed(rt_run, jobs, &operation, &call)
+                        && let Ok(effect) = decision_answer_line(&observed.effect, "preview")
+                    {
+                        card["preview"] = json!(effect);
+                        card["previewed"] = json!(true);
+                        if let Some(number) = observed.repair_pull_request {
+                            card["repair_pull_request"] = json!(number);
+                        }
                     }
                     card
                 }
@@ -773,14 +788,20 @@ pub(crate) fn call_card(
             Err(_) => format!("{id}: cannot be read now"),
         });
     }
+    let mut preview = registry.preview(&operation, &call);
     if operation == CONFIG_SET_TOOL
         && let Some(key) = setting_key(&call)
+        && super::act_preview::displayable_setting(key)
     {
-        targets.push(match setting_value(rt.base(), key) {
-            Ok(Some(current)) => format!("{key} = {current}"),
-            Ok(None) => format!("{key} is unset"),
-            Err(_) => format!("{key}: cannot be read now"),
-        });
+        match setting_value(rt.base(), key) {
+            Ok(current) => {
+                let (effect, target) =
+                    super::act_preview::setting_preview(key, current.as_deref(), &call);
+                preview = effect;
+                targets.extend(target);
+            }
+            Err(_) => targets.push(format!("{key}: cannot be read now")),
+        }
     }
     let admission = match dry_run {
         Ok(found) => json!({
@@ -794,7 +815,7 @@ pub(crate) fn call_card(
             "missing": [],
         }),
     };
-    let preview = registry.preview(&operation, &call);
+    let preview = preview.and_then(|text| decision_answer_line(&text, "preview").ok());
     json!({
         "tool": tool,
         "command": registry.cli_spelling(&operation),

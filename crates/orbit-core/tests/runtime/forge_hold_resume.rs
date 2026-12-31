@@ -4,6 +4,8 @@
 //! blocks the run's in-progress task for a human, whose resume re-admits it.
 //! Expiry acts once and leaves tasks admitted under an unrelated run alone.
 
+mod search_recovery;
+
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};

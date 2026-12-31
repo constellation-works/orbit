@@ -1,3 +1,5 @@
+#[path = "held_publication/approval_preview.rs"]
+mod approval_preview;
 #[path = "held_publication/held_successor_triage.rs"]
 mod held_successor_triage;
 #[path = "held_publication/republished_retry.rs"]

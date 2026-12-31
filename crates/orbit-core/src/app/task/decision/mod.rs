@@ -24,6 +24,7 @@
 //! way, before any write.
 
 mod act;
+mod act_preview;
 mod admissibility;
 mod allow_check;
 mod allow_settle;
@@ -39,6 +40,7 @@ mod query;
 pub(super) mod raise;
 mod rendering;
 pub(crate) mod rules;
+mod withdraw;
 mod wording;
 
 pub(crate) use act::{
@@ -84,6 +86,7 @@ pub(crate) use raise::{
     decision_human_crew, has_open_plugin_decision, is_plugin_decision_holder,
     raise_orbit_decision_request,
 };
+pub(crate) use withdraw::withdraw_finished_task_acts;
 pub(in crate::app::task) use wording::RESUME_PR_LABEL;
 pub(crate) use wording::shown_answer;
 

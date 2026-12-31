@@ -338,12 +338,19 @@ impl McpRole {
     /// Individual tools this role serves beyond its toolsets, by canonical
     /// name. They are granted like a `tool:<name>` selection entry, so the
     /// rest of their toolset stays unserved. The operator role serves
-    /// `orbit.resident.control` alone, so an operator-authorized session can
-    /// pause, resume, stop or wake a mandate without taking on the resident
-    /// toolset's grant, relay, show, list and checkpoint tools.
+    /// `orbit.resident.control` and the notice list, show and close tools, so
+    /// an operator-authorized session can pause, resume, stop or wake a mandate,
+    /// and clear an outdated notice, without taking on the resident toolset's
+    /// grant, relay, show, list and checkpoint tools or the notice post tool.
+    /// Core still decides each call by the caller's capability.
     pub fn tools(self) -> &'static [&'static str] {
         match self {
-            Self::Operator => &["orbit.resident.control"],
+            Self::Operator => &[
+                "orbit.resident.control",
+                "orbit.notice.list",
+                "orbit.notice.show",
+                "orbit.notice.close",
+            ],
             Self::Manager | Self::Resident | Self::Agent | Self::Reader => &[],
         }
     }

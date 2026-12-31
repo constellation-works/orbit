@@ -165,7 +165,6 @@ pub(crate) use context_widening::widen_context_files_for_paths;
 pub(crate) use contract::{TaskCodebasePort, ToolCall, ToolCaller};
 pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_create_status};
 pub use decision::DecisionListQuery;
-pub(crate) use decision::host_acts;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
 pub(crate) use decision::{
@@ -199,6 +198,7 @@ pub(crate) use decision::{
     call_card, checked_write_call, complete_when_every_act_applied, free_form_act_digest,
     operator_session, record_act_row, script_act_digest,
 };
+pub(crate) use decision::{host_acts, withdraw_finished_task_acts};
 pub(crate) use decision_channel::ApplyToolAllowlist;
 pub use decision_channel::{DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo};
 #[cfg(not(feature = "test-support"))]
@@ -605,8 +605,8 @@ pub use blocked_recovery::{
 pub use candidate_checkpoint::install_candidate_selection_checkpoint;
 #[cfg(feature = "test-support")]
 pub use decision::answer_checkpoint::{
-    with_decision_answer_checkpoint, with_handoff_landing_lock_probe,
-    with_handoff_landing_merge_checkpoint,
+    with_act_withdrawal_checkpoint, with_decision_answer_checkpoint,
+    with_handoff_landing_lock_probe, with_handoff_landing_merge_checkpoint,
 };
 #[cfg(feature = "test-support")]
 pub use decision::raise::AgentDecisionRaise;
@@ -672,6 +672,7 @@ pub use provider_limit::{provider_limits_view, short_time};
 #[doc(hidden)]
 pub use records::search_index_checkpoint::{
     with_search_clock_probe_checkpoint, with_search_index_write_checkpoint,
+    with_search_row_read_checkpoint,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

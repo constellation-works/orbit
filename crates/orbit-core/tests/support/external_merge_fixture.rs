@@ -17,8 +17,8 @@ use orbit_core::runtime::task_pr_forge::{
     BaseCiRun, ForgeMergeBase, ForgePullRequest, LeasePullRequest, MergedPullRequest,
     PullRequestBlockers, PullRequestIdentity, PullRequestMergeOutcome, TaskPrForge,
 };
-use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::{ReviewGate, RunLifecycle};
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, AdmissionOrdering, AdmissionRunContext,
     AdmissionShipContract, ClaimEvidence, ClaimInvocation, ClaimMutation, ClaimRun,
@@ -33,7 +33,8 @@ use orbit_types::workflow::handoff::{
     HandoffCandidate, HandoffDelivery, HandoffReview, HandoffReviewDisposition, TaskHandoff,
 };
 use orbit_types::workflow::{
-    OwedCriterion, POST_DEPLOY_OWED_EVENT, PostDeployOwed, ReviewTiming, UnmetCriterion,
+    COMPLETION_HELD_EVENT, CompletionHold, OwedCriterion, POST_DEPLOY_OWED_EVENT, PostDeployOwed,
+    ReviewTiming, UnmetCriterion,
 };
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::{Value, json};
@@ -1057,6 +1058,18 @@ impl Fixture {
         authority: Authority,
         delivery: HandoffDelivery,
     ) -> Handoff {
+        self.handed_off_with_stop_hold(number, authority, delivery, None)
+    }
+
+    /// Optionally record a standing completion hold before the landing stops.
+    pub(crate) fn handed_off_with_stop_hold(
+        &self,
+        number: u64,
+        authority: Authority,
+        delivery: HandoffDelivery,
+        completion_hold: Option<CompletionHold>,
+    ) -> Handoff {
+        assert!(completion_hold.is_none() || authority.stopped());
         let authorized = !matches!(
             authority,
             Authority::Unapproved | Authority::ApprovedStopped
@@ -1165,17 +1178,29 @@ impl Fixture {
             );
         }
         if authority == Authority::Revoked || authority.stopped() {
+            let reason = if let Some(hold) = completion_hold {
+                let reason = hold.summary();
+                let history = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                    .with_note(Some(reason.clone()))
+                    .with_decision(Some(TaskDecision::CompletionHeld(hold)));
+                orbit_core::test_support::EngineHost::new(&self.runtime)
+                    .record_handoff_landing_completion_hold(&handoff_id, &history, &reason)
+                    .expect("record the standing completion hold");
+                reason
+            } else {
+                json!({
+                    "schema_version": 1,
+                    "kind": "owner_landing_refusal",
+                    "reason": {"value": "the pull request's required checks are not green"},
+                    "observation": {"classification": {"value": "blocked"}},
+                })
+                .to_string()
+            };
             landing(
                 "stop",
                 ClaimMutation::StopLanding {
                     handoff_id: handoff_id.clone(),
-                    reason: json!({
-                        "schema_version": 1,
-                        "kind": "owner_landing_refusal",
-                        "reason": {"value": "the pull request's required checks are not green"},
-                        "observation": {"classification": {"value": "blocked"}},
-                    })
-                    .to_string(),
+                    reason,
                     disposition: orbit_store::contract::LandingStopDisposition::Hold,
                 },
             );

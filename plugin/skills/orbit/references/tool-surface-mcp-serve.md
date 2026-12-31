@@ -97,7 +97,7 @@ Opt-in toolsets include:
 | `experiments` | `orbit_experiment_*` | Experiment definitions, lifecycle and readouts. |
 | `analytics` | `orbit_agents_*` | Agent scorecards and CI failure breakdowns. |
 | `decision-channel` | `orbit_decision_submit`, `orbit_decision_digest` | Decision channel callbacks (`orbit_decision` list/show/raise use `decisions`). |
-| `notice` | `orbit_notice_*` | Fleet notices; included in `manager`, `resident` and `agent`. |
+| `notice` | `orbit_notice_*` | Fleet notices; included in `manager`, `resident` and `agent`. The operator profile serves `orbit_notice_list`, `orbit_notice_show` and `orbit_notice_close` alone, so an operator-authorized session can clear an outdated notice; `orbit_notice_post` needs `--toolset notice`. |
 | `resident` | `orbit_resident_*` | Resident mandates; included in `manager` and `resident`. The operator profile serves `orbit_resident_control` alone (pause, resume, stop, wake, takeover, release; `reason` required, `by_session` recorded), so an operator-authorized session can retire a mandate without `ORBIT_OPERATOR=1`; its other tools need `--toolset resident`. Widening resident authority from MCP raises a decision request for the human. |
 
 Enable one or more opt-in toolsets per server with `--toolset`, or for the host

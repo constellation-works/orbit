@@ -100,13 +100,13 @@ Test time is the sum of nextest JUnit testcase durations. Testcase durations ove
 
 ### Hand back a selection
 
-With `ORBIT_VALIDATION_SELECTION`, the script tests exactly the packages in the candidate's `selection`. A package the checkout lacks fails the run without a summary.
+With `ORBIT_VALIDATION_SELECTION`, the packages in the candidate's `selection` define the scope of the replay. A package the checkout lacks fails the run without a summary.
 
 A selection may also name `failing_tests`. Each is a nextest `<binary-id> <test>`, or a bare test name, as the failed run printed them. Then the script runs only those tests:
 
-- it builds only the packages their binary ids name;
-- it filters with a nextest filterset; when all names are bare, the fallback uses `cargo test -- --exact <names>`;
-- it reports the selection it was handed.
+- When every name is binary-qualified, the script builds only the packages those binary IDs name. If any name is bare, it builds all selected packages.
+- The script filters with a nextest filterset. When all names are bare, the fallback uses `cargo test -- --exact <names>`.
+- The script reports the selection it was handed.
 
 Any selection containing a binary-qualified entry requires `cargo-nextest` and fails without a summary when it is unavailable. A malformed list, or a binary id outside the packages, also fails the run without a summary.
 
