@@ -1,6 +1,6 @@
 # Operator attention: red CI
 
-Red CI, the `ci_red` kind. Review waits, friction and runtime kinds are in [attention-kinds.md](attention-kinds.md); host, fleet and provider kinds are in [attention-kinds-hosts.md](attention-kinds-hosts.md).
+Red CI, the `ci_red` kind. Review waits are in [attention-kinds-review.md](attention-kinds-review.md); friction and runtime kinds are in [attention-kinds.md](attention-kinds.md); host, fleet and provider kinds are in [attention-kinds-hosts.md](attention-kinds-hosts.md).
 
 ## Red CI
 
