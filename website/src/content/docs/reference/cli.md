@@ -96,7 +96,7 @@ routing across hosts in full.
 
 | Command | Purpose |
 |---|---|
-| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. `--delivery-pr` with `--delivery-head` links a pull request you opened by hand, so its merge settles the task (operator only by default; optional owning-host opt-in via `machine.delivery.agent_link` — see [Recover a failed delivery](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened)). |
+| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. Closing a `review` task when nothing landed requires `--lands-nothing <reason>`. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. `--delivery-pr` with `--delivery-head` links a pull request you opened by hand, so its merge settles the task (operator only by default; optional owning-host opt-in via `machine.delivery.agent_link` — see [Recover a failed delivery](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened)). |
 | `orbit task repilot <id>` | Request one new [task-pilot](/how-to/continuous-delivery/#1-prepare-proposed-work) assessment. `--full` runs a full assessment instead of a re-check. |
 | `orbit task locks list\|contention\|reserve` \| `release <reservation_id>` | Inspect, reserve, and release the file locks that gate parallel dispatch. |
 | `orbit task review-reset <id> --lineage <lineage> --reason <text>` | Reset one review lineage's budget. |
@@ -258,7 +258,7 @@ holds that arise after submission, and retry held tasks when ready.
 
 | Command | Purpose |
 |---|---|
-| `orbit job list` \| `show\|run <job_id>` \| `replay\|resume <run_id>` | List and show [job definitions](/concepts/activities-jobs/), run one, replay a run from step 0, or resume an interrupted run from its checkpoints. |
+| `orbit job list` \| `show <job_id>` \| `replay\|resume <run_id>` | List and show [job definitions](/concepts/activities-jobs/), replay a run from step 0, or resume an interrupted run from its checkpoints. Run a job with `orbit run job <job_id>`. |
 
 ### Scripts
 
