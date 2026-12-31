@@ -9,10 +9,57 @@ use super::forward_warning::ForwardWarning;
 use super::resolved::Resolved;
 use super::run_broker::{self, refuse_beside_run_broker};
 use crate::command;
-use crate::command::operation::{CommandDispatch, CommandOperation, DispatchContext, RuntimeNeed};
+use crate::command::operation::{
+    CommandDispatch, CommandMeta, CommandOperation, DegradedReport, DispatchContext, RuntimeNeed,
+};
 use crate::output;
 use crate::output::common::sink::{OutputMode, OutputSink};
 use crate::root_check;
+
+/// A parsed command line with its output sink, before any root is resolved.
+struct InitializedInvocation {
+    env: orbit_common::Env,
+    cli: command::Cli,
+    command_path: String,
+    operation: CommandOperation,
+    sink: OutputSink,
+    forward_warning: ForwardWarning,
+}
+
+/// A command this host runs: guarded, pinned and routed, with no runtime open.
+struct PreparedLocalInvocation {
+    env: orbit_common::Env,
+    cli: command::Cli,
+    sink: OutputSink,
+    resolved: Resolved,
+    actor: orbit_core::app::audit::ActorIdentity,
+    forward_warning: ForwardWarning,
+    generation: Option<orbit_common::fs::generation::GenerationGuard>,
+    root_override: Option<std::path::PathBuf>,
+    workspace_selector: Option<String>,
+    /// Whether this is a claimed worker's call to its owner.
+    claimed_owner_route: bool,
+    runtime_need: RuntimeNeed,
+    task_owner_id: Option<String>,
+    audit_meta: Option<CommandMeta>,
+    json_error_preference: Option<bool>,
+    dispatch: CommandDispatch,
+    is_clock_tick: bool,
+    doctor_degraded: Option<DegradedReport>,
+    audit_without_runtime: bool,
+    warn_unidentified_write: bool,
+}
+
+impl PreparedLocalInvocation {
+    /// The workspace route, borrowing the selector this invocation owns.
+    fn route(&self) -> PreOpenRoute<'_> {
+        if self.claimed_owner_route {
+            PreOpenRoute::ClaimedOwner
+        } else {
+            PreOpenRoute::Selected(self.workspace_selector.as_deref())
+        }
+    }
+}
 
 struct DispatchDelivery<'a> {
     sink: &'a OutputSink,
@@ -23,6 +70,27 @@ struct DispatchDelivery<'a> {
 }
 
 pub(crate) fn run(env: orbit_common::Env) {
+    let init = init_invocation(env);
+    let Some(prepared) = prepare_local_invocation(init) else {
+        return;
+    };
+    let bootstrapped = bootstrap(
+        &prepared.env,
+        &prepared.runtime_need,
+        prepared.route(),
+        prepared.root_override.as_deref(),
+        prepared.task_owner_id.as_deref(),
+        &prepared.actor,
+    );
+    match bootstrapped {
+        Some(bootstrapped) => dispatch_with_runtime(prepared, bootstrapped),
+        None => dispatch_without_runtime(prepared),
+    }
+}
+
+/// Set up process logging and the closed-pipe handler, parse the command line
+/// and resolve the output sink.
+fn init_invocation(env: orbit_common::Env) -> InitializedInvocation {
     // This is the production entry point for CLI, MCP, sweep clock, and the
     // dashboard (`orbit web serve`). Test harnesses never execute this main.
     orbit_core::app::run::mark_process_as_pipeline_worker_binary();
@@ -88,7 +156,7 @@ pub(crate) fn run(env: orbit_common::Env) {
     {
         run.observe_only();
     }
-    let mut operation = cli.command.operation(&env);
+    let operation = cli.command.operation(&env);
     if operation.rotates_jsonl_on_start && !host_owns_feed {
         orbit_common::observability::logging::rotate_global_jsonl_best_effort(&env);
     }
@@ -124,6 +192,28 @@ pub(crate) fn run(env: orbit_common::Env) {
         progress_allowed = sink.progress_allowed(),
         "resolved output sink"
     );
+    InitializedInvocation {
+        env,
+        cli,
+        command_path,
+        operation,
+        sink,
+        forward_warning,
+    }
+}
+
+/// Guard and route a parsed invocation, pin its executable generation and
+/// decide which workspace it opens. `None` means another host ran the command
+/// and its result is already rendered. A refusal exits here.
+fn prepare_local_invocation(init: InitializedInvocation) -> Option<PreparedLocalInvocation> {
+    let InitializedInvocation {
+        env,
+        mut cli,
+        command_path,
+        operation,
+        sink,
+        mut forward_warning,
+    } = init;
     // Update owns exclusive admission and pins its candidate before convergence.
     // Read-only commands may join a live generation without rewriting the
     // record when store schema matches. Everything else pins the exact running
@@ -135,22 +225,20 @@ pub(crate) fn run(env: orbit_common::Env) {
     let resolved = Resolved::resolve(&env, cli.root.as_deref());
     // Orbit's own automated processes carry explicit program identities so
     // none of them reaches the unidentified CLI fallback.
-    let process_actor = if operation.is_clock_tick {
+    let actor = if operation.is_clock_tick {
         orbit_core::app::audit::ActorIdentity::program("clock")
     } else if matches!(operation.runtime_need, RuntimeNeed::PipelineWorker) {
         orbit_core::app::audit::ActorIdentity::program("run-worker")
     } else {
         resolved.actor().clone()
     };
-    let actor = &process_actor;
-    let audit_actor =
-        explicit_cli_model_actor(&cli.command).unwrap_or_else(|| process_actor.clone());
+    let audit_actor = explicit_cli_model_actor(&cli.command).unwrap_or_else(|| actor.clone());
     // ORB-12876: a recognized plugin backend reaches Orbit only through a tool
     // call, which the callback allowlist gates against the plugin's
     // `permissions.orbit_tools`. Refuse it the rest of the CLI here — before
     // host routing, generation pinning, runtime bootstrap and dispatch — so no
     // plain command reads governed data around that allowlist.
-    operation = operation.attribute_to(&audit_actor);
+    let operation = operation.attribute_to(&audit_actor);
     guard_invocation(
         &operation,
         &command_path,
@@ -160,37 +248,15 @@ pub(crate) fn run(env: orbit_common::Env) {
         &sink,
     );
     let env = run_broker::for_command(&resolved, cli.root.as_deref(), env);
-    // A task id another host's prefix names, a selector another host lists,
-    // or `--host` naming one: deliver there and open nothing here. `--host`
-    // naming this machine rewrites the selector and runs on [ORB-14449].
-    let mut command_changed = false;
-    match command::host_route::preflight(
+    let operation = preflight_host_route(
         &mut cli,
+        operation,
+        &audit_actor,
         &env,
         &resolved,
-        &mut command_changed,
+        &sink,
         &mut forward_warning,
-    ) {
-        Ok(command::host_route::Preflight::Local) => {}
-        Ok(command::host_route::Preflight::Remote(result)) => {
-            let json_error_preference = operation.json_error_preference;
-            let succeeded = succeeded(&result);
-            let mut ready = || {
-                if succeeded {
-                    forward_warning.release();
-                }
-            };
-            finish_command(result, &sink, json_error_preference, None, None, &mut ready);
-            return;
-        }
-        Err(error) => {
-            print_error(&error, &sink, operation.json_error_preference);
-            orbit_common::observability::logging::exit(1);
-        }
-    }
-    if command_changed {
-        operation = cli.command.operation(&env).attribute_to(&audit_actor);
-    }
+    )?;
     let root_override = cli.root.clone();
     let workspace_selector = cli
         .workspace
@@ -212,8 +278,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         print_error(&error, &sink, operation.json_error_preference);
         orbit_common::observability::logging::exit(1);
     }
-    let mut generation =
-        pin_generation(&operation, &resolved, root_override.as_deref(), &env, &sink);
+    let generation = pin_generation(&operation, &resolved, root_override.as_deref(), &env, &sink);
     let CommandOperation {
         runtime_need,
         task_owner_id,
@@ -243,17 +308,14 @@ pub(crate) fn run(env: orbit_common::Env) {
     // its owner calls to the worker's bound checkout, so Core can carry them
     // over the authenticated run broker; request fields never select this
     // path. ToolRunArgs validates any explicit selector against that binding.
-    let route = if unusable_tool_input {
-        PreOpenRoute::Selected(workspace_selector.as_deref())
-    } else {
-        match resolved.route(&env, claimed_owner_tool, workspace_selector.as_deref()) {
-            Ok(route) => route,
+    let claimed_owner_route = !unusable_tool_input
+        && match resolved.route(&env, claimed_owner_tool, workspace_selector.as_deref()) {
+            Ok(route) => route == PreOpenRoute::ClaimedOwner,
             Err(error) => {
                 print_error(&error, &sink, json_error_preference);
                 orbit_common::observability::logging::exit(1);
             }
-        }
-    };
+        };
     if let Some(global) = config_set_global
         && let Err(error) = command::config::set::preflight_indirect_workspace_write(
             root_override.as_deref(),
@@ -265,79 +327,170 @@ pub(crate) fn run(env: orbit_common::Env) {
         print_error(&error, &sink, json_error_preference);
         orbit_common::observability::logging::exit(1);
     }
-    let Some(bootstrapped) = bootstrap(
-        &env,
-        &runtime_need,
-        route,
-        root_override.as_deref(),
-        task_owner_id.as_deref(),
+    Some(PreparedLocalInvocation {
+        env,
+        cli,
+        sink,
+        resolved,
         actor,
-    ) else {
-        if let Some(selector) = workspace_selector.as_deref()
-            && let Ok(global_root) =
-                orbit_cmd::registry_runtime::global_root_for(&env, root_override.as_deref())
-            && let Ok(selected) =
-                RegisteredRuntimeFactory::resolve_workspace_selector(&env, &global_root, selector)
-            && let Some(warning) = selected.forward_warning()
-        {
-            forward_warning.raise(&warning);
-        }
-        let result = dispatch(
-            cli.command,
-            DispatchContext::without_runtime(
-                root_override.as_deref(),
-                workspace_selector.as_deref(),
-                &env,
-                &resolved,
-                sink.mode(),
-                &mut generation,
-            ),
-        );
-        // The row is written before the result renders; its refusal reaches
-        // stderr through `finish_command`, so a JSON error stays one object.
-        let audit_failure = if audit_without_runtime
-            && let Some(meta) = &audit_meta
-            && let Ok(global_root) =
-                runtime_free_audit_root(&env, root_override.as_deref(), &resolved)
-        {
-            orbit_core::app::record_runtime_free_audit(
-                &env,
-                &global_root,
-                meta,
-                result.as_ref().err(),
-            )
-            .err()
-        } else {
-            None
-        };
-        // A machine-mode clock hold summary waits for a pass that exits 0 (see
-        // `pin_generation`), as a held forward warning does; `ready` runs only
-        // for a result that rendered.
-        let succeeded = succeeded(&result);
-        let machine = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
-        let mut ready = || {
-            if !succeeded {
-                return;
-            }
-            forward_warning.release();
-            if is_clock_tick
-                && machine
-                && let Ok(root) = resolved.process_generation_root()
-            {
-                print_clock_hold_summary(root, &env);
-            }
-        };
-        finish_command(
-            result,
-            &sink,
-            json_error_preference,
-            None,
-            audit_failure,
-            &mut ready,
-        );
-        return;
-    };
+        forward_warning,
+        generation,
+        root_override,
+        workspace_selector,
+        claimed_owner_route,
+        runtime_need,
+        task_owner_id,
+        audit_meta,
+        json_error_preference,
+        dispatch,
+        is_clock_tick,
+        doctor_degraded,
+        audit_without_runtime,
+        warn_unidentified_write,
+    })
+}
 
+/// Deliver a command that belongs to another host there, and return `None`.
+/// A local command returns its operation, derived again if routing rewrote it.
+fn preflight_host_route(
+    cli: &mut command::Cli,
+    operation: CommandOperation,
+    audit_actor: &orbit_core::app::audit::ActorIdentity,
+    env: &orbit_common::Env,
+    resolved: &Resolved,
+    sink: &OutputSink,
+    forward_warning: &mut ForwardWarning,
+) -> Option<CommandOperation> {
+    // A task id another host's prefix names, a selector another host lists,
+    // or `--host` naming one: deliver there and open nothing here. `--host`
+    // naming this machine rewrites the selector and runs on [ORB-14449].
+    let mut command_changed = false;
+    match command::host_route::preflight(cli, env, resolved, &mut command_changed, forward_warning)
+    {
+        Ok(command::host_route::Preflight::Local) => {}
+        Ok(command::host_route::Preflight::Remote(result)) => {
+            let json_error_preference = operation.json_error_preference;
+            let succeeded = succeeded(&result);
+            let mut ready = || {
+                if succeeded {
+                    forward_warning.release();
+                }
+            };
+            finish_command(result, sink, json_error_preference, None, None, &mut ready);
+            return None;
+        }
+        Err(error) => {
+            print_error(&error, sink, operation.json_error_preference);
+            orbit_common::observability::logging::exit(1);
+        }
+    }
+    Some(if command_changed {
+        cli.command.operation(env).attribute_to(audit_actor)
+    } else {
+        operation
+    })
+}
+
+/// Run a command that opens no runtime, write its audit row when it owes one,
+/// and render the result.
+fn dispatch_without_runtime(prepared: PreparedLocalInvocation) {
+    let PreparedLocalInvocation {
+        env,
+        cli,
+        sink,
+        resolved,
+        mut forward_warning,
+        mut generation,
+        root_override,
+        workspace_selector,
+        audit_meta,
+        json_error_preference,
+        dispatch,
+        is_clock_tick,
+        audit_without_runtime,
+        ..
+    } = prepared;
+    if let Some(selector) = workspace_selector.as_deref()
+        && let Ok(global_root) =
+            orbit_cmd::registry_runtime::global_root_for(&env, root_override.as_deref())
+        && let Ok(selected) =
+            RegisteredRuntimeFactory::resolve_workspace_selector(&env, &global_root, selector)
+        && let Some(warning) = selected.forward_warning()
+    {
+        forward_warning.raise(&warning);
+    }
+    let result = dispatch(
+        cli.command,
+        DispatchContext::without_runtime(
+            root_override.as_deref(),
+            workspace_selector.as_deref(),
+            &env,
+            &resolved,
+            sink.mode(),
+            &mut generation,
+        ),
+    );
+    // The row is written before the result renders; its refusal reaches
+    // stderr through `finish_command`, so a JSON error stays one object.
+    let audit_failure = if audit_without_runtime
+        && let Some(meta) = &audit_meta
+        && let Ok(global_root) = runtime_free_audit_root(&env, root_override.as_deref(), &resolved)
+    {
+        orbit_core::app::record_runtime_free_audit(&env, &global_root, meta, result.as_ref().err())
+            .err()
+    } else {
+        None
+    };
+    // A machine-mode clock hold summary waits for a pass that exits 0 (see
+    // `pin_generation`), as a held forward warning does; `ready` runs only
+    // for a result that rendered.
+    let succeeded = succeeded(&result);
+    let machine = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
+    let mut ready = || {
+        if !succeeded {
+            return;
+        }
+        forward_warning.release();
+        if is_clock_tick
+            && machine
+            && let Ok(root) = resolved.process_generation_root()
+        {
+            print_clock_hold_summary(root, &env);
+        }
+    };
+    finish_command(
+        result,
+        &sink,
+        json_error_preference,
+        None,
+        audit_failure,
+        &mut ready,
+    );
+}
+
+/// Run a command over the runtime `bootstrap` opened, or report why it would
+/// not open.
+fn dispatch_with_runtime(
+    prepared: PreparedLocalInvocation,
+    bootstrapped: Result<orbit_core::Core, orbit_common::OrbitError>,
+) {
+    let PreparedLocalInvocation {
+        env,
+        cli,
+        sink,
+        resolved,
+        actor,
+        mut forward_warning,
+        mut generation,
+        root_override,
+        workspace_selector,
+        audit_meta,
+        json_error_preference,
+        dispatch,
+        doctor_degraded,
+        warn_unidentified_write,
+        ..
+    } = prepared;
     // The opaque handle over this command's workspace, for a command that
     // runs through an app's `exec`.
     let core = match bootstrapped {
