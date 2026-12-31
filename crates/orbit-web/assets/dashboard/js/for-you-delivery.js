@@ -261,7 +261,7 @@ export function approvalCard(item, redraw, matched = null) {
     refusal: may?.authorized === true ? "" : may?.reason || "Approving requires the operator session.",
     done: claim.held_pull_request ? "Orbit is merging this version." : `${item.refs.task_id} is approved. Orbit lands it.`,
     run: () => approveHandoff(claim, null, (path, body) =>
-      send(itemEndpoint(item, path), (url) => postJson(url, body))),
+      send(itemEndpoint(item, path), (url) => postJson(url, body)), item.workspace?.id || ""),
   };
   return {
     why: claim.held_pull_request ? [] : [[[...(state.why || []), checked].filter(Boolean).join(" ")]],

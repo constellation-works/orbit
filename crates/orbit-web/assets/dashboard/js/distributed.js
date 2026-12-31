@@ -196,11 +196,13 @@ function expectedCandidate(claim) {
   };
 }
 
-export function approveHandoff(claim, requestId, submit = postJson) {
+/// `workspace` scopes the durable replay key. For you passes the item's own
+/// workspace and Delivery the selected one, so a lost reply retries one key.
+export function approveHandoff(claim, requestId, submit = postJson, workspace = getWorkspace()) {
   const request = handoffApprovalRequest(claim, requestId);
   const shown = claim.held_pull_request;
   if (!shown) return submit(request.path, request.body);
-  const identity = [getWorkspace(), request.path, expectedCandidate(claim), shown];
+  const identity = [workspace, request.path, expectedCandidate(claim), shown];
   return withReplayKey("approval", identity, request.body.request_id,
     (key) => submit(request.path, { ...request.body, request_id: key }));
 }
