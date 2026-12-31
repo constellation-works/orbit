@@ -9,7 +9,11 @@ use crate::runtime::Stored;
 /// The notice a write that sets a hold answers with, or `None` when nothing of
 /// the task runs or waits to merge.
 pub(crate) fn task_hold_notice(rt: &Stored, task: &Task) -> Result<Option<String>, OrbitError> {
-    let live_run = match task.job_run_id.as_deref() {
+    let live_run = match task
+        .job_run_id
+        .as_deref()
+        .filter(|_| rt.task_run_is_local(task))
+    {
         Some(run_id) => rt
             .stores()
             .jobs()
@@ -19,7 +23,10 @@ pub(crate) fn task_hold_notice(rt: &Stored, task: &Task) -> Result<Option<String
     };
     let moving = if let Some(run) = live_run {
         format!("run {} goes on until its merge and waits there", run.run_id)
-    } else if let Some(claim) = task::inspect_task_execution_claims(rt, &task.id)?.first() {
+    } else if let Some(claim) = task::inspect_task_execution_claims(rt, &task.id)?
+        .into_iter()
+        .find(|claim| claim.claim.phase.protects_footprint())
+    {
         format!(
             "claim {} goes on until its merge and waits there",
             claim.claim.claim_id
