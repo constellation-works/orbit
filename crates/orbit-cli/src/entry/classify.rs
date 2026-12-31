@@ -8,6 +8,7 @@ pub(super) fn report_refused_clock_tick(
     root: &std::path::Path,
     error: &orbit_common::OrbitError,
     env: &orbit_common::Env,
+    emit_banner: bool,
 ) {
     let recorded = orbit_common::fs::generation::process_generation(env).and_then(|digest| {
         orbit_common::fs::generation::record_clock_upgrade_refusal(
@@ -30,9 +31,11 @@ pub(super) fn report_refused_clock_tick(
         error = %error,
         "clock tick refused by upgrade admission"
     );
-    eprintln!(
-        "clock tick refused by upgrade admission ({run}): scheduled routines and worktree GC \
-         are not running on this host until the live Orbit processes named below exit or \
-         yield; `orbit doctor` reports this hold"
-    );
+    if emit_banner {
+        eprintln!(
+            "clock tick refused by upgrade admission ({run}): scheduled routines and worktree GC \
+             are not running on this host until the live Orbit processes named below exit or \
+             yield; `orbit doctor` reports this hold"
+        );
+    }
 }

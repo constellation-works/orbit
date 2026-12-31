@@ -144,18 +144,13 @@ fn init_invocation(env: orbit_common::Env) -> InitializedInvocation {
     output::common::pipe::install_handler();
 
     let ParsedCli {
-        mut cli,
+        cli,
         command_path,
         requested_format,
         legacy_json,
         header,
         old_name_warning,
     } = parse_cli(&env);
-    if run_broker::present(&env)
-        && let command::Commands::Run(run) = &mut cli.command
-    {
-        run.observe_only();
-    }
     let operation = cli.command.operation(&env);
     if operation.rotates_jsonl_on_start && !host_owns_feed {
         orbit_common::observability::logging::rotate_global_jsonl_best_effort(&env);
@@ -248,6 +243,13 @@ fn prepare_local_invocation(init: InitializedInvocation) -> Option<PreparedLocal
         &sink,
     );
     let env = run_broker::for_command(&resolved, cli.root.as_deref(), env);
+    let mut operation = operation;
+    if run_broker::present(&env)
+        && let command::Commands::Run(run) = &mut cli.command
+    {
+        run.observe_only();
+        operation = cli.command.operation(&env).attribute_to(&audit_actor);
+    }
     let operation = preflight_host_route(
         &mut cli,
         operation,
@@ -717,7 +719,7 @@ fn pin_generation(
         let root = match resolved.process_generation_root() {
             Ok(root) => root,
             Err(error) => {
-                print_error(&error, sink, None);
+                print_error(&error, sink, operation.json_error_preference);
                 orbit_common::observability::logging::exit(1);
             }
         };
@@ -726,7 +728,7 @@ fn pin_generation(
         if let Some(source) = root_source
             && let Err(error) = root_check::validate_explicit_root(root, source)
         {
-            print_error(&error, sink, None);
+            print_error(&error, sink, operation.json_error_preference);
             orbit_common::observability::logging::exit(1);
         }
         // A confined plugin backend's child joins as a reader whatever it
@@ -760,7 +762,8 @@ fn pin_generation(
             }
             Err(error) => {
                 if clock_tick && orbit_common::fs::generation::is_clock_upgrade_refusal(&error) {
-                    report_refused_clock_tick(root, &error, env);
+                    let emit_banner = quiet_clock_tick && operation.json_error_preference.is_none();
+                    report_refused_clock_tick(root, &error, env, emit_banner);
                 } else if clock_tick
                     && orbit_common::fs::generation::is_clock_generation_hold(&error)
                     && let Ok(digest) = orbit_common::fs::generation::process_generation(env)
@@ -780,7 +783,7 @@ fn pin_generation(
                     }
                     _ => error,
                 };
-                print_error(&error, sink, None);
+                print_error(&error, sink, operation.json_error_preference);
                 orbit_common::observability::logging::exit(1);
             }
         }

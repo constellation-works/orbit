@@ -1011,3 +1011,118 @@ fn a_command_that_stores_evidence_is_refused_at_admission_under_a_foreign_genera
         assert!(stderr.contains(REFUSAL), "orbit {args:?}: {stderr}");
     }
 }
+
+#[test]
+fn pin_generation_failure_emits_compact_json_error_for_tool_run_and_plugin_groups() {
+    let workspace = Workspace::new();
+
+    // Invalid explicit --root hits validate_explicit_root inside pin_generation.
+    let bad_root = workspace.temp.path().join("not-a-dir");
+    fs::write(&bad_root, "file").expect("create regular file");
+    let bad_root_arg = bad_root.to_str().expect("utf-8 path");
+    let invalid = workspace.output(
+        &workspace.repo,
+        &[
+            "tool",
+            "run",
+            "orbit.task.list",
+            "--input",
+            "{}",
+            "--root",
+            bad_root_arg,
+        ],
+    );
+    assert_eq!(invalid.status.code(), Some(1), "{invalid:?}");
+    assert!(invalid.stdout.is_empty(), "{invalid:?}");
+    let stderr = String::from_utf8_lossy(&invalid.stderr);
+    let trimmed = stderr.trim();
+    assert!(
+        !trimmed.contains('\n'),
+        "tool run pin error must be compact single-line JSON: {stderr}"
+    );
+    let error: Value = serde_json::from_str(trimmed)
+        .unwrap_or_else(|failure| panic!("expected JSON error on stderr ({failure}): {stderr}"));
+    assert!(error["code"].is_string(), "{error}");
+    assert!(error["error"].is_string(), "{error}");
+
+    // Install a minimal plugin with a mutating verb so a foreign generation
+    // refuses both `orbit tool run` and `orbit <ns> <verb>` inside pin_generation.
+    let plugin_src = workspace.temp.path().join("pingen-plugin");
+    let plugin_dir = plugin_src.join(".orbit-plugin");
+    let bin_dir = plugin_dir.join("bin");
+    fs::create_dir_all(&bin_dir).expect("create plugin bin dir");
+    let backend = bin_dir.join("backend.sh");
+    fs::write(
+        &backend,
+        "#!/bin/sh\nprintf '{\"ok\":true,\"output\":{}}\n'\n",
+    )
+    .expect("write backend");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&backend, fs::Permissions::from_mode(0o755)).expect("chmod backend");
+    }
+    fs::write(
+        plugin_dir.join("plugin.yaml"),
+        "schemaVersion: 2\n\
+         kind: Plugin\n\
+         metadata:\n\
+         \x20 name: pingen\n\
+         \x20 version: 0.1.0\n\
+         \x20 description: Pin generation JSON error fixture.\n\
+         spec:\n\
+         \x20 backend:\n\
+         \x20   type: exec\n\
+         \x20   command: bin/backend.sh\n\
+         \x20 tools:\n\
+         \x20   - name: touch\n\
+         \x20     description: Mutating fixture verb.\n\
+         \x20     execution_kind: mutating\n\
+         \x20     mcp_scope: workspace\n",
+    )
+    .expect("write plugin manifest");
+    workspace.ok(&[
+        "plugin",
+        "add",
+        plugin_src.to_str().expect("utf-8 plugin src"),
+        "--enable",
+    ]);
+
+    let _generation = workspace.foreign_generation();
+
+    for args in [
+        &[
+            "tool",
+            "run",
+            "orbit.task.add",
+            "--input",
+            r#"{"title":"refused"}"#,
+        ][..],
+        &["pingen", "touch"][..],
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "orbit {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty(), "orbit {args:?} wrote stdout");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let trimmed = stderr.trim();
+        assert!(
+            !trimmed.contains('\n'),
+            "orbit {args:?} stderr must be compact single-line JSON: {stderr}"
+        );
+        let error: Value = serde_json::from_str(trimmed).unwrap_or_else(|failure| {
+            panic!("orbit {args:?}: expected JSON error on stderr ({failure}): {stderr}")
+        });
+        assert!(error["code"].is_string(), "orbit {args:?}: {error}");
+        assert!(
+            error["error"]
+                .as_str()
+                .is_some_and(|message| message.contains(REFUSAL)),
+            "orbit {args:?}: {error}"
+        );
+    }
+}
