@@ -8,13 +8,14 @@
 // everything can run out of time on a busy workspace and lose it whole.
 //
 // The list is worked through from the top. What stops other work comes first,
-// then the rest, the longest wait first. One entry is open, the first until the
-// operator opens another; entries that ask the same are one step. "Nothing
+// then the rest, the longest wait first. Entries that ask the same are one
+// step. The first is selected on entry, and the operator may close it. "Nothing
 // needs you" is said only over a complete read.
 
 import {
   bindRunLink,
   el,
+  escCloseButton,
   captureWorkspaceVisit,
   formatClock,
   formatDateTime,
@@ -27,7 +28,6 @@ import {
   onClockZoneChange,
   readFailureCause,
   refusalText,
-  relativeTime,
   setBadgeDescription,
   setRailCountText,
   syncNodes,
@@ -58,14 +58,14 @@ import {
   attentionAsksChoice,
   attentionCause,
   attentionCauseSentence,
-  attentionSubject,
   attentionSubjectKey,
   listed,
 } from './attention-words.js';
 import { answering, cardBody, forgetCards } from './for-you-cards.js';
 import { bodyCoversIncidents, restNode } from './for-you-closing.js';
 import { forgetGroup, groupBody, startingGroup, startsInAList, startStepSentence } from './for-you-group.js';
-import { forYouSentence, forYouStepSentence, plural, spanText, stopsWork, waitedSeconds } from './for-you-words.js';
+import { drawQueue, focusQueueRow, newQueueFrame, oldQueueRow, onQueueLayoutChange } from './for-you-layout.js';
+import { closedAnswerStatus, forYouSentence, forYouStepSentence, plural, stopsWork } from './for-you-words.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -76,12 +76,11 @@ const REREAD_AFTER_MS = 5 * 60_000;
 // is Attention's read behind its count in the rail.
 const REREAD_ELSEWHERE_AFTER_MS = 15 * 60_000;
 
-// The step and the entry that are open, by key. Once painted they stay open over
-// later reads, whatever sorts above them.
-let openStepKey = null;
-let openEntryKey = null;
-// Where the open step stood, so that the one after it opens when it is gone.
+// undefined selects the first available entry on arrival. null is a deliberate
+// close, which later reads leave alone. A batch has no individual entry key.
+let selection;
 let openStepAt = 0;
+const foldedSteps = new Set();
 // Items answered here, by id and state, until a read no longer carries them.
 const settled = new Set();
 // Raised when a press, an answer or a read of a card changes what it shows.
@@ -122,7 +121,7 @@ function toldNode() {
     : action.hash ? el("a", { class: "for-you-link", text: action.label })
       : linkButton(action.label, () => { void takeBack(told); });
   if (action?.hash) bindItemNavLink(lead, action.hash, action.item);
-  const node = lineNode("for-you-told", told, lead);
+  const node = lineNode("for-you-told", { ...told, role: told.tone === "bad" ? "alert" : "status" }, lead);
   if (lead) lead.disabled = Boolean(told.busy);
   node.dataset.hash = JSON.stringify([told.head, told.text, told.tone, told.busy]);
   return node;
@@ -148,7 +147,10 @@ async function takeBack(last) {
     await last.action.run();
     if (told === last) tell({ head: last.action.done });
   } catch (error) {
-    if (told === last) tell({ head: "Nothing changed.", text: refusalText(error), tone: "bad" });
+    if (told === last) {
+      const status = closedAnswerStatus(error);
+      tell({ head: status || "", text: status ? "" : refusalText(error), tone: status ? "neutral" : "bad" });
+    }
   }
   renderForYou();
   focusNext();
@@ -438,6 +440,7 @@ function stepsOf(entries) {
     entries: step.entries.sort(order),
     since: Math.min(...step.entries.map((entry) => entry.since)),
     stops: step.entries.some((entry) => entry.items.some(stopsWork)),
+    batch: step.key === START_STEP,
   }));
   const last = (step) => Number(step.key === START_STEP);
   return steps.sort((left, right) => Number(right.stops) - Number(left.stops) || last(left) - last(right) || order(left, right));
@@ -446,36 +449,79 @@ function stepsOf(entries) {
 /// The step whose entries one press answers.
 const START_STEP = "start";
 
-/// Settles which step and entry are open: the operator's choice while it is
-/// there, else what now stands in its place.
+function stepIsVisible(step) {
+  return step.entries.length === 1 || !foldedSteps.has(step.key);
+}
+
+function firstSelection(step) {
+  return { stepKey: step.key, entryKey: step.batch ? null : step.entries[0].key };
+}
+
+/// Keep the entry by subject when a read moves it. Once an answer removes it,
+/// the next available entry takes its place.
 function placeOpen(steps) {
+  if (selection === null) return;
   if (!steps.length) {
-    openStepKey = openEntryKey = null;
+    selection = undefined;
     openStepAt = 0;
     return;
   }
-  // An entry alone in its step may be joined by others that ask the same.
-  let at = steps.findIndex((step) => step.key === openStepKey);
-  if (at < 0) at = Math.min(openStepAt, steps.length - 1);
-  const step = steps[at];
-  if (!step.entries.some((entry) => entry.key === openEntryKey)) openEntryKey = step.entries[0].key;
-  openStepKey = step.key;
-  openStepAt = at;
+  const previous = selection;
+  const matched = previous && steps.findIndex((step) => previous.entryKey === null
+    ? step.batch && step.key === previous.stepKey
+    : step.entries.some((entry) => entry.key === previous.entryKey));
+  if (matched !== undefined && matched >= 0) {
+    const step = steps[matched];
+    selection = stepIsVisible(step) ? { ...previous, stepKey: step.key } : null;
+    openStepAt = matched;
+    return;
+  }
+  const from = Math.min(openStepAt, steps.length - 1);
+  let at = steps.findIndex((step, index) => index >= from && stepIsVisible(step));
+  if (at < 0) at = steps.findIndex(stepIsVisible);
+  selection = at < 0 ? undefined : firstSelection(steps[at]);
+  openStepAt = Math.max(at, 0);
 }
 
-function openStep(step, entry = step.entries[0]) {
-  openStepKey = step.key;
-  openEntryKey = entry.key;
+function selectedQueueKey(current) {
+  return current.entryKey === null ? `batch:${current.stepKey}` : `entry:${current.entryKey}`;
+}
+
+function changeSelection(next) {
+  selection = next;
   forgetCards();
   forgetGroup();
-  redraws += 1;
   renderForYou();
+}
+
+function closeSelection() {
+  if (!selection) return;
+  const control = selectedQueueKey(selection);
+  changeSelection(null);
+  focusQueueRow(control);
+}
+
+function chooseEntry(step, key) {
+  if (selection?.stepKey === step.key && selection.entryKey === key) {
+    closeSelection();
+    return;
+  }
+  changeSelection({ stepKey: step.key, entryKey: key });
   const card = $("for-you-body").querySelector(".for-you-card");
   if (!card) return;
   card.focus({ preventScroll: true });
-  // An entry opened low on the screen would unfold out of sight.
   const { top } = card.getBoundingClientRect();
-  if (top < 0 || top > window.innerHeight / 2) card.scrollIntoView({ block: "start" });
+  if (top < 0 || top > window.innerHeight / 2) card.scrollIntoView({ block: "nearest" });
+}
+
+function foldStep(step) {
+  if (foldedSteps.delete(step.key)) renderForYou();
+  else {
+    foldedSteps.add(step.key);
+    if (selection?.stepKey === step.key) changeSelection(null);
+    else renderForYou();
+  }
+  focusQueueRow(`group:${step.key}`);
 }
 
 /// What a press or an answer of `item` calls back. Only the read that holds the
@@ -504,9 +550,10 @@ function itemHooksFor(item) {
       if (focus) $("for-you-body").querySelector(focus)?.focus();
     },
     pressTitle,
-    answered: (_item, text, undo) => {
+    closedStatus: closedAnswerStatus,
+    answered: (_item, text, undo, failure) => {
       const run = undo && (() => undo.run().then(() => settled.delete(settledKey(item))));
-      leave({ head: text, action: undo && { ...undo, run } });
+      leave({ head: text, text: failure || "", tone: failure ? "bad" : "", action: undo && { ...undo, run } });
       refresh();
     },
     onStaleDecision: (stale, line, request) => {
@@ -519,7 +566,7 @@ function itemHooksFor(item) {
         text: label
           ? `“${label}” was answered${task ? ` for ${task}` : ""}${at}. Your answer changed nothing.`
           : `${task ? `${task}: ` : ""}${line}`,
-        tone: "warn",
+        tone: "neutral",
         action: task ? { label: "Open the task", hash: `#tasks/${encodeURIComponent(task)}`, item: stale } : null,
       });
     },
@@ -614,93 +661,34 @@ function withLink(item, action = itemAction(item)) {
   return { ...action, node: link };
 }
 
-function dotted(parts) {
-  return parts.filter(Boolean).flatMap((part, index) => (index ? [" · ", part] : [part]));
+function stepTitle(step) {
+  if (step.batch) return startStepSentence(step.entries.length);
+  return step.cause ? attentionCauseSentence(step.cause, step.entries.length)
+    : forYouStepSentence(step.entries[0].lead, step.entries.length);
 }
 
-/// The muted line of an entry: its task, its place and how long it waits.
-/// An old read says how long it had waited `asOf` then.
-function metaNode({ lead }, asOf = null) {
-  const task = lead.refs?.task_id ? el("span", { class: "mono", text: lead.refs.task_id }) : null;
-  const host = lead.kind === "host_unhealthy";
-  const place = host ? lead.host?.name : lead.workspace?.name || lead.workspace?.id;
-  const waited = waitedSeconds(lead, asOf ?? Date.now());
-  const started = lead.since ? `since ${formatClock(new Date(lead.since), { seconds: false, zone: false })}` : "";
-  const time = host ? started : waited === null ? "" : `${asOf === null ? "waits" : "waited"} ${spanText(waited)}`;
-  const idle = host && lead.detail?.sign_in_needed === true && !stopsWork(lead) ? "nothing waits for it yet" : "";
-  // A deadline is said once it is near.
-  const left = lead.expires_at ? Date.parse(lead.expires_at) - Date.now() : Infinity;
-  const closes = left < 86_400_000 ? `closes ${relativeTime(lead.expires_at)}` : "";
-  return el("span", { class: "for-you-meta", title: lead.since ? `Since ${formatDateTime(lead.since)}` : null }, dotted([task, place, time, idle, closes]));
-}
-
-function stepMeta(step) {
-  const places = [...new Set(step.entries.map(({ lead }) => lead.workspace?.name || lead.host?.name).filter(Boolean))];
-  const waits = Number.isFinite(step.since) ? `the longest waits ${spanText((Date.now() - step.since) / 1000)}` : "";
-  return el("span", { class: "for-you-meta" }, dotted([places.join(", "), waits]));
-}
-
-/// Inside a step of several the step says what they all ask, so an entry is
-/// headed by what it is about.
-function headNodes(entry, { inside = false, asOf = null } = {}) {
-  const { title } = attentionSubject(entry.lead);
-  const sentence = forYouSentence(entry.lead, entry.hosts);
-  return [
-    el("span", { class: "for-you-sentence", text: inside && title ? title : sentence }),
-    title && !inside ? el("span", { class: "for-you-subject", text: title }) : null,
-    metaNode(entry, asOf),
-  ].filter(Boolean);
-}
-
-/// A closed entry or step: a few words that open it.
-function rowNode(key, children, expanded, onOpen) {
-  const toggle = el("button", { class: "for-you-row", type: "button", "aria-expanded": String(expanded) }, [
-    el("span", {}, children),
-    el("span", { class: `for-you-chevron${expanded ? " down" : ""}`, "aria-hidden": "true" }),
-  ]);
-  toggle.addEventListener("click", onOpen);
-  const node = el("div", { class: "for-you-item" }, [toggle]);
-  node.dataset.key = key;
-  return node;
-}
-
-function closedNode(entry, step) {
-  const node = rowNode(`entry:${entry.key}`, headNodes(entry, { inside: step.entries.length > 1 }), false, () => openStep(step, entry));
-  node.dataset.hash = JSON.stringify(["closed", entry.items]);
-  return node;
-}
-
-function cardNode(entry, step) {
-  const { lead, others } = entry;
-  const nodes = [
-    el("div", { class: "for-you-head" }, headNodes(entry, { inside: step.entries.length > 1 })),
-    ...cardBody(lead, withLink(lead), itemHooksFor(lead)),
-    ...others.map((item) => el("section", { class: "for-you-also" }, [
+function selectedCard(step, key) {
+  const entry = step.entries.find((candidate) => candidate.key === key);
+  const batch = entry == null && step.batch;
+  const title = batch ? stepTitle(step) : forYouSentence(entry.lead, entry.hosts);
+  const content = batch ? groupBody(step.entries.map(({ lead }) => lead), groupHooks) : [
+    ...cardBody(entry.lead, withLink(entry.lead), itemHooksFor(entry.lead)),
+    ...entry.others.map((item) => el("section", { class: "for-you-also" }, [
       el("h3", { class: "for-you-sentence", text: forYouSentence(item) }),
       ...cardBody(item, withLink(item), itemHooksFor(item)),
     ])),
   ];
-  const node = el("section", { class: `for-you-card${step.stops ? " stops" : ""}`, tabindex: "-1", "aria-label": forYouSentence(lead, entry.hosts) }, nodes);
-  node.dataset.key = `entry:${entry.key}`;
-  node.dataset.hash = JSON.stringify(["open", entry.items, redraws, entry.items.some(isNextPressActive)]);
+  const node = el("section", { class: "for-you-card", tabindex: "-1", "aria-label": title }, [
+    el("header", { class: "attention-detail-head for-you-detail-head" }, [
+      el("h3", { class: "attention-detail-kind", text: title }),
+      escCloseButton("Close this request (Esc)", { onClick: closeSelection }),
+    ]),
+    ...content,
+  ]);
+  const items = batch ? step.entries.map(({ lead }) => lead) : entry.items;
+  node.dataset.key = batch ? `batch-card:${step.key}` : `entry-card:${key}`;
+  node.dataset.hash = JSON.stringify([items, redraws, items.some(isNextPressActive)]);
   return node;
-}
-
-/// The entries one press can answer: closed a row, open one card for them all.
-function groupNodes(step, open) {
-  const sentence = startStepSentence(step.entries.length);
-  const head = [el("span", { class: "for-you-sentence", text: sentence }), stepMeta(step)];
-  const items = step.entries.map((entry) => entry.lead);
-  let node;
-  if (open) {
-    node = el("section", { class: "for-you-card", tabindex: "-1", "aria-label": sentence }, [
-      el("div", { class: "for-you-head" }, head),
-      ...groupBody(items, groupHooks),
-    ]);
-    node.dataset.key = `step:${step.key}`;
-  } else node = rowNode(`step:${step.key}`, head, false, () => openStep(step));
-  node.dataset.hash = JSON.stringify([open, items, open && redraws]);
-  return [node];
 }
 
 const groupHooks = {
@@ -712,8 +700,10 @@ const groupHooks = {
     for (const item of started) settled.add(settledKey(item));
     tell({
       head: started.length ? `${plural(started.length, "task")} ${started.length === 1 ? "is" : "are"} in the queue.` : "Nothing started.",
-      text: refused.map(({ item, reason }) => `${item.refs.task_id} did not start: ${reason}`).join(" "),
-      tone: refused.length ? "warn" : "",
+      text: refused.map(({ item, reason, status }) => status
+        ? `${item.refs.task_id}: ${status}`
+        : `${item.refs.task_id} did not start: ${reason}`).join(" "),
+      tone: refused.some(({ status }) => !status) ? "bad" : refused.length && !started.length ? "neutral" : "",
     });
     redraws += 1;
     renderForYou();
@@ -724,22 +714,6 @@ const groupHooks = {
     void refreshAttention();
   },
 };
-
-/// A step of several entries: its head, and once open its entries below it.
-function stepNodes(step) {
-  const open = step.key === openStepKey;
-  if (step.key === START_STEP) return groupNodes(step, open);
-  if (step.entries.length === 1) return [open ? cardNode(step.entries[0], step) : closedNode(step.entries[0], step)];
-  const sentence = step.cause
-    ? attentionCauseSentence(step.cause, step.entries.length)
-    : forYouStepSentence(step.entries[0].lead, step.entries.length);
-  const head = rowNode(`step:${step.key}`, [el("span", { class: "for-you-sentence", text: sentence }), stepMeta(step)], open, () => openStep(step));
-  head.dataset.hash = JSON.stringify([sentence, step.entries.map((entry) => entry.items), open]);
-  if (!open) return [head];
-  const inside = step.entries.map((entry) => (entry.key === openEntryKey ? cardNode(entry, step) : closedNode(entry, step)));
-  for (const node of inside) node.classList.add("inside");
-  return [head, ...inside];
-}
 
 function scopeName(scope) {
   const at = scope.indexOf(":");
@@ -856,14 +830,6 @@ function emptyNode(read, gaps) {
   ]);
 }
 
-/// An entry of a read that is old: its words, with nothing to press.
-function oldNode(entry, asOf) {
-  const node = el("div", { class: "for-you-item for-you-old" }, headNodes(entry, { asOf }));
-  node.dataset.key = `old:${entry.key}`;
-  node.dataset.hash = JSON.stringify(entry.items);
-  return node;
-}
-
 function renderForYouCount(entries, steps = 0, { partly = false, old = false } = {}) {
   const n = entries ? entries.length : 0;
   const count = $("for-you-count");
@@ -916,7 +882,7 @@ export function renderForYou() {
   const entries = entriesOf(read.items.filter((item) => waitsForOperator(item) && !isDismissedClosedItem(item) && !settled.has(settledKey(item))));
   const steps = stepsOf(entries);
   if (read.failure) {
-    nodes.push(...steps.flatMap((step) => step.entries).map((entry) => oldNode(entry, read.receivedAt)), restNode(read));
+    nodes.push(...steps.flatMap((step) => step.entries).map((entry) => oldQueueRow(entry, read.receivedAt)), restNode(read));
     renderForYouCount(entries, steps.length, { old: true });
     syncNodes(body, nodes);
     return;
@@ -925,12 +891,15 @@ export function renderForYou() {
   const gaps = gapsOf(read);
   if (told) nodes.push(toldNode());
   if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(':scope > [data-key="for-you-gaps"]')));
-  if (steps.length) nodes.push(...steps.flatMap(stepNodes));
-  else nodes.push(emptyNode(read, gaps));
+  const frame = steps.length ? body.querySelector(":scope > .for-you-triage") || newQueueFrame() : null;
+  nodes.push(frame || emptyNode(read, gaps));
   nodes.push(restNode(read));
   renderForYouCount(entries, steps.length, { partly: gaps.length > 0 && !read.pending });
   const onCard = Boolean(document.activeElement?.matches?.("#for-you-body .for-you-card"));
   syncNodes(body, nodes);
+  if (frame) drawQueue(frame, steps, {
+    selection, folded: foldedSteps, groupTitle: stepTitle, choose: chooseEntry, fold: foldStep, card: selectedCard,
+  });
   // A card drawn again keeps the focus that a new one took on opening.
   if (onCard) body.querySelector(".for-you-card")?.focus({ preventScroll: true });
 }
@@ -968,11 +937,20 @@ export function wireForYouPanel() {
   window.addEventListener("hashchange", () => {
     setTimeout(() => {
       if ($("for-you-body")?.offsetParent) return;
-      told = openStepKey = openEntryKey = null;
+      told = null;
+      selection = undefined;
       openStepAt = 0;
+      foldedSteps.clear();
       forgetCards();
       forgetGroup();
     });
   });
+  $("for-you-body")?.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !selection) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeSelection();
+  });
+  onQueueLayoutChange(renderForYou);
   onClockZoneChange(renderForYou);
 }

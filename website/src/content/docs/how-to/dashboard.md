@@ -112,9 +112,19 @@ The rail foot shows live load, memory, and disk readings for the host. The top b
 
 It lists only what waits for the operator (`awaits: operator`) — the same choice as `orbit attention --awaits operator` — across the selected host and its registered remote hosts. The page sends `GET /api/attention?workspace=<scope>&awaits=operator`; the endpoint fans the read out to registered remote hosts when configured, with the workspace scope deciding which workspaces each host contributes. In aggregate view, or when it needs the other workspaces on a multi-workspace host, **For you** requests `workspace=all`. With one workspace selected on a multi-workspace host, it reads that workspace first and then reads `all`; on a single-workspace host, it requests the selected workspace ID. Selecting one workspace on a multi-workspace host therefore does not narrow the list to that workspace alone. Items that wait for an agent or are held on purpose stay off the list; the closing line at the foot says how many there are and links to **Attention**. An item from an older Orbit with no `awaits` value counts as waiting for the operator. See [Choose scope and filter](/how-to/attention/#choose-scope-and-filter) for the terminal filter and [what kinds `orbit attention` reports](/how-to/attention/#what-kinds-it-reports).
 
-Work through it from the top. One entry is open as a card, and the others are a few words each: what they ask, the task, the workspace and how long they wait. What stands still comes first, then single decisions, then what one press answers for several. Entries that ask the same are one step. Once you answer an entry, a line says what became of it and the next one opens.
+Work through the list from the top. Each row gives the task title, project, and
+wait. A request without a task shows its question. The labeled pill identifies
+what kind of answer is needed. On a wide screen, the selected request opens
+beside the list. On a narrow screen it opens beneath its row. Choose the row
+again, fold its group, or press Escape to close it. A refresh preserves your
+selection. After an answer removes an entry, the next available one opens.
 
-The open card says why the entry is here. Beside each answer stands what it does and whether you can undo it. An answer that cannot be undone, or that does not say so, asks once more. **Recommended** marks only an answer that Orbit has just checked; an agent's suggestion is named as one below the answers. An answer that Orbit refuses stays on the card with the reason. If somebody else answered first, a line says so and yours changes nothing.
+The open card explains why the entry is here, what each answer does, and
+whether you can undo it. An answer that's final or whose undo is unknown asks
+once more. **Recommended** marks an answer that Orbit has checked. An agent's
+suggestion is labeled separately. If another answer already settled the
+request, or the request was withdrawn, expired, or finished, a neutral line
+reports its state. A failure or an unknown outcome appears as a red alert.
 
 | Entry | What you can do |
 | --- | --- |

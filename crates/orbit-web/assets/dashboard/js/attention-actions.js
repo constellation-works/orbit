@@ -333,7 +333,9 @@ async function pressNext(item, alsoIndex, hooks) {
   try {
     shown = await fetchJson(cardEndpoint.url);
   } catch (error) {
-    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    if (visit.isCurrent()) settle({
+      state: "refused", text: refusalText(error), status: hooks.closedStatus?.(error),
+    });
     return;
   }
   if (!visit.isCurrent()) return;
@@ -356,7 +358,9 @@ async function pressNext(item, alsoIndex, hooks) {
       values: confirmed.values,
     });
   } catch (error) {
-    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    if (visit.isCurrent()) settle({
+      state: "refused", text: refusalText(error), status: hooks.closedStatus?.(error),
+    });
     return;
   }
   if (!visit.isCurrent()) return;
@@ -466,7 +470,7 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
       request: answered,
       text: (answered && actOutcomeNotice(answered)) || `Answered ${request.id} with ${label ? `“${label}”` : `option ${answerId}`}`,
     });
-    return { applied: true };
+    return { applied: true, request: answered };
   } catch (error) {
     if (!visit.isCurrent()) return { applied: false };
     decisionAnswering.delete(key);
@@ -506,7 +510,7 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
         hooks.redrawDetail();
         return { applied: false, refused: true };
       }
-      const line = staleDecisionLine(error, reloaded?.state || "closed");
+      const line = hooks.closedStatus?.(error) || staleDecisionLine(error, reloaded?.state || "closed");
       decisionLoads.set(
         key,
         reloaded ? { state: "loaded", request: reloaded } : { state: "closed", message: line },
@@ -518,7 +522,11 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
       return { applied: false };
     }
     decisionLoads.delete(key);
-    decisionOutcomes.set(key, { state: "refused", answer: answerId, text: refusalText(error), lost: error?.unconfirmed === true });
+    const status = hooks.closedStatus?.(error);
+    decisionOutcomes.set(key, {
+      state: "refused", answer: answerId, text: status || refusalText(error),
+      lost: error?.unconfirmed === true, neutral: Boolean(status),
+    });
     hooks.redrawDetail();
     return { applied: false, refused: true };
   }
@@ -751,11 +759,11 @@ function outcomeNode(key, outcome, hooks) {
     pressOutcomes.delete(key);
     hooks.redrawDetail();
   });
-  const node = el("div", { class: `doctor-outcome ${outcome.state}` }, [
-    el("span", { class: "doctor-outcome-text", text: outcome.text }),
+  const node = el("div", { class: `doctor-outcome ${outcome.status ? "neutral" : outcome.state}` }, [
+    el("span", { class: "doctor-outcome-text", text: outcome.status || outcome.text }),
     dismiss,
   ]);
-  node.setAttribute("role", outcome.state === "refused" ? "alert" : "status");
+  node.setAttribute("role", outcome.state === "refused" && !outcome.status ? "alert" : "status");
   return node;
 }
 

@@ -18,9 +18,9 @@ import {
   rereadDecision,
   submitDecisionAnswer,
 } from './attention-actions.js';
-import { actAnswerEffect, actAnswerLabel, answerIsRefused, answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
+import { actAnswerEffect, actAnswerLabel, actOutcomeNotice, answerIsRefused, answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
 import { approvalCard, forgetDeliveries, mergeCard, mergedCard, startOverChoice } from './for-you-delivery.js';
-import { asSentence, nobodyOnDuty, waitsMerged } from './for-you-words.js';
+import { asSentence, closedAnswerStatus, nobodyOnDuty, waitsMerged } from './for-you-words.js';
 
 // The most characters of a refusal that stand open on a card.
 const LONG_REASON = 240;
@@ -295,14 +295,24 @@ async function answer(item, choice, words, hooks) {
     result = await choice.run(words);
   } catch (error) {
     failed = true;
-    refusals.set(item.id, { text: refusalText(error), lost: error?.unconfirmed === true });
+    const status = closedAnswerStatus(error);
+    refusals.set(item.id, {
+      text: status || refusalText(error),
+      neutral: Boolean(status),
+      lost: error?.unconfirmed === true,
+    });
   }
   sending.delete(item.id);
   if (!visit.isCurrent()) return;
   // The pressed button is switched off now, and would take the focus with it.
   if (failed || result?.refused === true) hooks.redrawDetail({ focus: ".for-you-card" });
   else if (choice.local || result?.applied === false) hooks.redrawDetail();
-  else hooks.answered(item, typeof choice.done === "function" ? choice.done(result) : choice.done, choice.takeBack);
+  else {
+    const done = typeof choice.done === "function" ? choice.done(result) : choice.done;
+    const rows = result?.request?.resolution?.act_apply?.rows;
+    const failedCall = Array.isArray(rows) && rows.some((row) => row.state === "failed" || row.state === "unknown");
+    hooks.answered(item, done, choice.takeBack, failedCall ? actOutcomeNotice(result.request) : null);
+  }
 }
 
 function askNode(item, choice, hooks) {
@@ -359,8 +369,9 @@ function choiceNode(item, choice, hooks) {
 
 /// `lost` is an answer that was sent and got no reply: what it did is not known.
 /// A long reason is written for a terminal, with paths and commands, and folds.
-function refusalNode({ text, lost, label }, key) {
-  if (lost) return el("div", { class: "for-you-told bad", role: "alert" }, [el("p", { text })]);
+function refusalNode({ text, lost, neutral, unconfirmed, label }, key) {
+  if (neutral) return el("div", { class: "for-you-told neutral", role: "status" }, [el("p", { text })]);
+  if (lost || unconfirmed) return el("div", { class: "for-you-told bad", role: "alert" }, [el("p", { text })]);
   const reason = asSentence(text.replace(/^Refused( \([^)]*\))?: /, "").replace(/ Nothing was changed\./, ""));
   const head = el("b", { text: label ? `“${label}” was refused. Nothing changed.` : "Nothing changed." });
   return el("div", { class: "for-you-told bad", role: "alert" }, reason.length > LONG_REASON
