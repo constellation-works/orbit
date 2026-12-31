@@ -18,6 +18,7 @@ import {
   el, syncNodes, fetchJson, getWindow, setWindow, persistScopeToUrl, syncWindowSelectors,
   notifyScopeChange, wireWindowSelector, requestPanel, getWorkspaceRevision,
   onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDateTime, formatClock, getClockZone,
+  onClockZoneChange, zoneName,
   DASHBOARD_WINDOWS, pinnedInfoHint, forgetPanelReadTime, readFailureCause,
 } from './common.js';
 import { linePath, svg } from './sparkline.js';
@@ -205,6 +206,22 @@ onWorkspaceChange(() => {
   clearMetrics();
 });
 
+// The note names the zone the hourly axis reads on: the dashboard clock,
+// UTC unless Local is selected. Buckets of 6h and wider stay on UTC
+// boundaries either way, so that clause never changes.
+function syncMetricsTimesNote() {
+  const note = $("metrics-times-note");
+  if (!note) return;
+  note.textContent = getClockZone() === "utc"
+    ? "times in UTC; 6h and wider buckets in UTC"
+    : `times in your time zone (${zoneName()}); 6h and wider buckets in UTC`;
+}
+
+onClockZoneChange(() => {
+  syncMetricsTimesNote();
+  rerender();
+});
+
 function windowKey(payload) {
   return payload && payload.window ? payload.window.key : null;
 }
@@ -217,6 +234,7 @@ function checkedTrendWindow(payload, selectedWindow, key) {
 export function renderMetrics() {
   const body = $("metrics-body");
   if (!body) return;
+  syncMetricsTimesNote();
   if (isAggregateView()) {
     placeholdMetricsAggregate();
     return;
