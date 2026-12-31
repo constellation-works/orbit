@@ -47,8 +47,8 @@ fn rendered_agent_relays_put_kind_and_run_in_first_60_characters() {
                     "assistant",
                 ),
                 ("plain agent diagnostic", "stderr", "agent stderr"),
-                ("{incomplete", "stdout", "agent stdout"),
-                (r#"{"type":false}"#, "stdout", "agent stdout"),
+                ("{incomplete", "stdout", "agent output"),
+                (r#"{"type":false}"#, "stdout", "agent output"),
             ] {
                 let target = "orbit_engine::activity_job::cli_runner::supervisor";
                 let rendered = snapshot_render(
@@ -83,8 +83,8 @@ fn rendered_agent_relays_put_kind_and_run_in_first_60_characters() {
                 );
                 assert_eq!(
                     text.contains("line="),
-                    kind.starts_with("agent "),
-                    "a structured relay must not echo its provider JSON, and a line without a kind is its own summary: {text}"
+                    stream == "stderr",
+                    "only a stderr relay keeps its line text; a stdout relay never echoes its provider JSON: {text}"
                 );
                 assert_eq!(rendered.agent_stdout, stream == "stdout");
                 assert_eq!(
