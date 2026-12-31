@@ -938,6 +938,62 @@ fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
     }
 }
 
+/// `orbit config keys` on an 80-column terminal: the widest KEY and TYPE in
+/// the catalog overflow 80 together, so the flexible DESCRIPTION/ALLOWED
+/// and the optional TYPE/SECTION hide by name while every KEY stays whole.
+#[cfg(unix)]
+#[test]
+fn config_keys_fit_an_80_column_terminal() {
+    fn strip_ansi(line: &str) -> String {
+        let mut out = String::new();
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                for next in chars.by_ref() {
+                    if next == 'm' {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    let workspace = workspace();
+    let plain = stdout_of(&workspace, "config keys --format plain --header");
+    let longest_key = plain
+        .lines()
+        .map(|line| tabbed(line)[0])
+        .max_by_key(|key| key.chars().count())
+        .expect("config keys plain output has a header row")
+        .to_string();
+
+    let (stdout, stderr) = terminal(&workspace, "config keys", "80");
+    for line in stdout.lines() {
+        let visible = strip_ansi(line);
+        assert!(
+            visible.chars().count() <= 80,
+            "config keys:80: line wider than the terminal: {visible:?}"
+        );
+    }
+    assert_has("config keys:80", &stdout, &[&longest_key]);
+    let notice = collapsed(&stderr);
+    assert_has(
+        "config keys:80",
+        &notice,
+        &[
+            "columns hidden to fit the terminal:",
+            "ALLOWED",
+            "DESCRIPTION",
+            "SECTION",
+            "TYPE",
+        ],
+    );
+    assert_lacks("config keys:80", &notice, &["wider than the terminal"]);
+}
+
 /// Narrow terminals drop per-term counts (then interval and crews) from
 /// `orbit agent scorecard` while keeping every row's model and effort intact
 /// and distinguishable; plain, JSON and NDJSON retain the full payload.

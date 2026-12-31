@@ -70,14 +70,16 @@ impl RoutineListArgs {
         });
 
         // `orbit routine show <name>` prints a routine's full definition.
+        // ORIGIN, NEXT DUE and LAST FIRE are optional under width pressure;
+        // NAME, ENABLED and PAUSED stay whole.
         let mut table = Table::new(vec![
             Column::new("NAME").fixed(),
             Column::new("SOURCE"),
-            Column::new("ORIGIN").fixed(),
+            Column::new("ORIGIN").fixed().optional(),
             Column::new("ENABLED").fixed(),
             Column::new("PAUSED").fixed(),
-            Column::new("NEXT DUE").fixed(),
-            Column::new("LAST FIRE").fixed(),
+            Column::new("NEXT DUE").fixed().optional(),
+            Column::new("LAST FIRE").fixed().optional(),
         ])
         .empty_message(match workspace_selector {
             Some(selector) => format!("no routines found in workspace '{selector}'"),

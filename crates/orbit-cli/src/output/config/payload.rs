@@ -163,10 +163,11 @@ pub(crate) fn set_requested_payload(
 pub(crate) fn keys_payload(catalog: &ConfigKeyCatalog) -> Payload {
     let document = catalog.json(ConfigKeysProfile::Cli).clone();
     let keys = document["keys"].as_array().cloned().unwrap_or_default();
+    // TYPE and SECTION are optional under width pressure; KEY stays whole.
     let mut table = Table::new(vec![
         Column::new("KEY").fixed(),
-        Column::new("TYPE").fixed(),
-        Column::new("SECTION").fixed(),
+        Column::new("TYPE").fixed().optional(),
+        Column::new("SECTION").fixed().optional(),
         Column::new("DESCRIPTION"),
         Column::new("ALLOWED"),
     ])

@@ -48,14 +48,17 @@ impl ExecuteCore for RunSettlementsArgs {
         let doc = json!({ "settlements": settlements });
 
         use crate::output::common::table::{Column, Table};
+        // SETTLED_AT, MACHINE, EVIDENCE and CLASS are optional under width
+        // pressure (hidden rightmost first, named on stderr); TASK, LEAF_RUN
+        // and KIND stay whole.
         let mut table = Table::new(vec![
-            Column::new("SETTLED_AT").fixed(),
+            Column::new("SETTLED_AT").fixed().optional(),
             Column::new("TASK").fixed(),
-            Column::new("MACHINE").fixed(),
+            Column::new("MACHINE").fixed().optional(),
             Column::new("LEAF_RUN").fixed(),
             Column::new("KIND").fixed(),
-            Column::new("EVIDENCE").fixed(),
-            Column::new("CLASS").fixed(),
+            Column::new("EVIDENCE").fixed().optional(),
+            Column::new("CLASS").fixed().optional(),
             Column::new("REASON"),
         ])
         .empty_message("no claimed-leaf settlements recorded");
