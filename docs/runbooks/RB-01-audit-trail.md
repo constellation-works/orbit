@@ -121,7 +121,7 @@ Keep these distinctions in mind when correlating older and newer fields:
 
 - Legacy `host` is always the executing process's hostname, never the caller's.
 - `session_id` is unchanged, and `job_run_id` remains the canonical run correlation.
-- `origin_session_id` groups MCP calls, per-call `trace_id` identifies one call, and `mcp_call_id` is the compatibility ID federated routed calls may carry.
+- `origin_session_id` groups MCP calls, and `trace_id` correlates audit rows. Identify a tool call by its `execution_id`, which linked authorization rows record as `dispatch_execution_id`. Federated routed calls may also carry the compatibility `mcp_call_id`.
 - Standalone agent MCP rows carry `role` `unverified` and `local` transport.
 - A default MCP session holds only the `agent` capability; starting the server with `--operator` also grants `operator`.
 - Trusted managed-envelope identity may replace `unverified`; client JSON may not.
