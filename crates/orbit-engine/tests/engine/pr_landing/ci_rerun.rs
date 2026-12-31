@@ -234,6 +234,16 @@ impl_test_host! {
         ) -> Res<orbit_types::workflow::CiRerunAdmission> {
             ReviewGate::admit_ci_rerun(self.inner, tasks, handoff, plan, now_ms)
         }
+
+        fn claim_ci_rerun_second_send(
+            &self,
+            tasks: &[String],
+            handoff: Option<&str>,
+            plan: &CiRerunPlan,
+            now_ms: u64,
+        ) -> Res<bool> {
+            ReviewGate::claim_ci_rerun_second_send(self.inner, tasks, handoff, plan, now_ms)
+        }
     }
 }
 

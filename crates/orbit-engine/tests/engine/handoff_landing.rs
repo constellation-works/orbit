@@ -488,6 +488,7 @@ struct ForgeState {
     log_timeouts: HashMap<u64, u64>,
     after_rerun: Option<FakeJob>,
     rerun_replies: VecDeque<Result<(), String>>,
+    fail_second_rerun_history: bool,
     rerun_plan_error: Option<&'static str>,
     queued_rerun: bool,
     after_update: Option<FakeJob>,
@@ -1145,6 +1146,27 @@ impl_test_host! {
             Ok(d)
         }
 
+        fn claim_ci_rerun_second_send(
+            &self,
+            _: &[String],
+            _: Option<&str>,
+            plan: &CiRerunPlan,
+            now_ms: u64,
+        ) -> Result<bool, OrbitError> {
+            let mut history = self.history.lock().unwrap();
+            if !orbit_types::workflow::ci_rerun_second_send_available(&history, plan) {
+                return Ok(false);
+            }
+            let at = chrono::DateTime::from_timestamp_millis(now_ms as i64).unwrap();
+            let note = orbit_types::workflow::ci_rerun_second_send_note(plan).unwrap();
+            history.push(
+                TaskHistoryEntry::new(
+                    at, "owner", orbit_types::workflow::CI_CHECK_RERUN_SECOND_SEND_EVENT,
+                ).with_note(Some(note)),
+            );
+            Ok(true)
+        }
+
         fn admit_handoff_base_update(
             &self,
             _: &str,
@@ -1233,6 +1255,12 @@ impl_test_host! {
             if id != self.context.handoff_id || !allowed {
                 let msg = "current handoff claim does not authorize this history event";
                 return Err(OrbitError::InvalidInput(msg.into()));
+            }
+            if ev == "ci_check_rerun_send_failed"
+                && serde_json::from_str::<Value>(note).unwrap()["attempt"] == 2
+                && std::mem::take(&mut self.state.lock().unwrap().fail_second_rerun_history)
+            {
+                return Err(OrbitError::Execution("simulated crash before history write".into()));
             }
             self.push_history(history_row("system", ev, Some(note.into())));
             Ok(())
@@ -3117,6 +3145,9 @@ fn untouched_failure_reruns_once_after_fresh_base_pass() {
                     "waiting for a requested CI rerun after 45s",
                     "CI retry was reserved",
                     "observing without resending",
+                    "GitHub",
+                    "start the failed jobs again",
+                    "then retry the landing",
                 ],
                 _ => &["classified `candidate`", "returns the task to the backlog"],
             };
@@ -6049,7 +6080,7 @@ fn an_unattributed_classification_failed_rerun_recovers_under_same_reservation()
                 "run 1",
                 "attempt 1",
                 "unknown outcome",
-                "before retrying",
+                "then retry the landing",
                 "may have started",
                 "next step",
                 "gh run rerun second failure",
@@ -6228,6 +6259,62 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
         assert_recorded_failure(&forge, &[1, 2], label);
     }
 
+    // The provider adapter can refuse before running gh. The recorded errors
+    // must never be described as two requests known to have been sent.
+    {
+        let label = "pre_send_refusals";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies
+                .push_back(Err("CI retry authorization changed before send".into()));
+            s.rerun_replies
+                .push_back(Err("CI retry authorization changed before send".into()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let (outcome, _) = land_with_logical_clock(&forge, 300, 15, |_| {});
+        outcome.expect_err(label);
+        let reason = forge.stop_reason();
+        assert_contains(
+            &reason,
+            &["attempts to send", "refusal may have prevented a request"],
+            label,
+        );
+        assert!(!reason.contains("after 2 requests"), "{reason}");
+    }
+
+    // A process loss after the second call but before its outcome is durable
+    // must leave the pre-send claim in place across a new landing.
+    {
+        let label = "crash_after_second_send";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.fail_second_rerun_history = true;
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let (first, _) = land_with_logical_clock(&forge, 300, 15, |_| {});
+        first.expect_err(label);
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        assert_eq!(forge.history_count("ci_check_rerun_send_failed"), 1);
+        assert_eq!(forge.history_count("ci_check_rerun_second_send"), 1);
+        let (resumed, _) = land_with_logical_clock(&forge, 300, 15, |_| {});
+        resumed.expect_err(label);
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        assert_contains(
+            &forge.stop_reason(),
+            &[
+                "unknown outcome",
+                "GitHub",
+                "start the failed jobs again",
+                "then retry the landing",
+            ],
+            label,
+        );
+    }
+
     // Two unanswered requests remain unknown after the observation window.
     {
         let label = "two_failed_rerun_requests_stop_unknown_after_observation";
@@ -6270,7 +6357,7 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
                 "run 1",
                 "attempt 1",
                 "unknown outcome",
-                "before retrying",
+                "then retry the landing",
                 "may have started",
                 "next step",
                 "gh run rerun second failure",
@@ -6289,5 +6376,16 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
             !err.to_string().to_ascii_lowercase().contains("base"),
             "{label}: error must not mention the base: {err}"
         );
+        // Follow the operator guidance: GitHub starts a new attempt, which
+        // passes before the landing is retried.
+        forge.with_state(|s| {
+            let mut manually_rerun = passed(1, 12);
+            manually_rerun.run_attempt = 2;
+            manually_rerun.event = "pull_request";
+            s.job_times.insert(12, (at("14:02"), at("14:03")));
+            s.jobs.insert(head.clone(), manually_rerun);
+        });
+        assert_landed(land_now(&forge), "manual GitHub rerun then retry landing");
+        forge.assert_sent("ci.rerun_failed", 2, label);
     }
 }
