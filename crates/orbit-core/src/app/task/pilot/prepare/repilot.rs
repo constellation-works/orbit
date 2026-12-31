@@ -143,7 +143,7 @@ pub(super) fn left_automatic_selection(
 /// current requirements:
 /// automatic discovery reselects such a task for a fresh pilot instead of
 /// leaving it held for an operator repilot. A backlog task whose kept
-/// publication `published_resume` accepts is not selected for stale
+/// publication its next run would still adopt is not selected for stale
 /// feasibility rules alone, so automatic pilots do not rewrite selectors or
 /// crew and break its preserved digest. A failed repilot is the newest
 /// `task_pilot_unresolved` record after the latest apply; it keeps the task
@@ -188,7 +188,7 @@ pub(super) fn stale_repilot_candidate(
     let feasibility_stale = if feasibility_rules_current(&audit) {
         false
     } else if task.status == TaskStatus::Backlog && task.job_run_id.is_some() {
-        match TaskJob(runtime).has_published_resume(&task) {
+        match TaskJob(runtime).has_kept_publication(&task) {
             Ok(true) => false,
             Ok(false) => true,
             Err(error) => {

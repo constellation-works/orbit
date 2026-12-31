@@ -140,7 +140,7 @@ impl RefusedRecovery<'_> {
 }
 
 /// Whether `state` records a `[BLOCKED]` pull request from `pr_failure_handoff`.
-fn blocked_handoff_pull_request(state: &PipelineState) -> bool {
+pub(super) fn blocked_handoff_pull_request(state: &PipelineState) -> bool {
     state
         .failure_activity_checkpoint
         .as_ref()

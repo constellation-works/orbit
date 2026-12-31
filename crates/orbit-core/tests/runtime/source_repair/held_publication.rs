@@ -227,7 +227,7 @@ fn operator_resume_delivery_refusal(f: &Fixture) -> String {
 /// after a transient `upgrade_pending`) published a `[BLOCKED]` pull request
 /// through `pr_failure_handoff` with an authentic binding receipt.
 fn unsettled_handoff_fixture() -> Fixture {
-    let mut f = Fixture::handoff();
+    let mut f = Fixture::handoff(false);
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(

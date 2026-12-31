@@ -106,6 +106,11 @@ except for a backlog task with a kept publication and no unresolved failed
 pilot (so automatic pilots do not rewrite its selectors or crew and break PR
 adoption; explicit operator re-pilots still run).
 
+Kept means a requeue preserved a final-recovery publication or a
+failure-handoff `[BLOCKED]` pull request that the next run would still adopt; a
+discarded candidate, or a task change adoption refuses, ends the exception. An
+unreadable record keeps the hold and withholds the automatic pilot.
+
 Routine preparation, scheduled discovery and an `--approve-proposed` drain
 queue a fresh pilot automatically for that stale receipt when no live claim
 holds the task, unless an authorized operator skips pilot admission with

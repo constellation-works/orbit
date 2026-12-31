@@ -122,8 +122,9 @@ pub(crate) trait TaskRunReadPort {
         publisher: Option<&str>,
     ) -> Result<Option<blake3::Hash>, OrbitError>;
 
-    /// Whether `published_resume` accepts `task`'s preserved publication.
-    fn has_published_resume(&self, task: &Task) -> Result<bool, OrbitError>;
+    /// Whether `task`'s next run would still adopt a kept publication,
+    /// failure-handoff ones included.
+    fn has_kept_publication(&self, task: &Task) -> Result<bool, OrbitError>;
 
     /// Read the run data for a dashboard task page without per-row queries.
     fn task_page_run_reads(&self, rows: &[TaskRow]) -> Result<TaskPageRunReads, OrbitError>;

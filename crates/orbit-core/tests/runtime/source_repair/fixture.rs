@@ -187,6 +187,19 @@ impl Fixture {
         )
     }
 
+    /// `drained` takes the PR-mode, assessed shape of [`Self::drained`].
+    pub(super) fn handoff(drained: bool) -> Self {
+        Self::build_shaped(
+            "before-landing",
+            false,
+            "17",
+            Vec::new(),
+            "test ! -f qa-inventory.txt || test -f qa-fixed.txt",
+            drained,
+            ConfigExtra::default(),
+        )
+    }
+
     /// A workspace whose medium complexity pool holds a Claude crew and a
     /// Codex crew, for a scenario that gates the Claude provider.
     pub(super) fn with_medium_pool() -> Self {
@@ -256,16 +269,6 @@ impl Fixture {
             "true",
             true,
             ConfigExtra::default(),
-        )
-    }
-
-    pub(super) fn handoff() -> Self {
-        Self::build_with_command(
-            "before-landing",
-            false,
-            "17",
-            Vec::new(),
-            "test ! -f qa-inventory.txt || test -f qa-fixed.txt",
         )
     }
 

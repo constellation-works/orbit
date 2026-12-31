@@ -274,15 +274,20 @@ pub(super) fn escalated_handoff_fixture_with(
     infra: Option<orbit_types::workflow::TransientInfrastructure>,
     mid_handoff: &dyn Fn(&Fixture),
 ) -> (Fixture, String) {
-    escalated_handoff(reviewer, infra, mid_handoff, false, false)
+    escalated_handoff(reviewer, infra, mid_handoff, false, false, false)
+}
+
+/// [`escalated_handoff_fixture`] in a PR-mode workspace the drain admits.
+pub(super) fn drained_handoff_fixture() -> (Fixture, String) {
+    escalated_handoff(None, None, &|_| {}, false, false, true)
 }
 
 pub(super) fn failed_sync_handoff_fixture() -> (Fixture, String) {
-    escalated_handoff(None, None, &|_| {}, true, false)
+    escalated_handoff(None, None, &|_| {}, true, false, false)
 }
 
 pub(super) fn advanced_base_handoff_fixture() -> (Fixture, String) {
-    escalated_handoff(None, None, &|_| {}, false, true)
+    escalated_handoff(None, None, &|_| {}, false, true, false)
 }
 
 fn escalated_handoff(
@@ -291,11 +296,12 @@ fn escalated_handoff(
     mid_handoff: &dyn Fn(&Fixture),
     fail_sync: bool,
     advance_base: bool,
+    drained: bool,
 ) -> (Fixture, String) {
     let mut f = if reviewer.is_some() || fail_sync {
         Fixture::with_policy("before-pr")
     } else {
-        Fixture::handoff()
+        Fixture::handoff(drained)
     };
     if infra.is_some() {
         f.enable_final_recovery();

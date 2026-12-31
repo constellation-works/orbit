@@ -502,8 +502,8 @@ fn feasibility_rules_hold(
     {
         return Ok(None);
     }
-    // While `published_resume` accepts a backlog task's kept publication and
-    // no failed repilot is unresolved, stale feasibility rules alone do not
+    // While a backlog task's next run would still adopt its kept publication
+    // and no failed repilot is unresolved, stale feasibility rules alone do not
     // hold dispatch: repiloting it would rewrite selectors or crew and break
     // the preserved publication's digest. Unreadable publication records fail
     // closed and keep the hold.
@@ -511,7 +511,7 @@ fn feasibility_rules_hold(
         && task.job_run_id.is_some()
         && !pilot_repilot_unresolved(&history()?)
     {
-        match TaskJob(rt).has_published_resume(task) {
+        match TaskJob(rt).has_kept_publication(task) {
             Ok(true) => return Ok(None),
             Ok(false) => {}
             Err(error) => {
