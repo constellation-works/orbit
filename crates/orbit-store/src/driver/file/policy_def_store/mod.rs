@@ -86,18 +86,18 @@ impl PolicyDefDirs {
         Self::single_with_scope(root, true)
     }
 
-    fn single_with_scope(root: PathBuf, host_policy: bool) -> Self {
-        Self {
-            primary: PolicyDefDir { root, host_policy },
-            global: None,
-        }
-    }
-
     /// Policy definitions in `workspace`, layered over those in `global`.
     pub(crate) fn layered(workspace: PolicyDefDir, global: PolicyDefDir) -> Self {
         Self {
             primary: workspace,
             global: Some(global),
+        }
+    }
+
+    fn single_with_scope(root: PathBuf, host_policy: bool) -> Self {
+        Self {
+            primary: PolicyDefDir { root, host_policy },
+            global: None,
         }
     }
 }

@@ -7,10 +7,10 @@ use orbit_common::fs::path::find_in_colon_path;
 use orbit_common::security::child_env::env_pair;
 use orbit_common::tracing;
 use orbit_types::policy::{FsOperation, LEGACY_DOTENV_SIDECAR_GLOB, UNRESTRICTED_FS_PROFILE};
-
-use crate::ToolContext;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use crate::ToolContext;
 
 const DOCS_RELATIVE: &str = "share/doc/rust/html/core/macro.env.html";
 
