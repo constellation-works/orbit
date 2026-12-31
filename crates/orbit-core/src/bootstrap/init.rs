@@ -20,6 +20,7 @@ use crate::app::workspace::{
 use crate::bootstrap::activity::seed_default_activities;
 use crate::bootstrap::global_defaults::{
     global_defaults_are_current, record_global_defaults_reconciled,
+    record_global_defaults_reconciled_at,
 };
 use crate::bootstrap::policy::seed_default_policies;
 use crate::runtime::resolve_global_root;
@@ -99,6 +100,25 @@ pub struct InitOptions {
     /// policy and config keys are written into the workspace config before its
     /// defaults are reconciled, so the policy governs this very seed.
     pub workspace_preset: Option<WorkspacePreset>,
+}
+
+struct SwappedItem {
+    live: PathBuf,
+    backup: PathBuf,
+    had_live: bool,
+    installed_stage: bool,
+}
+
+#[cfg(feature = "test-support")]
+type RenameFn = Box<dyn FnMut(&Path, &Path) -> std::io::Result<()>>;
+
+#[cfg(feature = "test-support")]
+type MkdirFn = Box<dyn FnMut(&Path) -> std::io::Result<()>>;
+
+#[cfg(feature = "test-support")]
+pub struct SwapFaults {
+    pub rename: RenameFn,
+    pub mkdir: MkdirFn,
 }
 
 struct SeededGlobalDefaults {
@@ -261,7 +281,7 @@ pub fn init_workspace_at_root(
     if options.global_only && options.wipe_all {
         return wipe_and_seed_global_root(env, &orbit_root, &init_target, &options);
     }
-    if options.global_only && options.force && orbit_root.exists() {
+    if options.global_only && options.force && fs::symlink_metadata(&orbit_root).is_ok() {
         return reset_global_defaults_atomically(env, &orbit_root, &init_target, &options);
     }
     let claim = claim_root(&orbit_root);
@@ -638,12 +658,14 @@ pub fn allocated_task_prefix(global_root: &Path) -> Result<Option<(String, u32)>
 
 /// Atomically reset only shipped defaults in an existing global Orbit root.
 ///
-/// 1. Preflight writability of `orbit_root`, every replaced default tree, and
-///    readability/TOML validity of `config.toml` (extracting `[machine]`).
+/// 1. Reject symlinks at `orbit_root`, `resources`, and every ancestor/target
+///    component of the replaced paths; preflight writability and TOML validity
+///    of `config.toml` (extracting `[machine]`).
 /// 2. Seed all replacement defaults into a private staging directory under
 ///    `orbit_root`, rendering skill paths against the live `orbit_root`.
 /// 3. Swap each default path with a backup directory, rolling back every
-///    completed rename in reverse order if any move fails.
+///    completed rename in reverse order on ANY error and preserving the backup
+///    directory on disk if rollback fails.
 /// 4. Update the global-defaults stamp and client skill links only after the
 ///    swap succeeds.
 fn reset_global_defaults_atomically(
@@ -653,14 +675,22 @@ fn reset_global_defaults_atomically(
     options: &InitOptions,
 ) -> Result<InitResult, OrbitError> {
     let _ = env;
+    reject_symlink_path(orbit_root, "global Orbit root")?;
     preflight_writable_dir(orbit_root, "global Orbit root")?;
+
+    let mut swap_paths: Vec<&str> = GLOBAL_DEFAULT_DIRS.to_vec();
+    swap_paths.push("resources/.orbit-global-defaults.json");
+    swap_paths.push("config.toml");
+    for rel in &swap_paths {
+        reject_symlink_ancestors_under(orbit_root, rel)?;
+    }
     let resources_dir = orbit_root.join("resources");
-    if resources_dir.exists() {
+    if fs::symlink_metadata(&resources_dir).is_ok() {
         preflight_writable_dir(&resources_dir, "resources directory")?;
     }
     for rel in GLOBAL_DEFAULT_DIRS {
         let target = orbit_root.join(rel);
-        if target.exists() {
+        if fs::symlink_metadata(&target).is_ok() {
             preflight_writable_tree(&target)?;
         }
     }
@@ -676,26 +706,45 @@ fn reset_global_defaults_atomically(
         preserved_machine.as_deref(),
         true,
     )?;
+    record_global_defaults_reconciled_at(stage_dir.path(), orbit_root)?;
 
-    let mut swap_paths: Vec<&str> = GLOBAL_DEFAULT_DIRS.to_vec();
-    swap_paths.push("config.toml");
     ensure_parent_dirs_for_swap(orbit_root, &swap_paths)?;
-    swap_paths_with_rollback(orbit_root, stage_dir.path(), backup_dir.path(), &swap_paths)?;
+    let (backup_dir, swapped) = swap_paths_with_rollback_keep_backup(
+        orbit_root,
+        stage_dir.path(),
+        backup_dir,
+        &swap_paths,
+    )?;
 
-    let claim = claim_root(orbit_root);
-    ignore_denied_implicit_bootstrap_write("product marker", orbit_root, claim)?;
-    let stamp = record_global_defaults_reconciled(orbit_root);
-    ignore_denied_implicit_bootstrap_write("global defaults stamp", orbit_root, stamp)?;
-
-    let mut created_skills_symlink = false;
-    if options.link_global_skills {
-        let skill_ids = default_skill_ids();
-        let skills_root = global_skills_dir(orbit_root);
-        for skills_links_root in &init_target.skills_links_roots {
-            created_skills_symlink |=
-                ensure_skill_links(&skills_root, &skill_ids, skills_links_root, true)?;
+    let post_swap: Result<bool, OrbitError> = (|| {
+        let claim = claim_root(orbit_root);
+        ignore_denied_implicit_bootstrap_write("product marker", orbit_root, claim)?;
+        let mut created_skills_symlink = false;
+        if options.link_global_skills {
+            let skill_ids = default_skill_ids();
+            let skills_root = global_skills_dir(orbit_root);
+            for skills_links_root in &init_target.skills_links_roots {
+                created_skills_symlink |=
+                    ensure_skill_links(&skills_root, &skill_ids, skills_links_root, true)?;
+            }
         }
-    }
+        Ok(created_skills_symlink)
+    })();
+    let created_skills_symlink = match post_swap {
+        Ok(created) => {
+            drop(backup_dir);
+            created
+        }
+        Err(error) => {
+            return Err(rollback_with_preserved_backup(
+                &swapped,
+                backup_dir,
+                format!("post-swap step during `orbit init --force` failed: {error}"),
+                |src, dst| fs::rename(src, dst),
+                remove_path_if_exists,
+            ));
+        }
+    };
 
     Ok(InitResult {
         refreshed_skill_files: seeded.refreshed_skill_files,
@@ -729,7 +778,8 @@ fn wipe_and_seed_global_root(
             orbit_root.display()
         ))
     })?;
-    if orbit_root.exists() {
+    if fs::symlink_metadata(orbit_root).is_ok() {
+        reject_symlink_path(orbit_root, "global Orbit root")?;
         preflight_writable_dir(parent, "parent of global Orbit root")?;
         preflight_writable_tree(orbit_root)?;
     } else {
@@ -747,9 +797,10 @@ fn wipe_and_seed_global_root(
         None,
         true,
     )?;
+    record_global_defaults_reconciled_at(stage_dir.path(), orbit_root)?;
 
     let stage_path = stage_dir.keep();
-    let backup_path = if orbit_root.exists() {
+    let backup_path = if fs::symlink_metadata(orbit_root).is_ok() {
         let backup = create_private_tempdir_in(parent, ".orbit-wipe-backup-")?;
         let backup_path = backup.keep();
         let _ = fs::remove_dir(&backup_path);
@@ -774,8 +825,8 @@ fn wipe_and_seed_global_root(
         {
             let _ = remove_path_if_exists(&stage_path);
             return Err(OrbitError::Io(format!(
-                "swap wiped global Orbit root into '{}' failed ({error}) and rollback from '{}' \
-                 failed ({restore_err})",
+                "swap wiped global Orbit root into '{}' failed ({error}); rollback failed and \
+                 previous root is preserved at '{}' ({restore_err})",
                 orbit_root.display(),
                 backup_path.display()
             )));
@@ -790,6 +841,58 @@ fn wipe_and_seed_global_root(
         ));
     }
 
+    // Keep `backup_path` alive across every remaining fallible step (skill
+    // links), rolling back on error instead of deleting the previous root.
+    let links_result: Result<bool, OrbitError> = (|| {
+        let mut created_skills_symlink = false;
+        if options.link_global_skills {
+            let skill_ids = default_skill_ids();
+            let skills_root = global_skills_dir(orbit_root);
+            for skills_links_root in &init_target.skills_links_roots {
+                created_skills_symlink |=
+                    ensure_skill_links(&skills_root, &skill_ids, skills_links_root, true)?;
+            }
+        }
+        Ok(created_skills_symlink)
+    })();
+    let created_skills_symlink = match links_result {
+        Ok(created) => created,
+        Err(error) => {
+            let mut rollback_failures = Vec::new();
+            if let Err(rm_err) = remove_path_if_exists(orbit_root) {
+                rollback_failures.push(format!(
+                    "remove staged root '{}': {rm_err}",
+                    orbit_root.display()
+                ));
+            }
+            if let Some(backup_path) = &backup_path {
+                if let Err(restore_err) = fs::rename(backup_path, orbit_root) {
+                    rollback_failures.push(format!(
+                        "restore '{}' from '{}': {restore_err}",
+                        orbit_root.display(),
+                        backup_path.display()
+                    ));
+                }
+                if !rollback_failures.is_empty() {
+                    return Err(OrbitError::Io(format!(
+                        "link global skills after `--wipe-all` failed ({error}); rollback failed \
+                         and previous root is preserved at '{}' (failures: {})",
+                        backup_path.display(),
+                        rollback_failures.join("; ")
+                    )));
+                }
+            } else if !rollback_failures.is_empty() {
+                return Err(OrbitError::Io(format!(
+                    "link global skills after `--wipe-all` failed ({error}); cleanup failed ({})",
+                    rollback_failures.join("; ")
+                )));
+            }
+            return Err(OrbitError::Io(format!(
+                "link global skills after `--wipe-all` failed ({error}) (previous root restored)"
+            )));
+        }
+    };
+
     let mut warnings = seeded.managed_asset_warnings;
     if let Some(backup_path) = backup_path
         && let Err(error) = remove_path_if_exists(&backup_path)
@@ -798,19 +901,6 @@ fn wipe_and_seed_global_root(
             "previous global Orbit root backup at '{}' could not be removed completely: {error}",
             backup_path.display()
         ));
-    }
-
-    let stamp = record_global_defaults_reconciled(orbit_root);
-    ignore_denied_implicit_bootstrap_write("global defaults stamp", orbit_root, stamp)?;
-
-    let mut created_skills_symlink = false;
-    if options.link_global_skills {
-        let skill_ids = default_skill_ids();
-        let skills_root = global_skills_dir(orbit_root);
-        for skills_links_root in &init_target.skills_links_roots {
-            created_skills_symlink |=
-                ensure_skill_links(&skills_root, &skill_ids, skills_links_root, true)?;
-        }
     }
 
     Ok(InitResult {
@@ -904,9 +994,10 @@ fn create_private_tempdir_in(parent: &Path, prefix: &str) -> Result<tempfile::Te
 }
 
 fn preflight_and_extract_machine_table(config_path: &Path) -> Result<Option<String>, OrbitError> {
-    if !config_path.exists() {
+    if fs::symlink_metadata(config_path).is_err() {
         return Ok(None);
     }
+    reject_symlink_path(config_path, "config.toml")?;
     preflight_writable_file(config_path, "config.toml")?;
     let raw = fs::read_to_string(config_path).map_err(|error| {
         OrbitError::io_with_context(
@@ -938,11 +1029,60 @@ fn preflight_and_extract_machine_table(config_path: &Path) -> Result<Option<Stri
     Ok(Some(rendered))
 }
 
+fn reject_symlink_path(path: &Path, label: &str) -> Result<(), OrbitError> {
+    let meta = fs::symlink_metadata(path).map_err(|error| {
+        OrbitError::io_with_context(
+            &error,
+            format!(
+                "cannot reset defaults: inspect {label} '{}': {error}",
+                path.display()
+            ),
+        )
+    })?;
+    if meta.file_type().is_symlink() {
+        return Err(OrbitError::InvalidInput(format!(
+            "cannot reset defaults: {label} '{}' is a symlink; refusing to traverse symlinks",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Reject any symlink component strictly under `base` along `rel` (both
+/// intermediate ancestors and the leaf itself). Missing tail components stop
+/// inspection cleanly.
+fn reject_symlink_ancestors_under(base: &Path, rel: &str) -> Result<(), OrbitError> {
+    let mut current = base.to_path_buf();
+    for component in Path::new(rel).components() {
+        current.push(component);
+        let meta = match fs::symlink_metadata(&current) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(OrbitError::io_with_context(
+                    &error,
+                    format!(
+                        "cannot reset defaults: inspect '{}': {error}",
+                        current.display()
+                    ),
+                ));
+            }
+        };
+        if meta.file_type().is_symlink() {
+            return Err(OrbitError::InvalidInput(format!(
+                "cannot reset defaults: '{}' is a symlink; refusing to traverse symlinks",
+                current.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn ensure_parent_dirs_for_swap(orbit_root: &Path, rel_paths: &[&str]) -> Result<(), OrbitError> {
     for rel in rel_paths {
         let live = orbit_root.join(rel);
         if let Some(parent) = live.parent()
-            && !parent.exists()
+            && fs::symlink_metadata(parent).is_err()
         {
             create_private_dir_all(parent).map_err(OrbitError::from)?;
         }
@@ -950,37 +1090,120 @@ fn ensure_parent_dirs_for_swap(orbit_root: &Path, rel_paths: &[&str]) -> Result<
     Ok(())
 }
 
-fn swap_paths_with_rollback(
+fn rollback_with_preserved_backup(
+    swapped: &[SwappedItem],
+    backup_dir: tempfile::TempDir,
+    context: String,
+    mut rename_fn: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    mut remove_fn: impl FnMut(&Path) -> std::io::Result<()>,
+) -> OrbitError {
+    let mut rollback_failures = Vec::new();
+    for item in swapped.iter().rev() {
+        if item.installed_stage
+            && let Err(error) = remove_fn(&item.live)
+        {
+            rollback_failures.push(format!("remove staged '{}': {error}", item.live.display()));
+        }
+        if item.had_live
+            && let Err(error) = rename_fn(&item.backup, &item.live)
+        {
+            rollback_failures.push(format!(
+                "restore '{}' from '{}': {error}",
+                item.live.display(),
+                item.backup.display()
+            ));
+        }
+    }
+    if rollback_failures.is_empty() {
+        OrbitError::Io(format!("{context} (previous state restored)"))
+    } else {
+        let preserved = backup_dir.keep();
+        OrbitError::Io(format!(
+            "{context}; rollback failed and original data is preserved at '{}' (failures: {})",
+            preserved.display(),
+            rollback_failures.join("; ")
+        ))
+    }
+}
+
+fn swap_paths_with_rollback_keep_backup(
     orbit_root: &Path,
     stage_root: &Path,
-    backup_root: &Path,
+    backup_dir: tempfile::TempDir,
     rel_paths: &[&str],
-) -> Result<(), OrbitError> {
-    struct SwappedItem {
-        live: PathBuf,
-        backup: PathBuf,
-        had_live: bool,
-        installed_stage: bool,
-    }
+) -> Result<(tempfile::TempDir, Vec<SwappedItem>), OrbitError> {
+    swap_paths_with_rollback_using(
+        orbit_root,
+        stage_root,
+        backup_dir,
+        rel_paths,
+        |src, dst| fs::rename(src, dst),
+        remove_path_if_exists,
+        create_private_dir_all,
+    )
+}
 
+#[cfg(feature = "test-support")]
+pub fn swap_paths_with_rollback_for_test(
+    orbit_root: &Path,
+    stage_root: &Path,
+    backup_dir: tempfile::TempDir,
+    rel_paths: &[&str],
+    faults: SwapFaults,
+) -> Result<(), OrbitError> {
+    swap_paths_with_rollback_using(
+        orbit_root,
+        stage_root,
+        backup_dir,
+        rel_paths,
+        faults.rename,
+        remove_path_if_exists,
+        faults.mkdir,
+    )
+    .map(|_| ())
+}
+
+fn swap_paths_with_rollback_using(
+    orbit_root: &Path,
+    stage_root: &Path,
+    backup_dir: tempfile::TempDir,
+    rel_paths: &[&str],
+    mut rename_fn: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    remove_fn: impl FnMut(&Path) -> std::io::Result<()>,
+    mut mkdir_fn: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(tempfile::TempDir, Vec<SwappedItem>), OrbitError> {
+    let backup_root = backup_dir.path().to_path_buf();
     let mut swapped: Vec<SwappedItem> = Vec::with_capacity(rel_paths.len());
+
     for rel in rel_paths {
         let live = orbit_root.join(rel);
         let stage = stage_root.join(rel);
         let backup = backup_root.join(rel);
-        if let Some(parent) = backup.parent() {
-            create_private_dir_all(parent).map_err(OrbitError::from)?;
+        if let Some(parent) = backup.parent()
+            && let Err(error) = mkdir_fn(parent)
+        {
+            return Err(rollback_with_preserved_backup(
+                &swapped,
+                backup_dir,
+                format!(
+                    "create backup directory '{}' during `orbit init --force` failed: {error}",
+                    parent.display()
+                ),
+                rename_fn,
+                remove_fn,
+            ));
         }
         let had_live = fs::symlink_metadata(&live).is_ok();
-        if had_live && let Err(error) = fs::rename(&live, &backup) {
-            rollback_swaps(&swapped);
-            return Err(OrbitError::io_with_context(
-                &error,
+        if had_live && let Err(error) = rename_fn(&live, &backup) {
+            return Err(rollback_with_preserved_backup(
+                &swapped,
+                backup_dir,
                 format!(
-                    "back up '{}' during `orbit init --force` failed (previous state restored): \
-                     {error}",
+                    "back up '{}' during `orbit init --force` failed: {error}",
                     live.display()
                 ),
+                rename_fn,
+                remove_fn,
             ));
         }
         let mut item = SwappedItem {
@@ -989,38 +1212,27 @@ fn swap_paths_with_rollback(
             had_live,
             installed_stage: false,
         };
-        if let Err(error) = fs::rename(&stage, &live) {
-            if item.had_live {
-                let _ = fs::rename(&item.backup, &item.live);
-            }
-            rollback_swaps(&swapped);
-            return Err(OrbitError::io_with_context(
-                &error,
+        if let Err(error) = rename_fn(&stage, &live) {
+            swapped.push(item);
+            return Err(rollback_with_preserved_backup(
+                &swapped,
+                backup_dir,
                 format!(
-                    "install replacement '{}' during `orbit init --force` failed (previous state \
-                     restored): {error}",
+                    "install replacement '{}' during `orbit init --force` failed: {error}",
                     live.display()
                 ),
+                rename_fn,
+                remove_fn,
             ));
         }
         item.installed_stage = true;
         swapped.push(item);
     }
-    return Ok(());
-
-    fn rollback_swaps(swapped: &[SwappedItem]) {
-        for item in swapped.iter().rev() {
-            if item.installed_stage {
-                let _ = remove_path_if_exists(&item.live);
-            }
-            if item.had_live {
-                let _ = fs::rename(&item.backup, &item.live);
-            }
-        }
-    }
+    Ok((backup_dir, swapped))
 }
 
 fn preflight_writable_tree(root: &Path) -> Result<(), OrbitError> {
+    reject_symlink_path(root, "path")?;
     let meta = fs::symlink_metadata(root).map_err(|error| {
         OrbitError::io_with_context(
             &error,
@@ -1030,9 +1242,6 @@ fn preflight_writable_tree(root: &Path) -> Result<(), OrbitError> {
             ),
         )
     })?;
-    if meta.file_type().is_symlink() {
-        return Ok(());
-    }
     if !meta.is_dir() {
         return preflight_writable_file(root, "file");
     }

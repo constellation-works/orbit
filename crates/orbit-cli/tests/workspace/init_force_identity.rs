@@ -32,6 +32,7 @@ impl Fixture {
             work,
         };
         fs::create_dir_all(&fixture.home).expect("fixture home");
+        fs::create_dir_all(&fixture.work).expect("fixture work");
         fixture
     }
 
@@ -105,6 +106,50 @@ fn force_refuses_missing_or_invalid_identity_flags_before_deleting_the_root() {
     assert!(
         !confirm_only.status.success(),
         "--confirm without --wipe-all must refuse: {confirm_only:?}"
+    );
+
+    // `--wipe-all` without `--confirm` must refuse even when root is absent.
+    let empty_fixture = Fixture::empty();
+    let absent_no_confirm = empty_fixture.run(&[
+        "--wipe-all",
+        "--machine-name",
+        "replacement",
+        "--task-prefix",
+        "ZZ",
+    ]);
+    assert!(
+        !absent_no_confirm.status.success(),
+        "wipe-all without --confirm must refuse on absent root: {absent_no_confirm:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&absent_no_confirm.stderr).contains("--confirm"),
+        "absent-root refusal must mention --confirm: {absent_no_confirm:?}"
+    );
+    // Generation-admission creates `.generation*` before command dispatch
+    // (tracked separately by ORB-44804); verify no Orbit state was seeded.
+    assert!(
+        !empty_fixture.root().join("config.toml").exists(),
+        "refused wipe-all must not write config.toml"
+    );
+    assert!(
+        !empty_fixture.root().join("resources").exists(),
+        "refused wipe-all must not seed resources"
+    );
+
+    // `--wipe-all --confirm` with closed stdin and missing identity flags must
+    // fail BEFORE replacing the existing root.
+    let eof_before_wipe = fixture.run(&["--wipe-all", "--confirm"]);
+    assert!(
+        !eof_before_wipe.status.success(),
+        "wipe-all with closed stdin and no identity flags must fail: {eof_before_wipe:?}"
+    );
+    assert_eq!(
+        load_machine_identity(&root).expect("identity survives pre-wipe EOF"),
+        before_identity
+    );
+    assert_eq!(
+        fs::read(&sentinel).expect("operator state survives pre-wipe EOF"),
+        b"preserve existing state"
     );
 
     let cases: &[(&[&str], &str)] = &[
@@ -243,6 +288,94 @@ fn force_permission_error_preserves_existing_state_without_partial_wipe() {
     assert_eq!(fs::read(&tasks_file).expect("tasks intact"), b"tasks");
 }
 
+#[cfg(unix)]
+fn force_and_wipe_reject_symlinked_roots_and_ancestors() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::initialized();
+    let root = fixture.root();
+    let outside = fixture._temp.path().join("outside");
+    let outside_marker = outside.join("keep.txt");
+    fs::create_dir_all(&outside).expect("outside dir");
+    fs::write(&outside_marker, b"outside-intact").expect("outside marker");
+
+    // Symlinked `resources` directory under `orbit_root` must be rejected.
+    let resources_dir = root.join("resources");
+    let real_resources = fixture._temp.path().join("real-resources");
+    fs::rename(&resources_dir, &real_resources).expect("move resources aside");
+    symlink(&outside, &resources_dir).expect("symlink resources -> outside");
+
+    let res = fixture.run(&["--force", "--non-interactive"]);
+    assert!(!res.status.success(), "symlinked resources must fail");
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert!(
+        stderr.contains("symlink"),
+        "expected symlink error: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&outside_marker).expect("outside untouched"),
+        b"outside-intact"
+    );
+
+    // Restore `resources` and test symlinked `skills`.
+    fs::remove_file(&resources_dir).expect("remove resources symlink");
+    fs::rename(&real_resources, &resources_dir).expect("restore resources");
+    let skills_dir = root.join("skills");
+    let real_skills = fixture._temp.path().join("real-skills");
+    fs::rename(&skills_dir, &real_skills).expect("move skills aside");
+    symlink(&outside, &skills_dir).expect("symlink skills -> outside");
+
+    let res_skills = fixture.run(&["--force", "--non-interactive"]);
+    assert!(!res_skills.status.success(), "symlinked skills must fail");
+    assert!(String::from_utf8_lossy(&res_skills.stderr).contains("symlink"));
+    assert_eq!(
+        fs::read(&outside_marker).expect("outside untouched after skills"),
+        b"outside-intact"
+    );
+    fs::remove_file(&skills_dir).expect("remove skills symlink");
+    fs::rename(&real_skills, &skills_dir).expect("restore skills");
+
+    // Symlinked `orbit_root` must be rejected by both `--force` and `--wipe-all --confirm`.
+    let link_fixture = Fixture::empty();
+    symlink(&outside, link_fixture.root()).expect("symlink .orbit -> outside");
+    let link_force = link_fixture.run(&[
+        "--force",
+        "--non-interactive",
+        "--machine-name",
+        "replacement",
+        "--task-prefix",
+        "ZZ",
+    ]);
+    assert!(!link_force.status.success(), "symlinked root --force fails");
+    let link_force_stderr = String::from_utf8_lossy(&link_force.stderr);
+    assert!(
+        link_force_stderr.contains("symlink"),
+        "expected symlink error: {link_force_stderr}"
+    );
+    let link_wipe = link_fixture.run(&[
+        "--wipe-all",
+        "--confirm",
+        "--non-interactive",
+        "--machine-name",
+        "replacement",
+        "--task-prefix",
+        "ZZ",
+    ]);
+    assert!(
+        !link_wipe.status.success(),
+        "symlinked root --wipe-all fails"
+    );
+    let link_wipe_stderr = String::from_utf8_lossy(&link_wipe.stderr);
+    assert!(
+        link_wipe_stderr.contains("symlink"),
+        "expected symlink error: {link_wipe_stderr}"
+    );
+    assert_eq!(
+        fs::read(&outside_marker).expect("outside untouched after root link"),
+        b"outside-intact"
+    );
+}
+
 fn force_with_valid_identity_flags_resets_the_root_and_creates_a_new_identity() {
     let fixture = Fixture::initialized();
     let root = fixture.root();
@@ -340,6 +473,11 @@ fn init_identity_contracts() {
         (
             "force_permission_error_preserves_existing_state_without_partial_wipe",
             force_permission_error_preserves_existing_state_without_partial_wipe as fn(),
+        ),
+        #[cfg(unix)]
+        (
+            "force_and_wipe_reject_symlinked_roots_and_ancestors",
+            force_and_wipe_reject_symlinked_roots_and_ancestors as fn(),
         ),
         (
             "force_with_valid_identity_flags_resets_the_root_and_creates_a_new_identity",

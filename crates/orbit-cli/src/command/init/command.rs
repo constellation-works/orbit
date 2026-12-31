@@ -34,8 +34,7 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
                        activities, jobs, executors, and policies) atomically while preserving \
                        bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and \
                        [machine] identity. --wipe-all deletes all state in ~/.orbit/ via a \
-                       staged swap (requires --confirm non-interactively, or typing WIPE on a \
-                       terminal).\n\n\
+                       staged swap and always requires --confirm.\n\n\
                        On Linux, sandbox preparation failures warn and initialization \
                        continues. linux-bwrap dispatch stays blocked until `orbit doctor \
                        providers` reports the sandbox ready. Fix the cause named in the \
@@ -49,7 +48,7 @@ pub struct InitCommand {
     #[arg(long)]
     pub force: bool,
 
-    /// Delete all state in ~/.orbit/ and re-initialize (needs --confirm)
+    /// Delete all state in ~/.orbit/ and re-initialize (requires --confirm)
     #[arg(long)]
     pub wipe_all: bool,
 
@@ -139,7 +138,12 @@ impl InitCommand {
         }
         let global_root_for_preflight = resolve_global_root(root_override, resolved)?;
         if self.wipe_all && !self.confirm {
-            confirm_wipe_all(&global_root_for_preflight, self.non_interactive)?;
+            return Err(OrbitError::InvalidInput(
+                "`--wipe-all` requires `--confirm` (permanently deletes bin/, tasks/, \
+                 hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity). \
+                 Use `--force` to reset shipped defaults while preserving operator state."
+                    .to_string(),
+            ));
         }
         // Reject a malformed or (non-interactively) missing --machine-name/
         // --task-prefix before anything is written: skills, activities, jobs,
@@ -184,6 +188,22 @@ impl InitCommand {
             self.non_interactive,
             env,
         )?;
+        // Collect replacement identity inputs BEFORE `init_global` runs a
+        // `--wipe-all` swap so a prompt error or EOF cannot fire after the old
+        // root has been replaced.
+        let (machine_name, task_prefix) = if self.wipe_all {
+            let name = match self.machine_name {
+                Some(name) => Some(name),
+                None => Some(prompt_machine_name()?),
+            };
+            let prefix = match self.task_prefix {
+                Some(prefix) => Some(prefix),
+                None => Some(prompt_task_prefix()?),
+            };
+            (name, prefix)
+        } else {
+            (self.machine_name, self.task_prefix)
+        };
         let result = init_global(
             env,
             root_override,
@@ -204,8 +224,8 @@ impl InitCommand {
             root_override,
             resolved,
             self.non_interactive,
-            self.machine_name,
-            self.task_prefix,
+            machine_name,
+            task_prefix,
         )?;
         // After the identity, like it a `config.toml` edit init alone makes:
         // the operator's own crew for work no agent picks up.
@@ -329,36 +349,6 @@ impl LinuxSandboxReadiness {
 struct ReportedInitPaths {
     skills_root: &'static str,
     config_path: &'static str,
-}
-
-fn confirm_wipe_all(global_root: &Path, non_interactive: bool) -> Result<(), OrbitError> {
-    if !global_root.exists() {
-        return Ok(());
-    }
-    if non_interactive || !sink::stdin_is_terminal() {
-        return Err(OrbitError::InvalidInput(format!(
-            "`--wipe-all` permanently deletes all state in '{}' (including bin/, tasks/, \
-             hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity). \
-             Re-run with `--wipe-all --confirm` to proceed non-interactively, or use `--force` \
-             to reset shipped defaults while preserving operator state.",
-            global_root.display()
-        )));
-    }
-    let prompt = format!(
-        "Type WIPE to permanently delete everything in '{}' (including bin/, tasks/, \
-         hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity): ",
-        global_root.display()
-    );
-    let stderr = sink::stderr();
-    let mut output = stderr.lock();
-    let answer =
-        prompt_stdin::read_trimmed_line(&prompt, &mut output).map_err(prompt_io_to_orbit)?;
-    if answer == "WIPE" {
-        return Ok(());
-    }
-    Err(OrbitError::InvalidInput(
-        "wipe aborted; nothing was modified".to_string(),
-    ))
 }
 
 fn resolve_global_root(

@@ -4,7 +4,7 @@ Usage: orbit init [OPTIONS]
 
 Options:
       --force              Reset shipped defaults atomically; preserves operator state and identity
-      --wipe-all           Delete all state in ~/.orbit/ and re-initialize (needs --confirm)
+      --wipe-all           Delete all state in ~/.orbit/ and re-initialize (requires --confirm)
       --confirm            Confirm a destructive --wipe-all reset
       --host-prerequisites-only  Only prepare the Linux host; write no identity or Orbit state
       --skip-host-prerequisites  Skip Linux sandbox setup [env: ORBIT_SKIP_HOST_PREREQUISITES]
@@ -21,7 +21,7 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
---force resets shipped defaults (config outside [machine], skills, activities, jobs, executors, and policies) atomically while preserving bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity. --wipe-all deletes all state in ~/.orbit/ via a staged swap (requires --confirm non-interactively, or typing WIPE on a terminal).
+--force resets shipped defaults (config outside [machine], skills, activities, jobs, executors, and policies) atomically while preserving bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity. --wipe-all deletes all state in ~/.orbit/ via a staged swap and always requires --confirm.
 
 On Linux, sandbox preparation failures warn and initialization continues. linux-bwrap dispatch stays blocked until `orbit doctor providers` reports the sandbox ready. Fix the cause named in the warning, then retry with `orbit init --host-prerequisites-only`.
 

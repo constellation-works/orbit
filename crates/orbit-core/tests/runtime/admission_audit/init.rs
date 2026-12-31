@@ -1370,3 +1370,136 @@ fn exact_older_stock_missing_shipped_rule_keeps_dotenv_upgrade_path() {
         "upgrade must record orbit.stock-dotenv-sidecars: \"1\""
     );
 }
+
+#[test]
+fn force_swap_rolls_back_on_error_and_persists_backup_on_rollback_failure() {
+    use orbit_core::bootstrap::init::{SwapFaults, swap_paths_with_rollback_for_test};
+    use std::cell::Cell;
+    use std::io;
+
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+
+    // Case 1: backup-dir mkdir fails on item #2 after item #1 was swapped -> item #1 restored.
+    {
+        let root = temp.path().join("case1/root");
+        let stage = temp.path().join("case1/stage");
+        fs::create_dir_all(root.join("resources")).expect("root resources");
+        fs::create_dir_all(stage.join("resources")).expect("stage resources");
+        fs::write(root.join("a.txt"), b"orig-a").expect("orig a");
+        fs::write(stage.join("a.txt"), b"new-a").expect("new a");
+        fs::write(root.join("resources/b.txt"), b"orig-b").expect("orig b");
+        fs::write(stage.join("resources/b.txt"), b"new-b").expect("new b");
+        let backup = tempfile::Builder::new()
+            .prefix(".bk-")
+            .tempdir_in(&root)
+            .expect("backup");
+        let calls = Cell::new(0usize);
+        let err = swap_paths_with_rollback_for_test(
+            &root,
+            &stage,
+            backup,
+            &["a.txt", "resources/b.txt"],
+            SwapFaults {
+                rename: Box::new(|src, dst| fs::rename(src, dst)),
+                mkdir: Box::new(move |dir| {
+                    let n = calls.get();
+                    calls.set(n + 1);
+                    if n == 1 {
+                        Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "simulated mkdir failure",
+                        ))
+                    } else {
+                        fs::create_dir_all(dir)
+                    }
+                }),
+            },
+        )
+        .expect_err("second backup mkdir must fail");
+        assert!(
+            err.to_string().contains("previous state restored"),
+            "clean rollback should report restoration: {err}"
+        );
+        assert_eq!(fs::read(root.join("a.txt")).expect("a restored"), b"orig-a");
+        assert_eq!(
+            fs::read(root.join("resources/b.txt")).expect("b untouched"),
+            b"orig-b"
+        );
+    }
+
+    // Case 2: install of item #2 fails AND rollback rename of item #1 fails ->
+    // backup directory is preserved on disk and named in the error message.
+    {
+        let root = temp.path().join("case2/root");
+        let stage = temp.path().join("case2/stage");
+        fs::create_dir_all(&root).expect("root");
+        fs::create_dir_all(&stage).expect("stage");
+        fs::write(root.join("a.txt"), b"orig-a").expect("orig a");
+        fs::write(stage.join("a.txt"), b"new-a").expect("new a");
+        fs::write(root.join("b.txt"), b"orig-b").expect("orig b");
+        fs::write(stage.join("b.txt"), b"new-b").expect("new b");
+        let backup = tempfile::Builder::new()
+            .prefix(".bk-")
+            .tempdir_in(&root)
+            .expect("backup");
+        let backup_path = backup.path().to_path_buf();
+        let err = swap_paths_with_rollback_for_test(
+            &root,
+            &stage,
+            backup,
+            &["a.txt", "b.txt"],
+            SwapFaults {
+                rename: Box::new(|src, dst| {
+                    // Fail installing staged b.txt into live root.
+                    if src.ends_with("b.txt") && dst.ends_with("b.txt") && !src.starts_with(dst) {
+                        let s = src.to_string_lossy();
+                        if s.contains("stage") {
+                            return Err(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "simulated install failure",
+                            ));
+                        }
+                        if s.contains(".bk-") {
+                            return Err(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "simulated rollback failure",
+                            ));
+                        }
+                    }
+                    // Fail restoring a.txt from backup.
+                    if src.to_string_lossy().contains(".bk-") && dst.ends_with("a.txt") {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "simulated a.txt restore failure",
+                        ));
+                    }
+                    fs::rename(src, dst)
+                }),
+                mkdir: Box::new(|dir| fs::create_dir_all(dir)),
+            },
+        )
+        .expect_err("install + rollback failure must error");
+        let msg = err.to_string();
+        assert!(
+            !msg.contains("previous state restored"),
+            "failed rollback must never claim restoration: {msg}"
+        );
+        assert!(
+            msg.contains(&backup_path.display().to_string()),
+            "error must name preserved backup path: {msg}"
+        );
+        assert!(
+            backup_path.is_dir(),
+            "backup dir must remain on disk when rollback fails: {}",
+            backup_path.display()
+        );
+        assert_eq!(
+            fs::read(backup_path.join("a.txt")).expect("preserved orig-a"),
+            b"orig-a"
+        );
+        assert_eq!(
+            fs::read(backup_path.join("b.txt")).expect("preserved orig-b"),
+            b"orig-b"
+        );
+    }
+}
