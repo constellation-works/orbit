@@ -476,14 +476,16 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
     );
 }
 
-/// Partially priced work keeps the complete-cohort cost unavailable while
-/// reporting measured, unpriced and missing-run coverage over the counted
-/// attempts behind it; a valid zero cost stays zero and neither coverage
-/// nor pricing changes scores or ranks.
+/// Partially priced work reports the covered-cohort cost per landed task
+/// only at or above 80% measured-attempt coverage, while reporting
+/// measured, unpriced and missing-run coverage over the counted attempts
+/// behind it either way; below the threshold the cost stays unavailable,
+/// a valid zero cost stays zero, and neither coverage nor pricing changes
+/// scores or ranks.
 #[test]
-fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
+fn implementers_report_cost_coverage_and_covered_cohort_cost() {
     isolated(
-        "agents::implementers_report_cost_coverage_without_averaging_priced_attempts",
+        "agents::implementers_report_cost_coverage_and_covered_cohort_cost",
         || {
             use orbit_core::app::agent::{AgentQuery, agent_detail, agent_scorecard};
             use orbit_core::test_support::fixture_store::InvocationInsertParams;
@@ -708,6 +710,68 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                     })
                     .unwrap();
             }
+            // A row at exactly 80% measured coverage: four priced landed
+            // tasks at $2 each and one landed task whose run recorded no
+            // implementation invocation. Its own recorded model keeps it
+            // out of the model-unknown `coverage` row above. Its covered
+            // cohort is the four priced tasks, so its cost per landed
+            // task is $8 / 4 = $2 over the HTTP API too.
+            for index in 0..4 {
+                let run = format!("jrun-covered80-{index}");
+                let id = landed_task(&fixture, &run);
+                implementation_run(
+                    &fixture,
+                    &run,
+                    &id,
+                    "covered80",
+                    Some("covered80-model"),
+                    start,
+                    now - Duration::hours(2),
+                );
+                append(
+                    &fixture,
+                    &id,
+                    start,
+                    "started",
+                    None,
+                    Some(TaskStatus::InProgress),
+                );
+                append(
+                    &fixture,
+                    &id,
+                    now - Duration::hours(2),
+                    "status_changed",
+                    None,
+                    Some(TaskStatus::Done),
+                );
+                implementation_cost(&fixture, &run, Some(2.0), &id);
+            }
+            let covered80_missing = landed_task(&fixture, "covered80 missing run");
+            implementation_run(
+                &fixture,
+                "jrun-covered80-missing",
+                &covered80_missing,
+                "covered80",
+                Some("covered80-model"),
+                start,
+                now - Duration::hours(2),
+            );
+            append(
+                &fixture,
+                &covered80_missing,
+                start,
+                "started",
+                None,
+                Some(TaskStatus::InProgress),
+            );
+            append(
+                &fixture,
+                &covered80_missing,
+                now - Duration::hours(2),
+                "status_changed",
+                None,
+                Some(TaskStatus::Done),
+            );
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
             let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let card = agent_scorecard(
@@ -769,7 +833,7 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             assert_eq!(
                 stat(&coverage, "cost_per_weighted_landed"),
                 Value::Null,
-                "missing telemetry suppresses the complete-cohort average, never a priced-only average"
+                "1 of 3 measured attempts is below the 80% coverage threshold, so no covered-cohort average is reported"
             );
             assert_eq!(
                 stat(&coverage, "cost_coverage"),
@@ -784,6 +848,26 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             assert_eq!(stat(&coverage, "cost_measured_attempts"), json!(1));
             assert_eq!(stat(&coverage, "cost_unpriced_attempts"), json!(0));
             assert_eq!(stat(&coverage, "cost_missing_run_attempts"), json!(2));
+            let covered80 = card["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["crew"] == "covered80")
+                .unwrap()
+                .clone();
+            assert_eq!(
+                stat(&covered80, "cost_per_weighted_landed"),
+                json!(2.0),
+                "at 80% coverage the covered cohort is the four priced landed tasks: $8 / 4, never $8 / 5"
+            );
+            assert_eq!(
+                stat(&covered80, "cost_coverage"),
+                json!("4 measured · 0 unpriced · 1 missing telemetry of 5 counted attempts")
+            );
+            assert_eq!(stat(&covered80, "cost_coverage_attempts"), json!(5));
+            assert_eq!(stat(&covered80, "cost_measured_attempts"), json!(4));
+            assert_eq!(stat(&covered80, "cost_unpriced_attempts"), json!(0));
+            assert_eq!(stat(&covered80, "cost_missing_run_attempts"), json!(1));
             let zero_row = card["rows"]
                 .as_array()
                 .unwrap()
@@ -820,6 +904,15 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                     .unwrap(),
                 &coverage
             );
+            assert_eq!(
+                http_card["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["crew"] == "covered80")
+                    .unwrap(),
+                &covered80
+            );
             let detail = agent_detail(
                 &facts,
                 AgentRole::Implementers,
@@ -834,8 +927,8 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             assert_eq!(http_detail["row"], coverage);
 
             // Recording the run's unpriced implementation invocation moves
-            // it from missing to unpriced: coverage only, the average stays
-            // suppressed and the score is unchanged.
+            // it from missing to unpriced: coverage only, the cost stays
+            // null below the 80% threshold and the score is unchanged.
             implementation_cost(
                 &fixture,
                 "jrun-coverage-unpriced",

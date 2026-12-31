@@ -1406,6 +1406,159 @@ fn implementer_cost_coverage_distinguishes_missing_and_unpriced_telemetry() {
     assert!(value("cost_per_weighted_landed").is_null());
 }
 
+/// At or above 80% measured-attempt coverage the cost is the covered
+/// cohort's spend per covered landed task; below 80%, or with no covered
+/// landed task, it stays null while the coverage counts stay accurate.
+#[test]
+fn implementer_cost_per_weighted_landed_uses_covered_cohort_above_eighty_percent() {
+    let now = Utc::now();
+    let start = now - chrono::Duration::hours(1);
+    let mut tasks = Vec::new();
+    let mut costs: BTreeMap<String, Option<f64>> = BTreeMap::new();
+    // `covered-model`: five landed tasks, four priced at $2 and one with
+    // its run missing from `run_costs` — exactly 80% measured coverage.
+    // The covered cohort is the four priced landed tasks, so the cost is
+    // $8 / 4 = $2, never $8 / 5 (which would understate it).
+    for index in 0..4 {
+        let id = format!("covered-{index}");
+        tasks.push(TaskFacts {
+            attempts: vec![implementer_attempt(
+                start,
+                now,
+                "crew",
+                "covered-model",
+                Some(&id),
+            )],
+            final_attempt: Some(0),
+            ..minimal_task(&id, start)
+        });
+        costs.insert(id, Some(2.0));
+    }
+    tasks.push(TaskFacts {
+        attempts: vec![implementer_attempt(
+            start,
+            now,
+            "crew",
+            "covered-model",
+            Some("covered-missing"),
+        )],
+        final_attempt: Some(0),
+        ..minimal_task("covered-missing", start)
+    });
+    // `thin-model`: five landed tasks, three priced at $3, one unpriced
+    // and one missing — 60% coverage stays below the threshold.
+    for index in 0..3 {
+        let id = format!("thin-{index}");
+        tasks.push(TaskFacts {
+            attempts: vec![implementer_attempt(
+                start,
+                now,
+                "crew",
+                "thin-model",
+                Some(&id),
+            )],
+            final_attempt: Some(0),
+            ..minimal_task(&id, start)
+        });
+        costs.insert(id, Some(3.0));
+    }
+    tasks.push(TaskFacts {
+        attempts: vec![implementer_attempt(
+            start,
+            now,
+            "crew",
+            "thin-model",
+            Some("thin-unpriced"),
+        )],
+        final_attempt: Some(0),
+        ..minimal_task("thin-unpriced", start)
+    });
+    costs.insert("thin-unpriced".into(), None);
+    tasks.push(TaskFacts {
+        attempts: vec![implementer_attempt(
+            start,
+            now,
+            "crew",
+            "thin-model",
+            Some("thin-missing"),
+        )],
+        final_attempt: Some(0),
+        ..minimal_task("thin-missing", start)
+    });
+    // `uncovered-model`: four priced non-landed tasks and one landed task
+    // whose run is missing — 80% coverage, but no covered landed task, so
+    // there is nothing to divide the covered spend by.
+    for index in 0..4 {
+        let id = format!("uncovered-open-{index}");
+        tasks.push(TaskFacts {
+            status: TaskStatus::Review,
+            landed: false,
+            attempts: vec![implementer_attempt(
+                start,
+                now,
+                "crew",
+                "uncovered-model",
+                Some(&id),
+            )],
+            final_attempt: Some(0),
+            landed_at: None,
+            ..minimal_task(&id, start)
+        });
+        costs.insert(id, Some(5.0));
+    }
+    tasks.push(TaskFacts {
+        attempts: vec![implementer_attempt(
+            start,
+            now,
+            "crew",
+            "uncovered-model",
+            Some("uncovered-missing"),
+        )],
+        final_attempt: Some(0),
+        ..minimal_task("uncovered-missing", start)
+    });
+    let mut facts = scan_tasks(now, tasks);
+    facts.run_costs = costs;
+    let payload = role_scorecard(&facts, AgentRole::Implementers);
+    let stats = |model: &str| {
+        model_row(&payload, model)["stats"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let value = |model: &str, key: &str| {
+        stats(model).iter().find(|stat| stat["key"] == key).unwrap()["value"].clone()
+    };
+
+    assert_eq!(
+        value("covered-model", "cost_per_weighted_landed"),
+        json!(2.0)
+    );
+    assert_eq!(value("covered-model", "cost_coverage_attempts"), json!(5));
+    assert_eq!(value("covered-model", "cost_measured_attempts"), json!(4));
+    assert_eq!(value("covered-model", "cost_unpriced_attempts"), json!(0));
+    assert_eq!(
+        value("covered-model", "cost_missing_run_attempts"),
+        json!(1)
+    );
+    assert_eq!(
+        value("covered-model", "cost_coverage"),
+        json!("4 measured · 0 unpriced · 1 missing telemetry of 5 counted attempts")
+    );
+
+    assert!(value("thin-model", "cost_per_weighted_landed").is_null());
+    assert_eq!(value("thin-model", "cost_measured_attempts"), json!(3));
+    assert_eq!(value("thin-model", "cost_unpriced_attempts"), json!(1));
+    assert_eq!(value("thin-model", "cost_missing_run_attempts"), json!(1));
+
+    assert!(value("uncovered-model", "cost_per_weighted_landed").is_null());
+    assert_eq!(value("uncovered-model", "cost_measured_attempts"), json!(4));
+    assert_eq!(
+        value("uncovered-model", "cost_missing_run_attempts"),
+        json!(1)
+    );
+}
+
 fn escape_scorecard(cohorts: &[(&str, TaskComplexity, usize, usize)]) -> (AgentFacts, Value) {
     let now = Utc::now();
     let start = now - chrono::Duration::hours(1);
