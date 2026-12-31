@@ -25,7 +25,7 @@ crate::scenario_table!(
 );
 
 /// The workspace base is the handoff's landing branch, as a follower's is.
-pub(super) const LANDS_ON_BASE: &str =
+pub(crate) const LANDS_ON_BASE: &str =
     "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
 
 /// Phrases that send the operator to stop work.
@@ -117,7 +117,7 @@ fn merge_outside(fx: &Fixture, handoff: &Handoff, authority: Authority, number: 
 
 /// [`merge_outside`], with a commit nobody accepted on top of the candidate
 /// when `extra_commit` is set.
-pub(super) fn merge_outside_at(
+pub(crate) fn merge_outside_at(
     fx: &Fixture,
     handoff: &Handoff,
     _authority: Authority,

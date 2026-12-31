@@ -159,9 +159,9 @@ fi
 case "$1 ${2:-}" in
     'pr view')
         if [ -f "$forge/review-missing" ]; then
-            printf '{"number":42,"state":"%s","isDraft":false,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s",%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
+            printf '{"number":42,"author":{"login":"fixture"},"state":"%s","isDraft":false,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s",%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
         else
-            printf '{"number":42,"state":"%s","isDraft":false,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":%s,%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$review_json" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
+            printf '{"number":42,"author":{"login":"fixture"},"state":"%s","isDraft":false,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":%s,%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$review_json" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
         fi ;;
     # [ORB-23812] A check re-trigger closes and reopens the pull request;
     # `checks-on-reopen` makes the reopened head report its required check.

@@ -121,6 +121,7 @@ impl WaitingOwner {
             serde_json::to_vec(&delivered.candidate).unwrap(),
         )
         .unwrap();
+        std::fs::write(forge.join("checkout"), repo.to_str().unwrap()).unwrap();
         std::fs::write(forge.join("phase"), "pending").unwrap();
         install_waiting_forge();
         let policy = (!rules.is_empty())
@@ -1347,6 +1348,12 @@ elif p.startswith('final_') and final.exists() and final.read_text() == 'armed':
         sys.exit(0)
 head = c['candidate']['commit']
 base = c['base']['commit']
+def record_merge():
+    # The owner verifies the reported commit on the fixture's local origin.
+    checkout = (f / 'checkout').read_text()
+    subprocess.run(['git', '-C', checkout, 'push', '-q', 'origin',
+                    head + ':refs/heads/' + c['landing_branch']], check=True)
+    (f / 'merged').write_text('owner requested merge')
 base_red = p == 'base_pending' or p.endswith('_base_red')
 base_green = p in ['base_green', 'candidate_failed']
 candidate_green = p in ['green', 'transient_merge_capabilities', 'candidate_green_base_red'] or p.startswith('final_')
@@ -1354,8 +1361,7 @@ check = {'__typename':'CheckRun','name':'Test','status':'COMPLETED' if candidate
 if p.startswith('base_') or p == 'candidate_failed':
     check['status'] = 'COMPLETED'
     check['conclusion'] = 'FAILURE'
-pr = {'number':42,'state':'MERGED' if (f / 'merged').exists() else 'OPEN','isDraft':False,'mergedAt':'2026-11-08T00:00:00Z' if (f / 'merged').exists() else None,'mergeStateStatus':'CLEAN' if candidate_green else 'BLOCKED','reviewDecision':'APPROVED','headRefName':c['source_branch'],'headRefOid':head,'baseRefName':c['base_branch'],'mergeCommit':{'oid':head} if (f / 'merged').exists() else None,'url':'https://github.com/owner/repository/pull/42','statusCheckRollup':[check]}
-pr['author'] = {'login':'worker'}
+pr = {'number':42,'author':{'login':'fixture'},'state':'MERGED' if (f / 'merged').exists() else 'OPEN','isDraft':False,'mergedAt':'2026-11-08T00:00:00Z' if (f / 'merged').exists() else None,'mergeStateStatus':'CLEAN' if candidate_green else 'BLOCKED','reviewDecision':'APPROVED','headRefName':c['source_branch'],'headRefOid':head,'baseRefName':c['base_branch'],'mergeCommit':{'oid':head} if (f / 'merged').exists() else None,'url':'https://github.com/owner/repository/pull/42','statusCheckRollup':[check]}
 if p == 'review':
     pr['reviewDecision'] = 'REVIEW_REQUIRED'
 if p == 'conflict':
@@ -1376,14 +1382,12 @@ if a[:2] == ['pr','view']:
             out = pr
     else:
         out = pr
-elif any(x.endswith('/pulls/42/merge') for x in a) or a[:2] == ['pr','merge']:
-    remote = f.parent / 'owner' / 'repository.git'
-    subprocess.run(['git', '--git-dir', str(remote), 'update-ref',
-                    'refs/heads/' + c['base_branch'], head, base], check=True)
-    (f / 'merged').write_text('owner requested merge')
-    if a[:2] == ['pr','merge']:
-        sys.exit(0)
+elif any(x.endswith('/pulls/42/merge') for x in a):
+    record_merge()
     out = {'merged':True,'sha':head,'message':'merged'}
+elif a[:2] == ['pr','merge']:
+    record_merge()
+    sys.exit(0)
 elif a[:2] == ['repo','view']:
     out = {'nameWithOwner':'owner/repository'}
 elif any(x.endswith('/protection') for x in a):
