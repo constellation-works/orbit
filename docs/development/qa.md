@@ -180,10 +180,10 @@ A screenshot from a static fixture that stubs `/api/events/stream` proves only t
 
 `browser_shoot` sets neither theme nor workspace status. Configure the theme and verify the workspace before the first navigation.
 
-- **Theme:** `localStorage` key `orbit.dashboard.theme` holds `dark`, `light`, or `system`; absent or unknown means `dark`. Only `system` follows `prefers-color-scheme`, so Playwright's `colorScheme` has no effect when `dark` or `light` is saved.
+- **Theme:** `localStorage` key `orbit.dashboard.theme` holds `dark` or `light`; absent or unknown means `dark`. A stored `system` from an earlier build is resolved once, at load, to the `prefers-color-scheme` value and saved as `light` or `dark`. Playwright's `colorScheme` therefore has no effect once `dark` or `light` is saved.
 
 ```js
-// Right after browser.newPage(...): use 'dark', 'light' or 'system'.
+// Right after browser.newPage(...): use 'dark' or 'light'.
 await page.addInitScript(() => localStorage.setItem('orbit.dashboard.theme', 'light'));
 ```
 

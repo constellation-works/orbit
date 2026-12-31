@@ -16,11 +16,16 @@ As Orbit matures, the extreme constraints of the "Trading Terminal" aesthetic (p
 
 ## Design Tokens
 
-The dashboard defaults to Dark. The header's Theme picker also offers Light
-and System; on a phone it sits at the foot of the More sheet, so the header's
-width goes to the host and workspace names. Only an explicit choice is stored
-in the browser. System follows the device's appearance live. The active
-palette sets `color-scheme` for native form controls and scrollbars.
+The dashboard defaults to Dark. Its header has one Theme button, a 34px icon
+button beside Notify, that switches between Light and Dark at once. The icon
+is the theme a press switches to (sun in Dark, moon in Light), and the button's
+accessible name says so ("Switch to light theme"). It has no native tooltip
+(STD-07 R41). On a phone it sits at the foot of the More sheet, so the header's
+width goes to the host and workspace names. The dashboard does not follow the
+device's appearance while open. The choice is stored in the browser. A stored
+`system` from an earlier build becomes the system's theme once, at the first
+load, and is stored as Light or Dark. The active palette sets `color-scheme` for
+native form controls and scrollbars.
 
 ### Background & Elevation
 Both palettes layer cool blue-grey surfaces. In Light, the canvas is
