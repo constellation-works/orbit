@@ -497,7 +497,7 @@ To read the hold, use `orbit task show`, or `orbit.task.show`. `orbit.task.list`
 
 - Adding the tag asks for both texts.
 - Task detail shows the hold, or says when no reason is recorded.
-- A reason or release condition longer than one line starts collapsed behind Show full hold, which reveals both as plain text.
+- A reason or release condition wraps onto as many lines as it needs and shows in full as plain text.
 - The Readiness row keeps the admission consequence and does not repeat that text.
 - `orbit run readiness` still includes the reason and release condition.
 

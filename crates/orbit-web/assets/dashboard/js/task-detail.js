@@ -85,75 +85,29 @@ export function detailFeedbackSignature(task) {
   return parts.join("|");
 }
 
-// `<workspace>:<task id>` of holds the operator expanded; a repaint keeps them open.
-const expandedHolds = new Set();
-let holdTextSerial = 0;
-
 function holdHeading() {
   return el("h4", { class: "section-title" }, [el("span", { class: "field-title", text: "Hold" })]);
 }
 
-// Reason and release condition are plain text, each on one clamped line (STD-07
-// R14). "Show full hold" appears only while a line is wider than the space it
-// has, measured after layout and again whenever that width changes; it reveals
-// both lines. The setter stays visible.
-function holdRecordBody(task, hold) {
-  const reason = String(hold.reason || "");
-  const release = `Release when: ${hold.until || ""}`;
-  holdTextSerial += 1;
-  const textId = `task-hold-text-${holdTextSerial}`;
-  const key = taskDispatchIdentity(task);
-  const lines = el("div", { class: "task-hold-text", id: textId }, [
-    el("p", { class: "task-hold-line", text: reason }),
-    el("p", { class: "task-hold-line", text: release }),
+// The reason and the release condition are plain body text (STD-07 deviation,
+// see docs/design/operator-attention/4_decisions.md): each wraps onto as many
+// lines as it needs, in full, with the setter beneath.
+function holdRecordBody(hold) {
+  const body = el("div", { class: "task-hold-body" }, [
+    el("div", { class: "task-hold-text" }, [
+      el("p", { class: "task-hold-line", text: String(hold.reason || "") }),
+      el("p", { class: "task-hold-line", text: `Release when: ${hold.until || ""}` }),
+    ]),
   ]);
-  const body = el("div", { class: "task-hold-body" }, [lines]);
-  const open = expandedHolds.has(key);
-  lines.classList.toggle("clamped", !open);
-  const toggle = el("button", {
-    class: "task-hold-toggle",
-    type: "button",
-    text: open ? "Show less" : "Show full hold",
-    "aria-expanded": String(open),
-    "aria-controls": textId,
-  });
-  toggle.hidden = true;
-  toggle.addEventListener("click", (event) => {
-    event.stopPropagation();
-    const nowOpen = lines.classList.contains("clamped");
-    lines.classList.toggle("clamped", !nowOpen);
-    if (nowOpen) expandedHolds.add(key);
-    else expandedHolds.delete(key);
-    toggle.setAttribute("aria-expanded", String(nowOpen));
-    toggle.textContent = nowOpen ? "Show less" : "Show full hold";
-  });
-  body.appendChild(toggle);
-  // A line overflows when, clamped to one line, its content is wider than its
-  // box. An expanded hold is measured clamped for an instant: no paint between.
-  const syncToggle = () => {
-    if (!lines.isConnected || !lines.clientWidth) return;
-    const wasClamped = lines.classList.contains("clamped");
-    lines.classList.add("clamped");
-    const overflows = Array.from(lines.children).some((line) => line.scrollWidth > line.clientWidth + 1);
-    if (!wasClamped) lines.classList.remove("clamped");
-    toggle.hidden = !overflows;
-  };
-  // The readout is built off-document, so measuring waits for the observer's
-  // first report once it is attached. A late web font changes a line's width
-  // but not its box, so the font load measures again.
-  if (typeof document !== "undefined" && document.fonts?.ready) document.fonts.ready.then(syncToggle);
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncToggle).observe(lines);
-  else if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncToggle);
   // A list row carries the reason and the condition alone.
   if (hold.set_by) body.appendChild(el("p", { class: "muted", text: `Set by ${hold.set_by} · ${hold.set_at}` }));
   return body;
 }
 
-// What the readout renders: the hold record and the task whose toggle state it
-// keys. A refresh with the same signature keeps the rendered nodes as they are.
+// What the readout renders: the hold record. A refresh with the same record keeps
+// the rendered nodes as they are.
 function holdReadoutSignature(task) {
-  const hold = task.hold && typeof task.hold === "object" ? task.hold : null;
-  return JSON.stringify([taskDispatchIdentity(task), hold]);
+  return JSON.stringify(task.hold && typeof task.hold === "object" ? task.hold : null);
 }
 
 // A phone says a hold directly under the status steps, above the tabs; a wider
@@ -187,7 +141,7 @@ export function refreshTaskHold(wrap, task) {
   if (slot.dataset.holdSignature === signature) return;
   const hold = task.hold;
   const content = hold && typeof hold === "object"
-    ? holdRecordBody(task, hold)
+    ? holdRecordBody(hold)
     : el("p", { class: "task-hold-missing", text: "No reason recorded." });
   slot.replaceChildren(holdHeading(), content);
   slot.dataset.holdSignature = signature;

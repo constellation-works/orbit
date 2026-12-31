@@ -144,6 +144,12 @@ kind = "waiver"
 scope = "matching HTTPS origins for remote access"
 
 [[adopt.deviation]]
+rule = "STD-07@22 §R14"
+decision = "docs/design/operator-attention/4_decisions.md"
+kind = "waiver"
+scope = "hold reason and release condition prose on the task detail wraps in full instead of collapsing"
+
+[[adopt.deviation]]
 rule = "STD-12@4 §R1"
 decision = "docs/design/architecture-restructure/4_decisions.md"
 kind = "waiver"

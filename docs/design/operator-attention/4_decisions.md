@@ -2,13 +2,13 @@
 title: Operator Attention — Decisions
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-20
+updated_date: 2026-12-31
 last_validated: 2026-11-28
 status: Draft
 feature: operator-attention
 doc_role: decisions
 type: design
-summary: "Decisions for orbit attention: derived view not inbox, stateless cursor, fingerprint scope, source-bound read rights, explicit caller polling, fan-out exception, blindness reporting, folding, a required hold reason, deliberate holds as items"
+summary: "Decisions for orbit attention: derived view not inbox, stateless cursor, fingerprint scope, source-bound read rights, explicit caller polling, fan-out exception, blindness reporting, folding, a required hold reason, deliberate holds as items, hold prose wrapping in full"
 tags: [operator-attention]
 paths: ["crates/orbit-core/src/app/attention/**", "crates/orbit-mcp/src/federated/**"]
 related_features: [operator-attention, federated-mcp, human-decision-channel]
@@ -430,6 +430,43 @@ Rejected:
 - Cost: the item judges only the tag. Releasing a hold does not promise the task starts,
   because a footprint conflict or host routing can still make a drain wait on it.
 
+## Hold prose wraps in full on the dashboard
+
+**Recorded:** 2026-12-31 · [ORB-44742]
+
+### Context
+
+ORB-30070 clamped a hold's reason and release condition to one line behind a Show full hold
+control. On 2026-12-30 an operator reading ORB-44046 (review) saw the Hold card cut the reason
+at "required check is abs…" and had to click to read the two-sentence reason that says why the
+task is held.
+
+### Decision
+
+The reason and the release condition are body prose. Each wraps onto as many lines as it needs
+and shows in full in the Hold card by default, with no collapse control. The setter and the
+time stay beneath them. This supersedes only ORB-30070's collapsed-by-default requirement for
+hold prose. Its single display of each text and the Readiness row's admission-only role are
+unchanged.
+
+This is a deviation from `STD-07@22 §R14`, which says a status line fits on one line and that
+longer text, "such as a reason", is collapsed by default behind a "show full" control. Hold
+prose is explanatory body content, not a status line, so the one-line rule does not apply to
+it, and the collapse sentence is waived for it. The waiver is listed in `canon.toml`.
+
+Nothing else changes: stored hold data, the one-line input rule, admission, tags and
+`orbit run readiness` keep their current behaviour.
+
+Rejected:
+
+- **Keep the collapse and show a longer line.** Truncation still hides the text at phone width,
+  and the operator asked for the whole reason without a click.
+
+Consequences:
+
+- Cost: a long hold makes the Hold card taller; the detail grows with its text.
+- Cost: `STD-07 §R14` is waived for hold prose only. Other collapsed text stays under R14.
+
 ## Task References
 
 - [ORB-21164] — recorded the attention design decisions
@@ -438,5 +475,6 @@ Rejected:
 - [ORB-29623] — an optional hold reason for `no-drain`, and deliberate holds as attention items
 - [ORB-29656] — shipped the optional hold input while tag-only writes remain accepted
 - [ORB-29662] — dropped the proposed refusal of `no-drain` writes without a hold
+- [ORB-44742] — hold prose wraps in full on the dashboard, a waiver of STD-07 §R14 for it
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

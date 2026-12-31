@@ -15,7 +15,7 @@ Human-crew tasks have no **Ship** action in the list or detail; other eligible b
 
 A **Waiting for you** pill appears on a task row and in the task's head when only your approval keeps its pull request from landing: a person is asked for (either a completion hold rule holds the PR or the workspace asks for approval of every landing), someone other than the author recorded an accepted review of that exact head (Orbit's review certificate or an accepted review verdict), and the required checks are green with no conflict. Both ways use the same pill words; the task's head adds a second line saying where to give your yes (**Merge #N on GitHub** or **Approve below to land**). The pill shows whether or not `pr.awaiting_approval_label` is configured, and reading a task list sends no request to GitHub. It disappears after approval, a new head, landing, or closing. A held task whose review or required checks are still open shows no pill. The pill cannot see a review that exists only as a comment or a mail.
 
-A task with a recorded hold shows its reason, release condition, and setter in its detail. Expand long text with **Show full hold**. On a screen 760px or narrower, the hold stands directly under the status steps.
+A task with a recorded hold shows its reason, release condition, and setter in its detail. Long text wraps onto more lines, in full, with no control to expand it. On a screen 760px or narrower, the hold stands directly under the status steps.
 
 To find work, search from the top bar on any page across every active owned workspace, or press `/` to jump to the box. Press Enter on an exact task ID or `jrun-…` run ID to jump straight to it, switching workspace if needed.
 
