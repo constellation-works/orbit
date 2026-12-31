@@ -326,6 +326,18 @@ fn artifact_put_accepts_non_canonical_mandate_path_and_refuses_traversal() {
     std::fs::create_dir_all(&home).expect("fixture home");
     git_repo::init(&work);
     fixture_orbit(&work, &home)
+        .args([
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "artifact-put-host",
+            "--task-prefix",
+            "ART",
+        ])
+        .assert()
+        .success();
+    fixture_orbit(&work, &home)
         .args(["workspace", "init", "--name", "artifact-put-fixture"])
         .assert()
         .success();
