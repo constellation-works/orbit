@@ -35,9 +35,6 @@ struct Snapshot<'a> {
 struct TaskTally {
     whole_cohort: LegacyCohort,
     subset_cohort: LegacyCohort,
-    /// Each scored task's `ln(actual / p50)` per metric, for the residual
-    /// series; the same actuals and quantiles the hit rates read.
-    task_residuals: [Vec<f64>; 3],
 }
 
 /// What one forecast as a whole, and its schedulable subset, came to. The
@@ -71,9 +68,10 @@ pub(in crate::unit::backlog_forecast) fn score_backlog_forecasts(
     let mut forecasts = Vec::new();
     let mut mature_forecasts = 0usize;
     // Task-level population: per (version, task), the first not-started
-    // forecast that scores it.
-    let mut task_scores: BTreeMap<(u32, String), TaskScore> = BTreeMap::new();
-    for forecast in stored {
+    // forecast that scores it, paired with that snapshot's index in `stored`
+    // and `forecasts`.
+    let mut task_scores: BTreeMap<(u32, String), (usize, TaskScore)> = BTreeMap::new();
+    for (forecast_index, forecast) in stored.iter().enumerate() {
         let hits = versions.entry(forecast.model_version).or_default();
         hits.forecasts += 1;
         let stored_tasks: Vec<StoredTask> =
@@ -96,7 +94,7 @@ pub(in crate::unit::backlog_forecast) fn score_backlog_forecasts(
             subset_tasks,
             is_unscorable: unscorable_reason.is_some(),
         };
-        let mut tally = tally_tasks(&snapshot, loaded, runs, &mut task_scores);
+        let tally = tally_tasks(&snapshot, loaded, runs, forecast_index, &mut task_scores);
         let settlement = settle_forecast(&snapshot, &tally, loaded, runs, now, hits);
         if settlement
             .observation_cutoff
@@ -105,11 +103,10 @@ pub(in crate::unit::backlog_forecast) fn score_backlog_forecasts(
             mature_forecasts += 1;
         }
         let (drain_residual, subset_drain_residual) = score_totals(&settlement, &result, hits);
-        let [hours_residuals, tokens_residuals, usd_residuals] = &mut tally.task_residuals;
         let residual = json!({
-            "hours": {"n": hours_residuals.len(), "median": median_residual(hours_residuals)},
-            "tokens": {"n": tokens_residuals.len(), "median": median_residual(tokens_residuals)},
-            "usd": {"n": usd_residuals.len(), "median": median_residual(usd_residuals)},
+            "hours": {"n": 0, "median": null},
+            "tokens": {"n": 0, "median": null},
+            "usd": {"n": 0, "median": null},
             "time_to_drain_hours": drain_residual.map(|value| (value * 1000.0).round() / 1000.0),
             "schedulable_subset_time_to_drain_hours": subset_drain_residual
                 .map(|value| (value * 1000.0).round() / 1000.0),
@@ -153,8 +150,22 @@ pub(in crate::unit::backlog_forecast) fn score_backlog_forecasts(
             "residual": residual,
         }));
     }
-    for ((version, _), score) in &task_scores {
+    let mut snapshot_residuals: Vec<[Vec<f64>; 3]> =
+        (0..stored.len()).map(|_| Default::default()).collect();
+    for ((version, _), (forecast_index, score)) in &task_scores {
         versions.entry(*version).or_default().add_task(score);
+        for (index, scored) in score.scored.iter().enumerate() {
+            if let Some((actual, quantiles)) = scored {
+                snapshot_residuals[*forecast_index][index].extend(log_residual(*actual, quantiles));
+            }
+        }
+    }
+    for (forecast, residuals) in forecasts.iter_mut().zip(&mut snapshot_residuals) {
+        for (index, metric) in METRICS.iter().enumerate() {
+            let values = &mut residuals[index];
+            forecast["residual"][*metric] =
+                json!({"n": values.len(), "median": median_residual(values)});
+        }
     }
     let current = versions.remove(&current_version).unwrap_or_default();
     let mut by_model_version: Vec<Value> = versions
@@ -234,7 +245,8 @@ fn tally_tasks(
     snapshot: &Snapshot<'_>,
     loaded: &LoadedForecastHistory,
     runs: &HashMap<String, Vec<ForecastRun>>,
-    task_scores: &mut BTreeMap<(u32, String), TaskScore>,
+    forecast_index: usize,
+    task_scores: &mut BTreeMap<(u32, String), (usize, TaskScore)>,
 ) -> TaskTally {
     let forecast = snapshot.forecast;
     let tasks = &loaded.tasks;
@@ -335,8 +347,6 @@ fn tally_tasks(
         for (index, key) in keys.iter().enumerate() {
             if let Some(actual) = actuals[index] {
                 scored[index] = Some((actual, stored_task.forecast[*key].clone()));
-                tally.task_residuals[index]
-                    .extend(log_residual(actual, &stored_task.forecast[*key]));
             }
         }
         let not_started = !stored_task.in_progress
@@ -347,15 +357,18 @@ fn tally_tasks(
         if not_started
             && task_scores
                 .get(&key)
-                .is_none_or(|kept| forecast.forecast_at < kept.forecast_at)
+                .is_none_or(|(_, kept)| forecast.forecast_at < kept.forecast_at)
         {
             task_scores.insert(
                 key,
-                TaskScore {
-                    forecast_at: forecast.forecast_at,
-                    complexity: stored_task.complexity.clone(),
-                    scored,
-                },
+                (
+                    forecast_index,
+                    TaskScore {
+                        forecast_at: forecast.forecast_at,
+                        complexity: stored_task.complexity.clone(),
+                        scored,
+                    },
+                ),
             );
         }
     }

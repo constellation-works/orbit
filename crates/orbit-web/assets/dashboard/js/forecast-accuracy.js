@@ -399,7 +399,16 @@ function residualRatio(value, suffix = " p50") {
 function residualChart(label, rows, current) {
   const span = residualSpan(rows);
   const clipped = rows.filter((row) => Math.abs(row.value) > span);
-  const largestClipped = clipped.reduce((best, row) => (Math.abs(row.value) > Math.abs(best) ? row.value : best), clipped[0]?.value);
+  const clippedUnder = clipped.filter((row) => row.value < 0);
+  const clippedOver = clipped.filter((row) => row.value > 0);
+  const clippedParts = [];
+  if (clippedUnder.length) {
+    clippedParts.push(`lowest ${residualRatio(Math.min(...clippedUnder.map((row) => row.value)))}`);
+  }
+  if (clippedOver.length) {
+    clippedParts.push(`highest ${residualRatio(Math.max(...clippedOver.map((row) => row.value)))}`);
+  }
+  const clippedExtremes = clippedParts.join(", ");
   const lowCount = rows.filter((row) => row.n != null && row.n < RESIDUAL_MIN_TASKS);
   const bars = [];
   const labels = [];
@@ -422,10 +431,10 @@ function residualChart(label, rows, current) {
   const higher = residualRatio(span, "");
   const lower = residualRatio(-span, "");
   const newest = rows[rows.length - 1];
-  const clippedNote = clipped.length ? ` ${clipped.length} bar${clipped.length === 1 ? "" : "s"} clipped at the axis end, largest ${residualRatio(largestClipped)}.` : "";
+  const clippedNote = clipped.length ? ` ${clipped.length} bar${clipped.length === 1 ? "" : "s"} clipped at the axis end (${clippedExtremes}).` : "";
   const lowNote = lowCount.length ? ` ${lowCount.length} hollow bar${lowCount.length === 1 ? "" : "s"} rest${lowCount.length === 1 ? "s" : ""} on fewer than ${RESIDUAL_MIN_TASKS} finished tasks.` : "";
   const summary = `${label}: ${rows.length} scored forecast${rows.length === 1 ? "" : "s"}, newest ${residualRatio(newest.value)}. Range ${lower} to ${higher} of p50, set by the ${RESIDUAL_SPAN_PERCENTILE}th percentile of |residual| so the bulk of the bars sets the scale.${clippedNote}${lowNote}`;
-  const headNote = `${rows.length} scored${clipped.length ? ` · ${clipped.length} clipped, largest ${residualRatio(largestClipped)}` : ""}${lowCount.length ? ` · ${lowCount.length} under ${RESIDUAL_MIN_TASKS} tasks` : ""}`;
+  const headNote = `${rows.length} scored${clipped.length ? ` · ${clipped.length} clipped, ${clippedExtremes}` : ""}${lowCount.length ? ` · ${lowCount.length} under ${RESIDUAL_MIN_TASKS} tasks` : ""}`;
   const plot = el("div", { class: "fc-res-plot", role: "img", "aria-label": summary }, [
     el("div", { class: "fc-res-bars", style: { gridTemplateColumns: `repeat(${rows.length}, minmax(3px, 14px))` } }, [
       el("div", { class: "fc-res-zero", "aria-hidden": "true" }), ...bars, ...labels,
@@ -463,7 +472,7 @@ function residualsCard() {
     const drainDetail = missingWholeDrain || "Whole-backlog drain time follows when a forecast settles, up to 90 days later.";
     return forecastCard("Actual vs forecast", null, [el("div", { class: "mx-empty" }, [
       el("div", { class: "mx-empty-title", text: "No scored residuals yet" }),
-      el("div", { class: "mx-empty-detail", text: `A bar appears for each stored forecast once one of its tasks finishes: the median over its finished tasks of how far the actual ran from the forecast's p50. ${drainDetail}` }),
+      el("div", { class: "mx-empty-detail", text: `A bar appears for each stored forecast once a task first forecast before work started finishes: the median over those tasks of how far the actual ran from the forecast's p50. ${drainDetail}` }),
     ])], "fc-residuals");
   }
   const picker = el("div", { class: "mx-seg", role: "group", "aria-label": "Residual measure" }, RESIDUAL_METRICS.map(([key, text]) => {
@@ -476,7 +485,7 @@ function residualsCard() {
     });
     return button;
   }));
-  const about = pinnedInfoHint(`One bar per stored forecast, oldest first: the median across its finished tasks of ln(actual ÷ forecast p50) for task ${metric[1].toLowerCase()}, so tasks of different size compare. Zero is a hit on the p50; +0.69 means twice the forecast, −0.69 half. The axis end is the ${RESIDUAL_SPAN_PERCENTILE}th percentile of |residual| (at least half to double the p50), so the bulk of the bars sets the scale; striped bars run past it and are clipped at the end, with their true ratio in the heading and on hover. Hollow bars rest on fewer than ${RESIDUAL_MIN_TASKS} finished tasks. Earlier model versions are muted and split off, since their quantiles differ.`);
+  const about = pinnedInfoHint(`One bar per stored forecast, oldest first: the median across tasks whose first not-started forecast for that model version is that snapshot of ln(actual ÷ forecast p50) for task ${metric[1].toLowerCase()}, so tasks of different size compare and the trend matches Calibration. Zero is a hit on the p50; +0.69 means twice the forecast, −0.69 half. The axis end is the ${RESIDUAL_SPAN_PERCENTILE}th percentile of |residual| (at least half to double the p50), so the bulk of the bars sets the scale; striped bars run past it and are clipped at the end, with their extreme ratios in the heading and each bar's ratio on hover. Hollow bars rest on fewer than ${RESIDUAL_MIN_TASKS} finished tasks. Earlier model versions are muted and split off, since their quantiles differ.`);
   const charts = [
     taskRows.length ? residualChart(`Task ${metric[1].toLowerCase()}`, taskRows, current) : el("div", { class: "mx-empty-note", text: `No task ${metric[1].toLowerCase()} residuals scored yet.` }),
     drainRows.length ? residualChart("Whole-backlog time to drain", drainRows, current) : el("div", { class: "mx-empty-note", text: missingWholeDrain || "No whole-backlog drain time scored yet; it settles up to 90 days after a forecast." }),

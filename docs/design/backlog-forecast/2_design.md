@@ -325,8 +325,14 @@ because the schedule charges the corrected attempts.
   list, in complexity order, of `{complexity, hours, tokens, usd}` with the
   same `n`, `under_p50` and `under_p90`. This applies to every version's
   task-level rates, so versions compare on one population; each version
-  keeps its own hour measure and exclusions. The per-forecast `residual`
-  series still reads every task each forecast scored. Analytics › Forecast's
+  keeps its own hour measure and exclusions. Each forecast row's per-task
+  `residual` series (`hours`, `tokens`, `usd`) reads the same deduplicated
+  `first_not_started_forecast_per_task` population: each scored task
+  contributes its `ln(actual / p50)` only to its first not-started
+  snapshot for that model version (excluding `in_progress` snapshots and
+  repeated hourly copies), so the `Actual vs forecast` trend agrees with
+  `task_level` instead of double-counting long-waiting or in-progress
+  tasks. Analytics › Forecast's
   Accuracy tab names the population and shows the per-complexity rates in
   its Calibration detail section.
 
