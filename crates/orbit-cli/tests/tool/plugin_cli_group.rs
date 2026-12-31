@@ -2822,3 +2822,151 @@ fn plugin_test_ignores_forced_seatbelt_refusal_in_the_shipped_binary() {
     assert_eq!(summary["tests_run"], 1);
     assert_eq!(summary["notices"], json!([]));
 }
+
+#[cfg(unix)]
+#[test]
+fn plugin_root_override_stops_at_double_dash_and_preserves_non_utf8_root_equals() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let fixture = Fixture::new();
+    // Keep the fixture's default root free of `shapes` and install it into a
+    // separate explicit root so discovery proves which root was selected.
+    let shapes_root = fixture._temp.path().join("shapes-root");
+    let shapes_root_arg = shapes_root.to_str().expect("utf-8 shapes root");
+    let source = fixture.source("shapes");
+    write_fixture_plugin(&source);
+    let setup = |args: &[&str]| {
+        fixture
+            .orbit()
+            .args(["--root", shapes_root_arg])
+            .args(args)
+            .assert()
+            .success();
+    };
+    setup(&[
+        "init",
+        "--non-interactive",
+        "--machine-name",
+        "shapes-host",
+        "--task-prefix",
+        "SH",
+    ]);
+    setup(&["workspace", "init", "--name", "shapes-ws"]);
+    setup(&[
+        "plugin",
+        "add",
+        source.to_str().expect("utf-8 source"),
+        "--enable",
+    ]);
+
+    // `--root` after `--` is a positional argument and must not trigger plugin
+    // discovery under `shapes_root`.
+    let help = fixture
+        .orbit()
+        .args(["--help", "--", "--root", shapes_root_arg])
+        .output()
+        .expect("run orbit --help -- --root");
+    assert!(
+        help.status.success(),
+        "{}",
+        String::from_utf8_lossy(&help.stderr)
+    );
+    let help_stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        !help_stdout.contains("shapes"),
+        "plugin discovery must stop at `--`: {help_stdout}"
+    );
+
+    // `--root=<non-utf8>` preserves raw OsStr bytes on Unix through pre-parse
+    // discovery and root resolution. Plugin confinement intentionally refuses a
+    // resolved root whose `{{plugin_state}}` path is invalid UTF-8, so route
+    // through a non-UTF-8 directory with `..` into `shapes_root`: lossy UTF-8
+    // conversion breaks the traversal into a missing `root-\u{FFFD}` entry.
+    // macOS APFS rejects non-UTF-8 directory entries with EILSEQ (92);
+    // filesystems that allow raw bytes (e.g. Linux) exercise this end to end.
+    let non_utf8_name = OsString::from_vec(b"root-\xff".to_vec());
+    let non_utf8_dir = fixture._temp.path().join(non_utf8_name);
+    match std::fs::create_dir(&non_utf8_dir) {
+        Ok(()) => {
+            let mut root_eq_flag = OsString::from("--root=");
+            root_eq_flag.push(non_utf8_dir.join("..").join("shapes-root").as_os_str());
+            let explained = fixture
+                .orbit()
+                .arg(&root_eq_flag)
+                .args([
+                    "shapes",
+                    "recommend",
+                    "roots",
+                    "--explain",
+                    "--format",
+                    "json",
+                ])
+                .output()
+                .expect("explain plugin command with non-utf8 --root=");
+            assert!(
+                explained.status.success(),
+                "non-utf8 --root= failed: stdout={} stderr={}",
+                String::from_utf8_lossy(&explained.stdout),
+                String::from_utf8_lossy(&explained.stderr)
+            );
+            let payload = stdout_json(&explained);
+            assert_eq!(payload["tool"], "shapes.recommend");
+            assert_eq!(payload["input"]["query"], "roots");
+        }
+        Err(error) if cfg!(target_os = "macos") && error.raw_os_error() == Some(92) => {
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "skipping non-UTF-8 --root= assertion: filesystem rejected invalid UTF-8 path: {error}"
+            );
+        }
+        Err(error) => panic!("create non-utf8 dir: {error}"),
+    }
+
+    // `--root` before `--` is honored even when another `--root` follows `--`,
+    // and repeated `--root` before `--` stays rejected by clap.
+    let empty_root = fixture._temp.path().join("empty-root");
+    std::fs::create_dir_all(&empty_root).expect("create empty root");
+    let empty_root_arg = empty_root.to_str().expect("utf-8 empty root");
+    let before_sep = fixture
+        .orbit()
+        .args([
+            "--root",
+            shapes_root_arg,
+            "--help",
+            "--",
+            "--root",
+            empty_root_arg,
+        ])
+        .output()
+        .expect("run orbit with --root before and after --");
+    assert!(
+        before_sep.status.success(),
+        "{}",
+        String::from_utf8_lossy(&before_sep.stderr)
+    );
+    let before_sep_stdout = String::from_utf8_lossy(&before_sep.stdout);
+    assert!(
+        before_sep_stdout.contains("shapes"),
+        "expected `--root` before `--` to select shapes_root: {before_sep_stdout}"
+    );
+
+    let repeated = fixture
+        .orbit()
+        .args([
+            "--root",
+            empty_root_arg,
+            "--root",
+            shapes_root_arg,
+            "--help",
+        ])
+        .output()
+        .expect("run orbit with repeated --root");
+    assert!(!repeated.status.success(), "{repeated:?}");
+    let repeated_stderr = String::from_utf8_lossy(&repeated.stderr);
+    assert!(
+        repeated_stderr.contains("cannot be used multiple times"),
+        "expected clap duplicate --root rejection: {repeated_stderr}"
+    );
+}

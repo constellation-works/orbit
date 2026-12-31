@@ -105,7 +105,7 @@ pub fn resolve_generation_root(
 ) -> Result<PathBuf, OrbitError> {
     if let Some(root) = root_override {
         let cwd = std::env::current_dir()?;
-        let root = resolve_root_path_value(env, &root.to_string_lossy(), &cwd)?;
+        let root = resolve_root_path(env, root, &cwd)?;
         return explicit_generation_root(root, "--root");
     }
     if let Some(explicit) = env.orbit_root().and_then(std::ffi::OsStr::to_str) {
@@ -319,12 +319,11 @@ fn resolve_explicit_overrides(
 ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
     // 1. --root flag (escape hatch)
     if let Some(root) = root_override {
-        let root = resolve_explicit_root_path_value(
-            env,
-            &root.to_string_lossy(),
-            cwd,
-            explicit_root_mode,
-        )?;
+        let root = resolve_root_path(env, root, cwd)?;
+        let root = match explicit_root_mode {
+            ExplicitRootMode::AllowUninitialized => root,
+            ExplicitRootMode::RequireInitialized => resolve_initialized_root(root)?,
+        };
         return Ok(Some(log_resolved_roots(
             cwd,
             "explicit_root",
@@ -684,6 +683,19 @@ pub fn resolve_root_path_value(
     base_dir: &Path,
 ) -> Result<PathBuf, OrbitError> {
     let root = paths::resolve_path_value(env, raw, base_dir, "root path")?;
+    finalize_root_path(root)
+}
+
+fn resolve_root_path(
+    env: &orbit_common::Env,
+    raw: &Path,
+    base_dir: &Path,
+) -> Result<PathBuf, OrbitError> {
+    let root = paths::resolve_path_os(env, raw, base_dir, "root path")?;
+    finalize_root_path(root)
+}
+
+fn finalize_root_path(root: PathBuf) -> Result<PathBuf, OrbitError> {
     if root
         .components()
         .any(|component| component == std::path::Component::ParentDir)

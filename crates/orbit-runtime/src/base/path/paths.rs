@@ -46,6 +46,51 @@ pub(crate) fn resolve_path_value(
     Ok(normalize_path_components(&path))
 }
 
+/// Resolve a `Path` input without lossy UTF-8 conversion on Unix.
+///
+/// UTF-8 paths delegate directly to [`resolve_path_value`]; non-UTF-8 Unix
+/// paths keep their raw bytes through `~/`, relative-path anchoring, and
+/// component normalization.
+pub(crate) fn resolve_path_os(
+    env: &orbit_common::Env,
+    raw: &Path,
+    base_dir: &Path,
+    field_name: &str,
+) -> Result<PathBuf, OrbitError> {
+    if let Some(value) = raw.to_str() {
+        return resolve_path_value(env, value, base_dir, field_name);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let value = raw.as_os_str().as_bytes().trim_ascii();
+        if let Some(suffix) = value.strip_prefix(b"~/") {
+            let home = home_dir(env).ok_or_else(|| {
+                OrbitError::InvalidInput(
+                    "cannot expand '~' because HOME/USERPROFILE is not set".to_string(),
+                )
+            })?;
+            let mut suffix = suffix;
+            while let Some(rest) = suffix.strip_prefix(b"/") {
+                suffix = rest;
+            }
+            return Ok(normalize_path_components(
+                &home.join(OsStr::from_bytes(suffix)),
+            ));
+        }
+        let path = Path::new(OsStr::from_bytes(value));
+        if path.is_relative() {
+            Ok(normalize_path_components(&base_dir.join(path)))
+        } else {
+            Ok(normalize_path_components(path))
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        resolve_path_value(env, &raw.to_string_lossy(), base_dir, field_name)
+    }
+}
+
 pub(crate) fn find_git_repo_root(start: &Path) -> Option<PathBuf> {
     for ancestor in start.ancestors() {
         let git_path = ancestor.join(".git");

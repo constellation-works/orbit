@@ -344,6 +344,94 @@ fn failed_machine_pass_keeps_generation_hold_out_of_stderr() {
     );
 }
 
+/// An upgrade admission refusal (`Incompatible`) leaves stderr as one JSON
+/// error object in machine modes without the plain-text banner, while still
+/// recording the refusal and keeping the banner in table mode.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn upgrade_refusal_keeps_machine_stderr_to_one_json_object() {
+    use orbit_common::fs::generation::{
+        Access, CompatibilityIdentity, GenerationGuard, LedgerCompatibility, Participant,
+        ParticipantRole,
+    };
+
+    let fixture = Fixture::initialized();
+    let root_arg = fixture.root.to_string_lossy().into_owned();
+    let root = root_arg.as_str();
+
+    // Hold a live v2 generation whose store schema is strictly newer than this
+    // binary's, so admission refuses every clock tick immediately as Incompatible.
+    let incompatible_ledger = LedgerCompatibility {
+        version: 999_999,
+        writer_floor: 999_999,
+        reader_floor: 999_999,
+    };
+    let identity = CompatibilityIdentity {
+        store_schema: incompatible_ledger,
+        task_registry: LedgerCompatibility::default(),
+        workspace_layout: LedgerCompatibility::default(),
+        features: Default::default(),
+        feature_floors: Default::default(),
+    };
+    let foreign_digest = "a".repeat(64);
+    let participant = Participant {
+        digest: &foreign_digest,
+        identity: &identity,
+        role: ParticipantRole::McpServe,
+        access: Access::Write,
+        in_activity: false,
+        handover: None,
+    };
+    let _guard = GenerationGuard::join(
+        &fixture.root,
+        &participant,
+        std::time::Duration::from_secs(5),
+        || Ok(0),
+    )
+    .expect("hold incompatible live generation");
+
+    let machine_cases: [&[&str]; 4] = [
+        &["clock", "tick", "--root", root, "--json"],
+        &["clock", "tick", "--root", root, "--format", "json"],
+        &["clock", "tick", "--root", root, "--format", "ndjson"],
+        &["sweep", "--root", root, "--format", "json"],
+    ];
+    for args in machine_cases {
+        let failed = command(&fixture.repo, &fixture.home, args, None)
+            .args(args)
+            .output()
+            .expect("run orbit");
+        assert!(!failed.status.success(), "{args:?}: {failed:?}");
+        assert!(failed.stdout.is_empty(), "{args:?}: {failed:?}");
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert!(
+            !stderr.contains("clock tick refused by upgrade admission"),
+            "{args:?}: plain-text banner leaked into machine stderr: {stderr}"
+        );
+        let error: Value = serde_json::from_slice(&failed.stderr).unwrap_or_else(|err| {
+            panic!("{args:?}: stderr must be one JSON object ({err}):\n{stderr}")
+        });
+        assert!(error["error"].is_string(), "{args:?}: {error}");
+    }
+
+    let hold = orbit_common::fs::generation::clock_generation_hold(&fixture.root)
+        .expect("read clock hold")
+        .expect("upgrade refusal must be recorded even in machine modes");
+    assert_eq!(hold.refused_ticks, machine_cases.len() as u64);
+    assert!(hold.refusal.is_some(), "refusal reason must be recorded");
+
+    let table_args = ["clock", "tick", "--root", root];
+    let failed = command(&fixture.repo, &fixture.home, &table_args, None)
+        .args(table_args)
+        .output()
+        .expect("run orbit");
+    assert!(!failed.status.success(), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("clock tick refused by upgrade admission") && stderr.contains("error:"),
+        "table failure keeps the refusal banner and error line: {stderr}"
+    );
+}
+
 #[cfg(target_os = "linux")]
 fn write_same_path_legacy_unit(home: &Path, program: &str) -> String {
     let unit_dir = home.join(".config/systemd/user");
@@ -632,6 +720,11 @@ fn sweep_command_contracts_0() {
         (
             "failed_machine_pass_keeps_generation_hold_out_of_stderr",
             failed_machine_pass_keeps_generation_hold_out_of_stderr as fn(),
+        ),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        (
+            "upgrade_refusal_keeps_machine_stderr_to_one_json_object",
+            upgrade_refusal_keeps_machine_stderr_to_one_json_object as fn(),
         ),
         (
             "routine_clock_is_not_a_compatibility_alias",
