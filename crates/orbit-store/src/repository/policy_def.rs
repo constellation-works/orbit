@@ -57,6 +57,28 @@ impl<'a, 'tx> PolicyDefRepository<'a, FileTx<'tx, PolicyDefDirs>> {
             OrbitError::InvalidInput(format!("failed to serialize policy {}: {e}", def.name))
         })
     }
+
+    /// Write `def` to the primary directory while keeping `metadata.labels` and
+    /// `metadata.annotations` from the existing file on disk (without
+    /// overriding annotations that `def.to_resource` itself sets).
+    pub fn put_preserving_metadata(&self, def: &PolicyDef) -> Result<(), OrbitError> {
+        let dir = &self.dirs.primary;
+        def.validate()?;
+        let path = dir.path(&def.name)?;
+        dir.ensure_layout()?;
+        let mut resource = def.to_resource(dir.host_policy);
+        if path.exists() {
+            let content = fs::read_to_string(&path).map_err(|e| OrbitError::Io(e.to_string()))?;
+            let existing = parse_policy_resource(&content, &format!("policy {}", def.name))?;
+            resource.metadata.labels = existing.metadata.labels;
+            for (key, value) in existing.metadata.annotations {
+                resource.metadata.annotations.entry(key).or_insert(value);
+            }
+        }
+        write_yaml_atomic_with(&path, &resource, |e| {
+            OrbitError::InvalidInput(format!("failed to serialize policy {}: {e}", def.name))
+        })
+    }
 }
 
 impl<Access> PolicyDefRepository<'_, Access> {

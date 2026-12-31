@@ -288,16 +288,20 @@ pub fn init_workspace_at_root(
             let policy_store =
                 orbit_store::FileStore::global_policy_def_store(layout.policies_dir.clone());
             // Skills/activities/jobs refresh on ordinary `orbit init`.
-            // Executors do not: `refresh_defaults` overwrite would restore
-            // shipped sandbox and wipe an operator `spec.sandbox: off`.
-            // `--force` still resets them by deleting the root first.
+            // Executors and the default policy do not overwrite on
+            // `refresh_defaults`: overwriting would restore shipped sandbox
+            // settings (wiping an operator `spec.sandbox: off`) or drop
+            // operator-added policy rules and profiles. Passing `options.force`
+            // keeps ordinary init on the policy merge path; `--force` still
+            // resets both by deleting the root first.
             let refreshed_default_executors =
                 seed_default_executors(&executor_store, options.force)?;
-            let refreshed_default_policies = seed_default_policies(&policy_store, overwrite)?;
+            let policy_reconciliation = seed_default_policies(&policy_store, options.force)?;
             let activity_reconciliation =
                 seed_default_activities(&layout.activities_dir, overwrite)?;
             let job_reconciliation = seed_default_jobs(&layout.jobs_dir, overwrite)?;
             let mut managed_asset_warnings = std::mem::take(&mut skill_asset_warnings);
+            managed_asset_warnings.extend(policy_reconciliation.warnings);
             managed_asset_warnings.extend(activity_reconciliation.warnings);
             managed_asset_warnings.extend(job_reconciliation.warnings);
             (
@@ -307,7 +311,7 @@ pub fn init_workspace_at_root(
                 job_reconciliation.retired,
                 managed_asset_warnings,
                 refreshed_default_executors,
-                refreshed_default_policies,
+                policy_reconciliation.refreshed,
             )
         }
         Some(global_root) => {
