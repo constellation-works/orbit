@@ -59,7 +59,7 @@ Before diagnosing a missing or unexpected log, confirm five things:
 
 `orbit log` reads the active operational feed (`orbit.jsonl`) only; it never merges `orbit-agent.jsonl`. Passing `--path` or `$ORBIT_LOG_PATH` reads another single sink. Use `orbit run logs <run_id>` (or `--follow`) for an agent's own output.
 
-When the operational feed does not exist, a one-shot `orbit log` exits non-zero with `orbit log file not found`. With `-f`, it waits for the file to appear.
+When the operational feed does not exist, `orbit log` exits non-zero with `orbit log file not found`, with or without `-f`.
 
 In follow mode (`-f`), `orbit log` handles file replacement and truncation automatically:
 

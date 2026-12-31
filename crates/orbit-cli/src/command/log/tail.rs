@@ -234,13 +234,12 @@ fn run_tail<W: Write + ?Sized>(
     writer: &mut W,
     ready: &mut dyn FnMut(),
 ) -> io::Result<()> {
+    // A missing log is an error in every mode, as before the operational-only
+    // reader; following it would wait forever on a file that never appears.
     let initial = match print_initial_window(path, args, filters, use_color, writer) {
-        Ok(initial) => Some(initial),
+        Ok(initial) => initial,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            if !args.follow {
-                return Err(log_file_not_found(path));
-            }
-            None
+            return Err(log_file_not_found(path));
         }
         Err(error) => return Err(error),
     };
@@ -252,7 +251,7 @@ fn run_tail<W: Write + ?Sized>(
     ready();
     follow_file(
         path,
-        initial,
+        Some(initial),
         filters,
         args.json_lines,
         use_color,
