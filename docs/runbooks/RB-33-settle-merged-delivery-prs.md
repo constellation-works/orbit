@@ -10,6 +10,7 @@ related_features: [activity-job]
 related_artifacts: []
 last_validated: 2026-12-30
 created_date: 2026-12-10
+updated_date: 2026-12-30
 ---
 
 # Settle or merge an orphaned delivery pull request
@@ -60,7 +61,19 @@ orbit task settle-merged <task-id>   # read each pull request Orbit recorded for
 orbit task settle-merged             # match every candidate against the recent merges
 ```
 
-A task can be built a second time while its first pull request is still open, for example after a requeue for busy files. If the first one has merged into the landing branch by the time the second is handed off, Orbit does not land the second. The stop names the merged pull request and how to close the claim. If GitHub's answer about the first one is unclear, nothing lands: for a hosted pull-request handoff whose stop records a typed waiting gate (transient errors with no unknown write outcome; permanent forge errors take the non-waiting stop path), the owner waiting-gate sweep keeps the stopped attempt in place and spends no automatic retry while any earlier recorded pull request stays inconclusive or unreadable. When the retry budget remains (after its backoff), no landing job is live, the stop is neither repairable nor requeued, no expired or unreadable base-update reservation parks the attempt, and the earlier pull request can be read again, the sweep admits a guarded retry. While that waiting gate is active and retry is still offered, you can retry sooner in the dashboard with **Try landing now…** or from the CLI with `orbit task retry-handoff`; in a non-waiting stopped state (such as a permanent forge error or exhausted retries), the dashboard action is **Try landing again…**. That retry still checks whether an earlier pull request merged before attempting to land. A local fast-forward handoff records no waiting gate, so it is not re-observed automatically; retry it explicitly with **Try landing again…** or `orbit task retry-handoff` once GitHub answers conclusively.
+### Earlier pull requests and waiting-gate retries
+
+A task can be built a second time while its first pull request is still open, for example after a requeue for busy files. If the first one has merged into the landing branch by the time the second is handed off, Orbit does not land the second; the stop names the merged pull request and how to close the claim.
+
+When GitHub's answer about an earlier pull request is unclear, nothing lands. Permanent forge errors take a non-waiting stop path. For a hosted pull-request handoff whose stop records a typed waiting gate (transient errors with no unknown write outcome), automatic retry depends on the current pull request's state:
+
+- **Current pull request still unmerged.** The owner waiting-gate sweep keeps the stopped attempt in place and spends no automatic retry while any earlier recorded pull request stays inconclusive or unreadable. Once earlier pull requests read cleanly (merged or unmerged), the sweep admits a guarded retry.
+- **Current pull request already merged.** The waiting-gate sweep skips the earlier-PR observation and admits a guarded retry directly so landing can verify and reconcile the merged pull request.
+- **Local fast-forward handoff.** This route records no waiting gate, so the sweep does not re-observe it automatically. Retry explicitly with **Try landing again…** or `orbit task retry-handoff` once GitHub answers conclusively.
+
+An automatic sweep retry still requires remaining retry budget (after backoff), no live landing job, a stop that is neither repairable nor requeued, and no expired or unreadable base-update reservation parking the attempt. Every retry still checks whether an earlier pull request merged before attempting to land.
+
+While a hosted waiting gate is active and retry is still offered, you can retry sooner in the dashboard with **Try landing now…** or from the CLI with `orbit task retry-handoff`. In a non-waiting stopped state (such as a permanent forge error or exhausted retries), the dashboard action is **Try landing again…**.
 
 ### What a task needs before it settles
 

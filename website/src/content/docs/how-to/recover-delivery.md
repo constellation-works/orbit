@@ -348,7 +348,8 @@ not failed.
 | `delivery_merge_in_progress` | GitHub already has a merge in flight. Check the pull request and do not send another merge. |
 | `delivery_task_held` | A task of the delivery is held, or could not be read directly before the merge. Release the hold. A delivery of one task through a pull request, or an accepted handoff, then goes on by itself. A person finishes any other delivery: review and merge the pull request (then run `git fetch`) or the local run's branch, move a local delivery's task to `review`, and run `orbit task update <task-id> --approve` for each task. |
 | `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge before it was sent. |
-| `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` | Check or pull request status could not be read conclusively. |
+| `delivery_check_evidence_inconclusive` | Check or pull request status could not be read conclusively. |
+| `delivery_forge_observation_unavailable` | Forge reads could not be completed, or a GitHub quota refusal with a known reset stopped `pr_open` (lookups, repo views, `pr create`, draft-body edits, or marking a draft ready). |
 | `delivery_runner_or_network` | A failed job's log shows the runner or the network failed, not the candidate. No repair runs. The next auto-fix pass rereads the job. |
 | `base_chase_exhausted` | The base branch advanced again after the per-run limit of base follows. |
 | `delivery_landing_repair_requeue` | A required check failed because of the candidate. The task returns to `backlog` with the candidate kept, or is blocked once the landing repair budget is spent. |
@@ -371,10 +372,15 @@ reset. You can also review and merge the pull request and run
 `orbit task settle-merged <task-id>`, or discard the candidate with
 `orbit task update <task-id> --status backlog --discard-candidate`.
 
-An `--auto-fix` drain pass or the dashboard's **Fix PR** hands several of these
-back to completion on its own once a fresh read clears them. A stopped owner
-landing follows its own rules; see
-[Stopped owner landings](#stopped-owner-landings).
+An `--auto-fix` drain pass or the dashboard's **Fix PR** hands several `review`-state completion holds back to completion on its own once a fresh read clears them. It does not handle an `in-progress` `pr_open` quota hold. A stopped owner landing follows its own rules; see [Stopped owner landings](#stopped-owner-landings).
+
+#### PR-open quota holds
+
+When a GitHub quota refusal with a known reset stops `pr_open` — whether a local quota guard refusal or a GitHub rate-limit response on PR lookups, repo views, `pr create`, draft-body edits, or marking a draft ready — an owner-local run ends `held` as `delivery_forge_observation_unavailable` and the task stays `in-progress`.
+
+For an ordinary local run, `orbit clock tick` resumes the held run once automatically after the recorded reset passes, skipping the already-pushed commit and reusing an open pull request before creating one. You can also run `orbit job resume <run>` manually after the reset; if the typed hold record could not be stored, only manual resume applies.
+
+An explicit source-repair run held before `pr_open` succeeded cannot be resumed with `orbit job resume` or inspected for a new source-repair attempt. Once it stops, either review and merge the pushed pull request and run `orbit task settle-merged <task-id>` (which accepts the `in-progress` task), or discard the candidate with `orbit task requeue <task-id> --discard-candidate --reason '<why>'`.
 
 For the full detail and the codes not listed here, see
 [validation holds and failure handling](https://github.com/constellation-works/orbit/blob/main/docs/config/30-validation-holds.md).
