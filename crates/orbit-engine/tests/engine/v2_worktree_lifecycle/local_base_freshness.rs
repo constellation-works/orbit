@@ -705,16 +705,23 @@ fn attachment_changes_after_holder_observation() {
             git(&fixture.repo, &["switch", BASE]);
         }
         let origin = push_to_origin_from_elsewhere(&fixture, "remote.txt");
+        let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|p| p.join("git"))
+            .find(|p| p.is_file())
+            .expect("a git executable on PATH");
         let bin = fixture.root.path().join("git-wrapper");
         fs::create_dir_all(&bin).unwrap();
         let wrapper = bin.join("git");
         let marker = fixture.root.path().join("listing-seen");
         let target = if attach_base { BASE } else { "other" };
         let script = format!(
-            "#!/bin/sh\ncase \" $* \" in\n  *' worktree list --porcelain -z '*)\n    if [ ! -e '{}' ]; then\n      /usr/bin/git \"$@\"\n      touch '{}'\n      /usr/bin/git switch '{}' >&2 || exit $?\n      exit 0\n    fi;;\nesac\nexec /usr/bin/git \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in\n  *' worktree list --porcelain -z '*)\n    if [ ! -e '{}' ]; then\n      '{}' \"$@\"\n      touch '{}'\n      '{}' switch '{}' >&2 || exit $?\n      exit 0\n    fi;;\nesac\nexec '{}' \"$@\"\n",
             marker.display(),
+            real_git.display(),
             marker.display(),
-            target
+            real_git.display(),
+            target,
+            real_git.display()
         );
         fs::write(&wrapper, script).unwrap();
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
@@ -725,15 +732,15 @@ fn attachment_changes_after_holder_observation() {
         // child process, so no concurrent thread reads `PATH` while updating it.
         unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
         host.add_task("T-RACE", TaskStatus::Backlog);
-        let output = action(
+        let result = action(
             &host,
             "worktree_setup",
             &setup_input(&["T-RACE"], "jrun-race"),
-        )
-        .unwrap();
+        );
         // SAFETY: same isolated `--test-threads=1` child process after `action` returns;
         // no concurrent thread reads `PATH` while restoring it.
         unsafe { std::env::set_var("PATH", old_path) };
+        let output = result.unwrap();
         assert!(marker.exists(), "holder listing was intercepted");
         assert_eq!(output["base_sha"], origin);
         assert_eq!(git(&fixture.repo, &["rev-parse", BASE]), owner);
