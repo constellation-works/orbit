@@ -79,7 +79,7 @@ Open a file only when its condition holds; each stands alone.
 | MCP clients, SSH federation, role and toolset selection, authority on the destination, TCP MCP | [remote-access-mcp](references/remote-access-mcp.md) |
 | Remote dashboard over Tailscale Serve (trusted hosts and logins, public URL, identity boundary, restart and verification) | [remote-access-tailscale-serve](references/remote-access-tailscale-serve.md) |
 | Remote dashboard, host switching, and Work › For you (`#for-you`) | [dashboard](references/remote-access-dashboard.md#for-you) |
-| Dashboard theme: Dark, Light or System, default, browser choice, OS follow, verify | [dashboard-theme](references/dashboard-theme.md) |
+| Dashboard theme: light/dark toggle, default, browser choice, older System, verify | [dashboard-theme](references/dashboard-theme.md) |
 | Owner/replica roles, a Fleet pull start whose outcome is unknown (run history and acknowledgment first) | [multi-host](references/multi-host.md#uncertain-pull-outcomes) |
 | Upgrading a workspace across hosts, planned host downtime (`orbit host offline` and `orbit host online`), scheduling and claims, verifying another host | [multi-host-operations](references/multi-host-operations.md) |
 | Task snapshots: bind a workspace, transfer the source repository, HTTPS credentials, the weekly routine | [publication-bind](references/publication-bind.md) |
