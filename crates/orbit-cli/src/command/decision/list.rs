@@ -5,6 +5,7 @@ use super::support::text;
 use crate::command::{CommandOut, Payload};
 use crate::output::common::payload::Block;
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::{parse_rfc3339, short_utc};
 
 pub(super) fn render(outcome: Outcome) -> CommandOut {
     let value = outcome.into_answer()?;
@@ -17,7 +18,9 @@ pub(super) fn render(outcome: Outcome) -> CommandOut {
 
 pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
     // GATE, RISK and EXPIRES are optional under width pressure; REQUEST,
-    // TASK and STATE stay whole.
+    // TASK, STATE and ANSWERS stay whole — the chosen answer is the column
+    // the list exists to show, so width pressure drops CATEGORY and the
+    // optional columns before it.
     let mut table = Table::new(vec![
         Column::new("REQUEST").fixed(),
         Column::new("TASK").fixed(),
@@ -25,7 +28,7 @@ pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
         Column::new("STATE").fixed(),
         Column::new("RISK").fixed().optional(),
         Column::new("CATEGORY"),
-        Column::new("ANSWERS"),
+        Column::new("ANSWERS").fixed(),
         Column::new("EXPIRES").fixed().optional(),
     ])
     .empty_message("no decision requests");
@@ -47,7 +50,7 @@ pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
             text(&request["risk_tier"]),
             text(&request["category"]),
             answers,
-            text(&request["expires_at"]),
+            expires(&request["expires_at"]),
         ]);
     }
     if value["truncated"].as_bool() == Some(true) {
@@ -65,4 +68,13 @@ pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
         table = table.trailing_notice(format!("warning: {warning}"));
     }
     vec![Block::table(table)]
+}
+
+/// The expiry in the short UTC form, or as recorded when it is not a
+/// timestamp another surface wrote.
+fn expires(value: &Value) -> String {
+    match value.as_str().and_then(parse_rfc3339) {
+        Some(at) => short_utc(at),
+        None => text(value),
+    }
 }

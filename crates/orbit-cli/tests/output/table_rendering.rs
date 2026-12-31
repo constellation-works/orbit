@@ -30,7 +30,7 @@ use std::process::Output;
 use crate::output::attention;
 use crate::output::common::color;
 use crate::output::common::render;
-use crate::output::common::timestamp::short_utc_str;
+use crate::output::common::timestamp::{short_utc_str, short_utc_str_at};
 use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
 use crate::task_workspace::{TaskSeed, TestWorkspace};
 
@@ -992,6 +992,159 @@ fn config_keys_fit_an_80_column_terminal() {
         ],
     );
     assert_lacks("config keys:80", &notice, &["wider than the terminal"]);
+}
+
+/// `orbit decision list` at 80 columns: EXPIRES takes the short UTC form, so
+/// ANSWERS stays visible instead of hiding behind a 30-character RFC 3339
+/// stamp. `--json` keeps the full RFC 3339 value.
+#[cfg(unix)]
+#[test]
+fn decision_list_shows_answers_at_80_columns() {
+    if crate::isolated_test::run_in_child(
+        "table_rendering::decision_list_shows_answers_at_80_columns",
+    ) {
+        return;
+    }
+
+    use orbit_core::app::task;
+    use orbit_core::runtime::context::ActorIdentity;
+    use orbit_core::test_support::EngineHost;
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest};
+
+    fn strip_ansi(line: &str) -> String {
+        let mut out = String::new();
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                for next in chars.by_ref() {
+                    if next == 'm' {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    let workspace = workspace();
+    init_machine(&workspace, "decision-list-80-host");
+    {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(
+                &workspace.home.join(".orbit"),
+                &workspace.work.join(".orbit"),
+            )
+            .expect("open decision fixture runtime"),
+            ActorIdentity::human("decision-list-fixture"),
+        );
+        let task = task::add_task(
+            &runtime,
+            task::TaskAddParams {
+                title: "Blocked awaiting a decision".into(),
+                description: "decision list fixture".into(),
+                status: Some(TaskStatus::Blocked),
+                ..Default::default()
+            },
+        )
+        .expect("seed blocked task");
+        let history =
+            task::get_task_history(runtime.stored(), &task.id).expect("seeded task history");
+        let blocked_at = history
+            .iter()
+            .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
+            .expect("seeded blocked task records its block")
+            .at;
+        let answer = |id: &str, label: &str| DecisionAnswer {
+            risk_tier: Default::default(),
+            id: id.to_string(),
+            label: label.to_string(),
+            consequence: "the recorded consequence".to_string(),
+            option: None,
+            acts: Vec::new(),
+        };
+        let request = DecisionRequest::new(
+            task.id.to_string(),
+            DecisionGate::BlockTriage,
+            vec![
+                answer("keep-it", "Keep the criterion"),
+                answer("drop-it", "Drop the criterion"),
+            ],
+            DecisionBinding::BlockEpisode {
+                episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+            },
+            "block_triage".to_string(),
+            Utc::now(),
+        );
+        EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &task.id,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("system")],
+                    ..Default::default()
+                },
+            )
+            .expect("record the decision request");
+    }
+
+    let doc = document(&workspace, "decision list --json");
+    let raw_expires = doc["requests"][0]["expires_at"]
+        .as_str()
+        .expect("JSON keeps the full expires_at")
+        .to_string();
+    assert!(
+        raw_expires.contains('T'),
+        "JSON expiry is full RFC 3339: {raw_expires}"
+    );
+
+    let visible_at = |width: &str| {
+        let before = Utc::now();
+        let (stdout, _stderr) = terminal(&workspace, "decision list", width);
+        let after = Utc::now();
+        let visible = stdout
+            .lines()
+            .map(strip_ansi)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let short_forms = [before, after]
+            .iter()
+            .map(|now| short_utc_str_at(&raw_expires, *now))
+            .collect::<Vec<_>>();
+        (visible, short_forms)
+    };
+
+    // At 80 columns the chosen/offered answers stay whole; the optional
+    // EXPIRES column yields before they do.
+    let (visible, _short) = visible_at("80");
+    for line in visible.lines() {
+        assert!(
+            line.chars().count() <= 80,
+            "decision list:80: line wider than the terminal: {line:?}"
+        );
+    }
+    assert_has(
+        "decision list:80",
+        &visible,
+        &["ANSWERS", "keep-it", "drop-it"],
+    );
+    assert_lacks("decision list:80", &visible, &[&raw_expires]);
+
+    // Where EXPIRES shows, it is the short UTC form, whole — never the raw
+    // RFC 3339 value the JSON document keeps.
+    let (visible, short_forms) = visible_at("120");
+    assert_has("decision list:120", &visible, &["EXPIRES"]);
+    assert_lacks("decision list:120", &visible, &[&raw_expires]);
+    assert!(
+        short_forms.iter().any(|short| visible.contains(short)),
+        "decision list:120: short expiry {short_forms:?} missing in {visible:?}"
+    );
 }
 
 /// Narrow terminals drop per-term counts (then interval and crews) from
