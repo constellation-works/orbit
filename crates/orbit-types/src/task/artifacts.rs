@@ -219,8 +219,10 @@ pub struct TaskEventRowV2 {
 }
 
 impl TaskEventRowV2 {
-    /// Stamp the actor on this write and keep the existing surface/caller
-    /// policy for human-attributed events.
+    /// Stamp the actor on this write and its surface/caller provenance. Events
+    /// by a person keep it, and so do events under a bare fallback label
+    /// (`agent`, `workflow`, `human:`): those name nobody, but the write still
+    /// arrived through a surface, and the audit trail must keep that.
     pub fn stamp_human_provenance(&mut self, provenance: Option<&super::TaskWriteProvenance>) {
         let Some(provenance) = provenance else {
             return;
@@ -231,7 +233,8 @@ impl TaskEventRowV2 {
         if matches!(
             self.decision,
             Some(super::TaskDecision::DrainApproved { .. })
-        ) || !super::is_human_attributed_task_actor(&self.by)
+        ) || !(super::is_human_attributed_task_actor(&self.by)
+            || super::is_bare_fallback_actor(&self.by))
         {
             return;
         }

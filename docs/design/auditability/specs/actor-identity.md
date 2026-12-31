@@ -124,11 +124,11 @@ had recorded `human:<user>` and `dashboard` as agents.
 
 ### Whether a stored label is a person's
 
-One rule, `is_human_attributed_task_actor` (`crates/orbit-types/src/task/model/support.rs`), answers it: the label is not automation, not unattributed, not the precedent actor and not an `application` label. So `unidentified` and `unknown` are never a person, and `program:<name>` is automation. Old entries are not rewritten.
+One rule, `is_human_attributed_task_actor` (`crates/orbit-types/src/task/model/support.rs`), answers it: the label is not automation, not unattributed, not the bare fallback or incomplete labels `agent`, `workflow` or `human:` (including `human:` followed by blanks), not the precedent actor and not an `application` label. So `unidentified`, `unknown`, `agent`, `workflow` and bare `human:` are never a person, and `program:<name>` is automation. Old entries are not rewritten.
 
 - **Writes.** A pilot admission decision or a post-deploy result that would be stored under a label that names no person is refused, with the way to give a name, and nothing is stored. Operator authority still comes from the caller's capabilities; the label only decides whether the record can be read.
 - **Replay and triage.** Hold replay, pilot-warning triage and the post-deploy readers apply the same rule, so a stored decision either releases its hold everywhere or nowhere.
-- **Stored creators.** A resident does not archive a task whose creator is `program:<name>`: a person's `ORBIT_ACTOR=program:<name>` once counted as that person's, and the record does not say which rule wrote it.
+- **Stored creators.** A resident does not archive a task whose creator is `program:<name>`: a person's `ORBIT_ACTOR=program:<name>` once counted as that person's, and the record does not say which rule wrote it. It also does not archive a task whose stored creator is `agent`, `workflow` or bare `human:`, because those ambiguous labels do not say what wrote the record.
 - **Headless dashboard.** A request over an operator session on a server with no terminal and no name records `human:<user>`. A request without operator capability stays `unidentified`.
 - **Headless dashboard with no OS user.** Such a server resolves to `unknown`, and an operator session does not name it. There a write under that name that needs a person is refused, and `ORBIT_ACTOR` on the server is the way out. Resident and seat controls still record, as `unknown` with `human_actor` false. The comment form signs with its own author.
 

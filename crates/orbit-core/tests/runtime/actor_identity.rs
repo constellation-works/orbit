@@ -324,27 +324,58 @@ fn interactive_terminal_records_human_child() {
 
 #[test]
 fn unidentified_and_program_actors_are_excluded_from_human_and_classified_in_audit() {
-    for non_human in [
-        "unidentified",
-        "unknown",
-        "unverified",
-        "anonymous",
-        "program",
-        "program:",
-        "program:clock",
-        "program:drain",
-        "program:run-worker",
-        "program:weekly-drain",
+    for (label, expected_human) in [
+        // Agent families
+        ("codex", false),
+        ("claude", false),
+        ("gemini", false),
+        ("grok", false),
+        ("muse", false),
+        // Model strings and shorthands named in actor-identity.md
+        ("claude-opus-5-5", false),
+        ("gpt-6-luna", false),
+        ("opus", false),
+        ("sonnet", false),
+        ("claude-sonnet-5", false),
+        ("fable-5.1", false),
+        ("haiku", true),
+        // System / synthetic labels
+        ("admin", true),
+        ("system", false),
+        ("program", false),
+        ("program:", false),
+        ("program:clock", false),
+        ("program:drain", false),
+        ("program:run-worker", false),
+        ("program:weekly-drain", false),
+        ("hook", true),
+        // Unattributed and bare fallback labels
+        ("unknown", false),
+        ("unverified", false),
+        ("unidentified", false),
+        ("anonymous", false),
+        ("agent", false),
+        (" agent ", false),
+        ("workflow", false),
+        (" workflow ", false),
+        // Human and empty human-prefix labels
+        ("human", true),
+        ("operator", true),
+        ("dashboard", true),
+        ("human:daniel", true),
+        ("named-human", true),
+        ("human:", false),
+        ("human:   ", false),
+        ("human:\t\n", false),
+        (" human: ", false),
+        // Blank labels
+        ("", false),
+        ("   ", false),
     ] {
-        assert!(
-            !is_human_attributed_task_actor(non_human),
-            "{non_human} must not count as human-attributed"
-        );
-    }
-    for human in ["human:daniel", "operator", "named-human"] {
-        assert!(
-            is_human_attributed_task_actor(human),
-            "{human} must remain human-attributed"
+        assert_eq!(
+            is_human_attributed_task_actor(label),
+            expected_human,
+            "is_human_attributed_task_actor({label:?}) must be {expected_human}"
         );
     }
 

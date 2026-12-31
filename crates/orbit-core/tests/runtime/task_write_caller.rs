@@ -1023,6 +1023,72 @@ fn a_decision_by_nobody_named_leaves_the_hold_with_triage() {
     assert_ne!(triage["reason"], json!("operator_decided"), "{triage}");
 }
 
+/// A stored admission decision attributed to the bare fallback `agent` or
+/// `workflow` must not override a pilot admission hold on replay.
+fn a_decision_by_agent_or_workflow_keeps_the_hold_in_replay() {
+    for by in ["agent", "workflow"] {
+        let fixture = Fixture::new();
+        let id = fixture.task(TaskStatus::Backlog);
+        fixture.assess(&id, json!({"duplicate_of": "ORB-99999"}));
+        let decision = TaskDecision::PilotAdmission {
+            operation_id: "a".repeat(64),
+            verdict: PilotAdmissionVerdict::ApproveAnyway,
+            hold: None,
+        };
+        let entry = TaskHistoryEntry::new(Utc::now(), by, "pilot_admission_decided")
+            .with_decision(Some(decision));
+        fixture.automation(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![entry],
+                ..Default::default()
+            },
+        );
+
+        assert!(
+            task::has_resolvable_pilot_admission_hold(&fixture.runtime, &id).unwrap(),
+            "hold replay must still hold when decision was recorded by `{by}`"
+        );
+    }
+}
+
+/// A stored admission decision attributed to the bare fallback `agent` or
+/// `workflow` must not mark a pilot-warning hold as operator-decided in triage.
+fn a_decision_by_agent_or_workflow_leaves_the_hold_with_triage() {
+    for by in ["agent", "workflow"] {
+        let fixture = Fixture::new();
+        let id = fixture.task(TaskStatus::Proposed);
+        fixture.assess(
+            &id,
+            json!({"surface_warnings": ["The change would break a public option."]}),
+        );
+        let decision = TaskDecision::PilotAdmission {
+            operation_id: "a".repeat(64),
+            verdict: PilotAdmissionVerdict::ApproveAnyway,
+            hold: None,
+        };
+        let entry = TaskHistoryEntry::new(Utc::now(), by, "pilot_admission_decided")
+            .with_decision(Some(decision));
+        fixture.automation(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![entry],
+                ..Default::default()
+            },
+        );
+
+        let row = task::get_task_row(fixture.runtime.stored(), &id).unwrap();
+        let triage = escalation_triage_eligibility_json(&fixture.runtime, &row)
+            .unwrap()
+            .expect("a proposed task with a held warning has a triage readout");
+        assert_ne!(
+            triage["reason"],
+            json!("operator_decided"),
+            "triage must not treat `{by}` as a person: {triage}"
+        );
+    }
+}
+
 /// A dashboard server with no terminal, name or OS user resolves to `unknown`,
 /// which names nobody. A press that would store an operator's decision under it
 /// is refused with the way to give a name, and nothing is stored [ORB-42808].
@@ -1145,6 +1211,8 @@ scenario_table!(
     the_commands_options_are_taken_only_from_the_command,
     a_forced_status_and_a_discarded_candidate_need_an_operator,
     a_decision_by_nobody_named_leaves_the_hold_with_triage,
+    a_decision_by_agent_or_workflow_keeps_the_hold_in_replay,
+    a_decision_by_agent_or_workflow_leaves_the_hold_with_triage,
     a_headless_dashboard_with_no_os_user_refuses_a_decision,
     an_operator_without_a_name_is_refused_a_record_no_reader_accepts,
 );
