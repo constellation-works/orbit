@@ -328,6 +328,14 @@ A word matched by `*` or `?` cannot begin with `-` and cannot contain `..`, so a
 
 The load fails, naming the entry as `acts.allow[<n>]` (1-based), when an entry has a wildcard in its first word, a shell operator or other non-plain text in its `line`, no `cwd` or a relative one, a value outside a field's vocabulary, or an unknown field.
 
+`orbit act show` prints the host's effective `[acts]` settings (`host_workspace`, `env_pass`, `machine_approval`, `orbit`, `script`, `free_form`, `council`, `council_runs`, and `council_ceiling`) and every admitted `[[acts.allow]]` entry (`name`, `line`, `cwd`, `branch`, `by`, `approval`, `timeout_seconds`). It is strictly read-only and accepts `--json` and `--host <host>`. The same read-only policy view is exposed over MCP as `orbit_act_show` (with optional `host` on the federated server).
+
+```bash
+orbit act show
+orbit act show --json
+orbit act show --host build-box --json
+```
+
 `orbit act check` prints the entry a line would match in a directory and the words it would run, or why it matches none: the line is not plain, no entry names the directory, or each entry there and where the words differ. It reads the global config and changes nothing. A relative `--cwd` is read from the current directory, and symlinks are resolved as a raise resolves them.
 
 ```bash

@@ -16,7 +16,7 @@ use orbit_common::governance::floor::act_call_floor_reason;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::{TaskVerb, task_id_alias_str};
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
-use orbit_config::{ActsSettings, ConfigRoots, ResolvedConfig};
+use orbit_config::{ActsPolicy, ActsSettings, ConfigRoots, ResolvedConfig};
 use orbit_types::task::{ActApproval, DecisionAct, MachineApproval, TaskStatus};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -55,8 +55,14 @@ impl ActRelease {
 /// The host's `[acts]` table, read from its global configuration only: a
 /// workspace file never carries one.
 pub(crate) fn host_acts(rt: &Base) -> Result<ActsSettings, OrbitError> {
+    host_acts_policy(rt).map(|policy| policy.acts)
+}
+
+/// The host's full effective `[acts]` policy view, read from its global
+/// configuration only: a workspace file never carries one.
+pub(crate) fn host_acts_policy(rt: &Base) -> Result<ActsPolicy, OrbitError> {
     ResolvedConfig::load(rt.env(), &ConfigRoots::global_only(rt.global_root()))
-        .map(|config| config.snapshot.acts())
+        .map(|config| config.snapshot.acts_policy())
 }
 
 /// Who releases `act` under `acts`, or the operator when the table could

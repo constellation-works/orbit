@@ -109,6 +109,9 @@ pub enum Command<'a> {
     Record(Box<DashboardWrite>),
     /// A read model the dashboard takes.
     Read(Read),
+    /// The host's effective `[acts]` settings and admitted `[[acts.allow]]`
+    /// entries: `orbit act show`. It changes nothing.
+    ActShow,
     /// The host's `[[acts.allow]]` entry a command line would match in a
     /// directory: `orbit act check`. It changes nothing.
     ActCheck {
@@ -601,6 +604,8 @@ pub enum Outcome {
     ApplyTool(Box<DecisionApplyTool>),
     /// This host's allowed decision apply tools.
     ApplyTools(Vec<DecisionApplyTool>),
+    /// The host's effective `[acts]` settings and admitted `[[acts.allow]]` entries.
+    ActShow(Box<orbit_config::ActsPolicy>),
     /// The `[[acts.allow]]` entry a line would match, or why it matches none.
     ActCheck(Box<orbit_config::ActAllowCheck>),
     /// A dashboard write that answers the task.
@@ -754,6 +759,8 @@ outcome_accessors! {
     into_apply_tool => ApplyTool(Box<DecisionApplyTool>),
     /// The decision apply tools.
     into_apply_tools => ApplyTools(Vec<DecisionApplyTool>),
+    /// The effective `[acts]` policy view.
+    into_act_show => ActShow(Box<orbit_config::ActsPolicy>),
     /// The pre-approved line check.
     into_act_check => ActCheck(Box<orbit_config::ActAllowCheck>),
     /// The dashboard write and its record.

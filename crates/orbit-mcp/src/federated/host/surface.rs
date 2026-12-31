@@ -31,6 +31,34 @@ pub(super) fn federated_workspace_list_definition() -> McpToolDefinition {
     .with_annotations(Some(McpToolAnnotations::READ_ONLY))
 }
 
+/// The federated read-only `[acts]` inspection definition.
+///
+/// [`McpToolScope::Global`] keeps it usable on workspaceless hosts; `host`
+/// selects a destination by name or machine ID and omits to this host.
+pub(super) fn federated_act_show_definition() -> McpToolDefinition {
+    let mut definition = McpToolDefinition::new(
+        ToolSchema {
+            name: crate::ACT_SHOW_TOOL.to_string(),
+            description: "Show the selected host's effective `[acts]` settings and every \
+                          admitted `[[acts.allow]]` entry. Read-only; changes nothing."
+                .to_string(),
+            parameters: vec![orbit_types::tool::ToolParam {
+                name: "host".to_string(),
+                description: "Host name or machine ID; omit for this host.".to_string(),
+                param_type: "string".to_string(),
+                required: false,
+                enum_values: Vec::new(),
+            }],
+            builtin: true,
+            additional_properties: None,
+        },
+        McpToolScope::Global,
+    )
+    .with_annotations(Some(McpToolAnnotations::READ_ONLY));
+    definition.rules.toolset = orbit_types::tool::McpToolset::TasksRead;
+    definition
+}
+
 /// Refuse a tool, or an extension argument, the destination does not serve.
 ///
 /// A tools/list miss is a delivery miss. A tool omitted only because this

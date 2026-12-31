@@ -43,6 +43,7 @@ impl ServerMcpHost {
                 orbit_mcp::FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL => {
                     self.list_federated_workspaces(&input)
                 }
+                orbit_mcp::ACT_SHOW_TOOL => self.show_acts(&input),
                 _ => Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string())),
             },
         )
@@ -327,6 +328,25 @@ impl ServerMcpHost {
         }
         Ok(output)
     }
+
+    fn show_acts(&self, input: &Value) -> Result<Value, OrbitError> {
+        orbit_mcp::validate_act_show_input(input)?;
+        let config = orbit_config::ResolvedConfig::load(
+            &self.env,
+            &orbit_config::ConfigRoots::global_only(&self.global_root),
+        )?;
+        let mut doc = config.snapshot.acts_policy().to_json();
+        if let Some(object) = doc.as_object_mut() {
+            object.insert(
+                "machine_id".to_string(),
+                Value::String(self.host_facts.machine_id.clone()),
+            );
+            if let Some(name) = &self.host_facts.machine_name {
+                object.insert("machine_name".to_string(), Value::String(name.clone()));
+            }
+        }
+        Ok(doc)
+    }
 }
 
 /// The audited effect of a server-global tool `call_global_tool` serves.
@@ -335,9 +355,9 @@ impl ServerMcpHost {
 /// name is not known here.
 fn global_tool_effect(name: &str) -> GlobalCallEffect {
     match name {
-        "orbit.workspace.list" | orbit_mcp::FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL => {
-            GlobalCallEffect::ReadOnly
-        }
+        "orbit.workspace.list"
+        | orbit_mcp::FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL
+        | orbit_mcp::ACT_SHOW_TOOL => GlobalCallEffect::ReadOnly,
         _ => GlobalCallEffect::MayChange,
     }
 }

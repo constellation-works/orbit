@@ -109,6 +109,64 @@ impl FederatedMcpHost {
         Ok(json!({ "workspaces": self.probe_all_destinations(include_crews) }))
     }
 
+    /// Read effective `[acts]` settings and `[[acts.allow]]` entries from the
+    /// named host (name or `machine_id`), or from the local destination when
+    /// `host` is omitted. Strictly read-only; strips `host` before checking
+    /// and calling the destination.
+    pub(super) fn route_act_show(
+        &self,
+        mut input: Value,
+        session_context: ToolSessionContext,
+    ) -> Result<Value, OrbitError> {
+        use orbit_common::protocol::tool_input::{
+            TOOL_INPUT_IDENTITY_KEYS, reject_unknown_tool_fields_with_schema,
+        };
+        let mut allowed = vec!["host"];
+        allowed.extend(TOOL_INPUT_IDENTITY_KEYS.iter().copied());
+        reject_unknown_tool_fields_with_schema(&input, &allowed, &["host"])?;
+        let requested_host = match input.get("host") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(host)) => {
+                let trimmed = host.trim();
+                if trimmed.is_empty() {
+                    return Err(OrbitError::InvalidInput(
+                        "`host` must be a non-empty host name or machine ID".into(),
+                    ));
+                }
+                Some(trimmed.to_string())
+            }
+            Some(_) => {
+                return Err(OrbitError::InvalidInput(
+                    "`host` must be a string host name or machine ID".into(),
+                ));
+            }
+        };
+        let destination = match requested_host.as_deref() {
+            Some(host) => self.resolve_named_destination(host)?,
+            None => self
+                .destinations
+                .iter()
+                .find(|destination| destination.is_local())
+                .ok_or_else(|| {
+                    OrbitError::InvalidInput(
+                        "this mux has no local destination to read `[acts]` from; pass `host`"
+                            .into(),
+                    )
+                })?,
+        };
+        if let Some(object) = input.as_object_mut() {
+            object.remove("host");
+        }
+        let mut session =
+            self.open_task_route(destination, crate::ACT_SHOW_TOOL, &input, &session_context)?;
+        tracing::info!(
+            machine_id = %destination.machine_id,
+            tool = crate::ACT_SHOW_TOOL,
+            "federated mux delivering act show"
+        );
+        session.call_tool(crate::ACT_SHOW_TOOL, input, session_context)
+    }
+
     /// Probe every destination concurrently, so the list costs the slowest
     /// destination rather than the sum of all of them.
     pub(in crate::federated) fn probe_all_destinations(

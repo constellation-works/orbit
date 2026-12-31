@@ -2211,3 +2211,151 @@ fn in_process_route_checks_both_schema_forms_and_tool_spellings() {
         );
     }
 }
+
+#[test]
+fn federated_act_show_is_read_only_global_and_routes_by_host() {
+    use orbit_mcp::federated::AttentionFanout;
+    use std::collections::BTreeMap;
+
+    const LOCAL: &str = "hm_local";
+    let definitions = FederatedMcpHost::new(
+        vec![Destination::local(LOCAL, "local-box")],
+        Arc::new(ScriptedProbe::new()),
+    )
+    .list_mcp_tool_definitions()
+    .expect("federated tool definitions");
+
+    // Strictly read-only: no mutation tool such as orbit.act.update is exposed.
+    assert!(
+        definitions.iter().all(|def| {
+            !def.schema.name.starts_with("orbit.act.")
+                || def.schema.name == orbit_mcp::ACT_SHOW_TOOL
+        }),
+        "unexpected orbit.act.* tool advertised"
+    );
+    let act_show = definitions
+        .iter()
+        .find(|def| def.schema.name == orbit_mcp::ACT_SHOW_TOOL)
+        .expect("federated orbit.act.show definition");
+    assert_eq!(act_show.scope, orbit_types::tool::McpToolScope::Global);
+    assert_eq!(
+        act_show.annotations,
+        Some(orbit_types::tool::McpToolAnnotations::READ_ONLY)
+    );
+    assert_eq!(
+        act_show.rules.toolset,
+        orbit_types::tool::McpToolset::TasksRead
+    );
+    assert_eq!(
+        act_show
+            .schema
+            .parameters
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["host"]
+    );
+
+    let probe = ScriptedProbe::new()
+        .answering(
+            LOCAL,
+            DestinationSnapshot {
+                machine_id: LOCAL.into(),
+                workspaces: vec![],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        )
+        .answering(
+            OWNER_MACHINE,
+            DestinationSnapshot {
+                machine_id: OWNER_MACHINE.into(),
+                workspaces: vec![],
+                crews: Default::default(),
+                host: Default::default(),
+            },
+        );
+    let log = probe.call_log();
+    let mux = FederatedMcpHost::new(
+        vec![
+            Destination::local(LOCAL, "local-box"),
+            destination("operator@mars-box", OWNER_MACHINE),
+        ],
+        Arc::new(probe),
+    )
+    .with_attention_fanout(AttentionFanout {
+        host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "mars-box".to_string())]),
+        ..AttentionFanout::default()
+    });
+
+    // Omitted `host` routes to the local destination.
+    mux.call_tool(
+        orbit_mcp::ACT_SHOW_TOOL,
+        json!({}),
+        ToolSessionContext::default(),
+    )
+    .expect("local act show");
+    // Named `host` routes to the matching remote destination with `host` stripped.
+    mux.call_tool(
+        orbit_mcp::ACT_SHOW_TOOL,
+        json!({ "host": "mars-box" }),
+        ToolSessionContext::default(),
+    )
+    .expect("remote act show by name");
+    // Machine ID `host` routes the same way.
+    mux.call_tool(
+        orbit_mcp::ACT_SHOW_TOOL,
+        json!({ "host": OWNER_MACHINE }),
+        ToolSessionContext::default(),
+    )
+    .expect("remote act show by id");
+
+    let calls = log.calls();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls[0].0, LOCAL);
+    assert_eq!(calls[0].1, orbit_mcp::ACT_SHOW_TOOL);
+    assert_eq!(calls[0].2, json!({}));
+    assert_eq!(calls[1].0, OWNER_MACHINE);
+    assert_eq!(calls[1].1, orbit_mcp::ACT_SHOW_TOOL);
+    assert_eq!(calls[1].2, json!({}));
+    assert_eq!(calls[2].0, OWNER_MACHINE);
+    assert_eq!(calls[2].1, orbit_mcp::ACT_SHOW_TOOL);
+    assert_eq!(calls[2].2, json!({}));
+
+    // Invalid inputs and unknown hosts fail closed before reaching any destination.
+    assert!(
+        mux.call_tool(
+            orbit_mcp::ACT_SHOW_TOOL,
+            json!({ "host": "" }),
+            ToolSessionContext::default(),
+        )
+        .is_err()
+    );
+    assert!(
+        mux.call_tool(
+            orbit_mcp::ACT_SHOW_TOOL,
+            json!({ "host": 123 }),
+            ToolSessionContext::default(),
+        )
+        .is_err()
+    );
+    assert!(
+        mux.call_tool(
+            orbit_mcp::ACT_SHOW_TOOL,
+            json!({ "bogus": true }),
+            ToolSessionContext::default(),
+        )
+        .is_err()
+    );
+    let unknown = mux
+        .call_tool(
+            orbit_mcp::ACT_SHOW_TOOL,
+            json!({ "host": "missing-box" }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("unknown host refused");
+    assert_eq!(
+        unknown.host_registry_code(),
+        Some(orbit_common::HostRegistryCode::UnknownHost)
+    );
+}

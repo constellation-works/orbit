@@ -7,9 +7,9 @@ mod ssh;
 mod surface;
 
 pub use self::discovery::{
-    FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL, HostFacts, WORKSPACE_LIST_INCLUDE_CREWS,
-    execute_discovery_tool, execute_federated_workspace_discovery, workspace_list_include_param,
-    workspace_list_includes_crews,
+    ACT_SHOW_TOOL, FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL, HostFacts,
+    WORKSPACE_LIST_INCLUDE_CREWS, execute_discovery_tool, execute_federated_workspace_discovery,
+    validate_act_show_input, workspace_list_include_param, workspace_list_includes_crews,
 };
 pub use self::identity::{McpServerIdentity, McpSessionAuthority, mcp_server_identity};
 pub use self::proxy::{RemoteProxyArgs, serve_mcp_remote_proxy};

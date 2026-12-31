@@ -179,9 +179,9 @@ pub use reader::ConfigReader;
 pub use registry::{
     AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT, AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
-    AUTO_CONCURRENCY_PROFILE_WINDOW, ActsSettings, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
-    ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier, ConfigSection, ConfigSnapshot,
-    CouncilCeiling, ExperimentSettings, MachineDeliverySettings, MachineSettings,
+    AUTO_CONCURRENCY_PROFILE_WINDOW, ActsPolicy, ActsSettings, AutoConcurrencySettings,
+    CONFIG_KEY_REGISTRY, ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier, ConfigSection,
+    ConfigSnapshot, CouncilCeiling, ExperimentSettings, MachineDeliverySettings, MachineSettings,
     MachineWebSettings, MidRunSteeringSettings, ResidentSeatSettings, ResourceThrottleSettings,
     ScriptCeilingSettings, StandingDrainSettings, WorkerContainmentSettings, admit_config_key,
     admit_settable_config_key, config_key_options, describe as describe_config_key,

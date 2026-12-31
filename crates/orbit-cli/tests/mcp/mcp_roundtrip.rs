@@ -5,6 +5,7 @@
 // tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod act_show;
 mod desktop;
 mod internal_drain;
 #[cfg(unix)]

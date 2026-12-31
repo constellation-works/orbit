@@ -105,6 +105,21 @@ impl ActAllowEntry {
         format!("{ACTS_ALLOW_KEY}[{}]", self.index)
     }
 
+    /// The stable inspection JSON shape shared by `orbit act check`,
+    /// `orbit act show` and `orbit.act.show`. Optional fields stay present
+    /// as `null` when unset.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name": self.name(),
+            "line": self.line,
+            "cwd": self.cwd,
+            "branch": self.branch,
+            "by": self.by.as_str(),
+            "approval": self.approval.as_str(),
+            "timeout_seconds": self.timeout_seconds,
+        })
+    }
+
     /// Why `words` do not match this entry's pattern; `None` when they do.
     fn mismatch(&self, words: &[String]) -> Option<String> {
         self.pattern.mismatch(words)

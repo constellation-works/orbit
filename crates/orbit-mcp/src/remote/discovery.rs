@@ -7,8 +7,8 @@ use orbit_common::protocol::tool_input::{
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_registry::workspace_registry::WorkspaceListRow;
 use orbit_types::tool::{
-    McpToolAnnotations, McpToolDefinition, McpToolDefinitionError, McpToolScope, ToolParam,
-    ToolSchema, validate_mcp_tool_definitions,
+    McpToolAnnotations, McpToolDefinition, McpToolDefinitionError, McpToolScope, McpToolset,
+    ToolParam, ToolSchema, validate_mcp_tool_definitions,
 };
 use orbit_types::workspace::WorkspaceStatus;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,10 @@ pub const FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL: &str =
 
 /// `include` value that attaches each workspace's effective crews to its row.
 pub const WORKSPACE_LIST_INCLUDE_CREWS: &str = "crews";
+
+/// Read-only host-global tool showing effective `[acts]` settings and admitted
+/// `[[acts.allow]]` entries.
+pub const ACT_SHOW_TOOL: &str = "orbit.act.show";
 
 /// What a destination says about itself on every discovery envelope.
 ///
@@ -95,9 +99,35 @@ impl HostFacts {
 
 pub(super) fn discovery_tool_definitions() -> Result<Vec<McpToolDefinition>, McpToolDefinitionError>
 {
-    let definitions = vec![workspace_list_definition()];
+    let definitions = vec![act_show_definition(), workspace_list_definition()];
     validate_mcp_tool_definitions(&definitions)?;
     Ok(definitions)
+}
+
+/// Validate arguments passed to direct `orbit.act.show`. Only identity
+/// transport keys (such as `model`) are accepted; unknown fields are refused.
+pub fn validate_act_show_input(input: &Value) -> Result<(), OrbitError> {
+    let allowed: Vec<&str> = TOOL_INPUT_IDENTITY_KEYS.to_vec();
+    reject_unknown_tool_fields_with_schema(input, &allowed, &[])
+}
+
+/// Host-global read-only `[acts]` inspection accepts no workspace selector.
+fn act_show_definition() -> McpToolDefinition {
+    let mut definition = McpToolDefinition::new(
+        ToolSchema {
+            name: ACT_SHOW_TOOL.to_string(),
+            description: "Show this host's effective `[acts]` settings and every admitted \
+                          `[[acts.allow]]` entry. Read-only; changes nothing."
+                .to_string(),
+            parameters: Vec::new(),
+            builtin: true,
+            additional_properties: None,
+        },
+        McpToolScope::Global,
+    )
+    .with_annotations(Some(McpToolAnnotations::READ_ONLY));
+    definition.rules.toolset = McpToolset::TasksRead;
+    definition
 }
 
 /// The `include` parameter shared by the machine-local and federated lists.

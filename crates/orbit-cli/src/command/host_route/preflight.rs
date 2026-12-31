@@ -16,6 +16,7 @@ use super::request::{
     caller_authority, caller_authority_for_declared_model, carry_declared_model, deliver,
     input_declared_model, is_workspace_routed_task,
 };
+use crate::command::act::{self, ActCommand, ActSubcommand};
 use crate::command::attention::AttentionCommand;
 use crate::command::run::RunSubcommand;
 use crate::command::task::operation::require_update_fields;
@@ -125,6 +126,9 @@ pub(crate) fn preflight(
         }
         return Ok(Preflight::Local);
     }
+    if let Commands::Act(act) = &cli.command {
+        return act_show_preflight(act, global_root, env);
+    }
     if matches!(&cli.command, Commands::Notice(_)) {
         return notice_preflight(cli, global_root, env);
     }
@@ -193,6 +197,44 @@ pub(crate) fn preflight(
             deliver(cli, global_root, &holder, None, env)
         }
     }
+}
+
+fn act_show_preflight(
+    act: &ActCommand,
+    global_root: &Path,
+    env: &Env,
+) -> Result<Preflight, OrbitError> {
+    let ActSubcommand::Show(args) = &act.command else {
+        return Ok(Preflight::Local);
+    };
+    let Some(raw_host) = args.host.as_deref() else {
+        return Ok(Preflight::Local);
+    };
+    let host = raw_host.trim();
+    if host.is_empty() {
+        return Err(OrbitError::InvalidInput(
+            "--host must be a non-empty host name or machine ID".into(),
+        ));
+    }
+    if matches!(
+        inspect_machine_identity(global_root)?,
+        MachineIdentityState::Absent
+    ) {
+        return Err(OrbitError::InvalidInput(
+            "this machine has no [machine] identity yet; run `orbit init` first".into(),
+        ));
+    }
+    let client =
+        mcp::federated_aggregate_client(global_root.to_path_buf(), caller_authority(env), env)?;
+    let answer = orbit_mcp::McpHost::call_tool(
+        &client,
+        orbit_mcp::ACT_SHOW_TOOL,
+        serde_json::json!({ "host": host }),
+        ToolSessionContext::default(),
+    );
+    Ok(Preflight::Remote(
+        answer.map(|value| act::show_payload(&value).into()),
+    ))
 }
 
 /// `orbit notice …` routing: a host-qualified `--workspace` selector names
@@ -605,6 +647,9 @@ fn may_route(cli: &Cli) -> bool {
         }
         Commands::Tool(_) | Commands::PluginGroup(_) => tool_call(&cli.command).is_some(),
         Commands::Decision(decision) => decision.command.spec.verb == DecisionVerb::Raise,
+        Commands::Act(act) => {
+            matches!(&act.command, ActSubcommand::Show(args) if args.host.is_some())
+        }
         Commands::Notice(_) | Commands::Attention(_) => true,
         Commands::Run(run) => {
             matches!(&run.command, RunSubcommand::Auto(auto) if auto.pull.is_some())
@@ -629,6 +674,10 @@ fn requested_host(command: &Commands) -> Option<String> {
         Commands::Decision(decision) if decision.command.spec.verb == DecisionVerb::Raise => {
             decision.command.input.get("host").and_then(Value::as_str)
         }
+        Commands::Act(act) => match &act.command {
+            ActSubcommand::Show(args) => args.host.as_deref(),
+            ActSubcommand::Check(_) => None,
+        },
         Commands::Run(run) => match &run.command {
             RunSubcommand::Auto(auto) => auto.host.as_deref(),
             _ => None,

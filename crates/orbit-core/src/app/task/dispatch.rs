@@ -78,6 +78,8 @@ impl<'a> App for TaskApp<'a> {
             Command::Publication(command) => publication::run(core.base(), command),
             Command::Record(write) => web::write(core.run()?, *write, core.caller()),
             Command::Read(read) => web::read(core.run()?, read),
+            Command::ActShow => decision::show_acts_policy(core.base())
+                .map(|policy| Outcome::ActShow(Box::new(policy))),
             Command::ActCheck { line, cwd } => {
                 decision::check_allowed_line(core.base(), &line, &cwd)
                     .map(|check| Outcome::ActCheck(Box::new(check)))

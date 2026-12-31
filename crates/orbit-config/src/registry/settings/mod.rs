@@ -6,7 +6,7 @@ mod snapshot;
 mod table;
 
 pub(crate) use act::COUNCIL_REFUSAL_PREFIX;
-pub use act::{ActsSettings, CouncilCeiling};
+pub use act::{ActsPolicy, ActsSettings, CouncilCeiling};
 pub use machine::{
     AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT, AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,

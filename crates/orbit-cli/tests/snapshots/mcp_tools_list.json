@@ -1,5 +1,18 @@
 [
   {
+    "name": "orbit_act_show",
+    "description": "Show this host's effective `[acts]` settings and every admitted `[[acts.allow]]` entry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "orbit_attention",
     "description": "List waits and next actions. See the Orbit skill's `references/attention-reading.md`.",
     "inputSchema": {

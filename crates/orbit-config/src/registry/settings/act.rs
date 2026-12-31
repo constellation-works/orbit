@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::table::ConfigSnapshot;
+use crate::act_allow::ActAllowEntry;
 
 /// Spellings `acts.council_ceiling.network` admits, in widening order.
 pub(super) const COUNCIL_CEILING_NETWORKS: &[&str] = &["none", "https", "any"];
@@ -60,6 +61,48 @@ impl ActsSettings {
     }
 }
 
+/// Full effective `[acts]` policy view for read-only inspection
+/// (`orbit act show` and `orbit.act.show`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActsPolicy {
+    /// `acts.host_workspace`.
+    pub host_workspace: Option<String>,
+    /// `acts.env_pass`.
+    pub env_pass: Vec<String>,
+    /// Approval table, council, council ceiling and `[[acts.allow]]`.
+    pub acts: ActsSettings,
+}
+
+impl ActsPolicy {
+    /// The stable JSON shape shared by local `orbit act show --json`,
+    /// `orbit act show --host <host> --json`, and `orbit.act.show`.
+    pub fn to_json(&self) -> serde_json::Value {
+        let allow: Vec<serde_json::Value> = self
+            .acts
+            .allow
+            .entries()
+            .iter()
+            .map(ActAllowEntry::to_json)
+            .collect();
+        serde_json::json!({
+            "host_workspace": self.host_workspace,
+            "env_pass": self.env_pass,
+            "machine_approval": self.acts.machine_approval.as_str(),
+            "orbit": self.acts.orbit.as_str(),
+            "script": self.acts.script.as_str(),
+            "free_form": self.acts.free_form.as_str(),
+            "council": self.acts.council,
+            "council_runs": self.acts.council_runs.as_str(),
+            "council_ceiling": {
+                "write_roots": self.acts.council_ceiling.write_roots,
+                "network": self.acts.council_ceiling.network.as_str(),
+                "env_pass": self.acts.council_ceiling.env_pass,
+            },
+            "allow": allow,
+        })
+    }
+}
+
 /// `[acts.council_ceiling]`: the most a council-approved `free_form` act
 /// gets in the script sandbox.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -88,6 +131,15 @@ impl ConfigSnapshot {
                 env_pass: self.acts_council_ceiling_env_pass.clone(),
             },
             allow: self.acts_allow.clone(),
+        }
+    }
+
+    /// The full effective `[acts]` policy view for read-only inspection.
+    pub fn acts_policy(&self) -> ActsPolicy {
+        ActsPolicy {
+            host_workspace: self.acts_host_workspace.clone(),
+            env_pass: self.acts_env_pass.clone(),
+            acts: self.acts(),
         }
     }
 

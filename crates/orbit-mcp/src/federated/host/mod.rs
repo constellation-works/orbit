@@ -28,7 +28,8 @@ use super::task_route::{
 };
 use surface::{
     delivery_unreachable, destination_arguments, ensure_on_public_surface,
-    federated_workspace_list_definition, listed_workspaces, rewrite_decision_raise_host,
+    federated_act_show_definition, federated_workspace_list_definition, listed_workspaces,
+    rewrite_decision_raise_host,
 };
 
 pub use routing::HostWorkspaceSelector;
@@ -148,6 +149,8 @@ impl crate::McpHost for FederatedMcpHost {
         for definition in &mut definitions {
             if definition.schema.name == FEDERATED_WORKSPACE_LIST_TOOL {
                 *definition = federated_workspace_list_definition();
+            } else if definition.schema.name == crate::ACT_SHOW_TOOL {
+                *definition = federated_act_show_definition();
             }
         }
         Ok(definitions)
@@ -164,6 +167,9 @@ impl crate::McpHost for FederatedMcpHost {
         }
         if name == FEDERATED_WORKSPACE_LIST_TOOL {
             return self.list_workspaces(&input);
+        }
+        if name == crate::ACT_SHOW_TOOL {
+            return self.route_act_show(input, session_context);
         }
         orbit_tools::validate_family_action(name, &input)?;
         super::task_route::normalize_task_id_alias_if_accepted(name, &mut input)?;

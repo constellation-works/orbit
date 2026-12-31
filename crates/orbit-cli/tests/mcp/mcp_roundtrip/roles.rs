@@ -8,8 +8,9 @@ use serde_json::json;
 use super::{McpWorkspace, SpawnPiped, tool_names};
 
 /// The reader role's advertised surface: core discovery plus attention,
-/// task, run, codebase and search reads.
-const READER_TOOLS: [&str; 9] = [
+/// act policy read, task, run, codebase and search reads.
+const READER_TOOLS: [&str; 10] = [
+    "orbit_act_show",
     "orbit_attention",
     "orbit_codebase",
     "orbit_run",
@@ -21,11 +22,12 @@ const READER_TOOLS: [&str; 9] = [
     "orbit_workspace_list",
 ];
 
-/// The operator role's default advertised surface (20 tools; the opt-in tools
+/// The operator role's default advertised surface (21 tools; the opt-in tools
 /// in `OPERATOR_OPT_IN_TOOLS` and the other opt-in toolsets are enabled via
 /// `--toolset` / `machine.mcp.toolsets`). The notice list, show and close tools
 /// are the role's per-tool grants, not the notice toolset, so post stays opt-in.
-const OPERATOR_DEFAULT_TOOLS: [&str; 20] = [
+const OPERATOR_DEFAULT_TOOLS: [&str; 21] = [
+    "orbit_act_show",
     "orbit_attention",
     "orbit_command_exec",
     "orbit_decision",
@@ -60,7 +62,8 @@ const OPERATOR_OPT_IN_TOOLS: [(&str, &str); 8] = [
     ("orbit_ui", "ui"),
 ];
 
-const AGENT_TOOLS: [&str; 17] = [
+const AGENT_TOOLS: [&str; 18] = [
+    "orbit_act_show",
     "orbit_attention",
     "orbit_codebase",
     "orbit_decision",
@@ -80,7 +83,8 @@ const AGENT_TOOLS: [&str; 17] = [
     "orbit_workspace_list",
 ];
 
-const MANAGER_TOOLS: [&str; 21] = [
+const MANAGER_TOOLS: [&str; 22] = [
+    "orbit_act_show",
     "orbit_attention",
     "orbit_decision",
     "orbit_notice_close",
@@ -104,7 +108,8 @@ const MANAGER_TOOLS: [&str; 21] = [
     "orbit_workspace_list",
 ];
 
-const RESIDENT_TOOLS: [&str; 28] = [
+const RESIDENT_TOOLS: [&str; 29] = [
+    "orbit_act_show",
     "orbit_attention",
     "orbit_config_set",
     "orbit_decision",
@@ -671,6 +676,7 @@ fn default_and_operator_profiles_advertise_their_expected_surfaces() {
     assert_eq!(
         tool_names(&listed),
         vec![
+            "orbit_act_show",
             "orbit_attention",
             "orbit_friction",
             "orbit_search",

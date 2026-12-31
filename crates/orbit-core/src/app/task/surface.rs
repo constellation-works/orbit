@@ -121,6 +121,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
             Read::NextStep { .. } => "next-step-show",
             Read::AwaitedApproval { .. } => "awaited-approval",
         }),
+        Command::ActShow => Operation::command("act", "show"),
         Command::ActCheck { .. } => Operation::command("act", "check"),
     }
 }
