@@ -149,7 +149,7 @@ export function mergeCard(item, redraw) {
     const read = readDelivery(item, redraw);
     if (read.busy) return { pending: "Reading the held version…", choices: [] };
     const claim = currentClaim(read.value?.claims);
-    if (claim?.claim_id === item.refs.claim_id && claim.held_pull_request?.number === number &&
+    if (claim?.claim_id === item.refs.claim_id && String(claim.held_pull_request?.number) === String(number) &&
         claim.held_pull_request.hold.run_id === item.refs.run_id) {
       const card = approvalCard(item, redraw);
       card.why = [ruleParts({ detail: claim.held_pull_request.hold }), [heldVersion(claim)], [checkedText(claim.handoff)]];
@@ -231,7 +231,7 @@ export function approvalCard(item, redraw) {
     id: "approve",
     label: claim.held_pull_request ? "Approve and merge" : "Approve for landing",
     does: may?.authorized === true ? ["Orbit merges ", pullRequestLink(item, delivered.number), " and closes the task."] : "An operator must approve this version.",
-    undo: may?.authorized === true ? { state: "yes", sentence: "Withdraw approval in Delivery until Orbit sends the merge request." } : null,
+    undo: may?.authorized === true ? { state: "yes", sentence: "You can withdraw it in Delivery until Orbit sends the merge." } : null,
     refusal: may?.authorized === true ? "" : may?.reason || "Approving requires the operator session.",
     done: claim.held_pull_request ? "Orbit is merging this version." : `${item.refs.task_id} is approved. Orbit lands it.`,
     run: () => approveHandoff(claim, null, (path, body) =>

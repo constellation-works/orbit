@@ -393,7 +393,7 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
       state.why?.some(Boolean) && (claim.held_pull_request || !(refusals.length && needs === "approve"))
         ? el("p", { class: "delivery-why" }, partsNodes(state.why, claim, pullRequest)) : null,
       claim.held_pull_request && !readFailed && offers.approve?.allowed
-        ? el("p", { class: "delivery-why", text: "Withdraw approval in Delivery until Orbit sends the merge request." }) : null,
+        ? el("p", { class: "delivery-why", text: "You can withdraw it in Delivery until Orbit sends the merge." }) : null,
       readErrorLine,
       ...refusals.map((text) => el("p", { class: "delivery-why", text })),
       buttons.length ? el("div", { class: "delivery-buttons" }, buttons) : null,
