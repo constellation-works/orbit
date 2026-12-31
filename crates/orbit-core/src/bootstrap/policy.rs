@@ -6,7 +6,6 @@ use orbit_types::policy::{
     normalize_policy_rule,
 };
 use orbit_types::resource::ResourceKind;
-use std::collections::HashSet;
 use std::time::SystemTime;
 
 pub(crate) const DEFAULT_POLICY_FILES: &[(&str, &str)] = &[(
@@ -145,21 +144,32 @@ fn merge_shipped_policy_defaults(
 }
 
 fn operator_modify_denies(existing: &[String], shipped: &[String]) -> Vec<String> {
-    let shipped_denies: HashSet<String> = shipped
+    let shipped_normalized: Vec<Option<String>> = shipped
         .iter()
-        .filter(|rule| !rule.trim().starts_with('!'))
-        .filter_map(|rule| normalize_policy_rule(rule).ok())
+        .map(|rule| normalize_policy_rule(rule).ok())
         .collect();
-    existing
-        .iter()
-        .filter(|rule| !rule.trim().starts_with('!'))
-        .filter(|rule| {
-            normalize_policy_rule(rule)
-                .ok()
-                .is_none_or(|normalized| !shipped_denies.contains(&normalized))
-        })
-        .cloned()
-        .collect()
+    let mut own = Vec::new();
+    let mut max_shipped_pos: Option<usize> = None;
+    for rule in existing {
+        let normalized = normalize_policy_rule(rule).ok();
+        let shipped_pos = normalized.as_deref().and_then(|norm| {
+            shipped_normalized
+                .iter()
+                .position(|item| item.as_deref() == Some(norm))
+        });
+        if !rule.trim().starts_with('!') {
+            let reordered_shipped = shipped_pos
+                .zip(max_shipped_pos)
+                .is_some_and(|(pos, seen_later)| pos < seen_later);
+            if shipped_pos.is_none() || reordered_shipped {
+                own.push(rule.clone());
+            }
+        }
+        if let Some(pos) = shipped_pos {
+            max_shipped_pos = Some(max_shipped_pos.map_or(pos, |cur| cur.max(pos)));
+        }
+    }
+    own
 }
 
 fn merge_rule_list(

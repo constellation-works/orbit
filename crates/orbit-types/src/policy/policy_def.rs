@@ -422,7 +422,17 @@ pub fn modify_deny_overlaps_exception(deny_rule: &str, exception_rule: &str) -> 
     let Some(body) = exception.strip_prefix('!') else {
         return RuleOverlap::Uncertain;
     };
+    // macOS Seatbelt compiles a literal deny rule (no wildcards) to `subpath`,
+    // covering everything beneath it as well as the exact path itself.
+    let deny_subtree = is_exact_path_rule(&deny).then(|| format!("{deny}/**"));
     if is_exact_path_rule(body) {
+        if let Some(sub) = deny_subtree.as_deref() {
+            match glob::match_glob(sub, body) {
+                Ok(true) => return RuleOverlap::Overlaps,
+                Ok(false) => {}
+                Err(_) => return RuleOverlap::Uncertain,
+            }
+        }
         return match glob::match_glob(&deny, body) {
             Ok(true) => RuleOverlap::Overlaps,
             Ok(false) => RuleOverlap::Disjoint,
@@ -435,8 +445,20 @@ pub fn modify_deny_overlaps_exception(deny_rule: &str, exception_rule: &str) -> 
     if !is_exact_or_subtree_rule(body) {
         return RuleOverlap::Uncertain;
     }
-    if rule_covers_path_rule(&deny, body) || rule_covers_path_rule(body, &deny) {
+    if rule_covers_path_rule(&deny, body)
+        || rule_covers_path_rule(body, &deny)
+        || deny_subtree
+            .as_deref()
+            .is_some_and(|sub| rule_covers_path_rule(sub, body))
+    {
         return RuleOverlap::Overlaps;
+    }
+    if let Some(sub) = deny_subtree.as_deref() {
+        match glob_patterns_inside_subtree(sub, prefix) {
+            Some(patterns) if !patterns.is_empty() => return RuleOverlap::Overlaps,
+            Some(_) => {}
+            None => return RuleOverlap::Uncertain,
+        }
     }
     match glob_patterns_inside_subtree(&deny, prefix) {
         Some(patterns) if patterns.is_empty() => RuleOverlap::Disjoint,

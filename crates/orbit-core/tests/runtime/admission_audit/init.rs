@@ -412,6 +412,118 @@ fn init_and_workspace_init_merge_customized_default_policy_unless_forced() {
             },
         },
         MergeCase {
+            name: "older stock policy without tmp exception still receives it",
+            mutate: |policy| {
+                policy
+                    .spec
+                    .deny_modify
+                    .retain(|rule| rule != "!.orbit/tmp/**");
+            },
+            verify: |after, result, _, _| {
+                assert_eq!(result.refreshed_default_policies, 1);
+                assert!(
+                    result.managed_asset_warnings.is_empty(),
+                    "unexpected warnings: {:?}",
+                    result.managed_asset_warnings
+                );
+                assert!(
+                    after
+                        .spec
+                        .deny_modify
+                        .iter()
+                        .any(|rule| rule == "!.orbit/tmp/**")
+                );
+                let def = PolicyDef::from_resource(after.clone(), true);
+                assert!(
+                    def.check_path("implementer", FsOperation::Modify, ".orbit/tmp/scratch")
+                        .expect("check tmp")
+                        .allowed
+                );
+            },
+        },
+        MergeCase {
+            name: "literal own deny .orbit in middle blocks config and resources exceptions",
+            mutate: |policy| {
+                policy
+                    .spec
+                    .deny_modify
+                    .retain(|rule| rule != "!.orbit/config.toml" && rule != "!.orbit/resources/**");
+                let pos = policy
+                    .spec
+                    .deny_modify
+                    .iter()
+                    .position(|rule| rule == "!.orbit/tmp/**")
+                    .expect("tmp exception");
+                policy.spec.deny_modify.insert(pos, ".orbit".to_string());
+            },
+            verify: |after, result, _, _| {
+                assert!(
+                    !after
+                        .spec
+                        .deny_modify
+                        .iter()
+                        .any(|rule| rule == "!.orbit/config.toml"
+                            || rule == "!.orbit/resources/**"),
+                    "literal `.orbit` deny must block both exceptions: {:?}",
+                    after.spec.deny_modify
+                );
+                assert!(
+                    result.managed_asset_warnings.iter().any(|warning| {
+                        warning.contains("!.orbit/config.toml") && warning.contains(".orbit")
+                    }),
+                    "expected config warning: {:?}",
+                    result.managed_asset_warnings
+                );
+                assert!(
+                    result.managed_asset_warnings.iter().any(|warning| {
+                        warning.contains("!.orbit/resources/**") && warning.contains(".orbit")
+                    }),
+                    "expected resources warning: {:?}",
+                    result.managed_asset_warnings
+                );
+                assert_modify_denied(after, ".orbit/config.toml", "literal .orbit own deny");
+                assert_modify_denied(
+                    after,
+                    ".orbit/resources/policies/default.yaml",
+                    "literal .orbit own deny",
+                );
+            },
+        },
+        MergeCase {
+            name: "shipped .orbit/** moved to end blocks all five orbit exceptions",
+            mutate: |policy| {
+                policy
+                    .spec
+                    .deny_modify
+                    .retain(|rule| rule != ".orbit/**" && !rule.starts_with("!.orbit/"));
+                policy.spec.deny_modify.push(".orbit/**".to_string());
+            },
+            verify: |after, result, _, _| {
+                assert!(
+                    !after
+                        .spec
+                        .deny_modify
+                        .iter()
+                        .any(|rule| rule.starts_with("!.orbit/")),
+                    "trailing `.orbit/**` must block all five exceptions: {:?}",
+                    after.spec.deny_modify
+                );
+                assert!(
+                    result.managed_asset_warnings.iter().any(|warning| {
+                        warning.contains("!.orbit/resources/**") && warning.contains(".orbit/**")
+                    }),
+                    "expected warning for trailing .orbit/**: {:?}",
+                    result.managed_asset_warnings
+                );
+                assert_modify_denied(after, ".orbit/config.toml", "trailing .orbit/**");
+                assert_modify_denied(
+                    after,
+                    ".orbit/resources/policies/default.yaml",
+                    "trailing .orbit/**",
+                );
+            },
+        },
+        MergeCase {
             name: "deleted resources exception with middle own deny stays denied",
             mutate: |policy| {
                 policy
