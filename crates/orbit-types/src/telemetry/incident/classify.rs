@@ -490,6 +490,87 @@ fn is_delivery_outcome(message: &str) -> bool {
         }
     }
 
+    // [ORB-44686] When a handed-off PR is still a draft because required
+    // sections or fields are missing, `handoff_land` (`refuse_draft`) stops
+    // on purpose to send the claim to a repair round. The first round calls
+    // `self.stop(true, &reason)` (`OrbitError::Execution`, wrapped as
+    // `failed: execution failed: handoff_land: ...`), while a spent automatic
+    // repair calls `refuse_pr(.., StopForRequeue, &reason)`
+    // (`OrbitError::DeliveryRefused`, wrapped as `refused: handoff_land: ...`).
+    // Anchor both past dispatch wrappers and pair each wrapper with its own
+    // next-action sentence so a forge or transport error that merely quotes
+    // the text stays unexpected.
+    const SECTION_GAP_DRAFT_FIRST_ROUND_SUFFIX: &str = concat!(
+        "; next action: return the claim for one automatic repair round. ",
+        "fill the named sections or required fields, then resume pr_open to ",
+        "refresh the body and mark the pr ready before a new validated handoff",
+    );
+    const SECTION_GAP_DRAFT_REQUEUE_SUFFIX: &str = concat!(
+        "; next action: return the preserved candidate to the backlog for a ",
+        "repair round. fill the named sections or required fields, then resume ",
+        "pr_open to refresh the body and mark the pr ready before a new ",
+        "validated handoff",
+    );
+    fn is_section_gap_draft_reason(reason: &str, suffix: &str) -> bool {
+        const SECTIONS_PREFIX: &str = "missing required sections: ";
+        const FIELDS_PREFIX: &str = "missing required fields: ";
+        let reason = reason.trim_end();
+        let Some(rest) = reason.strip_prefix("handoff_land: pull request #") else {
+            return false;
+        };
+        let Some((pr_number, tail)) = rest.split_once(" is still a section-gap draft; ") else {
+            return false;
+        };
+        if pr_number.is_empty() || !pr_number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return false;
+        }
+        let Some(summary) = tail.strip_suffix(suffix) else {
+            return false;
+        };
+        let list = if let Some(sections) = summary.strip_prefix(SECTIONS_PREFIX) {
+            if let Some((section_list, fields)) = sections.split_once("; ") {
+                if section_list.trim().is_empty() {
+                    return false;
+                }
+                let Some(field_list) = fields.strip_prefix(FIELDS_PREFIX) else {
+                    return false;
+                };
+                field_list
+            } else {
+                sections
+            }
+        } else if let Some(fields) = summary.strip_prefix(FIELDS_PREFIX) {
+            fields
+        } else {
+            return false;
+        };
+        !list.trim().is_empty()
+    }
+    fn anchored_handoff_land_failure(message: &str) -> Option<&str> {
+        let mut rest = message.trim_start();
+        while let Some(tail) = rest
+            .strip_prefix("execution failed: ")
+            .or_else(|| rest.strip_prefix("v2 job dispatch: "))
+        {
+            rest = tail.trim_start();
+        }
+        let failure = rest.strip_prefix("deterministic action ")?;
+        let (action, tail) = failure.split_once(" failed: ")?;
+        if !matches!(action, "handoff_land" | "`handoff_land`") {
+            return None;
+        }
+        let tail = tail.trim_start();
+        Some(
+            tail.strip_prefix("execution failed: ")
+                .map_or(tail, str::trim_start),
+        )
+    }
+    if anchored_handoff_land_failure(message).is_some_and(|reason| {
+        is_section_gap_draft_reason(reason, SECTION_GAP_DRAFT_FIRST_ROUND_SUFFIX)
+    }) {
+        return true;
+    }
+
     // [ORB-39884] The review-gate wrapper must lead like the landing one
     // below: a failed check's log excerpt inside a recorded `handoff_land`
     // requeue can quote a non-verdict review refusal, and an unanchored
@@ -591,7 +672,8 @@ fn is_delivery_outcome(message: &str) -> bool {
             && (reason.contains(CANDIDATE_OUTCOME) || reason.contains(REQUEUE_OUTCOME));
         return is_completion_held(reason)
             || is_required_check
-            || is_owed_hosted_check_requeue(reason, CANDIDATE_OUTCOME, REQUEUE_OUTCOME);
+            || is_owed_hosted_check_requeue(reason, CANDIDATE_OUTCOME, REQUEUE_OUTCOME)
+            || is_section_gap_draft_reason(reason, SECTION_GAP_DRAFT_REQUEUE_SUFFIX);
     }
     // [ORB-42892] A source repair whose retained local branch moved is an
     // operator decision: `candidate_resume` holds the run

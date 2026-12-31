@@ -1905,3 +1905,193 @@ fn no_publication_binding_refusals_are_expected_but_quotes_stay_unexpected() {
         );
     }
 }
+
+#[test]
+fn section_gap_draft_handoff_landings_are_expected_but_quotes_stay_unexpected() {
+    let first_round_tail = "next action: return the claim for one automatic repair round. \
+                            Fill the named sections or required fields, then resume pr_open \
+                            to refresh the body and mark the PR ready before a new validated \
+                            handoff";
+    let requeue_tail = "next action: return the preserved candidate to the backlog for a repair \
+                        round. Fill the named sections or required fields, then resume pr_open \
+                        to refresh the body and mark the PR ready before a new validated handoff";
+    let summaries = [
+        "missing required fields: Validation",
+        "missing required sections: Rollback",
+        "missing required sections: Rollback, Summary; missing required fields: Validation",
+    ];
+
+    for summary in summaries {
+        let first_round_reason = format!(
+            "handoff_land: pull request #42 is still a section-gap draft; {summary}; \
+             {first_round_tail}"
+        );
+        for message in [
+            format!(
+                "deterministic action `handoff_land` failed: execution failed: {first_round_reason}"
+            ),
+            format!(
+                "deterministic action handoff_land failed: execution failed: {first_round_reason}"
+            ),
+            format!("deterministic action `handoff_land` failed: {first_round_reason}"),
+            format!(
+                "execution failed: deterministic action `handoff_land` failed: \
+                 execution failed: {first_round_reason}"
+            ),
+            format!(
+                "execution failed: v2 job dispatch: deterministic action `handoff_land` \
+                 failed: execution failed: {first_round_reason}"
+            ),
+            format!(
+                "Deterministic action `handoff_land` failed: execution failed: \
+                 {first_round_reason}\n"
+            ),
+        ] {
+            assert_eq!(
+                classify_failure(
+                    "job run-pipeline-worker",
+                    AuditEventStatus::Failure,
+                    Some(&message),
+                ),
+                FailureClass::Expected,
+                "first-round section-gap draft stop is expected: {message}"
+            );
+        }
+
+        let requeue_reason = format!(
+            "handoff_land: pull request #42 is still a section-gap draft; {summary}; {requeue_tail}"
+        );
+        for message in [
+            format!("deterministic action `handoff_land` refused: {requeue_reason}"),
+            format!("deterministic action handoff_land refused: {requeue_reason}"),
+            format!(
+                "execution failed: deterministic action `handoff_land` refused: {requeue_reason}"
+            ),
+            format!(
+                "execution failed: v2 job dispatch: deterministic action `handoff_land` \
+                 failed: execution failed: deterministic action `handoff_land` refused: \
+                 {requeue_reason}"
+            ),
+            format!("Deterministic action `handoff_land` refused: {requeue_reason}\n"),
+        ] {
+            assert_eq!(
+                classify_failure(
+                    "job run-pipeline-worker",
+                    AuditEventStatus::Failure,
+                    Some(&message),
+                ),
+                FailureClass::Expected,
+                "spent-repair section-gap draft requeue is expected: {message}"
+            );
+        }
+    }
+
+    let first_round_reason = format!(
+        "handoff_land: pull request #42 is still a section-gap draft; missing required fields: \
+         Validation; {first_round_tail}"
+    );
+    let requeue_reason = format!(
+        "handoff_land: pull request #42 is still a section-gap draft; missing required fields: \
+         Validation; {requeue_tail}"
+    );
+    let first_round_msg = format!(
+        "deterministic action `handoff_land` failed: execution failed: {first_round_reason}"
+    );
+    let requeue_msg = format!("deterministic action `handoff_land` refused: {requeue_reason}");
+
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Denied,
+            Some(&first_round_msg),
+        ),
+        FailureClass::Denied,
+        "explicit denied status remains higher priority than a section-gap draft stop"
+    );
+
+    // Denial wording in a missing section or field name does not override the stop.
+    let denial_in_field = format!(
+        "deterministic action `handoff_land` failed: execution failed: handoff_land: \
+         pull request #42 is still a section-gap draft; missing required fields: \
+         Permission denied check; {first_round_tail}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&denial_in_field),
+        ),
+        FailureClass::Expected,
+        "denial wording inside a section-gap summary does not override the expected stop"
+    );
+
+    for unexpected in [
+        // Forge or transport errors quoting either rendering.
+        format!(
+            "deterministic action `handoff_land` failed: execution failed: gh pr view failed: \
+             {first_round_reason}"
+        ),
+        format!(
+            "deterministic action `handoff_land` refused: \
+             delivery_forge_observation_unavailable: completion could not read the forge \
+             ({requeue_reason})"
+        ),
+        format!("execution failed: plugin tool 'landing.refresh' exited with 1: {first_round_msg}"),
+        format!("execution failed: plugin tool 'landing.refresh' exited with 1: {requeue_msg}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{first_round_msg}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{requeue_msg}"),
+        // Wrong outer action wrapper or double inner wrapper.
+        format!(
+            "deterministic action `candidate_land` failed: execution failed: {first_round_msg}"
+        ),
+        format!(
+            "deterministic action `handoff_land` failed: execution failed: execution failed: \
+             {first_round_reason}"
+        ),
+        // Swapped wrapper/action pairings.
+        format!("deterministic action `handoff_land` refused: {first_round_reason}"),
+        format!("deterministic action `handoff_land` failed: execution failed: {requeue_reason}"),
+        // Malformed PR number, summary, or extra trailing text.
+        format!(
+            "deterministic action `handoff_land` failed: execution failed: handoff_land: \
+             pull request #abc is still a section-gap draft; missing required fields: \
+             Validation; {first_round_tail}"
+        ),
+        format!(
+            "deterministic action `handoff_land` failed: execution failed: handoff_land: \
+             pull request # is still a section-gap draft; missing required fields: \
+             Validation; {first_round_tail}"
+        ),
+        format!(
+            "deterministic action `handoff_land` failed: execution failed: handoff_land: \
+             pull request #42 is still a section-gap draft; missing required fields: ; \
+             {first_round_tail}"
+        ),
+        format!(
+            "deterministic action `handoff_land` failed: execution failed: handoff_land: \
+             pull request #42 is still a section-gap draft; missing required sections: Rollback; \
+             extra note; {first_round_tail}"
+        ),
+        format!(
+            "deterministic action `handoff_land` failed: execution failed: handoff_land: \
+             pull request #42 is still a section-gap draft; missing required sections: ; \
+             missing required fields: Validation; {first_round_tail}"
+        ),
+        format!(
+            "deterministic action `handoff_land` failed: execution failed: handoff_land: \
+             pull request #42 is still a section-gap draft; unknown gap: foo; {first_round_tail}"
+        ),
+        format!("{first_round_msg}; retry landing"),
+        format!("{requeue_msg}; retry landing"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&unexpected),
+            ),
+            FailureClass::Unexpected,
+            "a quoted, malformed, mismatched, or suffixed section-gap draft stays unexpected: {unexpected}"
+        );
+    }
+}
