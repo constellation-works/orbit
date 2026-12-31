@@ -1,9 +1,11 @@
 // Orbit dashboard: what an attention item says to a person.
 // Pure vanilla JS, split into ES modules with no build step.
 //
-// One sentence per kind, written from the item's kind and typed detail only.
-// The item's `reason` is prose for a log: it is never parsed or quoted in a
-// sentence, and neither are commands or the names of checks.
+// One sentence per kind, written from the item's kind and typed detail only,
+// except `delivery_hold`, whose backend `reason` is already a plain-words
+// sentence from `refusal_sentence`. Other `reason` values are prose for a log:
+// they are never parsed or quoted in a sentence, and neither are commands or
+// the names of checks.
 
 function counted(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -67,7 +69,7 @@ const COMPLETION_HOLD_SENTENCES = {
   complexity_at_least: "Finished. A task this complex needs your approval",
 };
 
-function reviewSentence(detail) {
+function reviewSentence(item, detail) {
   switch (detail.waiting_on) {
     case "approval":
       return "The review passed. It needs your approval";
@@ -81,7 +83,7 @@ function reviewSentence(detail) {
       return `Finished, but ${counted(open, "criterion").replace("criterions", "criteria")} ${open === 1 ? "is" : "are"} not fully met`;
     }
     case "delivery_hold":
-      return "Its pull request could not be delivered";
+      return String(item?.reason || "").trim() || "Its pull request could not be delivered";
     default:
       return "";
   }
@@ -208,7 +210,7 @@ const KIND_SENTENCES = {
       ? `The check before the start found ${counted(found, "problem")}`
       : "The check before the start found a problem";
   },
-  review_waiting: (_item, detail) => reviewSentence(detail),
+  review_waiting: reviewSentence,
   review_delivery_stalled: (_item, detail) => STALLED_DELIVERY_SENTENCES[detail.blocker] || "Its pull request stands still",
   merge_settlement_refused: (_item, detail) => SETTLEMENT_SENTENCES[detail.code] || "Merged, but the task could not be closed",
   run_failed: (_item, detail) => detail.error_sentence || RUN_FAILED_SENTENCES[detail.state] || "A run failed",
