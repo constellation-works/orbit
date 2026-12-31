@@ -1235,6 +1235,10 @@ function rawText(row) {
 
 // Terms whose rate needs a settled review behind the row (implementers).
 const REVIEW_RATE_TERMS = new Set(["first_pass_accepts", "review_rejects", "reviewer_repairs"]);
+// Reviewer terms only a gate settlement can produce. A sweep review job
+// never yields them, so in sweep scope they have no rate to compare: they
+// are gaps, never a zero plotted on the fleet-median ring.
+const GATE_ONLY_TERMS = new Set(["fixes_held", "false_rejects", "failed_fixes", "missed_regressions", "incomplete_reviews"]);
 // Reviewed deliveries behind a row, when the payload carries them:
 // `reviewed_units` (implementers). `null` when
 // the payload carries no reviewed denominator at all.
@@ -1301,6 +1305,7 @@ function radarNode(row, tooltipId = "agents-radar-tooltip") {
     return (under + equal / 2) / list.length;
   };
   const gap = (axis, each) => {
+    if (role === "reviewers" && scorecard.reviews === "sweep" && GATE_ONLY_TERMS.has(axis.key)) return "gate reviews only";
     if (each.unjudged) return role === "pilots" ? "no assessed tasks or supported term" : "not judged yet";
     if (below(each)) return "too little evidence to compare";
     if (noReviewedDeliveries(axis, each)) return "no reviewed deliveries";
