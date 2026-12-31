@@ -162,12 +162,39 @@ fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
         .stdout
         .clone();
     let card = String::from_utf8(output).unwrap();
+    // The full `Where:` rendering, derived from the JSON summary the card
+    // prints: the host/user line, then the workspace/branch line indented
+    // under it. The fixture's `cwd` is the registered workspace checkout,
+    // so the second line must be there and name the branch.
+    let shown = fixture.json(&["decision", "show", &request_id, "--json"]);
+    let location = shown["answers"][0]["acts"][0]["summary"]["command"]["where"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let expected_where = {
+        let mut lines = location.split('\n');
+        let first = lines.next().unwrap_or_default();
+        let rest: Vec<&str> = lines.collect();
+        assert!(
+            rest.iter().any(|line| line.contains(", branch ")),
+            "fixture `Where:` lost its workspace/branch line: {location:?}"
+        );
+        let mut rendered = format!("Where: {first}");
+        for line in rest {
+            rendered.push_str(&format!("\n  {line}"));
+        }
+        rendered
+    };
+    assert!(
+        expected_where.starts_with("Where: audit-qa, as "),
+        "{expected_where:?}"
+    );
     let parts = [
         "Run this command?".to_string(),
         "Asked by codex, as claimed".to_string(),
         format!("line: {command}"),
         "What happens: Orbit can’t say what this command does. Read the line.".to_string(),
-        "Where: audit-qa, as ".to_string(),
+        expected_where,
         "Time limit: 15 min".to_string(),
         "Undo: Orbit cannot say whether this can be undone.".to_string(),
         "Why: “Settle the design from the host.”".to_string(),
@@ -198,6 +225,13 @@ fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
             .unwrap_or_else(|| panic!("`{part}` is missing or out of order in:\n{card}"));
         from += at + part.len();
     }
+    // No literal `\n` escape survives in the `Where:` block: the summary's
+    // own line break renders as a real break, not as two characters.
+    let where_block = &card[card.find("Where:").unwrap()..card.find("Time limit:").unwrap()];
+    assert!(
+        !where_block.contains("\\n"),
+        "literal `\\n` in the `Where:` block:\n{where_block}"
+    );
     // Orbit describes none of the line, and a first approval says nothing
     // of earlier ones.
     let heading = card.find("The raiser's words").unwrap();
