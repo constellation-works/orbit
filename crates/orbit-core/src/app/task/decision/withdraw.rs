@@ -4,9 +4,10 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::governance::task::{TASK_OPERATIONS, TaskVerb, task_id_alias_str};
 use orbit_types::task::{
-    DecisionAct, DecisionActBinding, DecisionGate, DecisionRequest, DecisionRequestState, Task,
-    TaskStatus, decision_requests_from_history,
+    DecisionAct, DecisionActBinding, DecisionGate, DecisionRequest, DecisionRequestState,
+    DesktopMutationReceipt, Task, TaskStatus, decision_requests_from_history,
 };
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -159,16 +160,21 @@ fn closed_task_refusal(
         Some(TaskVerb::Update) => {
             // Completing an already-done task leaves no lifecycle move to
             // approve. An explicit reconsideration can still move a rejection.
+            let requested = call["status"]
+                .as_str()
+                .and_then(|status| status.trim().parse::<TaskStatus>().ok());
+            let resulting_status = requested.unwrap_or(status);
             call["repilot"].as_bool() == Some(true)
-                || call["status"]
-                    .as_str()
-                    .and_then(|status| status.trim().parse::<TaskStatus>().ok())
-                    .is_some_and(|requested| {
-                        requested == status
-                            || (!task::task_status_transition_allowed(status, requested)
-                                && (status != TaskStatus::Rejected
-                                    || rt.host().human_crew(target.crew.as_deref()).is_none()))
-                    })
+                || requested.is_some_and(|requested| {
+                    requested == status
+                        || (!task::task_status_transition_allowed(status, requested)
+                            && (status != TaskStatus::Rejected
+                                || rt.host().human_crew(target.crew.as_deref()).is_none()))
+                })
+                || (has_delivery_link(&call)
+                    && !task::LINKABLE_STATUSES.contains(&resulting_status))
+                || (call.get("verdict").is_some_and(|value| !value.is_null())
+                    && !has_applied_desktop_receipt(rt, id, &call)?)
         }
         Some(TaskVerb::ResumeDelivery) => {
             // An existing operator reservation can replay even on a finished task.
@@ -196,4 +202,29 @@ fn closed_task_refusal(
         _ => false,
     };
     Ok(refused.then(|| format!("task {id} moved from {raised_status} to {status}")))
+}
+
+fn has_delivery_link(call: &Value) -> bool {
+    ["delivery_pr", "delivery_head"]
+        .into_iter()
+        .any(|field| call.get(field).is_some_and(|value| !value.is_null()))
+}
+
+fn has_applied_desktop_receipt(rt: &Run, id: &str, call: &Value) -> Result<bool, OrbitError> {
+    let Some(request_id) = call["request_id"].as_str() else {
+        return Ok(false);
+    };
+    let history = task::get_task_history(rt.stored(), id)?;
+    for entry in history
+        .iter()
+        .filter(|entry| entry.event == "desktop_mutation")
+    {
+        if DesktopMutationReceipt::from_entry(entry, request_id)
+            .map_err(|error| OrbitError::Execution(format!("unreadable desktop receipt: {error}")))?
+            .is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

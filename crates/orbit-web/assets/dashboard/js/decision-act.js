@@ -619,10 +619,11 @@ export function buildActAccount(request, { linkTask } = {}) {
     title: formatDateTime(value),
     text: relativeTime(value) || formatDateTime(value),
   });
+  const open = !request.state || request.state === "open";
   const meta = [
     "Asked by ", el("bdi", { text: asker }), ", as claimed",
     ...(request.raised_at ? [" · ", time(request.raised_at)] : []),
-    ...(request.expires_at ? [" · expires ", time(request.expires_at)] : []),
+    ...(open && request.expires_at ? [" · expires ", time(request.expires_at)] : []),
   ];
   const council = councilNode(request);
   const exact = [accountNode(request, commandAbove), raiserNode(request)];

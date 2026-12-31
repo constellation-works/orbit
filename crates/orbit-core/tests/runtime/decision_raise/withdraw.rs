@@ -11,7 +11,9 @@ use orbit_core::app::task::{with_act_withdrawal_checkpoint, with_decision_answer
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_core::test_support::{EngineHost, run_sweep_at};
 use orbit_engine::RunLifecycle;
-use orbit_types::task::DECISION_SUPERSEDED_EVENT;
+use orbit_types::task::{
+    DECISION_SUPERSEDED_EVENT, DesktopMutationReceipt, TaskDecision, TaskHistoryEntry,
+};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
@@ -79,6 +81,53 @@ fn change_status(fx: &Fixture, id: &str, status: TaskStatus) {
 
 fn update(id: &str, status: &str) -> Value {
     act("orbit.task.update", json!({"id": id, "status": status}))
+}
+
+fn delivery_link(id: &str, status: Option<&str>) -> Value {
+    let mut input = json!({
+        "id": id,
+        "delivery_pr": 42,
+        "delivery_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    });
+    if let Some(status) = status {
+        input["status"] = json!(status);
+    }
+    act("orbit.task.update", input)
+}
+
+fn guarded_verdict(fx: &Fixture, id: &str, request_id: &str, complete: bool) -> Value {
+    let mut input = json!({
+        "workspace": fx.runtime.base().workspace_id().unwrap(),
+        "request_id": request_id,
+        "id": id,
+        "expected_revision": "rev-1",
+        "verdict": {
+            "decision": "accept",
+            "rationale": "Verified.",
+            "expected_head": null,
+            "expected_run_id": null,
+            "evidence": ["execution_summary"],
+            "criteria": [],
+        },
+    });
+    if complete {
+        input["complete"] = json!(true);
+    }
+    act("orbit.task.update", input)
+}
+
+fn record_desktop_mutation(fx: &Fixture, id: &str, decision: TaskDecision) {
+    let entry = TaskHistoryEntry::new(Utc::now(), "human:operator", "desktop_mutation")
+        .with_decision(Some(decision));
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            id,
+            TaskAutomationUpdate {
+                append_history: vec![entry],
+                ..Default::default()
+            },
+        )
+        .unwrap();
 }
 
 fn repair(id: &str) -> Value {
@@ -368,9 +417,188 @@ fn the_first_settlement_wins_when_the_owner_pass_and_an_answer_overlap() {
     }
 }
 
+fn assert_withdrawn(fx: &Fixture, withdrawn: &[((String, String), String)]) {
+    sweep(fx, false);
+    for ((id, holder), reason) in withdrawn {
+        let shown = decision(fx, DecisionVerb::Show, json!({"id": id}));
+        assert_eq!(shown["state"], "superseded", "{shown}");
+        assert_eq!(shown["superseded_reason"], reason.as_str(), "{shown}");
+        assert_eq!(status(fx, holder), TaskStatus::Archived, "{shown}");
+        assert_eq!(withdrawals(fx, holder), 1, "{shown}");
+    }
+}
+
+fn the_owner_withdraws_delivery_links_and_guarded_verdicts_when_the_target_finishes() {
+    let fx = Fixture::new();
+
+    // Sweep after each terminal batch to stay under the per-filer open cap (5).
+    for terminal in [TaskStatus::Done, TaskStatus::Archived, TaskStatus::Rejected] {
+        let mut withdrawn = Vec::new();
+        let link_target = fx.task("Delivery link in review", "sol");
+        change_status(&fx, &link_target, TaskStatus::Review);
+        let link_req = raise(&fx, &[vec![delivery_link(&link_target, None)]]);
+        change_status(&fx, &link_target, terminal);
+        withdrawn.push((
+            link_req,
+            format!("task {link_target} moved from review to {terminal}"),
+        ));
+
+        for complete in [false, true] {
+            let verdict_target = fx.task("Verdict in review", "sol");
+            change_status(&fx, &verdict_target, TaskStatus::Review);
+            let verdict_req = raise(
+                &fx,
+                &[vec![guarded_verdict(
+                    &fx,
+                    &verdict_target,
+                    &format!("verdict-{terminal}-{complete}"),
+                    complete,
+                )]],
+            );
+            change_status(&fx, &verdict_target, terminal);
+            withdrawn.push((
+                verdict_req,
+                format!("task {verdict_target} moved from review to {terminal}"),
+            ));
+        }
+        assert_withdrawn(&fx, &withdrawn);
+    }
+
+    let mut withdrawn = Vec::new();
+    // Reconsidering a rejection to backlog alone is allowed, but a manual link
+    // cannot land in backlog.
+    let link_backlog = fx.task("Rejected link to backlog", "sol");
+    change_status(&fx, &link_backlog, TaskStatus::Review);
+    let link_backlog_req = raise(&fx, &[vec![delivery_link(&link_backlog, Some("backlog"))]]);
+    change_status(&fx, &link_backlog, TaskStatus::Rejected);
+    withdrawn.push((
+        link_backlog_req,
+        format!("task {link_backlog} moved from review to rejected"),
+    ));
+
+    // A receipt for a different request_id does not make the verdict replayable.
+    let other_receipt = fx.task("Verdict with different receipt", "sol");
+    change_status(&fx, &other_receipt, TaskStatus::Review);
+    let other_receipt_req = raise(
+        &fx,
+        &[vec![guarded_verdict(
+            &fx,
+            &other_receipt,
+            "verdict-new",
+            true,
+        )]],
+    );
+    record_desktop_mutation(
+        &fx,
+        &other_receipt,
+        TaskDecision::DesktopMutation(DesktopMutationReceipt {
+            request_id: "verdict-other".into(),
+            payload_digest: "deadbeef".into(),
+        }),
+    );
+    change_status(&fx, &other_receipt, TaskStatus::Done);
+    withdrawn.push((
+        other_receipt_req,
+        format!("task {other_receipt} moved from review to done"),
+    ));
+    assert_withdrawn(&fx, &withdrawn);
+
+    // Kept-open cases (5 total, within the per-filer open cap).
+    let mut kept = Vec::new();
+    // Reconsidering a rejection to in-progress is both allowed and linkable.
+    let link_reopen = fx.task("Rejected link to in-progress", "sol");
+    change_status(&fx, &link_reopen, TaskStatus::Review);
+    kept.push((
+        "rejected link to in-progress",
+        raise(
+            &fx,
+            &[vec![delivery_link(&link_reopen, Some("in-progress"))]],
+        ),
+    ));
+    change_status(&fx, &link_reopen, TaskStatus::Rejected);
+
+    // Moving a delivery-link target between open states keeps the act open.
+    let link_open = fx.task("Link moved to blocked", "sol");
+    change_status(&fx, &link_open, TaskStatus::Review);
+    kept.push((
+        "open move",
+        raise(&fx, &[vec![delivery_link(&link_open, None)]]),
+    ));
+    change_status(&fx, &link_open, TaskStatus::Blocked);
+
+    // A task already done at raise time keeps its act open.
+    let link_already_done = fx.task("Link raised on done", "sol");
+    change_status(&fx, &link_already_done, TaskStatus::Review);
+    change_status(&fx, &link_already_done, TaskStatus::Done);
+    kept.push((
+        "already done",
+        raise(&fx, &[vec![delivery_link(&link_already_done, None)]]),
+    ));
+
+    // An already-applied receipt for the same request_id keeps the act open
+    // so the operator press can replay it.
+    let replayed = fx.task("Verdict with matching receipt", "sol");
+    change_status(&fx, &replayed, TaskStatus::Review);
+    kept.push((
+        "matching receipt",
+        raise(
+            &fx,
+            &[vec![guarded_verdict(
+                &fx,
+                &replayed,
+                "verdict-replay",
+                true,
+            )]],
+        ),
+    ));
+    record_desktop_mutation(
+        &fx,
+        &replayed,
+        TaskDecision::DesktopMutation(DesktopMutationReceipt {
+            request_id: "verdict-replay".into(),
+            payload_digest: "deadbeef".into(),
+        }),
+    );
+    change_status(&fx, &replayed, TaskStatus::Done);
+
+    // An unreadable desktop_mutation entry defers withdrawal instead of
+    // dropping the request.
+    let unreadable = fx.task("Verdict with unreadable receipt", "sol");
+    change_status(&fx, &unreadable, TaskStatus::Review);
+    kept.push((
+        "unreadable receipt",
+        raise(
+            &fx,
+            &[vec![guarded_verdict(
+                &fx,
+                &unreadable,
+                "verdict-unreadable",
+                false,
+            )]],
+        ),
+    ));
+    record_desktop_mutation(
+        &fx,
+        &unreadable,
+        TaskDecision::FieldsUpdated {
+            documents: Vec::new(),
+        },
+    );
+    change_status(&fx, &unreadable, TaskStatus::Done);
+
+    sweep(&fx, false);
+    for (case, (id, holder)) in &kept {
+        let shown = decision(&fx, DecisionVerb::Show, json!({"id": id}));
+        assert_eq!(shown["state"], "open", "{case}: {shown}");
+        assert_eq!(status(&fx, holder), TaskStatus::Backlog, "{case}: {shown}");
+        assert_eq!(withdrawals(&fx, holder), 0, "{case}: {shown}");
+    }
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     the_owner_withdraws_completion_and_repair_when_the_target_finishes,
+    the_owner_withdraws_delivery_links_and_guarded_verdicts_when_the_target_finishes,
     the_owner_keeps_requests_with_no_terminal_refusal_in_every_act_option,
     the_first_settlement_wins_when_the_owner_pass_and_an_answer_overlap,
 );

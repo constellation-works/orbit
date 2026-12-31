@@ -20,7 +20,7 @@ A `blocked` or `pilot_hold` item carries `cause` where the records say what it w
 
 For `run_stuck`, `detail.owner_liveness` is `alive`, `stopped`, or `unknown`; `unknown` means the owner cannot be judged, not that it is alive or dead. `current_step_source` identifies a `step_row`, `audit`, or `none`; see [runtime kinds](attention-kinds.md#runtime-kinds). `detail.cause` `memory_pressure` means the run is alive but stalled on its own memory limit.
 
-Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide; open act requests appear separately as `act_open` (never folded into `decision_open`) across every registered host, carrying the request id and linking to `orbit decision show <id>`, and disappear once answered. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
+Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide; open act requests appear separately as `act_open` (never folded into `decision_open`) across every registered host, carrying the request id and linking to `orbit decision show <id>`, and disappear once answered, superseded/withdrawn, or expired. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
 
 `review_delivery_stalled` names the owner-side PR, blocker and next action
 when landing stopped or its current head has been conflicting or failing a
