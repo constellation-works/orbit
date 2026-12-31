@@ -27,8 +27,8 @@ mod values;
 pub(crate) use env::{age_issued_secrets, issued_secret_count};
 pub use env::{
     init_process_redaction, is_sensitive_env_name, redact_sensitive_env_bytes,
-    redact_sensitive_env_json, redact_sensitive_env_text, register_child_secrets,
-    register_process_secret,
+    redact_sensitive_env_json, redact_sensitive_env_response_json, redact_sensitive_env_text,
+    register_child_secrets, register_process_secret,
 };
 pub(crate) use error::is_credential_json_key;
 pub use error::{

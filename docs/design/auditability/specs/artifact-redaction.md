@@ -68,6 +68,8 @@ patterns then mask:
 - comments on serialized OpenSSH public keys, and the key descriptor/comment on `ssh-keygen -l` and canonical verbose key-offer lines
 - host/address identifiers only in canonical OpenSSH `Connecting to`, `Authenticating to`, and `Authenticated to` diagnostics
 
+A tool response returned to its own caller keeps the `claim_token` member it names (the holder's own token, granted once by `orbit.workspace.claim.acquire` and checked on later calls); every other credential key in a response is masked as above, and audit rows and logs still mask `claim_token`.
+
 SSH replacements are class-labelled as `[REDACTED_SSH_FINGERPRINT]`, `[REDACTED_SSH_KEY_COMMENT]`, or `[REDACTED_SSH_HOST]`. Host matching is deliberately contextual rather than a general hostname rule. Commit SHAs, lowercase content hashes, run ids, task ids, worktree paths, repository names, and model strings are not secret classes and are preserved unless they literally contain a separately recognized credential or live sensitive environment value. [ORB-10591]
 
 ## Refuse vs Mask
