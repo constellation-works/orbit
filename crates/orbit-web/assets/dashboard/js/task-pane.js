@@ -12,7 +12,7 @@ import { buildRiskChip, riskinessSignature } from './task-riskiness.js';
 import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
 import { fixPrSignature, fixPrState, pilotSignature, recoverySignature, refreshAgentRefusals, refreshFixPrControls, taskPullRequestNumber, triageSignature } from './task-agent-actions.js';
 import { crewOptionsSignature, feedbackSignature } from './task-crew.js';
-import { buildRelationRow, drainDependencyIds, relationTargets } from './task-relations.js';
+import { buildRelationRow, drainDependencyIds, FINISHED_DEPENDENCY_KEY, FINISHED_DEPENDENCY_LABEL, partitionBlockedByTargets, relationTargets } from './task-relations.js';
 import * as taskReadiness from './task-readiness.js';
 import * as taskComments from './task-comments.js';
 import * as taskFields from './task-fields.js';
@@ -119,35 +119,59 @@ function refreshDraftWorkspaceRow(wrap, task) {
   }
 }
 
-// The drain read lands after the detail is shown, so the Blocked by row is
-// derived from that same entry: covered ids stay hidden, uncovered ones keep
-// their row, and the row returns when the entry stops covering them.
+// The drain read lands after the detail is shown, so the dependency rows are
+// derived from that same entry. An id Readiness displays stays off both rows.
+// A done target moves to Finished; an unfinished one keeps Blocked by, and
+// each row returns when the entry stops covering it.
 function refreshBlockedByRow(wrap, task, drain, context) {
   const card = wrap.querySelector ? wrap.querySelector(".task-delivery-card") : null;
   if (!card) return;
   const relations = relationTargets(Array.isArray(task.relations) ? task.relations : []);
   const blocked = relations.find(({ key }) => key === "blocked_by");
   // Only ids the rendered Readiness block actually displays are covered; a
-  // retained detail without one keeps every Blocked by link.
+  // retained detail without one keeps every unfinished Blocked by link.
   const displayed = new Set(Array.from(wrap.querySelectorAll(".readiness-list .readiness-dependency a"))
     .map((link) => link.textContent));
   const covered = new Set([...drainDependencyIds(drain)].filter((id) => displayed.has(id)));
-  const visible = blocked ? blocked.targets.filter((target) => !covered.has(target)) : [];
+  const { blocking, finished } = partitionBlockedByTargets(
+    blocked ? blocked.targets : [],
+    task.resolved_dependencies,
+    covered,
+  );
+  syncDeliveryRelationRow(card, "blocked_by", blocked ? blocked.label : "blocked by", blocking, context);
+  syncDeliveryRelationRow(card, FINISHED_DEPENDENCY_KEY, FINISHED_DEPENDENCY_LABEL, finished, context);
+}
+
+function relationButtonIds(row) {
+  return Array.from(row.querySelectorAll(".task-delivery-relation")).map((button) => button.textContent);
+}
+
+// Replace one relation row when its ids change. Blocked by leads the relation
+// rows. Finished follows it, still ahead of every other relation, Readiness
+// and Location.
+function syncDeliveryRelationRow(card, key, label, ids, context) {
   const existing = Array.from(card.children).filter((child) =>
-    child.classList && child.classList.contains("relation") && child.dataset.relation === "blocked_by");
-  const shown = existing.flatMap((child) =>
-    Array.from(child.querySelectorAll(".task-delivery-relation")).map((button) => button.textContent));
-  if (shown.length === visible.length && shown.every((target, index) => target === visible[index])) return;
+    child.classList && child.classList.contains("relation") && child.dataset.relation === key);
+  const shown = existing.flatMap(relationButtonIds);
+  if (existing.length === 1 && shown.length === ids.length && shown.every((target, index) => target === ids[index])) return;
   for (const child of existing) child.remove();
-  if (!visible.length) return;
-  const row = buildRelationRow("blocked_by", blocked.label, visible, context);
-  // Blocked by leads the relation rows: before any other relation row, else
-  // before Readiness, else before Location, else at the card's end.
-  const anchor = Array.from(card.children).find((child) =>
-    (child.classList && child.classList.contains("relation")) ||
-    (child.classList && (child.classList.contains("readiness") || child.classList.contains("location"))));
+  if (!ids.length) return;
+  const row = buildRelationRow(key, label, ids, context);
+  const anchor = deliveryRelationAnchor(card, key);
   if (anchor) card.insertBefore(row, anchor);
   else card.appendChild(row);
+}
+
+function deliveryRelationAnchor(card, key) {
+  const children = Array.from(card.children);
+  const rests = (child) => child.classList && (
+    child.classList.contains("relation") ||
+    child.classList.contains("readiness") ||
+    child.classList.contains("location"));
+  if (key === "blocked_by") return children.find(rests) || null;
+  const blocked = children.find((child) => child.dataset && child.dataset.relation === "blocked_by");
+  if (blocked) return blocked.nextElementSibling;
+  return children.find(rests) || null;
 }
 
 function refreshDraftCrewControl(wrap, task, context) {

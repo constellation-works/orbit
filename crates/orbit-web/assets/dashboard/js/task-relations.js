@@ -212,6 +212,46 @@ export function drainDependencyIds(drain) {
   return new Set(badge.dependencies.map(({ taskId }) => taskId));
 }
 
+// A done blocked_by target is not a blocker. It keeps its own row so the id
+// stays reachable, and the label is the words that tell it from a live block.
+// The link keeps the colour every task id uses.
+export const FINISHED_DEPENDENCY_KEY = "finished";
+export const FINISHED_DEPENDENCY_LABEL = "finished";
+
+// `resolved_dependencies` entries are `"<id> [<status>]"`. Only `done`
+// satisfies a dependency; an archived task that finished first is already
+// projected as `done`. A missing field, an unreadable label or any other
+// status still blocks.
+const RESOLVED_DEPENDENCY_LABEL = /^(\S+)\s+\[(.+)\]$/;
+const SATISFIED_DEPENDENCY_STATUS = "done";
+
+function finishedDependencyIds(resolvedDependencies) {
+  const finished = new Set();
+  if (!Array.isArray(resolvedDependencies)) return finished;
+  for (const label of resolvedDependencies) {
+    if (typeof label !== "string") continue;
+    const match = RESOLVED_DEPENDENCY_LABEL.exec(label.trim());
+    if (match && match[2] === SATISFIED_DEPENDENCY_STATUS) finished.add(match[1]);
+  }
+  return finished;
+}
+
+// Split blocked_by targets into those that still block and those that are
+// done. An id Readiness already shows is in neither list, so it appears once.
+export function partitionBlockedByTargets(targets, resolvedDependencies, covered) {
+  const done = finishedDependencyIds(resolvedDependencies);
+  const shown = covered instanceof Set ? covered : new Set();
+  const blocking = [];
+  const finished = [];
+  for (const target of Array.isArray(targets) ? targets : []) {
+    const id = typeof target === "string" ? target : "";
+    if (!id || shown.has(id)) continue;
+    if (done.has(id)) finished.push(id);
+    else blocking.push(id);
+  }
+  return { blocking, finished };
+}
+
 // A long relation list collapses after this many targets (STD-07 §R17): the
 // row shows the first few and a "View more (N)" control for the rest. Five
 // applies to the panel's non-regression relation rows.
