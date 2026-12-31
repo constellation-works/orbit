@@ -261,10 +261,68 @@ pub(super) fn worktree_setup_timeout_over_limit_inventory_is_inconclusive() {
         .expect("a git executable on PATH");
     let bin = fixture.root.path().join("git-timeout-stub");
     fs::create_dir_all(&bin).unwrap();
+    let mode_file = fixture.root.path().join("git-stub-mode");
+    let outside_dir = fixture.root.path().join("outside-symlink-target");
+    fs::create_dir_all(&outside_dir).unwrap();
+    fs::write(outside_dir.join("keep.txt"), "keep\n").unwrap();
     let script = format!(
-        "#!/bin/sh\ncase \" $* \" in\n  *' worktree add '*) \"{}\" \"$@\"; exec sleep 30;;\nesac\nexec \"{}\" \"$@\"\n",
-        real_git.display(),
-        real_git.display()
+        r#"#!/bin/sh
+mode_file="{mode_file}"
+mode="registered"
+if [ -f "$mode_file" ]; then
+  mode="$(cat "$mode_file")"
+fi
+set_wt_path() {{
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "worktree" ] && [ "$2" = "add" ]; then
+      shift 2
+      if [ "$1" = "-b" ]; then
+        shift 2
+      fi
+      wt_path="$1"
+      return 0
+    fi
+    shift
+  done
+  return 1
+}}
+case " $* " in
+  *' worktree add '*)
+    case "$mode" in
+      real)
+        exec "{real_git}" "$@"
+        ;;
+      leftover-once)
+        set_wt_path "$@" || exit 99
+        mkdir -p "$wt_path"
+        printf 'partial\n' > "$wt_path/partial.txt"
+        printf 'real' > "$mode_file"
+        exec sleep 30
+        ;;
+      leftover-readonly-parent)
+        set_wt_path "$@" || exit 99
+        mkdir -p "$wt_path"
+        printf 'partial\n' > "$wt_path/partial.txt"
+        chmod 0555 "$(dirname "$wt_path")"
+        exec sleep 30
+        ;;
+      symlink-after-timeout)
+        set_wt_path "$@" || exit 99
+        ln -s "{outside_dir}" "$wt_path"
+        exec sleep 30
+        ;;
+      *)
+        "{real_git}" "$@"
+        exec sleep 30
+        ;;
+    esac
+    ;;
+esac
+exec "{real_git}" "$@"
+"#,
+        mode_file = mode_file.display(),
+        real_git = real_git.display(),
+        outside_dir = outside_dir.display(),
     );
     fs::write(bin.join("git"), &script).unwrap();
     fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
@@ -274,14 +332,24 @@ pub(super) fn worktree_setup_timeout_over_limit_inventory_is_inconclusive() {
     // child process, so no concurrent thread reads `PATH` while updating it.
     unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
 
-    let timeout_input = |task_id: &str, run_id: &str| {
+    struct RestorePath(std::ffi::OsString);
+    impl Drop for RestorePath {
+        fn drop(&mut self) {
+            // SAFETY: same isolated `--test-threads=1` child process.
+            unsafe { std::env::set_var("PATH", &self.0) };
+        }
+    }
+    let _restore_path = RestorePath(old_path);
+
+    let timeout_input_ms = |task_id: &str, run_id: &str, ms: u64| {
         let mut input = setup_input(&[task_id], run_id);
-        input["git_timeouts"] = json!({ "worktree_add": 1000 });
+        input["git_timeouts"] = json!({ "worktree_add": ms });
         input
     };
+    let timeout_input = |task_id: &str, run_id: &str| timeout_input_ms(task_id, run_id, 1000);
 
     // Over-limit inventory: recovery cannot verify registration.
-    {
+    let worktrees_dir = {
         let over_limit = (listing.stdout.len() - 1).to_string();
         let _limit = orbit_common::test_env::scoped([(
             "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
@@ -341,7 +409,8 @@ pub(super) fn worktree_setup_timeout_over_limit_inventory_is_inconclusive() {
         assert_eq!(added.len(), 1, "{after:?}");
         assert!(added[0].exists(), "the timed-out checkout stays on disk");
         assert_eq!(head(added[0]), head(&fixture.repo));
-    }
+        added[0].parent().unwrap().to_path_buf()
+    };
 
     // Complete inventory control: the same timeout keeps verified-cause recovery.
     host.add_task("T-TIMEOUT-COMPLETE", TaskStatus::Backlog);
@@ -377,9 +446,276 @@ pub(super) fn worktree_setup_timeout_over_limit_inventory_is_inconclusive() {
         before.len() + 1,
         "complete recovery preserves the checkout: {after:?}"
     );
-    // SAFETY: same isolated `--test-threads=1` child process after `action`
-    // returns; no concurrent thread reads `PATH` while restoring it.
-    unsafe { std::env::set_var("PATH", old_path) };
+
+    // Unregistered leftover created by this timed-out add, with inconclusive
+    // registration inventory: fails closed and leaves the leftover untouched.
+    {
+        let over_limit = (listing.stdout.len() - 1).to_string();
+        let _limit = orbit_common::test_env::scoped([(
+            "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
+            Some(over_limit.as_str()),
+        )]);
+        fs::write(&mode_file, "leftover-once").unwrap();
+        host.add_task("T-TIMEOUT-LEFTOVER-INCONCLUSIVE", TaskStatus::Backlog);
+        let run_id = "jrun-timeout-leftover-inconclusive";
+        let leftover = worktrees_dir.join(format!("orbit-{run_id}"));
+        let error = action(
+            &host,
+            "worktree_setup",
+            &timeout_input_ms("T-TIMEOUT-LEFTOVER-INCONCLUSIVE", run_id, 300),
+        )
+        .expect_err("an unregistered leftover with inconclusive inventory must fail closed");
+        let message = error.to_string();
+        assert!(
+            matches!(
+                error,
+                OrbitError::ExecutionTimeout {
+                    timeout_ms: 300,
+                    ..
+                }
+            ),
+            "typed timeout survives inconclusive leftover inventory: {error:?}"
+        );
+        assert!(
+            message.contains("registration is inconclusive")
+                && message.contains("without owned-worktree cleanup")
+                && !message.contains("removed unregistered leftover"),
+            "inconclusive leftover must not be cleaned up: {message}"
+        );
+        assert_eq!(
+            read(leftover.join("partial.txt")),
+            "partial\n",
+            "inconclusive leftover stays untouched on disk"
+        );
+    }
+
+    // Unregistered leftover created by this timed-out add, with complete
+    // registration inventory: removed in the same attempt, timeout reported,
+    // and the next attempt for the same run creates a complete checkout.
+    {
+        fs::write(&mode_file, "leftover-once").unwrap();
+        host.add_task("T-TIMEOUT-LEFTOVER-RETRY", TaskStatus::Backlog);
+        let run_id = "jrun-timeout-leftover-retry";
+        let leftover = worktrees_dir.join(format!("orbit-{run_id}"));
+        let error = action(
+            &host,
+            "worktree_setup",
+            &timeout_input_ms("T-TIMEOUT-LEFTOVER-RETRY", run_id, 300),
+        )
+        .expect_err("a timed-out add leaving an unregistered folder must report the timeout");
+        let message = error.to_string();
+        assert!(
+            matches!(
+                error,
+                OrbitError::ExecutionTimeout {
+                    timeout_ms: 300,
+                    ..
+                }
+            ),
+            "the typed add timeout survives leftover removal: {error:?}"
+        );
+        for fragment in ["timed out", "worktree add", "removed unregistered leftover"] {
+            assert!(
+                message.contains(fragment),
+                "leftover recovery must name {fragment}: {message}"
+            );
+        }
+        assert!(
+            matches!(
+                fs::symlink_metadata(&leftover),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            ),
+            "leftover folder must be removed in the timed-out attempt"
+        );
+        assert!(
+            host.admitted().is_empty(),
+            "timed-out attempt admits no task"
+        );
+
+        let retry = action(
+            &host,
+            "worktree_setup",
+            &setup_input(&["T-TIMEOUT-LEFTOVER-RETRY"], run_id),
+        )
+        .expect("next attempt after leftover removal creates a complete checkout");
+        let checkout = Checkout::from_setup(&retry);
+        assert_eq!(checkout.path, leftover);
+        assert_eq!(head(&checkout.path), head(&fixture.repo));
+        assert!(status(&checkout.path).is_empty());
+        assert!(!checkout.path.join("partial.txt").exists());
+        assert_eq!(host.admitted(), ["T-TIMEOUT-LEFTOVER-RETRY"]);
+    }
+
+    // Leftover removal failure reports both the timeout and the removal error.
+    {
+        let probe = fixture.root.path().join("ro-parent-probe");
+        let probe_child = probe.join("child");
+        fs::create_dir_all(&probe_child).unwrap();
+        let probe_original = fs::metadata(&probe).unwrap().permissions();
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o555)).unwrap();
+        let denied = fs::remove_dir_all(&probe_child);
+        fs::set_permissions(&probe, probe_original).unwrap();
+        if let Err(denied_error) = denied {
+            assert_eq!(denied_error.kind(), std::io::ErrorKind::PermissionDenied);
+            struct RestoreMode(PathBuf, fs::Permissions);
+            impl Drop for RestoreMode {
+                fn drop(&mut self) {
+                    let _ = fs::set_permissions(&self.0, self.1.clone());
+                }
+            }
+            let original_mode = fs::metadata(&worktrees_dir).unwrap().permissions();
+            let _restore = RestoreMode(worktrees_dir.clone(), original_mode.clone());
+            fs::write(&mode_file, "leftover-readonly-parent").unwrap();
+            host.add_task("T-TIMEOUT-REMOVE-FAIL", TaskStatus::Backlog);
+            let run_id = "jrun-timeout-remove-fail";
+            let leftover = worktrees_dir.join(format!("orbit-{run_id}"));
+            let result = action(
+                &host,
+                "worktree_setup",
+                &timeout_input_ms("T-TIMEOUT-REMOVE-FAIL", run_id, 300),
+            );
+            fs::set_permissions(&worktrees_dir, original_mode).unwrap();
+            let error = result.expect_err("failed leftover removal still reports timeout");
+            let message = error.to_string();
+            assert!(
+                matches!(
+                    error,
+                    OrbitError::ExecutionTimeout {
+                        timeout_ms: 300,
+                        ..
+                    }
+                ),
+                "typed timeout survives removal failure: {error:?}"
+            );
+            let lower = message.to_ascii_lowercase();
+            for fragment in [
+                "timed out",
+                "worktree add",
+                "failed to remove unregistered leftover",
+                "permission denied",
+            ] {
+                assert!(
+                    lower.contains(fragment),
+                    "removal failure must name {fragment}: {message}"
+                );
+            }
+            assert!(
+                leftover.is_dir(),
+                "unremovable leftover directory stays on disk"
+            );
+        } else {
+            #[allow(
+                clippy::print_stderr,
+                reason = "the test gate must see when this host skips the denial case"
+            )]
+            {
+                eprintln!(
+                    "SKIP: unregistered leftover removal failure check requires no DAC override"
+                );
+            }
+        }
+    }
+
+    // A symlink created at the worktree path during a timed-out add is left
+    // untouched, and its target is not modified.
+    {
+        fs::write(&mode_file, "symlink-after-timeout").unwrap();
+        host.add_task("T-TIMEOUT-SYMLINK", TaskStatus::Backlog);
+        let run_id = "jrun-timeout-symlink";
+        let link = worktrees_dir.join(format!("orbit-{run_id}"));
+        let error = action(
+            &host,
+            "worktree_setup",
+            &timeout_input_ms("T-TIMEOUT-SYMLINK", run_id, 300),
+        )
+        .expect_err("timed-out add leaving a symlink must fail closed");
+        let message = error.to_string();
+        assert!(
+            matches!(
+                error,
+                OrbitError::ExecutionTimeout {
+                    timeout_ms: 300,
+                    ..
+                }
+            ),
+            "typed timeout survives symlink refusal: {error:?}"
+        );
+        assert!(
+            message.contains("leaving checkout")
+                && message.contains("not a directory")
+                && !message.contains("removed unregistered leftover"),
+            "symlink must be left untouched: {message}"
+        );
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "symlink itself remains in place"
+        );
+        assert_eq!(read(outside_dir.join("keep.txt")), "keep\n");
+    }
+
+    // Pre-existing non-empty unregistered path and pre-existing symlinks
+    // (to an unregistered directory and dangling) remain refused and untouched.
+    fs::write(&mode_file, "real").unwrap();
+    {
+        let admitted_before = host.admitted();
+        host.add_task("T-PREEXISTING-DIR", TaskStatus::Backlog);
+        let run_id = "jrun-preexisting-dir";
+        let dir = worktrees_dir.join(format!("orbit-{run_id}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("keep.txt"), "preexisting\n").unwrap();
+        let error = action(
+            &host,
+            "worktree_setup",
+            &setup_input(&["T-PREEXISTING-DIR"], run_id),
+        )
+        .expect_err("pre-existing non-empty unregistered path must be refused");
+        assert!(
+            matches!(error, OrbitError::Execution(_))
+                && error
+                    .to_string()
+                    .contains("exists but is not a worktree of this repository"),
+            "unexpected refusal: {error}"
+        );
+        assert_eq!(read(dir.join("keep.txt")), "preexisting\n");
+
+        for (task_id, run_id, target) in [
+            (
+                "T-PREEXISTING-SYMLINK",
+                "jrun-preexisting-symlink",
+                outside_dir.clone(),
+            ),
+            (
+                "T-PREEXISTING-DANGLING-SYMLINK",
+                "jrun-preexisting-dangling-symlink",
+                fixture.root.path().join("does-not-exist"),
+            ),
+        ] {
+            host.add_task(task_id, TaskStatus::Backlog);
+            let link = worktrees_dir.join(format!("orbit-{run_id}"));
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let error = action(&host, "worktree_setup", &setup_input(&[task_id], run_id))
+                .expect_err("pre-existing symlink must be refused");
+            assert!(
+                matches!(error, OrbitError::Execution(_))
+                    && error
+                        .to_string()
+                        .contains("exists but is not a worktree of this repository"),
+                "unexpected symlink refusal for {task_id}: {error}"
+            );
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "pre-existing symlink must stay untouched for {task_id}"
+            );
+        }
+        assert_eq!(read(outside_dir.join("keep.txt")), "keep\n");
+        assert_eq!(host.admitted(), admitted_before);
+    }
 }
 
 /// `origin/main` and `main` name one local landing branch. Setup's pre-check

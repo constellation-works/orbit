@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{ConventionTemplate, DeliveryRefusal};
 use std::path::{Path, PathBuf};
 
-use super::cleanup::remove_worktree;
+use super::cleanup::{remove_unregistered_directory, remove_worktree};
 use super::gc::prune_worktrees;
 use super::local_base::advance_local_base_for_admission;
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
@@ -129,6 +129,13 @@ enum RegisteredWorktree {
     },
 }
 
+struct WorktreeAddAttempt<'a> {
+    worktree_path: &'a Path,
+    branch_name: &'a str,
+    start_point: &'a str,
+    path_absent_before_add: bool,
+}
+
 fn ensure_worktree(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
@@ -138,7 +145,7 @@ fn ensure_worktree(
 ) -> Result<String, OrbitError> {
     let target = commit_sha(process_env, repo_root, start_point)?;
 
-    if worktree_path.exists() {
+    if path_exists_without_following(worktree_path)? {
         // Only a worktree this repository registered is ours to reuse or
         // remove. "Is some git work tree" would also match an unrelated
         // checkout that happens to sit at the resolved path.
@@ -192,7 +199,18 @@ fn ensure_worktree(
     }
 
     prune_worktrees(process_env, repo_root)?;
-    add_worktree(process_env, repo_root, worktree_path, &target, branch_name)
+    let path_absent_before_add = matches!(
+        std::fs::symlink_metadata(worktree_path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    );
+    add_worktree(
+        process_env,
+        repo_root,
+        worktree_path,
+        &target,
+        branch_name,
+        path_absent_before_add,
+    )
 }
 
 /// Check the native pipeline's access, independently of the agent sandbox.
@@ -345,6 +363,7 @@ fn add_worktree(
     worktree_path: &Path,
     target: &str,
     branch_name: &str,
+    path_absent_before_add: bool,
 ) -> Result<String, OrbitError> {
     let worktree_path_arg = worktree_path.to_string_lossy().into_owned();
     let branch_ref = format!("refs/heads/{branch_name}");
@@ -382,12 +401,16 @@ fn add_worktree(
     let arg_refs = args.iter().map(String::as_str).collect::<Vec<_>>();
     let outcome = git_run(process_env, repo_root, &arg_refs)?;
     if outcome.timed_out {
+        let attempt = WorktreeAddAttempt {
+            worktree_path,
+            branch_name,
+            start_point: target,
+            path_absent_before_add,
+        };
         return Err(recover_worktree_add_timeout(
             process_env,
             repo_root,
-            worktree_path,
-            branch_name,
-            target,
+            &attempt,
             &outcome,
             &arg_refs,
         ));
@@ -443,7 +466,7 @@ fn remove_owned_incomplete_worktree(
     match remove_worktree(process_env, repo_root, worktree_path, None, true) {
         Ok(()) => Ok(()),
         Err(error) => {
-            if worktree_path.exists() {
+            if path_exists_without_following(worktree_path)? {
                 std::fs::remove_dir_all(worktree_path).map_err(|fs_error| {
                     OrbitError::Execution(format!(
                         "{error}; also failed to delete '{}': {fs_error}",
@@ -460,12 +483,16 @@ fn remove_owned_incomplete_worktree(
 fn recover_worktree_add_timeout(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
-    worktree_path: &Path,
-    branch_name: &str,
-    start_point: &str,
+    attempt: &WorktreeAddAttempt<'_>,
     outcome: &GitOutcome,
     args: &[&str],
 ) -> OrbitError {
+    let WorktreeAddAttempt {
+        worktree_path,
+        branch_name,
+        start_point,
+        path_absent_before_add,
+    } = *attempt;
     let timeout = git_timeout_error(repo_root, args, outcome.timeout_ms, &outcome.stderr);
     // A registration lookup that fails (notably the bounded `git worktree
     // list` capture-limit inconclusive error) verifies neither presence nor
@@ -484,11 +511,52 @@ fn recover_worktree_add_timeout(
             );
         }
     };
-    if !registered && !worktree_path.exists() {
+    let path_metadata = if !registered {
+        match std::fs::symlink_metadata(worktree_path) {
+            Ok(metadata) => Some(metadata),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return timeout_recovery_error(
+                    outcome.timeout_ms,
+                    format!(
+                        "{timeout}; worktree add timed out before registration. This is timeout recovery, not conflict or failure-handoff recovery."
+                    ),
+                );
+            }
+            Err(error) => {
+                return timeout_recovery_error(
+                    outcome.timeout_ms,
+                    format!(
+                        "{timeout}; failed to inspect leftover '{}': {error}. Leaving checkout '{}' in place (registered=false). Retry will not admit an incomplete checkout. This is timeout recovery, not conflict or failure-handoff recovery.",
+                        worktree_path.display(),
+                        worktree_path.display()
+                    ),
+                );
+            }
+        }
+    } else {
+        None
+    };
+
+    if !registered
+        && path_absent_before_add
+        && path_metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
+    {
+        if let Err(error) = remove_unregistered_directory(worktree_path) {
+            return timeout_recovery_error(
+                outcome.timeout_ms,
+                format!(
+                    "{timeout}; failed to remove unregistered leftover '{}': {error}. Leave it in place and inspect before retrying. This is timeout recovery, not conflict or failure-handoff recovery.",
+                    worktree_path.display()
+                ),
+            );
+        }
         return timeout_recovery_error(
             outcome.timeout_ms,
             format!(
-                "{timeout}; worktree add timed out before registration. This is timeout recovery, not conflict or failure-handoff recovery."
+                "{timeout}; removed unregistered leftover '{}' created by this timed-out add. Retry must create a complete checkout; this is timeout recovery, not conflict or failure-handoff recovery.",
+                worktree_path.display()
             ),
         );
     }
@@ -538,7 +606,15 @@ fn recover_worktree_add_timeout(
         Some(RegisteredWorktree::Usable { branch, head }) => {
             format!("usable attached branch '{branch}' at {head}")
         }
-        None => format!("registered={registered}, path={}", worktree_path.display()),
+        None => match &path_metadata {
+            Some(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
+                format!(
+                    "registered={registered}, path={}, not a directory",
+                    worktree_path.display()
+                )
+            }
+            _ => format!("registered={registered}, path={}", worktree_path.display()),
+        },
     };
     timeout_recovery_error(
         outcome.timeout_ms,
@@ -547,6 +623,17 @@ fn recover_worktree_add_timeout(
             worktree_path.display()
         ),
     )
+}
+
+fn path_exists_without_following(path: &Path) -> Result<bool, OrbitError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(OrbitError::Execution(format!(
+            "failed to inspect worktree path '{}': {error}",
+            path.display()
+        ))),
+    }
 }
 
 fn is_empty_dir(path: &Path) -> Result<bool, OrbitError> {
