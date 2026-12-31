@@ -447,7 +447,7 @@ and are not waiting on a single task.
 | `pilot_hold` | medium | high | high when another task lists this one in `blocked_by` |
 | `blocked` | high | high | none |
 | `decision_open` | medium; low for gate `plugin_request` | high | request `risk_tier` `irreversible`, `authority` or `spend`, except for gate `plugin_request` (see below); and one level when `expires_at` is within 6 hours |
-| `act_open` | medium | high | every `act_request` carries `authority` tier, so items surface at `high`; `refs` carries `decision_id` and `task_id`, `detail` carries `gate`, `act_count` and optional `filer` |
+| `act_open` | medium | high | every `act_request` carries `authority` tier, so items surface at `high`; `refs` carries `decision_id` and `task_id`, `detail` carries `gate`, `act_count`, `question` (Orbit's own question string, never `request.summary`), optional `target_task` (`id` and nullable `title`) and optional `filer` |
 | `act_failed` | high | high | none; `refs` carries `decision_id` and `task_id`, `detail` carries `gate`, optional `entry`/`words`, `state`, optional `run_id`/`code`, and optional `filer`; `expires_at` is omitted because the request is already answered |
 | `review_waiting` | low for `approval`, `completion_hold` and `unmet_criteria_held`; medium for `delivery_hold` and `review_budget` | high | `review_budget` and `delivery_hold` start at medium |
 | `review_delivery_stalled` | medium | high | 30 minutes qualifies a PR condition. Severity follows the regular age thresholds |

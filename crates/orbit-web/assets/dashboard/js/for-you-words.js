@@ -190,12 +190,18 @@ export function forYouStepSentence(item, count) {
 /// Keep these known terminal states distinct from failures and lost replies.
 export function closedAnswerStatus(error) {
   if (error?.unconfirmed) return "";
-  const message = typeof error === "string" ? error : error?.message || "";
-  if (error?.code === "request_expired" || /^decision request `[^`]+` expired\b/i.test(message)) {
+  const raw = typeof error === "string" ? error : error?.message || "";
+  const prefixed = raw.match(/^(request_expired|request_superseded):\s*(.*)$/i);
+  const code = error?.code || (prefixed ? prefixed[1].toLowerCase() : "");
+  const message = prefixed ? prefixed[2] : raw;
+  if (code === "request_expired" || /^decision request `[^`]+` expired\b/i.test(message)) {
     return "This decision expired.";
   }
   if (/^decision request `[^`]+` was already answered\b/i.test(message)) {
     return "This decision was already answered.";
+  }
+  if (/^decision request `[^`]+` no longer matches the hold\b/i.test(message)) {
+    return "This decision was superseded.";
   }
   if (/^(?:the )?(?:decision )?request was withdrawn\b/i.test(message)) {
     return "This decision was withdrawn.";
