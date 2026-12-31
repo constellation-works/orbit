@@ -2231,7 +2231,7 @@
       },
       {
         "name": "linked_task",
-        "description": "Owner task ID; closes notice on done unless `close_on_linked_done: false`.",
+        "description": "Task ID; PR warns close on done; others unless `close_on_linked_done: false`.",
         "param_type": "string",
         "required": false
       },
