@@ -54,7 +54,7 @@ pub(super) const MANUAL_DELIVERY_LINKED_EVENT: &str = "manual_delivery_linked";
 
 /// The statuses a manual delivery may be linked in: the ones a hand-delivered
 /// task waits in for its merge.
-const LINKABLE_STATUSES: [TaskStatus; 3] = [
+pub(crate) const LINKABLE_STATUSES: [TaskStatus; 3] = [
     TaskStatus::Blocked,
     TaskStatus::InProgress,
     TaskStatus::Review,

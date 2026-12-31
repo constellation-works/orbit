@@ -226,6 +226,11 @@ pub(crate) use escalation_triage_step::{
     record_pilot_warning_triage,
 };
 pub(crate) use external_merge::{
+    LINKABLE_STATUSES, ObservedManualDelivery, ensure_link_update_keeps_its_terms,
+    is_operator_link, linked_delivery_head, links_a_delivery, managed_delivery,
+    manual_delivery_link_entry, observe_manual_delivery, operator_approved,
+};
+pub(crate) use external_merge::{
     LandingStops, PullRequestMerge, PullRequestMergeAttribution, STALLED_REVIEW_AFTER,
     audited_delivery_refreshes, audited_forge_merge, audited_private_vcs_merge,
     clear_delivery_merge, confirm_forge_merge_base, current_merge_settlement_refusal,
@@ -242,11 +247,6 @@ pub(crate) use external_merge::{
 };
 pub(crate) use external_merge::{
     ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
-};
-pub(crate) use external_merge::{
-    ObservedManualDelivery, ensure_link_update_keeps_its_terms, is_operator_link,
-    linked_delivery_head, links_a_delivery, managed_delivery, manual_delivery_link_entry,
-    observe_manual_delivery, operator_approved,
 };
 pub(crate) use external_merge::{
     check_verified_close, close_owner_merged_handoff, offer_completion_wait,

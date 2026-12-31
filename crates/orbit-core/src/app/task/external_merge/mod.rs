@@ -150,9 +150,9 @@ pub(crate) use land::{
 pub(crate) use landing_stop::{LandingStops, STALLED_REVIEW_AFTER};
 pub use manual_link::ManualDeliveryBind;
 pub(crate) use manual_link::{
-    ObservedManualDelivery, ensure_link_update_keeps_its_terms, is_operator_link,
-    linked_delivery_head, links_a_delivery, managed_delivery, manual_delivery_link_entry,
-    observe_manual_delivery,
+    LINKABLE_STATUSES, ObservedManualDelivery, ensure_link_update_keeps_its_terms,
+    is_operator_link, linked_delivery_head, links_a_delivery, managed_delivery,
+    manual_delivery_link_entry, observe_manual_delivery,
 };
 pub(super) use manual_link::{linked_manual_pull_request, pull_request_repository};
 pub(crate) use merge_audit::{
