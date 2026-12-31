@@ -73,7 +73,7 @@ Each row reports the relevant readiness evidence; the drain row also verifies th
 | `owner-host` | doctor's `hosts` row, judging the selected owner alone | this host has a host entry for the owner, reaches it, and matches its protocol; another owner's skew or absence does not count against this replica, and `orbit doctor` still reports every host |
 | `owner-probe` | `orbit.drain.probe` | the owner admits this replica |
 | `forge` | doctor's `forge-remote` row | a workspace that delivers by pull request has a Git remote naming a network host |
-| `providers` | doctor's `provider-auth` rows | no provider account is excluded from the pull drain after a login failure; says nothing before the first drain |
+| `providers` | doctor's `provider-auth` rows | no provider account is excluded from the pull drain after a login failure; skipped when no row is reported (before a drain has judged provider auth) |
 | `clock` | doctor's `clock-unit` row | the scheduler unit is installed, matches this binary and is armed, so pending settlements retry |
 | `pull` | doctor's `pull-gates`, `pull-protocol` and `pull-settlements` rows | the last pull drain matched the owner's protocol, `workflow.required_validation_commands`, `review.baseline_commands` and owner-decided `pr.*` settings, and owes no delivery; skipped before the first one |
 | `drain` | the replica workspace's running pull-drain records, worker process identities and stored state; the report retains the public `fleet-drains` check label | informational: whether a pull window is verified live; unknown liveness or worker identity warns only when no verified live window is found, and exited workers do not count |
