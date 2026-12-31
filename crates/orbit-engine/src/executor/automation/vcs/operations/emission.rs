@@ -1,6 +1,7 @@
 //! Authenticated, bounded PR workflow emission proof for an older head.
-//! No workflow is executed or interpreted; path-filtered workflows contribute
-//! no guaranteed contexts, and other unsupported semantics refuse.
+//! No workflow is executed or interpreted; path-filtered workflows and
+//! label-gated jobs contribute no guaranteed contexts, and other unsupported
+//! semantics refuse.
 
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
@@ -41,7 +42,8 @@ fn git(
 /// jobs with the existing literal-name/single-axis matrix semantics, plus the
 /// adapter's finite live-PR read condition and its exact change-scope gate
 /// (alone, or with up to four sibling jobs behind that same gate also needed),
-/// are known. Other conditions refuse.
+/// are known. Label-gated jobs contribute no guaranteed contexts; other
+/// conditions refuse.
 fn emitted(source: &str, branch: &str) -> Result<Vec<String>, OrbitError> {
     let workflow: Value = serde_yaml::from_str(source).map_err(|_| unreadable("workflow YAML"))?;
     let event = workflow
@@ -130,7 +132,13 @@ fn emitted(source: &str, branch: &str) -> Result<Vec<String>, OrbitError> {
                 "unsupported emission job identity, runner or steps",
             ));
         }
-        super::workflow_read::pr_emission_job(&workflow, id)?;
+        match super::workflow_read::pr_emission_job(&workflow, id)? {
+            super::workflow_read::PrEmission::Guaranteed => {}
+            // A label-gated job cannot guarantee a check on synchronize.
+            // Keep authenticating the workflow blob and identity in `sources`,
+            // but omit this job's contexts rather than aborting sibling proofs.
+            super::workflow_read::PrEmission::LabelGated => continue,
+        }
         // Reuse the adapter's bounded job/matrix parser, rather than guessing
         // context names from text or from unrelated successful push runs.
         for name in job_names(id, job)? {
@@ -288,7 +296,9 @@ fn evidence_once(
             "workflow repository",
             unreadable,
         )?;
-        if run["status"] != "completed" || run["conclusion"] != "success" {
+        if run["status"] != "completed"
+            || !matches!(run["conclusion"].as_str(), Some("success" | "skipped"))
+        {
             return Ok(json!({"evidence":null}));
         }
     }
@@ -386,7 +396,10 @@ fn evidence_once(
     for listed in runs {
         let run =
             super::prerequisite::checked_run(process_env, deadline, workspace, &current, listed)?;
-        if run["status"] != "completed" || run["conclusion"] != "success" {
+        if run["status"] != "completed"
+            || run["conclusion"] != listed["conclusion"]
+            || !matches!(run["conclusion"].as_str(), Some("success" | "skipped"))
+        {
             return Err(unreadable("prior PR run changed since observation"));
         }
 
@@ -405,7 +418,12 @@ fn evidence_once(
             "prior source blob",
             unreadable,
         )?;
-        emitted(&source, base)?;
+        let contexts = emitted(&source, base)?;
+        // Only a workflow with no guaranteed PR contexts (path-filtered or
+        // label-gated) may conclude `skipped` on a prior PR run.
+        if run["conclusion"] == "skipped" && !contexts.is_empty() {
+            return Ok(json!({"evidence":null}));
+        }
         let suite = api(
             process_env,
             deadline,

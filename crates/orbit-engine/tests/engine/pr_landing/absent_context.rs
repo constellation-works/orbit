@@ -1,6 +1,8 @@
 //! Real Git and provider-source proof through public completion/landing actions.
 
-use super::accepted_landing::{NEW, accepted_landing, copied_new_setup, setup, setup_with_context};
+use super::accepted_landing::{
+    NEW, accepted_landing, copied_new_setup, setup, setup_with_context, setup_with_sibling,
+};
 use super::*;
 
 const LIVE_PR_GATE: &str = "tests/engine/pr_landing/infrastructure/fixtures/live-pr-gate.yml";
@@ -143,6 +145,147 @@ fn path_filtered_website_workflow_preserves_sibling_emission_recovery() {
                     .unwrap()
                     .is_empty()
             );
+        },
+    );
+}
+
+#[test]
+fn label_gated_macos_workflow_preserves_sibling_emission_recovery() {
+    isolated(
+        "absent_context::label_gated_macos_workflow_preserves_sibling_emission_recovery",
+        |sandbox| {
+            let macos = fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci-macos.yml"),
+            )
+            .unwrap();
+            let emission_evidence = |fx: &Fixture| {
+                orbit_engine::run_private_vcs_operation(
+                    &orbit_common::Env::capture(),
+                    "ci.emission_evidence",
+                    &json!({
+                        "workspace_path": fx.repo,
+                        "pr": PR_NUMBER,
+                        "head_sha": fx.candidate,
+                        "head_branch": BRANCH,
+                        "base_branch": BASE,
+                        "accepted_base": fx.base_sha,
+                        "deadline_ms": 1_030_000,
+                    }),
+                )
+            };
+            // With ci-macos.yml present on both the PR head and the new base,
+            // and a prior pull_request run whose jobs were skipped, ci.yml's
+            // missing required check is still uniquely proven and recovered.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = setup_with_sibling(
+                    row,
+                    NEW,
+                    "Protected (rust)",
+                    Some((".github/workflows/ci-macos.yml", &macos)),
+                );
+                fs::write(fx.forge.join("macos-workflow"), "registered").unwrap();
+                fs::write(fx.forge.join("review-approved"), "approved").unwrap();
+                let proof = orbit_engine::test_support::with_prerequisite_clock(
+                    || 1_000_000,
+                    |_, _| {},
+                    || emission_evidence(&fx),
+                )
+                .expect("a label-gated sibling with a skipped PR run must not abort proof");
+                assert_eq!(
+                    proof["evidence"]["base_sources"][".github/workflows/ci.yml"]["contexts"],
+                    json!(["Protected (rust)"])
+                );
+                assert_eq!(
+                    proof["evidence"]["base_sources"][".github/workflows/ci-macos.yml"]["contexts"],
+                    json!([]),
+                    "label-gated jobs never contribute guaranteed emission"
+                );
+                assert_eq!(
+                    proof["evidence"]["old_sources"][".github/workflows/ci-macos.yml"]["contexts"],
+                    json!([])
+                );
+                let mut input = fx.complete_input();
+                input["auto_fix"] = json!(true);
+                let completed = action(&host, "pr_complete", &input)
+                    .expect("a label-gated sibling must not abort absent-context recovery");
+                assert_eq!(completed["completed_task_ids"], json!([TASK_ID]));
+                assert_eq!(
+                    fs::read_to_string(fx.forge.join("mutations")).unwrap(),
+                    "update\nmerge\n",
+                    "the missing sibling context permits exactly one update and merge"
+                );
+                assert_eq!(
+                    host.history(TASK_ID)
+                        .iter()
+                        .filter(|row| row.event == "pr_base_update_reserved")
+                        .count(),
+                    1
+                );
+                assert!(
+                    pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                        .unwrap()
+                        .is_empty()
+                );
+            });
+            // A skipped prior PR run of a workflow that guarantees contexts
+            // still returns no absent-context proof.
+            in_fresh_row(sandbox, |row| {
+                let (fx, _host) = setup_with_sibling(
+                    row,
+                    NEW,
+                    "Protected (rust)",
+                    Some((".github/workflows/ci-macos.yml", &macos)),
+                );
+                fs::write(fx.forge.join("macos-workflow"), "registered").unwrap();
+                fs::write(fx.forge.join("ci-run-skipped"), "skipped").unwrap();
+                let proof = orbit_engine::test_support::with_prerequisite_clock(
+                    || 1_000_000,
+                    |_, _| {},
+                    || emission_evidence(&fx),
+                )
+                .expect("skipped guaranteed workflow returns null evidence");
+                assert_eq!(proof["evidence"], Value::Null);
+            });
+            // Extra predicates or `needs:` on a label-gated job still refuse.
+            for (case, expected_error) in [
+                ("extra_predicate", "conditional emission is unsupported"),
+                ("with_needs", "unsupported live-state dependency"),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let mut source: Value = serde_yaml::from_str(&macos).unwrap();
+                    let job = &mut source["jobs"]["macos-sandbox"];
+                    match case {
+                        "extra_predicate" => {
+                            job["if"] = json!(
+                                job["if"]
+                                    .as_str()
+                                    .unwrap()
+                                    .replace(" }}", " && github.actor == 'owner' }}")
+                            );
+                        }
+                        "with_needs" => {
+                            job["needs"] = json!("macos-clippy");
+                        }
+                        _ => unreachable!(),
+                    }
+                    let mutated = serde_yaml::to_string(&source).unwrap();
+                    let (fx, _host) = setup_with_sibling(
+                        row,
+                        NEW,
+                        "Protected (rust)",
+                        Some((".github/workflows/ci-macos.yml", &mutated)),
+                    );
+                    fs::write(fx.forge.join("macos-workflow"), "registered").unwrap();
+                    let error = orbit_engine::test_support::with_prerequisite_clock(
+                        || 1_000_000,
+                        |_, _| {},
+                        || emission_evidence(&fx),
+                    )
+                    .expect_err(case)
+                    .to_string();
+                    assert!(error.contains(expected_error), "{case}: {error}");
+                });
+            }
         },
     );
 }
@@ -1217,8 +1360,9 @@ fn live_pr_gate_emission_contract_and_push_only_platform_workflows() {
                     );
                 });
             }
-            // macOS runs only on agent-main pushes, so a pull request can never
-            // emit its checks: a missing one must not prompt a branch update.
+            // macOS triggers on pull_request, but its jobs run only when the
+            // pull request carries `mac-ci` (or on workflow_dispatch), so it
+            // guarantees no PR checks: a missing one must not update the branch.
             in_fresh_row(sandbox, |row| {
                 let source = fs::read_to_string(
                     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1228,10 +1372,16 @@ fn live_pr_gate_emission_contract_and_push_only_platform_workflows() {
                 let (fx, host) = setup_with_context(row, &source, "macOS Sandbox");
                 let mut input = fx.complete_input();
                 input["auto_fix"] = json!(true);
-                assert!(action(&host, "pr_complete", &input).is_err());
+                let error = action(&host, "pr_complete", &input)
+                    .expect_err("label-gated workflow cannot prove emission")
+                    .to_string();
+                assert!(
+                    error.contains("missing context has no unique old/new emission proof"),
+                    "expected unprovable missing context rather than unsupported condition: {error}"
+                );
                 assert!(
                     !fx.forge.join("mutations").exists(),
-                    "a push-only workflow cannot update the branch"
+                    "a label-gated workflow cannot update the branch"
                 );
             });
             for case in ["endpoint", "output", "condition", "conditional_step"] {

@@ -202,6 +202,9 @@ case "$1 ${2:-}" in
         if [ -f "$forge/website-workflow" ]; then
             echo '{"total_count":2,"workflows":[{"id":600,"path":".github/workflows/ci.yml","state":"active"},{"id":601,"path":".github/workflows/site #?%.yml","state":"active"}]}'; exit
         fi
+        if [ -f "$forge/macos-workflow" ]; then
+            echo '{"total_count":2,"workflows":[{"id":600,"path":".github/workflows/ci.yml","state":"active"},{"id":601,"path":".github/workflows/ci-macos.yml","state":"active"}]}'; exit
+        fi
         echo '{"total_count":1,"workflows":[{"id":600,"path":".github/workflows/ci.yml","state":"active"}]}' ;;
     'api apps/github-actions') echo '{"id":900,"slug":"github-actions"}' ;;
     'api repos/{owner}/{repo}/pulls/42/update-branch')
@@ -271,6 +274,10 @@ case "$1 ${2:-}" in
                 if [ -f "$forge/unreadable-after" ] && [ -f "$forge/base-applied" ]; then echo '{"total_count":3,"check_runs":[]}'; exit; fi
                 if [ -f "$forge/legacy-shadow-pending" ]; then checks=$(printf '%s' "$checks" | sed 's/"name":"Protected (rust)"/"name":"external-ci"/;s/"status":"completed"/"status":"in_progress"/g'); fi
                 if [ -f "$forge/legacy-substitute" ] && [ -f "$forge/base-applied" ]; then checks=$(printf '%s' "$checks" | sed 's/"name":"Protected (rust)"/"name":"Not emitted"/'); fi
+                if [ -f "$forge/macos-workflow" ]; then
+                    checks="$checks,{\"id\":5,\"name\":\"macOS Clippy (informational)\",\"head_sha\":\"$head\",\"app\":{\"id\":900},\"check_suite\":{\"id\":801},\"status\":\"completed\",\"conclusion\":\"skipped\"},{\"id\":6,\"name\":\"macOS Sandbox\",\"head_sha\":\"$head\",\"app\":{\"id\":900},\"check_suite\":{\"id\":801},\"status\":\"completed\",\"conclusion\":\"skipped\"}"
+                    check_count=$((check_count + 2))
+                fi
                 printf '{"total_count":%s,"check_runs":[%s]}\n' "$check_count" "$checks" ;;
             *'/status?'*)
                 status_head=$head; status_repo=$repo; statuses=''; count=0
@@ -291,18 +298,32 @@ case "$1 ${2:-}" in
                 fi
                 printf '{"sha":"%s","repository":%s,"total_count":%s,"statuses":[%s]}\n' "$status_head" "$status_repo" "$count" "$statuses" ;;
 
-            *'/actions/runs?'*|*'/actions/runs/700')
+            *'/actions/runs?'*|*'/actions/runs/700'|*'/actions/runs/701')
                 if [ -f "$forge/no-runs" ]; then echo '{"total_count":0,"workflow_runs":[]}'; exit; fi
                 old_base=$(cat "$forge/old-base")
-                run="{\"id\":700,\"run_attempt\":1,\"workflow_id\":600,\"check_suite_id\":800,\"path\":\".github/workflows/ci.yml\",\"head_sha\":\"$head\",\"head_branch\":\"$branch\",\"repository\":$repo,\"head_repository\":$repo,\"event\":\"pull_request\",\"actor\":{\"id\":123,\"login\":\"owner\"},\"status\":\"completed\",\"conclusion\":\"success\",\"pull_requests\":[{\"number\":42,\"head\":{\"sha\":\"$head\"},\"base\":{\"sha\":\"$old_base\",\"ref\":\"$base\",\"repo\":$repo}}]}"
+                ci_conclusion=success
+                [ ! -f "$forge/ci-run-skipped" ] || ci_conclusion=skipped
+                run="{\"id\":700,\"run_attempt\":1,\"workflow_id\":600,\"check_suite_id\":800,\"path\":\".github/workflows/ci.yml\",\"head_sha\":\"$head\",\"head_branch\":\"$branch\",\"repository\":$repo,\"head_repository\":$repo,\"event\":\"pull_request\",\"actor\":{\"id\":123,\"login\":\"owner\"},\"status\":\"completed\",\"conclusion\":\"$ci_conclusion\",\"pull_requests\":[{\"number\":42,\"head\":{\"sha\":\"$head\"},\"base\":{\"sha\":\"$old_base\",\"ref\":\"$base\",\"repo\":$repo}}]}"
                 if [ -f "$forge/push" ]; then run=$(printf '%s' "$run" | sed 's/"event":"pull_request"/"event":"push"/'); fi
                 if [ -f "$forge/workflow-run-status" ]; then
                     run_status=$(tr -d '\n' < "$forge/workflow-run-status")
-                    run=$(printf '%s' "$run" | sed "s/\"status\":\"completed\",\"conclusion\":\"success\"/\"status\":\"${run_status}\",\"conclusion\":null/")
+                    run=$(printf '%s' "$run" | sed "s/\"status\":\"completed\",\"conclusion\":\"$ci_conclusion\"/\"status\":\"${run_status}\",\"conclusion\":null/")
                 fi
-                case "$2" in *'/700') printf '%s\n' "$run" ;; *) printf '{"total_count":1,"workflow_runs":[%s]}\n' "$run" ;; esac ;;
+                mac_run="{\"id\":701,\"run_attempt\":1,\"workflow_id\":601,\"check_suite_id\":801,\"path\":\".github/workflows/ci-macos.yml\",\"head_sha\":\"$head\",\"head_branch\":\"$branch\",\"repository\":$repo,\"head_repository\":$repo,\"event\":\"pull_request\",\"actor\":{\"id\":123,\"login\":\"owner\"},\"status\":\"completed\",\"conclusion\":\"skipped\",\"pull_requests\":[{\"number\":42,\"head\":{\"sha\":\"$head\"},\"base\":{\"sha\":\"$old_base\",\"ref\":\"$base\",\"repo\":$repo}}]}"
+                case "$2" in
+                    *'/700') printf '%s\n' "$run" ;;
+                    *'/701') printf '%s\n' "$mac_run" ;;
+                    *)
+                        if [ -f "$forge/macos-workflow" ]; then
+                            printf '{"total_count":2,"workflow_runs":[%s,%s]}\n' "$run" "$mac_run"
+                        else
+                            printf '{"total_count":1,"workflow_runs":[%s]}\n' "$run"
+                        fi ;;
+                esac ;;
             *'/actions/workflows/600') echo '{"id":600,"path":".github/workflows/ci.yml"}' ;;
+            *'/actions/workflows/601') echo '{"id":601,"path":".github/workflows/ci-macos.yml"}' ;;
             *'/check-suites/800') printf '{"id":800,"head_sha":"%s","repository":%s,"app":{"id":900,"slug":"github-actions"}}\n' "$head" "$repo" ;;
+            *'/check-suites/801') printf '{"id":801,"head_sha":"%s","repository":%s,"app":{"id":900,"slug":"github-actions"}}\n' "$head" "$repo" ;;
             *'/rulesets/'*)
                 id=${2##*/}
                 if [ -f "$forge/revision-after" ] && [ -f "$forge/base-applied" ]; then printf '{"id":%s,"updated_at":"2026-10-15T01:00:00Z","enforcement":"active"}\n' "$id"; exit; fi

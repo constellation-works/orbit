@@ -17,6 +17,15 @@ enum LiveStateRead {
     FailSoft,
 }
 
+/// Result of validating a job's PR-emission condition.
+pub(super) enum PrEmission {
+    /// Runs (or skips under its own unchanged name) on every PR `synchronize`.
+    Guaranteed,
+    /// Gated on a PR label (optionally also `workflow_dispatch`), so it
+    /// guarantees no PR context on `synchronize`.
+    LabelGated,
+}
+
 /// Bind the failed API step to the prerequisite's source, not arbitrary log
 /// text from an unrelated job/step. Certify every step the failed job repeats;
 /// supported command shapes are REST reads with only isolated runner output.
@@ -251,11 +260,39 @@ fn legacy_api_read(command: &str, workflow: &Value, job: &str, step: &Value) -> 
         )
 }
 
+/// Exact label-gated job condition: runs on a pull request only when it
+/// carries a literal label (optionally also on manual `workflow_dispatch`).
+/// This recognizes no general expression or shell syntax.
+fn label_gated_condition(condition: &str) -> bool {
+    let Some(expr) = condition
+        .strip_prefix("${{ ")
+        .and_then(|rest| rest.strip_suffix(" }}"))
+    else {
+        return false;
+    };
+    let label_expr = expr
+        .strip_prefix("github.event_name == 'workflow_dispatch' || ")
+        .unwrap_or(expr);
+    let Some(label) = label_expr
+        .strip_prefix("contains(github.event.pull_request.labels.*.name, '")
+        .and_then(|rest| rest.strip_suffix("')"))
+    else {
+        return false;
+    };
+    !label.is_empty()
+        && label.len() <= 100
+        && label.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':' | b'/')
+        })
+}
+
 /// Finite PR-emission condition forms, sharing the existing source-bound REST
 /// projection verifier. This recognizes no general expression or shell syntax.
 ///
 /// Admitted forms, by `needs` and `if`:
 /// - neither, or no `needs` and the literal PR-event condition;
+/// - no `needs` and the exact literal label-gate condition (optionally with
+///   `workflow_dispatch`), classified as [`PrEmission::LabelGated`];
 /// - `needs: <root>` with the exact live-open condition of that root's read;
 /// - `needs: [<root>, <scope>]` with the exact full or docs condition over the
 ///   change-scope mode;
@@ -263,22 +300,25 @@ fn legacy_api_read(command: &str, workflow: &Value, job: &str, step: &Value) -> 
 ///   under the rule on `scope_gated_siblings`.
 ///
 /// Every other shape refuses.
-pub(super) fn pr_emission_job(workflow: &Value, id: &str) -> Result<(), OrbitError> {
+pub(super) fn pr_emission_job(workflow: &Value, id: &str) -> Result<PrEmission, OrbitError> {
     let job = &workflow["jobs"][id];
     if job.get("uses").is_some() {
         return Err(unreadable("reusable emission job"));
     }
     match (job.get("needs"), job.get("if")) {
-        (None, None) => Ok(()),
+        (None, None) => Ok(PrEmission::Guaranteed),
         (None, Some(condition)) if condition == "${{ github.event_name == 'pull_request' }}" => {
-            Ok(())
+            Ok(PrEmission::Guaranteed)
+        }
+        (None, Some(condition)) if condition.as_str().is_some_and(label_gated_condition) => {
+            Ok(PrEmission::LabelGated)
         }
         (Some(Value::String(root)), Some(condition)) => {
             let open = live_open(root, live_state(workflow, root)?);
             if condition.as_str() != Some(format!("${{{{ {open} }}}}").as_str()) {
                 return Err(unreadable("unsupported emission condition"));
             }
-            Ok(())
+            Ok(PrEmission::Guaranteed)
         }
         // A job narrowed by the change-scope gate still reports on every PR:
         // the scope job never fails and every mode it can output either runs
@@ -304,7 +344,8 @@ pub(super) fn pr_emission_job(workflow: &Value, id: &str) -> Result<(), OrbitErr
             {
                 return Err(unreadable("unsupported emission dependencies"));
             }
-            change_scope(workflow, root, scope, &open)
+            change_scope(workflow, root, scope, &open)?;
+            Ok(PrEmission::Guaranteed)
         }
         _ => Err(unreadable("conditional emission is unsupported")),
     }
