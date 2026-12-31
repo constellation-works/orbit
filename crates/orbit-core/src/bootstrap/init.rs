@@ -296,11 +296,12 @@ pub fn init_workspace_at_root(
             // resets both by deleting the root first.
             let refreshed_default_executors =
                 seed_default_executors(&executor_store, options.force)?;
-            let refreshed_default_policies = seed_default_policies(&policy_store, options.force)?;
+            let policy_reconciliation = seed_default_policies(&policy_store, options.force)?;
             let activity_reconciliation =
                 seed_default_activities(&layout.activities_dir, overwrite)?;
             let job_reconciliation = seed_default_jobs(&layout.jobs_dir, overwrite)?;
             let mut managed_asset_warnings = std::mem::take(&mut skill_asset_warnings);
+            managed_asset_warnings.extend(policy_reconciliation.warnings);
             managed_asset_warnings.extend(activity_reconciliation.warnings);
             managed_asset_warnings.extend(job_reconciliation.warnings);
             (
@@ -310,7 +311,7 @@ pub fn init_workspace_at_root(
                 job_reconciliation.retired,
                 managed_asset_warnings,
                 refreshed_default_executors,
-                refreshed_default_policies,
+                policy_reconciliation.refreshed,
             )
         }
         Some(global_root) => {

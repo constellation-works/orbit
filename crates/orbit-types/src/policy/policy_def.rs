@@ -382,11 +382,67 @@ pub struct FsCheckResult {
     pub matched_rule: String,
 }
 
+/// Whether an operator-authored `denyModify` rule overlaps a shipped `!`
+/// exception.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleOverlap {
+    /// Proven disjoint under this platform's path glob matching.
+    Disjoint,
+    /// Proven to cover or intersect the exception.
+    Overlaps,
+    /// Overlap could not be proven disjoint (for example, an in-segment `**`).
+    Uncertain,
+}
+
 enum GlobSeg {
     /// A full-segment `**`.
     Any,
     /// A literal segment or one `*` / `?` pattern, never containing `**`.
     Fixed(String),
+}
+
+/// Normalize one policy rule into its canonical workspace-relative form.
+pub fn normalize_policy_rule(rule: &str) -> Result<String, PolicyError> {
+    normalize_rule(rule, "policy rule")
+}
+
+/// Decide whether a non-negated `denyModify` rule covers or overlaps a shipped
+/// `!` modify exception. Returns [`RuleOverlap::Uncertain`] whenever overlap
+/// cannot be proven disjoint.
+pub fn modify_deny_overlaps_exception(deny_rule: &str, exception_rule: &str) -> RuleOverlap {
+    let Ok(deny) = normalize_rule(deny_rule, "spec.denyModify") else {
+        return RuleOverlap::Uncertain;
+    };
+    let Ok(exception) = normalize_rule(exception_rule, "spec.denyModify") else {
+        return RuleOverlap::Uncertain;
+    };
+    if deny.starts_with('!') {
+        return RuleOverlap::Uncertain;
+    }
+    let Some(body) = exception.strip_prefix('!') else {
+        return RuleOverlap::Uncertain;
+    };
+    if is_exact_path_rule(body) {
+        return match glob::match_glob(&deny, body) {
+            Ok(true) => RuleOverlap::Overlaps,
+            Ok(false) => RuleOverlap::Disjoint,
+            Err(_) => RuleOverlap::Uncertain,
+        };
+    }
+    let Some(prefix) = body.strip_suffix("/**") else {
+        return RuleOverlap::Uncertain;
+    };
+    if !is_exact_or_subtree_rule(body) {
+        return RuleOverlap::Uncertain;
+    }
+    if rule_covers_path_rule(&deny, body) || rule_covers_path_rule(body, &deny) {
+        return RuleOverlap::Overlaps;
+    }
+    match glob_patterns_inside_subtree(&deny, prefix) {
+        Some(patterns) if patterns.is_empty() => RuleOverlap::Disjoint,
+        Some(_) => RuleOverlap::Overlaps,
+        None => RuleOverlap::Uncertain,
+    }
 }
 
 fn extend_unique(target: &mut Vec<String>, extra: &[String]) {
