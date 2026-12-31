@@ -224,30 +224,30 @@ template:
 
     Before reading members, read the previous run's clusters and
     `pending_clustering`. An absent `pending_clustering` means this step
-    has no resume cursor. For each previous cluster row that records
-    `read_settled` as `true` or `false`, prune its recorded members to
-    links still in the pinned 30d ledger with matching `nature` and
-    `escape` (using only the already-loaded ledger's `id`, `created_at`
-    and `relations`, without re-reading surviving settled members). Drop
-    a cluster row left with no surviving members, and record it as
-    dropped in `previous_run_diff` when applicable (including under
-    those dropping below the bar if it previously met the bar).
-    Recompute each surviving cluster's 7d and 30d counts of distinct
-    regression task IDs from the pinned ledger timestamps. Keep a
-    surviving cluster with `read_settled: true` without re-reading its
-    mechanism line or surviving members. Open that cluster when a ledger
-    link shares its nature, escape and layer and is not already a member
-    (a new link touches it): clear `read_settled` and queue only the new
-    link. The work queue is the previous `pending_clustering` links that
-    remain in the ledger, plus classified links not already listed on a
+    has no resume cursor. For each previous cluster row recording
+    `read_settled` as `true` or `false` and `member_links`, prune
+    `member_links` to links still in the pinned 30d ledger with matching
+    `nature` and `escape` (using only the already-loaded ledger's `id`,
+    `created_at` and `relations`, without re-reading surviving settled
+    members). Drop a cluster row left empty, recording it as dropped in
+    `previous_run_diff` (and under dropping below the bar if it
+    previously met the bar). Recompute each surviving cluster's 7d and
+    30d counts of distinct regression task IDs from the pinned ledger
+    timestamps. Keep a surviving `read_settled: true` cluster without
+    re-reading its mechanism line or surviving members. Open it when a
+    ledger link shares its nature, escape and layer and is absent from
+    `member_links`: clear `read_settled` and queue only that link. The
+    work queue is previous `pending_clustering` links still in the
+    ledger plus classified links absent from `member_links` on any
     surviving carried-forward cluster row, deduplicated by
     `(regression_task_id, culprit_task_id)` and sorted oldest regression
-    `created_at` first (tie-broken by regression task ID, then culprit
-    task ID). A link still listed on a surviving cluster row that records
-    `read_settled` as true or false stays off the queue. A previous
-    cluster row that lacks `read_settled` contributes no placed members,
-    so its links join the queue, and this run does not copy that row
-    forward. Drop a pending link that left the 30d ledger.
+    `created_at` first (tie-broken by regression ID, then culprit ID). A
+    link still in `member_links` on a surviving row recording
+    `read_settled` as `true` or `false` stays off the queue. A previous
+    row lacking `read_settled` or `member_links` contributes no placed
+    members (never guess culprit pairs from `regression_ids`): its links
+    join the queue, and it is not copied forward. Drop pending links
+    that left the 30d ledger.
 
     Read at most 20 links from the front of that queue in this run. Working
     a link resolves its layer when the queue entry lacks one, then reads
@@ -266,13 +266,13 @@ template:
     member was read, no `pending_clustering` link shares its nature, escape
     and layer, and no `pending_clustering` link has a null layer. Record
     every cluster with its nature, escape, layer, mechanism line (null
-    until one is stated), 7d and 30d counts of surviving placed members
-    (distinct regression task IDs, recomputed from the pinned ledger
-    timestamps), every placed regression task ID, `read_settled`, and
-    `partial`
-    (`true` when `pending_classification.count` is greater than zero or
-    `read_settled` is false; `false` otherwise). Disposition for a partial
-    cluster is withheld; the partial-result section decides filing.
+    until stated), 7d and 30d counts of surviving placed members
+    (distinct regression IDs, recomputed from the pinned ledger
+    timestamps), `member_links` (`[{"regression_task_id","culprit_task_id"}]`),
+    `regression_ids`, `read_settled`, and `partial`
+    (`true` when `pending_classification.count` > 0 or `read_settled` is
+    false; else `false`). Disposition for a partial cluster is withheld;
+    the partial-result section decides filing.
 
     ## Partial results file nothing and judge nothing
 
@@ -371,11 +371,11 @@ template:
     ## Follow up earlier remedies
 
     Enumerate all `escape-to-guard` tasks without a status filter via
-    `orbit.task.list` with `fields` including `id`, `tags`, and `description`
-    (complete; this read needs `tags` and `description`, so project them with
-    `fields` and use `--full` only as the CLI equivalent; direct MCP callers
-    request the same `fields` without a CLI flag), inspecting their
-    tags and `remedy_metadata`. Include every rung marker above, excluding scan
+    `orbit tool run orbit.task.list --input '{"tag":"escape-to-guard","fields":["id","tags","description"],"limit":<N>,"model":"<agent-family>"}'`
+    (no `--full` needed; MCP callers send the same `fields`; set `<N>`
+    to at least `total`, repeating if `truncated` is `true`, or slicing
+    by status, type and priority if over 4 MiB), inspecting their tags
+    and `remedy_metadata`. Include every rung marker above, excluding scan
     chores and capability-gap tasks. Do not require `done`: a delivered
     task may still be in review. Resolve verified landing date and commit
     using `orbit.task.show` with `field: "delivery"`, and check with git;
@@ -407,33 +407,38 @@ template:
 
     Before counting, read the previous run's `guard_follow_up` rows and
     `pending_remedy_counts`. Every `guard_follow_up` row records
-    `inspected_through`, including when `count_settled` is true.
-    `pending_remedy_counts` repeats that cursor only for a count that is
-    not settled. An absent `pending_remedy_counts` leaves unsettled rows
-    without a resume cursor. A settled row uses the cursor on its
-    `guard_follow_up` row. When that cursor is missing, do not reopen
-    for links inside the observation bounds recorded on that row. Set
-    `inspected_through` to the greatest `(created_at, regression_task_id)`
-    among ledger links in those bounds, without inspecting them, or null
-    when those bounds hold no ledger link. Null means their exclusive
-    end. Skipping inspection still copies the cursor forward, refreshes
-    `terminal_classification_gaps`, and sets `verdict` null when a gap
-    is present.
+    `inspected_through`: a `(created_at, regression_task_id)` pair,
+    `{"exclusive_end":"<end>"}` (only on a `count_settled: true` row
+    whose bounds held no ledger link), or `null` (no pair recorded yet,
+    strictly before every in-bounds link). `pending_remedy_counts`
+    repeats that cursor only when unsettled (pair or `null`). An absent
+    `pending_remedy_counts` leaves unsettled rows with `null`. A settled
+    row uses its `guard_follow_up` cursor; treat a legacy
+    `count_settled: true` row with `null` as its recorded bounds'
+    exclusive end and write `{"exclusive_end":"<end>"}`. When a settled
+    row lacks the key, do not reopen for links inside its recorded
+    bounds: set `inspected_through` to the greatest `(created_at,
+    regression_task_id)` among ledger links in those bounds without
+    inspecting them, or `{"exclusive_end":"<end>"}` when those bounds
+    hold no ledger link. Skipping inspection copies the cursor forward,
+    refreshes `terminal_classification_gaps`, and sets `verdict` null
+    when a gap is present.
 
-    Reopen a `count_settled` row only for a classified link that shares
-    the remedy's nature, escape and layer, lies in the current bounds,
-    and is strictly after `inspected_through`, or for a link the previous
-    artifact listed in `pending_classification` and this run classified
-    to that same triple. Clear `count_settled` until that inspection
-    finishes, keep IDs already counted, and match the mechanism during
-    the read. A link at or before the cursor that is not in that
-    just-classified set does not reopen the row, even when it is absent
-    from `recurring_ids`. A different mechanism is not a recurrence;
-    rejecting it advances the cursor. Also reopen for an actionable
-    classification hold in the current bounds, clear `count_settled`,
-    and leave `verdict` null rather than `observing`, `effective`,
-    `partial` or `ineffective`. A terminal classification gap does not
-    reopen the row and does not clear `count_settled`.
+    Reopen a `count_settled` row only for a classified link sharing the
+    remedy's nature, escape and layer inside the current bounds that is
+    strictly after `inspected_through` (at or after `<end>` for
+    `exclusive_end`), or listed in previous `pending_classification` and
+    classified this run to that triple. Clear `count_settled` until that
+    inspection finishes, keep IDs already counted, and match the
+    mechanism during the read. A link at or before the cursor (before
+    `<end>` for `exclusive_end`) outside that just-classified set does
+    not reopen the row, even when absent from `recurring_ids`. A
+    different mechanism is not a recurrence; rejecting it advances the
+    cursor. Also reopen for an actionable classification hold in the
+    current bounds, clear `count_settled`, and leave `verdict` null
+    rather than `observing`, `effective`, `partial` or `ineffective`. A
+    terminal classification gap does not reopen the row or clear
+    `count_settled`.
 
     An actionable hold is an in-bounds link still in
     `pending_classification` or in this run's classification queue.
@@ -449,23 +454,27 @@ template:
     classification retry is a hold, not a gap.
 
     Continue unsettled rows first, from `inspected_through`, keeping
-    `recurring_ids`. Then count remedies that have no settled row, oldest
-    verified landing first, tie-broken by `remedy_task_id`. A row that
-    lacks `count_settled` keeps its identity, rung, cluster key and
-    landing evidence, and starts unsettled with an empty cursor.
+    `recurring_ids`. Then count remedies without a settled row, oldest
+    verified landing first, tie-broken by `remedy_task_id`. A row
+    lacking `count_settled` keeps its identity, rung, cluster key and
+    landing evidence, and starts unsettled with `inspected_through: null`.
 
     Give count work to at most 3 remedies this run, and inspect at most
     20 candidates (the regression task and its culprit diff). A candidate
-    shares the remedy's nature, escape and layer, lies in the current bounds, is not
-    already counted, and is strictly after `inspected_through` unless it
+    shares the remedy's nature, escape and layer, lies in the current
+    bounds, is not already counted, and is strictly after
+    `inspected_through` (every in-bounds link is after `null`) unless it
     is one of those just-classified links. Sort oldest `created_at`
     first, tie-broken by regression task ID. `inspected_through` is the
-    `(created_at, regression_task_id)` of the last candidate inspected.
-    Resume strictly after that pair. Inspect just-classified candidates
-    first. If the cap stops before they are all inspected, rewind
+    last inspected candidate's `(created_at, regression_task_id)` (when
+    settling with no matching candidate, the greatest in-bounds pair, or
+    `{"exclusive_end":"<end>"}` if bounds hold no ledger link). Resume
+    strictly after that pair. Inspect just-classified candidates first.
+    If the cap stops before they are all inspected, rewind
     `inspected_through` to strictly before the earliest one still
-    uninspected. Hold the cursor strictly before the earliest actionable
-    hold, and do not inspect candidates after it. A terminal gap does
+    uninspected (`null` when none precedes it). Hold the cursor strictly
+    before the earliest actionable hold (`null` when none precedes it),
+    and do not inspect candidates after it. A terminal gap does
     not move the cursor or block later candidates. An actionable hold
     leaves the count unsettled. When ready candidates are already
     inspected and only an actionable hold remains, the remedy stays
@@ -524,9 +533,9 @@ template:
     - `classifications`: per-link before and after values, proposed nature and escape, evidence, persistence source, and any unsettled write refusal or read-back value;
     - `pending_classification`: `count` and `links` (`regression_task_id`, `culprit_task_id`, `created_at`, `reason` of `unattempted` or `unsettled`) for every queued unclassified or absent link not settled this run, whether it was past the 20-link cap or attempted and left unsettled by a transient or link-specific failure, so a later run retries it; verified artifact-held classifications, where no supported write exists, are settled and not listed (`count: 0` and empty list when none remain);
     - `pending_clustering`: `count` and `links` (`regression_task_id`, `culprit_task_id`, `created_at`, `nature`, `escape`, `layer`, `reason` of `unattempted` or `unsettled`) for every classified 30d ledger link not yet placed on any cluster row, whether that row is `read_settled` or not (`unattempted` past the 20-link cap, `unsettled` when attempted and left unplaced, as the clustering step defines); `count: 0` and an empty list when none remain;
-    - `clusters`: every cluster row (stable `cluster_key`, nature, escape, layer, one-line mechanism or null, 7d and 30d counts of surviving members placed so far recomputed from the pinned ledger, regression IDs, `read_settled`, `partial`, disposition: filed ID, covering ID, overflow, below bar, or withheld), plus `rung` and `higher_rung_rejections` (one rung/reason entry per rejected higher rung); use null rung and an explicit reason when no remedy was selected; include filed `remedy_metadata`;
+    - `clusters`: every cluster row (stable `cluster_key`, nature, escape, layer, one-line mechanism or null, 7d and 30d counts of surviving placed members recomputed from the pinned ledger, `member_links` (`[{"regression_task_id","culprit_task_id"}]`), `regression_ids`, `read_settled`, `partial`, disposition: filed ID, covering ID, overflow, below bar, or withheld), plus `rung` and `higher_rung_rejections` (one rung/reason entry per rejected higher rung); use null rung and an explicit reason when no remedy was selected; include filed `remedy_metadata`;
     - `pending_remedy_counts`: `count` and `remedies` (`remedy_task_id`, `reason` of `unattempted` or `unsettled`, `inspected_through`, `recurring_ids`) for every earlier remedy whose count is not `count_settled`; `count: 0` and an empty list when none remain;
-    - `guard_follow_up`: one row per earlier remedy, retaining the array name for continuity: `remedy_task_id`, `rung`, `cluster_key`, `landed_commit`, `landing_date`, `pre_landing_30d_count`, `post_landing_30d_count`, observation bounds/completeness, `count_settled`, `inspected_through` (every row; null only when an older settled window held no ledger link), recurring regression IDs, `terminal_classification_gaps` (`regression_task_id` and `reason` `aged_out`, `evaluated_unclassified` or `not_queued`; empty when none), `verdict` (`observing`, `effective`, `partial`, `ineffective`, or null with an evidence gap), metadata provenance, and `retirement_task_id` (filed or covering, else null);
+    - `guard_follow_up`: one row per earlier remedy, retaining the array name for continuity: `remedy_task_id`, `rung`, `cluster_key`, `landed_commit`, `landing_date`, `pre_landing_30d_count`, `post_landing_30d_count`, observation bounds/completeness, `count_settled`, `inspected_through` (every row: `(created_at, regression_task_id)`, `{"exclusive_end":"<end>"}` on a settled row whose bounds held no ledger link, or `null` when unsettled, empty or before the first link), recurring regression IDs, `terminal_classification_gaps` (`regression_task_id` and `reason` `aged_out`, `evaluated_unclassified` or `not_queued`; empty when none), `verdict` (`observing`, `effective`, `partial`, `ineffective`, or null with an evidence gap), metadata provenance, and `retirement_task_id` (filed or covering, else null);
     - `filed_guard_ids` (all new remedies under the normal cap), `filed_retirement_ids`, retirement metadata and overflow, the gap task ID when filed or already tracked, and the normal overflow list;
     - `previous_run_diff`: previous task ID or baseline reason, new and persistent clusters, dropped empty clusters and those dropping below the bar, and the unclassified-plus-absent count change.
 
@@ -537,13 +546,16 @@ template:
     accept a version-3 artifact that lacks the resume fields below. Compare
     existing cluster dimensions, counts and classification fields, deriving
     cluster keys from nature, escape, layer and mechanism when absent. Mark
-    missing fields (such as rung, baseline, verdict,
+    missing fields (such as rung, baseline, verdict, `member_links`,
     `pending_classification`, `pending_clustering`,
     `pending_remedy_counts`, `read_settled` or `count_settled`) as
-    unavailable, never zero and never true. A cluster or follow-up row that
-    lacks its settled flag is not settled: queue that work again and do not
-    invent a cursor. A `count_settled` row missing only `inspected_through` stays settled
-    for links inside its recorded bounds; follow-up writes that cursor
+    unavailable, never zero and never true. A cluster row lacking
+    `read_settled` or `member_links`, or a follow-up row lacking
+    `count_settled`, is not settled: queue that work again without
+    guessing culprit pairs or inventing a cursor. A `count_settled` row
+    missing only `inspected_through` (or holding legacy `null`) stays
+    settled for links inside its recorded bounds; follow-up writes that
+    cursor (or `{"exclusive_end":"<end>"}` when bounds hold no link)
     without re-inspecting those links. Recover legacy remedy metadata as above where evidence
     permits. Diff this run against the
     previous run's `escape-to-guard.json`
@@ -573,13 +585,13 @@ template:
   acceptance_criteria:
   - The run read the 7d and 30d `orbit.codebase` action `analytics` windows, enumerated 1 complete task-link ledger for the pinned windows, and recorded per-escape counts before classification in `escape-to-guard.json`, with `unclassified` and `absent` shown separately and analytics populations labelled separately.
   - Before classifying new links, the run read the previous `escape-to-guard.json` (or recorded a baseline pass), re-verified the classifications it recorded by reading the links back, and resumed from `pending_classification`; it classified at most 20 `unclassified` or `absent` links (oldest regression `created_at` first) from its regression task and the culprit landed diff shown by `git show`, recording each settled write via `orbit.task.update` read back on the regression task (or holding it in `escape-to-guard.json` with evidence and 1 deduplicated gap task when unsupported; link-specific failures recorded as unsettled), and recorded in `pending_classification` (IDs, reason and count) both the remainder and every attempted link left unsettled, so a transiently unsettled link older than 7 days is retried while it remains in the 30d ledger and `partial` reports outstanding work.
-  - Regressions classified so far were clustered by nature x escape x layer plus a 1-line mechanism. The run read at most 20 links for clustering (regression task and culprit diff), oldest regression `created_at` first, resumed from `pending_clustering`, pruned aged-out or non-matching members from carried-forward clusters that record `read_settled` as true or false (dropping empty clusters and recomputing 7d and 30d counts from the pinned ledger timestamps without re-reading surviving settled members), and left a surviving `read_settled` cluster unread unless a new link shares its nature, escape and layer. It recorded `pending_clustering` (IDs, layer, reason and count). Hitting that 20-link cap was a successful partial pass, not `implementation_incomplete`. A cluster is `partial` while `pending_classification` is non-empty or `read_settled` is false. New remedies still require 3 or more distinct regressions in 30 days, and every filed task names at least 3 regression IDs and their culprit IDs, its durable rung tag, structured remedy_metadata cluster key and 30d count at filing. Filing followed the partial-result section.
+  - Regressions classified so far were clustered by nature x escape x layer plus a 1-line mechanism. The run read at most 20 links for clustering (regression task and culprit diff), oldest regression `created_at` first, resumed from `pending_clustering`, pruned aged-out or non-matching `member_links` from carried-forward clusters recording `read_settled` (`true` or `false`) and `member_links` (re-queueing rows missing `member_links` without guessing culprit pairs, dropping empty clusters and recomputing 7d and 30d counts from the pinned ledger timestamps without re-reading surviving settled members), and left a surviving `read_settled` cluster unread unless a new link shares its nature, escape and layer. It recorded `member_links` and `regression_ids` per cluster and `pending_clustering` (IDs, layer, reason and count). Hitting that 20-link cap was a successful partial pass, not `implementation_incomplete`. A cluster is `partial` while `pending_classification` is non-empty or `read_settled` is false. New remedies still require 3 or more distinct regressions in 30 days, and every filed task names at least 3 regression IDs and their culprit IDs, its durable rung tag, structured remedy_metadata cluster key and 30d count at filing. Filing followed the partial-result section.
   - Each remedy chooses the highest-reliability expressive rung in order (mechanical guard, in-line hazard comment, nested AGENTS.md/CLAUDE.md pair, tag instruction, global instruction), names why every higher rung cannot express the mechanism, and obeys the ban on new required status checks, merge gates, merge-blocking CI jobs and human-only steps. Mechanical guards name the check, existing gate and rejected violation; regression-test guards are only for no_test; skill or review-instruction remedies remain available only for review_missed.
   - A nested-guide (rung 3) remedy names a regular `AGENTS.md` and a regular `CLAUDE.md` in its directory, with `CLAUDE.md` importing the sibling by `@AGENTS.md` where the repository convention accepts it, and never a symlink; a file form normal delivery cannot commit is recorded as a rung 3 entry in `higher_rung_rejections`, with the next admissible rung selected.
   - Rungs 3–5 and review-instruction remedies name a removed or merged existing rule in each edited file and measured before/after word counts with no growth, or explicitly leave an unremovable file to the operator without authorizing growth; in-line comments are exempt. No guidance was edited by this run.
   - Tag-instruction remedies explain how affected tasks receive the tag and identify host-config mapping as an operator step excluded from the remedy task acceptance criteria; global remedies demonstrate a mechanism spanning directories and task kinds that rungs 2–4 cannot cover.
   - At most 3 normal remedy tasks and separately at most 3 instruction-retirement tasks were filed, left proposed with spawned_from this run and verified non-empty context_files; open, completed and rejected work was checked for duplicates and overflow recorded.
-  - Every earlier remedy was discovered by its rung marker and structured metadata (legacy guards bootstrapped from originating artifacts), with verified delivery landing evidence. The run gave count work to at most 3 remedies and inspected at most 20 candidate regression tasks, continued unsettled rows from `pending_remedy_counts` before starting others, and recorded `inspected_through` on every `guard_follow_up` row, including a settled row. A settled row reopened only for a classified link sharing its nature, escape and layer strictly after `inspected_through`, or for a link the previous `pending_classification` listed that this run classified to that triple, inside [L, min(L + 30 days, current_scan_time)). It did not reopen for an already inspected non-matching link at or before that cursor. An actionable hold (still queued for classification) cleared `count_settled`, held the cursor strictly before that link, and withheld any verdict. A terminal gap (aged out of the 30-day classification window, already evaluated as `unclassified`, or not queued again) was recorded in `terminal_classification_gaps` with `verdict` null and did not pin the cursor or leave the remedy in `pending_remedy_counts`. Candidates were oldest regression `created_at` first, tie-broken by regression task ID, and a just-classified link was inspected even when its key was at or before the cursor. Hitting either cap was a successful partial pass, not `implementation_incomplete`. A settled count with no terminal gap is observing before 30 days, then effective, partial (fewer, kept), or ineffective. A gap or an actionable hold received none of those verdicts. Verdicts followed the partial-result section. Missing evidence is recorded as a gap without a verdict.
+  - Every earlier remedy was discovered by its rung marker and structured metadata (legacy guards bootstrapped from originating artifacts), with verified delivery landing evidence. The run gave count work to at most 3 remedies and inspected at most 20 candidate regression tasks, continued unsettled rows from `pending_remedy_counts` before starting others, and recorded `inspected_through` on every `guard_follow_up` row, including a settled row (`{"exclusive_end":"<end>"}` when its bounds held no ledger link; `null` only when unsettled, empty or before the first link). A settled row reopened only for a classified link sharing its nature, escape and layer strictly after `inspected_through` (at or after `<end>` for `exclusive_end`), or for a link the previous `pending_classification` listed that this run classified to that triple, inside [L, min(L + 30 days, current_scan_time)). It did not reopen for an already inspected non-matching link at or before that cursor. An actionable hold (still queued for classification) cleared `count_settled`, held the cursor strictly before that link (`null` when none precedes it), and withheld any verdict. A terminal gap (aged out of the 30-day classification window, already evaluated as `unclassified`, or not queued again) was recorded in `terminal_classification_gaps` with `verdict` null and did not pin the cursor or leave the remedy in `pending_remedy_counts`. Candidates were oldest regression `created_at` first, tie-broken by regression task ID, and a just-classified link was inspected even when its key was at or before the cursor. Hitting either cap was a successful partial pass, not `implementation_incomplete`. A settled count with no terminal gap is observing before 30 days, then effective, partial (fewer, kept), or ineffective. A gap or an actionable hold received none of those verdicts. Verdicts followed the partial-result section. Missing evidence is recorded as a gap without a verdict.
   - Ineffective mechanical guards compete for strengthened guards under the normal cap; ineffective instruction remedies receive one deduplicated retirement proposal per remedy under the separate cap of 3, removing the guidance and proposing a higher-reliability replacement in the same task where possible.
   - The schema_version 3 escape-to-guard.json artifact was attached on every run that stopped after classification started (including a run that hit the classification cap, the clustering cap or a remedy-count cap, each of which ended as a successful partial pass rather than implementation_incomplete) with pending_classification, pending_clustering, pending_remedy_counts, cluster partial and read_settled flags, rungs and higher-rung rejection reasons, classification counts, and follow-up count_settled, rung, landing date, pre/post 30d counts, verdict and retirement ID, all reported in the execution summary; a version-1 or version-2 previous artifact, and a version-3 artifact missing the new resume fields, was compared on shared fields without failing or inventing missing data (marking a missing field, resume cursor or settled flag unavailable, never zero and never true).
   - A workspace whose complete task ledger holds 0 regression links ended as a successful no-op with the zero-count schema_version 3 `escape-to-guard.json` attached.

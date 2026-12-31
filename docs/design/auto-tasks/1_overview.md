@@ -359,7 +359,10 @@ re-init does not overwrite a workspace-authored definition of the same name.
   their own limits, and the run attaches `escape-to-guard.json`. It clusters
   at most 20 classified links per run by nature × escape × layer plus a
   one-line mechanism, recording the rest in `pending_clustering`, and the next
-  run resumes from that list. A `read_settled` cluster is left unread unless a
+  run resumes from that list. Cluster rows record `member_links`
+  (`(regression_task_id, culprit_task_id)` pairs) alongside `regression_ids`;
+  legacy rows lacking `member_links` are treated as unavailable and re-queued
+  rather than guessing culprit pairs. A `read_settled` cluster is left unread unless a
   new link shares its nature, escape and layer. A partial cluster files no
   remedy. It files at most 3 `proposed` remedy tasks for clusters of 3 or more
   regressions in 30 days. Each task names the highest-reliability expressive rung and why
@@ -376,10 +379,15 @@ re-init does not overwrite a workspace-authored definition of the same name.
   instructions. Follow-up counts at most 3 earlier remedies per run and
   inspects at most 20 candidate regression tasks, recording the rest in
   `pending_remedy_counts`; the next run finishes unsettled counts first.
-  Every follow-up row records `inspected_through`, including a settled row.
+  Every follow-up row records `inspected_through`, including a settled row: a
+  `(created_at, regression_task_id)` pair, `{"exclusive_end":"<end>"}` on a
+  `count_settled: true` row whose observation bounds held no ledger link (legacy
+  settled `null` is normalized to that sentinel), or `null` when unsettled,
+  empty or strictly before the first in-bounds link.
   A `count_settled` row stays uninspected unless the current bounds
   `[L, min(L + 30 days, current_scan_time))` contain a classified link
-  sharing its nature, escape and layer strictly after `inspected_through`,
+  sharing its nature, escape and layer strictly after `inspected_through` (at or
+  after `<end>` for `exclusive_end`),
   or a link the previous artifact listed in `pending_classification` that
   this run classified to that triple. A link at or before the cursor does
   not reopen it, including one already rejected for a different mechanism.
