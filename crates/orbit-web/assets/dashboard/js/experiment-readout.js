@@ -425,6 +425,46 @@ function cumulativeHover(start, seconds, until, last) {
   return `${startText}–${endText}`;
 }
 
+// The axis labels are absolutely placed, so neighbours can print over each
+// other. The first and last labels always show, so the series' start and end
+// stay readable. A middle label is dropped when it would come within
+// CUM_TICK_GAP px of a neighbour; its bucket stays on hover and in its
+// accessible name (STD-07 R34, R39).
+const CUM_TICK_GAP = 12;
+
+function fitCumulativeTicks(axis) {
+  const ticks = [...axis.children];
+  ticks.forEach((tick) => { tick.hidden = false; });
+  if (ticks.length < 3) return;
+  const lastBox = ticks[ticks.length - 1].getBoundingClientRect();
+  let keptBox = ticks[0].getBoundingClientRect();
+  for (const tick of ticks.slice(1, -1)) {
+    const box = tick.getBoundingClientRect();
+    if (box.left >= keptBox.right + CUM_TICK_GAP && lastBox.left >= box.right + CUM_TICK_GAP) {
+      keptBox = box;
+    } else {
+      tick.hidden = true;
+    }
+  }
+}
+
+// Label widths depend on the card's width and on the web font, so the fit is
+// measured again when the axis is laid out or resized and once the font loads.
+function wireCumulativeTicks(axis) {
+  const fit = () => fitCumulativeTicks(axis);
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(() => {
+      if (!axis.isConnected) {
+        observer.disconnect();
+        return;
+      }
+      fit();
+    });
+    observer.observe(axis);
+  }
+  document.fonts?.ready.then(fit);
+}
+
 export function cumulativeCard(readout, primary, color) {
   const series = readout.cumulative;
   const unit = primary?.unit;
@@ -476,6 +516,8 @@ export function cumulativeCard(readout, primary, color) {
       style: { left: `${xOf(index)}%` },
       text: cumulativeTick(firstPoints[index]?.start, bucketSeconds),
     }));
+  const axis = el("div", { class: "ex-cum-x" }, xTicks);
+  wireCumulativeTicks(axis);
   const tip = el("div", { class: "mx-tip ex-cum-tip" });
   tip.hidden = true;
   const cursor = el("div", { class: "mx-cursor" });
@@ -593,7 +635,7 @@ export function cumulativeCard(readout, primary, color) {
       el("div", { class: "ex-cum-y" }, ticks),
       el("div", { class: "ex-cum-frame" }, [plot, ...ends, cursor, hover, tip]),
     ]),
-    el("div", { class: "ex-cum-x" }, xTicks),
+    axis,
   ], {
     meta: unitLabel(unit),
     className: "mx-narrow",
