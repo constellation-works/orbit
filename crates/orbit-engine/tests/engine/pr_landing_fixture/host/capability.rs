@@ -730,6 +730,36 @@ impl_test_host! {
             Ok(decision)
         }
 
+        fn claim_ci_rerun_second_send(
+            &self,
+            _tasks: &[String],
+            _handoff: Option<&str>,
+            plan: &orbit_types::workflow::CiRerunPlan,
+            now_ms: u64,
+        ) -> Res<bool> {
+            let mut history = locked(&self.history);
+            let entries = history.entry(TASK_ID.into()).or_default();
+            if !orbit_types::workflow::ci_rerun_second_send_available(entries, plan) {
+                return Ok(false);
+            }
+            let at = chrono::DateTime::from_timestamp_millis(
+                i64::try_from(now_ms)
+                    .map_err(|_| OrbitError::InvalidInput("invalid CI retry clock".into()))?,
+            )
+            .ok_or_else(|| OrbitError::InvalidInput("invalid CI retry clock".into()))?;
+            let note = orbit_types::workflow::ci_rerun_second_send_note(plan)
+                .map_err(|error| OrbitError::Execution(error.to_string()))?;
+            entries.push(
+                orbit_types::task::TaskHistoryEntry::new(
+                    at,
+                    "system",
+                    orbit_types::workflow::CI_CHECK_RERUN_SECOND_SEND_EVENT,
+                )
+                .with_note(Some(note)),
+            );
+            Ok(true)
+        }
+
         fn admit_pr_infrastructure(
             &self,
             execution: &str,

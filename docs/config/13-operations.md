@@ -373,7 +373,7 @@ A log line emitted by the job must start with an entry in `workflow.ci_infrastru
 `workflow.ci_infrastructure_retry.max_attempts` bounds reruns per PR head. A new head gets a fresh budget.
 
 - Reservations count across completion, landing and watch restarts and across workflow runs on that head, including unknown send outcomes. If no send outcome was recorded, later polls only observe the reservation.
-- After a recorded first `ci_check_rerun_send_failed`, Orbit retries the request once under the same reservation after 60 seconds if a fresh authenticated read confirms the same workflow run attempt is still completed.
+- After a recorded first `ci_check_rerun_send_failed`, Orbit may attempt one more send under the same reservation after 60 seconds if a fresh authenticated read confirms the same workflow attempt is still completed. The error can be a refusal before any request was sent. Orbit claims the second send in history before attempting it; after a crash it observes without a third send. If the outcome remains unknown, inspect the run on GitHub, start the failed jobs again if needed, then retry the landing.
 - Candidate failures are excluded, including a candidate sibling beside a transient failure.
 - Flaky failures, conclusion-only cancellation or timeout sets, and a failure whose log is only a `ci-await` timeout keep their existing single rerun.
 - Once the budget is spent, `orbit task show` history records `ci_infrastructure_retry_exhausted` with `classification=transient` and `attempts=<n>`. The hold reason names `limit=<n>`, and no repair agent runs.

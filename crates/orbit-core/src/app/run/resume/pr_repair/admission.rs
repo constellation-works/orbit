@@ -362,8 +362,12 @@ pub(crate) fn admit_ci_rerun(
     handoff_id: Option<&str>,
     plan: &orbit_types::workflow::CiRerunPlan,
     now_ms: u64,
+    second_send: bool,
 ) -> Result<orbit_types::workflow::CiRerunAdmission, OrbitError> {
-    use orbit_types::workflow::{CiRerunAdmission, CiRerunRefusal, decide_ci_rerun_with_policy};
+    use orbit_types::workflow::{
+        CI_CHECK_RERUN_SECOND_SEND_EVENT, CiRerunAdmission, CiRerunRefusal,
+        ci_rerun_second_send_available, ci_rerun_second_send_note, decide_ci_rerun_with_policy,
+    };
     rt.stored().ensure_coordination_task_write_permitted()?;
     if rt.stored().task().held_by_owner() {
         return Ok(CiRerunAdmission::Refused(
@@ -442,6 +446,7 @@ pub(crate) fn admit_ci_rerun(
                 plan,
                 crate::runtime::pr_config(rt.base()).ci_infrastructure_retry,
                 now_ms,
+                second_send,
             );
     }
     let primary = task_ids
@@ -465,6 +470,37 @@ pub(crate) fn admit_ci_rerun(
                 crate::runtime::pr_config(rt.base()).ci_infrastructure_retry,
                 now_ms,
             );
+            if second_send {
+                if matches!(&admitted, CiRerunAdmission::Observe(previous) if **previous == *plan)
+                    && ci_rerun_second_send_available(
+                        &task::get_task_history(rt.stored(), primary)?,
+                        plan,
+                    )
+                {
+                    let note = ci_rerun_second_send_note(plan)
+                        .map_err(|e| OrbitError::Execution(e.to_string()))?;
+                    host_for_run(rt, bound_run_id).apply_task_automation_update(
+                        primary,
+                        TaskAutomationUpdate {
+                            append_history: vec![
+                                TaskHistoryEntry::new(
+                                    Utc::now(),
+                                    "system",
+                                    CI_CHECK_RERUN_SECOND_SEND_EVENT,
+                                )
+                                .with_note(Some(note)),
+                            ],
+                            ..Default::default()
+                        },
+                    )?;
+                    decision = Some(CiRerunAdmission::Reserved);
+                } else {
+                    decision = Some(CiRerunAdmission::Refused(
+                        CiRerunRefusal::InvalidAuthorization,
+                    ));
+                }
+                return Ok(());
+            }
             if matches!(admitted, CiRerunAdmission::Reserved) {
                 host_for_run(rt, bound_run_id).apply_task_automation_update(
                     primary,
