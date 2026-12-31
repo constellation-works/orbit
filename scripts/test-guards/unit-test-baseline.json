@@ -964,6 +964,7 @@
         "telemetry/incident/tests/classify.rs::no_publication_binding_refusals_are_expected_but_quotes_stay_unexpected",
         "telemetry/incident/tests/classify.rs::notice_invalid_field_refusals_are_expected_but_quoted_codes_stay_unexpected",
         "telemetry/incident/tests/classify.rs::notice_not_found_refusals_are_expected_but_quoted_codes_stay_unexpected",
+        "telemetry/incident/tests/classify.rs::section_gap_draft_handoff_landings_are_expected_but_quotes_stay_unexpected",
         "telemetry/incident/tests/classify.rs::source_inspection_fetch_timeout_holds_are_expected_but_quoted_text_stays_unexpected",
         "telemetry/incident/tests/classify.rs::stale_base_refusals_are_expected_but_unrelated_setup_failures_stay_unexpected",
         "telemetry/incident/tests/classify.rs::superseded_decision_requests_are_expected_but_quoted_codes_stay_unexpected",
