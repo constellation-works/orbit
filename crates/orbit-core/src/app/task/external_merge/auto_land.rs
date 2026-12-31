@@ -66,6 +66,7 @@ use super::land::{DeliveryMergeOutcome, DeliveryMergePin, OpenDelivery, merge_no
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use super::landing_stop::{StoppedDelivery, ask_when_stood, close_ended_holders};
 use super::model::LandedPullRequest;
+use super::refusal_log::{KIND_LAND, PASS_LAND, PassNotices};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
 use crate::app::port::TaskWorkspaceAuto;
@@ -144,6 +145,7 @@ pub fn land_completion_authorized_tasks(rt: &Run) -> Result<Vec<AutoLanding>, Or
         None,
     )?;
     let mut landed = Vec::new();
+    let mut notices = PassNotices::open(&rt.base().paths().state_dir, PASS_LAND);
     let carried = if tasks.is_empty() {
         Default::default()
     } else {
@@ -160,14 +162,19 @@ pub fn land_completion_authorized_tasks(rt: &Run) -> Result<Vec<AutoLanding>, Or
                 refusal: DeliveryRefusal::TaskHeld,
                 ..
             }) => {}
-            Err(error) => tracing::warn!(
-                target: "orbit.core.external_merge",
-                task_id = %id,
-                error = %error,
-                "could not land a task's delivered pull request"
-            ),
+            Err(error) => {
+                if notices.admit(KIND_LAND, &id, &error.to_string()) {
+                    tracing::warn!(
+                        target: "orbit.core.external_merge",
+                        task_id = %id,
+                        error = %error,
+                        "could not land a task's delivered pull request"
+                    );
+                }
+            }
         }
     }
+    notices.complete();
     // After the landings, so a pull request merged on this pass closes its
     // holder on this pass too.
     close_ended_holders(rt)?;

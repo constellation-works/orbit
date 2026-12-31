@@ -3595,6 +3595,12 @@
         "description": "Whether the executor's host has a verified headless browser kit. A task tagged `ui` is admitted only to an executor that declares one, and is otherwise skipped and stays in the backlog. Omitted: `false`.",
         "param_type": "boolean",
         "required": false
+      },
+      {
+        "name": "admissible",
+        "description": "Work the executor's forecast has room for under auto-concurrency enforce: `keys` (class and complexity), `templates` and `unfit_templates` (profiled templates), and `unprofiled_template_classes` (base classes with no profile). Omitted: every class and complexity is admissible.",
+        "param_type": "object",
+        "required": false
       }
     ],
     "mcp_toolset": "local"

@@ -151,6 +151,12 @@ crate::scenario_table!(
     land_refuses_a_pull_request_retargeted_before_merge,
 );
 
+#[derive(Clone, Debug)]
+struct LoggedWarning {
+    message: String,
+    fields: std::collections::BTreeMap<String, String>,
+}
+
 /// An open delivery whose base is green, so attention offers the landing retry.
 struct RetryableDelivery;
 
@@ -2851,6 +2857,69 @@ fn capture_sweep_refusal_codes<T>(run: impl FnOnce() -> T) -> (T, Vec<(String, S
     let result = tracing::subscriber::with_default(subscriber, run);
     let codes = captured.lock().unwrap().clone();
     (result, codes)
+}
+
+/// `WARN` lines from `orbit.core.external_merge` during `run`.
+fn capture_external_merge_warnings<T>(run: impl FnOnce() -> T) -> (T, Vec<LoggedWarning>) {
+    use std::sync::{Arc, Mutex};
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::layer::{Context, Layer};
+    use tracing_subscriber::prelude::*;
+
+    #[derive(Default)]
+    struct Fields(std::collections::BTreeMap<String, String>);
+
+    impl Visit for Fields {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            let rendered = format!("{value:?}");
+            self.0
+                .entry(field.name().to_string())
+                .or_insert_with(|| rendered.trim_matches('"').to_string());
+        }
+
+        fn record_u64(&mut self, field: &Field, value: u64) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+
+        fn record_i64(&mut self, field: &Field, value: i64) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+    }
+
+    struct Capture(Arc<Mutex<Vec<LoggedWarning>>>);
+
+    impl<S: tracing::Subscriber> Layer<S> for Capture {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            let metadata = event.metadata();
+            if metadata.target() != "orbit.core.external_merge"
+                || *metadata.level() != tracing::Level::WARN
+            {
+                return;
+            }
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            let message = fields
+                .0
+                .get("message")
+                .cloned()
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| metadata.name().to_string());
+            self.0.lock().unwrap().push(LoggedWarning {
+                message,
+                fields: fields.0,
+            });
+        }
+    }
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Capture(Arc::clone(&captured)));
+    let result = tracing::subscriber::with_default(subscriber, run);
+    let lines = captured.lock().unwrap().clone();
+    (result, lines)
 }
 
 fn stopped_handoff_verification_read_failures_stay_unexpected_execution_errors() {

@@ -200,6 +200,7 @@ impl Pair {
             owner,
             caller: machine.to_string(),
             calls: Mutex::default(),
+            answers: Mutex::default(),
             lose: Mutex::default(),
             fail_next_bind: Mutex::default(),
             task_reads: Mutex::default(),
@@ -915,6 +916,8 @@ struct Wire {
     /// The machine whose trusted SSH session every call arrives under.
     caller: String,
     calls: Mutex<Vec<(String, Value)>>,
+    /// Answers the owner returned, in call order, so a test can see warnings.
+    answers: Mutex<Vec<(String, Value)>>,
     lose: Mutex<Vec<&'static str>>,
     /// When set, the next bind fails with this error without the owner
     /// handling it.
@@ -1082,6 +1085,17 @@ impl Wire {
         *self.fail_next_bind.lock().unwrap() = Some(OrbitError::InvalidInput(
             "claim inspection unavailable until pending commit is recovered".into(),
         ));
+    }
+
+    /// The owner's answer to every call to `tool`, including result warnings.
+    fn answers(&self, tool: &str) -> Vec<Value> {
+        self.answers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| name == tool)
+            .map(|(_, answer)| answer.clone())
+            .collect()
     }
 
     /// The input of every call to `tool` that reached the owner.
@@ -1276,6 +1290,10 @@ impl DrainOwnerTransport for Wire {
                 _ => {}
             }
         }
+        self.answers
+            .lock()
+            .unwrap()
+            .push((name.to_string(), answer.clone()));
         let mut lose = self.lose.lock().unwrap();
         if let Some(at) = lose.iter().position(|tool| *tool == name) {
             lose.remove(at);

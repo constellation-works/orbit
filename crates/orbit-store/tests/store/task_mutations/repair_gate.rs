@@ -408,3 +408,205 @@ fn reindex_reaps_verified_residue_and_retains_lock_bearing_bundles() {
         .expect("count healthy index rows");
     assert_eq!(healthy_rows, 1, "the healthy neighbor stays indexed");
 }
+
+fn registry_for_ids(ids: &[String]) -> (TempDir, TaskRegistryStore) {
+    let temp = TempDir::new().expect("tempdir");
+    let registry = TaskRegistryStore::open(&task_registry_path(&std::env::current_dir().unwrap()))
+        .expect("open registry");
+    let _store = bound_store(&registry, &temp, WORKSPACE, "repo");
+    let connection =
+        rusqlite::Connection::open(task_registry_path(&std::env::current_dir().unwrap()))
+            .expect("open index");
+    let tx = connection.unchecked_transaction().expect("begin");
+    {
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO task_bundle_bindings
+                 (task_id, workspace_id, canonical_path, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+            )
+            .expect("prepare binding insert");
+        for id in ids {
+            insert
+                .execute(rusqlite::params![
+                    id,
+                    WORKSPACE,
+                    format!("/bundles/{id}"),
+                    "2026-05-11T12:00:00Z"
+                ])
+                .expect("insert binding");
+        }
+    }
+    tx.commit().expect("commit bindings");
+    (temp, registry)
+}
+
+fn replace_workspace_bindings(ids: &[String]) {
+    let connection =
+        rusqlite::Connection::open(task_registry_path(&std::env::current_dir().unwrap()))
+            .expect("open index");
+    let tx = connection.unchecked_transaction().expect("begin");
+    tx.execute(
+        "DELETE FROM task_bundle_bindings WHERE workspace_id = ?1",
+        [WORKSPACE],
+    )
+    .expect("clear bindings");
+    {
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO task_bundle_bindings
+                 (task_id, workspace_id, canonical_path, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+            )
+            .expect("prepare binding insert");
+        for id in ids {
+            insert
+                .execute(rusqlite::params![
+                    id,
+                    WORKSPACE,
+                    format!("/bundles/{id}"),
+                    "2026-05-11T12:00:00Z"
+                ])
+                .expect("insert binding");
+        }
+    }
+    tx.commit().expect("commit bindings");
+}
+
+fn mismatch_envelope(task_id: &str) -> TaskEnvelopeV2 {
+    let now = Utc.with_ymd_and_hms(2026, 5, 11, 12, 0, 0).unwrap();
+    TaskEnvelopeV2 {
+        granted_tools: Vec::new(),
+        requires_labels: Vec::new(),
+        job_run_machine: None,
+        schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
+        id: task_id.to_string(),
+        title: format!("Task {task_id}"),
+        status: TaskStatus::Backlog,
+        task_type: TaskType::Feature,
+        priority: TaskPriority::High,
+        complexity: None,
+        pr_status: None,
+        job_run_id: None,
+        crew: None,
+        crew_source: None,
+        orchestrator: None,
+        orchestrator_model: None,
+        orchestrator_model_source: None,
+        created_by_model: None,
+        origin: None,
+        rule_fingerprint: None,
+        relations: Vec::new(),
+        tags: Vec::new(),
+        required_tools: Vec::new(),
+        context_files: Vec::new(),
+        external_refs: Vec::new(),
+        created_by: Some("codex:gpt-5.5".to_string()),
+        planned_by: None,
+        implemented_by: None,
+        created_at: now,
+        updated_at: now,
+        context_creation_sealed_at: None,
+        not_before: None,
+    }
+}
+
+fn id_set_message(registry: &TaskRegistryStore, envelopes: &[TaskEnvelopeV2]) -> String {
+    match registry
+        .replace_workspace_task_indexes(WORKSPACE, envelopes)
+        .expect_err("id sets differ")
+    {
+        OrbitError::Store(message) => message,
+        other => panic!("index mismatch must be a store error: {other}"),
+    }
+}
+
+/// Forty thousand registered tasks and three missing ones name the counts and
+/// those three ids, and stay small enough to log.
+#[test]
+fn replace_workspace_task_indexes_with_40000_registered_and_three_missing_stays_under_2kb() {
+    if !support::isolated(
+        "repair_gate::replace_workspace_task_indexes_with_40000_registered_and_three_missing_stays_under_2kb",
+    ) {
+        return;
+    }
+    let registered = (1..=40_000)
+        .map(|n| format!("ORB-{n:05}"))
+        .collect::<Vec<_>>();
+    let (_temp, registry) = registry_for_ids(&registered);
+    let envelopes = registered
+        .iter()
+        .filter(|id| !matches!(id.as_str(), "ORB-00001" | "ORB-00002" | "ORB-40000"))
+        .map(|id| mismatch_envelope(id))
+        .collect::<Vec<_>>();
+    let message = id_set_message(&registry, &envelopes);
+    assert!(message.len() < 2048, "{} bytes: {message}", message.len());
+    assert!(
+        message.contains("expected 40000 registered ids, got 39997"),
+        "{message}"
+    );
+    assert!(
+        message.contains("missing 3 (ORB-00001, ORB-00002, ORB-40000)"),
+        "{message}"
+    );
+    assert!(message.contains("unexpected 0"), "{message}");
+    assert!(
+        !message.contains("ORB-00003") && !message.contains('{'),
+        "the error must not dump either set: {message}"
+    );
+}
+
+/// Missing and unexpected ids are both named, and each side stops at ten.
+#[test]
+fn replace_workspace_task_indexes_caps_missing_and_unexpected_at_ten() {
+    if !support::isolated(
+        "repair_gate::replace_workspace_task_indexes_caps_missing_and_unexpected_at_ten",
+    ) {
+        return;
+    }
+    let registered = (1..=25).map(|n| format!("ORB-{n:05}")).collect::<Vec<_>>();
+    let (_temp, registry) = registry_for_ids(&registered);
+    let requested = (16..=40)
+        .map(|n| mismatch_envelope(&format!("ORB-{n:05}")))
+        .collect::<Vec<_>>();
+    let message = id_set_message(&registry, &requested);
+    assert!(
+        message.contains("expected 25 registered ids, got 25"),
+        "{message}"
+    );
+    assert!(
+        message.contains(concat!(
+            "missing 15 (ORB-00001, ORB-00002, ORB-00003, ",
+            "ORB-00004, ORB-00005, ORB-00006, ORB-00007, ",
+            "ORB-00008, ORB-00009, ORB-00010) (+5 more)"
+        )),
+        "{message}"
+    );
+    assert!(
+        message.contains(concat!(
+            "unexpected 15 (ORB-00026, ORB-00027, ORB-00028, ",
+            "ORB-00029, ORB-00030, ORB-00031, ORB-00032, ",
+            "ORB-00033, ORB-00034, ORB-00035) (+5 more)"
+        )),
+        "{message}"
+    );
+    assert!(!message.contains("ORB-00011"), "{message}");
+    assert!(!message.contains("ORB-00036"), "{message}");
+    assert!(message.len() < 2048, "{message}");
+
+    let small_registered = (1..=4).map(|n| format!("ORB-{n:05}")).collect::<Vec<_>>();
+    replace_workspace_bindings(&small_registered);
+    let small_requested = (3..=6)
+        .map(|n| mismatch_envelope(&format!("ORB-{n:05}")))
+        .collect::<Vec<_>>();
+    let message = id_set_message(&registry, &small_requested);
+    assert!(
+        message.contains("missing 2 (ORB-00001, ORB-00002)"),
+        "{message}"
+    );
+    assert!(
+        message.contains("unexpected 2 (ORB-00005, ORB-00006)"),
+        "{message}"
+    );
+    assert!(!message.contains("(+"), "{message}");
+}

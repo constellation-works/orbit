@@ -1283,6 +1283,7 @@ fn to_itself(owner: &Run) -> Arc<Wire> {
         owner: owner.clone(),
         caller: OWNER.to_string(),
         calls: Mutex::default(),
+        answers: Mutex::default(),
         lose: Mutex::default(),
         fail_next_bind: Mutex::default(),
         task_reads: Mutex::default(),

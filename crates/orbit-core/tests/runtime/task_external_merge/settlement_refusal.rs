@@ -44,6 +44,11 @@ crate::scenario_table!(
     held_handed_off_claim_recommends_recover_claim_and_awaits_operator
 );
 
+crate::scenario_table!(
+    settlement_refusal_logging,
+    repeated_settlement_refusals_log_once_per_reason_across_fresh_passes
+);
+
 pub(super) fn query_attention(fx: &Fixture, fields: Value) -> Value {
     let session = ToolSessionContext {
         effective_capabilities: [McpCapability::Operator].into(),
@@ -1454,4 +1459,153 @@ fn held_handed_off_claim_recommends_recover_claim_and_awaits_operator() {
         assert_eq!(items.len(), 1, "{after}");
         assert_settle_merged_next(&items[0], &handoff.task);
     }
+}
+
+fn repeated_settlement_refusals_log_once_per_reason_across_fresh_passes() {
+    // A wrong landing branch is refused on every sweep. An already-recorded
+    // unmet-criteria hold is not: the sweep stops polling it, so it cannot
+    // stand in for a refusal that repeats across ticks.
+    let fx = Fixture::new();
+    let task = fx.add_task("Retargeted delivery", TaskStatus::Review, &[815]);
+    fx.merge(815, &task, BOT, "wrong-target");
+
+    let (_, first) = super::capture_external_merge_warnings(|| {
+        assert!(fx.settle_all().is_empty());
+    });
+    let settle = warn_lines(&first, "could not settle a task");
+    assert_eq!(settle.len(), 1, "{first:?}");
+    assert_eq!(
+        settle[0].fields.get("task_id").map(String::as_str),
+        Some(task.as_str())
+    );
+    for field in ["pr", "head_sha", "code", "error"] {
+        assert!(
+            settle[0].fields.contains_key(field),
+            "first refusal keeps {field}: {settle:?}"
+        );
+    }
+    assert_eq!(refusal_entries(&fx, &task).len(), 1);
+    assert!(
+        refusal_state(&fx).summary_at.contains_key("settle"),
+        "the first waiting pass anchors the hourly summary on disk"
+    );
+
+    let mut summaries = Vec::new();
+    for pass in 1..100 {
+        if pass == 1 {
+            rewind_pass_summary(&fx, "settle");
+        }
+        let (_, lines) = super::capture_external_merge_warnings(|| {
+            assert!(fx.settle_all().is_empty());
+        });
+        assert!(
+            warn_lines(&lines, "could not settle a task").is_empty(),
+            "pass {pass} repeated the refusal: {lines:?}"
+        );
+        summaries.extend(
+            lines
+                .iter()
+                .filter(|line| {
+                    line.message
+                        .contains("settlement pass refusals still waiting")
+                })
+                .cloned(),
+        );
+    }
+    assert_eq!(summaries.len(), 1, "{summaries:?}");
+    assert_eq!(
+        summaries[0].fields.get("waiting_tasks").map(String::as_str),
+        Some("1"),
+        "{summaries:?}"
+    );
+    assert_eq!(
+        summaries[0]
+            .fields
+            .get("suppressed_repeats")
+            .map(String::as_str),
+        Some("1"),
+        "{summaries:?}"
+    );
+    assert_eq!(
+        summaries[0].fields.get("pass").map(String::as_str),
+        Some("settle")
+    );
+    let reasons = summaries[0]
+        .fields
+        .get("reasons")
+        .map(String::as_str)
+        .unwrap_or("");
+    assert!(reasons.contains("wrong-target"), "{summaries:?}");
+    assert_eq!(refusal_entries(&fx, &task).len(), 1);
+
+    fx.forge.0.lock().unwrap().recent[0].base_branch = "other-target".into();
+    let (_, changed) = super::capture_external_merge_warnings(|| {
+        assert!(fx.settle_all().is_empty());
+    });
+    assert_eq!(
+        warn_lines(&changed, "could not settle a task").len(),
+        1,
+        "a changed reason logs at once: {changed:?}"
+    );
+    assert_eq!(refusal_entries(&fx, &task).len(), 2);
+
+    let path = cursor_path(&fx);
+    std::fs::remove_file(&path).expect("drop cursor state");
+    let (_, after_loss) = super::capture_external_merge_warnings(|| {
+        assert!(fx.settle_all().is_empty());
+    });
+    assert!(
+        warn_lines(&after_loss, "could not settle a task").is_empty(),
+        "history still records the refusal, so a missing cursor file does not repeat it: {after_loss:?}"
+    );
+
+    std::fs::write(&path, b"{not json").expect("corrupt cursor");
+    let before = std::fs::read(&path).expect("read corrupt cursor");
+    let (_, unreadable) = super::capture_external_merge_warnings(|| {
+        assert!(fx.settle_all().is_empty(), "the pass continues");
+    });
+    assert_eq!(std::fs::read(&path).expect("cursor bytes"), before);
+    assert!(
+        warn_lines(&unreadable, "could not settle a task").is_empty(),
+        "an unreadable cursor does not repeat a refusal history already holds: {unreadable:?}"
+    );
+}
+
+fn warn_lines<'a>(
+    lines: &'a [super::LoggedWarning],
+    message: &str,
+) -> Vec<&'a super::LoggedWarning> {
+    lines
+        .iter()
+        .filter(|line| line.message.contains(message))
+        .collect()
+}
+
+fn cursor_path(fx: &Fixture) -> std::path::PathBuf {
+    orbit_store::cursor_state_path(&fx.runtime.base().paths().state_dir)
+}
+
+fn refusal_state(fx: &Fixture) -> orbit_types::workflow::SettlementRefusalLog {
+    orbit_store::AutoTaskStore::cursor_store(&cursor_path(fx))
+        .read()
+        .auto_task()
+        .get()
+        .expect("read cursor")
+        .settlement_refusals
+}
+
+fn rewind_pass_summary(fx: &Fixture, pass: &str) {
+    let past = (Utc::now() - chrono::Duration::minutes(61)).to_rfc3339();
+    orbit_store::AutoTaskStore::cursor_store(&cursor_path(fx))
+        .write(|tx| {
+            let mut session = tx.auto_task()?;
+            session
+                .state
+                .settlement_refusals
+                .summary_at
+                .insert(pass.to_string(), past);
+            session.put()?;
+            Ok(())
+        })
+        .expect("rewind hourly summary");
 }

@@ -175,7 +175,9 @@ runtime state (the scoreboard precedent, L-0041), so a scheduler fire never rewr
 definition YAML and a definition edit never races the scheduler's cursor writes.
 The same file records `inactive_plugin_warnings`, the (definition, plugin, version)
 keys a plugin-inactive skip has already warned about, so each clock-tick process
-does not warn again.
+does not warn again. It also records `settlement_refusals`: open settlement-pass
+refusals that task history does not already remember, and the time of each pass's
+last hourly summary, so a later clock tick does not log the same refusal again.
 
 Admission and persistence share one stable sidecar lock,
 `.auto-tasks.json.lock`. The JSON file is replaced by rename, so exclusion is
