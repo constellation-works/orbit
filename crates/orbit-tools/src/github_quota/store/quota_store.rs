@@ -1,6 +1,8 @@
 use orbit_common::{ProviderReadThrottle, is_usable_reset};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -11,6 +13,35 @@ use super::types::*;
 
 /// Directory under the Orbit data root.
 const STORE_DIRECTORY: [&str; 2] = ["state", "github-quota"];
+
+/// Target of the once-per-process record problem warning (see
+/// [`RECORD_PROBLEMS`]).
+const RECORD_PROBLEM_TARGET: &str = "orbit_tools::github_quota::record";
+
+/// Plain notice recorded for the first update failure against a directory:
+/// the record could not be written in this process (a read-only sandbox is
+/// the usual cause), so decisions fall back to the readable copy.
+const RECORD_UNWRITABLE_NOTICE: &str = concat!(
+    "GitHub quota record could not be updated in this process; ",
+    "quota decisions use the last readable copy and updates are skipped ",
+    "(usually a sandbox restriction, not a store fault).",
+);
+
+/// Plain notice recorded for the first read failure against a directory: the
+/// record is preserved untouched and reads are admitted uncounted.
+const RECORD_UNREADABLE_NOTICE: &str = concat!(
+    "GitHub quota record could not be read in this process; ",
+    "it is preserved untouched and reads are admitted uncounted.",
+);
+
+/// The first record problem per directory in this process, keyed by store
+/// directory so a process that reads GitHub many times warns once about the
+/// condition instead of once per call. The warning itself rides the
+/// `orbit_tools::github_quota::record` target, which the CLI keeps off
+/// stderr while the JSONL log still receives it (the
+/// `orbit.common.sqlite.observation` precedent): the plain notice above is
+/// the user-visible statement, surfaced by `orbit doctor`.
+static RECORD_PROBLEMS: OnceLock<Mutex<BTreeMap<PathBuf, &'static str>>> = OnceLock::new();
 
 /// The directory of host-shared quota records.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +83,17 @@ impl GithubQuotaStore {
             deadline,
             ..self.clone()
         }
+    }
+
+    /// The plain notice for the first record problem this process hit
+    /// against this store's directory, if any. Later failures keep the
+    /// first notice: the condition is stated once per process.
+    pub fn record_problem_notice(&self) -> Option<&'static str> {
+        record_problems()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&self.directory)
+            .copied()
     }
 
     /// The lock acquisition policy: the helper's default, shortened to what is
@@ -341,8 +383,10 @@ impl GithubQuotaStore {
                 // read it preserves the file and admits the read.
                 match Self::load(&self.record_path(account)) {
                     Ok(record) => {
-                        tracing::warn!(target: "orbit_tools::github_quota", %error,
-                            "GitHub quota record not writable; deciding from a read-only copy");
+                        if note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE) {
+                            tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
+                                "GitHub quota record not writable; deciding from a read-only copy");
+                        }
                         match record.resources.get(resource) {
                             Some(entry) => match entry.refusal(policy, caller, resource, now) {
                                 Some(refusal) => Err(refusal),
@@ -352,8 +396,10 @@ impl GithubQuotaStore {
                         }
                     }
                     Err(read_error) => {
-                        tracing::warn!(target: "orbit_tools::github_quota", error = %read_error,
-                            "GitHub quota record unreadable; preserving record and admitting read");
+                        if note_record_problem(&self.directory, RECORD_UNREADABLE_NOTICE) {
+                            tracing::warn!(target: RECORD_PROBLEM_TARGET, error = %read_error,
+                                "GitHub quota record unreadable; preserving record and admitting read");
+                        }
                         Ok(())
                     }
                 }
@@ -370,8 +416,10 @@ impl GithubQuotaStore {
             entry.roll_window(now);
             entry.refused.bump(caller);
         });
-        if let Err(error) = counted {
-            tracing::warn!(target: "orbit_tools::github_quota", %error,
+        if let Err(error) = counted
+            && note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE)
+        {
+            tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
                 "GitHub quota record unavailable; refusal not counted");
         }
     }
@@ -417,8 +465,10 @@ impl GithubQuotaStore {
         }) {
             Ok(claim) => claim,
             Err(error) => {
-                tracing::warn!(target: "orbit_tools::github_quota", %error,
-                    "GitHub quota record unavailable; skipping refresh claim");
+                if note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE) {
+                    tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
+                        "GitHub quota record unavailable; skipping refresh claim");
+                }
                 return;
             }
         };
@@ -433,14 +483,17 @@ impl GithubQuotaStore {
             if clipped {
                 if let Err(stage_error) =
                     self.stage_clipped_release(account, claim_generation, previous_claim)
+                    && note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE)
                 {
-                    tracing::warn!(target: "orbit_tools::github_quota", error = %stage_error,
+                    tracing::warn!(target: RECORD_PROBLEM_TARGET, error = %stage_error,
                         lock_error = %error,
                         "GitHub quota record unavailable; clipped refresh claim release not persisted");
                 }
             } else {
-                tracing::warn!(target: "orbit_tools::github_quota", %error,
-                    "GitHub quota record unavailable; refresh answer not persisted");
+                if note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE) {
+                    tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
+                        "GitHub quota record unavailable; refresh answer not persisted");
+                }
             }
         }
     }
@@ -463,8 +516,10 @@ impl GithubQuotaStore {
         let record = match Self::load(&self.record_path(account)) {
             Ok(record) => record,
             Err(error) => {
-                tracing::warn!(target: "orbit_tools::github_quota", %error,
-                    "GitHub quota record unreadable; treating exhausted reset as unknown");
+                if note_record_problem(&self.directory, RECORD_UNREADABLE_NOTICE) {
+                    tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
+                        "GitHub quota record unreadable; treating exhausted reset as unknown");
+                }
                 return None;
             }
         };
@@ -507,8 +562,9 @@ impl GithubQuotaStore {
             if entry.limit.is_some() {
                 entry.remaining = Some(0);
             }
-        }) {
-            tracing::warn!(target: "orbit_tools::github_quota", %error,
+        }) && note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE)
+        {
+            tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
                 "GitHub quota record unavailable; throttle hold not persisted");
         }
     }
@@ -582,4 +638,25 @@ struct QuotaRead<'a> {
     caller: GithubCaller,
     resource: &'a str,
     now: u64,
+}
+
+fn record_problems() -> &'static Mutex<BTreeMap<PathBuf, &'static str>> {
+    RECORD_PROBLEMS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Record `notice` as `directory`'s first problem in this process, returning
+/// `true` only for that first failure (the one that warns).
+fn note_record_problem(directory: &Path, notice: &'static str) -> bool {
+    use std::collections::btree_map::Entry;
+    match record_problems()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(directory.to_path_buf())
+    {
+        Entry::Vacant(entry) => {
+            entry.insert(notice);
+            true
+        }
+        Entry::Occupied(_) => false,
+    }
 }

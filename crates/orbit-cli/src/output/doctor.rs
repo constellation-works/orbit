@@ -193,6 +193,16 @@ pub(crate) fn report_output(
         })
     };
     let mut blocks = vec![summary_block];
+    // A quota record this process could not update (a read-only sandbox is
+    // the usual cause) is stated once here in plain words; the store warns
+    // about it only in the JSONL log, once per process.
+    if let Some(notice) = orbit_core::app::doctor::quota_record_problem_notice() {
+        blocks.push(Block::custom(move |sink| {
+            if matches!(sink.mode(), OutputMode::Table | OutputMode::Plain) {
+                eprintln!("{}", sink.wrap_prose(notice));
+            }
+        }));
+    }
 
     results.sort_by_key(|row| match row.status {
         WorkspaceDoctorStatus::Error => 0,
