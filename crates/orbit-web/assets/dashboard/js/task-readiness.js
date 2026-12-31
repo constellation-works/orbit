@@ -109,6 +109,7 @@ function deliveryAttentionLabel(attention) {
   if (kind === "failed_checks") return "CI failed";
   if (kind === "conflict") return "conflict";
   if (kind === "landing_stopped") return "delivery stuck";
+  if (kind === "delivery_cancelled") return attention.run_state === "interrupted" ? "delivery interrupted" : "delivery cancelled";
   if (attention.blocker) return String(attention.blocker).replaceAll("_", " ");
   if (attention.run_state) return "run failed";
   return "delivery stuck";
