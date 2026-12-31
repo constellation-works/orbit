@@ -3677,6 +3677,32 @@
         "## Cluster by nature, escape, layer and mechanism",
         "## File remedies for clusters at the bar",
         "## Follow up earlier remedies",
+        "## Partial results file nothing and judge nothing",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
+      "digest": "2475e8c6604163cff58a54a7f8859e364e550abfcc43fc306a1319d00c257d1f",
+      "revision": "e37286ab9924e5135444703a3476c5edc1164da2",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
         "## Record the run",
         "## Rules and command surfaces"
       ],

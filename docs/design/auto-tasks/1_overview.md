@@ -375,20 +375,28 @@ re-init does not overwrite a workspace-authored definition of the same name.
   keys/counts at filing identify remedies, including legacy review
   instructions. Follow-up counts at most 3 earlier remedies per run and
   inspects at most 20 candidate regression tasks, recording the rest in
-  `pending_remedy_counts`; the next run finishes unsettled counts first. A
-  `count_settled` row stays uninspected unless the current bounds
-  `[L, min(L + 30 days, current_scan_time))` contain a link sharing its
-  nature, escape and layer, or an unclassified, absent or
-  `pending_classification` link. A nature, escape and layer link reopens the
-  row for inspection, and mechanism is matched during that inspection. An
-  unclassified, absent or `pending_classification` link in those bounds
-  clears `count_settled` and withholds any verdict. Candidates are oldest
-  regression `created_at` first, tie-broken by regression task ID.
-  `inspected_through` stays before an earlier in-bounds link still pending
-  classification, and a link listed in the previous `pending_classification`
-  is inspected once classified even when its key is at or before the cursor,
-  so it is not skipped. A partial count gets no verdict. A
-  settled count waits 30 days from verified delivery landing: `observing`
+  `pending_remedy_counts`; the next run finishes unsettled counts first.
+  Every follow-up row records `inspected_through`, including a settled row.
+  A `count_settled` row stays uninspected unless the current bounds
+  `[L, min(L + 30 days, current_scan_time))` contain a classified link
+  sharing its nature, escape and layer strictly after `inspected_through`,
+  or a link the previous artifact listed in `pending_classification` that
+  this run classified to that triple. A link at or before the cursor does
+  not reopen it, including one already rejected for a different mechanism.
+  Mechanism is matched while inspecting a reopened link. An actionable hold
+  (still in `pending_classification` or in this run's classification queue)
+  clears `count_settled`, holds the cursor strictly before that link, and
+  withholds any verdict. A terminal gap does not. That gap is an in-bounds
+  `unclassified` or `absent` link aged out of the 30-day classification
+  window, already evaluated as `unclassified`, or not queued again. Record
+  it in `terminal_classification_gaps`, leave `verdict` null, and do not pin
+  the cursor or keep the remedy in `pending_remedy_counts`. Candidates are
+  oldest regression `created_at` first, tie-broken by regression task ID.
+  A link listed in the previous `pending_classification` is inspected once
+  classified to this triple even when its key is at or before the cursor.
+  A partial count gets no verdict, and neither does a settled count with a
+  terminal gap. A settled count with no terminal gap waits 30 days from
+  verified delivery landing: `observing`
   before then, `effective` for zero recurrences in that first month, `partial`
   for fewer than at filing (kept), and `ineffective` for the same or more.
   Ineffective mechanical guards compete for strengthening; ineffective
@@ -399,7 +407,8 @@ re-init does not overwrite a workspace-authored definition of the same name.
   schema-version-3 `escape-to-guard.json` with `pending_classification`,
   `pending_clustering`, `pending_remedy_counts`, cluster partial and
   read-settled flags, rungs and higher-rung rejections, classification counts,
-  landing dates, filing/post-landing counts, verdicts and retirement IDs,
+  landing dates, filing/post-landing counts, `inspected_through`, terminal
+  classification gaps, verdicts and retirement IDs,
   diffed against the previous run (accepting versions 1 and 2, and a version-3
   artifact that lacks the resume fields, marking missing fields unavailable,
   never zero and never true). A workspace with no regression
