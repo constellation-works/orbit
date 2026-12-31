@@ -242,28 +242,51 @@ pub(crate) fn decide(
 ) -> Result<Value, OrbitError> {
     let withdraw = reason.is_some();
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let v: Version = serde_json::from_value(shown).map_err(|_| err("Missing delivery version."))?;
+    let Some(shown_obj) = shown.as_object() else {
+        return Err(err("Missing delivery version."));
+    };
+    let (Some(shown_task), Some(shown_ws)) = (
+        shown_obj.get("task").and_then(Value::as_str),
+        shown_obj.get("workspace").and_then(Value::as_str),
+    ) else {
+        return Err(err("Missing delivery version."));
+    };
     let stale = || err("The delivery or approval changed. Refresh the task.");
-    if v.task != id || rt.base().workspace_id()?.as_str() != v.workspace {
+    let ws = rt.base().workspace_id()?.to_string();
+    if shown_task != id || shown_ws != ws {
         return Err(stale());
     }
+    let matches_shown = |v: &Version| -> Result<bool, OrbitError> {
+        Ok(v.task == id
+            && v.workspace == ws
+            && serde_json::to_value(v).map_err(|_| stale())? == shown)
+    };
     let (task, hist) = load(rt, id)?;
-    let obs = !withdraw && latest(&hist)?.is_none();
-    if obs && observe(rt, &task, &hist)? != v {
-        return Err(stale());
-    }
+    let observed = if !withdraw && latest(&hist)?.is_none() {
+        let cur = observe(rt, &task, &hist)?;
+        if !matches_shown(&cur)? {
+            return Err(stale());
+        }
+        Some(cur)
+    } else {
+        None
+    };
     task::with_task_write_locked(rt.stored(), id, || {
         let (fresh, hist) = load(rt, id)?;
-        if let Some(a) = latest(&hist)? {
-            if a.version != v || a.refused.is_some() || (a.withdrawn && !withdraw) {
+        let v = if let Some(a) = latest(&hist)? {
+            if !matches_shown(&a.version)? || a.refused.is_some() || (a.withdrawn && !withdraw) {
                 return Err(stale());
             }
             if a.withdrawn == withdraw {
                 return Ok(json!(a));
             }
-        } else if !obs {
-            return Err(stale());
-        }
+            a.version
+        } else {
+            let Some(cur) = observed.clone() else {
+                return Err(stale());
+            };
+            cur
+        };
         let pr = v.number.to_string();
         if fresh.updated_at != task.updated_at
             || fresh.github_pr_number() != Some(pr.as_str())

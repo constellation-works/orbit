@@ -182,6 +182,10 @@ fn guards_withdraw_refusal_and_uncertain_send() {
         assert_eq!(forge.merges(), 0);
     });
     with_fixture(false, false, |f, forge, v| {
+        assert!(press(&f, &json!({}), "bad-empty", false).is_err());
+        let mut tampered = v.clone();
+        tampered["extra"] = json!(true);
+        assert!(press(&f, &tampered, "bad-extra", false).is_err());
         forge.set_head(&"b".repeat(40));
         assert!(press(&f, &v, "moved", false).is_err());
         forge.set_head(&f.head);
