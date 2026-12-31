@@ -460,6 +460,7 @@ impl SourceRepairSubmission<'_> {
             source,
             input: input.clone(),
             attempt,
+            first_retry_only: false,
             resume_state: None,
             lineage,
             ancestors,

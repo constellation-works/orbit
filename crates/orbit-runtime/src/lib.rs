@@ -62,7 +62,7 @@ pub use run::upgrade_handover;
 pub use stored::StateAccess;
 pub use stored::Stored;
 pub use stored::audit;
-pub use stored::job_runs::JobRuns;
+pub use stored::job_runs::{JobRuns, ResumeAdmission};
 pub use stored::recovery_authority;
 pub use stored::workspace;
 // `pub` for the runtime-less `orbit migrate --dry-run` inspection that moved
