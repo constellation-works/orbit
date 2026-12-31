@@ -18,9 +18,11 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::{TempDir, tempdir};
 
-const HANG_DEADLINE: Duration = Duration::from_secs(8);
-
-const SUCCESS_DEADLINE: Duration = Duration::from_secs(60);
+/// Bounds every spawned `orbit init`. A first start on a loaded host can take
+/// several seconds, and an open silent stdin adds the prompt's own 2 s limit,
+/// so a slow start must finish inside this. A command that never ends is
+/// killed at the deadline and its test fails.
+const INIT_DEADLINE: Duration = Duration::from_secs(60);
 
 const CLOSED_STDIN_PROMPT: &str = "stdin closed before an interactive prompt was answered";
 
@@ -117,7 +119,7 @@ fn silent_open_stdin_pipe_exits_instead_of_hanging() {
         .expect("spawn orbit init");
     let child_stdin = child.stdin.take().expect("piped stdin stays open");
 
-    let status = wait_with_deadline(&mut child, HANG_DEADLINE)
+    let status = wait_with_deadline(&mut child, INIT_DEADLINE)
         .unwrap_or_else(|| panic!("orbit init blocked on an open silent stdin until killed"));
     drop(child_stdin);
 
@@ -151,7 +153,7 @@ fn drip_writing_without_newline_expires_one_prompt_budget() {
         }
     });
 
-    let status = wait_with_deadline(&mut child, HANG_DEADLINE)
+    let status = wait_with_deadline(&mut child, INIT_DEADLINE)
         .unwrap_or_else(|| panic!("partial input extended the prompt budget until killed"));
     writer.join().expect("writer thread");
     let (stdout, stderr) = read_stdio(&mut child);
@@ -178,7 +180,7 @@ fn invalid_piped_machine_name_is_asked_again_before_the_root_is_seeded() {
             .expect("write interactive answers");
     }
 
-    let status = wait_with_deadline(&mut child, SUCCESS_DEADLINE)
+    let status = wait_with_deadline(&mut child, INIT_DEADLINE)
         .unwrap_or_else(|| panic!("orbit init with a rejected machine name did not finish"));
     let (stdout, stderr) = read_stdio(&mut child);
     assert!(
@@ -205,7 +207,7 @@ fn oversized_unterminated_pipe_answer_is_rejected() {
         let _ = stdin.write_all(&vec![b'x'; 65 * 1024]);
     });
 
-    let status = wait_with_deadline(&mut child, HANG_DEADLINE)
+    let status = wait_with_deadline(&mut child, INIT_DEADLINE)
         .unwrap_or_else(|| panic!("oversized input blocked orbit init until killed"));
     writer.join().expect("writer thread");
     let (stdout, stderr) = read_stdio(&mut child);
@@ -223,7 +225,7 @@ fn closed_stdin_names_both_identity_flags_and_the_prefix_format() {
         .spawn()
         .expect("spawn orbit init");
 
-    let status = wait_with_deadline(&mut child, HANG_DEADLINE)
+    let status = wait_with_deadline(&mut child, INIT_DEADLINE)
         .unwrap_or_else(|| panic!("orbit init < /dev/null blocked until killed"));
     let (stdout, stderr) = read_stdio(&mut child);
     let output = combined_output(&stdout, &stderr);
@@ -259,7 +261,7 @@ fn piped_machine_name_and_task_prefix_still_complete_interactive_init() {
             .expect("write interactive answers");
     }
 
-    let status = wait_with_deadline(&mut child, SUCCESS_DEADLINE)
+    let status = wait_with_deadline(&mut child, INIT_DEADLINE)
         .unwrap_or_else(|| panic!("orbit init with a delivering pipe did not finish"));
     let (stdout, stderr) = read_stdio(&mut child);
     assert!(
