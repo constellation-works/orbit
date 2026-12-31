@@ -174,6 +174,19 @@ pub(super) fn apply_audit_actor_alias_v2(conn: &Connection) -> Result<(), OrbitE
     backfill_audit_actor_identity_v18(conn)
 }
 
+/// v124 `audit_actor_alias_v5` migration: alias map v5 classifies
+/// `human:<user>` and `dashboard` labels as human instead of agent, so rows
+/// stamped at v4 (which recorded them as `agent` with the label as the
+/// model) are re-derived. A version bump alone only re-derives when v16/v18
+/// replay, which a store already at the latest schema never does; `role` is
+/// never rewritten.
+pub(super) fn apply_audit_actor_alias_v5(conn: &Connection) -> Result<(), OrbitError> {
+    if !table_exists(conn, "audit_events")? {
+        return Ok(());
+    }
+    backfill_audit_actor_identity_v124(conn)
+}
+
 /// v25 `audit_plugin_grants` migration: the grant set (JSON array of grant
 /// names) a plugin-backed tool call ran under, beside the three provenance
 /// columns (design `docs/design/plugins/2_design.md` §4.4). Additive.
@@ -872,6 +885,44 @@ fn ensure_trusted_mcp_audit_provenance_v15(conn: &Connection) -> Result<(), Orbi
 
 // Private to v16: domain mapping may evolve because each row stamps its derivation version.
 fn backfill_audit_actor_identity_v16(conn: &Connection) -> Result<(), OrbitError> {
+    let labels = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT DISTINCT role FROM audit_events \
+                 WHERE actor_alias_version IS NULL OR actor_alias_version != ?1",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map([ACTOR_ALIAS_MAP_VERSION], |row| row.get::<_, String>(0))
+            .map_err(sqlite_store_error)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)?
+    };
+
+    for label in labels {
+        let actor = canonical_actor_for_role_label(&label);
+        conn.execute(
+            "UPDATE audit_events SET actor_kind = ?1, actor_id = ?2, actor_vendor = ?3, \
+             actor_family = ?4, actor_model = ?5, actor_alias_version = ?6 \
+             WHERE role = ?7 AND (actor_alias_version IS NULL OR actor_alias_version != ?6)",
+            rusqlite::params![
+                actor.kind.as_str(),
+                actor.id,
+                actor.vendor,
+                actor.family,
+                actor.model,
+                actor.alias_version,
+                label,
+            ],
+        )
+        .map_err(sqlite_store_error)?;
+    }
+
+    Ok(())
+}
+
+// Private to v124: domain mapping may evolve because each row stamps its derivation version.
+fn backfill_audit_actor_identity_v124(conn: &Connection) -> Result<(), OrbitError> {
     let labels = {
         let mut stmt = conn
             .prepare(

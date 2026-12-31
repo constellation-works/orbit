@@ -7,7 +7,9 @@ use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::context::ActorKind;
 use orbit_types::identity::RecordActorKind;
 use orbit_types::task::is_human_attributed_task_actor;
-use orbit_types::telemetry::{ActorKind as AuditActorKind, canonical_actor_for_role_label};
+use orbit_types::telemetry::{
+    ACTOR_ALIAS_MAP_VERSION, ActorKind as AuditActorKind, canonical_actor_for_role_label,
+};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -357,6 +359,32 @@ fn unidentified_and_program_actors_are_excluded_from_human_and_classified_in_aud
     let operator = canonical_actor_for_role_label("operator");
     assert_eq!(operator.kind, AuditActorKind::Human);
     assert_eq!(operator.id, "operator");
+
+    for label in ["human:daniel", "HUMAN:Daniel", " human:daniel "] {
+        let named_human = canonical_actor_for_role_label(label);
+        assert_eq!(
+            named_human.kind,
+            AuditActorKind::Human,
+            "{label:?} must classify as human"
+        );
+        assert_eq!(named_human.id, "human:daniel");
+        assert_eq!(named_human.vendor, None);
+        assert_eq!(named_human.family, None);
+        assert_eq!(named_human.model, None);
+        assert_eq!(named_human.alias_version, ACTOR_ALIAS_MAP_VERSION);
+    }
+
+    let bare_human = canonical_actor_for_role_label("human:");
+    assert_eq!(bare_human.kind, AuditActorKind::Unattributed);
+    assert_eq!(bare_human.id, "unknown");
+    assert_eq!(bare_human.model, None);
+
+    let dashboard = canonical_actor_for_role_label("dashboard");
+    assert_eq!(dashboard.kind, AuditActorKind::Human);
+    assert_eq!(dashboard.id, "dashboard");
+    assert_eq!(dashboard.vendor, None);
+    assert_eq!(dashboard.family, None);
+    assert_eq!(dashboard.model, None);
 }
 
 #[test]

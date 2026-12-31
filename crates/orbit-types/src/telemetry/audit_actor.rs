@@ -50,11 +50,16 @@ use crate::identity::{
 /// unrecognized family. v3 registers `muse` as a canonical family, so
 /// `muse` and `muse-*` labels resolve to the `muse` family (vendor `meta`).
 /// v4 classifies `unidentified` as unattributed, `operator` as human, and
-/// `program:<name>` as system.
-pub const ACTOR_ALIAS_MAP_VERSION: u32 = 4;
+/// `program:<name>` as system. v5 classifies `human:<user>` as human (a bare
+/// `human:` is unattributed, matching `program:`) and `dashboard` as human.
+pub const ACTOR_ALIAS_MAP_VERSION: u32 = 5;
 
 /// The label Orbit records when no attribution at all was resolved.
 const UNKNOWN_LABEL: &str = "unknown";
+
+/// Prefix for a named human actor label (`human:<user>`), as emitted by
+/// `ActorIdentity::human(format!("human:{user}"))`.
+const HUMAN_ACTOR_PREFIX: &str = "human:";
 
 /// Labels that are recorded on the `role` column but do not name a caller.
 ///
@@ -67,6 +72,9 @@ const NON_AGENT_ALIASES: &[(&str, ActorKind)] = &[
     ("hook", ActorKind::Hook),
     ("human", ActorKind::Human),
     ("operator", ActorKind::Human),
+    // The dashboard records operator actions taken in the web UI under the
+    // bare `dashboard` role; a person driving the UI, not an agent.
+    ("dashboard", ActorKind::Human),
     // Attribution was attempted and produced nothing usable. `unverified` is
     // the MCP trust boundary's marker and must keep its own identity;
     // `unidentified` marks a non-terminal CLI call with no caller name.
@@ -194,7 +202,8 @@ impl CanonicalActor {
 ///
 /// Resolution order:
 /// 1. Empty/blank → unattributed `unknown`.
-/// 2. A known non-agent alias (`admin`, `hook`, `human`, `unknown`, …).
+/// 2. A known non-agent alias (`admin`, `hook`, `human`, `dashboard`,
+///    `unknown`, …), a `human:<user>` label, or a `program:<name>` label.
 /// 3. A bare agent family name (`claude`) → agent with no model recorded.
 /// 4. A model string whose family is inferable (`claude-opus-5`, `opus`,
 ///    `gpt-6-luna`) → agent with family *and* model.
@@ -221,6 +230,17 @@ pub fn canonical_actor_for_role_label(label: &str) -> CanonicalActor {
         return CanonicalActor::tagged(ActorKind::System, &format!("{PROGRAM_ACTOR_PREFIX}{name}"));
     }
     if lowered == "program" || lowered.starts_with(PROGRAM_ACTOR_PREFIX) {
+        return CanonicalActor::tagged(ActorKind::Unattributed, UNKNOWN_LABEL);
+    }
+
+    if let Some(name) = lowered
+        .strip_prefix(HUMAN_ACTOR_PREFIX)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        return CanonicalActor::tagged(ActorKind::Human, &format!("{HUMAN_ACTOR_PREFIX}{name}"));
+    }
+    if lowered.starts_with(HUMAN_ACTOR_PREFIX) {
         return CanonicalActor::tagged(ActorKind::Unattributed, UNKNOWN_LABEL);
     }
 
