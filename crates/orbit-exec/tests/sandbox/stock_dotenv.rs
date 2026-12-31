@@ -289,7 +289,7 @@ fn macos_worker_makes_rustdoc_env_pages_and_keeps_secret_denials() {
     fs::create_dir(root.join("probe")).expect("fixture probe directory");
     fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname = \"env_fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        "[package]\nname = \"env_fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
     )
     .expect("fixture manifest");
     fs::write(
