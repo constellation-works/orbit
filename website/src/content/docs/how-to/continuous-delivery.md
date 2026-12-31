@@ -122,8 +122,10 @@ approve, as above.
 
 Editing the description or acceptance criteria makes the assessment stale.
 Dispatch also holds a task as `pilot_assessment_stale` when its latest pilot
-receipt predates Orbit's shipped feasibility rules. A fresh assessment clears
-the stale hold; an authorized operator can also bypass it with `no-pilot`.
+receipt predates Orbit's shipped feasibility rules, unless the task is a backlog
+task that keeps a publication (explained after the routine rules below). A fresh
+assessment clears the stale hold; an authorized operator can also bypass it with
+`no-pilot`.
 
 Tasks tagged `no-diff-expected` or `no-diff-needed` are exempt. A no-diff
 task's result lies outside the repository, so its pilot assessment no longer
@@ -138,7 +140,7 @@ The enabled routine and zero-input preparation can queue a fresh pilot when:
 - you edit the description or acceptance criteria of a task without a no-diff
   tag; or
 - Orbit's shipped pilot feasibility rules change and the latest receipt lacks
-  the current rules digest; or
+  the current rules digest, unless the task keeps a publication (below); or
 - a person or an agent session edits `context_files` on a `proposed` or
   `backlog` task whose latest assessment holds a warning or an admission hold
   (the usual answer to a scope or footprint finding). A clean assessment stays
@@ -148,9 +150,21 @@ Routine eligibility, live execution claims and unresolved pilot failures can
 still withhold automatic work. An explicit repilot remains available.
 
 Scheduled discovery and an `--approve-proposed` drain also queue a fresh pilot
-when the feasibility-rule digest is outdated and no live claim holds the task.
-If a requested re-check finds outdated feasibility rules, it runs a full
-assessment with `mode_reason: feasibility_rules_changed`.
+when the feasibility-rule digest is outdated and no live claim holds the task,
+unless the task keeps a publication (below). If a requested re-check finds
+outdated feasibility rules, it runs a full assessment with
+`mode_reason: feasibility_rules_changed`.
+
+A backlog task that keeps a publication is exempt from the feasibility rule. A
+kept publication is the pipeline branch and pull request that a final-recovery
+requeue preserved on this machine, for the task's next run to adopt. For such a
+task, automatic pilots skip feasibility-only re-pilots, and stale feasibility
+rules alone neither hold its dispatch nor queue a pilot, so its selectors and
+crew stay as adopted. The exemption does not cover a proposed task, a task with
+an unresolved failed pilot, or a `[BLOCKED]` pull request from a failure handoff:
+a requeue keeps that one, but it is not a kept publication. A description or
+criteria edit still makes the assessment stale, and an explicit repilot still
+runs.
 
 Only the `task_pilot` routine (and its downstream preparation/execution) skips `no-diff-expected` and its alias `no-diff-needed`; explicit manual, dashboard, MCP, decision, edit, and `--approve-proposed` drain requests still pilot them without `--force`. A comment, a plan or
 execution-summary update, the pilot's own selector writes, the selectors a run
@@ -268,7 +282,7 @@ whose `context_files` overlap cannot run at once;
 | `surface_reserved` | A critical or high-priority task ahead in the queue is waiting on file locks this task overlaps. | Nothing. It starts once that task starts. |
 | `awaiting_footprint`, `awaiting_exclusive_slot` | The task has no `context_files`, so it holds no lock. With an enabled pilot, the drain waits for the pilot to fill them in, then runs the task alone. | File such tasks as `proposed` so the pilot prepares them first, have an operator [waive readiness](/how-to/dashboard/tasks/#waive-readiness), or disable the preparation routine to let the drain run it beside other work. |
 | `perf_lane_busy` | The task is tagged `performance` or `perf-review`, and another such task holds this host's perf lane. The detail names that task. | Nothing. See [Perf lane holds](#perf-lane-holds). |
-| `pilot_assessment_stale` | The description or criteria changed, or the latest receipt predates the shipped feasibility rules. | [Wait for the automatic pilot or repilot the task](#if-you-edit-a-piloted-task). |
+| `pilot_assessment_stale` | The description or criteria changed, or the latest receipt predates the shipped feasibility rules (a backlog task that keeps a publication is exempt from the second). | [Wait for the automatic pilot or repilot the task](#if-you-edit-a-piloted-task). |
 | `pilot_duplicate`, `pilot_already_landed` | The latest pilot assessment found duplicate or already-landed work. | Read the finding in the task comments, then repilot or [record a decision](#override-a-pilot-admission-hold). |
 | `native_os_required` | The criteria need native-host evidence this host cannot produce. | Route the task to a capable host, re-scope the criteria, or [record a decision](#override-a-pilot-admission-hold). |
 | `host_operational_handoff` | The latest pilot disposition is host-operational, or its `utility_warnings` include `sandboxed_git_metadata` or `claimed_decision_route`. Either warning can accompany a `selectors` disposition and keeps the hold across plan or `context_files` edits while it remains unresolved. | Re-scope the task or [record a decision](#override-a-pilot-admission-hold). Adding `no-pilot` does not release this hold. |
