@@ -21,12 +21,13 @@ use orbit_common::governance::task::{
 use orbit_common::protocol::tool_input::{
     optional_csv_or_string_list_alias, reject_unknown_tool_fields, required_string,
 };
+use orbit_types::task::TaskStatus;
 use serde_json::Value;
 
 use super::guarded;
 use crate::builtin::orbit;
 use crate::builtin::orbit::domain_control::{bounded, bounded_read, mode_field_error};
-use crate::builtin::orbit::operation::GuardedModes;
+use crate::builtin::orbit::operation::{GuardedModes, preview_identifier};
 use crate::builtin::orbit::{apply_session_orchestrator_default, resolve_workspace_argument};
 use crate::{OrbitBuiltinAction, ToolContext};
 
@@ -426,11 +427,36 @@ impl GuardedModes for TaskVerb {
     }
 
     fn preview(self, input: &Value) -> Option<String> {
-        let id = orbit_common::governance::task::task_id_alias_str(input)?;
+        let task_id =
+            || preview_identifier(orbit_common::governance::task::task_id_alias_str(input)?);
         match self {
-            TaskVerb::Update => status_move_preview(id, input),
-            TaskVerb::Reject => Some(format!("Rejects {id}")),
-            TaskVerb::Requeue => Some(format!("Returns {id} to the backlog")),
+            TaskVerb::Update => task_update_preview(task_id()?, input),
+            TaskVerb::Reject => {
+                let id = task_id()?;
+                let comment = match input.get("comment") {
+                    None | Some(Value::Null) => "",
+                    Some(Value::String(text)) if text.trim().is_empty() => return None,
+                    Some(Value::String(_)) => " with a comment",
+                    Some(_) => return None,
+                };
+                Some(format!("Rejects {id}{comment}"))
+            }
+            TaskVerb::Requeue => {
+                let id = task_id()?;
+                if input.get("discard_candidate").and_then(Value::as_bool) == Some(true) {
+                    Some(format!(
+                        "Throws away the work saved for {id}, closes any open delivery pull request, \
+                        and returns the task to the backlog."
+                    ))
+                } else {
+                    Some(format!(
+                        "Returns {id} to the backlog, keeping any saved work."
+                    ))
+                }
+            }
+            TaskVerb::Repilot if input["force"] != true && input["full"] != true => {
+                Some(format!("Requests a new assessment of {}.", task_id()?))
+            }
             TaskVerb::Add
             | TaskVerb::Show
             | TaskVerb::List
@@ -444,10 +470,10 @@ impl GuardedModes for TaskVerb {
             | TaskVerb::ReviewReset
             | TaskVerb::Repilot
             | TaskVerb::ResumeDelivery
+            | TaskVerb::RecoverClaim
             | TaskVerb::BlockTriage
             | TaskVerb::ReconcileReview
             | TaskVerb::RetryHandoff
-            | TaskVerb::RecoverClaim
             | TaskVerb::RevokeHandoff
             | TaskVerb::Delete => None,
         }
@@ -471,34 +497,100 @@ fn validate_add_input(input: &Value) -> Result<(), OrbitError> {
     Ok(())
 }
 
-/// The preview of an update that moves a task's status: one sentence naming
-/// the move, and how many other fields the same call edits. `None` for an
-/// update that moves no status.
-fn status_move_preview(id: &str, input: &Value) -> Option<String> {
-    let fields = input.as_object()?;
-    let status = fields
-        .get("status")
-        .and_then(Value::as_str)
-        .map(|status| status.trim().to_ascii_lowercase().replace('_', "-"));
-    let sentence = match status.as_deref() {
-        Some("rejected") => format!("Rejects {id}"),
-        Some("done") => format!("Completes {id}"),
-        Some("archived") => format!("Archives {id}"),
-        Some("backlog") => format!("Moves {id} to the backlog"),
-        Some(status) if !status.is_empty() => format!("Moves {id} to {status}"),
-        Some(_) | None => return None,
-    };
-    // The move's own fields; anything else the call carries is an edit.
-    const MOVE_FIELDS: [&str; 6] = ["id", "task_id", "workspace", "status", "note", "request_id"];
-    let edits = fields
-        .keys()
-        .filter(|field| !MOVE_FIELDS.contains(&field.as_str()))
-        .count();
-    Some(match edits {
-        0 => sentence,
-        1 => format!("{sentence} and edits 1 other field"),
-        edits => format!("{sentence} and edits {edits} other fields"),
-    })
+/// A sentence for an update whose material changes can all be named. An
+/// unrecognized field leaves the whole call visible for the operator to read.
+fn task_update_preview(id: &str, input: &Value) -> Option<String> {
+    let mut actions = Vec::new();
+    let mut edits = Vec::new();
+    let mut clears = Vec::new();
+    if let Some(status) = input.get("status").filter(|value| !value.is_null()) {
+        let status = status.as_str()?.trim().to_ascii_lowercase();
+        let status = status.parse::<TaskStatus>().ok()?;
+        actions.push(match status {
+            TaskStatus::Rejected => format!("Rejects {id}"),
+            TaskStatus::Done => format!("Completes {id}"),
+            TaskStatus::Archived => format!("Archives {id}"),
+            TaskStatus::Backlog => format!("Moves {id} to the backlog"),
+            status => format!("Moves {id} to {}", status.cli_name()),
+        });
+    }
+    for (key, value) in input.as_object()? {
+        let key = key.as_str();
+        let field = match key {
+            "id" | "task_id" | "workspace" | "host" | "status" | "note" | "request_id"
+            | "expected_revision" => continue,
+            "comment" => {
+                if value.is_null() {
+                    continue;
+                }
+                if !value.as_str().is_some_and(|text| !text.trim().is_empty()) {
+                    return None;
+                }
+                actions.push(if actions.is_empty() {
+                    format!("Adds a comment to {id}")
+                } else {
+                    "adds a comment".into()
+                });
+                continue;
+            }
+            "acceptance_criteria" => "acceptance criteria",
+            "context_files" => "context files",
+            "execution_summary" => "execution summary",
+            "pr_status" => "recorded pull request status",
+            "relations" => "task links",
+            "description" | "plan" | "priority" | "complexity" | "title" | "type" => key,
+            _ => return None,
+        };
+        if value.is_null() {
+            continue;
+        }
+        let is_empty_string = value.as_str().is_some_and(|value| value.trim().is_empty());
+        let is_empty_array = value.as_array().is_some_and(Vec::is_empty);
+        match key {
+            "description" | "plan" | "execution_summary" | "pr_status" if is_empty_string => {
+                clears.push(field);
+            }
+            "acceptance_criteria" | "context_files" | "relations" if is_empty_array => {
+                clears.push(field);
+            }
+            "title"
+            | "priority"
+            | "complexity"
+            | "type"
+            | "acceptance_criteria"
+            | "context_files"
+            | "relations"
+                if is_empty_string =>
+            {
+                return None;
+            }
+            _ => edits.push(field),
+        }
+    }
+    for (verb, first_verb, fields) in [("updates", "Updates", edits), ("clears", "Clears", clears)]
+    {
+        if !fields.is_empty() {
+            let fields = fields.join(", ");
+            actions.push(if actions.is_empty() {
+                format!("{first_verb} {id}'s {fields}")
+            } else {
+                format!("{verb} its {fields}")
+            });
+        }
+    }
+    let first = actions.first_mut()?;
+    match input.get("note") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(text)) if text.trim().is_empty() => return None,
+        Some(Value::String(_)) => first.push_str(" with a note"),
+        Some(_) => return None,
+    }
+    let last = actions.pop()?;
+    match actions.len() {
+        0 => Some(last),
+        1 => Some(format!("{} and {last}", actions[0])),
+        _ => Some(format!("{}, and {last}", actions.join(", "))),
+    }
 }
 
 /// The refusal of an operator decision a managed run attempts.

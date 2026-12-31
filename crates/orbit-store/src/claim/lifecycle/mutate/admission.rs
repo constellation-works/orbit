@@ -42,9 +42,11 @@ impl TaskCoordination {
         plan: &orbit_types::workflow::CiRerunPlan,
         policy: orbit_types::workflow::CiInfrastructureRetryPolicy,
         now_ms: u64,
+        second_send: bool,
     ) -> Result<orbit_types::workflow::CiRerunAdmission, OrbitError> {
         use orbit_types::workflow::{
-            CI_RERUN_RESERVED_EVENT, CiRerunAdmission, decide_ci_rerun_with_policy,
+            CI_CHECK_RERUN_SECOND_SEND_EVENT, CI_RERUN_RESERVED_EVENT, CiRerunAdmission,
+            ci_rerun_second_send_available, ci_rerun_second_send_note, decide_ci_rerun_with_policy,
         };
         self.boundary.with_admission(|| {
             let authority = self.claim_authority(auth, false)?;
@@ -65,6 +67,29 @@ impl TaskCoordination {
             }
             let history = task_bundle::task_history_from_events(authority.bundle.events);
             let decision = decide_ci_rerun_with_policy(&history, plan, policy, now_ms);
+            if second_send {
+                if !matches!(&decision, CiRerunAdmission::Observe(previous) if **previous == *plan)
+                    || !ci_rerun_second_send_available(&history, plan)
+                {
+                    return Ok(CiRerunAdmission::Refused(
+                        orbit_types::workflow::CiRerunRefusal::InvalidAuthorization,
+                    ));
+                }
+                let mutation = ClaimMutation::RecordLandingHistory {
+                    handoff_id: handoff_id.into(),
+                    event: CI_CHECK_RERUN_SECOND_SEND_EVENT.into(),
+                    note: ci_rerun_second_send_note(plan)
+                        .map_err(|e| OrbitError::Execution(e.to_string()))?,
+                    decision: None,
+                };
+                let mutation_id = format!(
+                    "ci-retry-second:{}:{}:{}:{}:{}",
+                    plan.repository, plan.pr_number, plan.head_sha, plan.run_id, plan.run_attempt
+                );
+                let (receipt_id, input) = encode_claim_receipt_key(auth, &mutation_id, &mutation)?;
+                self.mutate_claim_locked(auth, &mutation, &receipt_id, input)?;
+                return Ok(CiRerunAdmission::Reserved);
+            }
             if matches!(decision, CiRerunAdmission::Reserved) {
                 let mutation = ClaimMutation::RecordLandingHistory {
                     handoff_id: handoff_id.into(),
@@ -154,6 +179,21 @@ impl TaskCoordination {
         guard: impl Fn() -> Result<(), OrbitError>,
     ) -> Result<ClaimMutationOutcome, OrbitError> {
         self.mutate_execution_claim_inner(invocation, mutation_id, mutation, Some(&guard))
+    }
+
+    /// Replay a dashboard approval before asking the forge for a new observation.
+    pub fn held_approval_receipt(
+        &self,
+        auth: &ClaimInvocation,
+        request_id: &str,
+        approval: &ClaimMutation,
+    ) -> Result<Option<ClaimMutationResult>, OrbitError> {
+        if !auth.operator || !matches!(approval, ClaimMutation::ApproveHeldPullRequest { .. }) {
+            return Err(invalid("expected an operator approval"));
+        }
+        let (id, input) = encode_claim_receipt_key(auth, request_id, approval)?;
+        self.boundary
+            .enter_ordinary(|| self.replay_claim_receipt(auth, approval, &id, &input))
     }
 
     fn mutate_execution_claim_inner(

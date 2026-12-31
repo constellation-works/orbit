@@ -78,6 +78,16 @@ impl TaskHistoryRepository {
         self.store.update_task_history(id, &params)
     }
 
+    /// Record a settlement refusal without changing claim ownership or task status.
+    pub fn record_merge_settlement_refusal(
+        &self,
+        id: &str,
+        status: orbit_types::task::TaskStatus,
+        note: String,
+    ) -> Result<(), OrbitError> {
+        self.store.record_merge_settlement_refusal(id, status, note)
+    }
+
     /// Commit an entry immediately after the explicit status event. Both use
     /// the entry's timestamp so the follow-up can bind to the transition
     /// before either record is published.

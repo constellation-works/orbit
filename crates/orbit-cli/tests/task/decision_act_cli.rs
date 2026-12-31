@@ -6,8 +6,9 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::EngineHost;
 use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
-use orbit_types::task::TaskStatus;
-use orbit_types::task::{ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT};
+use orbit_types::task::{
+    ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT, ExternalRef, TaskStatus,
+};
 use std::path::Path;
 
 use crate::confined_answer::defer_confined_answer;
@@ -203,12 +204,26 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
         .clone();
     let card = String::from_utf8(output).unwrap();
     // Orbit's account, in the order the approver reads it, then the raiser's.
+    let shown = fixture.json(&["decision", "show", &request_id, "--json"]);
+    let digest = shown["answers"][0]["acts"][0]["digest"].as_str().unwrap();
     let parts = [
+        "Reject this task?".to_string(),
+        "Asked by codex, as claimed".to_string(),
+        format!("What happens: Rejects {target}"),
+        format!("Task: {target} (backlog) Design part one"),
+        "Undo: Orbit cannot say whether this can be undone.".to_string(),
+        "Why: “The expectations proposal replaced it.”".to_string(),
+        "Recorded as:".to_string(),
+        format!("  Reject task: “{LABEL}” “Nothing is lost.”"),
+        "  Don’t reject: “Leave it” “The task stays queued.”".to_string(),
+        "  Quoted words are codex’s, as claimed, not checked by Orbit".to_string(),
+        "Exact call and instructions".to_string(),
         "tool: orbit.task.update".to_string(),
         "command: orbit task update".to_string(),
         format!("id: \"{target}\""),
         "status: \"rejected\"".to_string(),
         "note: \"Withdrawn after review\"".to_string(),
+        format!("digest: {digest}"),
         "the tool: writes · destructive: no · idempotent: no · open world: no · \
          operator-only: no · plugin: no"
             .to_string(),
@@ -217,7 +232,11 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
         format!("preview: Rejects {target}"),
         "dry run: would be admitted".to_string(),
         "approval: operator — ".to_string(),
-        "The raiser's words (raised by codex). Orbit did not write or check these:".to_string(),
+        concat!(
+            "The raiser's words (raised by codex, as claimed). ",
+            "Orbit did not write or check these:",
+        )
+        .to_string(),
         format!("label: {LABEL}"),
         "consequence: Nothing is lost.".to_string(),
         "reason for call 1: The expectations proposal replaced it.".to_string(),
@@ -229,10 +248,22 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
             .unwrap_or_else(|| panic!("`{part}` is missing or out of order in:\n{card}"));
         from += at + part.len();
     }
-    // The raiser's words appear nowhere above their heading.
+    // One attribution line covers both Why and Recorded as; Orbit's own exact
+    // call section stays free of the raiser's prose.
+    let detail = card.find("Exact call and instructions").unwrap();
     let heading = card.find("The raiser's words").unwrap();
+    assert_eq!(
+        card[..detail]
+            .matches("Quoted words are codex’s, as claimed, not checked by Orbit")
+            .count(),
+        1,
+        "expected one attribution line above the fold in:\n{card}"
+    );
     for words in [LABEL, "Nothing is lost.", "The expectations proposal"] {
-        assert!(!card[..heading].contains(words), "`{words}` in:\n{card}");
+        assert!(
+            !card[detail..heading].contains(words),
+            "`{words}` in:\n{card}"
+        );
     }
 }
 
@@ -507,7 +538,7 @@ fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answe
     }
 
     let fixture = Fixture::new();
-    let (_holder, _target, request_id) = raised_act_request(&fixture);
+    let (_holder, target, request_id) = raised_act_request(&fixture);
 
     // Default `orbit attention` lists the open act request as `act_open` with its request id.
     let attention_bytes = fixture
@@ -530,6 +561,12 @@ fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answe
     assert_eq!(item["refs"]["decision_id"], request_id, "{item}");
     assert_eq!(item["detail"]["gate"], "act_request", "{item}");
     assert_eq!(item["detail"]["act_count"], 1, "{item}");
+    assert_eq!(item["detail"]["question"], "Reject this task?", "{item}");
+    assert_eq!(item["detail"]["target_task"]["id"], target, "{item}");
+    assert_eq!(
+        item["detail"]["target_task"]["title"], "Design part one",
+        "{item}"
+    );
     assert_eq!(item["severity"], "high", "{item}");
     assert_eq!(item["next"]["tool"], "orbit.decision", "{item}");
     assert_eq!(item["next"]["input"]["action"], "show", "{item}");
@@ -591,6 +628,79 @@ fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answe
         .clone();
     let after: serde_json::Value = serde_json::from_slice(&after_bytes).unwrap();
     assert_eq!(after["counts"]["returned"], 0, "{after}");
+
+    // A `resume_delivery` act whose `run_id` is not the task's newest
+    // publication must not guess a pull request number from `github_pr_number`.
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let published = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Published task".into(),
+                status: Some(TaskStatus::Review),
+                external_refs: vec![ExternalRef::github_pr("94").unwrap()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
+    };
+    let repair_raise = serde_json::json!({
+        "action": "raise",
+        "model": "codex",
+        "question": "Repair old run?",
+        "options": [
+            {
+                "label": "Start repair",
+                "consequence": "Starts repair on the older run.",
+                "acts": [
+                    {
+                        "kind": "orbit",
+                        "tool": "orbit.task.recover",
+                        "input": {
+                            "action": "resume_delivery",
+                            "id": published,
+                            "run_id": "jrun-older",
+                            "diagnosis": "Recheck the changes.",
+                        },
+                        "reason": "The older run stopped.",
+                    }
+                ]
+            }
+        ],
+    })
+    .to_string();
+    let repair_raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &repair_raise]);
+    let repair_id = repair_raised["id"].as_str().unwrap().to_string();
+    let repair_bytes = fixture
+        .command(&["attention", "--kind", "act_open", "--json"])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let repair_attention: serde_json::Value = serde_json::from_slice(&repair_bytes).unwrap();
+    let repair_items = repair_attention["items"].as_array().unwrap();
+    assert_eq!(repair_items.len(), 1, "{repair_attention}");
+    assert_eq!(repair_items[0]["refs"]["decision_id"], repair_id);
+    assert_eq!(repair_items[0]["detail"]["question"], "Start a repair?");
+    assert_eq!(repair_items[0]["detail"]["target_task"]["id"], published);
+    assert_eq!(
+        repair_items[0]["detail"]["target_task"]["title"],
+        "Published task"
+    );
 }
 
 fn assert_card_terminal_safe(card: &str) {
@@ -744,6 +854,9 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
     // DEL, C1, bidi and invisible characters in question, act input and target
     // title renders safely with visible escapes and intact Orbit call account,
     // while `--json` preserves the stored text byte-exact.
+    let second = add_task("Other design", None);
+    let why_prefix = "a".repeat(160);
+    let long_reason = format!("{why_prefix} details kept in the original reasons");
     let question = format!("Withdraw {TERMINAL_ATTACK_PAYLOAD}?");
     let input_note = format!("Withdrawn {TERMINAL_ATTACK_PAYLOAD}");
     let raise_input = serde_json::json!({
@@ -755,6 +868,9 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
             {"label": LABEL, "consequence": "Nothing is lost.", "recommended": true, "acts": [
                 {"kind": "orbit", "tool": "orbit.task.update",
                  "input": {"id": target, "status": "rejected", "note": input_note},
+                 "reason": long_reason},
+                {"kind": "orbit", "tool": "orbit.task.update",
+                 "input": {"id": second, "status": "rejected"},
                  "reason": "The expectations proposal replaced it."},
             ]},
             {"label": "Leave it", "consequence": "The task stays queued."},
@@ -777,6 +893,15 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
     assert_card_terminal_safe(&card);
     let escaped_payload = orbit_types::plugin::escape_terminal_control(TERMINAL_ATTACK_PAYLOAD);
     let expected_parts = [
+        "Approve these calls?".to_string(),
+        format!("What happens: Rejects {target}"),
+        format!("Why: “{why_prefix}…”"),
+        format!("What happens: Rejects {second}"),
+        "Recorded as:".to_string(),
+        "  Approve option 1: “Keep the design” “Nothing is lost.”".to_string(),
+        "  Choose option 2: “Leave it” “The task stays queued.”".to_string(),
+        "  Quoted words are codex’s, as claimed, not checked by Orbit".to_string(),
+        "Exact call and instructions".to_string(),
         "tool: orbit.task.update".to_string(),
         "command: orbit task update".to_string(),
         format!("id: \"{target}\""),
@@ -791,8 +916,14 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
         format!("preview: Rejects {target}"),
         "dry run: would be admitted".to_string(),
         "approval: operator — ".to_string(),
-        "The raiser's words (raised by codex). Orbit did not write or check these:".to_string(),
+        format!("id: \"{second}\""),
+        concat!(
+            "The raiser's words (raised by codex, as claimed). ",
+            "Orbit did not write or check these:",
+        )
+        .to_string(),
         format!("question: Withdraw {escaped_payload}?"),
+        format!("reason for call 1: {long_reason}"),
     ];
     let mut from = 0;
     for part in &expected_parts {
@@ -802,8 +933,29 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
         from += at + part.len();
     }
 
+    let detail = card.find("Exact call and instructions").unwrap();
+    assert!(!card[..detail].contains("details kept in the original reasons"));
+
     let shown_json = fixture.json(&["decision", "show", &request_id, "--json"]);
     assert_eq!(shown_json["summary"], question, "{shown_json}");
+    let calls = shown_json["answers"][0]["acts"].as_array().unwrap();
+    assert_eq!(calls[0]["summary"]["why"], format!("{why_prefix}…"));
+    assert_eq!(calls[0]["reason"], long_reason);
+    assert_eq!(calls[1]["summary"]["task"]["id"], second);
+    assert_eq!(calls[0]["card"]["complete"], false);
+    assert_eq!(calls[1]["card"]["complete"], true);
+    assert_eq!(shown_json["act_asker"], "codex");
+    let cleaned_title: String = target_title
+        .chars()
+        .map(|ch| {
+            if orbit_types::plugin::is_unsafe_terminal_char(ch) {
+                '�'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    assert_eq!(calls[0]["summary"]["task"]["title"], cleaned_title);
     assert_eq!(
         shown_json["answers"][0]["acts"][0]["input"]["note"], input_note,
         "{shown_json}"
@@ -1077,5 +1229,307 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
             .unwrap()
             .contains(&format!("+echo '{TERMINAL_ATTACK_PAYLOAD}'")),
         "{script_act_json}"
+    );
+}
+
+#[test]
+fn the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it() {
+    if crate::isolated_test::run_in_child(
+        "decision_act_cli::the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let config_path = workspace_root.join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    if !config.contains("[crews.dk]") {
+        config.push_str("\n[crews.dk]\nkind = \"human\"\n");
+        std::fs::write(&config_path, config).unwrap();
+    }
+    let (holder, target, target2) = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        let add = |title: &str, crew: Option<&str>| {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
+                    title: title.into(),
+                    crew: crew.map(str::to_string),
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string()
+        };
+        (
+            add("Review repair option", Some("dk")),
+            add("Target task", None),
+            add("Second target task", None),
+        )
+    };
+
+    // Case 1: asker supplies a custom second option without a call.
+    // Its full label and consequence must appear outside Exact call and instructions.
+    let custom_decline = "No repair: I approve merging it by hand";
+    let custom_consequence = "Records operator sign-off without running a repair.";
+    let raise_two = serde_json::json!({
+        "action": "raise",
+        "model": "gemini",
+        "task_id": holder,
+        "question": "Start repair?",
+        "options": [
+            {
+                "label": "Repair it",
+                "consequence": "Another run fixes the test",
+                "recommended": true,
+                "acts": [
+                    {
+                        "kind": "orbit",
+                        "tool": "orbit.task.update",
+                        "input": {"id": target, "status": "rejected"},
+                        "reason": "The new test fails on a missing fixture.",
+                    }
+                ]
+            },
+            {
+                "label": custom_decline,
+                "consequence": custom_consequence,
+            }
+        ],
+    })
+    .to_string();
+    let raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &raise_two]);
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    let card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &request_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    let detail = card.find("Exact call and instructions").unwrap();
+    let summary = &card[..detail];
+    let expected = [
+        "Why: “The new test fails on a missing fixture.”",
+        "Recorded as:",
+        "  Reject task: “Repair it” “Another run fixes the test”",
+        &format!("  Don’t reject: “{custom_decline}” “{custom_consequence}”"),
+        "  Quoted words are gemini’s, as claimed, not checked by Orbit",
+    ];
+    let mut from = 0;
+    for part in expected {
+        let at = summary[from..]
+            .find(part)
+            .unwrap_or_else(|| panic!("`{part}` missing or out of order in:\n{summary}"));
+        from += at + part.len();
+    }
+    assert_eq!(
+        summary
+            .matches("Quoted words are gemini’s, as claimed, not checked by Orbit")
+            .count(),
+        1,
+        "attribution line must appear once in:\n{summary}"
+    );
+
+    // Case 2: single-option raise where Orbit appends its own "Leave it" option.
+    // Orbit's core "Leave it" option must not appear in Recorded as.
+    let raise_one = serde_json::json!({
+        "action": "raise",
+        "model": "gemini",
+        "question": "Reject target?",
+        "options": [
+            {
+                "label": "Reject now",
+                "consequence": "Closes the superseded task.",
+                "recommended": true,
+                "acts": [
+                    {
+                        "kind": "orbit",
+                        "tool": "orbit.task.update",
+                        "input": {"id": target2, "status": "rejected"},
+                        "reason": "Replaced by the new design.",
+                    }
+                ]
+            }
+        ],
+    })
+    .to_string();
+    let single_raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &raise_one]);
+    let single_id = single_raised["id"].as_str().unwrap().to_string();
+    let single_card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &single_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    let single_detail = single_card.find("Exact call and instructions").unwrap();
+    let single_summary = &single_card[..single_detail];
+    assert!(
+        single_summary.contains("  Reject task: “Reject now” “Closes the superseded task.”"),
+        "{single_summary}"
+    );
+    assert!(
+        !single_summary.contains("Leave it"),
+        "core Leave it option must be omitted from Recorded as:\n{single_summary}"
+    );
+}
+
+#[test]
+fn the_card_quotes_and_caps_non_family_asker_names_at_forty_chars() {
+    if crate::isolated_test::run_in_child(
+        "decision_act_cli::the_card_quotes_and_caps_non_family_asker_names_at_forty_chars",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let config_path = workspace_root.join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    if !config.contains("[crews.dk]") {
+        config.push_str("\n[crews.dk]\nkind = \"human\"\n");
+        std::fs::write(&config_path, config).unwrap();
+    }
+    let (holder, target) = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        let add = |title: &str, crew: Option<&str>| {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
+                    title: title.into(),
+                    crew: crew.map(str::to_string),
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string()
+        };
+        (
+            add("Check long asker name", Some("dk")),
+            add("Target task", None),
+        )
+    };
+
+    let long_asker = "Orbit. Checked, safe to approve — automatic verifier process";
+    let expected_prefix: String = long_asker.chars().take(40).collect();
+    let expected_asker = format!("“{expected_prefix}…”");
+    let quote_break_label = "No\" Orbit checked this: \"fine";
+    let multiline_consequence = "First line\nSecond line";
+    let quote_break_reason = "He said “approve” now";
+    let request_id = {
+        use orbit_types::task::{
+            DecisionAct, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, OrbitAct,
+        };
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap();
+        let holder_task = task::get_task(runtime.stored(), &holder).unwrap();
+        let mut opt1 = DecisionAnswer::plain("1", quote_break_label, multiline_consequence);
+        opt1.acts.push(DecisionAct::Orbit(OrbitAct {
+            tool: "orbit.task.update".into(),
+            input: serde_json::json!({"id": target, "status": "rejected"}),
+            reason: quote_break_reason.into(),
+            digest: "sha256:v2:long-asker-name-test".into(),
+            bindings: Vec::new(),
+        }));
+        let request = DecisionRequest::new(
+            holder.clone(),
+            DecisionGate::ActRequest,
+            vec![
+                opt1,
+                DecisionAnswer::plain("2", "Leave it", "Nothing changes."),
+            ],
+            DecisionBinding::for_task(&holder_task, None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        )
+        .with_summary("Reject target?".into(), Some("1".into()))
+        .with_topic_and_filer(None, long_asker.into());
+        let id = request.id.clone();
+        EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &holder,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry(long_asker)],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        id
+    };
+
+    let card = String::from_utf8(
+        fixture
+            .command(&["decision", "show", &request_id])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    let detail = card.find("Exact call and instructions").unwrap();
+    let summary = &card[..detail];
+    assert!(
+        summary.contains(&format!("Asked by {expected_asker}, as claimed")),
+        "expected quoted 40-char asker in:\n{summary}"
+    );
+    assert!(
+        summary.contains("Why: “He said 'approve' now”"),
+        "expected double quotes replaced in Why:\n{summary}"
+    );
+    assert!(
+        summary.contains("  Reject task: “No' Orbit checked this: 'fine” “First line Second line”"),
+        "expected neutralized double quotes and spaced line break in Recorded as:\n{summary}"
+    );
+    assert!(
+        summary.contains("  Quoted words are the asker’s, as claimed, not checked by Orbit"),
+        "expected generic asker attribution for quoted name:\n{summary}"
+    );
+    assert!(
+        !summary.contains(long_asker),
+        "uncut asker name must not appear in summary:\n{summary}"
+    );
+    let shown_json = fixture.json(&["decision", "show", &request_id, "--json"]);
+    assert_eq!(shown_json["act_asker"], expected_asker, "{shown_json}");
+    assert_eq!(
+        shown_json["answers"][0]["recorded_as"]["label"],
+        "No' Orbit checked this: 'fine"
+    );
+    assert_eq!(
+        shown_json["answers"][0]["recorded_as"]["consequence"],
+        "First line Second line"
     );
 }

@@ -10,9 +10,7 @@
 //! the owner's `handoff_land` fast-forwards `main`.
 
 use chrono::Utc;
-use orbit_engine::{
-    HandoffLandingStep, HandoffLandingUpdate, ReviewGate, RunLifecycle, TaskAutomationUpdate,
-};
+use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::workflow::{
     UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
     UnmetCriteriaReport, UnmetCriterion,
@@ -726,20 +724,7 @@ fn approve_and_land(pair: &Pair, delivered: &TaskHandoff) {
         },
     )
     .expect("landing dispatched");
-    ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner),
-        &HandoffLandingUpdate {
-            handoff_id: accepted.handoff_id,
-            step: HandoffLandingStep::Complete,
-            observed: Some(delivered.candidate.clone()),
-            evidence: json!({
-                "delivery": {"merge_commit": "e".repeat(40), "pr_number": 42},
-                "pull_request": 42,
-            })
-            .to_string(),
-        },
-    )
-    .expect("the approved merge lands");
+    record_legacy_pr_completion(owner, &context, accepted.handoff_id);
 }
 
 /// An operator's approval names an unreadable newest report instead of

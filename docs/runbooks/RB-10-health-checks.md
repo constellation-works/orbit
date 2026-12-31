@@ -432,7 +432,7 @@ There is deliberately no blanket `--fix` flag. Each repair has its own evidence 
 To converge shipped definitions after upgrading Orbit or restore a hand-deleted default, use `orbit workspace sync` (or `orbit init`) rather than a doctor flag. Doctor reports a missing shipped default as an `artifacts-*` `error` without consulting the warm-open defaults stamp or rewriting files.
 
 - `orbit workspace sync` creates new defaults, refreshes or retires unedited Orbit-written files via managed manifests, migrates legacy routine provenance and preserves operator edits.
-- `orbit --workspace <name> workspace sync` selects that registered workspace’s checkout on this host, regardless of the current directory. An unknown name or a workspace without a local checkout is refused. Without `--workspace`, sync uses the current checkout.
+- `orbit --workspace <name> workspace sync` selects that registered workspace’s checkout on this host, regardless of the current directory. An unknown name, a workspace without a local checkout, or a checkout whose Orbit data directory is missing or not initialized is refused. Without `--workspace`, sync uses the current checkout.
 - `orbit workspace sync --check` inspects without writing, and `orbit workspace sync --all` converges every registered checkout on the host (`--check --all` previews it, matching `workspace-convergence`). Neither command upgrades the binary or pulls a remote repository.
 
 <a id="reclaim-orphaned-task-stores"></a>
@@ -614,6 +614,7 @@ To find what a slow pass waited for, look for the step whose wall time is far ab
 | `setup` | Log rotation, the sweep lock, the scheduler store and the cadence |
 | `discovery`, `routine_collection` | Opening workspaces, then loading their routines |
 | `pull_settlements`, `external_merges`, `auto_landing` | Delivering pull settlements, settling merged pull requests, landing authorized ones |
+| `act_withdrawal` | Withdrawing open act requests whose target task moved to a terminal status |
 | `approval_labels` | Labelling pull requests that wait only for a person's approval |
 | `clock_env`, `provider_usage` | Loading `clock.env`, reading provider usage |
 | `notice_closure`, `mandate_expiry` | Closing fleet notices, ending resident mandates |

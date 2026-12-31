@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-28
+updated_date: 2026-12-30
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -107,29 +107,50 @@ no seat does.
 
 ### 3.1 What the card says
 
-Core cannot say what an arbitrary tool will do. It can say exactly what will be called, and
-everything the registry declares about it. The card shows, in this order:
+The summary card starts with Orbit’s question, the requester, when they asked and,
+while the request is open, when it expires. The requester is shown as claimed; a
+name that is not a known agent family is quoted and cut at 40 characters with an
+ellipsis. Its rows read **What happens**, **Task**, **Undo**, **Why** and
+**Recorded as**. Orbit writes the effect and the undo guidance. Why is a short
+quotation attributed to the raiser and marked as unchecked. **Recorded as** stands
+outside the fold on every card (folded or open) and lists each option the asker
+wrote, with its button label followed by the full quoted option label and
+consequence (omitting Orbit’s own auto-added `"Leave it"` option), sharing one
+unchecked-words attribution line with Why. Hidden and text-reordering characters
+are replaced the same way as task titles. A missing reason on an older request
+leaves the rest of the card readable. The decision CLI shows the same facts in
+the same order.
 
-1. **The call.** The tool id, its command-line spelling where the operation has one
-   (`OperationSpec.cli_path`, `crates/orbit-common/src/governance/operation/spec.rs`), and the
-   input field by field. Nothing is cut or folded.
-2. **What Orbit knows about the tool.** Whether it writes, the hints `destructive`, `idempotent`
-   and `open_world` (`crates/orbit-tools/src/mcp/annotations.rs`), whether it is operator-only
-   and why (the `rationale` of its `GovernedOperation` row), and whether it is a plugin's.
-3. **The targets, read now.** Each input the spec routes by id is loaded and shown with its
-   current title and status: "<task-id> (proposed): the task's title".
-4. **A preview, where the operation has one.** An operation may implement `preview(input)`,
-   which returns one sentence and writes nothing: "Rejects <task-id>". The task status moves get
-   one first. A tool without one shows "No preview. Orbit shows the call, not its effect."
-5. **Whether it would be admitted.** The existing dry run reports policy and missing inputs
-   without running the tool (`run_tool_dry_run_with_session_context`,
-   `crates/orbit-core/src/adapter/command/dispatch/dry_run.rs`). A call that would be refused
-   says so before the press.
-6. **The raiser's words**: who raised it, the label, the consequence and the reason, marked as
-   the raiser's.
+An operation can provide a preview of the target and effect without making a
+write. A requeue that discards work says that it throws away saved work and
+closes any open delivery pull request. A comment preview names the target task
+and leaves the comment text in the call. A setting preview shows a non-sensitive
+boolean, number, or declared choice when the observed old value matches. A
+repair preview describes the published delivery recorded on the source run.
+The repair checks whether the pull request is still open when approved.
+Landing has no preview because the approval names the task only. Tag, crew
+and dependency edits keep the full call open.
 
-A raiser cannot label an option "Keep all four" and attach four rejections without the card
-saying so above the label.
+The dashboard may put the **Exact call and instructions** in a closed fold
+when Orbit marks every call complete and the current checks admit them. A
+status change that names its new value can fold. Edits with text or lists
+stay open so the approver can read their full values. Delivery repair is
+the sole exception for a text input. On 2026-12-30 the operator chose
+“A, summary card”, with the diagnosis inside **Exact call and repair
+instructions** and “Includes repair instructions.” visible under **Why**.
+The repair sends the task back to review and has no authority to merge.
+A named workspace or a publication from a different run keeps the call open.
+
+The full account includes the tool, each input, its digest, the registry’s
+declarations, the current targets, the dry run, and the raiser’s complete
+instructions. The account stays open when a preview is incomplete or admission
+would be refused.
+A command line always appears whole above its summary rows. The CLI prints the
+complete account after its summary.
+
+The buttons name the act. An approval retains its confirmation and binds
+the exact stored call. The raiser’s label can never supply the title, effect,
+or an approval label.
 
 ### 3.2 Checked at the raise
 
@@ -1067,7 +1088,6 @@ operator sets `machine_approval` to `on`.
 - The origin guard on the dashboard's write routes, beyond the forward module's own header.
 - Whether the dashboard's decision view already lists other hosts' requests, or only forwards.
 - Plugin operations: whether install, enable and update are tools with inputs an act can carry.
-- How a preview function fits the operation spec. No operation has one today.
 - The council job's cost. One run for each member for each request, at a length nobody has
   measured.
 - The embedded skill files were counted, not read.

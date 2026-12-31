@@ -46,12 +46,12 @@ The server refuses non-loopback addresses such as `--host 0.0.0.0`. To reach ano
 
 ## Change the theme
 
-Choose **Dark**, **Light**, or **System** from the **Theme** picker. Where the picker sits depends on the window width:
+Switch between Dark and Light with the theme button. It is one icon button: a sun shows in Dark and a moon shows in Light. Its name says what a press does, such as **Switch to light theme**. The dashboard has no System choice. Where the button sits depends on the window width:
 
-- **Wider than 760px:** the **Theme** picker is in the dashboard header.
-- **760px or narrower:** choose **More** in the bottom navigation bar; the **Theme** picker is in the dialog footer.
+- **Wider than 760px:** the theme button is in the dashboard header, beside **Notify**.
+- **760px or narrower:** choose **More** in the bottom navigation bar; the theme button is in the dialog footer, under **Theme**.
 
-The dashboard starts in Dark and remembers your choice in this browser. System follows your device's appearance setting as it changes.
+The dashboard starts in Dark and remembers your choice in this browser.
 
 <a id="open-it-over-ssh"></a> [Open it over SSH](/how-to/dashboard/access/#open-it-over-ssh)
 
@@ -112,9 +112,19 @@ The rail foot shows live load, memory, and disk readings for the host. The top b
 
 It lists only what waits for the operator (`awaits: operator`) — the same choice as `orbit attention --awaits operator` — across the selected host and its registered remote hosts. The page sends `GET /api/attention?workspace=<scope>&awaits=operator`; the endpoint fans the read out to registered remote hosts when configured, with the workspace scope deciding which workspaces each host contributes. In aggregate view, or when it needs the other workspaces on a multi-workspace host, **For you** requests `workspace=all`. With one workspace selected on a multi-workspace host, it reads that workspace first and then reads `all`; on a single-workspace host, it requests the selected workspace ID. Selecting one workspace on a multi-workspace host therefore does not narrow the list to that workspace alone. Items that wait for an agent or are held on purpose stay off the list; the closing line at the foot says how many there are and links to **Attention**. An item from an older Orbit with no `awaits` value counts as waiting for the operator. See [Choose scope and filter](/how-to/attention/#choose-scope-and-filter) for the terminal filter and [what kinds `orbit attention` reports](/how-to/attention/#what-kinds-it-reports).
 
-Work through it from the top. One entry is open as a card, and the others are a few words each: what they ask, the task, the workspace and how long they wait. What stands still comes first, then single decisions, then what one press answers for several. Entries that ask the same are one step. Once you answer an entry, a line says what became of it and the next one opens.
+Work through the list from the top. Each row gives the task title, project, and
+wait. A request without a task shows its question. The labeled pill identifies
+what kind of answer is needed. On a wide screen, the selected request opens
+beside the list. On a narrow screen it opens beneath its row. Choose the row
+again, fold its group, or press Escape to close it. A refresh preserves your
+selection. After an answer removes an entry, the next available one opens.
 
-The open card says why the entry is here. Beside each answer stands what it does and whether you can undo it. An answer that cannot be undone, or that does not say so, asks once more. **Recommended** marks only an answer that Orbit has just checked; an agent's suggestion is named as one below the answers. An answer that Orbit refuses stays on the card with the reason. If somebody else answered first, a line says so and yours changes nothing.
+The open card explains why the entry is here, what each answer does, and
+whether you can undo it. An answer that's final or whose undo is unknown asks
+once more. **Recommended** marks an answer that Orbit has checked. An agent's
+suggestion is labeled separately. If another answer already settled the
+request, or the request was withdrawn, expired, or finished, a neutral line
+reports its state. A failure or an unknown outcome appears as a red alert.
 
 | Entry | What you can do |
 | --- | --- |
@@ -123,7 +133,7 @@ The open card says why the entry is here. Beside each answer stands what it does
 | A change that needs your approval | **Approve for landing**, or **Send it back…**. |
 | A merged task that is still open | **Close it as it is**, or **Send it back…**. After closing it, **Reopen it** takes the close back. |
 | Several proposals whose checks passed | Untick those you do not want and start the rest with one press. |
-| An agent that asks to act in your name | **Allow it…** or **Refuse**. **See exactly what would run** shows the whole call. |
+| An agent that asks to act in your name | Read **What happens** and **Recorded as** (the asker’s option words that get recorded for each button), then use the button named for the act. **Exact call and instructions** shows the complete call when it folds. Commands and calls Orbit cannot summarize stay visible. |
 | A host that must sign in | Run the command the card shows on that host, then **Check again**. |
 
 Other entries link to where they are settled. “Nothing needs you” appears only over a complete read. If a host or workspace could not be read whole, the gaps are named above the list with **Read it again**. After a failed read the page keeps the last entries, with nothing to press.

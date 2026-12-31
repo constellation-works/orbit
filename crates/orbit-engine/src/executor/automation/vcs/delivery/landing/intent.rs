@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::observe::{adopt_base_update, observe_candidate, pin_for, resolve_landing_ref};
-use super::record::{complete, describe, record, stop, stop_pr};
+use super::record::{complete, describe, record};
 use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
@@ -87,8 +87,7 @@ impl LandingView {
 /// Returns the completion outcome when the external state proves the candidate
 /// merged; `None` means the intent is resolved as *not* merged and this run may
 /// attempt a fresh, fully rechecked landing. A merged pull request with a
-/// different identity resolves the external uncertainty before recording Stop;
-/// resolving an intent is not proof that the authorized candidate landed.
+/// different identity leaves the intent unresolved for operator reconciliation.
 pub(super) fn reconcile_intent<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,
@@ -97,18 +96,9 @@ pub(super) fn reconcile_intent<H: RunLifecycle + ReviewGate + HostEnvironment + 
     preflight: Option<&PreflightBubblewrap>,
 ) -> Result<Option<Value>, OrbitError> {
     let candidate = &context.candidate;
-    let mut delivery_error = None;
-    let mut refusal_observation = None;
     let (merged, evidence) = match &candidate.delivery {
         HandoffDelivery::PullRequest { number } => {
             let status = read_pr_status(host, &context.workspace_path, &number.to_string())?;
-            refusal_observation = Some(json!({
-                "pr":diagnostics::status(&status), "status_observations":1,
-                "status_history_truncated":false,
-                "required_checks":{"state":"not_collected"},
-                "unreported_wait":{"state":"not_collected"},
-                "classification":diagnostics::text(&describe(&classify_pr_state(&status))),
-            }));
             match classify_pr_state(&status) {
                 PrMergeState::Merged => {
                     let mut pin = pin_for(candidate);
@@ -118,47 +108,37 @@ pub(super) fn reconcile_intent<H: RunLifecycle + ReviewGate + HostEnvironment + 
                         context,
                         &status,
                     );
-                    let evidence = match pin.ensure_delivered(&status, &number.to_string()) {
-                        // The owner records a partial owed to this evidence met
-                        // when the completion write lands, as the ordinary
-                        // route does. Required checks are read fresh and count
-                        // only when they passed on the landed head.
-                        Ok(delivered) => {
-                            let preflight = preflight.cloned().or_else(|| {
-                                intent_preflight_bubblewrap(
-                                    host,
-                                    &context.task_id,
-                                    intent_id,
-                                    delivered.pr_number(),
-                                    delivered.head_sha(),
-                                )
-                            });
-                            json!({
-                                "reconciled": "pull_request_merged",
-                                "pull_request": number,
-                                "delivery": delivered.as_json(),
-                                (POST_HANDOFF_EVIDENCE_FIELD): landed_pull_request_evidence(
-                                    host,
-                                    &read_view(host),
-                                    &context.workspace_path,
-                                    &delivered,
-                                    std::slice::from_ref(&context.task_id),
-                                    preflight.as_ref(),
-                                ),
-                            })
-                        }
-                        Err(error) => {
-                            let evidence = json!({
-                                "reconciled": "pull_request_merged",
-                                "pull_request": number,
-                                "provider_state": diagnostics::status(&status),
-                                "delivery_error": diagnostics::reason(&error.to_string()),
-                            });
-                            delivery_error = Some(error);
-                            evidence
-                        }
-                    };
-                    (true, evidence)
+                    let delivered = pin.ensure_delivered(&status, &number.to_string())?;
+                    let preflight = preflight.cloned().or_else(|| {
+                        intent_preflight_bubblewrap(
+                            host,
+                            &context.task_id,
+                            intent_id,
+                            delivered.pr_number(),
+                            delivered.head_sha(),
+                        )
+                    });
+                    (
+                        true,
+                        json!({
+                            "reconciled": "pull_request_merged",
+                            "pull_request": number,
+                            "delivery": delivered.as_json(),
+                            (POST_HANDOFF_EVIDENCE_FIELD): landed_pull_request_evidence(
+                                host,
+                                &read_view(host),
+                                &context.workspace_path,
+                                &delivered,
+                                std::slice::from_ref(&context.task_id),
+                                preflight.as_ref(),
+                            ),
+                        }),
+                    )
+                }
+                PrMergeState::Contradictory(reason) => {
+                    return Err(OrbitError::Execution(format!(
+                        "handoff_land: pull request #{number} reports contradictory merge state ({reason}); the merge intent remains unresolved"
+                    )));
                 }
                 other => (
                     false,
@@ -204,9 +184,9 @@ pub(super) fn reconcile_intent<H: RunLifecycle + ReviewGate + HostEnvironment + 
         }
     };
 
-    // Resolving records what was read, not an authority decision, so it needs
-    // no candidate observation — and clearing the uncertainty first is what
-    // lets a stop or a fresh attempt happen at all.
+    let observed = merged
+        .then(|| observe_candidate(&host.run_settings().execution.delivery, context, None, view))
+        .transpose()?;
     record(
         host,
         context,
@@ -217,25 +197,7 @@ pub(super) fn reconcile_intent<H: RunLifecycle + ReviewGate + HostEnvironment + 
         None,
         &evidence,
     )?;
-    if let Some(error) = delivery_error {
-        return Err(stop_pr(
-            host,
-            context,
-            refusal_observation.as_ref().unwrap_or(&Value::Null),
-            false,
-            &error.to_string(),
-        )?);
-    }
-    if !merged {
-        return Ok(None);
-    }
-    let observed = observe_candidate(&host.run_settings().execution.delivery, context, None, view)
-        .map_err(|error| {
-            if let Some(observation) = &refusal_observation {
-                stop_pr(host, context, observation, false, &error.to_string()).unwrap_or(error)
-            } else {
-                stop(host, context, &error.to_string()).unwrap_or(error)
-            }
-        })?;
-    Ok(Some(complete(host, context, observed, &evidence)?))
+    observed
+        .map(|observed| complete(host, context, observed, &evidence))
+        .transpose()
 }

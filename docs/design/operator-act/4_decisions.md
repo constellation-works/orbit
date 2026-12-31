@@ -74,6 +74,12 @@ dashboard, the command line, mail and a council's brief.
 - Cost: for a tool without a preview, and for every command line, the card is the raw call. The
   approver must read it.
 
+On December 30, 2026, the operator chose “A, summary card.” The summary leads
+with Orbit’s effect and undo guidance. Why is quoted, attributed and marked
+unchecked. The exact call and the raiser’s full instructions can fold only when
+Orbit supplied a complete preview. A command line and any call without that
+preview stay open. Approval still binds the exact stored call and digest.
+
 ## Act approval has its own table
 
 **Recorded:** 2026-12-10 · [ORB-34865]

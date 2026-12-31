@@ -19,7 +19,8 @@ use crate::executor::automation::vcs::delivery::landing::observe::{
     ensure_no_earlier_merged_pr, observe_candidate,
 };
 use crate::executor::automation::vcs::delivery::landing::record::{
-    behind_base, complete, delivered_elsewhere_hold, hold_pr, record, refuse_pr, standing_hold_stop,
+    behind_base, complete, delivered_elsewhere_decision_stop, hold_pr, record, refuse_pr,
+    standing_hold_stop,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
     completion_budget_expired, hold_forge_unavailable, quota_failure, transport_failure,
@@ -45,6 +46,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         diagnose: bool,
     ) -> Result<RefreshStep, OrbitError> {
         let context = self.context;
+        // Updating the branch would create an unapproved version.
+        if context.approved_hold.is_some() {
+            return Ok(RefreshStep::None);
+        }
         let record_update = |answered: bool| {
             if answered {
                 context.record_answered_write();
@@ -312,7 +317,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             Err(error) => return Err(self.stop(false, &error.to_string())?),
         };
         if self.intent.is_none()
-            && let Some(held) = delivered_elsewhere_hold(host, context, self.run_id)?
+            && let Some(held) = delivered_elsewhere_decision_stop(host, context)?
         {
             return Err(held);
         }
@@ -470,6 +475,17 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         // only the head sha: a retarget, advance or policy change in the
         // seconds between this read and the merge request below is not
         // detected, and that window is accepted.
+        if context.approved_hold.is_some()
+            && !self.unreported.merge_base().is_some_and(|base| {
+                base.matches_base(&candidate.landing_branch, &candidate.base.commit)
+            })
+        {
+            return Err(self.hold(
+                false,
+                DeliveryRefusal::EvidenceStale,
+                "the pull request base no longer matches the approved version",
+            )?);
+        }
         if let Err(refusal) = confirm_merge_base(
             &read_view(host),
             &self.workspace,
@@ -530,6 +546,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         if let Some(held) = standing_hold_stop(host, context, "before merging")? {
             return Err(held);
         }
+        self.recheck_completion_hold()?;
         let send_merge = merger(host)?;
         record(
             host,

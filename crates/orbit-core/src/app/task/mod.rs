@@ -173,9 +173,9 @@ pub(crate) use decision::{
 pub(crate) use decision::{ActRaiser, live_allowed_line};
 pub(crate) use decision::{
     DecisionHistoryMatches, DecisionRaiseInput, TaskDecisionRecheck,
-    archive_ended_act_request_holders, decision_holder_params, decision_human_crew,
-    decision_request_json, is_plugin_decision_holder, recheck_task_decision_requests,
-    resident_triage_refusal,
+    archive_ended_act_request_holders, attention_act_summary, decision_holder_params,
+    decision_human_crew, decision_request_json, is_plugin_decision_holder,
+    recheck_task_decision_requests, resident_triage_refusal,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::{
@@ -226,6 +226,11 @@ pub(crate) use escalation_triage_step::{
     record_pilot_warning_triage,
 };
 pub(crate) use external_merge::{
+    LINKABLE_STATUSES, ObservedManualDelivery, ensure_link_update_keeps_its_terms,
+    is_operator_link, linked_delivery_head, links_a_delivery, managed_delivery,
+    manual_delivery_link_entry, observe_manual_delivery, operator_approved,
+};
+pub(crate) use external_merge::{
     LandingStops, PullRequestMerge, PullRequestMergeAttribution, STALLED_REVIEW_AFTER,
     audited_delivery_refreshes, audited_forge_merge, audited_private_vcs_merge,
     clear_delivery_merge, confirm_forge_merge_base, current_merge_settlement_refusal,
@@ -244,11 +249,9 @@ pub(crate) use external_merge::{
     ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
 };
 pub(crate) use external_merge::{
-    ObservedManualDelivery, ensure_link_update_keeps_its_terms, is_operator_link,
-    linked_delivery_head, links_a_delivery, managed_delivery, manual_delivery_link_entry,
-    observe_manual_delivery, operator_approved,
+    check_verified_close, close_owner_merged_handoff, offer_completion_wait,
+    pending_operator_merge, verify_owner_handoff_merge,
 };
-pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use final_recovery::{
@@ -668,7 +671,8 @@ pub use provider_limit::{provider_limits_view, short_time};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use records::search_index_checkpoint::{
-    with_search_clock_probe_checkpoint, with_search_index_write_checkpoint,
+    with_search_clock_probe_checkpoint, with_search_fields_read_checkpoint,
+    with_search_index_write_checkpoint, with_search_row_read_checkpoint,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

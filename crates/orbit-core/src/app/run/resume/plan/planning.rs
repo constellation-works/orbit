@@ -435,6 +435,7 @@ fn plan_resume(
         source,
         input,
         attempt,
+        first_retry_only: false,
         resume_state,
         lineage,
         ancestors,

@@ -488,6 +488,7 @@ struct ForgeState {
     log_timeouts: HashMap<u64, u64>,
     after_rerun: Option<FakeJob>,
     rerun_replies: VecDeque<Result<(), String>>,
+    fail_second_rerun_history: bool,
     rerun_plan_error: Option<&'static str>,
     queued_rerun: bool,
     after_update: Option<FakeJob>,
@@ -537,6 +538,8 @@ struct FakeForge {
     updates: Mutex<Vec<HandoffLandingUpdate>>,
     history: Mutex<Vec<TaskHistoryEntry>>,
     fail_stop: Mutex<bool>,
+    rules: Vec<orbit_types::workflow::CompletionHoldRule>,
+    extra_tag: Arc<AtomicUsize>,
     ci_retry_policy: CiInfrastructureRetryPolicy,
 }
 
@@ -559,6 +562,8 @@ impl FakeForge {
             updates: Mutex::default(),
             history: Mutex::default(),
             fail_stop: Mutex::default(),
+            rules: vec![],
+            extra_tag: Arc::default(),
             ci_retry_policy: Default::default(),
         }
     }
@@ -1076,6 +1081,7 @@ impl_test_host! {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
                 execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                completion_hold_rules: self.rules.clone(),
                 pr_config: PrConfig {
                     ci_infrastructure_retry: self.ci_retry_policy,
                     ..Default::default()
@@ -1093,7 +1099,15 @@ impl_test_host! {
             if state.task_unreadable {
                 return Err(OrbitError::Store("task record is damaged".into()));
             }
-            Ok(held_fixture::task(id, state.held))
+            let mut task = held_fixture::task(id, state.held);
+            if !self.rules.is_empty() {
+                task.complexity = Some(orbit_types::task::TaskComplexity::Hard);
+                task.tags.push("security".into());
+                if self.extra_tag.load(Ordering::SeqCst) > 0 {
+                    task.tags.push("late".into());
+                }
+            }
+            Ok(task)
         }
 
         fn apply_task_automation_update(
@@ -1130,6 +1144,27 @@ impl_test_host! {
                 h.push(plan.reservation_entry(ts));
             }
             Ok(d)
+        }
+
+        fn claim_ci_rerun_second_send(
+            &self,
+            _: &[String],
+            _: Option<&str>,
+            plan: &CiRerunPlan,
+            now_ms: u64,
+        ) -> Result<bool, OrbitError> {
+            let mut history = self.history.lock().unwrap();
+            if !orbit_types::workflow::ci_rerun_second_send_available(&history, plan) {
+                return Ok(false);
+            }
+            let at = chrono::DateTime::from_timestamp_millis(now_ms as i64).unwrap();
+            let note = orbit_types::workflow::ci_rerun_second_send_note(plan).unwrap();
+            history.push(
+                TaskHistoryEntry::new(
+                    at, "owner", orbit_types::workflow::CI_CHECK_RERUN_SECOND_SEND_EVENT,
+                ).with_note(Some(note)),
+            );
+            Ok(true)
         }
 
         fn admit_handoff_base_update(
@@ -1184,6 +1219,16 @@ impl_test_host! {
             Ok(())
         }
 
+        fn record_handoff_landing_completion_hold(
+            &self,
+            _: &str,
+            entry: &TaskHistoryEntry,
+            _: &str,
+        ) -> Result<(), OrbitError> {
+            self.push_history(entry.clone());
+            Ok(())
+        }
+
         fn record_handoff_landing_wait(&self, _: &str, reason: &str) -> Result<(), OrbitError> {
             let row = history_row("owner", LANDING_WAITING_FOR_BASE_EVENT, Some(reason.into()));
             self.push_history(row);
@@ -1210,6 +1255,12 @@ impl_test_host! {
             if id != self.context.handoff_id || !allowed {
                 let msg = "current handoff claim does not authorize this history event";
                 return Err(OrbitError::InvalidInput(msg.into()));
+            }
+            if ev == "ci_check_rerun_send_failed"
+                && serde_json::from_str::<Value>(note).unwrap()["attempt"] == 2
+                && std::mem::take(&mut self.state.lock().unwrap().fail_second_rerun_history)
+            {
+                return Err(OrbitError::Execution("simulated crash before history write".into()));
             }
             self.push_history(history_row("system", ev, Some(note.into())));
             Ok(())
@@ -1415,6 +1466,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
             automatic_repair_spent: false,
             automatic_retries_spent: false,
             operator_approved: false,
+            approved_hold: None,
             owner_distributed_completion_done: false,
             earlier_recorded_pull_requests: Vec::new(),
         },
@@ -2125,14 +2177,14 @@ fn an_already_landed_landing_holds_when_its_evidence_went_stale() {
     assert_eq!(host.stops.lock().unwrap().len(), 1);
 }
 
-fn a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts() {
+fn a_mismatched_merged_pr_keeps_the_intent_open() {
     let secret = format!("ghp_{}", "a".repeat(36));
     let rows = [
-        ("headRefName", "another-branch", "head_branch"),
-        ("baseRefName", "another-base", "base_branch"),
-        ("headRefOid", "another-commit", "head"),
+        ("headRefName", "another-branch"),
+        ("baseRefName", "another-base"),
+        ("headRefOid", "another-commit"),
     ];
-    for (field, repl, obs_field) in rows {
+    for (field, repl) in rows {
         let sandbox = tempdir().unwrap();
         let mut ctx = pr_context(sandbox.path());
         let id = "handoff-1:42".to_string();
@@ -2145,48 +2197,16 @@ fn a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts() {
             status,
         };
 
-        let err = land(&host).expect_err("a foreign merged identity cannot complete the handoff");
-        let updates = host.updates.lock().unwrap().clone();
-        assert_eq!(updates.len(), 2, "{field}: resolved intent and Stop");
-        assert_eq!(
-            updates[0].step,
-            ResolveIntent {
-                intent_id: id,
-                merged: true
-            },
-            "{field}"
-        );
-        assert_eq!(updates[1].step, STOP, "{field}: stale evidence");
-        let stopped: Value = serde_json::from_str(&updates[1].evidence).unwrap();
-        let obs = &stopped["observation"];
-        assert_eq!(stopped["kind"], "owner_landing_refusal");
-        assert_eq!(obs["required_checks"]["state"], "not_collected");
-        assert!(updates[1].observed.is_none());
-        let reason = stopped["reason"]["value"].as_str().unwrap();
-        assert_contains(reason, &["delivery_evidence_stale", field, repl], field);
-        let exp_msg = format!("handoff_land: {reason}");
-        assert!(matches!(err, OrbitError::Execution(ref m) if m == &exp_msg));
-        let rec: Value = serde_json::from_str(&updates[0].evidence).unwrap();
-        assert_eq!(rec["reconciled"], "pull_request_merged");
-        assert_eq!(rec["pull_request"], 42);
-        assert_eq!(rec["delivery_error"]["value"], reason);
-        assert_eq!(rec["provider_state"][obs_field]["value"], repl, "{field}");
-        assert_eq!(obs["pr"][obs_field]["value"], repl);
-        for u in &updates {
-            assert!(!u.evidence.contains("futureField") && !u.evidence.contains(&secret));
+        for _ in 0..2 {
+            let error = land(&host)
+                .expect_err("a foreign merged identity cannot complete the handoff")
+                .to_string();
+            assert_contains(&error, &["delivery_evidence_stale", field, repl], field);
+            assert!(!error.contains(&secret));
+            assert!(host.updates.lock().unwrap().is_empty());
+            let current = ReviewGate::handoff_landing_context(&host, "handoff-1").unwrap();
+            assert_eq!(current.unresolved_merge_intent.as_ref(), Some(&id));
         }
-        let ctx_now = ReviewGate::handoff_landing_context(&host, "handoff-1").unwrap();
-        assert!(ctx_now.unresolved_merge_intent.is_none());
-
-        let retry = land(&host).expect_err("a later attempt sees the settled Stop");
-        assert!(
-            matches!(retry, OrbitError::InvalidInput(ref m) if m == "landing attempt is already settled")
-        );
-        assert_eq!(
-            *host.updates.lock().unwrap(),
-            updates,
-            "retry retains Stop evidence"
-        );
     }
 }
 
@@ -2397,6 +2417,111 @@ fn unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets() {
     let (err, waits) = drive(vec![running.clone(), running, queued], 180);
     assert_contains(&err, &["within 180s"], "reset budget");
     assert_eq!(waits, [30, 60, 30, 60]);
+}
+
+fn approval_consumes_one_match_even_when_checks_wait() {
+    use orbit_types::workflow::CompletionHoldField::{ComplexityAtLeast, Paths, Tags, Types};
+    use orbit_types::workflow::{CompletionHold, current_completion_hold};
+    for (field, pattern, matched, rule, second, other) in [
+        (
+            Paths,
+            "*.txt",
+            "work.txt",
+            json!({"paths":["*.txt"]}),
+            json!({"paths":["work.txt"]}),
+            Paths,
+        ),
+        (
+            ComplexityAtLeast,
+            "medium",
+            "hard",
+            json!({"complexity_at_least":"medium"}),
+            json!({"types":["bug"]}),
+            Types,
+        ),
+        (
+            Types,
+            "bug",
+            "bug",
+            json!({"types":["bug"]}),
+            json!({"tags":["security"]}),
+            Tags,
+        ),
+        (
+            Tags,
+            "security",
+            "security",
+            json!({"tags":["security"]}),
+            json!({"tags":["late"]}),
+            Tags,
+        ),
+    ] {
+        for separate in [true, false] {
+            let (_sb, mut forge, _) = pending_forge(
+                vec![blocked_aggregate(), json!({"mergeStateStatus":"CLEAN"})],
+                |h| {
+                    vec![
+                        pending_policy(h, "QUEUED", true),
+                        pending_policy(h, "COMPLETED", true),
+                    ]
+                },
+            );
+            let base = forge.context.candidate.base.commit.clone();
+            forge.with_state(|state| {
+                let last = state.policies.back().unwrap().clone();
+                state.policies.push_back(last);
+                for policy in &mut state.policies {
+                    policy["pull_request"]["baseRef"] = json!({"target":{"oid":base}});
+                }
+            });
+            forge.context.owner_distributed_completion_done = true;
+            forge.context.approved_hold = Some(CompletionHold {
+                rule: "first".into(),
+                field,
+                pattern: pattern.into(),
+                matched: matched.into(),
+                matched_task_id: None,
+                run_id: "previous".into(),
+            });
+            let mut first = rule.clone();
+            first["name"] = json!("first");
+            let mut next = second.clone();
+            if separate {
+                next["name"] = json!("second");
+                forge.rules = serde_json::from_value(json!([first, next])).unwrap();
+            } else {
+                for (key, value) in next.as_object().unwrap() {
+                    if let Some(values) = first[key].as_array_mut() {
+                        values.extend(value.as_array().unwrap().clone());
+                    } else {
+                        first[key] = value.clone();
+                    }
+                }
+                forge.rules = serde_json::from_value(json!([first])).unwrap();
+            }
+            let late = forge.extra_tag.clone();
+            let (result, waited) = land_with_logical_clock(&forge, 15, 5, move |_| {
+                late.store(1, Ordering::SeqCst);
+            });
+            let err = result.unwrap_err();
+            if field == Tags {
+                assert!(waited > 0, "{err}");
+            }
+            let history = forge.history.lock().unwrap();
+            let held = current_completion_hold(TaskStatus::Review, &history)
+                .unwrap_or_else(|| panic!("{field:?} {err}"));
+            assert_eq!(held.rule, if separate { "second" } else { "first" });
+            assert_eq!(held.field, other);
+            assert_ne!(held.pattern, pattern);
+            assert!(
+                !forge
+                    .steps()
+                    .iter()
+                    .any(|step| matches!(step, PublishIntent { .. }))
+            );
+            forge.assert_sent("pr.merge", 0, "held");
+        }
+    }
 }
 
 fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
@@ -3020,6 +3145,9 @@ fn untouched_failure_reruns_once_after_fresh_base_pass() {
                     "waiting for a requested CI rerun after 45s",
                     "CI retry was reserved",
                     "observing without resending",
+                    "GitHub",
+                    "start the failed jobs again",
+                    "then retry the landing",
                 ],
                 _ => &["classified `candidate`", "returns the task to the backlog"],
             };
@@ -4151,7 +4279,7 @@ scenario_family! {
         a_local_candidate_landing_names_its_task_before_the_branch_moves,
         owner_local_landing_refuses_and_preserves_cache_shaped_work,
         a_candidate_that_cannot_fast_forward_records_no_landing_intent,
-        a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts,
+        a_mismatched_merged_pr_keeps_the_intent_open,
         an_already_landed_landing_holds_when_its_evidence_went_stale,
 }
 
@@ -4171,6 +4299,7 @@ scenario_family! {
 scenario_family! {
     handoff_landing_contracts_3:
         unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets,
+        approval_consumes_one_match_even_when_checks_wait,
         owner_landing_waits_for_exact_required_checks_before_one_verified_merge,
         owner_landing_waits_out_pending_only_block_before_checks_pass,
         owner_landing_waits_for_required_checks_the_head_has_not_reported,
@@ -5951,7 +6080,7 @@ fn an_unattributed_classification_failed_rerun_recovers_under_same_reservation()
                 "run 1",
                 "attempt 1",
                 "unknown outcome",
-                "before retrying",
+                "then retry the landing",
                 "may have started",
                 "next step",
                 "gh run rerun second failure",
@@ -6130,6 +6259,62 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
         assert_recorded_failure(&forge, &[1, 2], label);
     }
 
+    // The provider adapter can refuse before running gh. The recorded errors
+    // must never be described as two requests known to have been sent.
+    {
+        let label = "pre_send_refusals";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies
+                .push_back(Err("CI retry authorization changed before send".into()));
+            s.rerun_replies
+                .push_back(Err("CI retry authorization changed before send".into()));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let (outcome, _) = land_with_logical_clock(&forge, 300, 15, |_| {});
+        outcome.expect_err(label);
+        let reason = forge.stop_reason();
+        assert_contains(
+            &reason,
+            &["attempts to send", "refusal may have prevented a request"],
+            label,
+        );
+        assert!(!reason.contains("after 2 requests"), "{reason}");
+    }
+
+    // A process loss after the second call but before its outcome is durable
+    // must leave the pre-send claim in place across a new landing.
+    {
+        let label = "crash_after_second_send";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.fail_second_rerun_history = true;
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let (first, _) = land_with_logical_clock(&forge, 300, 15, |_| {});
+        first.expect_err(label);
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        assert_eq!(forge.history_count("ci_check_rerun_send_failed"), 1);
+        assert_eq!(forge.history_count("ci_check_rerun_second_send"), 1);
+        let (resumed, _) = land_with_logical_clock(&forge, 300, 15, |_| {});
+        resumed.expect_err(label);
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        assert_contains(
+            &forge.stop_reason(),
+            &[
+                "unknown outcome",
+                "GitHub",
+                "start the failed jobs again",
+                "then retry the landing",
+            ],
+            label,
+        );
+    }
+
     // Two unanswered requests remain unknown after the observation window.
     {
         let label = "two_failed_rerun_requests_stop_unknown_after_observation";
@@ -6172,7 +6357,7 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
                 "run 1",
                 "attempt 1",
                 "unknown outcome",
-                "before retrying",
+                "then retry the landing",
                 "may have started",
                 "next step",
                 "gh run rerun second failure",
@@ -6191,5 +6376,16 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
             !err.to_string().to_ascii_lowercase().contains("base"),
             "{label}: error must not mention the base: {err}"
         );
+        // Follow the operator guidance: GitHub starts a new attempt, which
+        // passes before the landing is retried.
+        forge.with_state(|s| {
+            let mut manually_rerun = passed(1, 12);
+            manually_rerun.run_attempt = 2;
+            manually_rerun.event = "pull_request";
+            s.job_times.insert(12, (at("14:02"), at("14:03")));
+            s.jobs.insert(head.clone(), manually_rerun);
+        });
+        assert_landed(land_now(&forge), "manual GitHub rerun then retry landing");
+        forge.assert_sent("ci.rerun_failed", 2, label);
     }
 }

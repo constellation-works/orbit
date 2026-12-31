@@ -1,7 +1,7 @@
 //! Regression for diagnostic prose overflowing a real terminal.
 
 use super::table_rendering::run_cli_on_terminal_at_width;
-use crate::task_workspace::{TaskSeed, TestWorkspace};
+use crate::task_workspace::{PAST_TIMESTAMP, TaskSeed, TestWorkspace};
 
 /// `orbit.common.fs.file_lock` warns only when a file lock wait or hold crosses
 /// its threshold, which runner I/O stalls can trigger in one child and not its
@@ -9,6 +9,85 @@ use crate::task_workspace::{TaskSeed, TestWorkspace};
 /// silenced for their children. Every other warning stays enabled, as in a
 /// normal CLI run.
 const CHILD_LOG_FILTER: &str = "warn,orbit.common.fs.file_lock=off";
+
+/// Formatted form of [`PAST_TIMESTAMP`] from `short_utc` (always cross-year).
+const PAST_SHORT_UTC: &str = "2020-03-04 05:06";
+
+/// Formats `raw` (RFC 3339 UTC) using the same rules as CLI `short_utc_str_at`.
+fn short_utc_str_at(raw: &str, now: chrono::DateTime<chrono::Utc>) -> String {
+    use chrono::Datelike;
+    let at = chrono::DateTime::parse_from_rfc3339(raw)
+        .expect("RFC 3339 timestamp")
+        .with_timezone(&chrono::Utc);
+    if at.date_naive() == now.date_naive() {
+        at.format("%H:%M").to_string()
+    } else if at.year() == now.year() {
+        at.format("%m-%d %H:%M").to_string()
+    } else {
+        at.format("%Y-%m-%d %H:%M").to_string()
+    }
+}
+
+/// Checks that `routine show`'s dynamic `Next due:` line shows one of `dues`
+/// formatted at either endpoint of `[before, after]`, then replaces only that
+/// timestamp value with `<NEXT_DUE>` so the rest of the output stays compared
+/// byte for byte across UTC midnight. `dues` are the `next_due` values of the
+/// `--json` reads taken around the render. An empty `dues` means no routine
+/// `next_due`, so the text is returned unchanged.
+fn check_and_mark_routine_next_due(
+    text: &str,
+    dues: &[String],
+    before: chrono::DateTime<chrono::Utc>,
+    after: chrono::DateTime<chrono::Utc>,
+    context: &str,
+) -> String {
+    if dues.is_empty() {
+        return text.to_owned();
+    }
+    let expected: Vec<String> = dues
+        .iter()
+        .flat_map(|raw| [short_utc_str_at(raw, before), short_utc_str_at(raw, after)])
+        .collect();
+    let mut found = false;
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let (stripped, nl) = match line.strip_suffix('\n') {
+            Some(rest) => (rest, "\n"),
+            None => (line, ""),
+        };
+        if let Some(value) = stripped.strip_prefix("Next due: ") {
+            assert!(
+                expected.iter().any(|candidate| candidate == value),
+                "{context}: Next due {value:?} not in {expected:?}"
+            );
+            found = true;
+            out.push_str(&format!("Next due: <NEXT_DUE>{nl}"));
+        } else {
+            out.push_str(line);
+        }
+    }
+    assert!(found, "{context}: missing `Next due:` line:\n{text}");
+    out
+}
+
+/// Checks a routine's `--json` text: its `next_due` must be one of `dues`, and
+/// it is rewritten to `dues[0]`, the value of the first read, so the rest of the
+/// document still compares byte for byte. An empty `dues` leaves it unchanged.
+fn normalize_json_next_due(text: &str, dues: &[String], context: &str) -> String {
+    if dues.is_empty() {
+        return text.to_owned();
+    }
+    let doc: serde_json::Value = serde_json::from_str(text)
+        .unwrap_or_else(|err| panic!("{context}: not JSON ({err}):\n{text}"));
+    let Some(due) = doc["next_due"].as_str() else {
+        return text.to_owned();
+    };
+    assert!(
+        dues.iter().any(|candidate| candidate == due),
+        "{context}: next_due {due:?} not in {dues:?}"
+    );
+    text.replace(&format!("\"{due}\""), &format!("\"{}\"", dues[0]))
+}
 
 /// A fixture whose children run with [`CHILD_LOG_FILTER`], piped and PTY alike.
 fn diagnostic_workspace(name: &str) -> TestWorkspace {
@@ -46,8 +125,15 @@ fn task_description_keeps_fitting_tokens_and_wide_graphemes() {
         seed.description = description.into();
         let seeded = workspace.seed_tasks(&[seed]).remove(0);
         let id = seeded["id"].as_str().unwrap();
+        workspace.pin_task_timestamps(id, PAST_TIMESTAMP);
         let show = ["task", "show", id];
         let piped = workspace.run(&show, "piped task");
+        let piped_text = String::from_utf8_lossy(&piped.stdout);
+        assert!(
+            piped_text.contains(&format!("Created: {PAST_SHORT_UTC}"))
+                && piped_text.contains(&format!("Updated: {PAST_SHORT_UTC}")),
+            "task description fixture timestamps must be pinned to a past year:\n{piped_text}"
+        );
         let json = workspace.run(&["task", "show", id, "--json"], "JSON task");
         let terminal = run_cli_on_terminal_at_width(&workspace, &show, width);
         let text = String::from_utf8(terminal.stdout)
@@ -158,12 +244,62 @@ fn routine_and_auto_task_show_prose_wrap_on_terminals_and_preserve_other_modes()
         ["routine", "show", "prose-wrap"],
         ["auto-task", "show", "code-review"],
     ] {
-        let piped = workspace.run(&args, "piped detail");
+        let json_args = [args.as_slice(), &["--json"][..]].concat();
         let plain_args = [args.as_slice(), &["--format", "plain"][..]].concat();
+        let context = |label: &str| format!("{} {label}", args.join(" "));
+
+        // Every render below falls between two `--json` reads. A cron slot can pass
+        // in that span, so a routine's `Next due:` may show the slot from either read.
+        let window_start = chrono::Utc::now();
+        let json = workspace.run(&json_args, "JSON detail");
+        let piped = workspace.run(&args, "piped detail");
         let plain = workspace.run(&plain_args, "plain detail");
+        let terminals: Vec<_> = ["60", "80", "120"]
+            .into_iter()
+            .map(|width| {
+                (
+                    width,
+                    run_cli_on_terminal_at_width(&workspace, &args, width),
+                    run_cli_on_terminal_at_width(&workspace, &plain_args, width),
+                    run_cli_on_terminal_at_width(&workspace, &json_args, width),
+                )
+            })
+            .collect();
+        let json_after = workspace.run(&json_args, "JSON detail after");
+        let window_end = chrono::Utc::now();
+
+        let dues: Vec<String> = if args[0] == "routine" {
+            let due_of = |out: &std::process::Output| -> Option<String> {
+                let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+                doc["next_due"].as_str().map(str::to_owned)
+            };
+            let mut dues: Vec<String> = [due_of(&json), due_of(&json_after)]
+                .into_iter()
+                .flatten()
+                .collect();
+            dues.dedup();
+            dues
+        } else {
+            Vec::new()
+        };
+
+        let piped_checked = check_and_mark_routine_next_due(
+            &String::from_utf8_lossy(&piped.stdout),
+            &dues,
+            window_start,
+            window_end,
+            &context("piped"),
+        );
+        let plain_checked = check_and_mark_routine_next_due(
+            &String::from_utf8_lossy(&plain.stdout),
+            &dues,
+            window_start,
+            window_end,
+            &context("plain"),
+        );
         assert_eq!(
-            plain.stdout,
-            piped.stdout,
+            plain_checked,
+            piped_checked,
             "{} plain stdout",
             args.join(" ")
         );
@@ -174,10 +310,7 @@ fn routine_and_auto_task_show_prose_wrap_on_terminals_and_preserve_other_modes()
             args.join(" ")
         );
 
-        let json_args = [args.as_slice(), &["--json"][..]].concat();
-        let json = workspace.run(&json_args, "JSON detail");
-        for width in ["60", "80", "120"] {
-            let terminal = run_cli_on_terminal_at_width(&workspace, &args, width);
+        for (width, terminal, terminal_plain, terminal_json) in terminals {
             let raw = String::from_utf8(terminal.stdout).expect("terminal output is UTF-8");
             let output = ansi.replace_all(&raw, "").replace("\r\n", "\n");
             let limit = width.parse::<usize>().expect("terminal width");
@@ -190,8 +323,14 @@ fn routine_and_auto_task_show_prose_wrap_on_terminals_and_preserve_other_modes()
                 );
             }
 
-            let piped_text = String::from_utf8_lossy(&piped.stdout);
-            assert_words_preserved(&output, &piped_text, limit, &args.join(" "));
+            let output_checked = check_and_mark_routine_next_due(
+                &output,
+                &dues,
+                window_start,
+                window_end,
+                &context(&format!("terminal at {width}")),
+            );
+            assert_words_preserved(&output_checked, &piped_checked, limit, &args.join(" "));
 
             if args[0] == "routine" {
                 let start = lines
@@ -227,26 +366,111 @@ fn routine_and_auto_task_show_prose_wrap_on_terminals_and_preserve_other_modes()
                 }
             }
 
-            let terminal_plain = run_cli_on_terminal_at_width(&workspace, &plain_args, width);
-            assert_eq!(
-                String::from_utf8(terminal_plain.stdout)
-                    .expect("plain terminal output is UTF-8")
-                    .replace("\r\n", "\n")
-                    .as_bytes(),
-                piped.stdout
+            let tp_text = String::from_utf8(terminal_plain.stdout)
+                .expect("plain terminal output is UTF-8")
+                .replace("\r\n", "\n");
+            let tp_checked = check_and_mark_routine_next_due(
+                &tp_text,
+                &dues,
+                window_start,
+                window_end,
+                &context(&format!("terminal plain at {width}")),
             );
+            assert_eq!(tp_checked, piped_checked);
             assert_eq!(terminal_plain.stderr, piped.stderr);
-            let terminal_json = run_cli_on_terminal_at_width(&workspace, &json_args, width);
-            assert_eq!(
-                String::from_utf8(terminal_json.stdout)
-                    .expect("JSON terminal output is UTF-8")
-                    .replace("\r\n", "\n")
-                    .as_bytes(),
-                json.stdout
+
+            let terminal_json_text = String::from_utf8(terminal_json.stdout)
+                .expect("JSON terminal output is UTF-8")
+                .replace("\r\n", "\n");
+            let terminal_json_checked = normalize_json_next_due(
+                &terminal_json_text,
+                &dues,
+                &context(&format!("terminal JSON at {width}")),
             );
+            assert_eq!(terminal_json_checked.as_bytes(), json.stdout.as_slice());
             assert_eq!(terminal_json.stderr, json.stderr);
         }
     }
+}
+
+/// The `Next due:` check takes either `--json` read around the renders, so a slot
+/// that passes between them is accepted. Fixed instants keep this clock-free.
+#[test]
+fn routine_next_due_accepts_either_read_around_a_slot_crossing() {
+    let at = |raw: &str| {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .expect("RFC 3339 instant")
+            .with_timezone(&chrono::Utc)
+    };
+    let (before, after) = (at("2026-12-31T03:59:59Z"), at("2026-12-31T04:00:01Z"));
+    let dues = [
+        "2026-12-31T04:00:00+00:00".to_owned(),
+        "2027-01-01T04:00:00+00:00".to_owned(),
+    ];
+    for shown in ["04:00", "2027-01-01 04:00"] {
+        let text = format!("Routine: prose-wrap\nNext due: {shown}\nEnabled: no\n");
+        assert_eq!(
+            check_and_mark_routine_next_due(&text, &dues, before, after, "crossed"),
+            "Routine: prose-wrap\nNext due: <NEXT_DUE>\nEnabled: no\n"
+        );
+    }
+}
+
+/// A slot that neither read shows is still a failure, so the check does not
+/// accept any later value.
+#[test]
+#[should_panic(expected = "not in")]
+fn routine_next_due_rejects_a_slot_neither_read_showed() {
+    let at = |raw: &str| {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .expect("RFC 3339 instant")
+            .with_timezone(&chrono::Utc)
+    };
+    let (before, after) = (at("2026-12-31T03:00:00Z"), at("2026-12-31T03:00:02Z"));
+    let dues = ["2026-12-31T04:00:00+00:00".to_owned()];
+    check_and_mark_routine_next_due(
+        "Next due: 2027-01-01 04:00\n",
+        &dues,
+        before,
+        after,
+        "no crossing",
+    );
+}
+
+/// The `--json` check rewrites only a crossed `next_due` value. Every other byte
+/// stays in the comparison, so a different field still differs.
+#[test]
+fn routine_json_next_due_is_rewritten_and_other_fields_stay_compared() {
+    let dues = [
+        "2026-12-31T04:00:00+00:00".to_owned(),
+        "2027-01-01T04:00:00+00:00".to_owned(),
+    ];
+    let reference = r#"{"name":"prose-wrap","next_due":"2026-12-31T04:00:00+00:00"}"#;
+    let crossed = r#"{"name":"prose-wrap","next_due":"2027-01-01T04:00:00+00:00"}"#;
+    let renamed = r#"{"name":"other","next_due":"2027-01-01T04:00:00+00:00"}"#;
+    assert_eq!(
+        normalize_json_next_due(crossed, &dues, "crossed"),
+        reference
+    );
+    assert_ne!(
+        normalize_json_next_due(renamed, &dues, "renamed"),
+        reference
+    );
+}
+
+/// A `next_due` outside both reads fails, as a wrong slot always did.
+#[test]
+#[should_panic(expected = "not in")]
+fn routine_json_next_due_outside_both_reads_fails() {
+    let dues = [
+        "2026-12-31T04:00:00+00:00".to_owned(),
+        "2027-01-01T04:00:00+00:00".to_owned(),
+    ];
+    normalize_json_next_due(
+        r#"{"next_due":"2027-01-02T04:00:00+00:00"}"#,
+        &dues,
+        "wrong slot",
+    );
 }
 
 #[test]
@@ -355,6 +579,7 @@ fn task_show_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
         &["task", "update", &id, "--status", "backlog"],
         "queue task",
     );
+    workspace.pin_task_timestamps(&id, PAST_TIMESTAMP);
     let readiness = ["run", "readiness", id.as_str()];
     let readiness_pipe = workspace.run(&readiness, "piped readiness");
     let readiness_plain = workspace.run(
@@ -372,6 +597,12 @@ fn task_show_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
     let ansi = regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
     let piped = workspace.run(&show, "piped task show");
     let piped_stdout = String::from_utf8(piped.stdout).unwrap();
+    assert!(
+        piped_stdout.contains(&format!("Created: {PAST_SHORT_UTC}"))
+            && piped_stdout.contains(&format!("Updated: {PAST_SHORT_UTC}"))
+            && piped_stdout.contains(&format!("[{PAST_SHORT_UTC}]")),
+        "fixture timestamps must be pinned to a past year:\n{piped_stdout}"
+    );
     let piped_words = piped_stdout.split_whitespace().collect::<Vec<_>>();
     assert!(
         piped_stdout.lines().any(|line| line.chars().count() > 120),
@@ -506,8 +737,15 @@ fn task_show_history_rows_hang_under_their_text_on_terminals() {
         ],
         "update two fields",
     );
+    workspace.pin_task_timestamps(&id, PAST_TIMESTAMP);
     let show = ["task", "show", id.as_str()];
     let piped = String::from_utf8(workspace.run(&show, "piped task show").stdout).unwrap();
+    assert!(
+        piped.contains(&format!("Created: {PAST_SHORT_UTC}"))
+            && piped.contains(&format!("Updated: {PAST_SHORT_UTC}"))
+            && piped.contains(&format!("[{PAST_SHORT_UTC}]")),
+        "history hang fixture timestamps must be pinned to a past year:\n{piped}"
+    );
     let piped_row = piped
         .lines()
         .find(|line| line.starts_with("  [") && line.contains("task fields updated"))
@@ -659,9 +897,22 @@ fn failed_run_header_wraps_without_changing_plain_or_json_output() {
         }
     }
     assert!(changed > 0, "the disposable failed run has a recorded step");
+    database
+        .execute(
+            "UPDATE job_runs SET scheduled_at = ?1, created_at = ?1, started_at = ?1, finished_at = ?1 WHERE run_id = ?2",
+            rusqlite::params![PAST_TIMESTAMP, run_id],
+        )
+        .unwrap();
 
     let args = ["run", "show", run_id, "--no-reconcile"];
     let piped = workspace.run(&args, "piped failed-run summary");
+    assert!(
+        String::from_utf8_lossy(&piped.stdout).contains(&format!("Started: {PAST_SHORT_UTC}"))
+            && String::from_utf8_lossy(&piped.stdout)
+                .contains(&format!("Finished: {PAST_SHORT_UTC}")),
+        "failed run timestamps must be pinned to a past year:\n{}",
+        String::from_utf8_lossy(&piped.stdout)
+    );
     let plain = workspace.run(
         &["run", "show", run_id, "--no-reconcile", "--format", "plain"],
         "explicit plain failed-run summary",

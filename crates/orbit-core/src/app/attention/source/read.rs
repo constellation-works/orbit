@@ -611,10 +611,19 @@ fn derive_task_attention_items(
                 request.gate == DecisionGate::ActRequest && request.awaits_operator()
             }) {
                 let act_count: usize = request.answers.iter().map(|answer| answer.acts.len()).sum();
+                let (question, target_task) =
+                    task::attention_act_summary(subject.runtime.host(), tasks, request);
                 let mut detail = json!({
                     "gate": request.gate,
                     "act_count": act_count,
+                    "question": question,
                 });
+                if let Some((target_id, target_title)) = target_task {
+                    detail["target_task"] = json!({
+                        "id": target_id,
+                        "title": target_title,
+                    });
+                }
                 if let Some(filer) = &request.filer {
                     detail["filer"] = json!(filer);
                 }

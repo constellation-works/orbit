@@ -234,6 +234,16 @@ impl_test_host! {
         ) -> Res<orbit_types::workflow::CiRerunAdmission> {
             ReviewGate::admit_ci_rerun(self.inner, tasks, handoff, plan, now_ms)
         }
+
+        fn claim_ci_rerun_second_send(
+            &self,
+            tasks: &[String],
+            handoff: Option<&str>,
+            plan: &CiRerunPlan,
+            now_ms: u64,
+        ) -> Res<bool> {
+            ReviewGate::claim_ci_rerun_second_send(self.inner, tasks, handoff, plan, now_ms)
+        }
     }
 }
 
@@ -607,6 +617,7 @@ fn claimed<'a>(fx: &Fixture, host: &'a DeliveryHost) -> ClaimedRetry<'a> {
             automatic_repair_spent: false,
             automatic_retries_spent: false,
             operator_approved: false,
+            approved_hold: None,
             owner_distributed_completion_done: false,
             earlier_recorded_pull_requests: Vec::new(),
         },

@@ -18,15 +18,19 @@ orbit doctor                          # verify artifacts-skills health and dangl
 orbit skill link                      # repair supported user skill symlinks
 ```
 
-After upgrading the binary, run sync from an initialized, registered checkout,
-or `orbit workspace sync --all` once per host from any directory. `--all`
-reports `synced`, `already current`, `skipped` or `failed` per workspace, keeps
-going past a failure (exit 1), and skips, never rewrites, a workspace a live
-drain or run holds; rerun it when the drain ends.
+After upgrading the binary, run `orbit workspace sync` from an initialized,
+registered checkout, `orbit --workspace <name> workspace sync` from any directory
+to sync that registered checkout, or `orbit workspace sync --all` once per host
+from any directory. Bare `orbit workspace sync`, without `--workspace` or
+`--all`, targets only the current checkout.
 
-Single-checkout `orbit workspace sync` does not check for live runs, so run it
-only on an idle workspace. `--all` never reaches across hosts and cannot be
-combined with `--workspace`.
+The `--all` sync reports `synced`, `already current`, `skipped` or `failed` per
+workspace, keeps going past a failure (exit 1), and skips, never rewrites, a
+workspace a live drain or run holds; rerun it when the drain ends.
+
+Single-checkout sync, with or without `--workspace`, does not check for live
+runs, so run it only on an idle workspace. `--all` never reaches across hosts and
+cannot be combined with `--workspace`.
 
 Sync reconciles host-global and workspace-local managed assets: skill
 references, jobs, activities, routines and auto-task definitions. Provenance

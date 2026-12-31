@@ -5,7 +5,7 @@ use orbit_core::app::run::JobRunCancelOutcome;
 use orbit_core::app::task;
 use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
 use orbit_core::unit::crew_pool;
-use orbit_engine::{HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate};
+use orbit_engine::HostEnvironment;
 use orbit_store::contract::InvocationInsertParams;
 use orbit_types::identity::ReasoningEffort;
 use orbit_types::telemetry::{AgentExecutionIdentity, InvocationTrace, TokenUsage};
@@ -1621,20 +1621,7 @@ fn land_handed_off_leaf(pair: &Pair, delivered: TaskHandoff) {
         },
     )
     .unwrap();
-    ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner),
-        &HandoffLandingUpdate {
-            handoff_id,
-            step: HandoffLandingStep::Complete,
-            observed: Some(delivered.candidate),
-            evidence: json!({
-                "delivery": {"merge_commit": "e".repeat(40), "pr_number": "42"},
-                "pull_request": 42,
-            })
-            .to_string(),
-        },
-    )
-    .unwrap();
+    record_legacy_pr_completion(owner, &context, handoff_id);
     assert_eq!(pair.owner_status(&delivered.task_id), "done");
 }
 
@@ -2123,6 +2110,176 @@ fn a_followers_late_report_backfills_invocations_with_derived_cost_idempotently(
     );
 }
 
+/// A legacy `LeafInvocations` row stored before crew names were capped at 200
+/// bytes may retain an overlong-crew entry alongside valid entries. Replaying
+/// that report (either raw or already sanitized) must stay idempotent without
+/// altering historical usage totals or blocking late model reporting, while
+/// genuinely different current telemetry is still refused as
+/// `invocations_conflict`.
+fn a_legacy_mixed_crew_invocation_row_replays_idempotently_and_rejects_conflicts() {
+    let pair = Pair::with_crews(&[Some("sol")]);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let task_id = pair.claimed_task(&leaf);
+    let claim_id = pair
+        .admission(&leaf)
+        .receipt
+        .unwrap()
+        .claim
+        .unwrap()
+        .claim_id;
+    let model = "claude-sonnet-5-6";
+
+    let settled = pair
+        .wire
+        .call(
+            "",
+            "orbit.drain.claim.settle",
+            json!({
+                "claim_id": claim_id,
+                "run_id": leaf,
+                "settlement": ClaimMutation::Fail(ClaimEvidence {
+                    summary: Some("legacy follower failed".into()),
+                    ..Default::default()
+                }),
+                "crew": "sol",
+                "reasoning_effort": "high",
+            }),
+        )
+        .expect("settle without model or invocations");
+    assert_eq!(settled["phase"], "failed", "{settled}");
+
+    let ts = Utc::now().to_rfc3339();
+    let overlong_crew = "c".repeat(205);
+    let legacy_overlong = json!({
+        "ts": ts,
+        "activity_id": "implement_one",
+        "provider": "claude",
+        "model": model,
+        "duration_ms": 500,
+        "input_tokens": 300,
+        "output_tokens": 50,
+        "provider_cost_usd": 0.25,
+        "execution": {"crew": overlong_crew, "reasoning_effort": "high"},
+    });
+    let valid_entry = json!({
+        "ts": ts,
+        "activity_id": "implement_one",
+        "provider": "claude",
+        "model": model,
+        "duration_ms": 1200,
+        "input_tokens": 1000,
+        "output_tokens": 200,
+        "provider_cost_usd": 0.75,
+        "execution": {"crew": "sol", "reasoning_effort": "high"},
+    });
+
+    // Seed the immutable legacy row as saved under the previous sanitizer.
+    let owner_ws = pair.wire.owner.base().workspace_id().unwrap();
+    let legacy_payload = json!({
+        "machine_id": FOLLOWER,
+        "run_id": leaf,
+        "task_id": task_id,
+        "invocations": [legacy_overlong, valid_entry],
+        "recorded_at": ts,
+    });
+    let conn =
+        rusqlite::Connection::open(pair.wire.owner.base().global_root().join("orbit.db")).unwrap();
+    conn.execute(
+        "INSERT INTO task_coordination_rows \
+         (workspace_id, kind, row_id, payload_json, journal_id, created_at) \
+         VALUES (?1, 'distributed-leaf-invocations-v1', ?2, ?3, 'fixture', ?4)",
+        rusqlite::params![owner_ws, claim_id, legacy_payload.to_string(), ts],
+    )
+    .unwrap();
+
+    let totals_before = pair.wire.owner.stored().task_token_totals(None).unwrap();
+    let usage_before = &totals_before[&task_id].implement;
+    assert_eq!(usage_before.invocation_count, 2);
+    assert_eq!(usage_before.normalized_token_total, 1550);
+
+    // 1. Replaying the original mixed list (un-upgraded follower) succeeds
+    //    idempotently and allows admissible late model reporting to commit.
+    let raw_replay = pair
+        .wire
+        .call(
+            "",
+            "orbit.drain.claim.effort",
+            json!({
+                "claim_id": claim_id,
+                "run_id": leaf,
+                "reasoning_effort": "high",
+                "crew": "sol",
+                "crew_model": model,
+                "invocations": [legacy_overlong, valid_entry],
+            }),
+        )
+        .expect("replaying legacy mixed invocation list must succeed");
+    assert_eq!(raw_replay["outcome"], "replayed", "{raw_replay}");
+    assert_eq!(raw_replay["model_outcome"], "recorded", "{raw_replay}");
+    assert_eq!(
+        raw_replay["invocations_outcome"], "replayed",
+        "{raw_replay}"
+    );
+
+    // 2. Replaying the sanitized bounded subset (upgraded follower) also stays
+    //    idempotent and leaves historical usage totals unaltered.
+    let sanitized_replay = pair
+        .wire
+        .call(
+            "",
+            "orbit.drain.claim.effort",
+            json!({
+                "claim_id": claim_id,
+                "run_id": leaf,
+                "reasoning_effort": "high",
+                "crew": "sol",
+                "crew_model": model,
+                "invocations": [valid_entry],
+            }),
+        )
+        .expect("replaying sanitized invocation subset must succeed");
+    assert_eq!(
+        sanitized_replay["invocations_outcome"], "replayed",
+        "{sanitized_replay}"
+    );
+    assert_eq!(
+        sanitized_replay["model_outcome"], "replayed",
+        "{sanitized_replay}"
+    );
+
+    let totals_after = pair.wire.owner.stored().task_token_totals(None).unwrap();
+    let usage_after = &totals_after[&task_id].implement;
+    assert_eq!(usage_after.invocation_count, usage_before.invocation_count);
+    assert_eq!(
+        usage_after.normalized_token_total,
+        usage_before.normalized_token_total
+    );
+
+    // 3. Genuinely different current telemetry is still refused.
+    let mut different_entry = valid_entry.clone();
+    different_entry["input_tokens"] = json!(9999);
+    let conflict = pair
+        .wire
+        .call(
+            "",
+            "orbit.drain.claim.effort",
+            json!({
+                "claim_id": claim_id,
+                "run_id": leaf,
+                "reasoning_effort": "high",
+                "crew": "sol",
+                "crew_model": model,
+                "invocations": [different_entry],
+            }),
+        )
+        .expect_err("genuinely different telemetry must still conflict");
+    assert!(
+        conflict.to_string().contains("invocations_conflict"),
+        "{conflict}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     another_session_machine_cannot_bind_or_settle_a_followers_claim_scenarios,
@@ -2150,7 +2307,8 @@ crate::scenario_table!(
     a_follower_settled_delivery_populates_implementer_cost_and_rank_coverage,
     an_older_follower_omitting_invocations_still_settles_cleanly,
     an_unsettled_pulled_attempt_does_not_inherit_a_colliding_owner_runs_effort_or_cost,
-    a_followers_late_report_backfills_invocations_with_derived_cost_idempotently
+    a_followers_late_report_backfills_invocations_with_derived_cost_idempotently,
+    a_legacy_mixed_crew_invocation_row_replays_idempotently_and_rejects_conflicts
 );
 
 #[cfg(unix)]

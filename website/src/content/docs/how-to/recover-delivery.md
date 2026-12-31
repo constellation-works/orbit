@@ -341,13 +341,15 @@ not failed.
 | `delivery_completion_conflict` | The branch conflicts and no repair is admitted. Repair the conflict or rebase, then start a new delivery attempt. |
 | `delivery_requirements_unsatisfied` | Required reviews or checks are unsatisfied, with none failed. |
 | `delivery_base_checks_pending` | Failed checks are inherited from the base; wait for the base's own result. |
+| `delivery_candidate_rerun_pending` | The owner landing reached its deadline while it observed a CI rerun it had reserved on the candidate. The candidate stays in `review`, and the owner sweep retries it automatically; see [Stopped owner landings](#stopped-owner-landings). |
 | `delivery_repair_dispatched` | A repair is already admitted for this head. Let it finish; a new head would be refused as `delivery_head_changed`. |
 | `delivery_check_runs_absent` | The head reported no workflow run for five minutes, after one automatic re-request of checks. Confirm the forge runs workflows, then start the checks by hand or push a new head. |
 | `delivery_completion_budget_expired` | The completion deadline passed with the pull request unmerged. Check the forge: forge auto-merge that was already enabled, or another actor, may have merged it since; completion newly requests no auto-merge. |
 | `delivery_merge_in_progress` | GitHub already has a merge in flight. Check the pull request and do not send another merge. |
 | `delivery_task_held` | A task of the delivery is held, or could not be read directly before the merge. Release the hold. A delivery of one task through a pull request, or an accepted handoff, then goes on by itself. A person finishes any other delivery: review and merge the pull request (then run `git fetch`) or the local run's branch, move a local delivery's task to `review`, and run `orbit task update <task-id> --approve` for each task. |
 | `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge before it was sent. |
-| `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` | Check or pull request status could not be read conclusively. |
+| `delivery_check_evidence_inconclusive` | Check or pull request status could not be read conclusively. |
+| `delivery_forge_observation_unavailable` | Forge reads could not be completed, or a GitHub quota refusal with a known reset stopped `pr_open` (lookups, repo views, `pr create`, draft-body edits, or marking a draft ready). |
 | `delivery_runner_or_network` | A failed job's log shows the runner or the network failed, not the candidate. No repair runs. The next auto-fix pass rereads the job. |
 | `base_chase_exhausted` | The base branch advanced again after the per-run limit of base follows. |
 | `delivery_landing_repair_requeue` | A required check failed because of the candidate. The task returns to `backlog` with the candidate kept, or is blocked once the landing repair budget is spent. |
@@ -370,10 +372,15 @@ reset. You can also review and merge the pull request and run
 `orbit task settle-merged <task-id>`, or discard the candidate with
 `orbit task update <task-id> --status backlog --discard-candidate`.
 
-An `--auto-fix` drain pass or the dashboard's **Fix PR** hands several of these
-back to completion on its own once a fresh read clears them. A stopped owner
-landing follows its own rules; see
-[Stopped owner landings](#stopped-owner-landings).
+An `--auto-fix` drain pass or the dashboard's **Fix PR** hands several `review`-state completion holds back to completion on its own once a fresh read clears them. It does not handle an `in-progress` `pr_open` quota hold. A stopped owner landing follows its own rules; see [Stopped owner landings](#stopped-owner-landings).
+
+#### PR-open quota holds
+
+When a GitHub quota refusal with a known reset stops `pr_open` — whether a local quota guard refusal or a GitHub rate-limit response on PR lookups, repo views, `pr create`, draft-body edits, or marking a draft ready — an owner-local run ends `held` as `delivery_forge_observation_unavailable` and the task stays `in-progress`.
+
+For an ordinary local run, `orbit clock tick` resumes the held run once automatically after the recorded reset passes, skipping the already-pushed commit and reusing an open pull request before creating one. You can also run `orbit job resume <run>` manually after the reset; if the typed hold record could not be stored, only manual resume applies.
+
+An explicit source-repair run held before `pr_open` succeeded cannot be resumed with `orbit job resume` or inspected for a new source-repair attempt. Once it stops, either review and merge the pushed pull request and run `orbit task settle-merged <task-id>` (which accepts the `in-progress` task), or discard the candidate with `orbit task requeue <task-id> --discard-candidate --reason '<why>'`.
 
 For the full detail and the codes not listed here, see
 [validation holds and failure handling](https://github.com/constellation-works/orbit/blob/main/docs/config/30-validation-holds.md).
@@ -386,11 +393,22 @@ bounding base-update reservation parks the pull request. Any other stop waits
 for an operator, even when the forge is green now. A stop recorded before the
 gate field existed has none, so it waits too.
 
+The stop's `waiting_gate` takes one of six values. Each one records the stop
+code shown, and the sweep waits until that gate's own check clears:
+
+| `waiting_gate` | Stop code | Waits for |
+| --- | --- | --- |
+| `base_checks_pending` | `delivery_base_checks_pending` | The base's own checks to turn green. |
+| `candidate_rerun_pending` | `delivery_candidate_rerun_pending` | A CI rerun reserved on the candidate to yield passing checks. See the paragraph below the list. |
+| `required_checks_pending` | `delivery_requirements_unsatisfied` | Required and owner-owed checks on the candidate to finish and pass. |
+| `job_logs_unavailable` | `delivery_forge_observation_unavailable` | Failed-job logs to become readable, so the failure can be classified. |
+| `forge_observation_unavailable` | `delivery_forge_observation_unavailable` | The forge to answer read-only observation queries again. |
+| `task_held` | `delivery_task_held` | The task's hold to be released. |
+
 The sweep retries a stop only when all of these hold:
 
-- **The stop names a waiting gate.** Its evidence carries `waiting_gate` with
-  one of four values: `base_checks_pending`, `required_checks_pending`,
-  `job_logs_unavailable` or `forge_observation_unavailable`.
+- **The stop names a waiting gate.** Its evidence carries a `waiting_gate` from
+  the table above.
 - **The stop is not repairable or a requeue.** The owner's automatic repair
   handles a repairable stop instead.
 - **The handoff is still authorized.** A revoked or merged handoff is never
@@ -398,7 +416,9 @@ The sweep retries a stop only when all of these hold:
 - **Retries remain.** The first landing attempt is attempt 1, and the sweep
   opens attempts 2 to 4: at most three retries. Each retry waits at least 60
   seconds after attempt 1 stops, 120 seconds after attempt 2 stops, and 240
-  seconds after attempt 3 stops.
+  seconds after attempt 3 stops. A `task_held` stop is the exception: the sweep
+  waits for the hold's release, however long it stands, and spends no retry and
+  no backoff.
 - **No expired bounding base-update reservation parks the pull request.** A
   persisted base-update reservation that bounds later attempts (such as
   `absent_emission`; inherited and `auto_fix_landed` / `base_inherited_refresh`
@@ -422,6 +442,35 @@ Explicit retries count toward the same three. **Try landing again** and
 attempt 4 exists. An explicit retry from attempt 1 therefore leaves the sweep
 two retries. An explicit retry stays available after the sweep's retries are
 spent.
+
+A `candidate_rerun_pending` stop waits on the pull request, not the base. The
+landing reached its deadline while it observed a CI rerun it had reserved for
+the candidate, so the stop is not a candidate failure and the candidate stays in
+`review`. The sweep wakes the landing once the verified pull request head is
+mergeable and its required and owner-owed checks have passed. Base CI does not
+have to be green: a candidate can wake while the base stays red. The new attempt
+then rechecks the candidate and every gate before it merges.
+
+Completion auto-fix does not handle this stop. An `--auto-fix` drain pass and
+**Fix PR** hand a held run back to completion in three cases:
+
+- A refusal that a fresh forge read can clear, listed below.
+- An auto-fix stop (`auto_fix_stopped`) whose published head now reports every
+  required check green. This applies to any refusal code except
+  `base_chase_exhausted` and `delivery_candidate_rerun_pending`.
+- `delivery_repair_dispatched` after a check repair whose recovery ran without
+  repairing or publishing anything.
+
+The refusals that a fresh forge read can clear are
+`delivery_check_evidence_inconclusive`, `delivery_runner_or_network`,
+`delivery_completion_budget_expired`, `delivery_evidence_stale`,
+`delivery_requirements_unsatisfied`, `delivery_base_checks_pending`,
+`delivery_forge_observation_unavailable` and `delivery_check_runs_absent`. The
+last of these is handed back only once the head reports a pending or passed
+required check, or the forge confirms that no check is required.
+
+`delivery_candidate_rerun_pending` is not handed back. The owner sweep retries
+that stop, not the auto-fix pass.
 
 For any other stop, such as a conflict, a candidate failure or a review refusal,
 the sweep does not retry. Resolve the cause the stop names, then retry with

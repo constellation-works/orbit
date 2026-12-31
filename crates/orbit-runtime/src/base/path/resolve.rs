@@ -657,7 +657,9 @@ fn initialized_root_or_child(root: &Path) -> Option<PathBuf> {
     None
 }
 
-fn is_initialized_orbit_root(path: &Path) -> bool {
+/// Whether `path` is an initialized Orbit data directory: it carries a
+/// workspace config file, or the legacy layout markers.
+pub fn is_initialized_orbit_root(path: &Path) -> bool {
     if !path.is_dir() {
         return false;
     }

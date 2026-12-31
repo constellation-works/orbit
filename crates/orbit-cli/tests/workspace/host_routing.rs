@@ -872,23 +872,28 @@ fn routed_task_show_prints_the_same_blocked_guidance() {
     assert_eq!(shown["final_recovery"]["decision"], "escalate");
     assert_eq!(shown["final_recovery"]["outcome"], "escalated");
     assert_eq!(shown["final_recovery"]["run_id"], run_id);
+    let before = chrono::Utc::now();
     let text = routed.text(&cmd!("task show {id}"));
-    let at = crate::short_time::short_utc_str(shown["final_recovery"]["at"].as_str().unwrap());
-    for (label, expected) in [
-        (
-            "Next:",
-            format!(
-                "Next: move the task back to backlog with `orbit task update {id} --status backlog` to run it again"
-            ),
-        ),
-        (
-            "Final Recovery:",
-            format!("Final Recovery: escalate (escalated) by run {run_id} at {at}"),
-        ),
-    ] {
-        let shown = text.lines().any(|line| line == expected);
-        assert!(shown, "routed show {label} line:\n{text}");
-    }
+    let after = chrono::Utc::now();
+    let raw_at = shown["final_recovery"]["at"].as_str().unwrap();
+    let ats = [
+        crate::short_time::short_utc_str_at(raw_at, before),
+        crate::short_time::short_utc_str_at(raw_at, after),
+    ];
+    let next_expected = format!(
+        "Next: move the task back to backlog with `orbit task update {id} --status backlog` to run it again"
+    );
+    assert!(
+        text.lines().any(|line| line == next_expected),
+        "routed show Next: line:\n{text}"
+    );
+    assert!(
+        ats.iter().any(|at| {
+            let expected = format!("Final Recovery: escalate (escalated) by run {run_id} at {at}");
+            text.lines().any(|line| line == expected)
+        }),
+        "routed show Final Recovery: line ({ats:?}):\n{text}"
+    );
 }
 
 fn assert_fits(text: &str, columns: u16) {

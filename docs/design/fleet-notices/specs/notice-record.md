@@ -18,7 +18,10 @@ A notice is one row in its home workspace's owner store. Its stored state change
 `post` and `close`; whether it is in force is its **effective state**, computed on every read from
 the stored row, the clock and its linked task. A notice is never in force past its `expires_at`,
 never in force once its linked task is `done` (unless it opted out), and never exists twice for
-one open subject.
+one open subject. A workspace `warn` with `pull_request` evidence follows a different task rule:
+the owner's next sweep closes it once its linked task is `done`, `archived` or `rejected` and the
+evidence matches the task's recorded PR, opted out or not
+([materializing closure](#materializing-closure)).
 
 ## Why This Exists
 

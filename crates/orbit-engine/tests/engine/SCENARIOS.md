@@ -429,7 +429,7 @@ certifies the repaired head as both the original head and publication lease.
 - `a_local_candidate_landing_names_its_task_before_the_branch_moves`
 - `owner_local_landing_refuses_and_preserves_cache_shaped_work`
 - `a_candidate_that_cannot_fast_forward_records_no_landing_intent`
-- `a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts`
+- `a_mismatched_merged_pr_keeps_the_intent_open`
 - `an_already_landed_landing_holds_when_its_evidence_went_stale`
 
 ### `handoff_landing::handoff_landing_contracts_2`

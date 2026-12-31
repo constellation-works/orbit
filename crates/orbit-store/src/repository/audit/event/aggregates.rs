@@ -13,49 +13,53 @@ use crate::contract::{
     AuditToolModelAggregate,
 };
 
-/// Capability and policy decisions, counted once per invocation and operation.
+/// Capability and policy decisions, counted once per call and operation.
 ///
-/// Authorization rows are the canonical capability decisions. Legacy tool
-/// wrappers repeat their message without a shared invocation ID, so those
-/// wrappers are evidence only. Callers supply excluded tool names.
-/// Raw audit status counts and listings intentionally retain every row.
+/// Authorization rows supply the canonical operation when a tool row repeats
+/// their decision. Only rows written before structured correlation use trace,
+/// scoped MCP request ID, and refusal prose for compatibility.
 pub(super) fn denials_by_operation(
     conn: &Connection,
     since: Option<&DateTime<Utc>>,
     excluded_tools: &[&str],
 ) -> Result<Vec<(String, i64)>, OrbitError> {
-    let sql = "WITH decisions AS (
-        SELECT COALESCE(tool_name, target_id, 'unknown') AS operation,
-               CASE
-                 WHEN NULLIF(trace_id, '') IS NOT NULL THEN 'trace:' || trace_id
-                 WHEN NULLIF(mcp_call_id, '') IS NOT NULL THEN 'mcp:' ||
-                   json_array(caller_machine_id, origin_session_id, session_id, mcp_call_id)
-                 WHEN NULLIF(execution_id, '') IS NOT NULL THEN 'exec:' || execution_id
-                 ELSE 'row:' || id
-               END AS attempt
+    let sql = "WITH denied_events AS (
+        SELECT audit_events.*,
+               CASE WHEN command = 'authorization' AND json_valid(arguments_json)
+                 THEN NULLIF(json_extract(arguments_json, '$.dispatch_execution_id'), '')
+               END AS dispatch_id,
+               CASE WHEN json_valid(arguments_json)
+                 THEN COALESCE(json_extract(arguments_json, '$.denial_correlation_version'), 0)
+                 ELSE 0 END AS correlation_version
         FROM audit_events
         WHERE status = 'denied' AND (?1 IS NULL OR timestamp >= ?1)
-          AND (command = 'authorization' OR (
-            command = 'tool'
-            AND COALESCE(tool_name, '') NOT IN (SELECT value FROM json_each(?2))
-            AND CASE WHEN json_valid(arguments_json)
-                THEN COALESCE(json_extract(arguments_json, '$.denial_correlation_version'), 0)
-                ELSE 0 END = 1
-              AND NOT EXISTS (
-                SELECT 1 FROM audit_events AS auth
-                WHERE auth.command = 'authorization' AND auth.status = 'denied'
-                  AND CASE WHEN json_valid(auth.arguments_json)
-                    THEN json_extract(auth.arguments_json, '$.dispatch_execution_id') END = audit_events.execution_id
-              )
-              OR command = 'tool'
-              AND COALESCE(tool_name, '') NOT IN (SELECT value FROM json_each(?2))
-              AND CASE WHEN json_valid(arguments_json)
-                THEN COALESCE(json_extract(arguments_json, '$.denial_correlation_version'), 0)
-                ELSE 0 END != 1
-              AND COALESCE(error_message, '') NOT GLOB
-                'operation * requires the `*` capability (*)*'
-
-          ))
+    ), decisions AS (
+        SELECT COALESCE(tool_name, target_id, 'unknown') AS operation,
+               COALESCE(
+                 'exec:' || dispatch_id,
+                 CASE WHEN correlation_version != 1 THEN
+                   CASE
+                     WHEN NULLIF(trace_id, '') IS NOT NULL THEN 'trace:' || trace_id
+                     WHEN NULLIF(mcp_call_id, '') IS NOT NULL THEN 'mcp:' ||
+                       json_array(caller_machine_id, origin_session_id, session_id, mcp_call_id)
+                   END
+                 END,
+                 'exec:' || NULLIF(execution_id, ''),
+                 'row:' || id
+               ) AS attempt
+        FROM denied_events
+        WHERE command = 'authorization' OR (
+          command = 'tool'
+          AND COALESCE(tool_name, '') NOT IN (SELECT value FROM json_each(?2))
+          AND CASE WHEN correlation_version = 1 THEN NOT EXISTS (
+            SELECT 1 FROM audit_events AS auth
+            WHERE auth.command = 'authorization' AND auth.status = 'denied'
+              AND CASE WHEN json_valid(auth.arguments_json)
+                THEN NULLIF(json_extract(auth.arguments_json, '$.dispatch_execution_id'), '')
+              END = denied_events.execution_id
+          ) ELSE COALESCE(error_message, '') NOT GLOB
+            'operation * requires the `*` capability (*)*' END
+        )
     )
     SELECT operation, COUNT(DISTINCT attempt) FROM decisions
     GROUP BY operation ORDER BY COUNT(DISTINCT attempt) DESC, operation ASC";

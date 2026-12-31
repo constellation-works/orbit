@@ -260,6 +260,16 @@ pub enum HandoffAuthorizationSource {
     },
 }
 
+/// The stopped pull request and completion rule displayed by the owner dashboard.
+/// Candidate and base commits are pinned by the enclosing approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldPullRequest {
+    pub number: u64,
+    pub attempt: u32,
+    pub hold: crate::workflow::CompletionHold,
+}
+
 /// Immutable. Revocation is a separate durable record, not an overwrite of approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoffAuthorization {

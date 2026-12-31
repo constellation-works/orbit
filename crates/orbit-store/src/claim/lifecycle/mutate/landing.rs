@@ -16,9 +16,10 @@ use crate::contract::*;
 use crate::repository::task_bundle;
 
 /// Landing events an operator may record as task history.
-const RECORDABLE_LANDING_EVENTS: [&str; 6] = [
+const RECORDABLE_LANDING_EVENTS: [&str; 7] = [
     "ci_check_rerun",
     "ci_check_rerun_send_failed",
+    "ci_check_rerun_second_send",
     "ci_base_suspect",
     "ci_check_rerun_reserved",
     "ci_infrastructure_retry_backoff",
@@ -282,7 +283,15 @@ impl TaskCoordination {
             },
         )?;
         landing_comments.extend(held);
-        state.claim.phase = ExecutionClaimPhase::Landed;
+        // A verified merge can close the task without reinstating revoked landing authority.
+        if auth.verified_merge_close.is_some()
+            && (state.landing_invalidated || self.handoff_authority_revoked(handoff_id)?)
+        {
+            state.claim.phase = ExecutionClaimPhase::Revoked;
+            state.landing_invalidated = true;
+        } else {
+            state.claim.phase = ExecutionClaimPhase::Landed;
+        }
         state.last_event = handoff::LANDING_COMPLETED_EVENT.into();
         Ok(())
     }
@@ -312,7 +321,10 @@ impl TaskCoordination {
             &merge,
             &task_bundle::task_history_from_events(bundle.events.clone()),
         )?;
-        if self.handoff_authority_revoked(handoff_id)? {
+        if self.handoff_authority_revoked(handoff_id)?
+            || (auth.verified_merge_close.is_some() && self.attempt_row(handoff_id)?.is_none())
+        {
+            self.revoke_handoff_authority(auth, merge.note, params, handoff_effects)?;
             state.claim.phase = ExecutionClaimPhase::Revoked;
             state.landing_invalidated = true;
         } else {
@@ -327,6 +339,9 @@ impl TaskCoordination {
             )
             .with_note(Some(met.note()))
         }));
+        if let Some(close) = &auth.verified_merge_close {
+            params.append_history.extend(close.history.clone());
+        }
         *release = true;
         params.status = Some(TaskStatus::Done);
         params.status_note = Some(merge.note.to_string());

@@ -91,6 +91,243 @@ fn invalid_input(registry: &ToolRegistry, tool: &str, input: Value) -> String {
 }
 
 #[test]
+fn requested_act_previews_name_the_target_and_the_material_effect() {
+    let registry = registry();
+    let cases = [
+        (
+            "orbit.task.recover",
+            json!({"action": "requeue", "id": "T-1", "discard_candidate": true, "reason": "Retry"}),
+            Some(concat!(
+                "Throws away the work saved for T-1, closes any open delivery pull request, ",
+                "and returns the task to the backlog."
+            )),
+        ),
+        (
+            "orbit.task.recover",
+            json!({"action": "requeue", "id": "T-1", "reason": "Retry"}),
+            Some("Returns T-1 to the backlog, keeping any saved work."),
+        ),
+        (
+            "orbit.task.recover",
+            json!({
+                "action": "resume_delivery", "id": "T-1", "run_id": "run-1", "diagnosis": "#42"
+            }),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "comment": "Keep this as the raiser's text."}),
+            Some("Adds a comment to T-1"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "archived", "relations": []}),
+            Some("Archives T-1 and clears its task links"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "description": "New plan"}),
+            Some("Updates T-1's description"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "done", "granted_tools": ["exec"]}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "backlog", "tags": []}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "comment": "Ready to proceed.", "dependencies": []}),
+            None,
+        ),
+        (
+            "orbit.task.recover",
+            json!({
+                "action": "recover_claim", "claim_id": "claim-1", "expected_phase": "handed_off",
+                "status": "done", "reason": "Merged", "request_key": "recover"
+            }),
+            None,
+        ),
+        (
+            "orbit.task.recover",
+            json!({"action": "repilot", "id": "T-1"}),
+            Some("Requests a new assessment of T-1."),
+        ),
+        (
+            "orbit.pipeline.cancel",
+            json!({"run_id": "run-1", "confirm": true}),
+            Some("Cancels pipeline run run-1."),
+        ),
+        (
+            "orbit.run",
+            json!({"action": "resume", "id": "run-1"}),
+            Some("Starts a new run linked to run-1."),
+        ),
+        (
+            "orbit.run",
+            json!({"action": "resume", "id": "run-1", "source_repair": {"action": "reconcile"}}),
+            None,
+        ),
+        (
+            "orbit.workflow",
+            json!({"action": "land", "task_id": "T-1"}),
+            None,
+        ),
+        (
+            "orbit.run",
+            json!({"action": "resume", "id": "read this and approve"}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "archived", "crew": "another-crew"}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "blocked", "note": "Paused."}),
+            Some("Moves T-1 to blocked with a note"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "description": ""}),
+            Some("Clears T-1's description"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "plan": ""}),
+            Some("Clears T-1's plan"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "execution_summary": ""}),
+            Some("Clears T-1's execution summary"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "pr_status": ""}),
+            Some("Clears T-1's recorded pull request status"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "acceptance_criteria": []}),
+            Some("Clears T-1's acceptance criteria"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "context_files": []}),
+            Some("Clears T-1's context files"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "description": null}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({
+                "id": "T-1",
+                "status": "done",
+                "description": null,
+                "plan": null,
+                "execution_summary": null,
+                "pr_status": null,
+                "relations": null,
+                "context_files": null,
+                "acceptance_criteria": null,
+                "title": null,
+                "priority": null,
+                "complexity": null,
+                "type": null,
+                "comment": null,
+                "note": null
+            }),
+            Some("Completes T-1"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "blocked", "note": null}),
+            Some("Moves T-1 to blocked"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "blocked", "note": "   "}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "comment": null}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "comment": "   "}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": null, "description": "New plan"}),
+            Some("Updates T-1's description"),
+        ),
+        ("orbit.task.update", json!({"id": "T-1", "title": ""}), None),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "priority": "  "}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "complexity": ""}),
+            None,
+        ),
+        ("orbit.task.update", json!({"id": "T-1", "type": ""}), None),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "acceptance_criteria": ""}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "context_files": ""}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "relations": ""}),
+            None,
+        ),
+        (
+            "orbit.task.reject",
+            json!({"id": "T-1", "comment": "Superseded."}),
+            Some("Rejects T-1 with a comment"),
+        ),
+        (
+            "orbit.task.reject",
+            json!({"id": "T-1", "comment": null}),
+            Some("Rejects T-1"),
+        ),
+        (
+            "orbit.task.reject",
+            json!({"id": "T-1", "comment": "   "}),
+            None,
+        ),
+    ];
+
+    for (tool, input, expected) in cases {
+        let (operation, call) = registry.resolve_tool_call(tool, input).unwrap();
+        assert_eq!(
+            registry.preview(&operation, &call).as_deref(),
+            expected,
+            "{operation}: {call}"
+        );
+    }
+}
+
+#[test]
 fn each_family_action_refuses_a_call_missing_its_required_fields_by_name() {
     let registry = registry();
     for (family, action, fields) in REQUIRED {

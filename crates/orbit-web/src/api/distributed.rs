@@ -85,6 +85,8 @@ pub(super) struct ApproveHandoffRequest {
     /// accepted handoff and then discarded.
     expected_candidate_commit: String,
     expected_base_commit: String,
+    /// Only an explicit approval of the displayed held PR can supersede policy.
+    held_pull_request: Option<Box<orbit_types::workflow::handoff::HeldPullRequest>>,
     /// Replay identity: retrying the same decision returns the stored result
     /// instead of recording a second one.
     request_id: String,
@@ -202,6 +204,7 @@ pub(super) async fn approve_handoff_action(
         "handoff.approve",
         DashboardWrite::ApproveHandoff {
             handoff_id,
+            held_pull_request: body.held_pull_request,
             expected,
             request_id,
         },

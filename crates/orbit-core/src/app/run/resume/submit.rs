@@ -226,6 +226,20 @@ pub fn submit_resume_run(
     submit_planned_resume(rt, &plan, actor)
 }
 
+/// Submit a checkpoint resume that must still be the source's first retry
+/// when admitted.
+pub(super) fn submit_first_resume(
+    rt: &Run,
+    source_run_id: &str,
+    actor: &str,
+) -> Result<PipelineInvokeResult, OrbitError> {
+    rt.stored()
+        .require_workspace_claim("orbit.workflow.run.resume", None)?;
+    let mut plan = prepare_checkpoint_resume(plan_job_run_resume(rt, source_run_id)?, None)?;
+    plan.first_retry_only = true;
+    submit_planned_resume(rt, &plan, Some(actor))
+}
+
 /// Both drain resume routes use the ordinary claim and retry-lineage gates.
 pub(crate) fn submit_drain_resume(
     rt: &Run,

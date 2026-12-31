@@ -7,7 +7,7 @@
 // identity the operator was shown, and the owner decides authority,
 // currentness and merge certainty again inside the transaction.
 
-import { el, fetchJson, postJson, isAggregateView, getRegisteredHosts, getWorkspace, getWorkspaceRevision, runHref } from './common.js';
+import { el, fetchJson, postJson, isAggregateView, getRegisteredHosts, getWorkspace, getWorkspaceRevision, hostScope, runHref } from './common.js';
 
 const CONSOLE_PATH = "/api/distributed/claims";
 
@@ -144,7 +144,7 @@ export function buildExecutionProvenance(location, run = null) {
       text: formatExecutionLocation(location),
       title: `Open run ${run.runId} on ${host.name}`,
     });
-    link.href = runHref(run.runId, { host: host.name, workspace: run.workspace || getWorkspace() });
+    link.href = runHref(run.runId, { host: hostScope(host), workspace: run.workspace || getWorkspace() });
     link.addEventListener("click", (event) => event.stopPropagation());
     return link;
   }
@@ -174,9 +174,13 @@ function expectedCandidate(claim) {
   };
 }
 
-export function approveHandoff(claim, requestId) {
+export function approveHandoff(claim, requestId, submit = postJson) {
   const request = handoffApprovalRequest(claim, requestId);
-  return postJson(request.path, request.body);
+  const shown = claim.held_pull_request;
+  if (!shown) return submit(request.path, request.body);
+  const identity = [getWorkspace(), claim.handoff.handoff_id, expectedCandidate(claim), shown];
+  return withReplayKey("approval", identity, request.body.request_id,
+    (key) => submit(request.path, { ...request.body, request_id: key }));
 }
 
 /// The owner approval a review task's handed-off claim needs: the endpoint
@@ -184,7 +188,7 @@ export function approveHandoff(claim, requestId) {
 export function handoffApprovalRequest(claim, requestId) {
   return {
     path: `/api/distributed/handoffs/${encodeURIComponent(claim.handoff.handoff_id)}/approve`,
-    body: { ...expectedCandidate(claim), request_id: requestId || newRequestId() },
+    body: { ...expectedCandidate(claim), held_pull_request: claim.held_pull_request, request_id: requestId || newRequestId() },
   };
 }
 
@@ -224,7 +228,18 @@ export function retryHandoff(claim, reason, requestId) {
   // If durable browser storage is unavailable, no request has been sent yet.
   const identity = JSON.stringify([getWorkspace(), claim.handoff.handoff_id,
     expectedCandidate(claim), claim.handoff.landing.attempt, claim.handoff.landing.state, reason]);
-  const storageKey = `orbit-handoff-retry:${identity}`;
+  return withReplayKey("retry", identity, requestId, (key) =>
+    postJson(`/api/distributed/handoffs/${encodeURIComponent(claim.handoff.handoff_id)}/retry`, {
+      ...expectedCandidate(claim),
+      expected_latest_attempt: claim.handoff.landing.attempt,
+      expected_latest_state: claim.handoff.landing.state,
+      reason: reason || "",
+      request_key: key,
+    }));
+}
+
+function withReplayKey(action, identity, requestId, submit) {
+  const storageKey = `orbit-handoff-${action}:${typeof identity === "string" ? identity : JSON.stringify(identity)}`;
   let durableKey;
   let retainedKey = false;
   try {
@@ -237,7 +252,7 @@ export function retryHandoff(claim, reason, requestId) {
     // store cannot hold this key, no request is sent yet.
     localStorage.setItem(storageKey, durableKey);
   } catch (_) {
-    return Promise.reject(new Error("Landing retry needs browser storage to retain its request key; use the owner CLI with a saved request key."));
+    return Promise.reject(new Error("Allow browser storage so Orbit can safely retry this decision."));
   }
   const removeKey = () => {
     try { localStorage.removeItem(storageKey); } catch (_) { /* already gone */ }
@@ -265,13 +280,7 @@ export function retryHandoff(claim, reason, requestId) {
     if (retainedKey && error.code === "workspace_unavailable") return false;
     return status >= 400 && status < 500;
   };
-  return postJson(`/api/distributed/handoffs/${encodeURIComponent(claim.handoff.handoff_id)}/retry`, {
-    ...expectedCandidate(claim),
-    expected_latest_attempt: claim.handoff.landing.attempt,
-    expected_latest_state: claim.handoff.landing.state,
-    reason: reason || "",
-    request_key: durableKey,
-  }).then(
+  return submit(durableKey).then(
     (result) => { removeKey(); return result; },
     (error) => { if (settled(error)) removeKey(); throw error; },
   );

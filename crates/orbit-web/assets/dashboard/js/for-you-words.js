@@ -122,3 +122,23 @@ export function forYouStepSentence(item, count) {
     });
   return counted === one ? `${one} (${count})` : counted;
 }
+
+/// A write can have nothing left to do because an earlier change settled it.
+/// Keep these known terminal states distinct from failures and lost replies.
+export function closedAnswerStatus(error) {
+  if (error?.unconfirmed) return "";
+  const message = typeof error === "string" ? error : error?.message || "";
+  if (error?.code === "request_expired" || /^decision request `[^`]+` expired\b/i.test(message)) {
+    return "This decision expired.";
+  }
+  if (/^decision request `[^`]+` was already answered\b/i.test(message)) {
+    return "This decision was already answered.";
+  }
+  if (/^(?:the )?(?:decision )?request was withdrawn\b/i.test(message)) {
+    return "This decision was withdrawn.";
+  }
+  if (/^(?:the )?task (?:[A-Z][A-Z0-9]*-\d+ )?(?:is|was) already (?:finished|done|closed)\b/i.test(message)) {
+    return "The task is already finished.";
+  }
+  return "";
+}

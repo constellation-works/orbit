@@ -1,7 +1,7 @@
 // Observe › Fleet: one host's health reading, its resource sample and the
 // owner and pull drains of each workspace it reports. hosts.js owns when
 // readings are taken and how they are kept.
-import { fetchJson } from './common.js';
+import { fetchJson, hostApiPrefix } from './common.js';
 import { fleetFailureHolds, fleetHostHeld, holdFleetHost, releaseFleetHost } from './fleet-drains.js';
 import { fetchHostResourcePayloadFor } from './host-resources.js';
 
@@ -23,7 +23,7 @@ export async function readHealth(row) {
       (body) => ({ resources: body, resourcesError: null }),
       (error) => ({ resources: null, resourcesError: error.message || "resources unavailable" }),
     ),
-    readDrains(row.name, workspaces),
+    readDrains(row, workspaces),
   ]);
   return { kind: "ready", receivedAt: Date.now(), ...resources, drains, workspaceCount: workspaces.length };
 }
@@ -39,13 +39,14 @@ function unreachableDrains(workspaces) {
   }));
 }
 
-async function readDrains(hostName, workspaces) {
+async function readDrains(host, workspaces) {
+  const hostName = host.name;
   if (!workspaces.length) return [];
   if (fleetHostHeld(hostName)) return unreachableDrains(workspaces);
   let items;
   let failure;
   try {
-    const payload = await fetchJson(`/api/on/${encodeURIComponent(hostName)}/fleet/drains`);
+    const payload = await fetchJson(`${hostApiPrefix(host)}/fleet/drains`);
     if (!Array.isArray(payload?.items)) throw new Error("drain unavailable");
     releaseFleetHost(hostName);
     items = new Map(payload.items.map((item) => [item.workspace_id, item]));
@@ -53,7 +54,7 @@ async function readDrains(hostName, workspaces) {
     // Older remote dashboards may predate the aggregate endpoint entirely.
     if (error.status === 404) {
       releaseFleetHost(hostName);
-      return Promise.all(workspaces.map((workspace) => readLegacyDrain(hostName, workspace)));
+      return Promise.all(workspaces.map((workspace) => readLegacyDrain(host, workspace)));
     }
     if (fleetFailureHolds(error)) {
       holdFleetHost(hostName);
@@ -69,7 +70,7 @@ async function readDrains(hostName, workspaces) {
     // Keep its existing readiness API as the compatibility path for that row.
     if (item && !item.error && item.phase !== "unavailable"
       && (item.drain_phase === undefined || typeof item.owner_admissions_stopped !== "boolean")) {
-      return readLegacyDrain(hostName, workspace);
+      return readLegacyDrain(host, workspace);
     }
     // Missing or malformed rows remain unknown, never silently idle.
     const error = failure || item?.error || (!item?.drain_phase || typeof item.pull_active !== "boolean"
@@ -94,10 +95,10 @@ async function readDrains(hostName, workspaces) {
   }));
 }
 
-async function readLegacyDrain(hostName, workspace) {
+async function readLegacyDrain(host, workspace) {
   const drain = { id: workspace.id, name: workspace.name || workspace.id, phase: null, pull: false, pullStopped: false, error: null };
   try {
-    const payload = await fetchJson(`/api/on/${encodeURIComponent(hostName)}/workflows/auto/readiness?workspace=${encodeURIComponent(workspace.id)}`);
+    const payload = await fetchJson(`${hostApiPrefix(host)}/workflows/auto/readiness?workspace=${encodeURIComponent(workspace.id)}`);
     const capacity = payload?.capacity;
     if (!capacity) throw new Error("drain unavailable");
     drain.phase = capacity.drain_phase || (capacity.drain_run_id ? "draining" : "idle");

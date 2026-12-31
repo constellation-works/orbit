@@ -21,8 +21,9 @@ pub(crate) use candidate::{
 };
 pub(crate) use requeue::{
     failure_handoff_local_gate, failure_handoff_requeue_record_with, footprint_held_adopted_source,
-    held_forge_observation_source, preservation_to_append_with, published_owner_requeue_record,
-    published_owner_requeue_refusal, published_resume, unbound_publication_on_record_with,
+    footprint_held_settlement_source, held_forge_observation_source, preservation_to_append_with,
+    published_owner_requeue_record, published_owner_requeue_refusal, published_resume,
+    published_resume_for_settlement, unbound_publication_on_record_with,
 };
 pub(super) use requeue::{
     final_recovery_preserved_publication, footprint_held_adopted_source_with,

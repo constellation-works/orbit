@@ -88,6 +88,18 @@ pub trait ReviewGate: Send + Sync {
         now_ms: u64,
     ) -> Result<orbit_types::workflow::CiRerunAdmission, OrbitError>;
 
+    /// Atomically claim the one second send under the same owner authority as
+    /// the reservation. Hosts without a durable admission lock refuse it.
+    fn claim_ci_rerun_second_send(
+        &self,
+        _task_ids: &[String],
+        _handoff_id: Option<&str>,
+        _plan: &orbit_types::workflow::CiRerunPlan,
+        _now_ms: u64,
+    ) -> Result<bool, OrbitError> {
+        Ok(false)
+    }
+
     /// Reserve the cumulative infrastructure rerun before mutation, under the
     /// owner task lock. Hosts without a durable ledger refuse by default.
     fn admit_pr_infrastructure(

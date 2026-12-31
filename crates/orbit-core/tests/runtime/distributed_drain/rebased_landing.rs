@@ -469,7 +469,25 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     );
     let provider = PathBuf::from(std::env::var("HOME").unwrap()).join("bin/gh");
     let response = provider.with_extension("json");
-    std::fs::write(&response, json!({"number":42,"state":"MERGED","mergedAt":"2026-10-14T16:34:09Z","headRefName":reviewed.branch,"headRefOid":provider_head,"baseRefName":"main","mergeCommit":{"oid":merge},"url":"https://github.com/owner/repository/pull/42","mergeStateStatus":"UNKNOWN","reviewDecision":"","statusCheckRollup":[]}).to_string()).unwrap();
+    std::fs::write(
+        &response,
+        json!({
+            "number": 42,
+            "author": {"login": "fixture"},
+            "state": "MERGED",
+            "mergedAt": "2026-10-14T16:34:09Z",
+            "headRefName": reviewed.branch,
+            "headRefOid": provider_head,
+            "baseRefName": "main",
+            "mergeCommit": {"oid": merge},
+            "url": "https://github.com/owner/repository/pull/42",
+            "mergeStateStatus": "UNKNOWN",
+            "reviewDecision": "",
+            "statusCheckRollup": [],
+        })
+        .to_string(),
+    )
+    .unwrap();
     // Every command is captured; this forge refuses any mutation, including
     // pr merge, rerun, branch update or an administrative bypass.
     std::fs::write(&provider, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}.calls'\n[ \"$1 $2 $3\" = 'pr view 42' ] || exit 1\nexec cat '{}'\n", provider.display(), response.display())).unwrap();
@@ -1127,6 +1145,45 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
             .count(),
         1
     );
+    // Separate callers can observe the same failed send at once. Owner claim
+    // admission must grant exactly one second send under its journal lock.
+    let failure = orbit_types::workflow::CiCheckRerunSendFailedRecord {
+        head: Some(retry.head_sha.clone()),
+        pr_number: Some(42),
+        run_id: Some(retry.run_id),
+        run_attempt: Some(retry.run_attempt),
+        attempt: Some(1),
+        failed_at_ms: Some(1),
+        error: Some("lost reply".into()),
+    }
+    .to_history_note()
+    .unwrap();
+    ReviewGate::record_handoff_landing_history(
+        &orbit_core::test_support::EngineHost::new(owner),
+        &accepted.handoff_id,
+        orbit_types::workflow::CI_CHECK_RERUN_SEND_FAILED_EVENT,
+        &failure,
+    )
+    .unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let claims = std::thread::scope(|scope| {
+        let claim = || {
+            barrier.wait();
+            ReviewGate::claim_ci_rerun_second_send(
+                &orbit_core::test_support::EngineHost::new(owner),
+                std::slice::from_ref(&accepted.handoff.task_id),
+                Some(&accepted.handoff_id),
+                &retry,
+                chrono::Utc::now().timestamp_millis() as u64,
+            )
+            .unwrap()
+        };
+        let a = scope.spawn(claim);
+        let b = scope.spawn(claim);
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(claims.into_iter().filter(|claimed| *claimed).count(), 1);
+
     let reopened = calm_host(orbit_core::runtime::with_automation_machine_identity(
         orbit_core::composition::from_roots(
             &owner.base().paths().global_dir,

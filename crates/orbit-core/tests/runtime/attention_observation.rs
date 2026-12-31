@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 
 use crate::external_merge_fixture::{Authority, Fixture, partial_criterion_report};
+use crate::task_external_merge::{LANDS_ON_BASE, merge_outside_at};
 
 const ATTENTION_HOST: &str = "attention-host";
 
@@ -3028,10 +3029,9 @@ fn stale_owner_base_attention_reports_incomplete_coverage_when_scan_budget_exhau
     );
 }
 
-/// On a real handoff, completion authority decides the first step for a hold a
-/// merge could discharge: revoked authority observes no post-handoff evidence,
-/// so only the claim recovery is offered, while standing authority still
-/// settles the merge.
+/// Before a merge, a revoked handoff's hold offers claim recovery. A verified
+/// merge of the accepted candidate can close it even after authority was
+/// revoked, with other outstanding evidence carried into follow-up.
 fn revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery() {
     let rows = [
         (Authority::Revoked, "merged"),
@@ -3041,7 +3041,7 @@ fn revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery
     ];
     for (authority, owed_to) in rows {
         let case = format!("{authority:?}/owed_to={owed_to}");
-        let fx = Fixture::new();
+        let fx = Fixture::with_config(LANDS_ON_BASE);
         let mut report = partial_criterion_report();
         report["criteria"][0]["owed_to"] = json!(owed_to);
         if owed_to == "bubblewrap_tests" {
@@ -3070,9 +3070,16 @@ fn revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery
             assert_eq!(next["tool"], "orbit.task.recover", "{case}: {r}");
             assert_eq!(next["also"][0]["tool"], "orbit.task.show", "{case}: {r}");
             assert!(!next.to_string().contains("settle-merged"), "{case}: {r}");
-            fx.merge(4973, task_id, "alice", "agent-main");
-            let refusal = fx.settle_err(task_id, &case);
-            assert!(refusal.contains("held for review"), "{case}: {refusal}");
+            merge_outside_at(&fx, &handoff, authority, 4973, false);
+            fx.settle_one(task_id);
+            fx.assert_done(task_id, &case);
+            assert_eq!(
+                fx.claim_phase(claim_id),
+                orbit_store::contract::ExecutionClaimPhase::Revoked,
+                "{case}"
+            );
+            let after = op_kind(&fx.runtime, "review_waiting");
+            empty(&after["items"], "the merged task needs no claim recovery");
         } else {
             assert_eq!(next["command"], settle, "{case}: {r}");
             assert_eq!(next["also"][0]["command"], recover, "{case}: {r}");

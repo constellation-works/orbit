@@ -177,7 +177,10 @@ where
     }
 
     fn preview(&self, input: &Value) -> Option<String> {
-        self.0.verb.preview(input)
+        let mut input = input.clone();
+        self.0.verb.normalize_input(&mut input);
+        let input = self.0.parse_input_fields(input).ok()?;
+        self.0.verb.preview(input.as_value())
     }
 
     fn cli_spelling(&self) -> Option<String> {
@@ -270,4 +273,17 @@ pub(super) fn operation_tool_schema<V: 'static>(spec: &OperationSpec<V>) -> Tool
         builtin: true,
         additional_properties: Some(spec.additional_properties),
     }
+}
+
+/// Accept a logical identifier as a name in an approval preview.
+pub(super) fn preview_identifier(value: &str) -> Option<&str> {
+    (value.len() <= 96
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+    .then_some(value)
 }

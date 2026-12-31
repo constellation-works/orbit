@@ -62,6 +62,7 @@ pub(super) fn merge_settlement_refused_item(
     };
     let handed_off_claim = match refusal.code {
         MergeSettlementRefusalCode::SettlementRefused
+        | MergeSettlementRefusalCode::OpenOperatorDecision
         | MergeSettlementRefusalCode::ApprovalInsufficient => {
             open_handed_off_claim(subject.runtime.stored(), &subject.task.id)?
         }
@@ -94,7 +95,8 @@ pub(super) fn merge_settlement_refused_item(
     let reason = format_reason(&refusal);
     // Every other code's party follows from the code alone.
     let operator_act = match refusal.code {
-        MergeSettlementRefusalCode::SettlementRefused => {
+        MergeSettlementRefusalCode::SettlementRefused
+        | MergeSettlementRefusalCode::OpenOperatorDecision => {
             standing.as_ref().and_then(Standing::operator_act)
         }
         MergeSettlementRefusalCode::NotApproved
@@ -281,6 +283,7 @@ fn standing(
             return Some(Standing::CheckProof);
         }
         MergeSettlementRefusalCode::SettlementRefused
+        | MergeSettlementRefusalCode::OpenOperatorDecision
         | MergeSettlementRefusalCode::ApprovalInsufficient => {}
         MergeSettlementRefusalCode::NotApproved
         | MergeSettlementRefusalCode::UnmetCriteriaHeld
@@ -293,7 +296,8 @@ fn standing(
             MergeSettlementRefusalCode::ApprovalInsufficient => {
                 refusal.reason.contains("The operator answers the hold:")
             }
-            MergeSettlementRefusalCode::SettlementRefused => {
+            MergeSettlementRefusalCode::SettlementRefused
+            | MergeSettlementRefusalCode::OpenOperatorDecision => {
                 refusal.reason.contains(&hold.summary())
                     || refusal.reason.contains("The operator answers the hold:")
             }
@@ -585,7 +589,8 @@ fn next_action(
                 subject.show_next(),
             ],
         },
-        MergeSettlementRefusalCode::SettlementRefused => {
+        MergeSettlementRefusalCode::SettlementRefused
+        | MergeSettlementRefusalCode::OpenOperatorDecision => {
             if let Some(standing) = standing {
                 return standing_next(subject, refusal, standing, handed_off_claim);
             }

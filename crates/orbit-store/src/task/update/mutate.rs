@@ -28,6 +28,27 @@ use crate::task::creation_grant::{append_creation_grant, reject_forged_grant};
 use crate::task::{TaskV2Store, stamp_pending_events};
 
 impl TaskV2Store {
+    pub(crate) fn record_merge_settlement_refusal(
+        &self,
+        id: &str,
+        status: TaskStatus,
+        note: String,
+    ) -> Result<(), OrbitError> {
+        let fields = TaskHistoryUpdateParams {
+            actor: "system".into(),
+            append_history: vec![
+                TaskHistoryEntry::new(Utc::now(), "system", "merge_settlement_refused")
+                    .with_note(Some(note)),
+            ],
+            expected_status: Some(vec![status]),
+            ..Default::default()
+        };
+        self.with_task_comment_lock(id, |claimed| {
+            self.write_task_history(id, &fields, None, claimed, None)
+                .map(|_| ())
+        })
+    }
+
     pub fn apply_atomic_task_mutation(
         &self,
         id: &str,

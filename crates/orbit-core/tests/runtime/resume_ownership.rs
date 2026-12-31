@@ -1855,28 +1855,30 @@ fn a_stop_at_a_task_hold_ends_the_resume_of_its_whole_lineage() {
         let first = fx.failed_run(&fx.jobs, &task, "batch", None);
         let later = fx.running_run(&fx.jobs, &task, "batch", Some(&first));
         fx.bind(&task, &later);
-        let insert = |reuses_delivery| {
+        use orbit_core::runtime::ResumeAdmission;
+
+        let insert = |admission| {
             fx.jobs.insert_resume_job_run(
                 JOB,
                 2,
                 Utc::now(),
                 Some(json!({"task_ids": [task]})),
                 &first,
-                reuses_delivery,
+                admission,
             )
         };
         assert!(matches!(
-            insert(true),
+            insert(ResumeAdmission::ReuseDelivery),
             Err(OrbitError::ResumeRunInFlight { .. })
         ));
         fx.hold_run_for(&later, refusal);
         let before = fx.runs_and_task(&task);
-        let planned = insert(true);
+        let planned = insert(ResumeAdmission::ReuseDelivery);
         if refusal == DeliveryRefusal::TaskHeld {
             let message = planned.expect_err("a stale plan is refused").to_string();
             assert!(message.contains(&later), "{message}");
             assert_eq!(fx.runs_and_task(&task), before, "a refusal writes nothing");
-            insert(false).expect("a source repair is a new delivery");
+            insert(ResumeAdmission::NewDelivery).expect("a source repair is a new delivery");
         } else {
             planned.expect("a stop for another reason stays resumable");
         }

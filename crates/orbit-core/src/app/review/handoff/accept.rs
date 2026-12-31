@@ -6,7 +6,7 @@ use orbit_store::contract::{
 };
 #[cfg(feature = "test-support")]
 use orbit_types::workflow::handoff::LandingStartRequest;
-use orbit_types::workflow::handoff::{HandoffCandidate, TaskHandoff};
+use orbit_types::workflow::handoff::{LandingAttemptState, TaskHandoff};
 
 use crate::app::port::JobDrain;
 use crate::app::port::ReviewLandingDispatch;
@@ -118,8 +118,7 @@ pub(crate) fn approve_task_handoff(
     rt: &Run,
     context: &ClaimInvocation,
     request_id: &str,
-    handoff_id: String,
-    candidate: HandoffCandidate,
+    approval: &ClaimMutation,
     observation: HandoffObservation,
 ) -> Result<ClaimMutationResult, OrbitError> {
     let context = context.clone().with_handoff_observation(observation);
@@ -127,15 +126,32 @@ pub(crate) fn approve_task_handoff(
         rt.host(),
         Some(&context),
         request_id,
-        &ClaimMutation::ApproveHandoff {
-            handoff_id,
-            candidate,
-        },
+        approval,
         || task::guard_open_approval_decision(rt, &task::get_task(rt.stored(), context.task_id())?),
-    )?
-    .result;
+    )?;
+    dispatch_approval(rt, approval);
+    Ok(result.result)
+}
+
+/// An approval may recover its jobless start. A recorded job, even a
+/// terminal one, belongs to normal settlement and retry policy.
+pub(super) fn dispatch_approval(rt: &Run, approval: &ClaimMutation) {
+    if let ClaimMutation::ApproveHeldPullRequest {
+        handoff_id, shown, ..
+    } = approval
+    {
+        let pending = JobDrain(rt)
+            .owner_task_coordination()
+            .and_then(|owner| owner.landing_attempt(handoff_id));
+        if !matches!(pending, Ok(Some(attempt))
+            if Some(attempt.attempt) == shown.attempt.checked_add(1)
+                && attempt.state == LandingAttemptState::Dispatched
+                && attempt.job_run_id.is_none())
+        {
+            return;
+        }
+    }
     ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
-    Ok(result)
 }
 
 pub(crate) fn revoke_task_handoff(
