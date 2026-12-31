@@ -1327,6 +1327,7 @@ fn the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it
     let expected = [
         "Why: “The new test fails on a missing fixture.”",
         "Recorded as:",
+        "  Question: “Start repair?”",
         "  Reject task: “Repair it” “Another run fixes the test”",
         &format!("  Don’t reject: “{custom_decline}” “{custom_consequence}”"),
         "  Quoted words are gemini’s, as claimed, not checked by Orbit",
@@ -1346,16 +1347,72 @@ fn the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it
         "attribution line must appear once in:\n{summary}"
     );
 
-    // Case 2: single-option raise where Orbit appends its own "Leave it" option.
-    // Orbit's core "Leave it" option must not appear in Recorded as.
+    // Case 2: single-option raise with label "Yes" where Orbit appends its own
+    // "Leave it" option. The asker's question must stand outside the fold above
+    // the "Yes" label, every look-alike quotation mark and whitespace run must
+    // be cleaned, and Orbit's core "Leave it" option must not appear.
+    let lookalike_cases = [
+        ("U+0022 ASCII double quote", "q01:a\"b", "q01:a'b"),
+        ("U+201C left double quote", "q02:a\u{201c}b", "q02:a'b"),
+        ("U+201D right double quote", "q03:a\u{201d}b", "q03:a'b"),
+        ("U+201E low double quote", "q04:a\u{201e}b", "q04:a'b"),
+        ("U+201F high reversed double", "q05:a\u{201f}b", "q05:a'b"),
+        ("U+00AB left guillemet", "q06:a\u{00ab}b", "q06:a'b"),
+        ("U+00BB right guillemet", "q07:a\u{00bb}b", "q07:a'b"),
+        ("U+FF02 fullwidth quote", "q08:a\u{ff02}b", "q08:a'b"),
+        ("U+2033 double prime", "q09:a\u{2033}b", "q09:a'b"),
+        ("U+2036 reversed double prime", "q10:a\u{2036}b", "q10:a'b"),
+        ("U+301D reversed prime quote", "q11:a\u{301d}b", "q11:a'b"),
+        ("U+301E double prime quote", "q12:a\u{301e}b", "q12:a'b"),
+        ("U+301F low prime quote", "q13:a\u{301f}b", "q13:a'b"),
+        ("U+02EE double apostrophe", "q14:a\u{02ee}b", "q14:a'b"),
+        ("U+02BA modifier double prime", "q15:a\u{02ba}b", "q15:a'b"),
+        ("U+275E heavy double comma", "q16:a\u{275e}b", "q16:a'b"),
+        ("U+275D heavy turned comma", "q17:a\u{275d}b", "q17:a'b"),
+        ("U+2760 heavy low comma", "q18:a\u{2760}b", "q18:a'b"),
+        ("U+05F4 Hebrew gershayim", "q19:a\u{05f4}b", "q19:a'b"),
+        ("two ASCII single quotes", "q20:a''b", "q20:a'b"),
+        (
+            "two right curly single quotes",
+            "q21:a\u{2019}\u{2019}b",
+            "q21:a'b",
+        ),
+        (
+            "left+right curly single quotes",
+            "q22:a\u{2018}\u{2019}b",
+            "q22:a'b",
+        ),
+        ("two primes", "q23:a\u{2032}\u{2032}b", "q23:a'b"),
+        (
+            "ordinary contraction kept",
+            "q24:don\u{2019}t",
+            "q24:don\u{2019}t",
+        ),
+    ];
+    let dirty_question = format!(
+        "Approve   hotfix?   {}",
+        lookalike_cases
+            .iter()
+            .map(|(_, raw, _)| *raw)
+            .collect::<Vec<_>>()
+            .join("   ")
+    );
+    let expected_question = format!(
+        "Approve hotfix? {}",
+        lookalike_cases
+            .iter()
+            .map(|(_, _, clean)| *clean)
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     let raise_one = serde_json::json!({
         "action": "raise",
         "model": "gemini",
-        "question": "Reject target?",
+        "question": dirty_question,
         "options": [
             {
-                "label": "Reject now",
-                "consequence": "Closes the superseded task.",
+                "label": "Yes",
+                "consequence": "Closes\u{02ba}   the\u{275e} superseded   task.",
                 "recommended": true,
                 "acts": [
                     {
@@ -1383,9 +1440,22 @@ fn the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it
     .unwrap();
     let single_detail = single_card.find("Exact call and instructions").unwrap();
     let single_summary = &single_card[..single_detail];
+    let q_line = format!("  Question: “{expected_question}”");
+    let q_pos = single_summary
+        .find(&q_line)
+        .unwrap_or_else(|| panic!("cleaned question `{q_line}` missing in:\n{single_summary}"));
+    for (name, _, clean) in &lookalike_cases {
+        assert!(
+            single_summary.contains(clean),
+            "case {name}: expected `{clean}` in:\n{single_summary}"
+        );
+    }
+    let label_pos = single_summary
+        .find("  Reject task: “Yes” “Closes' the' superseded task.”")
+        .unwrap_or_else(|| panic!("Yes label missing in:\n{single_summary}"));
     assert!(
-        single_summary.contains("  Reject task: “Reject now” “Closes the superseded task.”"),
-        "{single_summary}"
+        q_pos < label_pos,
+        "question must precede option label in:\n{single_summary}"
     );
     assert!(
         !single_summary.contains("Leave it"),

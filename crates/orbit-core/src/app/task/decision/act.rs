@@ -676,6 +676,14 @@ pub(super) fn attach_act_cards(
     let has_acts = request.answers.iter().any(|answer| !answer.acts.is_empty());
     if has_acts {
         value["act_asker"] = json!(super::act_summary::asker(request));
+        if let Some(question) = request
+            .summary
+            .as_deref()
+            .map(super::act_summary::clean_full_text)
+            .filter(|text| !text.is_empty())
+        {
+            value["recorded_question"] = json!(question);
+        }
     }
     for (index, answer) in request.answers.iter().enumerate() {
         if has_acts

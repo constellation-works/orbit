@@ -39,8 +39,10 @@ pub(super) fn summary_section(out: &mut String, request: &Value) -> bool {
     if let Some(command) = command {
         let _ = write!(out, "\nline: {}", safe_str(command));
     }
+    let recorded_question = request["recorded_question"].as_str().unwrap_or("");
     let recorded = recorded_options(request);
-    let show_why_attribution = recorded.is_empty();
+    let has_recorded = !recorded_question.is_empty() || !recorded.is_empty();
+    let show_why_attribution = !has_recorded;
     for (index, answer) in options(request).enumerate() {
         for (position, act) in acts(answer).iter().enumerate() {
             if single.is_none() {
@@ -49,8 +51,11 @@ pub(super) fn summary_section(out: &mut String, request: &Value) -> bool {
             summary_rows(out, act, answer, asker, show_why_attribution);
         }
     }
-    if !recorded.is_empty() {
+    if has_recorded {
         out.push_str("\nRecorded as:");
+        if !recorded_question.is_empty() {
+            let _ = write!(out, "\n  Question: “{}”", safe_str(recorded_question));
+        }
         for (button, label, consequence) in &recorded {
             let _ = write!(out, "\n  {}: ", safe_str(button));
             if !label.is_empty() {
