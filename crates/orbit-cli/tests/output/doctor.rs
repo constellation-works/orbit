@@ -1800,19 +1800,6 @@ fn doctor_shows_findings_by_default_and_keeps_full_reports() {
             normal = rows(&out);
         }
     }
-    for warning in normal.iter().filter(|en| en["status"] == "warning") {
-        let name = warning["check"].as_str().expect("warning check name");
-        let remediation = warning["remediation"].as_str().unwrap_or("").trim();
-        assert!(
-            !remediation.is_empty(),
-            "warning {name} must carry a concrete next step: {warning}"
-        );
-        let detail = utf8(fx.ok(&format!("doctor --check {name}")).stdout);
-        assert!(
-            detail.contains("Action:") && detail.contains(remediation),
-            "doctor --check {name} must show the concrete next step: {detail}"
-        );
-    }
     let fails = normal.iter().filter(|en| en["status"] == "error").count();
     let warns = normal.iter().filter(|en| en["status"] == "warning").count();
     let nd = fx.run("doctor --format ndjson");
@@ -1839,6 +1826,19 @@ fn doctor_shows_findings_by_default_and_keeps_full_reports() {
             assert_eq!(lhs["message"], rhs["message"]);
         }
         assert_eq!(lhs["remediation"], rhs["remediation"]);
+    }
+    for warning in normal.iter().filter(|en| en["status"] == "warning") {
+        let name = warning["check"].as_str().expect("warning check name");
+        let remediation = warning["remediation"].as_str().unwrap_or("").trim();
+        assert!(
+            !remediation.is_empty(),
+            "warning {name} must carry a concrete next step: {warning}"
+        );
+        let detail = utf8(fx.ok(&format!("doctor --check {name}")).stdout);
+        assert!(
+            detail.contains("Action:") && detail.contains(remediation),
+            "doctor --check {name} must show the concrete next step: {detail}"
+        );
     }
 }
 
