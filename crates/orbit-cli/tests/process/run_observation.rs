@@ -1304,6 +1304,18 @@ fn job_run_alias_produces_a_completed_trace_and_terminal_cancel_is_stable(fx: &F
 }
 
 fn cancel_task_leaf_requeues_by_default_and_block_is_explicit(fx: &Fixture) {
+    fx.orbit()
+        .args([
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "cancel-leaf-host",
+            "--task-prefix",
+            "CAN",
+        ])
+        .assert()
+        .success();
     let cand = fx.work.join("src/candidate.rs");
     fs::create_dir_all(cand.parent().unwrap()).unwrap();
     fs::write(&cand, "candidate content\n").unwrap();
