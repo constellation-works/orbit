@@ -424,6 +424,7 @@ pub(super) fn land_waiting_delivery(
             &task.id,
             number,
             DeliveryMergePin {
+                approved_base: None,
                 head: Some(&offer.head_sha),
                 head_branch: Some(&offer.head_branch),
                 url: Some(&offer.url),
@@ -620,7 +621,7 @@ fn verify_manual_landing(rt: &Run, task: &Task, run_id: &str) -> Result<(), Orbi
 /// Keep a native merge attempt from racing the operator, scoped to this PR.
 /// Local rebases and base refresh merges never call the forge merge endpoint;
 /// unknown or unreadable operations remain fail-closed.
-fn has_unresolved_native_merge_for_pr(history: &[TaskHistoryEntry], pr: &str) -> bool {
+pub(super) fn has_unresolved_native_merge_for_pr(history: &[TaskHistoryEntry], pr: &str) -> bool {
     pr_completion_mutation_attempts(history).any(|(entry, unsent)| {
         unsent.is_none()
             && entry

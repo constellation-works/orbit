@@ -24,6 +24,7 @@ use crate::app::task::with_task_write_provenance;
 const OPERATOR_ACTOR: &str = "human";
 
 enum PreparedWrite {
+    OwnerDelivery(String, Value, bool, String),
     Approve {
         handoff_id: String,
         expected: super::ExpectedCandidate,
@@ -67,6 +68,9 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
     let outcome = with_task_write_provenance(
         TaskWriteProvenance::new(Some(TaskWriteSurface::Web), write_caller),
         || match prepared {
+            PreparedWrite::OwnerDelivery(id, version, withdraw, key) => {
+                crate::app::task::owner_approval::decide(runtime, &id, version, &key, withdraw)
+            }
             PreparedWrite::Approve {
                 handoff_id,
                 expected,
@@ -153,6 +157,21 @@ pub(super) fn row(
 /// reach the runtime method, which refuses them on the operator path.
 fn prepare(write: DashboardWrite) -> (&'static GovernedOperation, String, Value, PreparedWrite) {
     match write {
+        DashboardWrite::OwnerDelivery {
+            task_id,
+            version,
+            withdraw,
+            request_id,
+        } => (
+            if withdraw {
+                &DASHBOARD_HANDOFF_REVOKE
+            } else {
+                &DASHBOARD_HANDOFF_APPROVE
+            },
+            task_id.clone(),
+            json!({"task_id":task_id,"withdraw":withdraw}),
+            PreparedWrite::OwnerDelivery(task_id, version, withdraw, request_id),
+        ),
         DashboardWrite::ApproveHandoff {
             handoff_id,
             expected,

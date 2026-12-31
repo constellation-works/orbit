@@ -27,6 +27,8 @@ pub(crate) enum DeliveryCompletion {
     /// disposition decides what happens next, so nothing here lands it or
     /// calls it unauthorised.
     Stopped,
+    /// Owner run held on a completion rule. Only an exact dashboard approval can answer it.
+    RuleHeld(String),
     /// The newest run carried `completion: done` and ended `success`, or held
     /// on a delivery hold a fresh forge read can clear.
     Authorized {

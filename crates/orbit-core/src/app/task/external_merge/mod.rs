@@ -124,6 +124,7 @@ mod manual_link;
 mod merge_audit;
 mod merge_base;
 mod model;
+pub(crate) mod owner_approval;
 mod persistence;
 mod refresh;
 mod refusal;

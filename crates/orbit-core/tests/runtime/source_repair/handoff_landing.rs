@@ -1,6 +1,9 @@
 //! Regression for the owner sign-off failure handoff that required requeue,
 //! a hand merge and a forced completion (the published handoff incident).
 
+#[path = "handoff_landing/owner_approval.rs"]
+mod owner_approval;
+
 use orbit_common::OrbitError;
 use orbit_core::app::task::{
     self, Command, DashboardAction, DashboardWrite, DecisionListProfile, DecisionListQuery,
@@ -110,6 +113,23 @@ impl Forge {
 }
 
 impl TaskPrForge for Forge {
+    fn pull_request_identity(
+        &self,
+        _: &Path,
+        _: u64,
+    ) -> Result<Option<orbit_core::runtime::task_pr_forge::PullRequestIdentity>, OrbitError> {
+        Ok(self.state().pull.as_ref().map(|p| {
+            orbit_core::runtime::task_pr_forge::PullRequestIdentity {
+                number: p.blockers.pull.number,
+                url: "https://github.com/owner/repository/pull/17".into(),
+                head_branch: p.blockers.pull.head_branch.clone(),
+                head_sha: p.blockers.head_sha.clone(),
+                base_branch: p.base_branch.clone(),
+                merged: false,
+            }
+        }))
+    }
+
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(self
             .state()
