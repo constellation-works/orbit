@@ -37,10 +37,12 @@
     subsequent run reads the previous artifact, re-verifies its recorded
     classifications by reading the links back, and resumes from
     `pending_classification`.
-  - Clusters regressions classified so far by nature × escape × layer plus a
-    one-line mechanism (labelling clusters partial while links remain pending),
-    and files at most 3 `proposed` remedy tasks for clusters of 3 or more
-    regressions in 30 days.
+  - Clusters at most 20 classified links per run (regression task and culprit
+    diff), oldest first, recording the rest in `pending_clustering` (IDs,
+    layer, reason and count). The next run resumes from that list. A cluster
+    marked `read_settled` is left unread unless a new link shares its nature,
+    escape and layer. A partial cluster files no remedy. It files at most 3
+    `proposed` remedy tasks for clusters of 3 or more regressions in 30 days.
 
   Remedies take the highest-reliability expressive rung: mechanical guard in an
   existing gate, in-line hazard comment, nested regular `AGENTS.md` and
@@ -58,7 +60,15 @@
   merge gates or human-only steps, and never edits guidance.
 
   Rung tags, structured cluster keys and filing counts let every landed remedy
-  be followed up: `observing` until 30 days after verified delivery, then
+  be followed up. Each run counts at most 3 earlier remedies and inspects at
+  most 20 candidate regression tasks, recording the rest in
+  `pending_remedy_counts` (remedy ID, reason, cursor, recurring IDs and count).
+
+  The next run finishes unsettled counts first. A `count_settled` row is left
+  uninspected unless a new link shares its cluster key and falls in its
+  observation bounds. A partial count gets no verdict.
+
+  A settled count is `observing` until 30 days after verified delivery, then
   `effective` for zero recurrences, `partial` for fewer than at filing (kept),
   or `ineffective` for the same or more in the first 30 days.
 
@@ -66,12 +76,15 @@
   instructions get deduplicated retirement proposals, at most 3 separately per
   run, with a higher-reliability replacement where possible.
 
-  Each run that starts classification (including a capped run, which is a
-  successful partial pass that continues through the remaining sections) or
-  finds zero regression links writes and attaches
-  schema-version-3 `escape-to-guard.json` (`pending_classification`, cluster
-  partial status, rungs and higher-rung rejections, classification counts,
-  landing dates, filing/post-landing counts, verdicts, retirement IDs).
+  A run that hits the classification, clustering or remedy-count cap is a
+  successful partial pass. Later sections stay inside their own limits. A run
+  that finds zero regression links is a successful no-op.
+
+  Each such run, and every run that starts classification, writes and attaches
+  schema-version-3 `escape-to-guard.json` (`pending_classification`,
+  `pending_clustering`, `pending_remedy_counts`, cluster partial and
+  read-settled flags, rungs, rejection reasons, classification counts, landing
+  dates, filing and post-landing counts, verdicts and retirement IDs).
 
   The version-1 and version-2 artifacts remain comparable (marking missing
   fields unavailable, never zero).

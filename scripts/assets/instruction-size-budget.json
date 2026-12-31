@@ -19,7 +19,7 @@
     "crates/orbit-core/assets/auto_tasks/delivery-code-review.yaml": 1340,
     "crates/orbit-core/assets/auto_tasks/dependency-freshness.yaml": 1325,
     "crates/orbit-core/assets/auto_tasks/doc-duties.yaml": 1645,
-    "crates/orbit-core/assets/auto_tasks/escape-to-guard.yaml": 4482,
+    "crates/orbit-core/assets/auto_tasks/escape-to-guard.yaml": 5728,
     "crates/orbit-core/assets/auto_tasks/friction-curation.yaml": 2115,
     "crates/orbit-core/assets/auto_tasks/full-code-review.yaml": 2963,
     "crates/orbit-core/assets/auto_tasks/host-health.yaml": 3759,
