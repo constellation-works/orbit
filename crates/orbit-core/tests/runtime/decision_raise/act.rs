@@ -1048,6 +1048,36 @@ fn a_card_shows_only_effects_supported_by_current_records() {
     let claim_preview = format!(
         "Ends the failed claim claim-preview-run for {claimed} and moves the task to backlog."
     );
+    let reject_preview = format!("Rejects {target}");
+    // Verify the raised-act card path itself strips null optional fields
+    // admitted by `checked_write_call` rather than reporting clears/comment/note.
+    // Run before the stored-act table below seeds >20 open requests in `fx`.
+    // (`orbit.task.reject` is inactive on the agent registry, so its preview is
+    // covered through the stored-act table below.)
+    let raise_holder = fx.task("Raised null optional fields", "dk");
+    let raised = raise_acts(
+        &fx,
+        &raise_holder,
+        json!([act(
+            "orbit.task.update",
+            json!({
+                "id": target,
+                "status": "rejected",
+                "description": null,
+                "relations": null,
+                "comment": null,
+                "note": null,
+            }),
+        )]),
+    )
+    .unwrap();
+    let raised_id = raised["id"].as_str().unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, raised_id, Some(&raise_holder)).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["previewed"], true, "{card}");
+    assert_eq!(card["complete"], false, "{card}");
+    assert_eq!(card["preview"], reject_preview, "{card}");
+
     for (name, tool, input, expected, complete) in [
         (
             "missing claim",
@@ -1206,6 +1236,55 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             "orbit.pipeline.cancel",
             json!({"run_id": "run-1", "confirm": true, "workspace": "another-workspace"}),
             Some("Cancels pipeline run run-1."),
+            false,
+        ),
+        (
+            "null description only",
+            "orbit.task.update",
+            json!({"id": target, "description": null}),
+            None,
+            false,
+        ),
+        (
+            "null relations and optional fields",
+            "orbit.task.update",
+            json!({
+                "id": target,
+                "status": "rejected",
+                "description": null,
+                "relations": null,
+                "comment": null,
+                "note": null,
+            }),
+            Some(reject_preview.as_str()),
+            false,
+        ),
+        (
+            "non-clearable empty title",
+            "orbit.task.update",
+            json!({"id": target, "title": ""}),
+            None,
+            false,
+        ),
+        (
+            "non-clearable empty relations string",
+            "orbit.task.update",
+            json!({"id": target, "relations": ""}),
+            None,
+            false,
+        ),
+        (
+            "reject null comment",
+            "orbit.task.reject",
+            json!({"id": target, "note": "Superseded.", "comment": null}),
+            Some(reject_preview.as_str()),
+            false,
+        ),
+        (
+            "reject blank comment",
+            "orbit.task.reject",
+            json!({"id": target, "note": "Superseded.", "comment": "   "}),
+            None,
             false,
         ),
     ] {

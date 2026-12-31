@@ -24,14 +24,20 @@ fn show_blocks(value: &Value) -> Vec<Block> {
     let command_above = acts && value["state"] == "open" && card::summary_section(&mut out, value);
     let _ = write!(
         out,
-        "{} ({}, {})\ntask {} · raised by {} at {} · expires {}\nrisk: {} · category: {}",
+        "{} ({}, {})\ntask {} · raised by {} at {}",
         text(&value["id"]),
         text(&value["gate"]),
         text(&value["state"]),
         text(&value["task_id"]),
         text(&value["raised_by"]),
         text(&value["raised_at"]),
-        text(&value["expires_at"]),
+    );
+    if value["state"] == "open" {
+        let _ = write!(out, " · expires {}", text(&value["expires_at"]));
+    }
+    let _ = write!(
+        out,
+        "\nrisk: {} · category: {}",
         text(&value["risk_tier"]),
         text(&value["category"]),
     );

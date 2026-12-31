@@ -433,10 +433,11 @@ impl GuardedModes for TaskVerb {
             TaskVerb::Update => task_update_preview(task_id()?, input),
             TaskVerb::Reject => {
                 let id = task_id()?;
-                let comment = if input.get("comment").is_some() {
-                    " with a comment"
-                } else {
-                    ""
+                let comment = match input.get("comment") {
+                    None | Some(Value::Null) => "",
+                    Some(Value::String(text)) if text.trim().is_empty() => return None,
+                    Some(Value::String(_)) => " with a comment",
+                    Some(_) => return None,
                 };
                 Some(format!("Rejects {id}{comment}"))
             }
@@ -502,7 +503,7 @@ fn task_update_preview(id: &str, input: &Value) -> Option<String> {
     let mut actions = Vec::new();
     let mut edits = Vec::new();
     let mut clears = Vec::new();
-    if let Some(status) = input.get("status") {
+    if let Some(status) = input.get("status").filter(|value| !value.is_null()) {
         let status = status.as_str()?.trim().to_ascii_lowercase();
         let status = status.parse::<TaskStatus>().ok()?;
         actions.push(match status {
@@ -519,6 +520,12 @@ fn task_update_preview(id: &str, input: &Value) -> Option<String> {
             "id" | "task_id" | "workspace" | "host" | "status" | "note" | "request_id"
             | "expected_revision" => continue,
             "comment" => {
+                if value.is_null() {
+                    continue;
+                }
+                if !value.as_str().is_some_and(|text| !text.trim().is_empty()) {
+                    return None;
+                }
                 actions.push(if actions.is_empty() {
                     format!("Adds a comment to {id}")
                 } else {
@@ -534,13 +541,30 @@ fn task_update_preview(id: &str, input: &Value) -> Option<String> {
             "description" | "plan" | "priority" | "complexity" | "title" | "type" => key,
             _ => return None,
         };
-        if value.as_str().is_some_and(|value| value.trim().is_empty())
-            || value.as_array().is_some_and(Vec::is_empty)
-            || value.is_null()
-        {
-            clears.push(field);
-        } else {
-            edits.push(field);
+        if value.is_null() {
+            continue;
+        }
+        let is_empty_string = value.as_str().is_some_and(|value| value.trim().is_empty());
+        let is_empty_array = value.as_array().is_some_and(Vec::is_empty);
+        match key {
+            "description" | "plan" | "execution_summary" | "pr_status" if is_empty_string => {
+                clears.push(field);
+            }
+            "acceptance_criteria" | "context_files" | "relations" if is_empty_array => {
+                clears.push(field);
+            }
+            "title"
+            | "priority"
+            | "complexity"
+            | "type"
+            | "acceptance_criteria"
+            | "context_files"
+            | "relations"
+                if is_empty_string =>
+            {
+                return None;
+            }
+            _ => edits.push(field),
         }
     }
     for (verb, first_verb, fields) in [("updates", "Updates", edits), ("clears", "Clears", clears)]
@@ -555,8 +579,11 @@ fn task_update_preview(id: &str, input: &Value) -> Option<String> {
         }
     }
     let first = actions.first_mut()?;
-    if input.get("note").is_some() {
-        first.push_str(" with a note");
+    match input.get("note") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(text)) if text.trim().is_empty() => return None,
+        Some(Value::String(_)) => first.push_str(" with a note"),
+        Some(_) => return None,
     }
     let last = actions.pop()?;
     match actions.len() {

@@ -612,6 +612,7 @@ To find what a slow pass waited for, look for the step whose wall time is far ab
 | `setup` | Log rotation, the sweep lock, the scheduler store and the cadence |
 | `discovery`, `routine_collection` | Opening workspaces, then loading their routines |
 | `pull_settlements`, `external_merges`, `auto_landing` | Delivering pull settlements, settling merged pull requests, landing authorized ones |
+| `act_withdrawal` | Withdrawing open act requests whose target task moved to a terminal status |
 | `approval_labels` | Labelling pull requests that wait only for a person's approval |
 | `clock_env`, `provider_usage` | Loading `clock.env`, reading provider usage |
 | `notice_closure`, `mandate_expiry` | Closing fleet notices, ending resident mandates |

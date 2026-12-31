@@ -25,12 +25,14 @@ pub(super) fn summary_section(out: &mut String, request: &Value) -> bool {
     let asker = act_asker(request);
     let _ = write!(
         out,
-        "{}\nAsked by {}, as claimed · {} · expires {}",
+        "{}\nAsked by {}, as claimed · {}",
         safe_str(question),
         safe_str(asker),
         text(&request["raised_at"]),
-        text(&request["expires_at"]),
     );
+    if request["state"] == "open" {
+        let _ = write!(out, " · expires {}", text(&request["expires_at"]));
+    }
     let command = single
         .filter(|act| act["kind"] == "free_form")
         .and_then(|act| act["command"].as_str());
