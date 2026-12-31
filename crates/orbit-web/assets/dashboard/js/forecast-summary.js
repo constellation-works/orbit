@@ -73,7 +73,15 @@ export function fmtRank(value) {
 
 export function fmtShare(value) {
   const n = num(value);
-  return n == null ? "—" : `${Math.round(n * 100)}%`;
+  if (n == null) return "—";
+  // A share below certainty never prints as 100%: one that would round up to
+  // 100% shows a tenth instead, and one still rounding to 100.0% shows <100%,
+  // so text and any shortfall colour agree. Only a share of 1 reads 100%.
+  if (n < 1 && Math.round(n * 100) === 100) {
+    const tenths = Math.round(n * 1000) / 10;
+    return tenths >= 100 ? "<100%" : `${tenths}%`;
+  }
+  return `${Math.round(n * 100)}%`;
 }
 
 /// "p50 – p90" for one quantile pair; never a bare point estimate.

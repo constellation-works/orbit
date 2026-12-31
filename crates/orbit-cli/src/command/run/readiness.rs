@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::format::{WaitingTaskFormatter, waiting_reason};
 use crate::command::{Block, CommandOut, ExecuteCore, Payload, host};
+use crate::output::common::timestamp::short_utc_prose;
 
 const DEFAULT_LIMIT: usize = 50;
 
@@ -273,10 +274,13 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
             // with no footprint names its wait and fix [ORB-15191], and an
             // unverified review finding the verification job to run. Other
             // long repair instructions stay in JSON; [ORB-25221] points
-            // operators to --json when detail is recorded.
+            // operators to --json when detail is recorded. A task outside
+            // the backlog instead names its status and next step inline:
+            // the detail is short, and a finished task is not waiting.
             let host = if matches!(
                 reason,
-                "host_os_mismatch"
+                "not_backlog"
+                    | "host_os_mismatch"
                     | "host_labels_missing"
                     | "browser_kit_missing"
                     | "native_os_required"
@@ -354,9 +358,21 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
             } else {
                 String::new()
             };
+            // A task outside the backlog is named by its status, not as
+            // waiting: finished tasks need nothing, and a proposed one
+            // waits only until it is approved (the detail says how).
+            let state = if eligible {
+                "eligible"
+            } else if reason == "not_backlog" {
+                task["status"]
+                    .as_str()
+                    .filter(|status| !status.is_empty() && *status != "backlog")
+                    .unwrap_or("waiting")
+            } else {
+                "waiting"
+            };
             lines.push(format!(
-                "{task_id}: {} ({reason}){published}{light}{deadline}{crew}{blocked_by}{claimed}{host}{profile}{forecast_wait}",
-                if eligible { "eligible" } else { "waiting" }
+                "{task_id}: {state} ({reason}){published}{light}{deadline}{crew}{blocked_by}{claimed}{host}{profile}{forecast_wait}"
             ));
             if let Some(error) = task["latest_delivery_hold_error"]["error"].as_str() {
                 lines.push(format!("  Latest delivery hold unavailable: {error}"));
@@ -380,7 +396,13 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
             tasks.len()
         ));
     }
+    // Core-built sentences (pool-crew warnings, a drain refusal, task
+    // details) carry full RFC 3339 values, which their JSON form keeps;
+    // the human lines shorten every such timestamp at print time.
     lines
+        .into_iter()
+        .map(|line| short_utc_prose(&line))
+        .collect()
 }
 
 /// [ORB-25965] The recorded drain intent: who paused it and when, or who

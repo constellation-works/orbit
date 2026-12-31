@@ -468,6 +468,7 @@ pub mod test_support {
                         name: "broker-test".into(),
                         read: vec!["/**".into()],
                         modify: vec![format!("{}/**", worktree.display())],
+                        skip_rustdoc_env_pages: false,
                     },
                     proc_allowed_programs: Vec::new(),
                     proc_disallowed_programs: None,

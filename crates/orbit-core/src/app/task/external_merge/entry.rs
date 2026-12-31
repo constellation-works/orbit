@@ -172,12 +172,17 @@ pub(crate) fn settle_externally_merged_task_as(
         }
     }
     let Some(landing) = delivery_merge(rt, &candidate, &fetched, &OnceCell::new())? else {
-        if candidate.revoked.is_some() {
+        let refreshed_revoked = if candidate.revoked.is_some() {
             let claims = task::inspect_task_execution_claims(rt.stored(), id)?;
             candidate::revoked_handoff_with_claims(rt.stored(), &candidate.task, Some(&claims))
-                .map_err(|reason| refusal::refused(id, &reason))?;
-        }
-        let reason = match (&candidate.revoked, candidate.backlog_delivery) {
+                .map_err(|reason| refusal::refused(id, &reason))?
+        } else {
+            None
+        };
+        let reason = match (
+            refreshed_revoked.as_ref().or(candidate.revoked.as_ref()),
+            candidate.backlog_delivery,
+        ) {
             (Some(revoked), _) => candidate::revoked_handoff_unmerged(
                 &rt.base().settings().pr_settings().conventions.branch_name,
                 revoked,

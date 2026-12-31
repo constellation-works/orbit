@@ -1100,6 +1100,16 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: routine_pass_span::apply_routine_pass_spans,
     },
+    // Alias map v5: `human:<user>` and `dashboard` are human, not agent.
+    // Rows stamped with the v4 map are re-derived on migration.
+    Migration {
+        version: 124,
+        name: "audit_actor_alias_v5",
+        // An older writer keeps stamping rows with the v4 alias map, and
+        // nothing re-derives them afterwards.
+        compat: MigrationCompatibility::ReadCompatible,
+        apply: audit_events::apply_audit_actor_alias_v5,
+    },
 ];
 
 #[cfg(test)]

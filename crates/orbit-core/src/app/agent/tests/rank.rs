@@ -13,8 +13,11 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use crate::app::agent::fact::{Attempt, RegressionLink, RejectOutcome, Review, TaskFacts};
+use crate::app::agent::fact::{
+    Attempt, Problem, Record, RegressionLink, RejectOutcome, Review, TaskFacts,
+};
 use crate::app::agent::rank::agent_rank_calibration;
+use crate::app::agent::record::Cause;
 use crate::app::agent::{
     AgentFacts, AgentQuery, AgentRole, ExecutionMode, RankQuery, RankSeasons, agent_rank,
     agent_scorecard, attribution,
@@ -788,6 +791,109 @@ fn rank_keeps_partly_measured_model_out_of_top_band() {
         );
         assert!(row["top_band_ineligible_reason"].is_null());
     }
+}
+
+/// When a measure meets minimum support on only a minority of eligible models
+/// (here 2 of 10 have `review_outcome` while all 10 have `escaped_regressions`
+/// and `crew_rework`), it must not lock the remaining models out of Band 1 and
+/// crown a lower-scoring model solo Rank 1 over higher-scoring ones.
+#[test]
+fn rank_ignores_sparse_measure_for_top_band_gate() {
+    let model = |name: &'static str, tasks: usize, regressed: usize, reviewed: bool| Work {
+        model: Some(name),
+        crews: &["sparse-gate"],
+        tasks,
+        verdict: mixed,
+        regressed,
+        cost: 1.0,
+        days_ago: 20,
+        reviewed,
+    };
+    let mut facts = facts(&[
+        // Two reviewed models with mediocre escapes and rework.
+        model("reviewed-mid", 60, 12, true),
+        model("reviewed-low", 60, 18, true),
+        // Eight unreviewed models; the leaders have zero escapes and zero rework.
+        model("leader-a", 60, 0, false),
+        model("leader-b", 60, 1, false),
+        model("mid-c", 60, 6, false),
+        model("mid-d", 60, 8, false),
+        model("mid-e", 60, 10, false),
+        model("mid-f", 60, 12, false),
+        model("tail-g", 60, 15, false),
+        model("tail-h", 60, 20, false),
+    ]);
+    // Give crew_rework nonzero variance across the board so all 10 models are
+    // scored on escaped_regressions + crew_rework (weight 35) and only the two
+    // reviewed models also carry review_outcome (weight 55).
+    let rework_counts = [18, 24, 0, 1, 8, 10, 12, 16, 20, 30];
+    for task in &mut facts.tasks {
+        let Some((group_str, index_str)) =
+            task.id.strip_prefix('T').and_then(|s| s.split_once('-'))
+        else {
+            continue;
+        };
+        let group: usize = group_str.parse().unwrap();
+        let index: usize = index_str.parse().unwrap();
+        if index < rework_counts[group] {
+            task.records.push(Record {
+                problem: Problem::RepeatRun,
+                at: task.created_at + chrono::Duration::minutes(45),
+                detail: "crew rework".into(),
+                cause: Some(Cause::Crew),
+                ended: Some(0),
+            });
+        }
+    }
+    let (charges, credits) = attribution::attribute(&facts.tasks, &facts.regressions, &[]);
+    facts.charges = charges;
+    facts.credits = credits;
+    let payload = agent_rank(&facts, &settled(), &RankSeasons::default(), Duration::ZERO);
+    assert_eq!(payload["qualified"], true);
+    assert_eq!(payload["eligible_models"], 10);
+
+    for name in ["reviewed-mid", "reviewed-low"] {
+        let entry = row(&payload, name);
+        assert_eq!(entry["measures"]["review_outcome"]["status"], "measured");
+        assert_eq!(
+            entry["measures"]["escaped_regressions"]["status"],
+            "measured"
+        );
+        assert_eq!(entry["measures"]["crew_rework"]["status"], "measured");
+        assert_eq!(f(&entry["weights_measured"]), 55.0, "{name}: {entry}");
+        assert!(entry["top_band_ineligible_reason"].is_null(), "{name}");
+    }
+    for name in [
+        "leader-a", "leader-b", "mid-c", "mid-d", "mid-e", "mid-f", "tail-g", "tail-h",
+    ] {
+        let entry = row(&payload, name);
+        assert_eq!(entry["measures"]["review_outcome"]["status"], "unmeasured");
+        assert_eq!(
+            entry["measures"]["escaped_regressions"]["status"],
+            "measured"
+        );
+        assert_eq!(entry["measures"]["crew_rework"]["status"], "measured");
+        assert_eq!(f(&entry["weights_measured"]), 35.0, "{name}: {entry}");
+        assert!(
+            entry["top_band_ineligible_reason"].is_null(),
+            "{name} should not be locked out of Band 1 by a sparse measure: {entry}"
+        );
+    }
+
+    let leader_a = row(&payload, "leader-a");
+    let leader_b = row(&payload, "leader-b");
+    let reviewed_mid = row(&payload, "reviewed-mid");
+    assert!(f(&leader_a["score"]) > f(&reviewed_mid["score"]));
+    assert!(f(&leader_b["score"]) > f(&reviewed_mid["score"]));
+    assert_eq!(leader_a["rank"], 1, "highest-scoring model holds Band 1");
+    assert_eq!(
+        leader_b["rank"], 1,
+        "higher-scoring unreviewed peer stays in Band 1"
+    );
+    assert_ne!(
+        reviewed_mid["rank"], 1,
+        "lower-scoring reviewed model must not hold solo Rank 1 over leaders: {reviewed_mid}"
+    );
 }
 
 /// A graded fleet: each model rejects `N` of its first tasks and regresses

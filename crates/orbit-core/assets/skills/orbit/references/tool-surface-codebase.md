@@ -118,11 +118,17 @@ filter. `by_crew` and `by_complexity` are rates of done tasks with a matching
 regression link within each crew or complexity group; missing values appear
 as `unassigned` and `unset`.
 
-Each path row also has per-crew numerator,
-denominator, and rate. A regressed task entry includes its crew, complexity,
-regression task IDs, matching regression links, and sites attributing it to
-that path. `unsited` counts regressed tasks and links whose kept links have no
-valid recorded site; they are not attributed across the task's footprint.
+Each path row also has per-crew numerator, denominator, and rate, plus
+`regressed_tasks_omitted` and `sites_omitted` counts. The `orbit.codebase`
+analytics tool and `orbit codebase analytics --json` omit `known_paths` and
+per-row `regressed_tasks` and `sites` arrays so the response stays bounded;
+call `show` for a path's complete regressed tasks, links, and sites.
+
+The dashboard's `/api/codebase/analytics` route keeps receipt-backed `known_paths`
+for path search and caps `regressed_tasks` and `sites` at 20 entries per row
+alongside their omitted counts. `unsited` counts regressed tasks and links
+whose kept links have no valid recorded site; they are not attributed across
+the task's footprint.
 
 In `show`, each task-rate ranking entry carries its rate, numerator,
 denominator, rank, and support status, plus the evidence behind its numerator.

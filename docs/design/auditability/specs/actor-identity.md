@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: Canonical Audit Actor Identity"
 tags: ["auditability"]
-last_validated: 2026-12-28
+last_validated: 2026-12-31
 created_date: 2026-08-16
 ---
 
@@ -18,7 +18,7 @@ uses current model names as examples of each kind, not as a copy of that sample:
 | model string | `claude-opus-5-5`, `gpt-6-luna`, `opus`, `sonnet`, `claude-sonnet-5` |
 | system / synthetic | `admin`, `system`, `program:clock`, `program:drain`, `program:run-worker`, `hook` |
 | unattributed | `unknown`, `unverified`, `unidentified`, `agent` |
-| human | `human`, `operator` |
+| human | `human`, `operator`, `human:<user>`, `dashboard` |
 
 Two defects follow. **Granularity split**: `claude`, `opus`, and `claude-opus-5-5` are one
 actor recorded at three grains, so every per-agent denominator is split across rows that
@@ -65,10 +65,12 @@ carry `id = "claude"` while `model` keeps the finer grain retrievable.
 
 1. Blank label → unattributed `unknown`.
 2. A known non-agent alias — `admin` and `system` → system, `program:<name>` (non-empty
-   name) → system with `id = "program:<name>"`, `hook` → hook, `human` and `operator` →
-   human, `unknown` / `unverified` / `unidentified` / `agent` (and a bare `program` or
-   empty `program:`) → unattributed. Each keeps its own `id`, so distinct diagnostics stay
-   distinct.
+   name) → system with `id = "program:<name>"`, `hook` → hook, `human`, `operator`, and
+   `dashboard` → human, `human:<user>` (non-empty user) → human with
+   `id = "human:<user>"`, `unknown` / `unverified` / `unidentified` / `agent` →
+   unattributed keeping its own `id`, and a bare `program`, an empty `program:`, or a
+   bare `human:` → unattributed `unknown`. Each named alias keeps its own `id`, so
+   distinct diagnostics stay distinct.
 3. A bare agent family name (`claude`) → agent with no model recorded.
 4. A model string whose family is inferable via `identity::agent_from_model`
    (`claude-opus-5-5`, `opus`, `fable-5.1`, `gpt-6-luna`), or a shorthand in the
@@ -96,10 +98,14 @@ resolves. When rows already stored must read differently in aggregates, the bump
 takes a new append-only ledger migration with its own private backfill helper, which
 re-derives exactly the rows whose stamped version is not current. Otherwise stored rows keep
 the classification and version they were written with.
-The shipped v16 and v18 helpers are private to their versions; their current domain-map
+The shipped v16, v18, and v124 helpers are private to their versions; their current domain-map
 calls remain valid because they stamp the derivation version on every affected row. Map history: v2 (migration v18 `audit_actor_alias_v2`) promoted `fable`
-from a shorthand alias to a family rule so versioned Fable labels resolve to `claude`; v3 registers `muse` as a canonical family, so `muse` and `muse-*` labels resolve to the `muse` family (vendor `meta`); v4 classifies `unidentified` as unattributed, `operator` as human, and `program:<name>` as system. It has no migration: no reader needs the
-older rows re-derived, so they keep what they were written with.
+from a shorthand alias to a family rule so versioned Fable labels resolve to `claude`; v3 registers `muse` as a canonical family, so `muse` and `muse-*` labels resolve to the `muse` family (vendor `meta`); v4 classifies `unidentified` as unattributed, `operator` as human, and `program:<name>` as system — v4 itself has no migration, so rows stamped before it
+keep what they were written with unless a later migration re-derives them. v5 classifies
+`human:<user>` (non-empty user) and `dashboard` as human and a bare `human:` as
+unattributed `unknown`; migration v124 `audit_actor_alias_v5`
+(`backfill_audit_actor_identity_v124`) re-derives rows stamped at an older version, which
+had recorded `human:<user>` and `dashboard` as agents.
 
 ## Process Attribution Cases
 

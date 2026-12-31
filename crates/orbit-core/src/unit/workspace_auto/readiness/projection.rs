@@ -63,6 +63,49 @@ pub(super) struct ReadinessProjection<'a> {
     pub(super) follower_evidence: &'a FollowerEvidence,
 }
 
+/// Why a task named outside the backlog cannot start, in words an operator
+/// can act on: the status that keeps it out and the next step that moves it
+/// on, where there is one. A finished task needs nothing and is not waiting;
+/// a proposed one moves only when it is approved.
+fn not_backlog_detail(status: TaskStatus, task_id: &str) -> String {
+    match status {
+        TaskStatus::Proposed => format!(
+            "Task is proposed, not backlog: approve it with orbit task update {task_id} --approve."
+        ),
+        TaskStatus::InProgress => {
+            "Task is in-progress: it is already being worked on, so a drain will not start it again."
+                .to_string()
+        }
+        TaskStatus::Review => {
+            "Task is review: implementation is complete and it awaits review or landing, so a drain will not start it again."
+                .to_string()
+        }
+        TaskStatus::Done => {
+            "Task is done: it is finished and needs nothing; a drain will not start it again."
+                .to_string()
+        }
+        TaskStatus::Blocked => {
+            "Task is blocked: it is paused; move it to backlog or in-progress when its blocker clears."
+                .to_string()
+        }
+        TaskStatus::Archived => {
+            "Task is archived: it is shelved and needs nothing; a drain will not start it."
+                .to_string()
+        }
+        TaskStatus::Rejected => {
+            "Task is rejected: it was declined, so a drain will not start it; move it to backlog or in-progress to reconsider it."
+                .to_string()
+        }
+        TaskStatus::Someday => {
+            "Task is someday: it is future-scoped and not yet actionable; move it to backlog when it should be worked on."
+                .to_string()
+        }
+        TaskStatus::Backlog => {
+            "Task is backlog: a drain can consider it for admission.".to_string()
+        }
+    }
+}
+
 pub(super) fn project_readiness_tasks(
     runtime: &Run,
     inputs: ReadinessProjection<'_>,
@@ -114,6 +157,10 @@ pub(super) fn project_readiness_tasks(
                 object.insert("latest_delivery_hold_error".to_string(), error.clone());
             }
             if task.status != TaskStatus::Backlog {
+                object.insert(
+                    "detail".to_string(),
+                    json!(not_backlog_detail(task.status, &task.id)),
+                );
                 return Value::Object(object.clone());
             }
             // [ORB-14624] Which tasks a CPU-only throttle still admits, and

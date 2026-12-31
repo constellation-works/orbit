@@ -3,7 +3,7 @@ title: Auto-tasks — Overview
 id: DS-15
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-28
+updated_date: 2026-12-31
 last_validated: 2026-11-15
 status: Accepted
 stage: shipped
@@ -354,12 +354,15 @@ re-init does not overwrite a workspace-authored definition of the same name.
   and classifies at most 20 links per run, oldest regression `created_at`
   first, recording the remainder and every attempted link left unsettled by a
   transient failure in `pending_classification` (IDs, reason and count) so the
-  next run resumes and retries them. A capped run is a successful partial
-  pass: it continues through the remaining sections and attaches
-  `escape-to-guard.json`. It clusters regressions classified so far by nature
-  × escape × layer plus a one-line mechanism (labelling clusters partial
-  while links remain pending), and files at most 3 `proposed` remedy tasks for
-  clusters of 3 or more regressions in 30 days. Each task names the highest-reliability expressive rung and why
+  next run resumes and retries them. Hitting the classification, clustering or
+  remedy-count limit is a successful partial pass: later sections run within
+  their own limits, and the run attaches `escape-to-guard.json`. It clusters
+  at most 20 classified links per run by nature × escape × layer plus a
+  one-line mechanism, recording the rest in `pending_clustering`, and the next
+  run resumes from that list. A `read_settled` cluster is left unread unless a
+  new link shares its nature, escape and layer. A partial cluster files no
+  remedy. It files at most 3 `proposed` remedy tasks for clusters of 3 or more
+  regressions in 30 days. Each task names the highest-reliability expressive rung and why
   higher rungs cannot cover it: mechanical guard in an existing gate,
   in-line hazard comment, nested `AGENTS.md`/`CLAUDE.md` pair, tag instruction,
   then global instruction. Review-instruction remedies remain available for
@@ -370,19 +373,36 @@ re-init does not overwrite a workspace-authored definition of the same name.
   The run never edits guidance or proposes new required status checks,
   merge gates or human-only steps. Durable rung tags and structured cluster
   keys/counts at filing identify remedies, including legacy review
-  instructions. Follow-up waits 30 days from verified delivery landing:
-  `observing` before then, `effective` for zero recurrences in that first
-  month, `partial` for fewer than at filing (kept), and `ineffective` for
-  the same or more. Ineffective mechanical guards compete for strengthening;
-  ineffective instructions get deduplicated retirement proposals under a
-  separate cap of 3, with a higher-reliability replacement where possible.
-  Each run that starts classification (including a capped partial pass, which is
-  a successful partial pass) or finds zero regression links attaches
+  instructions. Follow-up counts at most 3 earlier remedies per run and
+  inspects at most 20 candidate regression tasks, recording the rest in
+  `pending_remedy_counts`; the next run finishes unsettled counts first. A
+  `count_settled` row stays uninspected unless the current bounds
+  `[L, min(L + 30 days, current_scan_time))` contain a link sharing its
+  nature, escape and layer, or an unclassified, absent or
+  `pending_classification` link. A nature, escape and layer link reopens the
+  row for inspection, and mechanism is matched during that inspection. An
+  unclassified, absent or `pending_classification` link in those bounds
+  clears `count_settled` and withholds any verdict. Candidates are oldest
+  regression `created_at` first, tie-broken by regression task ID.
+  `inspected_through` stays before an earlier in-bounds link still pending
+  classification, and a link listed in the previous `pending_classification`
+  is inspected once classified even when its key is at or before the cursor,
+  so it is not skipped. A partial count gets no verdict. A
+  settled count waits 30 days from verified delivery landing: `observing`
+  before then, `effective` for zero recurrences in that first month, `partial`
+  for fewer than at filing (kept), and `ineffective` for the same or more.
+  Ineffective mechanical guards compete for strengthening; ineffective
+  instructions get deduplicated retirement proposals under a separate cap of
+  3, with a higher-reliability replacement where possible. Each run that starts
+  classification (including a run that hits one of the caps, which is a
+  successful partial pass) or finds zero regression links attaches
   schema-version-3 `escape-to-guard.json` with `pending_classification`,
-  cluster partial status, rungs and higher-rung rejections, classification
-  counts, landing dates, filing/post-landing counts, verdicts and retirement
-  IDs, diffed against the previous run (accepting versions 1 and 2, marking
-  missing fields unavailable, never zero). A workspace with no regression
+  `pending_clustering`, `pending_remedy_counts`, cluster partial and
+  read-settled flags, rungs and higher-rung rejections, classification counts,
+  landing dates, filing/post-landing counts, verdicts and retirement IDs,
+  diffed against the previous run (accepting versions 1 and 2, and a version-3
+  artifact that lacks the resume fields, marking missing fields unavailable,
+  never zero and never true). A workspace with no regression
   links is a successful no-op.
 - `code-health-sweep` — disabled-by-default sweep every 3 days of dead code,
   compatibility paths, and one churn-selected area read in full for

@@ -52,12 +52,12 @@ task_prefix = "ORB"
 | `orbit config set` on `machine.id` or `machine.task_prefix` | Refuses the edit; changing either would orphan or renumber minted records |
 | `orbit init` after tasks exist under another prefix | Fails before writing anything; pre-init tasks used `ORB`, so run `orbit init` first |
 | Incomplete or conflicting `[machine]` hand edits | Fails closed; never falls back to the hostname |
-| Plain `orbit init` with an existing identity | Keeps the existing identity |
+| Plain `orbit init` with an existing identity | Keeps the existing identity and merges missing shipped deny rules and modify exceptions into `~/.orbit/resources/policies/default.yaml` without dropping operator-added rules, profiles, labels or annotations |
 | `orbit init --force` | Deletes the global root, creates a new ID, and prompts for name and prefix |
 
 A hand-edited `[machine]` table fails closed if an identity key is missing, if `task_prefix` contradicts the local task allocator, or if `id` contradicts a workspace record naming this machine as owner.
 
-`orbit init --force` deletes the global root, including machine identity and executor sandbox settings, before seeding defaults. Non-interactively, pass both `--machine-name` and `--task-prefix`. Missing or invalid flags are rejected before anything is deleted.
+`orbit init` and `orbit workspace init` merge missing shipped deny rules and modify exceptions (`!` lines) into `~/.orbit/resources/policies/default.yaml` while preserving operator-added deny rules, filesystem profiles, labels and annotations (including `orbit.stock-dotenv-sidecars: "0"`). Deleting a shipped rule or `!` exception does not last, because a deleted line cannot be told from an older Orbit file and the merge restores it; write an operator deny rule (for example at the end of `denyModify`) instead, and the merge leaves out any shipped `!` exception that an operator deny rule covers, overlaps or may overlap (logging a warning). Rules that conflict with an operator profile are skipped with a warning while other valid missing shipped rules are still added. YAML comments do not survive a rewrite when a merge adds rules. Only `orbit init --force` resets the default policy (`orbit workspace init --force` does not): `orbit init --force` deletes the global root, including machine identity, executor sandbox settings and the default policy, before seeding defaults. Non-interactively, pass both `--machine-name` and `--task-prefix`. Missing or invalid flags are rejected before anything is deleted.
 
 ### Migrate a legacy `host.toml`
 

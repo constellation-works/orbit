@@ -1,25 +1,18 @@
-//! Refuse a default-profile rustup install whose root is inside the workspace.
-//!
-//! The default and complete profiles write rust-docs, including
-//! `share/doc/rust/html/core/macro.env.html`. `denyModify` `**/*.env.*` matches
-//! that path even under `.orbit/tmp/` — the earlier `!.orbit/tmp/**` exception
-//! does not win — and the Linux post-run guard then fails the run only after
-//! the file exists. This check runs before the child is spawned.
-//!
-//! `--profile minimal` without a `rust-docs` component does not write those
-//! files. `scripts/codeql-rust-local.sh` installs that way into an absolute
-//! scratch `RUSTUP_HOME` and must keep working. An install whose resolved root
-//! is outside the workspace (the usual `~/.rustup`) is unchanged.
+//! Refuse a workspace-local rustup install that would write rust-docs under
+//! a policy that still denies their macro.env.html page.
 
 use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use orbit_common::fs::path::find_in_colon_path;
 use orbit_common::security::child_env::env_pair;
 use orbit_common::tracing;
+use orbit_types::policy::{
+    FsOperation, LEGACY_DOTENV_SIDECAR_GLOB, PolicyDef, UNRESTRICTED_FS_PROFILE,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const DENY_MODIFY_RULE: &str = "**/*.env.*";
+use crate::ToolContext;
 
 const DOCS_RELATIVE: &str = "share/doc/rust/html/core/macro.env.html";
 
@@ -126,13 +119,16 @@ enum DirFile {
 
 /// Refuse a rustup install that would write rust-docs inside the workspace.
 pub(super) fn enforce_no_workspace_default_rustup_install(
-    tool_name: &str,
+    ctx: &ToolContext,
     program: &str,
     args: &[String],
     env: &[(String, String)],
-    workspace_root: Option<&Path>,
 ) -> Result<(), OrbitError> {
-    let Some(workspace) = workspace_root.filter(|path| !path.as_os_str().is_empty()) else {
+    let Some(workspace) = ctx
+        .workspace_root
+        .as_deref()
+        .filter(|path| !path.as_os_str().is_empty())
+    else {
         return Ok(());
     };
     let Some(install) = classify(program, args, env) else {
@@ -146,20 +142,88 @@ pub(super) fn enforce_no_workspace_default_rustup_install(
         return Ok(());
     }
 
+    let (profile_label, matched_rule, reason) = if let Some(policy) = &ctx.policy_engine {
+        let profile = ctx.fs_profile.as_deref().unwrap_or(UNRESTRICTED_FS_PROFILE);
+        let decision = policy.check_resolved(
+            workspace,
+            profile,
+            FsOperation::Modify,
+            &home.join(DOCS_RELATIVE),
+        )?;
+        if decision.allowed {
+            return Ok(());
+        }
+        let reason = refusal_reason(policy.def(), profile, &decision.matched_rule);
+        (profile, decision.matched_rule, reason)
+    } else {
+        (
+            "denyModify",
+            LEGACY_DOTENV_SIDECAR_GLOB.to_string(),
+            format!(
+                "which denyModify rule {} forbids",
+                LEGACY_DOTENV_SIDECAR_GLOB
+            ),
+        )
+    };
+
     tracing::warn!(
         target: "orbit.policy.deny",
-        tool = tool_name,
+        tool = "proc.spawn",
         path = program,
-        profile = "denyModify",
-        matched_rule = DENY_MODIFY_RULE,
+        profile = profile_label,
+        matched_rule = %matched_rule,
         rustup_home = %home.display(),
         "refusing default-profile rustup toolchain install rooted inside the workspace",
     );
     Err(OrbitError::PolicyDenied(format!(
         "refusing default-profile rustup toolchain install rooted inside the workspace at {}: \
-         it would write {DOCS_RELATIVE}, which denyModify rule {DENY_MODIFY_RULE} forbids",
+         it would write {DOCS_RELATIVE}, {reason}",
         home.display()
     )))
+}
+
+/// Why a refused rustup install is refused, naming the rule that settled it.
+///
+/// `check_resolved` reports the bare pattern of the last matching negated
+/// rule, which may come from a `denyModify` entry or from an fsProfile
+/// modify negation; the containment sentinel is not a rule at all.
+fn refusal_reason(def: &PolicyDef, profile: &str, matched_rule: &str) -> String {
+    if matched_rule == "<outside workspace>" {
+        format!("which workspace containment (`{matched_rule}`) forbids")
+    } else if matched_rule == "[]"
+        || matched_rule == "<no matching rule>"
+        || !is_deny_modify_rule(def, matched_rule)
+    {
+        format!("which fsProfile `{profile}` modify rule `{matched_rule}` forbids")
+    } else {
+        format!("which denyModify rule {matched_rule} forbids")
+    }
+}
+
+fn is_deny_modify_rule(def: &PolicyDef, matched_rule: &str) -> bool {
+    def.deny_modify
+        .iter()
+        .filter_map(|rule| deny_rule_body(rule))
+        .any(|rule| rule == matched_rule)
+}
+
+/// A `denyModify` rule's body as `matched_rule` reports it, or `None` for an
+/// exception (`!…`), which reopens a deny instead of settling one.
+fn deny_rule_body(rule: &str) -> Option<String> {
+    let body = rule.trim();
+    if body.starts_with('!') {
+        return None;
+    }
+    let replaced = body.replace('\\', "/");
+    let segments: Vec<&str> = replaced
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect();
+    if segments.is_empty() {
+        Some(".".to_string())
+    } else {
+        Some(segments.join("/"))
+    }
 }
 
 fn classify(program: &str, args: &[String], env: &[(String, String)]) -> Option<Install> {

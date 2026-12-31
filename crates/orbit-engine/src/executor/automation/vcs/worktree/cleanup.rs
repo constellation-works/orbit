@@ -107,7 +107,7 @@ pub(super) fn restore_owner_access(root: &Path) {
 pub(super) fn restore_owner_access(_root: &Path) {}
 
 /// Delete a directory Git no longer registers as a worktree: what an earlier
-/// removal left behind when it failed partway. Git is not involved — it would
+/// removal or a timed-out add left behind. Git is not involved — it would
 /// resolve the enclosing checkout — so the caller owns every safety gate.
 pub(super) fn remove_unregistered_directory(path: &Path) -> Result<(), OrbitError> {
     restore_owner_access(path);

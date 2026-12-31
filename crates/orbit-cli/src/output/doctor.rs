@@ -187,12 +187,22 @@ pub(crate) fn report_output(
     let values = results.iter().map(doctor_row_json).collect::<Vec<_>>();
     let mut records = values.clone();
     records.push(summary_record);
-    let blocks = match filter {
+    let mut blocks = match filter {
         DoctorReportFilter::AllChecks => {
             full_report_blocks(&mut results, summary, failures, warnings)
         }
         DoctorReportFilter::Findings => vec![Block::text(short_report(&results, deferred))],
     };
+    // A quota record this process could not update (a read-only sandbox is
+    // the usual cause) is stated once here in plain words; the store warns
+    // about it only in the JSONL log, once per process.
+    if let Some(notice) = orbit_core::app::doctor::quota_record_problem_notice() {
+        blocks.push(Block::custom(move |sink| {
+            if matches!(sink.mode(), OutputMode::Table | OutputMode::Plain) {
+                eprintln!("{}", sink.wrap_prose(notice));
+            }
+        }));
+    }
 
     // Unlike `tool doctor`, a failed check exits nonzero
     // so unattended callers (cron, CI, systemd) can alert on it.
@@ -262,6 +272,8 @@ pub(crate) fn providers_payload(providers: Providers) -> Payload {
     } = providers;
     let mut values = Vec::with_capacity(executors.len());
     let mut telemetry_notes: Vec<String> = Vec::new();
+    // BWRAP, LIMITS and TOOLS are optional under width pressure; EXECUTOR,
+    // TYPE, CLI, FOUND, SANDBOX and READY stay whole.
     let mut table = Table::new(vec![
         Column::new("EXECUTOR").fixed(),
         Column::new("TYPE").fixed(),
@@ -269,9 +281,9 @@ pub(crate) fn providers_payload(providers: Providers) -> Payload {
         Column::new("FOUND").fixed(),
         Column::new("SANDBOX").fixed(),
         Column::new("READY").fixed(),
-        Column::new("BWRAP").fixed(),
-        Column::new("LIMITS").fixed(),
-        Column::new("TOOLS").fixed(),
+        Column::new("BWRAP").fixed().optional(),
+        Column::new("LIMITS").fixed().optional(),
+        Column::new("TOOLS").fixed().optional(),
         Column::new("LAUNCHER").path(),
     ])
     .empty_message("no executors defined");

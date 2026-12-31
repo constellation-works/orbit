@@ -518,11 +518,13 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 .agents-rank-whisker { position: relative; height: 22px; --provider-line: color-mix(in srgb, var(--provider, var(--fg-mute)) 55%, transparent); }
 .agents-rank-grid { position: absolute; top: 2px; bottom: 2px; width: 1px; background: var(--hair); }
 .agents-rank-grid.is-100 { background: var(--border-strong, var(--border)); top: 0; bottom: 0; }
-.agents-rank-whisker-line { position: absolute; top: 7px; height: 7px; background: color-mix(in srgb, var(--provider, var(--fg-mute)) 20%, transparent); box-shadow: inset 0 0 0 1px var(--provider-line); border-radius: var(--radius-xs); }
-.agents-rank-whisker-tick { position: absolute; top: 5px; width: 3px; height: 11px; margin-left: -1.5px; border-radius: var(--radius-2xs); background: var(--provider, var(--fg-mute)); }
-.agents-rank-whisker-clip { position: absolute; top: 3px; font-size: var(--text-sm); line-height: 15px; color: var(--provider, var(--fg-mute)); }
-.agents-rank-whisker-clip.is-low { left: 0; }
-.agents-rank-whisker-clip.is-high { right: 0; }
+.agents-rank-whisker-line { position: absolute; top: 50%; height: 7px; transform: translateY(-50%); background: color-mix(in srgb, var(--provider, var(--fg-mute)) 20%, transparent); border: 1px solid var(--provider-line); border-radius: var(--radius-xs); box-sizing: border-box; }
+.agents-rank-whisker-line.is-clipped-low { border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.agents-rank-whisker-line.is-clipped-high { border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.agents-rank-whisker-tick { position: absolute; top: 50%; width: 3px; height: 11px; transform: translate(-50%, -50%); border-radius: var(--radius-2xs); background: var(--provider, var(--fg-mute)); }
+.agents-rank-whisker-clip { position: absolute; top: 50%; width: 0; height: 0; transform: translateY(-50%); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.agents-rank-whisker-clip.is-low { left: 0; border-right: 7px solid var(--provider, var(--fg-mute)); }
+.agents-rank-whisker-clip.is-high { right: 0; border-left: 7px solid var(--provider, var(--fg-mute)); }
 .agents-rank-score.is-offscale { text-decoration: underline dotted; text-underline-offset: 3px; }
 
 /* Cost per task with its ratio to the fleet. Below 1× is the accent in a

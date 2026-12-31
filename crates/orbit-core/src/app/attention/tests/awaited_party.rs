@@ -205,6 +205,22 @@ fn each_kind_and_detail_waits_for_one_party() {
         ("host_unhealthy", check(false, false), A),
         ("host_unhealthy", check(false, true), O),
         ("host_unhealthy", check(true, false), O),
+        (
+            "host_unhealthy",
+            json!({
+                "cause": "doctor", "sign_in_needed": false,
+                "work_stopped": false, "credential_config_needed": true,
+            }),
+            O,
+        ),
+        (
+            "host_unhealthy",
+            json!({
+                "cause": "doctor", "sign_in_needed": false,
+                "work_stopped": false, "credential_config_needed": false,
+            }),
+            A,
+        ),
         ("host_unhealthy", json!({"cause": "doctor"}), O),
         ("notice_open", json!({"notice_kind": "warn"}), O),
         ("notice_open", json!({"notice_kind": "incident"}), A),

@@ -589,8 +589,11 @@ A candidate set with no cause evidence (no aggregate, no changed-file citation, 
 Logged infrastructure/transient failures use `workflow.ci_infrastructure_retry.max_attempts` (default 3 total reruns) and `workflow.ci_infrastructure_retry.backoff_seconds` (default 60, doubled between retries).
 
 - The reservation and budget survive watcher or completion restarts and unrecorded or unknown replies. With no recorded send outcome, later polls only observe the reservation.
-- After a recorded first `ci_check_rerun_send_failed`, a later poll may retry the request once after 60 seconds. Orbit reauthenticates the unchanged plan and confirms the same workflow run attempt is still completed before sending. The retry uses the original reservation and spends no additional rerun budget.
-- If a fresh authenticated read shows a higher run attempt, Orbit only observes it. A second recorded send failure exhausts the reservation. See the [owner landing rerun record](./RB-39-owner-landing.md#rerun-budgets-log-cache-rate-limits-and-refusal-diagnostics) for the history fields and evidence.
+- After a recorded first `ci_check_rerun_send_failed`, a later poll may retry the request once after 60 seconds. The error can be a refusal made before any request was sent.
+- Orbit reauthenticates the unchanged plan and confirms the same workflow run attempt is still completed before sending. The retry uses the original reservation and spends no additional rerun budget.
+- Orbit claims that retry as `ci_check_rerun_second_send` in task history before sending. A crash after the claim, or a failed history write, can leave no `attempt: 2` entry. The claim still exhausts the reservation, so nothing more is sent.
+- If the retry's outcome stays unknown, inspect the workflow run on GitHub, start the failed jobs again if needed, then retry the landing.
+- If a fresh authenticated read shows a higher run attempt, Orbit only observes it. A second recorded send failure (`attempt: 2`) exhausts the reservation. See the [owner landing rerun record](./RB-39-owner-landing.md#rerun-budgets-log-cache-rate-limits-and-refusal-diagnostics) for the history fields and evidence.
 - The send retry is recovery of one failed request for the reserved run attempt. It does not create or count as a later provider run attempt. When a later run attempt itself fails as infrastructure, `max_attempts` and `backoff_seconds` still govern whether Orbit requests another rerun.
 - Candidate siblings prevent this recovery.
 - Exhaustion appends `ci_infrastructure_retry_exhausted`. `orbit task show` history shows it as `classification=transient` and `attempts=<n>`, and the task stays in review.

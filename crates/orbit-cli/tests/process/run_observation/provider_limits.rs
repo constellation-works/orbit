@@ -246,7 +246,9 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     );
 
     // Readiness text: a line per gated provider, and the task's detail.
+    let before = Utc::now();
     let text = fixture.orbit().args(["run", "readiness"]).output().unwrap();
+    let after = Utc::now();
     assert!(text.status.success(), "{text:?}");
     let text = String::from_utf8_lossy(&text.stdout);
     let line = text
@@ -267,9 +269,29 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         .lines()
         .find(|line| line.starts_with(&format!("{task}: ")))
         .unwrap();
+    // The readiness text prints the reset in the short UTC form; the JSON
+    // `detail` above keeps the full RFC 3339 stamp it carries.
+    let stamp = detail
+        .split("until ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .unwrap_or_else(|| panic!("detail carries no reset stamp: {detail}"));
+    let reset_at: DateTime<Utc> = stamp.parse().unwrap_or_else(|_| {
+        let mut normalized = stamp.to_string();
+        normalized.replace_range(10..11, "T");
+        normalized.parse().unwrap()
+    });
+    let detail_shorts = [before, after]
+        .iter()
+        .map(|now| detail.replace(stamp, &crate::short_time::short_utc_at(reset_at, *now)))
+        .collect::<Vec<_>>();
     assert!(
-        task_line.contains("waiting (provider_limit)") && task_line.contains(detail),
-        "{task_line}"
+        task_line.contains("waiting (provider_limit)")
+            && detail_shorts
+                .iter()
+                .any(|detail_short| task_line.contains(detail_short))
+            && !task_line.contains(stamp),
+        "{task_line} (expected one of {detail_shorts:?})"
     );
 
     // A pull drain's crew window excludes the limited crew until its reset.

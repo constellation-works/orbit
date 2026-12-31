@@ -21,7 +21,13 @@ pub enum ReviewTimingSetting {
 }
 
 impl ReviewTimingSetting {
-    /// Every value `review.timing` admits, in the order help lists them.
+    /// The one spelling of each value, in the order Settings lists them. A
+    /// config file may still carry an older spelling from [`Self::CHOICES`].
+    pub const CANONICAL_CHOICES: &'static [&'static str] = &["off", "before_pr", "before_landing"];
+
+    /// Every spelling `review.timing` admits when a config file is read, in
+    /// the order help lists them. Settings shows only
+    /// [`Self::CANONICAL_CHOICES`].
     pub const CHOICES: &'static [&'static str] = &[
         "off",
         "before_pr",

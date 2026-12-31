@@ -14,14 +14,16 @@ use orbit_types::workflow::handoff::{
 };
 use orbit_types::workflow::{
     MetByPipelineRecord, ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport,
+    current_completion_hold,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::landing::settlement_hold_detail;
-use crate::app::port::TaskJob;
+use crate::app::port::{TaskDistributed, TaskJob};
 use crate::app::task;
 use crate::app::task::HandoffReceipt;
+use crate::app::task::TaskDistributedPort;
 use crate::app::task::TaskPublicationPort;
 use crate::app::task::ensure_post_deploy_criteria_met;
 use crate::app::task::execution_claim_phase_label;
@@ -107,6 +109,14 @@ impl Candidate {
     }
 }
 
+/// A standing unapproved completion hold blocking retry under automatic
+/// workspace authorization.
+#[derive(Debug, Clone)]
+struct StandingCompletionHold {
+    summary: String,
+    approve_and_merge: bool,
+}
+
 /// A `handed_off` claim whose owner landing stopped or whose completion
 /// authority an operator revoked, with the PR that handoff delivered.
 #[derive(Debug, Clone)]
@@ -125,6 +135,9 @@ pub(in crate::app::task::external_merge) struct RevokedHandoff {
     pub(in crate::app::task::external_merge) operator_approved: bool,
     /// The latest stopped attempt's readable cause, when authority is pending.
     pub(in crate::app::task::external_merge) stopped_reason: Option<String>,
+    /// A standing unapproved `completion.hold` under automatic authorization
+    /// that refuses landing retries.
+    completion_hold: Option<StandingCompletionHold>,
     /// The `orbit task retry-handoff` command for the stopped attempt.
     retry_command: String,
 }
@@ -147,13 +160,38 @@ impl RevokedHandoff {
 
     pub(in crate::app::task::external_merge) fn handoff_landing_refusal(&self) -> String {
         if self.candidate.is_some() {
+            let reason = self
+                .stopped_reason
+                .as_deref()
+                .unwrap_or("no readable stop reason was recorded");
+            if let Some(hold) = &self.completion_hold {
+                let hold_clause = if reason == hold.summary {
+                    "that completion.hold stands under automatic workspace authorization"
+                        .to_string()
+                } else {
+                    format!(
+                        "completion.hold ({}) stands under automatic workspace authorization",
+                        hold.summary
+                    )
+                };
+                if hold.approve_and_merge {
+                    return format!(
+                        "its owner landing stopped: {reason}; {hold_clause}, so landing retries \
+                         are refused. Review the changes, then choose Approve and merge in \
+                         Delivery or For you in the dashboard for this exact version (required \
+                         checks, review, open decisions and any other hold still apply)"
+                    );
+                }
+                return format!(
+                    "its owner landing stopped: {reason}; {hold_clause}, so landing retries are \
+                     refused. Review it and merge pull request #{} on GitHub",
+                    self.pull_request
+                );
+            }
             format!(
-                "its owner landing stopped: {}; its handoff still holds completion authority. \
-                 Resume it with the owner's Try landing again action, or give a reason and request \
-                 key to `{}` (see `orbit task retry-handoff --help`)",
-                self.stopped_reason
-                    .as_deref()
-                    .unwrap_or("no readable stop reason was recorded"),
+                "its owner landing stopped: {reason}; its handoff still holds completion \
+                 authority. Resume it with the owner's Try landing again action, or give a reason \
+                 and request key to `{}` (see `orbit task retry-handoff --help`)",
                 self.retry_command
             )
         } else {
@@ -756,6 +794,7 @@ fn refresh_handoff_with_claims(
         accepted,
         operator_approved,
         stopped_reason: None,
+        completion_hold: None,
         retry_command,
     }))
 }
@@ -841,6 +880,11 @@ fn merged_handoff_with_claims(
     }
     let retry_command = stopped_retry_command(rt, &accepted, attempt.as_ref());
     let operator_approved = operator_approved(rt, &accepted);
+    let completion_hold = if authority == Some(LandingStartState::Pending) && !operator_approved {
+        standing_completion_hold(rt, task, &claim, &accepted, attempt.as_ref(), &unsettled)?
+    } else {
+        None
+    };
     let candidate = accepted.handoff.candidate.clone();
     let HandoffDelivery::PullRequest { number } = candidate.delivery else {
         return Err(format!(
@@ -865,7 +909,71 @@ fn merged_handoff_with_claims(
                 LandingStopEvidence::JsonString { decoded, .. } => decoded,
                 other => other.operator_reason().to_string(),
             }),
+        completion_hold,
         retry_command,
+    }))
+}
+
+fn is_current_claim(history: &[TaskHistoryEntry], claim_id: &str) -> bool {
+    history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == "pulled_by")
+        .and_then(|entry| serde_json::from_str::<Value>(entry.note.as_deref()?).ok())
+        .is_some_and(|note| note["claim_id"].as_str() == Some(claim_id))
+}
+
+fn standing_completion_hold(
+    rt: &Stored,
+    task: &Task,
+    claim: &ClaimInspection,
+    accepted: &AcceptedHandoff,
+    attempt: Option<&LandingAttempt>,
+    unsettled: &str,
+) -> Result<Option<StandingCompletionHold>, String> {
+    let history = task::get_task_history(rt, &task.id)
+        .map_err(|error| format!("{unsettled}: its history cannot be read: {error}"))?;
+    let Some(hold) = current_completion_hold(task.status, &history) else {
+        return Ok(None);
+    };
+    let coordination = rt.stores().task_coordination();
+    let Ok(auth) = coordination.observe_current_landing_authorization(accepted) else {
+        return Ok(Some(StandingCompletionHold {
+            summary: hold.summary(),
+            approve_and_merge: false,
+        }));
+    };
+    if matches!(auth.source, HandoffAuthorizationSource::Operator) {
+        return Ok(None);
+    }
+    let approval = coordination.observe_approved_completion_hold(&auth);
+    if matches!(&approval, Ok(Some(approved)) if approved == hold) {
+        return Ok(None);
+    }
+    let approve_and_merge = matches!(approval, Ok(None))
+        && is_current_claim(&history, &claim.claim.claim_id)
+        && !claim.landing_invalidated
+        && claim.unresolved_merge_intent.is_none()
+        && task.hold.is_none()
+        && matches!(
+            accepted.handoff.candidate.delivery,
+            HandoffDelivery::PullRequest { .. }
+        )
+        && matches!(
+            &auth.source,
+            HandoffAuthorizationSource::OwnerPolicy { reference }
+                if TaskDistributed(rt.base())
+                    .external_merge_completion_authority()
+                    .as_ref()
+                    == Some(reference)
+        )
+        && attempt.is_some_and(|attempt| {
+            attempt.state == LandingAttemptState::Stopped
+                && attempt.job_run_id.as_ref() == Some(&hold.run_id)
+        });
+    Ok(Some(StandingCompletionHold {
+        summary: hold.summary(),
+        approve_and_merge,
     }))
 }
 

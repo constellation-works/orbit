@@ -112,12 +112,13 @@ while the request is open, when it expires. The requester is shown as claimed; a
 name that is not a known agent family is quoted and cut at 40 characters with an
 ellipsis. Its rows read **What happens**, **Task**, **Undo**, **Why** and
 **Recorded as**. Orbit writes the effect and the undo guidance. Why is a short
-quotation attributed to the raiser and marked as unchecked. **Recorded as** stands
-outside the fold on every card (folded or open) and lists each option the asker
-wrote, with its button label followed by the full quoted option label and
-consequence (omitting Orbit’s own auto-added `"Leave it"` option), sharing one
-unchecked-words attribution line with Why. Hidden and text-reordering characters
-are replaced the same way as task titles. A missing reason on an older request
+quotation attributed to the raiser and marked as unchecked. **Recorded as** stands outside the fold on every card (folded or open): its first line shows the
+asker’s full quoted question (`Question: “…”`), followed by each option the asker wrote with its
+button label and full quoted option label and consequence (omitting Orbit’s own auto-added
+`"Leave it"` option), sharing one unchecked-words attribution line with Why. Double quotation
+marks, look-alike quote marks and consecutive single quotes are normalized to one single quote,
+every run of whitespace collapses to one space, and hidden or text-reordering characters are
+replaced the same way as task titles. A missing reason on an older request
 leaves the rest of the card readable. The decision CLI shows the same facts in
 the same order.
 

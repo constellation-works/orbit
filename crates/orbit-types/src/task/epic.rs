@@ -1,13 +1,13 @@
 //! The `epic` size tag and the one admission rule that still reads hierarchy.
 //!
-//! Epic execution is retired: a tagged root no longer owns a pipeline, and it
-//! no longer reserves the union of its descendants' `context_files`. Every task
-//! reserves exactly what it declares.
+//! Epic execution is retired: a tagged root owns no pipeline, and it reserves
+//! no union of its descendants' `context_files`. Every task reserves exactly
+//! what it declares.
 //!
 //! That leaves one population unsafe to admit. A root that declared nothing of
-//! its own, while a descendant declared context, was relying on the union — so
-//! it would now be dispatched holding no reservation at all, beside the very
-//! children whose files that union covered. [`inherited_only_epic_roots`] is
+//! its own, while a descendant declared context, would be dispatched holding no
+//! reservation at all, beside the very children whose files it would otherwise
+//! cover. [`inherited_only_epic_roots`] is
 //! the single definition of that population, applied by backlog admission
 //! and by task-lock reservation. It lives here, in the lowest layer, so
 //! those callers cannot each decide what a "descendant" is.

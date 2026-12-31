@@ -389,6 +389,7 @@ fn policy_with_profile(name: &str, read: Vec<String>) -> PolicyDef {
         description: None,
         deny_read: Vec::new(),
         deny_modify: Vec::new(),
+        skip_rustdoc_env_pages: false,
         fs_profiles,
         created_at: Some(
             PolicyTimestamp::try_from(std::time::SystemTime::now()).expect("policy timestamp"),
@@ -921,6 +922,172 @@ fn default_profile_rustup_install_inside_workspace_is_refused_before_rust_docs()
         !home.join("invoked-args").exists(),
         "the rustup child must not start"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_rustup_docs_follow_the_stock_or_custom_deny() {
+    let fixture = tempdir().expect("workspace");
+    let workspace = fixture.path().canonicalize().expect("canonical workspace");
+    let bin = workspace.join("bin");
+    let rustup = install_fake_rustup(&bin);
+    let home = workspace.join(".orbit/tmp/rustup");
+    fs::create_dir_all(&home).expect("rustup home");
+    let mut ctx = rustup_context(&workspace, &rustup, rustup_env(&home, &bin));
+    let yaml = include_str!("../../../orbit-core/assets/policies/default.yaml");
+    let resource = orbit_common::protocol::yaml::parse_policy_resource(yaml, "shipped default")
+        .expect("shipped resource");
+    let stock = PolicyDef::from_resource(resource, true);
+    let input = json!({
+        "program": rustup.display().to_string(),
+        "args": ["toolchain", "install", "1.96.0"],
+        "timeout_ms": 5000,
+    });
+
+    // Customized broad `**/*.env.*` still refuses before spawn and names `**/*.env.*`.
+    let mut custom_env = stock.clone();
+    custom_env.skip_rustdoc_env_pages = false;
+    ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&custom_env).expect("custom env policy"),
+    ));
+    let refusal = registry()
+        .execute("proc.spawn", &ctx, input.clone())
+        .expect_err("custom broad deny still refuses before spawn");
+    assert_install_refused(refusal);
+    assert!(!docs_marker(&home).exists());
+
+    // Any other custom deny covering `macro.env.html` refuses and names that rule.
+    let mut custom_html = stock.clone();
+    custom_html.deny_modify.push("**/*.html".to_string());
+    ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&custom_html).expect("custom html policy"),
+    ));
+    let html_refusal = registry()
+        .execute("proc.spawn", &ctx, input.clone())
+        .expect_err("custom html deny refuses before spawn")
+        .to_string();
+    assert!(
+        html_refusal.contains("**/*.html"),
+        "error must name the matched rule: {html_refusal}"
+    );
+    assert!(!docs_marker(&home).exists());
+
+    // A read-only profile (`reviewer`) refuses before spawn even under the stock policy
+    // and names the matched deny rule (`.orbit/**` under `.orbit/tmp`, or `[]` elsewhere).
+    ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&stock).expect("stock policy"),
+    ));
+    ctx.fs_profile = Some("reviewer".to_string());
+    let reviewer_refusal = registry()
+        .execute("proc.spawn", &ctx, input.clone())
+        .expect_err("read-only profile refuses before spawn")
+        .to_string();
+    assert!(
+        reviewer_refusal.contains(".orbit/**"),
+        "error must name the matched rule: {reviewer_refusal}"
+    );
+    assert!(!docs_marker(&home).exists());
+
+    let plain_home = workspace.join("rustup-reviewer");
+    fs::create_dir_all(&plain_home).expect("plain rustup home");
+    let mut reviewer_ctx = rustup_context(&workspace, &rustup, rustup_env(&plain_home, &bin));
+    reviewer_ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&stock).expect("stock policy"),
+    ));
+    reviewer_ctx.fs_profile = Some("reviewer".to_string());
+    let empty_profile_refusal = registry()
+        .execute("proc.spawn", &reviewer_ctx, input.clone())
+        .expect_err("read-only profile refuses outside .orbit too")
+        .to_string();
+    assert!(
+        empty_profile_refusal.contains("reviewer") && empty_profile_refusal.contains("[]"),
+        "error must name profile and matched rule: {empty_profile_refusal}"
+    );
+    assert!(!docs_marker(&plain_home).exists());
+
+    // Write-capable profile under the stock policy allows rust-docs.
+    ctx.fs_profile = Some("implementer".to_string());
+    registry()
+        .execute("proc.spawn", &ctx, input)
+        .expect("stock policy allows rust-docs");
+    assert!(docs_marker(&home).is_file());
+}
+
+/// A refusal from an fsProfile modify negation or from workspace
+/// containment must say so, not blame a `denyModify` rule. DenyModify
+/// refusals keep naming the matched rule (see
+/// `workspace_rustup_docs_follow_the_stock_or_custom_deny`).
+#[cfg(unix)]
+#[test]
+fn workspace_rustup_refusal_attributes_profile_negation_and_outside_workspace() {
+    let fixture = tempdir().expect("workspace");
+    let workspace = fixture.path().canonicalize().expect("canonical workspace");
+    let bin = workspace.join("bin");
+    let rustup = install_fake_rustup(&bin);
+    let yaml = include_str!("../../../orbit-core/assets/policies/default.yaml");
+    let resource = orbit_common::protocol::yaml::parse_policy_resource(yaml, "shipped default")
+        .expect("shipped resource");
+    let stock = PolicyDef::from_resource(resource, true);
+    let input = json!({
+        "program": rustup.display().to_string(),
+        "args": ["toolchain", "install", "1.96.0"],
+        "timeout_ms": 5000,
+    });
+
+    // `docs_writer` allows `docs/**` except `!docs/drafts/**`; a home under
+    // the negation is refused by that fsProfile modify rule.
+    let drafts_home = workspace.join("docs/drafts/rustup");
+    fs::create_dir_all(&drafts_home).expect("drafts rustup home");
+    let mut ctx = rustup_context(&workspace, &rustup, rustup_env(&drafts_home, &bin));
+    ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&stock).expect("stock policy"),
+    ));
+    ctx.fs_profile = Some("docs_writer".to_string());
+    let refusal = registry()
+        .execute("proc.spawn", &ctx, input.clone())
+        .expect_err("docs_writer negation refuses before spawn")
+        .to_string();
+    assert!(
+        refusal.contains("fsProfile `docs_writer`") && refusal.contains("docs/drafts/**"),
+        "error must name the fsProfile modify negation: {refusal}"
+    );
+    assert!(
+        !refusal.contains("denyModify"),
+        "error must not mislabel the negation as denyModify: {refusal}"
+    );
+    assert!(!docs_marker(&drafts_home).exists());
+    assert!(!drafts_home.join("invoked-args").exists());
+
+    // The home itself is inside the workspace, but `share/` symlinks
+    // outside it, so the resolved docs path escapes containment even
+    // under the write-capable `implementer` profile.
+    let outside = tempdir().expect("outside");
+    let outside_share = outside.path().join("outside-share");
+    fs::create_dir_all(&outside_share).expect("outside share");
+    let linked_home = workspace.join("rustup-linked-home");
+    fs::create_dir_all(&linked_home).expect("linked rustup home");
+    std::os::unix::fs::symlink(&outside_share, linked_home.join("share")).expect("share symlink");
+    let mut linked_ctx = rustup_context(&workspace, &rustup, rustup_env(&linked_home, &bin));
+    linked_ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&stock).expect("stock policy"),
+    ));
+    linked_ctx.fs_profile = Some("implementer".to_string());
+    let containment_refusal = registry()
+        .execute("proc.spawn", &linked_ctx, input)
+        .expect_err("outside-workspace resolution refuses before spawn")
+        .to_string();
+    assert!(
+        containment_refusal.contains("<outside workspace>")
+            && containment_refusal.contains("containment"),
+        "error must name workspace containment: {containment_refusal}"
+    );
+    assert!(
+        !containment_refusal.contains("denyModify"),
+        "error must not mislabel containment as denyModify: {containment_refusal}"
+    );
+    assert!(!docs_marker(&linked_home).exists());
+    assert!(!docs_marker(&outside_share).exists());
+    assert!(!linked_home.join("invoked-args").exists());
 }
 
 /// The CodeQL scratch install stays allowed: absolute `RUSTUP_HOME` under the

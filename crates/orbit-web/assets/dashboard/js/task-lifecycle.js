@@ -8,7 +8,7 @@ import { absTimeNode, canMutateTask, isSmallViewport, pullRequestLink, taskRunHr
 import { crewReferenceBase, explicitCrewValue, resolvedCrewName } from './task-crew.js';
 import { buildRiskChip } from './task-riskiness.js';
 import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
-import { buildRelationRow, drainDependencyIds, relationTargets } from './task-relations.js';
+import { buildRelationRow, drainDependencyIds, FINISHED_DEPENDENCY_KEY, FINISHED_DEPENDENCY_LABEL, partitionBlockedByTargets, relationTargets } from './task-relations.js';
 import * as taskFields from './task-fields.js';
 import * as taskReadiness from './task-readiness.js';
 import * as progressStrip from './progress-strip.js';
@@ -437,13 +437,19 @@ function buildDeliveryCard(task, drain, context, { editor, showsEditor }) {
   if (hands) rows.push(deliveryRow("hands", "Handled by", hands));
   // One row per relation type; its ids sit inline and each opens its task.
   // A blocked_by target the Readiness card already lists under "Depends on"
-  // stays there only, so the same id is never shown twice.
+  // stays there only, so the same id is never shown twice. One whose
+  // resolved_dependencies status is done is not a blocker: it stays reachable
+  // on a Finished row, named in words, and is omitted when Readiness lists it.
   const covered = drainDependencyIds(drain);
   const relations = relationTargets(Array.isArray(task.relations) ? task.relations : []);
   for (const { key, label, targets } of relations) {
-    const visible = key === "blocked_by" ? targets.filter((target) => !covered.has(target)) : targets;
-    if (!visible.length) continue;
-    rows.push(buildRelationRow(key, label, visible, context));
+    if (key !== "blocked_by") {
+      if (targets.length) rows.push(buildRelationRow(key, label, targets, context));
+      continue;
+    }
+    const { blocking, finished } = partitionBlockedByTargets(targets, task.resolved_dependencies, covered);
+    if (blocking.length) rows.push(buildRelationRow(key, label, blocking, context));
+    if (finished.length) rows.push(buildRelationRow(FINISHED_DEPENDENCY_KEY, FINISHED_DEPENDENCY_LABEL, finished, context));
   }
   const readiness = taskReadiness.readinessOf(task);
   if (readiness || drain) rows.push(deliveryRow("readiness", "Readiness", taskReadiness.buildReadinessBlock(readiness, drain, task.workspace_id, task, context)));

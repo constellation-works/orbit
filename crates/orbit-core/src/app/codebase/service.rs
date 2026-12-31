@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use super::fact::CodebaseFacts;
 use super::regression::RegressionFilter;
-use super::section::{Params, ROW_LIMIT, Rollup};
+use super::section::{Params, ROW_LIMIT, Rollup, RowEvidence};
 use super::{detail, fact, related, section};
 use crate::runtime::Run;
 
@@ -246,19 +246,49 @@ pub fn scan_related(
 /// The six path rankings and the paths several of them share (`overlap`),
 /// with the selection and scan facts. `cache_ttl` is how long the caller keeps
 /// `facts`, reported as `cache_ttl_seconds`.
+///
+/// Omits the dashboard path inventory (`known_paths`) and per-row regression
+/// drill-down arrays (`regressed_tasks`, `sites`); each regression row reports
+/// `regressed_tasks_omitted` and `sites_omitted`. Use [`codebase_path_detail`]
+/// for a path's full evidence and [`codebase_dashboard_analytics`] for the
+/// dashboard route.
 pub fn codebase_analytics(
     facts: &CodebaseFacts,
     query: &CodebaseQuery,
     cache_ttl: Duration,
 ) -> Value {
+    analytics_payload(facts, query, cache_ttl, RowEvidence::Omitted, false)
+}
+
+/// [`codebase_analytics`] for the dashboard API: keeps receipt-backed
+/// `known_paths` for the Hotspots path search and bounded `regressed_tasks`
+/// and `sites` drill-down arrays (with `regressed_tasks_omitted` and
+/// `sites_omitted`).
+pub fn codebase_dashboard_analytics(
+    facts: &CodebaseFacts,
+    query: &CodebaseQuery,
+    cache_ttl: Duration,
+) -> Value {
+    analytics_payload(facts, query, cache_ttl, RowEvidence::Bounded, true)
+}
+
+fn analytics_payload(
+    facts: &CodebaseFacts,
+    query: &CodebaseQuery,
+    cache_ttl: Duration,
+    evidence: RowEvidence,
+    include_known_paths: bool,
+) -> Value {
     let params = query.params();
-    let mut payload = section::all_sections(facts, &params);
+    let mut payload = section::all_sections(facts, &params, evidence);
     if params.rollup == Rollup::File {
         mark_absent_rows(&mut payload, &facts.repo_root);
     }
     payload = section::merge(payload, query.header(facts, params.since));
     payload["regression_filter"] = query.filter.json();
-    payload["known_paths"] = json!(related::known_paths(facts));
+    if include_known_paths {
+        payload["known_paths"] = json!(related::known_paths(facts));
+    }
     payload["cache_ttl_seconds"] = json!(cache_ttl.as_secs());
     payload
 }

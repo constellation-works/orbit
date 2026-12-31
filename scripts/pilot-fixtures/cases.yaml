@@ -667,6 +667,20 @@ cases:
       holds: true
       contains: {utility_warnings: [{holds_promotion: true}]}
 
+  ORB-44526:
+    rule: Editing a repository-tracked shipped auto-task asset default is ordinary file-edit work and does not hold; only a live workspace definition holds.
+    tree:
+      assets/auto_tasks/label-audit.yaml: |
+        name: label-audit
+        prompt: Report the old label.
+    task:
+      title: Retune the bundled label-audit default
+      description: The bundled auto-task default shipped with the repository under assets/auto_tasks/ names an old label. Update that tracked file so it matches src/lib.rs.
+      acceptance_criteria: ["The shipped default in assets/auto_tasks/label-audit.yaml names the label that src/lib.rs returns."]
+    expect:
+      holds: false
+      equals: {disposition: selectors}
+
   "#5901":
     rule: An artifact and task filing are feasible without a repository diff.
     task:

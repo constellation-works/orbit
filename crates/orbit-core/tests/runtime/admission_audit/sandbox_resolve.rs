@@ -532,35 +532,72 @@ pub(super) fn last_compiled_file_write_under(
     let rendered = path.display().to_string();
     let mut allowed = None;
     for line in profile.lines() {
-        let (is_deny, filter) = if let Some(filter) = line.trim().strip_prefix("(deny file-write* ")
-        {
-            (true, filter)
-        } else if let Some(filter) = line.trim().strip_prefix("(allow file-write* ") {
-            (false, filter)
+        let trimmed = line.trim();
+        let (is_deny, rest) = if let Some(rest) = trimmed.strip_prefix("(deny file-write* ") {
+            (true, rest)
+        } else if let Some(rest) = trimmed.strip_prefix("(allow file-write* ") {
+            (false, rest)
         } else {
             continue;
         };
-        let filter = filter.trim_end_matches(')');
-        let quoted = |prefix: &str| {
-            filter
-                .strip_prefix(prefix)
-                .and_then(|rest| rest.strip_suffix('"'))
-        };
-        let in_fixture = if let Some(root) = quoted("(subpath \"") {
+        let filter = rest
+            .strip_suffix(')')
+            .unwrap_or_else(|| panic!("unterminated file-write* SBPL clause: {trimmed}"));
+        let in_fixture = if let Some(root) = parse_sbpl_quoted(filter, "(subpath \"", "\")") {
             (rendered == root || rendered.starts_with(&format!("{root}/")))
                 && std::path::Path::new(root).starts_with(fixture)
-        } else if let Some(entry) = quoted("(literal \"") {
+        } else if let Some(entry) = parse_sbpl_quoted(filter, "(literal \"", "\")") {
             rendered == entry && std::path::Path::new(entry).starts_with(fixture)
-        } else if let Some(pattern) = quoted("(regex \"") {
+        } else if let Some(pattern) = parse_sbpl_quoted(filter, "(regex \"", "\")") {
             sbpl_regex(pattern).is_match(&rendered) && path.starts_with(fixture)
+        } else if let Some((include, exclude)) = parse_sbpl_require_all_not_regex(filter) {
+            sbpl_regex(include).is_match(&rendered)
+                && !sbpl_regex(exclude).is_match(&rendered)
+                && path.starts_with(fixture)
         } else {
-            continue;
+            panic!("unrecognized file-write* SBPL filter: {filter}");
         };
         if in_fixture {
             allowed = Some(!is_deny);
         }
     }
     allowed
+}
+
+/// Extract the unescaped body of a single quoted SBPL filter such as
+/// `(subpath "...")`, `(literal "...")`, or `(regex "...")`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "macos")]
+fn parse_sbpl_quoted<'a>(filter: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
+    filter.strip_prefix(prefix)?.strip_suffix(suffix)
+}
+
+/// Parse `(require-all (regex "<include>") (require-not (regex "<exclude>")))`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "macos")]
+fn parse_sbpl_require_all_not_regex(filter: &str) -> Option<(&str, &str)> {
+    let rest = filter.strip_prefix("(require-all (regex \"")?;
+    let mut escaped = false;
+    let mut end_include = None;
+    for (index, ch) in rest.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            end_include = Some(index);
+            break;
+        }
+    }
+    let end_include = end_include?;
+    let include = &rest[..end_include];
+    let after_include = &rest[end_include + 1..];
+    let exclude = after_include
+        .strip_prefix(") (require-not (regex \"")?
+        .strip_suffix("\")))")?;
+    Some((include, exclude))
 }
 
 /// The pattern of an SBPL `regex` filter, with its string escapes undone.
@@ -670,12 +707,13 @@ fn macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree() {
     let cases = [
         (
             "implementer",
-            vec![wt("src/lib.rs")],
+            vec![wt("src/lib.rs"), wt("a/struct.Env.html")],
             vec![
                 wt(".env"),
                 wt(".env.local"),
                 wt("a/b.env"),
                 wt("a/prod.env.bak"),
+                wt("a/struct.Env.html.bak"),
             ],
             vec![repo.join("src/lib.rs")],
         ),

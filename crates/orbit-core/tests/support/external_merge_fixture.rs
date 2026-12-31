@@ -1173,7 +1173,7 @@ impl Fixture {
                 "dispatch",
                 ClaimMutation::DispatchLanding {
                     handoff_id: handoff_id.clone(),
-                    job_run_id: None,
+                    job_run_id: completion_hold.as_ref().map(|hold| hold.run_id.clone()),
                 },
             );
         }

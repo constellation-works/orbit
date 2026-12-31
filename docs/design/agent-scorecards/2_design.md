@@ -2,7 +2,7 @@
 title: Agent Scorecards — Design
 owner: claude
 created_date: 2026-10-18
-updated_date: 2026-12-25
+updated_date: 2026-12-31
 last_validated: 2026-12-11
 status: Draft
 feature: agent-scorecards
@@ -558,12 +558,19 @@ for the row's delivery runs, excluding review and recovery activities, whatever
 model name those invocations report (a provider may report a dated or aliased
 name for the crew's model),
 counting each distinct run once, using provider-reported cost when present and
-derived pricing otherwise, from the same telemetry as `/cost`. It divides by
-this row's landed task count. Missing run telemetry, an unpriced invocation, a
-truncated cost scan, or no landed credit returns null, never zero — a valid
-zero spend returns zero. The complete-cohort average is strict: it is never
-averaged over priced attempts alone. These are recorded costs as of the scan,
-not a final bill. Pulled work without local implementation telemetry remains missing.
+derived pricing otherwise, from the same telemetry as `/cost`. When measured
+attempts reach at least 80% of counted attempts — the Agents Rank
+`min_cost_coverage` threshold — it divides the covered cohort's spend by its
+covered landed tasks: a task is covered when it has at least one counted
+attempt in the row and every such attempt has a priced run, and the covered
+spend is each distinct priced run of the covered tasks (landed or not, so
+this row's rework still counts) counted once. Dividing by covered landed
+tasks, never by all landed tasks, keeps unmeasured landed tasks out of the
+denominator so their missing spend cannot understate the average. Below 80%
+measured coverage, with no covered landed task, or with no landed credit,
+the cost returns null, never zero — a valid zero covered spend returns zero.
+These are recorded costs as of the scan, not a final bill. Pulled work
+without local implementation telemetry remains missing.
 
 Cost coverage makes that null readable. Every row also carries, beside the
 cost stat, `cost_coverage` (a summary string) and the counted-attempt counts
@@ -579,7 +586,8 @@ scores and ranks are unchanged by it or by pricing. The detail column shows
 the coverage stats under **Shown, not scored** and, while the cost is null,
 explains why — how many counted attempts have no run or local implementation telemetry, or have no priced cost,
 measured of the denominator — instead of leaving an unexplained dash.
-Complete coverage still shows the existing cost per landed task.
+Coverage at or above the 80% threshold still shows the cost per landed task
+over its covered cohort, with the coverage counts beside it.
 
 Implementers' role panel is **Regression rate by change size**, display only and
 served by the size-curves route (§6); its **Complexity** filter is separate from

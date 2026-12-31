@@ -54,6 +54,7 @@ fn sandbox_exec_build_budget_self_test_passes_under_worker_profile() {
         name: "implementer".to_string(),
         read: vec![format!("{}/**", checkout.display())],
         modify: vec![format!("{}/**", root.path().display())],
+        skip_rustdoc_env_pages: false,
     };
     let profile_text =
         compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
@@ -163,6 +164,7 @@ fn sandbox_exec_scheduling_changes_are_self_only_and_unprivileged() {
         name: "implementer".to_string(),
         read: vec![format!("{}/**", root.path().display())],
         modify: vec![format!("{}/**", root.path().display())],
+        skip_rustdoc_env_pages: false,
     };
     let profile_text =
         compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
@@ -270,6 +272,7 @@ fn sandbox_exec_denies_masked_trees_and_allows_only_the_granted_write_root() {
         name: "implementer".to_string(),
         read: vec![format!("{}/**", root.display())],
         modify: vec![format!("{}/**", write_root.display())],
+        skip_rustdoc_env_pages: false,
     };
     let mut profile_text =
         compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
@@ -367,6 +370,7 @@ fn sandbox_exec_denies_listing_and_connecting_to_ssh_control_sockets() {
         name: "implementer".to_string(),
         read: vec![format!("{}/**", root.display())],
         modify: vec![format!("{}/**", write_root.display())],
+        skip_rustdoc_env_pages: false,
     };
     let mut profile_text =
         compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
@@ -475,6 +479,7 @@ fn sandbox_exec_denies_absent_and_prepared_recovery_orbit_roots() {
                 format!("{}/**", denied.join("tmp").display()),
                 format!("!{}/**/*.env", checkout.display()),
             ],
+            skip_rustdoc_env_pages: false,
         };
         let profile_text =
             compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
@@ -574,6 +579,7 @@ fn sandbox_exec_keeps_existing_glob_deny_matches_inside_the_workspace() {
         name: "implementer".to_string(),
         read: vec![format!("{ws}/**"), format!("!{ws}/**/*.secret")],
         modify: vec![format!("{ws}/**"), format!("!{ws}/**/.env")],
+        skip_rustdoc_env_pages: false,
     };
     let profile_text =
         compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
@@ -651,6 +657,7 @@ fn rule_verdicts(
         name: "implementer".to_string(),
         read,
         modify,
+        skip_rustdoc_env_pages: false,
     };
     let profile_text =
         compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
@@ -910,6 +917,7 @@ fn inline_profile_probe_process() {
         name: "inline-probe".to_string(),
         read: vec![],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     };
     let mut profile_text =
         compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")

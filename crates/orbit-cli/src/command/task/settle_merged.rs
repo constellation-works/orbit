@@ -11,27 +11,14 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 #[derive(Args)]
 #[command(
     after_help = "Settles a blocked, in-progress or review task whose delivery pull request \
-                  merged, when no run or claim of its own is live. No work starts. The rescued \
-                  form needs --recovered-claim, --pull-request and --published-head together.\n\n\
-                  Examples:\n  \
-                  orbit task settle-merged             # settle every task whose delivery merged recently\n  \
-                  orbit task settle-merged <task-id>   # settle one task, reading each of its pull requests\n  \
-                  orbit task settle-merged <task-id> --recovered-claim <claim-id> --pull-request <number> --published-head <commit>",
+                  merged, when no run or claim of its own is live. No work starts. Details: \
+                  installed orbit skill reference `cli-command-help-details.md`.",
     after_long_help = "A task settles when its delivery pull request is merged and no run or \
                   claim of its own is live. No work starts. Details: installed orbit skill \
                   reference `cli-command-help-details.md`.\n\n\
-                       A merged delivery can still be refused. An unmet, partial or unreadable \
-                       newest handoff report can hold an otherwise eligible merged delivery; the \
-                       command then refuses and names the reason. A later handoff that reports \
-                       every criterion met releases it.\n\n\
-                       A revoked handoff, and a follower pull request rescued by hand, settle \
-                       only when the admission and delivery identity match. Use \
-                       --recovered-claim, --pull-request and --published-head together for that \
-                       rescued form.\n\n\
-                       A pull request you opened by hand settles its task only after an \
-                       operator, or a session this host lets link, links it with `orbit task update <task-id> --delivery-pr \
-                       <number> --delivery-head <commit>`. It then settles from a merge of \
-                       exactly that head with passing required checks.\n\n\
+                       A merged delivery can still be refused: an unmet, partial or unreadable \
+                       newest handoff report holds it, and the command refuses naming the \
+                       reason. A later handoff that reports every criterion met releases it.\n\n\
                        The rules and the history the command records: installed \
                        orbit-orchestrate skill `references/recovery-settle-rescued-task.md`.\n\n\
                        Examples:\n  \

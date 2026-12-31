@@ -2,6 +2,8 @@ schemaVersion: 2
 kind: Policy
 metadata:
   name: default
+  annotations:
+    orbit.stock-dotenv-sidecars: "1"
 spec:
   description: Default filesystem profile policy for Orbit activity runs
   denyRead:

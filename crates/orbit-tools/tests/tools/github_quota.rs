@@ -2011,3 +2011,271 @@ fn legacy_hold_without_provenance_throttles_locally_without_claiming_provider_re
         "{confirmed_throttle:?}"
     );
 }
+
+/// Regression [ORB-44561]: an unwritable quota record (a sandboxed lane that
+/// may read but not write) decides from the read-only copy on every call and
+/// records one plain notice for the process; repeat failures must not each
+/// warn again, and the decision and record bytes stay as they were.
+#[cfg(unix)]
+#[test]
+fn unwritable_record_notices_once_and_decides_from_read_only_copy() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestorePermissions<'a>(&'a Path);
+    impl Drop for RestorePermissions<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    let f = QuotaFixture::new();
+    let at = now();
+    f.seed(ACCOUNT, at, 4000, at + 3600);
+    assert_eq!(
+        f.store().record_problem_notice(),
+        None,
+        "a writable record has no notice"
+    );
+    let seeded = std::fs::read(f.record_path(ACCOUNT)).unwrap();
+
+    let _restore = RestorePermissions(f.path());
+    std::fs::set_permissions(f.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(f.path().join("probe.lock"))
+            .is_err(),
+        "requires an unwritable quota directory"
+    );
+
+    // The refresh claim, the admission update and the refusal count each fail
+    // to write; every call still decides from the readable copy.
+    f.store()
+        .refresh_if_due(&f.policy, ACCOUNT, at + 1, &unknown_not_due);
+    f.admit(ACCOUNT, Agent, at + 1, &unknown_not_due)
+        .expect("read-only copy admits below the reserve");
+    f.admit(ACCOUNT, Agent, at + 2, &unknown_not_due)
+        .expect("repeated read-only admission stays admitted");
+    f.store()
+        .record_refusal(ACCOUNT, Agent, RESOURCE_CORE, at + 3);
+
+    let notice = f
+        .store()
+        .record_problem_notice()
+        .expect("the first unwritable failure records the notice");
+    assert!(
+        notice.contains("could not be updated"),
+        "notice says what it means: {notice}"
+    );
+    assert_eq!(
+        std::fs::read(f.record_path(ACCOUNT)).unwrap(),
+        seeded,
+        "an unwritable record is preserved byte for byte"
+    );
+}
+
+fn capture_record_warnings(body: impl FnOnce()) -> String {
+    use std::sync::Mutex;
+
+    #[derive(Clone)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+        type Writer = Capture;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(Capture(Arc::clone(&buffer)))
+        .with_max_level(tracing::level_filters::LevelFilter::WARN)
+        .with_ansi(false)
+        .finish();
+    tracing::subscriber::with_default(subscriber, body);
+    String::from_utf8_lossy(&buffer.lock().unwrap()).into_owned()
+}
+
+/// Regression [ORB-44615]: when a GitHub quota record is malformed JSON or
+/// unreadable, both `admit` and `exhausted_reset` record the unreadable notice
+/// rather than the unwritable/read-only-copy notice, emit the unreadable
+/// warning once per store directory, and preserve the record untouched.
+#[test]
+fn malformed_and_unreadable_records_report_unreadable_notice_once_per_directory() {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    #[cfg(unix)]
+    struct RestoreFileMode<'a>(&'a Path);
+    #[cfg(unix)]
+    impl Drop for RestoreFileMode<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+
+    enum Entry {
+        Admit,
+        ExhaustedReset,
+    }
+
+    let at = now();
+    let malformed: &[u8] = b"{not valid json";
+
+    for (entry_label, entry) in [
+        ("admit", Entry::Admit),
+        ("exhausted_reset", Entry::ExhaustedReset),
+    ] {
+        // Malformed JSON record.
+        let f = QuotaFixture::new();
+        let path = f.record_path(ACCOUNT);
+        std::fs::write(&path, malformed).unwrap();
+        let refreshes = AtomicUsize::new(0);
+        let logs = capture_record_warnings(|| {
+            for offset in 0..2 {
+                match entry {
+                    Entry::Admit => {
+                        f.admit(ACCOUNT, Agent, at + offset, &|| {
+                            refreshes.fetch_add(1, Ordering::SeqCst);
+                            known(4000, at + 3600)
+                        })
+                        .expect("malformed record admits fail-open");
+                    }
+                    Entry::ExhaustedReset => {
+                        let reset = f.store().exhausted_reset(
+                            &f.policy,
+                            ACCOUNT,
+                            &[RESOURCE_CORE],
+                            at + offset,
+                            &|| {
+                                refreshes.fetch_add(1, Ordering::SeqCst);
+                                known(4000, at + 3600)
+                            },
+                        );
+                        assert_eq!(reset, None, "{entry_label}: malformed reset is unknown");
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            refreshes.load(Ordering::SeqCst),
+            0,
+            "{entry_label}: no probe"
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            malformed,
+            "{entry_label}: malformed bytes preserved"
+        );
+        let notice = f
+            .store()
+            .record_problem_notice()
+            .expect("malformed record sets problem notice");
+        assert!(
+            notice.contains("could not be read"),
+            "{entry_label}: expected unreadable notice, got: {notice}"
+        );
+        assert!(
+            !notice.contains("could not be updated"),
+            "{entry_label}: must not report unwritable notice, got: {notice}"
+        );
+        let warnings: Vec<&str> = logs
+            .lines()
+            .filter(|line| line.contains("GitHub quota record unreadable;"))
+            .collect();
+        assert_eq!(
+            warnings.len(),
+            1,
+            "{entry_label}: malformed warning emitted once: {logs}"
+        );
+        assert!(
+            !logs.contains("GitHub quota record unavailable;"),
+            "{entry_label}: must not emit unwritable warning: {logs}"
+        );
+
+        // Unreadable (0o000) record file on Unix.
+        #[cfg(unix)]
+        {
+            let f = QuotaFixture::new();
+            let path = f.record_path(ACCOUNT);
+            std::fs::write(&path, b"{}").unwrap();
+            let _restore = RestoreFileMode(&path);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(
+                std::fs::read_to_string(&path).is_err(),
+                "{entry_label}: requires an unreadable quota record file"
+            );
+            let refreshes = AtomicUsize::new(0);
+            let logs = capture_record_warnings(|| {
+                for offset in 0..2 {
+                    match entry {
+                        Entry::Admit => {
+                            f.admit(ACCOUNT, Agent, at + offset, &|| {
+                                refreshes.fetch_add(1, Ordering::SeqCst);
+                                known(4000, at + 3600)
+                            })
+                            .expect("unreadable record admits fail-open");
+                        }
+                        Entry::ExhaustedReset => {
+                            let reset = f.store().exhausted_reset(
+                                &f.policy,
+                                ACCOUNT,
+                                &[RESOURCE_CORE],
+                                at + offset,
+                                &|| {
+                                    refreshes.fetch_add(1, Ordering::SeqCst);
+                                    known(4000, at + 3600)
+                                },
+                            );
+                            assert_eq!(reset, None, "{entry_label}: unreadable reset is unknown");
+                        }
+                    }
+                }
+            });
+            assert_eq!(
+                refreshes.load(Ordering::SeqCst),
+                0,
+                "{entry_label}: no probe"
+            );
+            let notice = f
+                .store()
+                .record_problem_notice()
+                .expect("unreadable record sets problem notice");
+            assert!(
+                notice.contains("could not be read"),
+                "{entry_label}: expected unreadable notice, got: {notice}"
+            );
+            assert!(
+                !notice.contains("could not be updated"),
+                "{entry_label}: must not report unwritable notice, got: {notice}"
+            );
+            let warnings: Vec<&str> = logs
+                .lines()
+                .filter(|line| line.contains("GitHub quota record unreadable;"))
+                .collect();
+            assert_eq!(
+                warnings.len(),
+                1,
+                "{entry_label}: unreadable warning emitted once: {logs}"
+            );
+            assert!(
+                !logs.contains("GitHub quota record unavailable;"),
+                "{entry_label}: must not emit unwritable warning: {logs}"
+            );
+        }
+    }
+}

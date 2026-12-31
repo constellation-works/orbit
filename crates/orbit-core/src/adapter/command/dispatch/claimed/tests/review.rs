@@ -309,6 +309,7 @@ impl Fixture {
                     name: "claimed-review".into(),
                     read: vec!["/**".into()],
                     modify: vec![format!("{}/**", self.worktree.display())],
+                    skip_rustdoc_env_pages: false,
                 },
                 proc_allowed_programs: Vec::new(),
                 proc_disallowed_programs: None,

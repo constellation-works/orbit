@@ -96,7 +96,10 @@ same refusal, and so do the two surfaces an operator reads first [ORB-12867]:
 `skipped_reason` (table and `--format json` alike), and `orbit doctor` warns
 under `automation-consumers` instead of reporting `ok`. Both stay quiet for a
 definition this host owns and for one the operator disabled, where `disabled`
-already says why nothing fires. Neither surface changes who may admit: an
+already says why nothing fires; `orbit doctor` also skips the
+`automation-consumers` ownership warning for `delivery-code-review` on a replica
+whose configured owner and registered workspace owner both match the
+definition's resolved owner. Neither surface changes who may admit: an
 unadmittable definition was already refused and stays refused. Fix it by
 registering the workspace owner or by setting `owner_machine` explicitly.
 Reassigning ownership is a definition change: retain and settle the old owner's
@@ -107,7 +110,9 @@ template, exactly like any other auto-task, with one exception: while
 `workflow.purpose_crews.review` is set, `delivery-code-review` mints with that crew
 instead [ORB-13896]. The crew is applied at mint time and is not part of the
 consumer's epoch. While this consumer is enabled, `orbit doctor` also fails its
-`review` row when the consumer is missing, unowned, wedged, stalled, held for
+`review` row when the consumer is missing, unowned (except on a replica whose
+configured owner and registered workspace owner both match
+`delivery-code-review`'s resolved owner), wedged, stalled, held for
 an operator, on a branch or crew that does not resolve, or when its observed
 commit trails `refs/remotes/origin/<branch>` and the oldest unobserved
 first-parent commit has waited at least the batch's `max_wait_minutes`, even

@@ -157,6 +157,10 @@ function fmtPct(value) {
   return `${value >= 10 ? Math.round(value) : value.toFixed(1)}%`;
 }
 
+function deliveryText(count) {
+  return `${count} ${Number(count) === 1 ? "delivery" : "deliveries"}`;
+}
+
 function minuteLabel(minutes) {
   if (minutes === 0) return "0";
   if (minutes < 60) return `${minutes}m`;
@@ -417,7 +421,7 @@ function seriesCards(all, hidden, workClass, u) {
         ]),
         el("span", { class: "stat-tile-note" }, [
           el("span", { class: "profile-sample-count" }, [
-            el("span", { class: series.sparse ? "rp-n low" : "rp-n", text: `${series.deliveries} deliveries` }),
+            el("span", { class: series.sparse ? "rp-n low" : "rp-n", text: deliveryText(series.deliveries) }),
             series.sparse ? el("span", { class: "badge", "data-tone": "warning", text: "sparse" }) : null,
           ]),
           el("span", { text: ` · to +${series.horizon}m${series.capped ? " (cap)" : ""}`, title: series.capped ? "Ends at the horizon cap, with deliveries still running" : "" }),
@@ -443,9 +447,14 @@ function charts(visible, u) {
   const maxMinute = Math.max(1, ...visible.map((series) => series.horizon));
   const x = (minute) => minute / maxMinute * 100;
 
+  // Sparse profiles rest on too few deliveries to set the scale: when a
+  // non-sparse series is visible the axes follow those alone, and a sparse
+  // peak above the top is clipped (its tile still reports the true peak).
+  // When only sparse series are visible, they set the scale.
+  const scaleSeries = visible.some((series) => !series.sparse) ? visible.filter((series) => !series.sparse) : visible;
   let cpuMax = 0;
   let memMax = 0;
-  for (const series of visible) {
+  for (const series of scaleSeries) {
     for (const m of series.minutes) {
       cpuMax = Math.max(cpuMax, u.cpu(m.cpu_cores + m.cpu_stddev));
       memMax = Math.max(memMax, u.mem(m.memory_bytes), u.mem(m.memory_mean_bytes));
@@ -457,6 +466,8 @@ function charts(visible, u) {
   if (memThreshold != null) memMax = Math.max(memMax, memThreshold);
   const cpuScale = niceTicks(cpuMax * 1.05);
   const memScale = niceTicks(memMax * 1.05);
+  const sparseClipped = visible.filter((series) => series.sparse).some((series) =>
+    series.minutes.some((m) => u.cpu(m.cpu_cores) > cpuScale.top || u.mem(m.memory_bytes) > memScale.top));
 
   const cpuPlot = plot({
     kind: "cpu",
@@ -576,6 +587,7 @@ function charts(visible, u) {
   const notes = el("div", { class: "mx-notes rp-notes" }, [
     el("span", { class: "mx-note-hollow" }, [el("span", { class: "mx-pt-key", "aria-hidden": "true" }), "hollow end = sparse"]),
     el("span", { text: "x = minutes since admission" }),
+    sparseClipped ? el("span", { text: "sparse peaks above the axis are clipped; tiles show the true peaks" }) : null,
     pinnedInfoHint(chartNotes.join("\n"), { id: "resources-chart-notes-text", label: "About resource profile charts" }),
   ]);
   return el("div", { class: "rp-charts" }, [frame, notes]);
@@ -687,7 +699,7 @@ function fillTip(tip, minute, visible, u) {
 
 function tipText(minute, visible, u) {
   return `Minute ${minute}. ` + tipRows(minute, visible).map(({ series, point }) => (point
-    ? `${series.label}, ${series.deliveries} deliveries${series.sparse ? ", sparse" : ""}: alive ${fmtPct(point.alive * 100)}, cpu ${u.cpuText(point.cpu_cores)} plus or minus ${u.cpuText(point.cpu_stddev)}, memory p90 ${u.memText(point.memory_bytes)}, mean ${u.memText(point.memory_mean_bytes)}${atCap(series, minute) ? `, capped at minute ${series.horizon}` : ""}.`
+    ? `${series.label}, ${deliveryText(series.deliveries)}${series.sparse ? ", sparse" : ""}: alive ${fmtPct(point.alive * 100)}, cpu ${u.cpuText(point.cpu_cores)} plus or minus ${u.cpuText(point.cpu_stddev)}, memory p90 ${u.memText(point.memory_bytes)}, mean ${u.memText(point.memory_mean_bytes)}${atCap(series, minute) ? `, capped at minute ${series.horizon}` : ""}.`
     : `${series.label}: ended at minute ${series.horizon}.`)).join(" ");
 }
 
@@ -710,7 +722,7 @@ function profileTable(all, u) {
       el("td", { class: "num", text: `${u.cpuText(peakCpu.value)} @ +${peakCpu.minute ?? 0}m` }),
       el("td", { class: "num", text: `${u.memText(peakMem.value)} @ +${peakMem.minute ?? 0}m` }),
       el("td", { class: "num", text: `${Number(p.cpu_spread).toFixed(2)} · ${Number(p.memory_spread).toFixed(2)}` }),
-      el("td", { class: "num", text: p.build_like && p.build_like.length ? `${p.build_like.length} deliveries` : "—" }),
+      el("td", { class: "num", text: p.build_like && p.build_like.length ? deliveryText(p.build_like.length) : "—" }),
     ]);
   });
   return el("div", { class: "mx-table-wrap", tabindex: "0", role: "region", "aria-label": "Profile summary" }, [

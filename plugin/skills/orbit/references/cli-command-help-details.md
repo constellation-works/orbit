@@ -13,6 +13,7 @@
 - [orbit mcp listen](#orbit-mcp-listen)
 - [orbit run concurrency](#orbit-run-concurrency)
 - [orbit task settle-merged](#orbit-task-settle-merged)
+- [orbit tool call-state](#orbit-tool-call-state)
 - [orbit workspace readiness](#orbit-workspace-readiness)
 - [orbit workspace source-remote](#orbit-workspace-source-remote)
 
@@ -146,12 +147,37 @@ naming the pull request and merge commit. No work starts, so another task's clai
 files does not refuse it. Each `orbit run auto` pass does the ordinary settlement from the
 recently merged pull requests.
 
+A merged delivery can still be refused. An unmet, partial or unreadable newest handoff report
+can hold an otherwise eligible merged delivery; the command then refuses and names the reason. A
+later handoff that reports every criterion met releases it.
+
+A revoked handoff, and a follower pull request rescued by hand, settle only when the admission
+and delivery identity match. Use `--recovered-claim`, `--pull-request` and `--published-head`
+together for that rescued form.
+
 A pull request opened by hand is not a delivery pull request. It settles its task only after an
-operator links it with `orbit task update <task-id> --delivery-pr <number> --delivery-head
-<commit>`, and then only from a merge of exactly that head with passing required checks and any
-review Orbit requires of that head.
+operator, or a session this host lets link, links it with `orbit task update <task-id>
+--delivery-pr <number> --delivery-head <commit>`, and then only from a merge of exactly that head
+with passing required checks and any review Orbit requires of that head.
+
 Where the host setting `machine.delivery.agent_link` is on, an identified agent session may link
 too, while the pull request is open. See `references/task-fields-projections.md`.
+
+### `orbit tool call-state`
+
+Every tool call made inside an agent's run carries a key of its own, and the host records it with
+the call before the call runs. When a call's answer is lost, its error names the key: pass it with
+`--key` to see what the host recorded instead of calling again. The state is pending, completed
+with its status, unsettled while a step it began has no receipt, or unresolved.
+
+A claimed worker's call to its task's owner carries the key on to that owner; when the owner's
+reply was lost, the owner is asked too, and its answer follows the host's own. A completed call
+can name an owner finding that resolved it.
+
+Without `--key` this lists the run's newest keyed calls with their key, tool, state, claim time
+and execution id (`--json` also includes `input_digest`); more than one call like yours means it
+cannot be told which was yours. Works only inside a run, through the run's broker, and shows no
+other run's calls.
 
 ### `orbit workspace readiness`
 

@@ -39,17 +39,80 @@ export function stopsWork(item) {
   return item.kind === "host_unhealthy" && item.detail?.work_stopped === true;
 }
 
-/// A check that fails because a person must sign in names GitHub or not.
+/// Check names that require a person to sign in. Uses the server's typed list
+/// when present.
+export function signInCheckNames(item) {
+  const detail = item?.detail;
+  return Array.isArray(detail?.sign_in_checks)
+    ? detail.sign_in_checks.filter((name) => typeof name === "string" && name)
+    : [];
+}
+
+/// Check names that need credential or auth configuration (not a sign-in).
+export function credentialConfigCheckNames(item) {
+  const detail = item?.detail;
+  return Array.isArray(detail?.credential_config_checks)
+    ? detail.credential_config_checks.filter((name) => typeof name === "string" && name)
+    : [];
+}
+
+/// Check names that stop work.
+export function workStoppingCheckNames(item) {
+  const detail = item?.detail;
+  return Array.isArray(detail?.work_stopping_checks)
+    ? detail.work_stopping_checks.filter((name) => typeof name === "string" && name)
+    : [];
+}
+
+/// Whether work stands still because a sign-in check failed (never because an
+/// unrelated error occurred alongside a sign-in warning).
+export function signInStopsWork(item) {
+  if (item?.kind !== "host_unhealthy" || item.detail?.sign_in_needed !== true) return false;
+  if (typeof item.detail.sign_in_work_stopped === "boolean") {
+    return item.detail.sign_in_work_stopped;
+  }
+  // Older hosts omit `sign_in_work_stopped`: only attribute stopped work to
+  // sign-in when every failing error check is a sign-in check.
+  if (!stopsWork(item)) return false;
+  const errors = (Array.isArray(item.detail.checks) ? item.detail.checks : [])
+    .filter((check) => check?.status === "error");
+  return errors.length > 0 && errors.every((check) => check.check === "github-auth" || String(check.check || "").startsWith("provider-auth:"));
+}
+
+/// A sign-in check that fails names GitHub when every sign-in check is `github-auth`.
 function signInPlace(item) {
-  const failing = (item.detail?.checks || []).filter((check) => check?.status === "error");
+  const names = signInCheckNames(item);
+  if (names.length) {
+    return names.every((name) => name === "github-auth") ? " to GitHub" : "";
+  }
+  const failing = (Array.isArray(item.detail?.checks) ? item.detail.checks : []).filter((check) => check?.status === "error");
   return failing.length && failing.every((check) => check.check === "github-auth") ? " to GitHub" : "";
 }
 
 function hostSentence(item, hosts) {
-  if (item.detail?.sign_in_needed !== true) return attentionSentence(item, hosts);
+  const detail = item.detail || {};
+  const many = hosts.length > 1;
+  if (detail.sign_in_needed !== true) {
+    if (detail.credential_config_needed === true) {
+      const errors = (Array.isArray(detail.checks) ? detail.checks : []).filter((check) => check?.status === "error").length;
+      if (errors) {
+        return `${listed(hosts)} ${many ? "fail" : "fails"} ${plural(errors, "health check")} and ${many ? "need" : "needs"} credential setup`;
+      }
+      return `${listed(hosts)} ${many ? "need" : "needs"} credential setup`;
+    }
+    return attentionSentence(item, hosts);
+  }
   const place = signInPlace(item);
-  if (stopsWork(item)) return place ? `Nothing is delivered until ${listed(hosts)} can sign in${place}` : `Work stands still until ${listed(hosts)} can sign in`;
-  return `${listed(hosts)} ${hosts.length > 1 ? "need" : "needs"} you to sign in${place}`;
+  if (signInStopsWork(item)) {
+    return place ? `Nothing is delivered until ${listed(hosts)} can sign in${place}` : `Work stands still until ${listed(hosts)} can sign in`;
+  }
+  const signIns = new Set(signInCheckNames(item));
+  const otherErrors = (Array.isArray(detail.checks) ? detail.checks : [])
+    .filter((check) => check?.status === "error" && (signIns.size ? !signIns.has(check.check) : check.check !== "github-auth" && !String(check.check || "").startsWith("provider-auth:"))).length;
+  if (otherErrors) {
+    return `${listed(hosts)} ${many ? "fail" : "fails"} ${plural(otherErrors, "health check")} and ${many ? "need" : "needs"} you to sign in${place}`;
+  }
+  return `${listed(hosts)} ${many ? "need" : "needs"} you to sign in${place}`;
 }
 
 /// Whether an item is about a task whose change is merged and that is not

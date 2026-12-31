@@ -66,6 +66,13 @@ pub(super) fn active_guard() -> Option<(GithubQuotaStore, GithubQuotaPolicy)> {
     Some((store, policy))
 }
 
+/// The plain notice for the host guard's first quota record problem in
+/// this process, if any: the condition `orbit doctor` states once instead
+/// of a warning per GitHub read.
+pub fn host_record_problem_notice() -> Option<&'static str> {
+    active_guard()?.0.record_problem_notice()
+}
+
 /// The record for the account a default `gh` call in this process uses,
 /// refreshed first when due; `None` while the guard is off.
 pub fn host_quota_status(env: &orbit_common::Env) -> Option<GithubQuotaStatus> {

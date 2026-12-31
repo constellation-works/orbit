@@ -1,5 +1,5 @@
 use orbit_common::OrbitError;
-use orbit_types::policy::WorkspaceWriteScope;
+use orbit_types::policy::{RUSTDOC_ENV_PAGES, ResolvedFsProfile, WorkspaceWriteScope};
 use regex::{Regex, RegexBuilder};
 use std::path::{Path, PathBuf};
 
@@ -118,12 +118,44 @@ impl<'a> SplitRule<'a> {
     }
 }
 
+pub(super) struct GlobDenyMatcher<'a> {
+    regex: Regex,
+    rules: &'a ResolvedFsProfile,
+    rule: &'a str,
+}
+
+impl GlobDenyMatcher<'_> {
+    pub(super) fn is_match(&self, path: &str) -> bool {
+        self.regex.is_match(path) && self.rules.deny_rule_matches_path(self.rule, path, true)
+    }
+}
+
 pub(crate) fn sbpl_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-pub(super) fn sbpl_filter_for_deny_rule(rule: &str) -> Result<String, OrbitError> {
-    Ok(SplitRule::physical(rule)?.filter())
+pub(super) fn sbpl_filter_for_deny_rule(
+    rules: &ResolvedFsProfile,
+    rule: &str,
+) -> Result<String, OrbitError> {
+    let deny = SplitRule::physical(rule)?.filter();
+    if !rules.rule_skips_rustdoc_env_pages(rule) {
+        return Ok(deny);
+    }
+    let mut pages = String::from("/(");
+    for (index, name) in RUSTDOC_ENV_PAGES.iter().enumerate() {
+        if index != 0 {
+            pages.push('|');
+        }
+        for c in name.chars() {
+            push_regex_literal_case_insensitive(&mut pages, c);
+        }
+    }
+    pages.push_str(")$");
+    Ok(format!(
+        "(require-all {deny} (require-not (regex \"{}\")))",
+        sbpl_escape(&pages)
+    ))
 }
 
 pub(super) fn sbpl_filter_for_allow_rule(
@@ -158,7 +190,10 @@ pub(super) fn rule_anchor(rule: &str) -> Result<(PathBuf, bool), OrbitError> {
 /// compiled for matching paths on disk, or `None` when the rule compiles to a
 /// `(subpath ...)` clause instead. Matching here and in Seatbelt uses the same
 /// pattern text, so both agree on which existing paths the deny reaches.
-pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<Regex>, OrbitError> {
+pub(super) fn glob_deny_matcher<'a>(
+    rules: &'a ResolvedFsProfile,
+    rule: &'a str,
+) -> Result<Option<GlobDenyMatcher<'a>>, OrbitError> {
     let split = SplitRule::physical(rule)?;
     if split.is_subpath() {
         return Ok(None);
@@ -171,7 +206,7 @@ pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<Regex>, OrbitError>
         .case_insensitive(true)
         .dot_matches_new_line(true)
         .build()
-        .map(Some)
+        .map(|regex| Some(GlobDenyMatcher { regex, rules, rule }))
         .map_err(|error| {
             OrbitError::InvalidInput(format!(
                 "macOS sandbox glob `{rule}` compiled to an invalid regex `{pattern}`: {error}"

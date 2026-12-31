@@ -1,11 +1,11 @@
 //! Output of `orbit ps`: a table of live processes, and the list as JSON.
 
-use chrono::SecondsFormat;
 use orbit_common::OrbitError;
 use orbit_core::app::inventory::{ImageStatus, ProcessList};
 
 use crate::output::common::payload::{Block, Payload};
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc;
 
 fn image_label(image: ImageStatus) -> &'static str {
     match image {
@@ -38,10 +38,7 @@ pub(crate) fn payload(list: &ProcessList) -> Result<Payload, OrbitError> {
         table.add_row(vec![
             process.claimed.role.to_string(),
             process.claimed.pid.to_string(),
-            process
-                .claimed
-                .started_at
-                .to_rfc3339_opts(SecondsFormat::Secs, true),
+            short_utc(process.claimed.started_at),
             image_label(process.observed.image).to_string(),
             process.authority_root.display().to_string(),
         ]);

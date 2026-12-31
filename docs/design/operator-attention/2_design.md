@@ -152,7 +152,8 @@ the `operator` items alone. An item waits for the operator when:
 
 - settling it needs operator authority, or a decision for the operator is open on it;
 - a person must act outside Orbit, such as a sign-in or a host no one serves;
-- a host condition asks for a sign-in (`detail.sign_in_needed`) or leaves work standing
+- a host condition asks for a genuine sign-in (`detail.sign_in_needed`), needs credential or auth
+  configuration (`detail.credential_config_needed`), or leaves work standing
   (`detail.work_stopped`), below;
 - Orbit cannot classify it. A gap in a read that cannot be judged counts the same way.
 
@@ -160,7 +161,20 @@ Otherwise an agent or Orbit settles it, or someone holds it on purpose. The rule
 in [attention-item](./specs/attention-item.md#who-an-item-waits-for).
 
 A host warning that needs nobody stays in the attention list with `awaits: agent` and on
-**Health**; **For you** neither lists nor counts it. Work stands still when:
+**Health**; **For you** neither lists nor counts it. Doctor items classify each check separately
+and list their check names in `detail.sign_in_checks`, `detail.credential_config_checks` and
+`detail.work_stopping_checks`:
+
+- `detail.sign_in_needed` is true only for `provider-auth:<account>` rows and `github-auth` rows
+  whose diagnostic reports a missing or refused credential (never for `env-pass-dropped`,
+  `claude-worker-token`, bare `provider-auth` inspection errors, or `github-auth` warnings with
+  unverified writes, permission refusals or transient probe failures).
+- `detail.credential_config_needed` is true for those non-sign-in credential and auth configuration
+  checks, keeping them operator-visible without prompting to log in.
+- `detail.sign_in_work_stopped` is true only when a sign-in check itself stops work, so a mixed
+  report with an unrelated error never attributes blocked work to sign-in.
+
+Work stands still when:
 
 | Host condition | Work stands still |
 |---|---|
@@ -312,7 +326,7 @@ unmeasured.
   one-shot trusted-host/reconciliation/source-repair authority, and an interrupted run's owner
   is not confirmed alive. Other runs suggest inspection. The ordinary resume action retains
   all checkpoint, lineage and admission guards; attention never invokes its planner.
-- **`review_waiting` uses settled evidence, or a current review hold.** Status must be `review`. Before the certificate, a newest delivery run that is still live (`pending`, `running`, `retrying`) yields no `delivery_hold` or `completion_hold` item (`current_review_hold` returns no hold), but it does not suppress a current unmet-criteria hold, which is checked separately and can still yield an item. A newest delivery run that ended `held` on a `delivery_*` refusal yields one item (`detail.waiting_on`: `delivery_hold`) naming the code, pull request and run, with that code's documented next step; `since` is the run's finish. Otherwise a current `completion.hold` yields one item (`detail.waiting_on`: `completion_hold`) naming the rule, field, pattern and matched value, and `next` is to merge the pull request and approve the task. Otherwise a current unmet-criteria hold with a readable report yields one item (`detail.waiting_on`: `unmet_criteria_held`) naming the reporting run with its `partial_only`, `landed` and `excluded` flags and the held criteria, and `next` is to inspect the hold and approve (or accept the partial shortfall only when `partial_only && landed && !excluded`; an excluded task keeps the inspect-and-approve prompt). When the unmet-criteria report is unreadable, the item still reports `detail.waiting_on` `unmet_criteria_held` with `partial_only`, `landed` and `excluded` all false, omits `detail.run_id` and `detail.criteria`, and `next` is to inspect the task (`orbit.task.show`). A delivery hold wins over a completion hold, and either wins over an unmet-criteria hold. With none of these holds, the review certificate must name the lineage’s latest attempt under its current reset, that attempt must be `Settled`, and no attempt may be `Open` or have `reviewer_running`. A passing verdict awaits approval; a nonpassing verdict with `remaining_at(now).seconds == 0` awaits a budget reset. `since` is the certificate’s `issued_at`. A `review` task with none of these holds and no review-gate certificate yields no item and no `degraded` entry: its review has not settled yet (not run, still running, or in owner landing), and a status or approval request alone is insufficient evidence of settlement. A stuck run behind it surfaces through the runtime kinds (`run_stuck`, `claim_stale`), not here. Real read failures still report `source_unavailable`: an unreadable delivery run, an unreadable artifact, an undecodable certificate, or a certificate whose lineage ledger is missing.
+- **`review_waiting` uses settled evidence, or a current review hold.** Status must be `review`. Before the certificate, a newest delivery run that is still live (`pending`, `running`, `retrying`) yields no `delivery_hold` or `completion_hold` item (`current_review_hold` returns no hold), but it does not suppress a current unmet-criteria hold, which is checked separately and can still yield an item. A newest delivery run that ended `held` on a `delivery_*` refusal yields one item (`detail.waiting_on`: `delivery_hold`) naming the code, pull request and run, with that code's documented next step; `since` is the run's finish. Otherwise a current `completion.hold` yields one item (`detail.waiting_on`: `completion_hold`) naming the rule, field, pattern and matched value: on an unclaimed task (such as an owner-host delivery) `next` is to merge the pull request and approve the task (`--approve`); on an open `handed_off` claim for a local candidate `next` is to land the local candidate and recover the claim to `done` (`orbit task recover-claim`); and on an open `handed_off` claim for a pull request, the operator uses **Approve and merge** in the dashboard (**Delivery** or **For you**) for that exact version when offered (`review_hold.rs` currently emits no command or tool and still carries `"Review it, then merge it on GitHub."`, which applies when **Approve and merge** is not offered). Otherwise a current unmet-criteria hold with a readable report yields one item (`detail.waiting_on`: `unmet_criteria_held`) naming the reporting run with its `partial_only`, `landed` and `excluded` flags and the held criteria, and `next` is to inspect the hold and approve (or accept the partial shortfall only when `partial_only && landed && !excluded`; an excluded task keeps the inspect-and-approve prompt). When the unmet-criteria report is unreadable, the item still reports `detail.waiting_on` `unmet_criteria_held` with `partial_only`, `landed` and `excluded` all false, omits `detail.run_id` and `detail.criteria`, and `next` is to inspect the task (`orbit.task.show`). A delivery hold wins over a completion hold, and either wins over an unmet-criteria hold. With none of these holds, the review certificate must name the lineage’s latest attempt under its current reset, that attempt must be `Settled`, and no attempt may be `Open` or have `reviewer_running`. A passing verdict awaits approval; a nonpassing verdict with `remaining_at(now).seconds == 0` awaits a budget reset. `since` is the certificate’s `issued_at`. A `review` task with none of these holds and no review-gate certificate yields no item and no `degraded` entry: its review has not settled yet (not run, still running, or in owner landing), and a status or approval request alone is insufficient evidence of settlement. A stuck run behind it surfaces through the runtime kinds (`run_stuck`, `claim_stale`), not here. Real read failures still report `source_unavailable`: an unreadable delivery run, an unreadable artifact, an undecodable certificate, or a certificate whose lineage ledger is missing.
 - **Pilot hold coverage follows the hold enum.** `pilot_hold` reflects the holds the pilot
   admission code knows. A new hold type that is not added to the adapter is invisible; the
   adapter matches the enum exhaustively so the compiler flags a new variant.

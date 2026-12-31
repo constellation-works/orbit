@@ -387,16 +387,19 @@ export function forestCard(experiment, readout, color) {
 
 // Axis text follows the dashboard clock at the bucket's own precision. An
 // hour or 6 hours can fall on the same clock time on a later day, so those
-// ticks keep the date. A day or wider is a calendar date.
+// ticks keep the date. A day or wider is a calendar date. The date is one
+// nowrap run: a hyphen is a line-break point, so a narrow axis wraps only the
+// space before the clock. Returns the tick's child nodes.
 function cumulativeTick(start, seconds) {
-  if (!start) return "—";
+  if (!start) return ["—"];
   const width = Number(seconds);
-  if (Number.isFinite(width) && width >= 86400) return formatDate(start);
+  const date = () => el("span", { class: "ex-cum-date", text: formatDate(start) });
+  if (Number.isFinite(width) && width >= 86400) return [date()];
   if (Number.isFinite(width) && width >= 3600) {
-    return `${formatDate(start)} ${formatClock(start, { seconds: false, zone: false })}`;
+    return [date(), " ", formatClock(start, { seconds: false, zone: false })];
   }
-  if (Number.isFinite(width) && width > 0) return formatClock(start, { seconds: false, zone: false });
-  return formatDateTime(start);
+  if (Number.isFinite(width) && width > 0) return [formatClock(start, { seconds: false, zone: false })];
+  return [formatDateTime(start)];
 }
 
 // Assignments in a finished bucket are those before the next boundary. The
@@ -423,6 +426,47 @@ function cumulativeHover(start, seconds, until, last) {
     ? formatClock(end, { seconds: withSeconds, zone: false })
     : formatDateTime(end, { seconds: withSeconds });
   return `${startText}–${endText}`;
+}
+
+// The axis labels are absolutely placed, so neighbours can print over each
+// other. The first and last labels always show, so the series' start and end
+// stay readable: experiments.css sizes a date-and-time label to its longest
+// word, two lines, so they clear each other on a narrow card. A middle label
+// is dropped when it would come within CUM_TICK_GAP px of a neighbour; its
+// bucket stays on hover and in its accessible name (STD-07 R34, R39).
+const CUM_TICK_GAP = 12;
+
+function fitCumulativeTicks(axis) {
+  const ticks = [...axis.children];
+  ticks.forEach((tick) => { tick.hidden = false; });
+  if (ticks.length < 3) return;
+  const lastBox = ticks[ticks.length - 1].getBoundingClientRect();
+  let keptBox = ticks[0].getBoundingClientRect();
+  for (const tick of ticks.slice(1, -1)) {
+    const box = tick.getBoundingClientRect();
+    if (box.left >= keptBox.right + CUM_TICK_GAP && lastBox.left >= box.right + CUM_TICK_GAP) {
+      keptBox = box;
+    } else {
+      tick.hidden = true;
+    }
+  }
+}
+
+// Label widths depend on the card's width and on the web font, so the fit is
+// measured again when the axis is laid out or resized and once the font loads.
+function wireCumulativeTicks(axis) {
+  const fit = () => fitCumulativeTicks(axis);
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(() => {
+      if (!axis.isConnected) {
+        observer.disconnect();
+        return;
+      }
+      fit();
+    });
+    observer.observe(axis);
+  }
+  document.fonts?.ready.then(fit);
 }
 
 export function cumulativeCard(readout, primary, color) {
@@ -474,8 +518,9 @@ export function cumulativeCard(readout, primary, color) {
     .map((index) => el("span", {
       class: "ex-cum-xtick",
       style: { left: `${xOf(index)}%` },
-      text: cumulativeTick(firstPoints[index]?.start, bucketSeconds),
-    }));
+    }, cumulativeTick(firstPoints[index]?.start, bucketSeconds)));
+  const axis = el("div", { class: "ex-cum-x" }, xTicks);
+  wireCumulativeTicks(axis);
   const tip = el("div", { class: "mx-tip ex-cum-tip" });
   tip.hidden = true;
   const cursor = el("div", { class: "mx-cursor" });
@@ -593,7 +638,7 @@ export function cumulativeCard(readout, primary, color) {
       el("div", { class: "ex-cum-y" }, ticks),
       el("div", { class: "ex-cum-frame" }, [plot, ...ends, cursor, hover, tip]),
     ]),
-    el("div", { class: "ex-cum-x" }, xTicks),
+    axis,
   ], {
     meta: unitLabel(unit),
     className: "mx-narrow",

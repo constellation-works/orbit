@@ -21,7 +21,7 @@ import {
 } from './attention-actions.js';
 import { actAnswerEffect, actAnswerLabel, actOutcomeNotice, answerIsRefused, answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
 import { approvalCard, forgetDeliveries, mergeCard, mergedCard, startOverChoice } from './for-you-delivery.js';
-import { asSentence, closedAnswerStatus, nobodyOnDuty, waitsMerged } from './for-you-words.js';
+import { asSentence, closedAnswerStatus, credentialConfigCheckNames, nobodyOnDuty, signInCheckNames, waitsMerged, workStoppingCheckNames } from './for-you-words.js';
 
 // The most characters of a refusal that stand open on a card.
 const LONG_REASON = 240;
@@ -221,25 +221,145 @@ function plainCard(item, action, hooks) {
   return { why: [[reason]], choices: [{ id: "lead", node: action.node, does: item.next?.summary || "" }] };
 }
 
-/// A host that needs a person to sign in. Orbit reads the sign-in with the page.
-function signInCard(item, hooks) {
-  const failing = (item.detail.checks || []).filter((check) => check?.status !== "ok");
-  const host = item.host?.name || "that host";
-  const github = failing.length > 0 && failing.every((check) => check.check === "github-auth");
-  const why = github
+function checkStatusPill(status) {
+  const tone = status === "error" ? "danger" : "warning";
+  return el("span", { class: "pill for-you-check-status", "data-tone": tone, text: status || "warning" });
+}
+
+function workspaceLabel(item) {
+  const name = item.workspace?.name || "";
+  const id = item.workspace?.id || "";
+  if (name && id && name !== id) return `${name} (${id})`;
+  return name || id || "";
+}
+
+function hostScopeFacts(item) {
+  const host = item.host?.name || item.host?.machine_id || "Unknown host";
+  const ws = workspaceLabel(item);
+  const rows = [
+    el("div", { class: "attention-fact" }, [
+      el("dt", { class: "attention-fact-label", text: "Host" }),
+      el("dd", { class: "attention-fact-value mono", text: host }),
+    ]),
+  ];
+  if (ws) {
+    rows.push(el("div", { class: "attention-fact" }, [
+      el("dt", { class: "attention-fact-label", text: "Workspace" }),
+      el("dd", { class: "attention-fact-value", text: ws }),
+    ]));
+  }
+  return el("dl", { class: "attention-facts for-you-host-facts" }, rows);
+}
+
+function checkRow(check, host, isSignIn) {
+  const isGithub = isSignIn && check.check === "github-auth";
+  const message = isGithub
     ? ["Orbit cannot sign in for you. On ", el("span", { class: "mono", text: host }), ", run ", el("span", { class: "mono", text: "gh auth login" }), "."]
-    : [`Orbit cannot sign in for you. ${item.next?.summary || item.reason || ""}`];
-  return {
-    why: [why],
-    choices: [{
-      id: "check",
-      label: "Check again",
-      does: "Reads the sign-in once more. This entry goes when it works.",
+    : isSignIn
+      ? ["Orbit cannot sign in for you.", check.message ? ` ${check.message}` : ""]
+      : [check.message || ""];
+  const children = [
+    el("div", { class: "for-you-check-head" }, [
+      el("span", { class: "for-you-check-name mono", text: check.check || "check" }),
+      checkStatusPill(check.status),
+    ]),
+    message.some(Boolean) ? el("p", { class: "for-you-check-message" }, message) : null,
+    !isGithub && check.remediation
+      ? el("p", { class: "for-you-check-remediation", text: check.remediation })
+      : null,
+  ].filter(Boolean);
+  return el("li", { class: "for-you-check-item" }, children);
+}
+
+function checkGroupNode(label, checks, host, isSignIn) {
+  return el("section", { class: "for-you-check-group" }, [
+    label ? el("h4", { class: "for-you-check-group-title", text: label }) : null,
+    el("ul", { class: "for-you-check-list", role: "list" }, checks.map((check) => checkRow(check, host, isSignIn))),
+  ].filter(Boolean));
+}
+
+function isDoctorHostItem(item) {
+  if (item?.kind !== "host_unhealthy") return false;
+  return item.detail?.cause === "doctor" || (!item.detail?.cause && Array.isArray(item.detail?.checks));
+}
+
+/// A host whose doctor checks failed or warned: shows the affected host and
+/// workspace, separates blocking checks, credential configuration and genuine
+/// sign-in guidance, and describes honestly what Check again re-reads.
+function hostHealthCard(item, action, hooks) {
+  const detail = item.detail || {};
+  const host = item.host?.name || item.host?.machine_id || "that host";
+  const allChecks = (Array.isArray(detail.checks) ? detail.checks : []).filter((check) => check && check.status !== "ok");
+  const hasTypedSignIn = Array.isArray(detail.sign_in_checks);
+  const signInSet = new Set(signInCheckNames(item));
+  const credConfigSet = new Set(credentialConfigCheckNames(item));
+  const workStoppingSet = new Set(workStoppingCheckNames(item));
+  const matchesSignIn = (check) => (hasTypedSignIn
+    ? signInSet.has(check.check)
+    : detail.sign_in_needed === true
+      && (check.check === "github-auth" || String(check.check || "").startsWith("provider-auth:")));
+  const signInChecks = allChecks.filter(matchesSignIn);
+  const blockingChecks = allChecks.filter((check) => !matchesSignIn(check)
+    && (check.status === "error" || workStoppingSet.has(check.check)));
+  const credConfigChecks = allChecks.filter((check) => !matchesSignIn(check)
+    && !blockingChecks.includes(check)
+    && credConfigSet.has(check.check));
+  const otherChecks = allChecks.filter((check) => !matchesSignIn(check)
+    && !blockingChecks.includes(check)
+    && !credConfigChecks.includes(check));
+  const signInOnly = detail.sign_in_needed === true
+    && signInChecks.length > 0
+    && blockingChecks.length === 0
+    && credConfigChecks.length === 0
+    && otherChecks.length === 0
+    && !detail.checks_truncated;
+
+  const before = [hostScopeFacts(item)];
+  const why = [];
+  if (signInOnly && signInChecks.length === 1 && signInChecks[0].check === "github-auth") {
+    why.push(["Orbit cannot sign in for you. On ", el("span", { class: "mono", text: host }), ", run ", el("span", { class: "mono", text: "gh auth login" }), "."]);
+  } else if (allChecks.length) {
+    const groups = [];
+    if (blockingChecks.length) groups.push(checkGroupNode("Blocking checks", blockingChecks, host, false));
+    if (signInChecks.length) groups.push(checkGroupNode("Sign-in required", signInChecks, host, true));
+    if (credConfigChecks.length) groups.push(checkGroupNode("Credential configuration", credConfigChecks, host, false));
+    if (otherChecks.length) groups.push(checkGroupNode("Other warnings", otherChecks, host, false));
+    before.push(el("div", { class: "for-you-check-groups" }, groups));
+    if (detail.checks_truncated) {
+      before.push(el("p", { class: "for-you-why for-you-pending", text: "Additional checks are omitted here. Run orbit doctor to see all." }));
+    }
+  } else if (detail.sign_in_needed === true) {
+    why.push([`Orbit cannot sign in for you. ${item.next?.summary || item.reason || ""}`]);
+  } else {
+    why.push([(typeof item.reason_full === "string" && item.reason_full) || item.reason || ""]);
+    if (item.next?.summary) why.push([item.next.summary]);
+  }
+
+  const checkAgainDoes = signInOnly
+    ? "Re-reads the health report for this workspace. Clears only when the sign-in check passes."
+    : detail.sign_in_needed === true
+      ? "Re-reads the health report for this workspace. Unrelated failing checks remain until fixed."
+      : "Re-reads the health report for this workspace.";
+
+  const choices = [];
+  if (action.node) {
+    choices.push({
+      id: "lead",
+      node: action.node,
+      does: "Opens Doctor for the checks above.",
       undo: { state: "yes", sentence: "Changes nothing." },
-      local: true,
-      run: () => hooks.reread(),
-    }],
-  };
+    });
+  }
+  choices.push({
+    id: "check",
+    label: "Check again",
+    does: checkAgainDoes,
+    undo: { state: "yes", sentence: "Changes nothing." },
+    local: true,
+    run: () => hooks.reread(),
+  });
+
+  return { why, before, choices };
 }
 
 /// Residents that cannot wake: the page where a person sees to them. Where its
@@ -276,7 +396,7 @@ function contentOf(item, action, hooks) {
   if (waiting === "completion_hold") return mergeCard(item, hooks.redrawDetail);
   if (waiting === "approval" && item.refs.claim_id) return approvalCard(item, hooks.redrawDetail);
   if (waitsMerged(item)) return mergedCard(item);
-  if (item.kind === "host_unhealthy" && item.detail?.sign_in_needed === true) return signInCard(item, hooks);
+  if (isDoctorHostItem(item)) return hostHealthCard(item, action, hooks);
   if (nobodyOnDuty(item)) return residentCard(item, action, hooks);
   return plainCard(item, action, hooks);
 }

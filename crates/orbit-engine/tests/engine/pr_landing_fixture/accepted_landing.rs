@@ -448,8 +448,10 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                 assert_eq!(held_entries, 1, "repeat adds no completion_held entry");
             });
 
-            // The operator saw the tag hold. A later rule must still run.
-            for (also_path, moved) in [(true, false), (false, true), (false, false)] {
+            // The operator saw the tag hold. A later rule must still run, and a
+            // moved base branch alone keeps the approval valid without updating
+            // the approved branch.
+            for (also_path, moved) in [(true, false), (true, true), (false, true), (false, false)] {
                 in_fresh_row(sandbox, |row| {
                     let (mut fx, host) = copied_new_setup(row);
                     // The refresh fixture advances BASE after saving the old revision.
@@ -518,18 +520,15 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                             .rule,
                             "protected-feature"
                         );
-                    } else if moved {
-                        assert!(matches!(
-                            result,
-                            Err(OrbitError::DeliveryRefused {
-                                refusal: DeliveryRefusal::EvidenceStale,
-                                ..
-                            })
-                        ));
                     } else {
                         assert_eq!(result.unwrap()["phase"], "landed");
                     }
-                    assert_eq!(fx.forge.join("merged").exists(), !also_path && !moved);
+                    let calls = fs::read_to_string(fx.forge.join("calls")).unwrap_or_default();
+                    assert!(
+                        !calls.contains("update-branch"),
+                        "approved branch must never be updated: {calls}"
+                    );
+                    assert_eq!(fx.forge.join("merged").exists(), !also_path);
                 });
             }
 

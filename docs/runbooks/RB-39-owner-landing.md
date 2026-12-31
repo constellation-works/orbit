@@ -121,7 +121,7 @@ A draft without section-gap evidence still stops in `review`. Its reason asks th
 **Owner-sweep eligibility.** After a delivery run ends, the owner pass
 considers `review` tasks whose newest single-task delivery run carried
 `completion: done` and ended successfully, or ended held on a delivery hold a
-fresh forge read can clear. The task must have no live run or claim, no open
+fresh forge read can clear or on `delivery_task_held` once the task is clear. The task must have no live run or claim, no open
 decision request on the delivery task, and no `completion.hold` rule.
 
 **Pull request evidence.** The pull request must be the only open delivery PR,
@@ -129,13 +129,17 @@ have all required checks passed on its current head, and be covered by the
 required pre-landing review. A held run also needs at least one required check
 with a passing result on that head. An empty required-check report is not
 evidence, so the owner pass waits and reads again. A failed run or a held run
-with a stop the forge cannot clear is not eligible.
+with any other stop is ineligible.
 
-**Task holds.** Put a task hold on a pull request that is deliberately waiting
-for operator review or its landing turn, and write every release condition in
-`until`. The ordinary task hold records the wait but does not veto owner
-auto-landing because the owner pass does not check that field. A task hold
-alone does not guarantee that a ready pull request waits.
+**Task holds.** Give the hold a reason and list its release conditions in
+`until`. The owner skips auto-landing while the record stands. A bare
+`no-drain` tag controls admission only. Orbit checks every delivered task
+again immediately before sending a merge, including an operator's manual
+landing. A hold or an unreadable task stops the merge. A hold set after
+that read comes too late. Orbit cannot cancel a merge the forge has already
+accepted or prevent a merge made directly on the forge, including GitHub
+auto-merge. Release with `orbit task update <task-id> --release-hold` when
+the conditions are met. The owner rechecks eligibility and completion rules.
 
 **Open decision requests.** If an unresolved decision must keep a green pull
 request from merging, leave its request open on the delivery task; owner
@@ -285,10 +289,18 @@ Its note is one line naming the checks, pull request, run, and attempt. The comp
 After the reservation, inspect the task history (`orbit task show <task> --fields history --json` / `orbit.task.show`) and match entries to the reserved plan by head, pull request, run, and run attempt. Three states are distinct:
 
 - **No observed send outcome.** Neither a `ci_check_rerun` nor a `ci_check_rerun_send_failed` entry matches the reserved run and attempt. That absence is ambiguous — the request may have been sent before a restart recorded nothing — so it is not permission to resend: restart and concurrent observations only observe the same reservation, sending nothing and spending no repair charge or worker.
-- **Recorded failed send.** A `ci_check_rerun_send_failed` entry means that request returned an error with an unknown outcome. Its JSON note carries `head`, `pr_number`, `run_id`, `run_attempt`, the send `attempt` number (1 or 2), `failed_at_ms`, and `error` (redacted and bounded to 512 bytes); inspect that error first. Only the first failure is recoverable: once 60 seconds have passed since `failed_at_ms`, a later poll that still authentically reads the same workflow attempt as completed sends exactly one more request under the same reservation and budget — no second `ci_check_rerun_reserved` entry and no further budget spent. Before the 60 seconds elapse it sends nothing, and if the authenticated read instead shows a higher attempt it also sends nothing and observes that new attempt.
+- **Recorded failed send.** A `ci_check_rerun_send_failed` entry means that request returned an error, and its outcome is treated as unknown. The error can be a refusal made before any request was sent.
+  - Its JSON note carries `head`, `pr_number`, `run_id`, `run_attempt`, the send `attempt` number (1 or 2), `failed_at_ms`, and `error` (redacted and bounded to 512 bytes); inspect that error first.
+  - Only the first failure is recoverable: once 60 seconds have passed since `failed_at_ms`, a later poll that still authentically reads the same workflow attempt as completed sends exactly one more request under the same reservation and budget — no second `ci_check_rerun_reserved` entry and no further budget spent.
+  - Orbit records a `ci_check_rerun_second_send` entry before that second send, so the send is claimed first. A crash after the claim, or a failed history write, can leave no `attempt: 2` entry; the claim still exhausts the reservation.
+  - Before the 60 seconds elapse it sends nothing, and if the authenticated read instead shows a higher attempt it also sends nothing and observes that new attempt.
 - **Accepted reply.** A later `ci_check_rerun` entry means the request received a definite accepted reply; observations then wait for that new attempt without resending.
 
-If the bounded retry also fails, a second `ci_check_rerun_send_failed` entry (`attempt: 2`) exhausts the reservation. Landing stops at once, naming the run, attempt, pull request, and head with the last recorded error and its next step, and later polls send nothing further under that reservation.
+If the bounded retry also fails, a second `ci_check_rerun_send_failed` entry (`attempt: 2`) exhausts the reservation. Later polls send nothing further under that reservation.
+
+Landing holds for the same 60-second window, measured from that failure or from the claim, then stops on a later poll. The stop names the run, attempt, pull request, and head, with the last recorded error and its next step.
+
+If the outcome stays unknown, inspect the workflow run on GitHub, start the failed jobs again if needed, then retry the landing.
 
 - The complete failed set must contain only independently eligible roots and authenticated dependency-only waiters; a genuine candidate sibling keeps its repair route and vetoes the workflow-wide retry.
 - Unreadable or truncated jobs, steps, or logs, pending or unknown outcomes, foreign events or identities, policy/source/lease changes, and ambiguous dependencies hold explicitly.
@@ -371,13 +383,29 @@ Two deadline outcomes behave differently for automatic recovery on an unmerged p
 
 ### Automatic waiting-gate retries
 
-The owner clock sweep resumes stopped waiting gates without an operator once no expired bounding persisted base-update reservation parks the pull request and a fresh observation shows the base checks green or the PR's required checks passed and mergeability ready. While base checks on the exact base tip are still pending, a `BaseChecksPending` wake uses the single [pending check-run read](#pending-check-run-polling) and falls back to the full exact-tip push-jobs verification once every required check concludes or fails.
+The forge gates are `base_checks_pending`, `candidate_rerun_pending`,
+`required_checks_pending`, `job_logs_unavailable` and
+`forge_observation_unavailable`. The sixth gate, `task_held`
+(`delivery_task_held`), waits for a fresh task read showing no hold.
+Restore access if the read failed. For a claimed task, only the operator
+can release a recorded hold from the owner shell with
+`orbit task update <task-id> --release-hold` alone.
+
+While base checks on the exact base tip are still pending, a `BaseChecksPending` wake uses the single [pending check-run read](#pending-check-run-polling) and falls back to the full exact-tip push-jobs verification once every required check concludes or fails.
 
 A deadline while observing a reserved candidate rerun records the `candidate_rerun_pending` waiting gate. The sweep wakes it when the verified pull request head is mergeable and its required and owner-owed checks pass, even if CI on the base remains red.
 
-The stop's typed `waiting_gate` field distinguishes these from candidate failures, conflicts, and review refusals; opaque diagnostic text does not authorize retries. The sweep uses the same guarded retry reservation as **Try landing again**, preserves the accepted handoff, and records each retry in `landing_retry_reserved` history. Before probing the waiting gate or reserving another attempt, the sweep also checks the latest persisted base-update reservation for the repository and pull request. An expired persisted base-update reservation records no `waiting_gate` on a new stop, and while a bounding reservation remains expired (or reservation history cannot be read) the sweep skips automatic retries even for an earlier stop that did record a typed `waiting_gate`. Only a readable merge past the reserved head can still open a readback attempt to verify and settle the delivery; an unmerged pull request or a merge of the unchanged reserved head stays parked with its attempt and automatic retry budget intact. Inspect the pull request and reservation before explicit recovery (`orbit task recover-claim`). See [Older published heads missing a required check](#older-published-heads-missing-a-required-check).
+The stop's typed `waiting_gate` field distinguishes these from candidate failures, conflicts, and review refusals; opaque diagnostic text does not authorize retries. The sweep uses the same guarded retry reservation as **Try landing again**, preserves the accepted handoff, and records each retry in `landing_retry_reserved` history. Before probing the waiting gate or reserving another attempt, the sweep also checks the latest persisted base-update reservation for the repository and pull request. An expired persisted base-update reservation records no `waiting_gate` on a new stop, and while a bounding reservation remains expired (or reservation history cannot be read) the sweep skips automatic retries even for an earlier stop that did record a typed `waiting_gate`. With readable history and an expired reservation, only a readable merge past the reserved head can still open a readback attempt to verify and settle the delivery; an unmerged pull request or a merge of the unchanged reserved head stays parked with its attempt and automatic retry budget intact. Inspect the pull request and reservation before explicit recovery (`orbit task recover-claim`). See [Older published heads missing a required check](#older-published-heads-missing-a-required-check).
 
-Automatic retries open at most attempts 2–4, waiting at least 60, 120, and 240 seconds after each stop. A waiting stop on attempt 4 or later says the automatic attempts are used up and names **Try landing again** and `orbit task retry-handoff`. Explicit retries count toward this automatic ceiling and remain available after it is exhausted; see [stopped owner landing retries](../config/30-validation-holds.md#retry-a-stopped-owner-landing). Older stops without typed waiting evidence continue to require explicit recovery.
+The owner counts the landing attempt number minus earlier attempts stopped
+on `task_held`. Ordinary retries, including explicit retries, count toward
+the automatic limit of three retries after the first counted attempt.
+The sweep waits at least 60, 120 and 240 seconds after counted attempts
+1, 2 and 3. A task hold spends no retry. Once clear, it can open a new
+attempt on the next sweep without backoff, even at or beyond counted
+attempt 4. The reservation guard still applies.
+
+For an exhausted forge gate, use **Try landing again** or `orbit task retry-handoff`. See [stopped owner landing retries](../config/30-validation-holds.md#retry-a-stopped-owner-landing). Older stops without typed waiting evidence continue to require explicit recovery.
 
 ### Retry landing or recover the claim
 

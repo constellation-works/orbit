@@ -82,13 +82,7 @@ impl Tool for ProcSpawnTool {
         // it before launch, and the rustup refusal has to see that environment
         // rather than the worker's ambient one.
         if let EnvironmentMode::ClearAndSet(ref env) = request.environment_mode {
-            enforce_no_workspace_default_rustup_install(
-                "proc.spawn",
-                &request.program,
-                &request.args,
-                env,
-                ctx.workspace_root.as_deref(),
-            )?;
+            enforce_no_workspace_default_rustup_install(ctx, &request.program, &request.args, env)?;
         }
         // A managed CLI worker already runs under Bubblewrap (Linux) or
         // sandbox-exec (macOS). Its children inherit that OS boundary. Adding

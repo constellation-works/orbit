@@ -75,8 +75,25 @@
 /* Tabs: uses base .band-tabs / .band-tab from components.css. */
 .band-tabs.ex-tabs { margin: calc(-1 * var(--space-8)) 0 calc(-1 * var(--space-4)); }
 
-/* Health: a chip per warning, its message behind the icon. Text and icon, never color alone. */
+/* Health: a chip per warning kind, its count when several warnings share
+   the kind. Expanding a grouped chip lists each warning's message full
+   width, so a long message keeps few lines. Text and icon, never color alone. */
 .ex-warnings { display: flex; flex-wrap: wrap; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+.ex-warning-group { min-width: 0; }
+.ex-warning-group:has(> details[open]) { flex: 1 1 100%; }
+.ex-warning-toggle { cursor: pointer; list-style: none; }
+.ex-warning-toggle::-webkit-details-marker { display: none; }
+.ex-warning-toggle::after {
+  content: "▸"; display: inline-block; color: var(--warn-fg); font-size: var(--text-xs);
+}
+.ex-warning-details[open] .ex-warning-toggle::after { transform: rotate(90deg); }
+.ex-warning-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ex-warning-count { color: var(--warn-fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ex-warning-messages {
+  display: flex; flex-direction: column; gap: var(--space-4); margin: var(--space-8) 0 0;
+  padding: 0; list-style: none; color: var(--fg-dim); font: var(--text-sm) var(--font-sans);
+}
+.ex-warning-message { overflow-wrap: anywhere; }
 .ex-warning, .ex-healthy {
   display: inline-flex; align-items: center; gap: var(--space-6); min-height: 26px; padding: 0 var(--space-12) 0 var(--space-8);
   border: 1px solid color-mix(in srgb, var(--warn-fg) 30%, transparent); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--warn-fg) 6%, transparent);
@@ -167,13 +184,18 @@
 .ex-cum-tip { top: 4px; max-width: 100%; transform: none; }
 .ex-cum-tip .mx-tip-name, .ex-cum-tip .mx-tip-name > span { min-width: 0; overflow-wrap: anywhere; }
 .ex-cum-tip .mx-tip-n, .ex-cum-tip .mx-tip-value { flex-shrink: 0; white-space: nowrap; }
-.ex-cum-x { position: relative; height: 18px; margin-left: 58px; }
+/* A tick is only as wide as its longest word. Its date is one nowrap run
+   (.ex-cum-date), so a date-and-time label prints the date over its clock:
+   about 70px, not 112px, which keeps the first and last ticks apart on a
+   narrow card. The axis reserves two lines for that. */
+.ex-cum-x { position: relative; height: calc(2 * 1.4 * var(--text-xs)); margin-left: 58px; }
 .ex-cum-xtick {
-  position: absolute; transform: translateX(-50%);
-  color: var(--fg-mute); font: var(--text-xs) var(--font-mono); white-space: nowrap;
+  position: absolute; transform: translateX(-50%); width: min-content; text-align: center;
+  color: var(--fg-mute); font: var(--text-xs) var(--font-mono); line-height: 1.4;
 }
-.ex-cum-xtick:first-child { transform: none; }
-.ex-cum-xtick:last-child:not(:first-child) { transform: translateX(-100%); }
+.ex-cum-xtick:first-child { transform: none; text-align: left; }
+.ex-cum-xtick:last-child:not(:first-child) { transform: translateX(-100%); text-align: right; }
+.ex-cum-date { white-space: nowrap; }
 
 /* Crew mix. */
 .ex-crew-rows { display: flex; flex-direction: column; gap: var(--space-10); }

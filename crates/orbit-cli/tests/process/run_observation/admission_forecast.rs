@@ -303,13 +303,21 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
                 !rendered.contains("nothing behind it is admitted until it fits"),
                 "{rendered}"
             );
-            // The retained forecast names its time, age and drain, and its
-            // peaks are not presented as this pass's.
+            // The retained forecast names its time (in the short UTC form,
+            // never the raw RFC 3339 value), age and drain, and its peaks
+            // are not presented as this pass's.
             let at = last["forecast_at"].as_str().unwrap();
             let retained_line = rendered
                 .lines()
-                .find(|line| line.starts_with(&format!("Last forecast {at} (")))
+                .find(|line| {
+                    line.starts_with("Last forecast ")
+                        && line.contains(&format!(" ago, from drain {id}): "))
+                })
                 .unwrap_or_else(|| panic!("retained forecast unlabelled: {rendered}"));
+            assert!(
+                !retained_line.contains(at),
+                "raw forecast_at in retained line: {retained_line}"
+            );
             assert!(
                 retained_line.contains(&format!(" ago, from drain {id}): ")),
                 "{retained_line}"

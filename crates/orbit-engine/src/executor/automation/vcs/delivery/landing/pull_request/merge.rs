@@ -476,9 +476,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         // seconds between this read and the merge request below is not
         // detected, and that window is accepted.
         if context.approved_hold.is_some()
-            && !self.unreported.merge_base().is_some_and(|base| {
-                base.matches_base(&candidate.landing_branch, &candidate.base.commit)
-            })
+            && !self
+                .unreported
+                .merge_base()
+                .is_some_and(|base| base.matches_base_branch(&candidate.landing_branch))
         {
             return Err(self.hold(
                 false,
