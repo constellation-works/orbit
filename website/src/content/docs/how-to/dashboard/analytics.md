@@ -179,8 +179,10 @@ model version is scored only on its own forecasts.
 The **Actual vs forecast** card shows one bar per stored forecast with a
 usable residual for the selected measure, oldest first, for the measure
 picked with **Work hours**, **Cost**, or **Tokens**. Each bar is the median
-across that forecast's finished tasks of how far the actual ran from the
-forecast p50, so tasks of different sizes compare on one scale: zero sits on
+across tasks whose first not-started stored forecast for that model version
+is that snapshot of how far the actual ran from the forecast p50. That
+population matches Calibration and excludes in-progress and repeated
+snapshots, so tasks of different sizes compare on one scale: zero sits on
 the p50 line, bars above it ran over the forecast and bars below it came in
 under. A finished task counts only when both its measured actual and the
 forecast p50 are positive, so a finished task with no measured usage leaves
@@ -188,17 +190,20 @@ no bar. The axis end is set by the bulk of the bars, not the most extreme
 one: it reaches at least half to double the p50, and otherwise the 95th
 percentile of the bars' |residual|, with the top labelled how far over and
 the bottom how far under. A bar farther than that end is striped and clipped
-at the axis end instead of stretching the scale; its true ratio is named in
-the chart heading and on hover. A hollow bar rests on a median of fewer than
-five finished tasks, so a single noisy task cannot read as a systematic
-bias; the heading counts both clipped and hollow bars. A second chart shows **Whole-backlog time to drain** only for
+at the axis end instead of stretching the scale; the chart heading reports
+the extreme clipped ratios — the lowest under-run and the highest over-run,
+when present — while each clipped bar's own ratio appears on hover. A hollow
+bar rests on a median of fewer than five finished tasks, so a single noisy
+task cannot read as a systematic bias; the heading counts both clipped and
+hollow bars. A second chart shows **Whole-backlog time to drain** only for
 settled forecasts whose whole-backlog total scored, which can take up to 90
 days. Settlement alone does not guarantee a drain bar: the drain residual is
 also null without a positive observed drain time and p50, for example when
 the forecast has exclusions. Earlier model versions are muted and start a new
 labelled segment because their quantiles are not comparable. When nothing is
 scored yet the card says so: a task chart waits for a finished task with
-measured usage, and the drain chart waits for a settled forecast with a
+measured usage whose first stored forecast for that model version was taken
+before work started, and the drain chart waits for a settled forecast with a
 scored whole-backlog total.
 
 The **Calibration** card rolls the same history into hit rates: **Task
