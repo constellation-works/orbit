@@ -710,12 +710,21 @@ function costUnavailableNote(row) {
   if (![total, measured, unpriced, missing].every((value) => typeof value === "number")) {
     return "Cost per landed task is unavailable: cost coverage is not reported for this row, so priced and unpriced work cannot be told apart. It is shown only when at least 80% of counted attempts are priced and a landed task is covered.";
   }
-  const reasons = [];
-  if (missing > 0) reasons.push(`${plural(missing, "counted attempt")} ${missing === 1 ? "has" : "have"} no local implementation telemetry or run`);
-  if (unpriced > 0) reasons.push(`${plural(unpriced, "counted attempt")} ${unpriced === 1 ? "has" : "have"} no priced cost`);
   const landed = row.counts && row.counts.weighted_landed;
-  if (!reasons.length && !(typeof landed === "number" && landed > 0)) reasons.push("there is no landed task to divide by");
-  if (!reasons.length) reasons.push("fewer than 80% of counted attempts are priced, or no landed task is fully priced");
+  const hasLanded = typeof landed === "number" && landed > 0;
+  // The server prices cost only when coverage reaches 80% and a landed task
+  // is covered, so at >= 80% (or with no counted attempts) a missing or
+  // unpriced minority attempt is not the cause: either there is no landed
+  // task to divide by, or no managed landed task is fully priced (covered).
+  const coverageMeetsThreshold = total > 0 && measured / total >= 0.8;
+  const reasons = [];
+  if (coverageMeetsThreshold || total === 0) {
+    reasons.push(hasLanded ? "no managed landed task is fully priced (covered)" : "there is no landed task to divide by");
+  } else {
+    if (missing > 0) reasons.push(`${plural(missing, "counted attempt")} ${missing === 1 ? "has" : "have"} no local implementation telemetry or run`);
+    if (unpriced > 0) reasons.push(`${plural(unpriced, "counted attempt")} ${unpriced === 1 ? "has" : "have"} no priced cost`);
+    if (!reasons.length) reasons.push("fewer than 80% of counted attempts are priced, or no landed task is fully priced");
+  }
   return `Cost per landed task is unavailable because ${reasons.join(" and ")}. `
     + `Cost coverage: ${measured} measured of ${total} counted attempts. `
     + "The covered-cohort average is shown only when at least 80% of counted attempts are priced; it divides covered spend by covered landed tasks.";
