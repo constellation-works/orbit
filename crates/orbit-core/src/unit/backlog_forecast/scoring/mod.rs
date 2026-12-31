@@ -30,11 +30,13 @@
 //! waiting to return is not work. Earlier versions stored one delivery draw
 //! and keep their original measure (`task_hours_measure`).
 //!
-//! Each forecast row also carries its `residual`: the median over its scored
-//! tasks of `ln(actual / p50)` per metric (hours, tokens, USD) and, when the
-//! forecast is scored whole, the same log ratio of its time to drain. Log
-//! ratios are signed around zero and comparable across task sizes; a value
-//! is absent where the actual or the p50 is not positive.
+//! Each forecast row also carries its `residual`: for `hours`, `tokens` and
+//! `usd`, the median of `ln(actual / p50)` over the tasks whose first
+//! not-started forecast for that model version is this snapshot (matching
+//! `task_level` and excluding `in_progress` and repeated snapshots), and,
+//! when the forecast is scored whole, the same log ratio of its time to
+//! drain. Log ratios are signed around zero and comparable across task
+//! sizes; a value is absent where the actual or the p50 is not positive.
 //!
 //! Task-level hit rates count each task once per model version
 //! [ORB-21949]: its first stored forecast of that version taken while it
@@ -42,9 +44,10 @@
 //! A forecast taken after work started predicts only the rest, and every
 //! hourly snapshot of a task would otherwise count as another task. The
 //! residual correction trains on the same population. `task_level` holds
-//! the version's rates and `task_level_by_complexity` the same rates per
-//! complexity bucket. Each forecast row's `residual` still reads every
-//! task that forecast scored.
+//! the version's rates, `task_level_by_complexity` the same rates per
+//! complexity bucket, and each forecast row's per-task `residual` series
+//! reads the same deduplicated population so the snapshot trend agrees with
+//! `task_level` instead of double-counting waiting or in-progress tasks.
 //!
 //! A series is scored by each quantile it has. A p90 beyond the horizon is
 //! stored as absent: the p50 is still scored, and the sample is counted in

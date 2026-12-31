@@ -744,6 +744,116 @@ fn fit_and_calibration_read_the_first_not_started_forecast_per_task() {
     );
 }
 
+/// A long-waiting slow task repeated across hourly snapshots and a task seen
+/// only while in progress must not bias later snapshots' `residual` medians:
+/// each task contributes its residual only to its first not-started snapshot
+/// for the model version, matching `calibration.task_level`.
+#[test]
+fn snapshot_residuals_align_with_first_not_started_tasks() {
+    isolated(
+        "backlog_correction::snapshot_residuals_align_with_first_not_started_tasks",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            for _ in 0..5 {
+                completed(&fixture, now - Duration::days(1));
+            }
+            let done_at = now - Duration::days(10);
+            let observed = now - Duration::days(8);
+            let slow = completed_work(&fixture, done_at, TaskComplexity::Medium, 8);
+            retimestamp_invocation(&fixture, &slow, observed);
+            let started_only = completed_work(&fixture, done_at, TaskComplexity::Medium, 8);
+            retimestamp_invocation(&fixture, &started_only, observed);
+            let mut fast = Vec::new();
+            for _ in 0..3 {
+                let id = completed_work(&fixture, done_at, TaskComplexity::Medium, 1);
+                retimestamp_invocation(&fixture, &id, observed);
+                fast.push(id);
+            }
+            let pending = super::backlog_forecast::backlog_task(
+                &fixture,
+                "Open medium",
+                &["file:medium.rs"],
+                &[],
+                &[],
+            );
+
+            // Day 15: slow arrives (first not-started, p50=1 vs actual 8 => +ln(8)).
+            // Days 14, 13, 12: slow stays waiting while one fresh fast task arrives
+            // per snapshot (p50=2 vs actual 1 => -ln(2)).
+            // Day 11: slow is now in_progress alongside started_only (in_progress throughout).
+            let snapshots = [
+                (15, false, None),
+                (14, false, Some(0)),
+                (13, false, Some(1)),
+                (12, false, Some(2)),
+                (11, true, None),
+            ];
+            for (days_ago, slow_in_progress, fast_index) in snapshots {
+                let mut tasks = vec![
+                    stored_task_state(&pending, "medium", 1.0, 1.0, false),
+                    stored_task_state(&slow, "medium", 1.0, 1.0, slow_in_progress),
+                    stored_task_state(&started_only, "medium", 1.0, 1.0, true),
+                ];
+                if let Some(index) = fast_index {
+                    tasks.push(stored_task_state(&fast[index], "medium", 2.0, 2.0, false));
+                }
+                record(&fixture, now - Duration::days(days_ago), 27, tasks);
+            }
+
+            let server = fixture.server(false);
+            let response = initial_work_forecast_baseline(json_ok(
+                server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
+            ));
+            let calibration = &response["calibration"];
+            // Stored newest first: days 11, 12, 13, 14, 15.
+            let forecasts = calibration["forecasts"].as_array().unwrap();
+            assert_eq!(forecasts.len(), 5, "{forecasts:?}");
+            let expected_fast = ((-2.0_f64.ln()) * 1000.0).round() / 1000.0;
+            let expected_slow = (8.0_f64.ln() * 1000.0).round() / 1000.0;
+
+            for (index, label) in [(0, "day 11 in-progress only")] {
+                for metric in ["hours", "usd"] {
+                    assert_eq!(
+                        forecasts[index]["residual"][metric],
+                        json!({"n": 0, "median": null}),
+                        "{label} {metric}: {}",
+                        forecasts[index]
+                    );
+                }
+            }
+            for (index, label) in [(1, "day 12"), (2, "day 13"), (3, "day 14")] {
+                for metric in ["hours", "usd"] {
+                    assert_eq!(
+                        forecasts[index]["residual"][metric],
+                        json!({"n": 1, "median": expected_fast}),
+                        "{label} {metric} must not be biased by repeated slow or in_progress tasks: {}",
+                        forecasts[index]
+                    );
+                }
+            }
+            for metric in ["hours", "usd"] {
+                assert_eq!(
+                    forecasts[4]["residual"][metric],
+                    json!({"n": 1, "median": expected_slow}),
+                    "day 15 {metric}: {}",
+                    forecasts[4]
+                );
+                let total_n: u64 = forecasts
+                    .iter()
+                    .map(|row| row["residual"][metric]["n"].as_u64().unwrap())
+                    .sum();
+                assert_eq!(
+                    total_n,
+                    calibration["task_level"][metric]["n"].as_u64().unwrap(),
+                    "{metric} snapshot residual counts must sum to task_level.n: {calibration}"
+                );
+                assert_eq!(total_n, 4, "{metric}: {calibration}");
+            }
+        },
+    );
+}
+
 #[test]
 fn heavy_tailed_work_hours_corrects_the_median_without_losing_p90_coverage() {
     isolated(
