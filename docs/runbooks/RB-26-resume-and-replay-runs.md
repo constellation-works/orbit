@@ -34,13 +34,13 @@ The v2 executor checkpoints every completed top-level step into `job_run_states.
 
 ### Check that the run's state allows a resume
 
-Resume accepts the states below. Any other state errors with `resume requires an interrupted, failed, or timed-out run`. A forge is the hosted Git service that holds the pull request.
+Resume accepts the states below, except on [an explicit source-repair run](#an-explicit-source-repair-run), which it refuses in every state. Any other state errors with `resume requires an interrupted, failed, or timed-out run`. A forge is the hosted Git service that holds the pull request.
 
 | State | What it means and what to do |
 |---|---|
 | `interrupted`, `failed`, `timeout` | Resume accepts it. |
 | `held`, push refused by the forge | Resume accepts it. See [A delivery held for the forge](./RB-30-environment-and-provider-holds.md#a-delivery-held-for-the-forge). |
-| `held` as `delivery_forge_observation_unavailable` | The completion or publication could not read the forge. Resume accepts it, except for a run an [explicit source repair](../config/30-validation-holds.md#delivery_forge_observation_unavailable) admitted (before `pr_open` succeeded or at completion). See [An unchanged published completion observation](#an-unchanged-published-completion-observation). |
+| `held` as `delivery_forge_observation_unavailable` | The completion or publication could not read the forge. Resume accepts it. See [An unchanged published completion observation](#an-unchanged-published-completion-observation). |
 | `held` as `delivery_check_evidence_inconclusive` | Resume rechecks the pull request and its required checks when evidence is readable again. |
 | `held` as `base_chase_exhausted` | Resume continues from certified checkpoints with a fresh budget for following the moving base. |
 | `held` as `review_budget_exhausted` | Reset the local review budget before resuming. Admission checks the budget again. |
@@ -48,6 +48,7 @@ Resume accepts the states below. Any other state errors with `resume requires an
 | `held` as `delivery_task_held` | A task of the delivery is held. Resume refuses it and every other run of its retry lineage, also after the release. See [a held task](../config/30-validation-holds.md#delivery_task_held). |
 | `held` as `operator_stopped` | The host manager stopped the run. Resume accepts it. |
 | `held`, stopped by an implementer's blocker | Resume refuses it, with salvage steps in [a task blocked by an implementer's blocker](./RB-31-operator-decision-holds.md#a-task-blocked-by-an-implementers-blocker). |
+| Any state or hold code, on an explicit source-repair run | Resume refuses it, whatever the rows above say. See [an explicit source-repair run](#an-explicit-source-repair-run). |
 
 For `delivery_merge_quota_unsent`, resume re-observes the same pull request, reviewed head, base and current gates before it sends a merge. An early retry or continued exhaustion holds again. See [merge quota holds](../config/30-validation-holds.md#delivery_merge_quota_unsent) for automatic recovery eligibility and spacing.
 
@@ -141,6 +142,30 @@ When final recovery of a claimed leaf escalated an exhausted review budget, the 
 The command has `--root` (the owner's Orbit data directory) and `--workspace` (the registered workspace), so it selects the checkout from any working directory. Run it on the owner.
 
 The task's next claim continues the candidate the failed claim kept, or implements the task afresh when that claim kept none. It runs under a new admission with its own review budget.
+
+### An explicit source-repair run
+
+An explicit source-repair run is one an operator admitted to [repair or rework a published pull request](./RB-28-source-repair-published-pr.md). Its input carries `__source_repair`, and that authority covers one attempt.
+
+Generic `orbit job resume` refuses every such run, whatever its state or hold code:
+
+- `interrupted`, `failed` and `timeout`;
+- `held` as `operator_stopped`, `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent`;
+- `held` as `delivery_check_evidence_inconclusive`, `base_chase_exhausted` or `review_budget_exhausted`.
+
+The refusal reads `operator source-repair authority covers one attempt only; inspect and submit a new explicit recovery request`. A quota reset or a review budget reset does not change it.
+
+Once the run has stopped, take a one-attempt recovery route. For `delivery_task_held`, release [the task's hold](../config/30-validation-holds.md#delivery_task_held) first.
+
+| Situation | Route |
+|---|---|
+| The reply to a submit was lost | Replay the same `request_key` and payload. It returns the existing run, even a stopped one, and never restarts it. |
+| The attempt published a new head, and the task is in `review` or `blocked` | Inspect that attempt's run, then submit a new explicit source-repair request with a new `request_key`. |
+| You keep the published change | Review the pull request and its required checks, merge it, then run `orbit task settle-merged <task-id>`. |
+| You discard it, and the task is in `review` or `blocked` | Run `orbit task update <task-id> --status backlog --discard-candidate`. |
+| You discard it, and the task is still `in-progress` | Run `orbit task requeue <task-id> --discard-candidate --reason '<why>'`. |
+
+A run held before its `pr_open` step succeeded cannot be inspected for a new attempt. See [that hold](../config/30-validation-holds.md#an-explicit-source-repair-held-before-pr_open-succeeded). For an attempt that stopped without publishing a new head, see [a stopped repair attempt](./RB-29-source-repair-recovery.md#a-stopped-repair-attempt-on-the-same-published-head).
 
 ### Another run already resumes the lineage
 
