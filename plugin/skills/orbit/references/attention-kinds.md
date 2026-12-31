@@ -44,7 +44,7 @@ When the unmet-criteria report is unreadable, the item still reports `detail.wai
 
 Completion and unmet-criteria holds are low severity; a delivery hold is medium. Reading attention never resumes a run, merges a pull request, or approves a task. Settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
 
-`review_delivery_stalled` lists a `review` task with an open delivery PR and no active delivery/repair. An owner landing stop or recorded base-suspect/base-red hold qualifies at once; a conflicting PR or failed required check after 30 minutes from the later of head-ref update and last completed check on that head.
+`review_delivery_stalled` lists a `review` task with an open delivery PR and no active delivery/repair. An owner landing stop or recorded base-suspect/base-red hold qualifies at once, except that a standing completion hold suppresses an owner landing stop while the handoff lacks operator approval and has no unresolved merge intent; a conflicting PR or failed required check after 30 minutes from the later of head-ref update and last completed check on that head.
 
 Severity starts medium, rising on age thresholds. The item names PR, head, and blocker; its action re-dispatches stopped landing (green base) or repairs the PR. The same state feeds the board pill/banner. It clears when repair starts, the PR closes/merges, or the task leaves `review`.
 

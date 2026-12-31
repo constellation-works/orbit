@@ -10,7 +10,7 @@
 // later success, or a probe that reports the host reachable, resumes the
 // normal cadence without a restart. `force` refreshes the snapshot and does
 // not bypass that hold.
-import { fetchJson, getRegisteredHosts, getHost } from './common.js';
+import { fetchJson, getRegisteredHosts, getHost, hostApiPrefix } from './common.js';
 
 export const FLEET_CACHE_MS = 60_000;
 // One fleet read of a held remote, well above the 60s poll.
@@ -136,7 +136,7 @@ export function fetchFleetDrains({ force = false, onPartial = null } = {}) {
         rows[index] = [unreachableFleetRow(host)];
       } else {
         try {
-          const path = host.fallback ? '/api/fleet/drains' : `/api/on/${encodeURIComponent(host.name)}/fleet/drains`;
+          const path = host.fallback ? '/api/fleet/drains' : `${hostApiPrefix(host)}/fleet/drains`;
           const payload = await fetchJson(path);
           if (!Array.isArray(payload?.items)) throw new Error('Fleet drains are unavailable on this host');
           releaseFleetHost(remoteName(host));
