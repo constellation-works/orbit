@@ -207,21 +207,25 @@ function healthSentence(_item, detail, hosts) {
 /// What an item is about, as a key. Items with the same key are one line: those
 /// that name the same task, and the same blocking checks of a host, on however
 /// many hosts and through whichever workspaces they were read. Doctor items
-/// needing a sign-in stay separate from those that do not.
+/// needing a sign-in stay separate from those that do not, and doctor items that
+/// do not need a sign-in stay separate when only one of them needs credential
+/// configuration, because their lines differ by that clause.
 export function attentionSubjectKey(item) {
   const workspace = item.workspace?.id || "";
   if (item.refs?.task_id) return `task:${workspace}:${item.refs.task_id}`;
   if (item.kind === "host_unhealthy") {
     const doctor = !item.detail?.cause || item.detail.cause === "doctor";
     const signIn = doctor && item.detail?.sign_in_needed === true;
+    const credentialConfig = doctor && !signIn && item.detail?.credential_config_needed === true;
+    const credentialSuffix = credentialConfig ? ":credential-config" : "";
     if (doctor && Array.isArray(item.detail?.work_stopping_checks)) {
       const checks = Array.isArray(item.detail.checks) ? item.detail.checks : [];
       const blocking = workStoppingInfo(item.detail);
       if (blocking.names.length) {
-        return `health:${signIn}:${blocking.allErrors ? "true" : "blocking"}:${blocking.names.join(",")}`;
+        return `health:${signIn}:${blocking.allErrors ? "true" : "blocking"}:${blocking.names.join(",")}${credentialSuffix}`;
       }
       if (checks.length) {
-        return `health:${signIn}:false:${checks.map((check) => check?.check).sort().join(",")}`;
+        return `health:${signIn}:false:${checks.map((check) => check?.check).sort().join(",")}${credentialSuffix}`;
       }
       if (signIn) return "health:true";
       return `item:${item.id}`;
@@ -229,7 +233,7 @@ export function attentionSubjectKey(item) {
     const failing = failingChecks(item.detail);
     const checks = failing.length ? failing : Array.isArray(item.detail?.checks) ? item.detail.checks : [];
     if (checks.length) {
-      return `health:${signIn}:${failing.length > 0}:${checks.map((check) => check?.check).sort().join(",")}`;
+      return `health:${signIn}:${failing.length > 0}:${checks.map((check) => check?.check).sort().join(",")}${credentialSuffix}`;
     }
     if (signIn) return "health:true";
   }
