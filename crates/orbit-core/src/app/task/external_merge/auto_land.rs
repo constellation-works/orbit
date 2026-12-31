@@ -435,7 +435,7 @@ fn auto_land_one(
                 .or_else(|| publication.as_ref().map(|p| p.branch.as_str())),
             url: approved
                 .map(|v| v.url.as_str())
-                .or_else(|| successor.and_then(|p| p.url.as_deref())),
+                .or_else(|| publication.as_ref().and_then(|p| p.url.as_deref())),
             base: &expected_base,
             publication: None,
         },
