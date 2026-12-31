@@ -699,10 +699,13 @@ function selectedCard(step, key) {
     ...groupBody(step.entries.map(({ lead }) => lead), groupHooks),
   ] : [
     ...cardBody(entry.lead, withLink(entry.lead), itemHooksFor(entry.lead), { heading: title }),
-    ...entry.others.map((item) => el("section", { class: "for-you-also" }, [
-      el("h3", { class: "for-you-sentence", text: forYouSentence(item) }),
-      ...cardBody(item, withLink(item), itemHooksFor(item)),
-    ])),
+    ...entry.others.map((item) => {
+      const alsoTitle = forYouSentence(item);
+      return el("section", { class: "for-you-also" }, [
+        el("h3", { class: "for-you-sentence", text: alsoTitle }),
+        ...cardBody(item, withLink(item), itemHooksFor(item), { shownHeading: alsoTitle }),
+      ]);
+    }),
   ];
   const node = el("section", { class: "for-you-card", tabindex: "-1", "aria-label": title }, [
     el("header", { class: "attention-detail-head for-you-detail-head" }, [
