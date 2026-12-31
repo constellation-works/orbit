@@ -10,6 +10,8 @@ Contents:
 - [Red CI](attention-kinds-ci.md)
 - [Host, fleet and provider kinds, and memory stalls](attention-kinds-hosts.md)
 
+A local `review_waiting` delivery hold is not current when the task's history, after that run finished, records that its candidate was discarded, that the task was requeued, or that a claim was handed off. A run held after those events still reports its own delivery hold. The checks and the next step are in [Review waits](attention-kinds-review.md#review-waits).
+
 ## Untriaged friction
 
 `friction_untriaged` lists friction records still `open`, with `since` at `created_at`, low severity (medium after the first age threshold), and `next` as `orbit.friction` action `update` with `status: triaged`. Triaged and resolved records are not listed.

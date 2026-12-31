@@ -6,7 +6,9 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::process::shell::{quote_posix_arg, quote_posix_arg_if_needed};
 use orbit_store::contract::ExecutionClaimPhase;
-use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    CANDIDATE_DISCARDED_EVENT, Task, TaskDecision, TaskHistoryEntry, TaskStatus,
+};
 use orbit_types::workflow::handoff::{HandoffDelivery, LandingStartState};
 use orbit_types::workflow::{
     COMPLETION_HELD_EVENT, CompletionHold, DeliveryRefusal, JobRun, JobRunState,
@@ -16,6 +18,12 @@ use orbit_types::workflow::{
 use crate::app::run::{newest_single_task_delivery_run, refusal_sentence};
 use crate::app::task;
 use crate::runtime::Stored;
+
+/// History event of an operator requeue (`operator_requeued`).
+const OPERATOR_REQUEUED_EVENT: &str = "operator_requeued";
+
+/// History event recorded when a claim is accepted as handed off.
+const CLAIM_HANDED_OFF_EVENT: &str = "claim_handed_off";
 
 /// Open `handed_off` execution claim keeping ordinary approval refused on a
 /// task in review.
@@ -377,9 +385,15 @@ pub(crate) fn recover_handed_off_claim_command(workspace_id: &str, claim_id: &st
 ///
 /// A live newest delivery run yields nothing here, so a review that is
 /// still shipping is not reported as held. A `delivery_*` hold on that
-/// newest run wins over a completion hold. Any other outcome, including
-/// no delivery run, falls through to the current completion hold. A read
-/// of the delivery run is returned as an error so the caller can degrade
+/// newest run wins over a completion hold, unless the task's history
+/// records, after that run finished, that its candidate was discarded,
+/// that it was requeued, or that a claim was handed off. That local
+/// refusal is then ignored. A later machine can have delivered the task
+/// while this host still stores the old run, and the remaining checks
+/// apply in their present order. A run held after those events still
+/// reports its own delivery hold. Any other outcome, including no
+/// delivery run, falls through to the current completion hold. A read of
+/// the delivery run is returned as an error so the caller can degrade
 /// rather than treat the task as clear.
 pub fn current_review_hold(
     rt: &Stored,
@@ -395,6 +409,7 @@ pub fn current_review_hold(
     }
     if let Some(run) = newest.as_ref()
         && let Some(refusal) = delivery_refusal_code(run)
+        && !local_delivery_refusal_retired(run, history)
     {
         let code = refusal.error_code();
         let hold = task
@@ -469,6 +484,24 @@ pub fn current_review_hold(
         handed_off_claim,
         source_repair: false,
     }))
+}
+
+/// True when history after `run` finished records a candidate discard, an
+/// operator requeue, or a claim hand-off.
+///
+/// Comparison is strict: an event at the finish instant does not retire the
+/// refusal, and a held run with no finish time is not retired.
+fn local_delivery_refusal_retired(run: &JobRun, history: &[TaskHistoryEntry]) -> bool {
+    let Some(finished) = run.finished_at else {
+        return false;
+    };
+    history.iter().any(|entry| {
+        entry.at > finished
+            && matches!(
+                entry.event.as_str(),
+                CANDIDATE_DISCARDED_EVENT | OPERATOR_REQUEUED_EVENT | CLAIM_HANDED_OFF_EVENT
+            )
+    })
 }
 
 fn delivery_run_is_live(run: &JobRun) -> bool {
