@@ -96,6 +96,49 @@ impl<Access> PolicyDefRepository<'_, Access> {
             (None, None) => Ok(None),
         }
     }
+
+    /// Whether the file for `def.name` in the primary directory is byte-for-byte
+    /// identical to what Orbit writes for `def` without host annotations (including
+    /// timestamps), allowing only `fsProfiles` key order differences from `HashMap`.
+    pub fn primary_matches_unannotated_render(&self, def: &PolicyDef) -> Result<bool, OrbitError> {
+        if def.created_at.is_none() || def.updated_at.is_none() {
+            return Ok(false);
+        }
+        let path = self.dirs.primary.path(&def.name)?;
+        if !path.exists() {
+            return Ok(false);
+        }
+        let raw = fs::read_to_string(&path).map_err(|e| OrbitError::Io(e.to_string()))?;
+        let Ok(raw_value) = serde_yaml::from_str::<serde_yaml::Value>(&raw) else {
+            return Ok(false);
+        };
+        let Ok(mut rendered) = serde_yaml::to_value(def.to_resource(false)) else {
+            return Ok(false);
+        };
+        if let (Some(raw_profiles), Some(rendered_profiles)) = (
+            raw_value
+                .get("spec")
+                .and_then(|spec| spec.get("fsProfiles"))
+                .and_then(serde_yaml::Value::as_mapping),
+            rendered
+                .get_mut("spec")
+                .and_then(|spec| spec.get_mut("fsProfiles"))
+                .and_then(serde_yaml::Value::as_mapping_mut),
+        ) {
+            let mut ordered = serde_yaml::Mapping::with_capacity(rendered_profiles.len());
+            for key in raw_profiles.keys() {
+                let Some(value) = rendered_profiles.remove(key) else {
+                    return Ok(false);
+                };
+                ordered.insert(key.clone(), value);
+            }
+            if !rendered_profiles.is_empty() {
+                return Ok(false);
+            }
+            *rendered_profiles = ordered;
+        }
+        Ok(serde_yaml::to_string(&rendered).is_ok_and(|text| text == raw))
+    }
 }
 
 fn list_dir(dir: &PolicyDefDir) -> Result<Vec<PolicyDef>, OrbitError> {

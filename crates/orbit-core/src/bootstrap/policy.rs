@@ -30,7 +30,12 @@ fn seed_in(
         let shipped = parse_default_policy(name, raw, now)?;
         match store.get(name)? {
             Some(existing) if !overwrite => {
-                if let Some(merged) = merge_shipped_policy_defaults(existing, &shipped, now) {
+                let exact_older_stock = shipped.skip_rustdoc_env_pages
+                    && !existing.skip_rustdoc_env_pages
+                    && store.primary_matches_unannotated_render(&existing)?;
+                if let Some(merged) =
+                    merge_shipped_policy_defaults(existing, exact_older_stock, &shipped, now)
+                {
                     store.put(&merged)?;
                     count += 1;
                 }
@@ -47,16 +52,18 @@ fn seed_in(
 /// Additive merge of shipped deny rules into an existing default policy.
 ///
 /// Operator-added rules and profile bodies stay in place, matching friction
-/// `tags.yaml` merge. Returns `None` when there is nothing to add, or when
-/// the merge would not validate (a customized deny list that cannot accept a
-/// new exception).
+/// `tags.yaml` merge. The stock rustdoc `Env` exception is switched on only
+/// when the on-disk file is byte-for-byte what an older Orbit wrote (so any
+/// comment, label, custom rule, or explicit `"0"` opt-out stays untouched).
+/// Returns `None` when there is nothing to add, or when the merge would not
+/// validate (a customized deny list that cannot accept a new exception).
 fn merge_shipped_policy_defaults(
     mut existing: PolicyDef,
+    exact_older_stock: bool,
     shipped: &PolicyDef,
     now: PolicyTimestamp,
 ) -> Option<PolicyDef> {
-    if shipped.skip_rustdoc_env_pages
-        && !existing.skip_rustdoc_env_pages
+    if exact_older_stock
         && existing.deny_read == shipped.deny_read
         && existing.deny_modify == shipped.deny_modify
         && existing.fs_profiles == shipped.fs_profiles

@@ -91,20 +91,20 @@ fn linux_post_run_guard_and_write_grants_enforce_stock_and_strict_rules() {
         .expect("custom snapshot")
         .expect("guard");
 
-    // Listed regular files pass the stock guard, while a workspace layer with
-    // `**/*.env.*` turns off the exception and denies them.
+    // On Linux, `**/*.env.*` is case-sensitive, so `macro.env.html` is the
+    // listed page that the rule reaches; stock allows a plain regular file,
+    // while a workspace layer with `**/*.env.*` turns off the exception.
     fs::write(root.join("macro.env.html"), "rustdoc page").expect("macro page");
-    fs::write(root.join("struct.Env.html"), "rustdoc page").expect("struct page");
     assert!(
         stock_guard
             .verify(None)
-            .expect("stock allows listed pages")
+            .expect("stock allows listed macro.env.html")
             .is_empty()
     );
     assert!(
         custom_guard
             .verify(None)
-            .expect_err("workspace policy denies listed page")
+            .expect_err("workspace policy denies macro.env.html")
             .to_string()
             .contains("macro.env.html")
     );
@@ -112,7 +112,7 @@ fn linux_post_run_guard_and_write_grants_enforce_stock_and_strict_rules() {
     // Write-grant diagnostics use Linux case-sensitive matching and report the
     // plain glob with no internal marker.
     assert_eq!(
-        linux_bwrap_write_grant_diagnostic(&stock_profile, &root.join("struct.Env.html"))
+        linux_bwrap_write_grant_diagnostic(&stock_profile, &root.join("macro.env.html"))
             .expect("diagnostic"),
         None
     );
@@ -123,15 +123,12 @@ fn linux_post_run_guard_and_write_grants_enforce_stock_and_strict_rules() {
     assert!(lowercase_diag.contains("**/*.env.*"), "{lowercase_diag}");
     assert!(!lowercase_diag.contains(":rustdoc-env"), "{lowercase_diag}");
     assert!(
-        linux_bwrap_write_grant_diagnostic(&custom_profile, &root.join("struct.Env.html"))
+        linux_bwrap_write_grant_diagnostic(&custom_profile, &root.join("macro.env.html"))
             .expect("diagnostic")
             .is_some()
     );
 
     // Linux keeps lowercase `struct.env.html` and ordinary `.env` files denied.
-    // Remove `struct.Env.html` first so a case-insensitive APFS host creates
-    // the directory entry with literal lowercase `struct.env.html`.
-    fs::remove_file(root.join("struct.Env.html")).expect("remove uppercase struct page");
     for denied in [
         ".env",
         ".env.local",
@@ -155,51 +152,53 @@ fn linux_post_run_guard_and_write_grants_enforce_stock_and_strict_rules() {
     let target_dir = tempfile::tempdir().expect("outside target");
     let target_secret = target_dir.path().join("outside.secret");
     fs::write(&target_secret, "secret").expect("secret");
-    let link = root.join("enum.Env.html");
+    let link_dir = root.join("link_case");
+    fs::create_dir(&link_dir).expect("link case dir");
+    let link = link_dir.join("macro.env.html");
     symlink(&target_secret, &link).expect("symlink with listed name");
     assert!(
         stock_guard
             .verify(None)
             .expect_err("symlink with listed name must stay denied")
             .to_string()
-            .contains("enum.Env.html")
+            .contains("macro.env.html")
     );
     fs::remove_file(&link).expect("remove symlink");
 
-    let dangling = root.join("trait.Env.html");
+    let dangling = link_dir.join("macro.env.html");
     symlink(target_dir.path().join("missing.secret"), &dangling).expect("dangling symlink");
     assert!(
         stock_guard
             .verify(None)
             .expect_err("dangling symlink with listed name must stay denied")
             .to_string()
-            .contains("trait.Env.html")
+            .contains("macro.env.html")
     );
     fs::remove_file(&dangling).expect("remove dangling symlink");
 
     // A hardlink with a listed name stays denied.
     let hardlink_target = root.join("ordinary.txt");
     fs::write(&hardlink_target, "data").expect("hardlink target");
-    let hardlink = root.join("union.Env.html");
+    let hardlink = link_dir.join("macro.env.html");
     fs::hard_link(&hardlink_target, &hardlink).expect("hardlink with listed name");
     assert!(
         stock_guard
             .verify(None)
             .expect_err("hardlink with listed name must stay denied")
             .to_string()
-            .contains("union.Env.html")
+            .contains("macro.env.html")
     );
     fs::remove_file(&hardlink).expect("remove hardlink");
 
     // A directory with a listed name (and secret files inside it) stays denied.
-    let listed_dir = root.join("type.Env.html");
+    let listed_dir = link_dir.join("macro.env.html");
     fs::create_dir(&listed_dir).expect("directory with listed name");
     assert!(
         stock_guard
             .verify(None)
             .expect_err("directory with listed name must stay denied")
             .to_string()
-            .contains("type.Env.html")
+            .contains("macro.env.html")
     );
     fs::write(listed_dir.join("prod.env.local"), "secret").expect("secret under listed dir");
     assert!(
@@ -207,7 +206,7 @@ fn linux_post_run_guard_and_write_grants_enforce_stock_and_strict_rules() {
             .verify(None)
             .expect_err("secret beneath directory with listed name must stay denied")
             .to_string()
-            .contains("type.Env.html")
+            .contains("macro.env.html")
     );
     fs::remove_dir_all(&listed_dir).expect("remove listed dir");
 }
@@ -217,16 +216,22 @@ fn linux_post_run_guard_and_write_grants_enforce_stock_and_strict_rules() {
 fn linux_bwrap_argv_masks_lowercase_links_and_dirs_but_leaves_plain_listed_pages_writable() {
     let fixture = tempfile::tempdir().expect("fixture root");
     let root = fixture.path().canonicalize().expect("physical root");
-    let env = orbit_common::Env::from_vars([("HOME", root.display().to_string())]);
+    let home = tempfile::tempdir().expect("separate home outside workspace");
+    let home_root = home.path().canonicalize().expect("physical home");
+    let env = orbit_common::Env::from_vars([("HOME", home_root.display().to_string())]);
     let stock = stock_policy();
     let profile = anchor_profile(&stock, &root);
 
-    let plain_page = root.join("struct.Env.html");
+    fs::create_dir(root.join("plain")).expect("plain dir");
+    fs::create_dir(root.join("link")).expect("link dir");
+    fs::create_dir(root.join("dir")).expect("dir case");
+
+    let plain_page = root.join("plain/macro.env.html");
     let lowercase_page = root.join("struct.env.html");
     let secret = root.join("prod.env.local");
     let outside = root.join("target.txt");
-    let linked_page = root.join("enum.Env.html");
-    let listed_dir = root.join("type.Env.html");
+    let linked_page = root.join("link/macro.env.html");
+    let listed_dir = root.join("dir/macro.env.html");
     let nested_secret = listed_dir.join("prod.env.local");
 
     fs::write(&plain_page, "rustdoc").expect("plain page");
@@ -290,10 +295,13 @@ fn macos_worker_makes_rustdoc_env_pages_and_keeps_secret_denials() {
     fs::write(
         root.join("src/lib.rs"),
         "pub mod structs { pub struct Env; }\n\
-        pub mod traits { pub trait Env {} }\n\
+        pub mod traits { pub trait Env {} impl Env for () {} }\n\
         pub mod types { pub type Env = usize; }\n\
         pub mod enums { pub enum Env { Test } }\n\
         pub mod unions { pub union Env { pub value: usize } }\n\
+        pub type StructAlias = structs::Env;\n\
+        pub type EnumAlias = enums::Env;\n\
+        pub type UnionAlias = unions::Env;\n\
         pub fn Env() {}\n\
         #[macro_export] macro_rules! env { () => {}; }\n",
     )
@@ -417,16 +425,20 @@ done
     let (stdout, stderr) = wait_bounded(child);
     assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
     for page in [
-        "structs/struct.Env.html",
-        "traits/trait.Env.html",
-        "types/type.Env.html",
-        "enums/enum.Env.html",
-        "unions/union.Env.html",
-        "fn.Env.html",
-        "macro.env.html",
+        "env_fixture/structs/struct.Env.html",
+        "env_fixture/traits/trait.Env.html",
+        "env_fixture/types/type.Env.html",
+        "env_fixture/enums/enum.Env.html",
+        "env_fixture/unions/union.Env.html",
+        "env_fixture/fn.Env.html",
+        "env_fixture/macro.env.html",
+        "trait.impl/env_fixture/traits/trait.Env.js",
+        "type.impl/env_fixture/enums/enum.Env.js",
+        "type.impl/env_fixture/structs/struct.Env.js",
+        "type.impl/env_fixture/unions/union.Env.js",
     ] {
         assert!(
-            root.join("target/doc/env_fixture").join(page).is_file(),
+            root.join("target/doc").join(page).is_file(),
             "{page}: {stderr}"
         );
     }

@@ -9,13 +9,17 @@ pub const RUSTDOC_ENV_PAGES: &[&str] = &[
     "attr.Env.html",
     "derive.Env.html",
     "enum.Env.html",
+    "enum.Env.js",
     "fn.Env.html",
     "macro.Env.html",
     "macro.env.html",
     "struct.Env.html",
+    "struct.Env.js",
     "trait.Env.html",
+    "trait.Env.js",
     "type.Env.html",
     "union.Env.html",
+    "union.Env.js",
 ];
 
 /// Whether `rule_body` (without any leading `!`) is the `**/*.env.*` sidecar

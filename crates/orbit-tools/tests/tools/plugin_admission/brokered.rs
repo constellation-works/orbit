@@ -366,11 +366,11 @@ fn a_worktree_name_no_rule_can_spell_is_refused_before_anything_uses_it() {
 #[test]
 fn brokered_sandbox_profile_keeps_dotenv_sidecar_deny_strict_for_rustdoc_pages() {
     let fixture = Fixture::new(
-        &["{{workspace}}/target/doc/struct.Env.html"],
-        &["{{workspace}}/target/doc/struct.Env.html"],
+        &["{{workspace}}/target/doc/macro.env.html"],
+        &["{{workspace}}/target/doc/macro.env.html"],
     );
     std::fs::create_dir_all(fixture.worktree.join("target/doc")).expect("doc dir");
-    let page = fixture.worktree.join("target/doc/struct.Env.html");
+    let page = fixture.worktree.join("target/doc/macro.env.html");
     std::fs::write(&page, "rustdoc").expect("page");
 
     let mut caller = fixture.caller(&["**", "!**/*.env.*"], &["**", "!**/*.env.*"]);

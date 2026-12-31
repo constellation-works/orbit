@@ -451,7 +451,7 @@ fn stock_dotenv_policy_resource_roundtrip_and_workspace_layer_rules() {
     assert!(!merged_strict.skip_rustdoc_env_pages);
     for op in [FsOperation::Read, FsOperation::Modify] {
         let decision = merged_strict
-            .check_path("implementer", op, "target/doc/struct.Env.html")
+            .check_path("implementer", op, "target/doc/macro.env.html")
             .expect("strict check");
         assert!(!decision.allowed, "{op:?}: {decision:?}");
         assert_eq!(decision.matched_rule, "**/*.env.*");
@@ -498,7 +498,7 @@ fn stock_dotenv_policy_resource_roundtrip_and_workspace_layer_rules() {
         anchored_stock
             .evaluate_absolute_path(
                 FsOperation::Modify,
-                std::path::Path::new("/ws/target/doc/struct.Env.html"),
+                std::path::Path::new("/ws/target/doc/macro.env.html"),
             )
             .expect("listed page allowed")
             .allowed
@@ -516,7 +516,7 @@ fn stock_dotenv_policy_resource_roundtrip_and_workspace_layer_rules() {
         !anchored_stock
             .evaluate_absolute_path(
                 FsOperation::Modify,
-                std::path::Path::new("/ws/target/doc/struct.Env.html.bak"),
+                std::path::Path::new("/ws/target/doc/macro.env.html.bak"),
             )
             .expect("near miss denied")
             .allowed
@@ -529,7 +529,7 @@ fn stock_dotenv_policy_resource_roundtrip_and_workspace_layer_rules() {
         !anchored_strict
             .evaluate_absolute_path(
                 FsOperation::Modify,
-                std::path::Path::new("/ws/target/doc/struct.Env.html"),
+                std::path::Path::new("/ws/target/doc/macro.env.html"),
             )
             .expect("strict denies listed page")
             .allowed
