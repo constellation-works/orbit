@@ -170,9 +170,21 @@ fn readiness_lists_queued_drains_with_their_window_and_credential_gap() {
     let text = fixture.orbit().args(["run", "readiness"]).output().unwrap();
     assert!(text.status.success(), "{text:?}");
     let text = String::from_utf8(text.stdout).unwrap();
+    // The readiness text prints the deadline in the short UTC form (the JSON
+    // above keeps the full RFC 3339 `deadline`): same-day stamps are `HH:MM`.
+    let deadline_at: chrono::DateTime<chrono::Utc> = deadline.parse().unwrap();
+    let now = chrono::Utc::now();
+    let deadline_short =
+        if deadline_at.format("%Y-%m-%d").to_string() == now.format("%Y-%m-%d").to_string() {
+            deadline_at.format("%H:%M").to_string()
+        } else if deadline_at.format("%Y").to_string() == now.format("%Y").to_string() {
+            deadline_at.format("%m-%d %H:%M").to_string()
+        } else {
+            deadline_at.format("%Y-%m-%d %H:%M").to_string()
+        };
     assert!(
         text.contains(&format!(
-            "Queued drain: {QUEUED_CLAUDE} (completion: done; ceiling: 3; crews: opus; window: 8h 0m 0s); waiting behind {LIVE} (window closes {deadline}); wait age:"
+            "Queued drain: {QUEUED_CLAUDE} (completion: done; ceiling: 3; crews: opus; window: 8h 0m 0s); waiting behind {LIVE} (window closes {deadline_short}); wait age:"
         )),
         "{text}"
     );

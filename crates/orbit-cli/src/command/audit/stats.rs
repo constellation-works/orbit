@@ -9,6 +9,7 @@ use orbit_types::telemetry::AuditStats;
 use serde_json::{Value, json};
 
 use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::timestamp::short_utc;
 use crate::parse::parse_since;
 
 #[derive(Args)]
@@ -115,7 +116,7 @@ fn reservations_section(reservations: &[HeldAuditReservation]) -> String {
         let _ = write!(
             section,
             "\n  unresolved  {}  {}  {}{}{}{}",
-            held.reservation.created_at.to_rfc3339(),
+            short_utc(held.reservation.created_at),
             call.tool_name,
             call.execution_id,
             call.target
@@ -212,7 +213,7 @@ fn held_calls_section(held_calls: &[HeldAuditCall]) -> String {
         let _ = write!(
             section,
             "\n  {}  {}  {}  {}",
-            event.timestamp.to_rfc3339(),
+            short_utc(event.timestamp),
             event.tool_name.as_deref().unwrap_or(&event.command),
             event.execution_id,
             event.status,
@@ -240,8 +241,8 @@ fn plugin_refusals_section(refusals: &[PluginLoadRefusal]) -> String {
             escape_terminal_control(&refusal.reason.plugin_name),
             escape_terminal_control(&refusal.reason.check_name),
             refusal.refused_loads,
-            refusal.first_seen_at.to_rfc3339(),
-            refusal.last_seen_at.to_rfc3339(),
+            short_utc(refusal.first_seen_at),
+            short_utc(refusal.last_seen_at),
             if refusal.ended_at.is_some() {
                 "ended"
             } else {

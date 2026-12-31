@@ -203,6 +203,44 @@ fn sustained_pool_warning_reaches_run_show_and_readiness_text() {
         );
         assert!(!text.contains(SECRET));
     }
+
+    // Readiness text shortens the warning's timestamp to the short UTC
+    // form; its JSON keeps the full RFC 3339 value.
+    let json_output = fixture
+        .command(&[])
+        .args(["run", "readiness", "--json"])
+        .output()
+        .unwrap();
+    assert!(json_output.status.success(), "{json_output:?}");
+    let doc: Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    let warning = doc["crew_pool_warnings"][0]
+        .as_str()
+        .expect("pool warning in readiness JSON");
+    let raw_since = warning
+        .split("since ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .expect("warning since timestamp");
+    let before = Utc::now();
+    let output = fixture
+        .command(&[])
+        .args(["run", "readiness"])
+        .output()
+        .unwrap();
+    let after = Utc::now();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !text.contains(raw_since),
+        "raw RFC 3339 {raw_since} in readiness text: {text}"
+    );
+    let shorts = [before, after]
+        .iter()
+        .map(|now| crate::short_time::short_utc_str_at(raw_since, *now))
+        .collect::<Vec<_>>();
+    assert!(
+        shorts.iter().any(|short| text.contains(short)),
+        "short form {shorts:?} missing in readiness text: {text}"
+    );
 }
 
 /// A `file:` source is judged by the file itself, not by the shell or a

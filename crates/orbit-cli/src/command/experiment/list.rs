@@ -3,6 +3,7 @@ use serde_json::Value;
 use super::support::text;
 use crate::output::common::payload::Block;
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc_str;
 
 pub(super) fn blocks(value: &Value) -> Vec<Block> {
     vec![Block::table(list_table(value))]
@@ -16,7 +17,9 @@ fn list_table(value: &Value) -> Table {
         Column::new("MODE"),
         Column::new("SEGMENT").number(),
         Column::new("ARMS"),
-        Column::new("UPDATED"),
+        // Fixed, so the stamp is never cut: flex columns give their width
+        // to the others instead.
+        Column::new("UPDATED").fixed(),
     ])
     .empty_message("no experiments");
     for experiment in value["experiments"].as_array().into_iter().flatten() {
@@ -27,7 +30,10 @@ fn list_table(value: &Value) -> Table {
             text(&experiment["mode"]),
             text(&experiment["segment"]),
             arm_summary(&experiment["arms"]),
-            text(&experiment["updated_at"]),
+            // As recorded when not a timestamp, as `text` would show it.
+            experiment["updated_at"]
+                .as_str()
+                .map_or_else(|| text(&experiment["updated_at"]), short_utc_str),
         ]);
     }
     table

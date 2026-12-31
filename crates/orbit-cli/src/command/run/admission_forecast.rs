@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::format::format_duration;
+use crate::output::common::timestamp::short_utc_str;
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -95,7 +96,8 @@ fn retained_line(forecast: &Value, line: &str, origin: &ForecastOrigin<'_>) -> S
         format!(" ({context})")
     };
     format!(
-        "Last forecast {at}{context}: {}",
+        "Last forecast {}{context}: {}",
+        short_utc_str(at),
         line.trim_start_matches("Admission: ")
     )
 }
@@ -189,7 +191,9 @@ fn stuck_head_line(
         "{label}: {name} — {} ({profile}; {resource} baseline {baseline}) has not improved over {} protected passes since {}; nothing behind it is admitted until it fits.",
         skip_detail(miss),
         stall["passes"],
-        stall["since"].as_str().unwrap_or("?"),
+        stall["since"]
+            .as_str()
+            .map_or_else(|| "?".to_string(), short_utc_str),
     ))
 }
 

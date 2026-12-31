@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::format::{WaitingTaskFormatter, waiting_reason};
 use crate::command::{Block, CommandOut, ExecuteCore, Payload, host};
+use crate::output::common::timestamp::short_utc_prose;
 
 const DEFAULT_LIMIT: usize = 50;
 
@@ -395,7 +396,13 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
             tasks.len()
         ));
     }
+    // Core-built sentences (pool-crew warnings, a drain refusal, task
+    // details) carry full RFC 3339 values, which their JSON form keeps;
+    // the human lines shorten every such timestamp at print time.
     lines
+        .into_iter()
+        .map(|line| short_utc_prose(&line))
+        .collect()
 }
 
 /// [ORB-25965] The recorded drain intent: who paused it and when, or who
