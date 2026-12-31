@@ -341,6 +341,7 @@ not failed.
 | `delivery_completion_conflict` | The branch conflicts and no repair is admitted. Repair the conflict or rebase, then start a new delivery attempt. |
 | `delivery_requirements_unsatisfied` | Required reviews or checks are unsatisfied, with none failed. |
 | `delivery_base_checks_pending` | Failed checks are inherited from the base; wait for the base's own result. |
+| `delivery_candidate_rerun_pending` | The owner landing reached its deadline while it observed a CI rerun it had reserved on the candidate. The candidate stays in `review`, and the owner sweep retries it automatically; see [Stopped owner landings](#stopped-owner-landings). |
 | `delivery_repair_dispatched` | A repair is already admitted for this head. Let it finish; a new head would be refused as `delivery_head_changed`. |
 | `delivery_check_runs_absent` | The head reported no workflow run for five minutes, after one automatic re-request of checks. Confirm the forge runs workflows, then start the checks by hand or push a new head. |
 | `delivery_completion_budget_expired` | The completion deadline passed with the pull request unmerged. Check the forge: forge auto-merge that was already enabled, or another actor, may have merged it since; completion newly requests no auto-merge. |
@@ -386,11 +387,22 @@ bounding base-update reservation parks the pull request. Any other stop waits
 for an operator, even when the forge is green now. A stop recorded before the
 gate field existed has none, so it waits too.
 
+The stop's `waiting_gate` takes one of six values. Each one records the stop
+code shown, and the sweep waits until that gate's own check clears:
+
+| `waiting_gate` | Stop code | Waits for |
+| --- | --- | --- |
+| `base_checks_pending` | `delivery_base_checks_pending` | The base's own checks to turn green. |
+| `candidate_rerun_pending` | `delivery_candidate_rerun_pending` | A CI rerun reserved on the candidate to yield passing checks. See the paragraph below the list. |
+| `required_checks_pending` | `delivery_requirements_unsatisfied` | Required and owner-owed checks on the candidate to finish and pass. |
+| `job_logs_unavailable` | `delivery_forge_observation_unavailable` | Failed-job logs to become readable, so the failure can be classified. |
+| `forge_observation_unavailable` | `delivery_forge_observation_unavailable` | The forge to answer read-only observation queries again. |
+| `task_held` | `delivery_task_held` | The task's hold to be released. |
+
 The sweep retries a stop only when all of these hold:
 
-- **The stop names a waiting gate.** Its evidence carries `waiting_gate` with
-  one of four values: `base_checks_pending`, `required_checks_pending`,
-  `job_logs_unavailable` or `forge_observation_unavailable`.
+- **The stop names a waiting gate.** Its evidence carries a `waiting_gate` from
+  the table above.
 - **The stop is not repairable or a requeue.** The owner's automatic repair
   handles a repairable stop instead.
 - **The handoff is still authorized.** A revoked or merged handoff is never
@@ -398,7 +410,9 @@ The sweep retries a stop only when all of these hold:
 - **Retries remain.** The first landing attempt is attempt 1, and the sweep
   opens attempts 2 to 4: at most three retries. Each retry waits at least 60
   seconds after attempt 1 stops, 120 seconds after attempt 2 stops, and 240
-  seconds after attempt 3 stops.
+  seconds after attempt 3 stops. A `task_held` stop is the exception: the sweep
+  waits for the hold's release, however long it stands, and spends no retry and
+  no backoff.
 - **No expired bounding base-update reservation parks the pull request.** A
   persisted base-update reservation that bounds later attempts (such as
   `absent_emission`; inherited and `auto_fix_landed` / `base_inherited_refresh`
@@ -422,6 +436,19 @@ Explicit retries count toward the same three. **Try landing again** and
 attempt 4 exists. An explicit retry from attempt 1 therefore leaves the sweep
 two retries. An explicit retry stays available after the sweep's retries are
 spent.
+
+A `candidate_rerun_pending` stop waits on the pull request, not the base. The
+landing reached its deadline while it observed a CI rerun it had reserved for
+the candidate, so the stop is not a candidate failure and the candidate stays in
+`review`. The sweep wakes the landing once the verified pull request head is
+mergeable and its required and owner-owed checks have passed. Base CI does not
+have to be green: a candidate can wake while the base stays red. The new attempt
+then rechecks the candidate and every gate before it merges.
+
+Completion auto-fix does not handle this stop. An `--auto-fix` drain pass and
+**Fix PR** hand back only the codes marked as auto-fix passes, and this code is
+not one of them. The owner sweep is what retries this stop, not the auto-fix
+pass.
 
 For any other stop, such as a conflict, a candidate failure or a review refusal,
 the sweep does not retry. Resolve the cause the stop names, then retry with
