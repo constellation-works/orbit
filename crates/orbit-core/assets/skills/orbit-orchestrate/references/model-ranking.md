@@ -195,7 +195,7 @@ Check the payload header from `GET /api/agents/rank?workspace=<id>` before quoti
 - Per row: `eligible`, `single_tier` and `ineligible_reason`, `units`,
   `tasks_by_tier`, `crews`, `score` against `raw_score`, `rank`,
   `rank_label` and `band_size`, `top_band_ineligible_reason` (non-null
-  when scored on less measured weight than the best-covered models, so
+  when missing a measure that covers more than half of eligible models, so
   it cannot hold rank 1), `interval`, and the `cost` object.
 - `unattributed.tasks`, `execution_split`, `not_scored`: work seen but
   not scored.

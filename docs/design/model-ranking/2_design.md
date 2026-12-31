@@ -2,8 +2,8 @@
 title: Model Ranking — Design
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-12-28
-last_validated: 2026-12-28
+updated_date: 2026-12-31
+last_validated: 2026-12-31
 status: Accepted
 feature: model-ranking
 doc_role: design
@@ -200,12 +200,16 @@ few recorded regressions reads as a large favourable residual on a thin base ([O
 gpt-6-sol, 117 tasks all before the first reviewed delivery, scored 115.8 on 35 of 55
 measured weight points and held band 1 alone). Rows are therefore compared as follows:
 
-- The **top band** draws only from eligible models at the board's best-covered measured
-  weight (`weights_measured`, the largest among eligible rows). A model below that weight
-  cannot hold band 1, whatever its score, and its row carries `top_band_ineligible_reason`
-  naming the measures it was not scored on and its measured weight. It is still banded
-  and ranked below, by the same band rule, so the MVP is always a model scored
-  on the full set.
+- The **top band** draws only from eligible models scored on every measure that covers
+  more than half of eligible models (a board-wide quorum). A sparse measure covered by a
+  minority of eligible models — such as `review_outcome` when only 2 of 10 models clear
+  `review_min_support` — does not gate Band 1, so it cannot lock the majority of the board
+  out of Band 1 or invert the top rank in favour of a lower-scoring model. A model missing
+  any quorum-covered measure cannot hold band 1, whatever its score, and its row carries
+  `top_band_ineligible_reason` naming the missing measures and its weight on that quorum
+  set (reporting `quorum points` when a sparse measure sits above it). It is still banded
+  and ranked below, by the same band rule. If no single eligible model covers every
+  quorum-covered measure simultaneously, the gate is waived for that board.
 - Lower bands take the remaining models in score order by the same rule; a partly
   measured model can share a band or rank below a fully measured one.
 - Each row exposes `weights_measured` and the per-measure `status`, so a consumer can show

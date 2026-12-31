@@ -183,10 +183,11 @@ function ladderModel(payload, rows) {
   return { ranked, pending, bands, axis: scoreAxis(ranked) };
 }
 
-// The whisker axis follows the main distribution, not the raw extremes. Values
-// outside the Tukey fences (never closer than AXIS_MIN_MARGIN points to the
-// quartiles) are drawn off scale: clipped at the axis edge with a marker, while
-// the exact numbers stay in the score column, the tooltip and the aria-label.
+// The whisker axis follows the main distribution for wide interval tails while
+// always keeping every eligible model's point score on the axis with room off
+// either wall. Interval ends outside the Tukey fences (never closer than
+// AXIS_MIN_MARGIN points to the quartiles) are drawn off scale with an arrow,
+// while the exact numbers stay in the score column, the tooltip and the aria-label.
 const AXIS_MIN_MARGIN = 20;
 const AXIS_MIN_VALUES_TO_CLIP = 6;
 // At most this many step-sized gaps span the axis, so the header carries at
@@ -212,21 +213,40 @@ function axisCoreRange(values) {
 }
 
 function scoreAxis(rows) {
+  const scores = [];
   const values = [];
   for (const row of rows) {
-    if (typeof row.score === "number") values.push(row.score);
+    if (typeof row.score === "number" && Number.isFinite(row.score)) {
+      scores.push(row.score);
+      values.push(row.score);
+    }
     const interval = row.interval || {};
-    if (typeof interval.p10 === "number") values.push(interval.p10);
-    if (typeof interval.p90 === "number") values.push(interval.p90);
+    if (typeof interval.p10 === "number" && Number.isFinite(interval.p10)) values.push(interval.p10);
+    if (typeof interval.p90 === "number" && Number.isFinite(interval.p90)) values.push(interval.p90);
   }
   if (!values.length) values.push(90, 110);
-  const [min, max] = axisCoreRange(values);
-  let step = AXIS_STEPS[AXIS_STEPS.length - 1];
-  for (const candidate of AXIS_STEPS) {
-    if (Math.ceil(max / candidate) - Math.floor(min / candidate) <= AXIS_MAX_GAPS) { step = candidate; break; }
+  let [min, max] = axisCoreRange(values);
+  let scoreMin = Infinity;
+  let scoreMax = -Infinity;
+  if (scores.length) {
+    scoreMin = Math.min(...scores);
+    scoreMax = Math.max(...scores);
+    min = Math.min(min, scoreMin);
+    max = Math.max(max, scoreMax);
   }
-  let lo = Math.floor(min / step) * step;
-  let hi = Math.ceil(max / step) * step;
+  let step = AXIS_STEPS[AXIS_STEPS.length - 1];
+  let lo = 0;
+  let hi = 0;
+  for (const candidate of AXIS_STEPS) {
+    // Keep every eligible point score at least a quarter-step off either edge.
+    const edgePad = candidate * 0.25;
+    const loTarget = scores.length ? Math.min(min, scoreMin - edgePad) : min;
+    const hiTarget = scores.length ? Math.max(max, scoreMax + edgePad) : max;
+    lo = Math.floor(loTarget / candidate) * candidate;
+    hi = Math.ceil(hiTarget / candidate) * candidate;
+    step = candidate;
+    if ((hi - lo) / candidate <= AXIS_MAX_GAPS) break;
+  }
   if (lo === hi) { lo -= step; hi += step; }
   const ticks = [];
   for (let tick = lo; tick <= hi + 1e-9; tick += step) ticks.push(tick);
@@ -480,7 +500,12 @@ function whiskerNode(row, axis) {
     if (loSide) clippedSides.add(loSide);
     if (hiSide) clippedSides.add(hiSide);
     if (!(loSide && loSide === hiSide)) {
-      node.append(el("span", { class: "agents-rank-whisker-line", style: { left: `${lo}%`, width: `${Math.max(0, hi - lo)}%` } }));
+      const barClass = `agents-rank-whisker-line${loSide < 0 ? " is-clipped-low" : ""}${hiSide > 0 ? " is-clipped-high" : ""}`;
+      const style = {
+        left: loSide < 0 ? "7px" : `${lo}%`,
+        right: hiSide > 0 ? "7px" : `${100 - hi}%`,
+      };
+      node.append(el("span", { class: barClass, style }));
     }
   }
   if (typeof row.score === "number") {
@@ -490,7 +515,7 @@ function whiskerNode(row, axis) {
   }
   for (const side of [-1, 1]) {
     if (clippedSides.has(side)) {
-      node.append(el("span", { class: `agents-rank-whisker-clip ${side < 0 ? "is-low" : "is-high"}`, "aria-hidden": "true", text: side < 0 ? "◂" : "▸" }));
+      node.append(el("span", { class: `agents-rank-whisker-clip ${side < 0 ? "is-low" : "is-high"}`, "aria-hidden": "true" }));
     }
   }
   return node;
@@ -540,7 +565,7 @@ function legendNode(payload) {
   const rules = payload.rules || {};
   const confidence = typeof rules.band_probability === "number" ? `${rankFormat.num(rules.band_probability * 100, 0)}%` : "80%";
   return el("div", { class: "agents-rank-legend" }, [
-    el("span", { text: `Shared ranks (2=) are one band at ${confidence} confidence. Rows follow score order; exact ties use cost, then model name. Cost never changes a band's rank. An arrow (◂ ▸) at the edge of the interval column marks a score or interval end beyond the axis; the exact values stay in the Score column and the row's tooltip.` }),
+    el("span", { text: `Shared ranks (2=) are one band at ${confidence} confidence. Rows follow score order; exact ties use cost, then model name. Cost never changes a band's rank. An arrow (◂ ▸) at the edge of the interval column marks an interval end beyond the axis; exact values stay in the row's tooltip.` }),
     el("span", { class: "agents-rank-legend-tiers" }, ["low", "medium", "hard", "xhard", "unassessed"].map(swatch)),
   ]);
 }
@@ -761,7 +786,7 @@ function howNode(payload) {
   const band = typeof rules.band_probability === "number" ? rankFormat.num(rules.band_probability, 2) : "the band threshold";
   const node = el("details", { class: "agents-how agents-disclosure" }, [
     el("summary", { text: "How the score works" }),
-    el("p", { text: `The score starts at 100. Each measured residual, already signed so that positive is better, is divided by the noise scale and weighted; a measure's contribution is the points it adds. The result shrinks toward the other eligible models (k = ${rankFormat.num(rules.shrinkage_k, 0)}), and ${draws} the 10th–90th percentile interval. Models share a band only while the probability that any model already in the band is ahead of the candidate stays below ${band}. A model with fewer than ${typeof rules.review_min_support === "number" ? rankFormat.num(rules.review_min_support, 0) : "the minimum"} reviewed deliveries has review outcome unmeasured, so its weight leaves that model's denominator. The top band takes only models scored on the best-covered set of measures: a model with a smaller measured weight ranks below Band 1 even when its score is higher, and its row carries a "below Band 1" mark with the reason. An unqualified board shows scores without bands. Rows within a band follow score order; exact ties use cost, then model name. Cost never changes band membership. A chart point is 100 + 10 × z on that tier's tasks only, before this shrinkage.` }),
+    el("p", { text: `The score starts at 100. Each measured residual, already signed so that positive is better, is divided by the noise scale and weighted; a measure's contribution is the points it adds. The result shrinks toward the other eligible models (k = ${rankFormat.num(rules.shrinkage_k, 0)}), and ${draws} the 10th–90th percentile interval. Models share a band only while the probability that any model already in the band is ahead of the candidate stays below ${band}. A model with fewer than ${typeof rules.review_min_support === "number" ? rankFormat.num(rules.review_min_support, 0) : "the minimum"} reviewed deliveries has review outcome unmeasured, so its weight leaves that model's denominator. When more than half of eligible models are scored on a measure, the top band requires that measure; a model missing one ranks below Band 1 even when its score is higher, and its row carries a "below Band 1" mark with the reason. An unqualified board shows scores without bands. Rows within a band follow score order; exact ties use cost, then model name. Cost never changes band membership. A chart point is 100 + 10 × z on that tier's tasks only, before this shrinkage.` }),
     list,
   ]);
   node.dataset.key = "how";
