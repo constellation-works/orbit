@@ -99,52 +99,72 @@ fn live_read_preserves_another_stale_observation() {
 }
 
 #[test]
-fn delivery_from_answer_reads_is_draft() {
+fn delivery_from_answer_keeps_unconfirmed_merge_readiness_unconfirmed() {
     use serde_json::json;
 
-    let open = |is_draft: Option<bool>| {
+    const HEAD: &str = "c6165c18daee7bd3b401965daa2a49f445283e37";
+    let read = |is_draft: Option<bool>,
+                mergeable: Option<&str>,
+                required: &[&str],
+                nodes: serde_json::Value| {
+        let contexts = json!({"pageInfo": {"hasNextPage": false}, "nodes": nodes});
+        let protection = required
+            .iter()
+            .map(|name| json!({"context": name}))
+            .collect::<Vec<_>>();
         let mut pull = json!({
             "state": "OPEN",
-            "headRefOid": "c6165c18daee7bd3b401965daa2a49f445283e37",
+            "headRefOid": HEAD,
             "headRefName": "orbit/task",
-            "mergeable": "MERGEABLE",
             "baseRef": {
-                "branchProtectionRule": null,
-                "target": {
-                    "statusCheckRollup": {
-                        "contexts": {
-                            "pageInfo": {"hasNextPage": false},
-                            "nodes": []
-                        }
-                    }
-                }
+                "branchProtectionRule": {"requiredStatusChecks": protection},
+                "target": {"statusCheckRollup": null}
             },
-            "commits": {
-                "nodes": [{
-                    "commit": {
-                        "oid": "c6165c18daee7bd3b401965daa2a49f445283e37",
-                        "statusCheckRollup": {
-                            "contexts": {
-                                "pageInfo": {"hasNextPage": false},
-                                "nodes": []
-                            }
-                        }
-                    }
-                }]
-            }
+            "commits": {"nodes": [{"commit": {
+                "oid": HEAD,
+                "statusCheckRollup": {"contexts": contexts}
+            }}]}
         });
         if let Some(flag) = is_draft {
             pull["isDraft"] = json!(flag);
         }
+        if let Some(state) = mergeable {
+            pull["mergeable"] = json!(state);
+        }
         let answer = json!({"pull_request": pull, "head_push": null});
         match delivery_from_answer(42, &answer).unwrap() {
-            ReviewDelivery::Open(head) => head.is_draft,
+            ReviewDelivery::Open(head) => head,
             ReviewDelivery::Closed => panic!("expected open PR"),
         }
     };
-    assert!(open(Some(true)));
-    assert!(!open(Some(false)));
-    assert!(!open(None));
+    let check = |status: &str, conclusion: Option<&str>| {
+        json!([{"__typename": "CheckRun", "name": "Test", "status": status,
+            "conclusion": conclusion, "isRequired": true}])
+    };
+    let passed = || check("COMPLETED", Some("SUCCESS"));
+
+    for (reported, expected) in [(Some(true), Some(true)), (Some(false), Some(false))] {
+        assert_eq!(read(reported, None, &[], json!([])).is_draft, expected);
+    }
+    assert_eq!(read(None, None, &[], json!([])).is_draft, None);
+    for (reported, expected) in [
+        (Some("MERGEABLE"), Some(true)),
+        (Some("CONFLICTING"), Some(false)),
+        (Some("UNKNOWN"), None),
+        (None, None),
+    ] {
+        assert_eq!(
+            read(Some(false), reported, &[], json!([])).mergeable,
+            expected,
+            "{reported:?}"
+        );
+    }
+    let pending = |required: &[&str], nodes| {
+        read(Some(false), Some("MERGEABLE"), required, nodes).pending_required_checks
+    };
+    assert!(!pending(&["Test"], passed()));
+    assert!(pending(&["Test"], check("IN_PROGRESS", None)));
+    assert!(pending(&["Test", "Unreported"], passed()));
 }
 
 /// Lane L3: a forge `gh` child runs under the cleared `gh` environment, not
