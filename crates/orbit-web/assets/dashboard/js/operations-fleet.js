@@ -1,4 +1,4 @@
-import { el, getHost, getServingHost, setRailCountText } from './common.js';
+import { el, selectedHostName, setRailCountText } from './common.js';
 import { FLEET_CACHE_MS, fetchFleetDrains, peekFleetDrains } from './fleet-drains.js';
 import { $, operationsState, selectedWorkspace } from './operations-shared.js';
 
@@ -118,7 +118,7 @@ function railDrainReadingFromFleet(payload) {
     const live = rows.filter(row => LIVE_DRAIN_PHASES.includes(row.phase));
     return { liveCount: new Set(live.map(row => row.workspace_id)).size };
   }
-  const host = getHost() || getServingHost()?.name;
+  const host = selectedHostName();
   const row = rows.find(row => row.workspace_id === workspace.id && (row.host_selector == null || row.host_selector === host));
   return row ? { phase: row.phase, used: row.slots_used, ceiling: row.slots_ceiling, held: Boolean(row.holds?.length) } : null;
 }

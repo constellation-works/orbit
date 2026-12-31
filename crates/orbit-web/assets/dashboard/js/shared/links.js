@@ -2,9 +2,12 @@ import {
   ALL_WORKSPACES_TOKEN,
   currentHost,
   currentWorkspace,
+  findRegisteredHost,
+  findRegisteredHostByMachineId,
   hostPath,
   isAggregateLinked,
   params,
+  registeredHostToken,
   rememberWorkspace,
   requestHostSwitch,
   selectedWorkspaces,
@@ -35,14 +38,14 @@ export function withWorkspace(path) {
 }
 
 // The host a run link names when none is given: the selected host, an explicit
-// serving-host marker, or the serving host by name. The marker remains
-// available when a failed host listing clears `servingHost`, so a remembered
-// remote cannot capture the link.
+// serving-host marker, or the serving host by name. The marker stands in when
+// that name is also another host's machine ID, and when a failed host listing
+// clears `servingHost`, so a remembered remote cannot capture the link.
 function selectedRunHost() {
   if (currentHost) return currentHost;
   const query = new URLSearchParams(window.location.search);
   if (query.has("host") && query.get("host") === "") return "";
-  return servingHost ? servingHost.name : "";
+  return servingHost && findRegisteredHost(servingHost.name)?.local ? servingHost.name : "";
 }
 
 // A dashboard address for `hash`, scoped by `host`, `workspace` (the reserved
@@ -71,10 +74,14 @@ export function scopedHashHref(hash) {
   return scopedHref(hash, { host: selectedRunHost(), workspace: currentWorkspace });
 }
 
-/// A host row's address scope: its name, or the empty serving-host marker for
-/// the serving host, whose mutable name is not an address.
+/// A host row's address scope: its name, or its machine ID when the name is
+/// also another host's machine ID. The serving host gives the empty
+/// serving-host marker, because its mutable name is not an address.
 export function hostScope(row) {
-  return row?.local ? "" : row?.name || null;
+  if (!row) return null;
+  // A row from another host listing is matched to the picker's by machine ID.
+  const host = findRegisteredHostByMachineId(row.machine_id) || row;
+  return host.local ? "" : registeredHostToken(host) || null;
 }
 
 /// The dashboard address of run `runId`, on `host` in `workspace`. Every run

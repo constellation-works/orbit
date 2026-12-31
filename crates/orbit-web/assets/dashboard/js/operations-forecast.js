@@ -1,5 +1,5 @@
 import { backlogForecastFailureSummary, backlogForecastSummary, drainBacklogForecastLink, fetchBacklogForecast } from './forecast-summary.js';
-import { getHost, getServingHost, getWindow, getWorkspaceRevision, isAggregateView, el, scopedHashHref } from './common.js';
+import { getWindow, getWorkspaceRevision, isAggregateView, el, scopedHashHref, selectedHostName } from './common.js';
 import { sparkline, svg } from './sparkline.js';
 import { $, autoDrainNumber, operationsState, registerOperationsReset, selectedWorkspace, taskLink, time } from './operations-shared.js';
 
@@ -326,7 +326,7 @@ export function placeBacklogForecast(card) {
   link.dataset.drainScope = "rail";
   link.dataset.workspaceRevision = String(getWorkspaceRevision());
   const follower = card.closest("[data-drain-follower]")?.dataset.drainFollower;
-  const owner = getHost() || getServingHost()?.name;
+  const owner = selectedHostName();
   if (follower) {
     const note = `Backlog of ${owner || "this host"}, not ${follower}`;
     link.prepend(el("span", { class: "drain-forecast-meta drain-backlog-forecast-owner", text: note }));
