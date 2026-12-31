@@ -390,6 +390,8 @@ pub use resume::record_upgrade_interruption_for_test;
 #[doc(hidden)]
 pub use resume::submit_resume_run;
 #[cfg(feature = "test-support")]
+pub use resume::with_before_quota_resume_hook;
+#[cfg(feature = "test-support")]
 pub use resume::with_merge_quota_recovery_time;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

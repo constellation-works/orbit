@@ -22,6 +22,17 @@ use serde_json::Value;
 
 use super::JobRuns;
 
+/// Which retry history a resume may reuse.
+#[derive(Clone, Copy)]
+pub enum ResumeAdmission {
+    /// Resume the delivery whenever its lineage has no live run or task hold.
+    ReuseDelivery,
+    /// Resume the delivery only if this source has no retry yet.
+    FirstRetry,
+    /// Start a new delivery without reusing the source checkpoints.
+    NewDelivery,
+}
+
 /// One pending run's fields; everything else starts empty.
 struct NewRun {
     run_id: String,
@@ -76,9 +87,10 @@ impl JobRuns {
     /// `running` or `retrying`, this inserts nothing and fails with
     /// [`OrbitError::ResumeRunInFlight`] naming the oldest such run.
     ///
-    /// With `reuses_delivery` it also applies
-    /// [`Self::refuse_resume_past_task_hold`]: a run of the lineage can stop
-    /// at a hold after the resume was planned.
+    /// A resume that reuses a delivery also applies
+    /// [`Self::refuse_resume_past_task_hold`]. [`ResumeAdmission::FirstRetry`]
+    /// additionally refuses if the source already has a retry, even a
+    /// terminal one. Both checks share the transaction that inserts the run.
     pub fn insert_resume_job_run(
         &self,
         job_id: &str,
@@ -86,7 +98,7 @@ impl JobRuns {
         scheduled_at: DateTime<Utc>,
         input: Option<Value>,
         retry_source_run_id: &str,
-        reuses_delivery: bool,
+        admission: ResumeAdmission,
     ) -> Result<JobRun, OrbitError> {
         orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         let created_at = Utc::now();
@@ -100,7 +112,16 @@ impl JobRuns {
                     run_id,
                 });
             }
-            if reuses_delivery {
+            if matches!(admission, ResumeAdmission::FirstRetry)
+                && !runs
+                    .list_retries(&self.workspace_id, retry_source_run_id, 1)?
+                    .is_empty()
+            {
+                return Err(OrbitError::JobValidation(format!(
+                    "job run '{retry_source_run_id}' already has a retry"
+                )));
+            }
+            if !matches!(admission, ResumeAdmission::NewDelivery) {
                 refuse_past_task_hold(&runs, &self.workspace_id, retry_source_run_id)?;
             }
             let run = self.pending_run(NewRun {

@@ -54,7 +54,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{JobRunFinalization, JobRunStepParams, TaskReservationReleaseReason};
 use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::workflow::{JobRunState, JobTargetType};
+use orbit_types::workflow::{JobRunState, JobTargetType, PrOpenGraphqlQuotaHold};
 use serde_json::json;
 
 use crate::app::port::JobPullSettlement;
@@ -69,6 +69,11 @@ pub(crate) const TERMINAL_OUTCOME_CONFLICT_CODE: &str = "terminal_outcome_confli
 
 /// Audit tool name the same conflict is filed under.
 const TERMINAL_OUTCOME_CONFLICT_AUDIT: &str = "pipeline.run.terminal_conflict";
+
+pub(in crate::app::run) enum TerminalRunDetail<'a> {
+    Diagnostic(&'a str, &'a str),
+    PrOpenQuotaHold(&'a PrOpenGraphqlQuotaHold),
+}
 
 pub fn finalize_job_run_with_reservation_cleanup(
     rt: &Run,
@@ -110,7 +115,7 @@ pub fn finalize_job_run_with_reservation_cleanup_and_diagnostic(
         finished_at,
         duration_ms,
         release_reason,
-        diagnostic,
+        diagnostic.map(|(code, message)| TerminalRunDetail::Diagnostic(code, message)),
     )
     .map(|outcome| outcome != JobRunFinalization::Missing)
 }
@@ -126,14 +131,22 @@ pub(in crate::app::run) fn finalize_job_run_transition(
     finished_at: DateTime<Utc>,
     duration_ms: Option<u64>,
     release_reason: TaskReservationReleaseReason,
-    diagnostic: Option<(&str, &str)>,
+    detail: Option<TerminalRunDetail<'_>>,
 ) -> Result<JobRunFinalization, OrbitError> {
-    let outcome = rt.stored().stores().jobs().finalize_job_run_with_outcome(
-        run_id,
-        state,
-        finished_at,
-        duration_ms,
-    )?;
+    let jobs = rt.stored().stores().jobs();
+    let (outcome, diagnostic) = match detail {
+        Some(TerminalRunDetail::PrOpenQuotaHold(hold)) => (
+            jobs.finalize_job_run_with_pr_open_quota_hold(run_id, duration_ms, hold)?,
+            None,
+        ),
+        detail => (
+            jobs.finalize_job_run_with_outcome(run_id, state, finished_at, duration_ms)?,
+            match detail {
+                Some(TerminalRunDetail::Diagnostic(code, message)) => Some((code, message)),
+                _ => None,
+            },
+        ),
+    };
     // [ORB-10597] The store keeps the first terminal state and drops this
     // one. An identical re-finalization is an ordinary idempotent replay; a
     // *different* terminal outcome is a real contradiction — most sharply,

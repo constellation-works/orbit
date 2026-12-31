@@ -27,6 +27,8 @@ use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+pub use admit::ResumeAdmission;
+
 /// One workspace partition of the host store's job runs.
 ///
 /// Newly minted run ids are unique across the host's shared store, but
