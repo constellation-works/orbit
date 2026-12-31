@@ -1048,6 +1048,7 @@ fn a_card_shows_only_effects_supported_by_current_records() {
     let claim_preview = format!(
         "Ends the failed claim claim-preview-run for {claimed} and moves the task to backlog."
     );
+    let reject_preview = format!("Rejects {target}");
     for (name, tool, input, expected) in [
         (
             "missing claim",
@@ -1127,6 +1128,49 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             }),
             Some("Changes pr.publish_held_task_text from false to true."),
         ),
+        (
+            "null description only",
+            "orbit.task.update",
+            json!({"id": target, "description": null}),
+            None,
+        ),
+        (
+            "null relations and optional fields",
+            "orbit.task.update",
+            json!({
+                "id": target,
+                "status": "rejected",
+                "description": null,
+                "relations": null,
+                "comment": null,
+                "note": null,
+            }),
+            Some(reject_preview.as_str()),
+        ),
+        (
+            "non-clearable empty title",
+            "orbit.task.update",
+            json!({"id": target, "title": ""}),
+            None,
+        ),
+        (
+            "non-clearable empty relations string",
+            "orbit.task.update",
+            json!({"id": target, "relations": ""}),
+            None,
+        ),
+        (
+            "reject null comment",
+            "orbit.task.reject",
+            json!({"id": target, "note": "Superseded.", "comment": null}),
+            Some(reject_preview.as_str()),
+        ),
+        (
+            "reject blank comment",
+            "orbit.task.reject",
+            json!({"id": target, "note": "Superseded.", "comment": "   "}),
+            None,
+        ),
     ] {
         // Older requests can survive a preview change. Read the stored call
         // through the same public decision view as a freshly raised one.
@@ -1167,6 +1211,33 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             assert_eq!(card["targets"], json!([]), "{name}: {card}");
         }
     }
+
+    // Verify the raised-act card path itself strips null optional fields
+    // admitted by `checked_write_call` rather than reporting clears/comment/note.
+    // (`orbit.task.reject` is inactive on the agent registry, so its preview is
+    // covered through the stored-act table above.)
+    let raise_holder = fx.task("Raised null optional fields", "dk");
+    let raised = raise_acts(
+        &fx,
+        &raise_holder,
+        json!([act(
+            "orbit.task.update",
+            json!({
+                "id": target,
+                "status": "rejected",
+                "description": null,
+                "relations": null,
+                "comment": null,
+                "note": null,
+            }),
+        )]),
+    )
+    .unwrap();
+    let raised_id = raised["id"].as_str().unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, raised_id, Some(&raise_holder)).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"];
+    assert_eq!(card["previewed"], true, "{card}");
+    assert_eq!(card["preview"], reject_preview, "{card}");
 }
 
 crate::scenario_table!(

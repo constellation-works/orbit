@@ -177,7 +177,10 @@ where
     }
 
     fn preview(&self, input: &Value) -> Option<String> {
-        self.0.verb.preview(input)
+        let mut input = input.clone();
+        self.0.verb.normalize_input(&mut input);
+        let input = self.0.parse_input_fields(input).ok()?;
+        self.0.verb.preview(input.as_value())
     }
 
     fn cli_spelling(&self) -> Option<String> {
