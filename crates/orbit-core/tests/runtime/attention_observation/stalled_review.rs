@@ -397,6 +397,214 @@ fn standing_completion_hold_suppresses_automatic_handoff_retry() {
     }
 }
 
+fn approved_completion_hold_surfaces_a_stopped_successor_until_a_later_hold() {
+    use orbit_store::contract::{
+        ClaimInvocation, ClaimMutation, HandoffObservation, LandingStopDisposition,
+    };
+    use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+    use orbit_types::workflow::handoff::{HandoffAuthorizationSource, HeldPullRequest};
+    use orbit_types::workflow::{COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField};
+
+    let fx = Fixture::with_config("[workflow]\ndistributed_completion = \"done\"\n");
+    let handoff = fx.handed_off(PR, Authority::Stopped);
+    let accepted =
+        orbit_core::app::review::accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
+            .unwrap();
+    let candidate = accepted.handoff.candidate.clone();
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    );
+    let observing = operator
+        .clone()
+        .with_handoff_observation(HandoffObservation {
+            candidate: candidate.clone(),
+            footprint_widening: vec![],
+            required_commands: vec![],
+            owner_completion_authority: Some(
+                orbit_core::unit::distributed::OWNER_COMPLETION_POLICY.into(),
+            ),
+            review: None,
+            known_red: vec![],
+            light_delivery: vec![],
+        });
+    let mutate = |id: &str, inv: &ClaimInvocation, mutation: ClaimMutation| {
+        task::mutate_execution_claim(fx.runtime.host(), Some(inv), id, &mutation)
+            .unwrap_or_else(|error| panic!("{id}: {error}"));
+    };
+    let hold = CompletionHold {
+        rule: "guarded".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "delivery.txt".into(),
+        matched: "delivery.txt".into(),
+        matched_task_id: None,
+        run_id: "jrun-hold".into(),
+    };
+    mutate(
+        "redispatch",
+        &operator,
+        ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: None,
+        },
+    );
+    mutate(
+        "attach-held-run",
+        &operator,
+        ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: Some(hold.run_id.clone()),
+        },
+    );
+    let reason = hold.summary();
+    mutate(
+        "record-hold",
+        &operator,
+        ClaimMutation::RecordLandingCompletionHold {
+            handoff_id: handoff.handoff_id.clone(),
+            history: TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                .with_note(Some(reason.clone()))
+                .with_decision(Some(TaskDecision::CompletionHeld(hold.clone()))),
+            comment: reason,
+        },
+    );
+    mutate(
+        "stop-held",
+        &operator,
+        ClaimMutation::StopLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            reason: "held by completion.hold".into(),
+            disposition: LandingStopDisposition::Hold,
+        },
+    );
+
+    let repo = git2::Repository::open(&fx.runtime.base().paths().repo_root).unwrap();
+    repo.remote("origin", "https://github.com/example/review-fixture.git")
+        .unwrap();
+    let now = Utc::now();
+    let head = ReviewDeliveryHead {
+        head_sha: candidate.candidate.commit.clone(),
+        failed_required_checks: Vec::new(),
+        base_green: true,
+        ..open_head(now, 31)
+    };
+    let forge = Arc::new(ReviewForge(Mutex::new(ReviewDelivery::Open(head))));
+    let runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge);
+    let id = &handoff.task;
+    assert_eq!(
+        attention(&runtime, id),
+        json!([]),
+        "an unapproved hold suppresses the stopped landing"
+    );
+    assert_eq!(projection(&runtime, id), None);
+
+    let attempt = orbit_core::unit::landing::landing_attempts(fx.runtime.stored())
+        .unwrap()
+        .into_iter()
+        .find(|attempt| attempt.handoff_id == handoff.handoff_id)
+        .expect("the stopped attempt");
+    mutate(
+        "approve-held",
+        &observing,
+        ClaimMutation::ApproveHeldPullRequest {
+            handoff_id: handoff.handoff_id.clone(),
+            candidate: candidate.clone(),
+            shown: Box::new(HeldPullRequest {
+                number: PR,
+                attempt: attempt.attempt,
+                hold: hold.clone(),
+            }),
+        },
+    );
+    let coordination = fx.boundary();
+    let authorization = coordination
+        .current_landing_authorization(&accepted)
+        .unwrap();
+    assert!(
+        matches!(
+            authorization.source,
+            HandoffAuthorizationSource::OwnerPolicy { .. }
+        ),
+        "the dashboard approval leaves the policy source in place"
+    );
+    assert_eq!(
+        coordination
+            .observe_approved_completion_hold(&authorization)
+            .unwrap()
+            .as_ref(),
+        Some(&hold)
+    );
+    mutate(
+        "stop-successor",
+        &operator,
+        ClaimMutation::StopLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            reason: "waiting for checks".into(),
+            disposition: LandingStopDisposition::Hold,
+        },
+    );
+    let items = attention(&runtime, id);
+    assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+    assert_eq!(items[0]["reason"], "waiting for checks", "{items}");
+    let next = &items[0]["next"];
+    assert_eq!(next["tool"], "orbit.task.recover", "{next}");
+    assert_eq!(next["input"]["action"], "retry_handoff", "{next}");
+    assert_eq!(next["input"]["handoff_id"], handoff.handoff_id, "{next}");
+    assert_eq!(
+        projection(&runtime, id).unwrap()["stalled_kind"],
+        "landing_stopped"
+    );
+
+    mutate(
+        "redispatch-later",
+        &operator,
+        ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: None,
+        },
+    );
+    let later = CompletionHold {
+        run_id: "jrun-later".into(),
+        ..hold.clone()
+    };
+    let later_reason = later.summary();
+    mutate(
+        "record-later-hold",
+        &operator,
+        ClaimMutation::RecordLandingCompletionHold {
+            handoff_id: handoff.handoff_id.clone(),
+            history: TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                .with_note(Some(later_reason.clone()))
+                .with_decision(Some(TaskDecision::CompletionHeld(later.clone()))),
+            comment: later_reason,
+        },
+    );
+    mutate(
+        "stop-later-hold",
+        &operator,
+        ClaimMutation::StopLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            reason: "held again".into(),
+            disposition: LandingStopDisposition::Hold,
+        },
+    );
+    assert_eq!(
+        coordination
+            .observe_approved_completion_hold(&authorization)
+            .unwrap()
+            .as_ref(),
+        Some(&hold),
+        "the recorded approval still names the first hold"
+    );
+    assert_eq!(
+        attention(&runtime, id),
+        json!([]),
+        "a later hold suppresses the stopped landing"
+    );
+    assert_eq!(projection(&runtime, id), None);
+}
+
 fn current_head_must_age_before_a_failing_check_or_conflict_is_reported() {
     let now = Utc::now();
     let young = open_head(now, 29);
@@ -829,6 +1037,7 @@ crate::scenario_table!(
     stalled_review_delivery,
     stop_is_immediate_and_repair_or_a_merge_clears_it,
     standing_completion_hold_suppresses_automatic_handoff_retry,
+    approved_completion_hold_surfaces_a_stopped_successor_until_a_later_hold,
     current_head_must_age_before_a_failing_check_or_conflict_is_reported,
     base_holds_are_immediate_and_bound_to_the_current_head,
     failed_delivery_clears_on_repaired_open_head,

@@ -163,7 +163,8 @@ fn pull_request_awaiting_a_person(
     if matches!(completion, DeliveryCompletion::Live) || task::manual_merge_pending(rt, task)? {
         return Ok(None);
     }
-    let held = current_completion_hold(task.status, history).is_some();
+    let hold = current_completion_hold(task.status, history);
+    let held = hold.is_some();
     let asks_for_every_landing = rt.base().workflow_distributed_completion() == "review";
     let handed_off = task::inspect_task_execution_claims(rt.stored(), &task.id)?
         .into_iter()
@@ -215,11 +216,36 @@ fn pull_request_awaiting_a_person(
             }
         }
         Some(LandingStartState::Pending) => {
-            (held && !task::operator_approved(rt.stored(), &accepted)).then_some(ApprovalWay::Hold)
+            let answered = task::operator_approved(rt.stored(), &accepted)
+                || dashboard_approved_hold(rt, &accepted, hold);
+            (held && !answered).then_some(ApprovalWay::Hold)
         }
         Some(LandingStartState::Revoked | LandingStartState::Completed) => None,
     };
     Ok(way.map(|way| (number, way)))
+}
+
+/// Whether a dashboard approval recorded beside the policy authorization
+/// answers `hold`. An absent or unreadable approval does not: a later hold,
+/// and a row whose scope does not match, still ask a person.
+fn dashboard_approved_hold(
+    rt: &Run,
+    accepted: &orbit_types::workflow::handoff::AcceptedHandoff,
+    hold: Option<&orbit_types::workflow::CompletionHold>,
+) -> bool {
+    let Some(hold) = hold else {
+        return false;
+    };
+    let coordination = rt.stored().stores().task_coordination();
+    let Ok(authorization) = coordination.observe_current_landing_authorization(accepted) else {
+        return false;
+    };
+    coordination
+        .observe_approved_completion_hold(&authorization)
+        .ok()
+        .flatten()
+        .as_ref()
+        == Some(hold)
 }
 
 /// The newest verdict on `head` of `pull_request` from someone other than the
