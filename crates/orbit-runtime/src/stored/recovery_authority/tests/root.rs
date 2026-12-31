@@ -52,6 +52,7 @@ fn a_symlink_below_the_trusted_root_is_refused_before_anything_is_created() {
             name: "implementer".to_string(),
             read: vec!["/**".to_string()],
             modify: Vec::new(),
+            skip_rustdoc_env_pages: false,
         };
         let error = append_recovery_authority_denies(global.path(), &mut resolved)
             .expect_err("a redirected root must not yield a deny rule");

@@ -139,14 +139,7 @@ The wrapper fails on compiler warnings, except the recorded [STD-12 ordering deb
 
 ### Rustdoc fails with EPERM on a macOS agent lane
 
-On a macOS agent lane, the warnings-denied rustdoc command can fail with `EPERM` when a rustdoc output path matches the agent sandbox's case-insensitive secret-file deny, `**/*.env.*`. An agent lane is the sandbox an agent run executes in.
-
-orbit-common emits no matching page. Its `Env` type is a `#[doc(hidden)]` alias of `EnvSnapshot` (`crates/orbit-common/src/env.rs`), so rustdoc writes `struct.EnvSnapshot.html` and no `struct.Env.html`. A future rustdoc page that matches the deny fails the same way: rustdoc tries to create it, the deny refuses the write, and the command exits 101.
-
-The deny is correct and stays. Do not add a sandbox policy or test exception for it.
-
-1. Record that run as `not_run`, quoting the `EPERM` denial and the exit status. Never describe it as passed.
-2. Name its evidence in the execution summary: the hosted Linux CI documentation step. That is the `Check / Clippy / Test` job's format, Clippy and documentation step (`scripts/ci/ci-guardrails.sh --checks-core`). It runs the same warnings-denied `cargo doc` over the whole workspace.
+The shipped agent sandbox supports the [exact rustdoc Env page names](../config/09-sandbox.md#default-environment-file-denials). A customized policy may still deny those or other output paths. If the warnings-denied rustdoc command exits 101 with `EPERM`, record it as `not_run` with the failing path and exit status. The `Check / Clippy / Test` job runs the workspace-wide warnings-denied `cargo doc` through `scripts/ci/ci-guardrails.sh --checks-core`.
 
 <a id="affected-test-selection"></a>
 

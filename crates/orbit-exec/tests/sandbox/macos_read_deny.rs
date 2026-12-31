@@ -59,6 +59,7 @@ fn read_deny_fixture() -> (tempfile::TempDir, PathBuf, String) {
         name: "implementer".to_string(),
         read,
         modify: vec![format!("{ws}/**")],
+        skip_rustdoc_env_pages: false,
     };
     let profile_text =
         compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
@@ -234,6 +235,7 @@ fn read_boundary_fixture() -> (tempfile::TempDir, PathBuf, PathBuf, String, Stri
         name: "plugin".to_string(),
         read: vec![format!("{}/**", root.display())],
         modify: vec![format!("{}/**", root.display())],
+        skip_rustdoc_env_pages: false,
     };
     let host_env = orbit_common::Env::capture();
     let compiled = compile_macos_sandbox_profile(&host_env, &profile, "plugin").expect("compile");

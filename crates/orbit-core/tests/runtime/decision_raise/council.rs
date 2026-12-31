@@ -526,6 +526,7 @@ pub(crate) fn member_broker(
                 name: "test".into(),
                 read: vec![],
                 modify: vec![],
+                skip_rustdoc_env_pages: false,
             },
             proc_allowed_programs: vec![],
             proc_disallowed_programs: None,

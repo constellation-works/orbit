@@ -101,7 +101,7 @@ pub(super) fn emit_denied_ancestor_pins(
             is_writable,
             &mut pins,
         );
-        let Some(regex) = sbpl_filter::glob_deny_matcher(denied)? else {
+        let Some(regex) = sbpl_filter::glob_deny_matcher(rules, denied)? else {
             continue;
         };
         // Only matches under a writable directory can be moved, so search the

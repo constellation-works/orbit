@@ -90,6 +90,7 @@ impl EvidenceCodeqlSandbox {
                 name: "review-evidence-fulfilment".to_string(),
                 read: Vec::new(),
                 modify,
+                skip_rustdoc_env_pages: false,
             },
             env: env.clone(),
         }

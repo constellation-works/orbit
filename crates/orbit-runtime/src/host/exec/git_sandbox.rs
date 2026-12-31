@@ -252,6 +252,7 @@ pub fn scan_checkout(cwd: &Path) -> Result<(), OrbitError> {
         name: "git-protection-scan".to_string(),
         read: Vec::new(),
         modify: Vec::new(),
+        skip_rustdoc_env_pages: false,
     };
     append_git_denies(cwd, &mut scratch)
 }

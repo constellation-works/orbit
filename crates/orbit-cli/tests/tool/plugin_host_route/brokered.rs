@@ -177,6 +177,7 @@ fn broker_fixture() {
                 name: "sandbox_probe".to_string(),
                 read: vec!["/**".to_string()],
                 modify: vec![format!("{}/**", root.display())],
+                skip_rustdoc_env_pages: false,
             },
             proc_allowed_programs: Vec::new(),
             proc_disallowed_programs: None,

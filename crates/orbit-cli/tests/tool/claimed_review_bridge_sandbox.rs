@@ -1513,6 +1513,7 @@ fn sandbox_fixture() {
         name: "claimed_review_probe".to_string(),
         read: vec!["/**".to_string()],
         modify: vec![format!("{}/**", base.display())],
+        skip_rustdoc_env_pages: false,
     };
     let caller = BrokeredCaller {
         worktree: follower.work.clone(),

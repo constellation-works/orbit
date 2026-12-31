@@ -61,6 +61,7 @@ fn keychain_access_diagnostic_grants_antigravity_and_keeps_unknown_providers_den
         name: "default".to_string(),
         read: vec!["/Users/test".to_string()],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     };
     let home = std::ffi::OsStr::new("/Users/test");
 
@@ -103,6 +104,7 @@ fn compiled_profile_honors_an_activity_keychain_deny_for_keychain_backed_provide
         name: "default".to_string(),
         read: vec![home_text.clone()],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     };
     for provider in ["claude", "copilot", "antigravity"] {
         assert_eq!(
@@ -127,6 +129,7 @@ fn compiled_profile_honors_an_activity_keychain_deny_for_keychain_backed_provide
                 name: "hardened".to_string(),
                 read: vec![home_text.clone(), deny.clone()],
                 modify: vec![],
+                skip_rustdoc_env_pages: false,
             };
             assert!(
                 !fixture.credential_readable(&hardened, provider),
@@ -165,6 +168,7 @@ fn compiled_profile_keeps_unknown_provider_keychain_access_denied() {
         name: "default".to_string(),
         read: vec![fixture.home_text()],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     };
 
     assert!(
@@ -233,6 +237,7 @@ fn compiled_codex_profile_reads_public_ca_material_but_not_private_credentials()
         name: "default".to_string(),
         read: vec![fixture.home_text()],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     };
     let profile_text = compile_with_env(
         &resolved,
@@ -266,6 +271,7 @@ fn compiled_codex_profile_reads_public_ca_material_but_not_private_credentials()
         name: "deny-public-ca".to_string(),
         read: vec![fixture.home_text(), format!("!{}", public_ca.display())],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     };
     let denied_profile = compile_with_env(
         &denied,
@@ -313,6 +319,7 @@ fn compiled_profile_with_mid_path_glob_rule_is_accepted_by_sandbox_exec() {
             "/Users/test/repo/.orbit/state/semantic.db*".to_string(),
             "/Users/test/repo/**/*.env".to_string(),
         ],
+        skip_rustdoc_env_pages: false,
     };
     let profile_text =
         compile_macos_sandbox_profile(&orbit_common::Env::capture(), &resolved, NEUTRAL_PROVIDER)
@@ -578,6 +585,7 @@ fn subpath_mask_hides_the_tree_from_a_sandboxed_child() {
         name: "agent".to_string(),
         read: vec![global_text.clone()],
         modify: vec![format!("{global_text}/**")],
+        skip_rustdoc_env_pages: false,
     };
     let mut text = compile_with_env(&resolved, NEUTRAL_PROVIDER, EnvOverrides::default());
     orbit_exec::append_macos_subpath_mask(&mut text, std::slice::from_ref(&masked));

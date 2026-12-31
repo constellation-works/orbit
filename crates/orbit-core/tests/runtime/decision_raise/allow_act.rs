@@ -175,6 +175,7 @@ fn raise_line_as_resident(fx: &Fixture, title: &str, command: &str, cwd: &Path) 
                     name: "broker-loosened".into(),
                     read: vec!["/**".into()],
                     modify: vec![format!("{}/**", cwd.display())],
+                    skip_rustdoc_env_pages: false,
                 },
                 proc_allowed_programs: Vec::new(),
                 proc_disallowed_programs: None,
