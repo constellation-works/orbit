@@ -221,3 +221,105 @@ fn no_edit_repair_requires_matching_ledger_entry_and_shares_head_budget() {
         "repeat failure observes the spent reservation instead of issuing a second rerun"
     );
 }
+
+#[test]
+fn second_send_availability_fails_closed_after_claim_or_unreadable_history() {
+    use orbit_types::workflow::{
+        CI_CHECK_RERUN_EVENT, CI_CHECK_RERUN_SECOND_SEND_EVENT, CI_CHECK_RERUN_SEND_FAILED_EVENT,
+        CiCheckRerunEvent, CiCheckRerunRecord, CiCheckRerunSendFailedRecord,
+        ci_rerun_second_send_available, ci_rerun_second_send_note,
+    };
+
+    let candidate = plan("transient");
+    let first_failure = reloaded(
+        &TaskHistoryEntry::new(at(1_000), "system", CI_CHECK_RERUN_SEND_FAILED_EVENT).with_note(
+            Some(
+                CiCheckRerunSendFailedRecord {
+                    head: Some(candidate.head_sha.clone()),
+                    pr_number: candidate.pr_number.parse().ok(),
+                    run_id: Some(candidate.run_id),
+                    run_attempt: Some(candidate.run_attempt),
+                    attempt: Some(1),
+                    failed_at_ms: Some(1_000),
+                    error: Some("lost reply".into()),
+                }
+                .to_history_note()
+                .unwrap(),
+            ),
+        ),
+    );
+    assert!(!ci_rerun_second_send_available(&[], &candidate));
+    assert!(ci_rerun_second_send_available(
+        std::slice::from_ref(&first_failure),
+        &candidate
+    ));
+
+    let marker = reloaded(
+        &TaskHistoryEntry::new(at(2_000), "system", CI_CHECK_RERUN_SECOND_SEND_EVENT)
+            .with_note(Some(ci_rerun_second_send_note(&candidate).unwrap())),
+    );
+    assert!(!ci_rerun_second_send_available(
+        &[first_failure.clone(), marker],
+        &candidate
+    ));
+
+    let unreadable_marker =
+        TaskHistoryEntry::new(at(2_000), "system", CI_CHECK_RERUN_SECOND_SEND_EVENT)
+            .with_note(Some("{".into()));
+    assert!(!ci_rerun_second_send_available(
+        &[first_failure.clone(), unreadable_marker],
+        &candidate
+    ));
+
+    let incomplete_marker =
+        TaskHistoryEntry::new(at(2_000), "system", CI_CHECK_RERUN_SECOND_SEND_EVENT).with_note(
+            Some(
+                CiCheckRerunSendFailedRecord {
+                    head: Some(candidate.head_sha.clone()),
+                    pr_number: candidate.pr_number.parse().ok(),
+                    run_id: Some(candidate.run_id),
+                    run_attempt: None,
+                    attempt: Some(2),
+                    ..Default::default()
+                }
+                .to_history_note()
+                .unwrap(),
+            ),
+        );
+    assert!(!ci_rerun_second_send_available(
+        &[first_failure.clone(), incomplete_marker],
+        &candidate
+    ));
+
+    let answered =
+        TaskHistoryEntry::new(at(2_000), "system", CI_CHECK_RERUN_EVENT).with_note(Some(
+            CiCheckRerunRecord {
+                head: Some(candidate.head_sha.clone()),
+                pr_number: candidate.pr_number.parse().ok(),
+                run_id: Some(candidate.run_id),
+                event: Some(CiCheckRerunEvent::PullRequest),
+                jobs: Vec::new(),
+                legacy_pull_requests: Vec::new(),
+            }
+            .to_history_note()
+            .unwrap(),
+        ));
+    assert!(!ci_rerun_second_send_available(
+        &[first_failure.clone(), answered],
+        &candidate
+    ));
+
+    assert!(!ci_rerun_second_send_available(
+        &[first_failure.clone(), first_failure.clone()],
+        &candidate
+    ));
+
+    let mut other_attempt = candidate.clone();
+    other_attempt.run_attempt = 2;
+    let other_marker = TaskHistoryEntry::new(at(2_000), "system", CI_CHECK_RERUN_SECOND_SEND_EVENT)
+        .with_note(Some(ci_rerun_second_send_note(&other_attempt).unwrap()));
+    assert!(ci_rerun_second_send_available(
+        &[first_failure, other_marker],
+        &candidate
+    ));
+}

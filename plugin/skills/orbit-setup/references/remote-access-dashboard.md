@@ -84,8 +84,10 @@ Use **Work › For you** (`#for-you`) as the dashboard inbox for open operator
 decisions, approvals and held deliveries. Read each card's reason and details;
 decision cards list the available answers, and held-delivery cards show the
 approval, review or return action that can move the delivery forward.
-For a decision that can run actions, open **See exactly what would run** to
-inspect them before answering.
+
+For an act request, read **What happens** and **Undo** before answering.
+**Exact call and instructions** shows the entire call when it folds. Commands
+and calls without a complete preview stay visible.
 
 Read the effect and undo status shown under each answer before choosing it.
 For example, **Approve for landing** authorizes the owner landing job for the
@@ -225,11 +227,14 @@ dashboard must not depend on the serving machine.
   - Select a host to open its diagnostic drawer; use the host picker to switch
     the dashboard to it. An unreachable host shows its state instead of
     readings.
-- Version or protocol skew shows a persistent banner and is never refused. An
-  unreachable host replaces the panels with one state carrying a code
-  (`unknown_host`, `unreachable_destination`, `process_timeout`,
-  `host_identity_mismatch` or `host_too_old`), with Retry and a way back to the
-  serving host.
+- Version or protocol skew shows a persistent banner and is never refused. A
+  host that cannot be shown replaces the panels with one state carrying a code
+  (`unknown_host`, `ambiguous_destination`, `unreachable_destination`,
+  `process_timeout`, `host_identity_mismatch` or `host_too_old`), with Retry and
+  a way back to the serving host.
+- `ambiguous_destination` means the selector is one host's name and another's
+  machine ID. A remembered selector that became ambiguous is kept, so the
+  dashboard shows this state instead of forgetting the choice.
 - Where a task's execution line names a machine registered on the serving host,
   the name links to the run on that host.
 

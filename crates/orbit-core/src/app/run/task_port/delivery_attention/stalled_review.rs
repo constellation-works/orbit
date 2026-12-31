@@ -134,9 +134,9 @@ pub(super) fn stalled_review(
 }
 
 fn completion_hold_blocks_retry(rt: &Stored, row: &TaskRow) -> Result<bool, OrbitError> {
-    if current_completion_hold(row.task.status, &row.history).is_none() {
+    let Some(hold) = current_completion_hold(row.task.status, &row.history) else {
         return Ok(false);
-    }
+    };
     let coordination = rt.stores().task_coordination();
     let Some(claim) = coordination
         .observe_task_execution_claims(&row.task.id)?
@@ -149,14 +149,23 @@ fn completion_hold_blocks_retry(rt: &Stored, row: &TaskRow) -> Result<bool, Orbi
     if claim.unresolved_merge_intent.is_some() {
         return Ok(false);
     }
-    let accepted = coordination.observe_accepted_handoff(&claim.claim.claim_id)?;
-    Ok(!accepted.as_ref().is_some_and(|accepted| {
-        coordination
-            .observe_current_landing_authorization(accepted)
-            .is_ok_and(|authorization| {
-                matches!(authorization.source, HandoffAuthorizationSource::Operator)
-            })
-    }))
+    let Some(accepted) = coordination.observe_accepted_handoff(&claim.claim.claim_id)? else {
+        return Ok(true);
+    };
+    // An unreadable authorization is not an approval. A dashboard approval of
+    // this exact hold is a separate row; the policy source stays in place, and
+    // a later hold is still unanswered.
+    let Ok(authorization) = coordination.observe_current_landing_authorization(&accepted) else {
+        return Ok(true);
+    };
+    if matches!(authorization.source, HandoffAuthorizationSource::Operator) {
+        return Ok(false);
+    }
+    let approved = coordination
+        .observe_approved_completion_hold(&authorization)
+        .ok()
+        .flatten();
+    Ok(approved.as_ref() != Some(hold))
 }
 
 fn latest_stop(history: &[TaskHistoryEntry], number: u64, head: &str) -> Option<Stop> {

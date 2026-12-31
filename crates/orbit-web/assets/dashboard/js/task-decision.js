@@ -5,6 +5,7 @@ import { captureWorkspaceVisit, el, fetchJson, formatDateTime, onWorkspaceChange
 import * as taskShared from './task-shared.js';
 import { forgetTaskDetailLoad } from './task-data.js';
 import {
+  actAnswerEffect,
   actAnswerLabel,
   actOutcomeNotice,
   answerReadOnlyNote,
@@ -13,6 +14,7 @@ import {
   buildActRows,
   buildDecisionDetails,
   buildDecisionResumeHint,
+  confirmActAnswer,
   closedDecisionLine,
   decisionDetailText,
   isStaleDecisionRefusal,
@@ -223,7 +225,7 @@ function deferredOptionsState(task, request, load, context) {
         ]),
       };
     }
-    return { node: closedDecisionNode(task, request.id, closedDecisionLine(load.request.state), context) };
+    return { node: closedDecisionNode(task, request.id, closedDecisionLine(load.request.state, load.request.superseded_reason), context) };
   }
   if (load.state === "loading") {
     return { node: el("div", { class: "decision-pending", role: "status", text: "Loading answers…" }) };
@@ -416,7 +418,8 @@ export function buildDecisionCard(task, request, detail, context) {
     list.classList.add("decision-act-answers");
     for (const answer of options) {
       const btn = el("button", {
-        class: "action decision-answer",
+        class: actAnswerEffect(actRequest, answer)
+          ? "action decision-answer act-approval" : "action decision-answer",
         type: "button",
         text: actAnswerLabel(actRequest, answer),
         "aria-description": readOnly || `Answer ${request.id} with option ${answer.id}; Orbit makes the option's calls at once`,
@@ -424,6 +427,7 @@ export function buildDecisionCard(task, request, detail, context) {
       btn.disabled = !mutable;
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (!confirmActAnswer(actRequest, answer)) return;
         answerDecision(task, detail, request.id, String(answer.id), note.value.trim(), btn, context);
       });
       list.appendChild(btn);

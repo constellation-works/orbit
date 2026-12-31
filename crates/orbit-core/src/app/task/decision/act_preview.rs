@@ -5,7 +5,7 @@ use orbit_common::governance::task::task_id_alias_str;
 use orbit_common::security::redaction::{is_sensitive_env_name, redact_all};
 use orbit_config::config_key_options;
 use orbit_store::contract::ExecutionClaimPhase;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use serde_json::Value;
 
@@ -14,16 +14,9 @@ use crate::runtime::Run;
 
 pub(super) struct ObservedPreview {
     pub(super) effect: String,
+    pub(super) target: Task,
+    pub(super) complete: bool,
     pub(super) repair_pull_request: Option<u64>,
-}
-
-impl From<String> for ObservedPreview {
-    fn from(effect: String) -> Self {
-        Self {
-            effect,
-            repair_pull_request: None,
-        }
-    }
 }
 
 pub(super) fn observed(
@@ -33,13 +26,33 @@ pub(super) fn observed(
     call: &Value,
 ) -> Option<ObservedPreview> {
     match operation {
-        "orbit.task.recover_claim" => recover_claim(rt, call).map(Into::into),
+        "orbit.task.recover_claim" => recover_claim(rt, call),
         "orbit.task.resume_delivery" => resume_delivery(rt, jobs, call),
         _ => None,
     }
 }
 
-fn recover_claim(rt: &Run, call: &Value) -> Option<String> {
+/// Which normalized inputs the current effect and its card fully describe.
+/// Keep new or free-form fields visible in the exact account by default.
+pub(super) fn complete(operation: &str, call: &Value) -> bool {
+    let covered: &[&str] = match operation {
+        "orbit.task.update" => &["id", "task_id", "status"],
+        "orbit.task.reject" | "orbit.task.repilot" => &["id", "task_id"],
+        "orbit.task.requeue" => &["id", "task_id", "discard_candidate"],
+        "orbit.task.recover_claim" => &["claim_id", "expected_phase", "status"],
+        // The repair card visibly calls out its instructions.
+        "orbit.task.resume_delivery" => &["id", "task_id", "run_id", "diagnosis"],
+        "orbit.workflow.run.resume" => &["id"],
+        "orbit.pipeline.cancel" => &["run_id", "confirm"],
+        "orbit.config.set" => &["key", "old_value", "value"],
+        _ => return false,
+    };
+    call.as_object().is_some_and(|fields| {
+        !fields.is_empty() && fields.keys().all(|key| covered.contains(&key.as_str()))
+    })
+}
+
+fn recover_claim(rt: &Run, call: &Value) -> Option<ObservedPreview> {
     let status: TaskStatus = call["status"].as_str()?.parse().ok()?;
     if status == TaskStatus::Done {
         return None;
@@ -61,12 +74,17 @@ fn recover_claim(rt: &Run, call: &Value) -> Option<String> {
         return None;
     }
     let target = task::observe_task(rt.stored(), &claim.task_id).ok()?;
-    Some(format!(
-        "Ends the {phase} claim {} for {} and moves the task to {}.",
-        claim.claim_id,
-        target.id,
-        status.cli_name(),
-    ))
+    Some(ObservedPreview {
+        effect: format!(
+            "Ends the {phase} claim {} for {} and moves the task to {}.",
+            claim.claim_id,
+            target.id,
+            status.cli_name(),
+        ),
+        target,
+        complete: complete("orbit.task.recover_claim", call),
+        repair_pull_request: None,
+    })
 }
 
 fn resume_delivery(
@@ -97,6 +115,10 @@ fn resume_delivery(
              sends the task back to review.",
             target.id
         ),
+        target,
+        // The pull request in the summary stands for the run only when
+        // the authenticated publication names that run as its publisher.
+        complete: publication.publisher == source && complete("orbit.task.resume_delivery", call),
         repair_pull_request: Some(number),
     })
 }

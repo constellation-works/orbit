@@ -173,9 +173,9 @@ pub(crate) use decision::{
 pub(crate) use decision::{ActRaiser, live_allowed_line};
 pub(crate) use decision::{
     DecisionHistoryMatches, DecisionRaiseInput, TaskDecisionRecheck,
-    archive_ended_act_request_holders, decision_holder_params, decision_human_crew,
-    decision_request_json, is_plugin_decision_holder, recheck_task_decision_requests,
-    resident_triage_refusal,
+    archive_ended_act_request_holders, attention_act_summary, decision_holder_params,
+    decision_human_crew, decision_request_json, is_plugin_decision_holder,
+    recheck_task_decision_requests, resident_triage_refusal,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::{
@@ -671,8 +671,8 @@ pub use provider_limit::{provider_limits_view, short_time};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use records::search_index_checkpoint::{
-    with_search_clock_probe_checkpoint, with_search_index_write_checkpoint,
-    with_search_row_read_checkpoint,
+    with_search_clock_probe_checkpoint, with_search_fields_read_checkpoint,
+    with_search_index_write_checkpoint, with_search_row_read_checkpoint,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

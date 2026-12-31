@@ -216,7 +216,9 @@ fn owner_auto_fix_recovers_failed_unreadable_log_rerun_requests() {
                                 "run 700",
                                 "attempt 1",
                                 "unknown outcome",
-                                "before retrying",
+                                "GitHub",
+                                "start the failed jobs again",
+                                "then retry the landing",
                             ] {
                                 assert!(
                                     message.contains(needle),

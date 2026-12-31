@@ -92,7 +92,15 @@ for an act that needs a right this cycle lacks:
 - Close it yourself with `orbit.notice.close` (`dedupe_key` or `id`, and a
   `reason`) in the cycle that sees the blocker cleared. You can close only
   notices this mandate's cycles posted. A warn whose `linked_task` reaches
-  `done` closes itself.
+  `done` closes itself, unless it carries `pull_request` or decision evidence,
+  or `close_on_linked_done: false`.
+- A workspace warn with `pull_request` evidence that matches the linked task's
+  recorded PR closes on the owner's next sweep once that task is `done`,
+  `archived` or `rejected`, even with `close_on_linked_done: false`. That rule
+  replaces the ordinary `linked_task_done` close for such a warn. The sweep
+  compares the evidence with the task's record and does not query GitHub, so
+  your own proof of the live PR still applies. It leaves a warn that expires
+  within two hours open.
 
 ### Automatic closure for task evidence
 

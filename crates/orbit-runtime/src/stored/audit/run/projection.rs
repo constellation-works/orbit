@@ -815,18 +815,21 @@ fn read_blob_text_preview_best_effort(
     max_bytes: usize,
 ) -> (String, bool) {
     let cap = max_bytes.saturating_add(max_bytes);
-    let bytes = match blob_store.read_prefix(blob_ref, cap) {
+    // Read one probe byte past `cap` so a blob longer than `cap` with no
+    // newline in `[max_bytes, cap)` still reports unread bytes.
+    let bytes = match blob_store.read_prefix(blob_ref, cap.saturating_add(1)) {
         Ok(bytes) => bytes,
         Err(_) => return (String::new(), false),
     };
-    let end = if bytes.len() <= max_bytes {
-        bytes.len()
+    let window = bytes.len().min(cap);
+    let end = if window <= max_bytes {
+        window
     } else {
-        bytes[max_bytes..]
+        bytes[max_bytes..window]
             .iter()
             .position(|&b| b == b'\n')
             .map(|index| max_bytes + index + 1)
-            .unwrap_or(bytes.len())
+            .unwrap_or(window)
     };
     let more = bytes.len() > end;
     (String::from_utf8_lossy(&bytes[..end]).into_owned(), more)
