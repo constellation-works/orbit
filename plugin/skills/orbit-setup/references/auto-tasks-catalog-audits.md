@@ -39,7 +39,10 @@
     `pending_classification`.
   - Clusters at most 20 classified links per run (regression task and culprit
     diff), oldest first, recording the rest in `pending_clustering` (IDs,
-    layer, reason and count). The next run resumes from that list. A cluster
+    layer, reason and count). The next run resumes from that list.
+
+    Cluster rows record `member_links` alongside `regression_ids`; rows lacking
+    `member_links` are re-queued instead of guessing culprit pairs. A cluster
     marked `read_settled` is left unread unless a new link shares its nature,
     escape and layer. A partial cluster files no remedy. It files at most 3
     `proposed` remedy tasks for clusters of 3 or more regressions in 30 days.
@@ -65,10 +68,15 @@
   `pending_remedy_counts` (remedy ID, reason, cursor, recurring IDs and count).
 
   The next run finishes unsettled counts first. Every follow-up row records
-  `inspected_through`, including a `count_settled` row. That row stays
-  uninspected unless the current bounds
+  `inspected_through`, including a `count_settled` row: a `(created_at,
+  regression_task_id)` pair, `{"exclusive_end":"<end>"}` on a settled row with
+  no ledger link in its bounds (legacy settled `null` normalizes to that), or
+  `null` when unsettled, empty or before the first in-bounds link.
+
+  A `count_settled` row stays uninspected unless the current bounds
   `[L, min(L + 30 days, current_scan_time))` contain a classified link
-  sharing its nature, escape and layer strictly after `inspected_through`.
+  sharing its nature, escape and layer strictly after `inspected_through` (at
+  or after `<end>` for `exclusive_end`).
 
   It also reopens for a link the previous artifact listed in
   `pending_classification` that this run classified to that triple. A link
