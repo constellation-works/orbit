@@ -1735,7 +1735,7 @@ fn doctor_shows_findings_by_default_and_keeps_full_reports() {
     fx.ok("workspace init --name doctor-summary-fixture --ship-mode local");
     let stdout = check_plain(&fx.run("doctor --all --format plain"), "initial plain");
     assert!(stdout.lines().any(|ln| ln.contains('\t')), "empty output");
-    let base = fx.ws().join("skills");
+    let base = fx.0.home.join(".claude/skills");
     mkdir(&base);
     #[cfg(unix)]
     link(&base.join("nonexistent"), &base.join("dangling-probe"));
@@ -2096,4 +2096,81 @@ fn each_doctor_command_writes_one_invocation_row() {
         (Value::Null, "workspace".into(), "admin".into()),
     ];
     assert_eq!(got, expected, "one row per doctor command: {events}");
+}
+
+fn short_doctor_warning(
+    name: &str,
+    message: String,
+    fix: Option<&str>,
+) -> orbit_core::app::doctor::WorkspaceDoctorResult {
+    orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: name.to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Warning,
+        message,
+        remediation: fix.map(str::to_string),
+        call: None,
+        duration_ms: 0,
+    }
+}
+
+#[test]
+fn short_report_fits_each_registered_probe_and_requires_a_warning_next_step() {
+    for probe in orbit_core::app::doctor::doctor_report_probes() {
+        let message = "long detail without a short sentence ".repeat(20);
+        let mut row = short_doctor_warning(probe.name, message, None);
+        assert_eq!(
+            doctor::short_report(std::slice::from_ref(&row), &[]),
+            "orbit doctor: 1 check fine"
+        );
+        row.remediation = Some("Inspect the check and correct the named setting.".to_string());
+        let report = doctor::short_report(&[row], &[]);
+        let mut lines = report.lines().filter(|line| line.starts_with("  "));
+        let line = lines.next().expect("finding line");
+        assert!(
+            line.contains(probe.name) && crate::output::wrap::display_width(line) <= 100,
+            "{line}"
+        );
+        assert!(lines.next().is_none(), "{report}");
+        assert!(report.contains("orbit doctor --check <name>"), "{report}");
+    }
+}
+
+#[test]
+fn short_report_groups_actions_and_counts_deferred_checks() {
+    let repair = short_doctor_warning(
+        "workspace-convergence",
+        "5 of 14 registered workspace(s) have pending managed-artifact changes: a, b, c".into(),
+        Some("Run `orbit workspace sync --all` on this host."),
+    );
+    let build = short_doctor_warning(
+        "build-budget",
+        "run: Drain concurrency 17 exceeds host build slots 15. Change ORBIT_BUILD_SLOTS.".into(),
+        Some("Lower the drain concurrency."),
+    );
+    let report = doctor::short_report(&[build, repair], &["store-retention"]);
+    assert!(report.starts_with("orbit doctor: 2 findings, 0 checks fine\n"));
+    assert!(
+        report
+            .lines()
+            .last()
+            .expect("footer")
+            .ends_with("1 check not run (store-retention, use --deep)")
+    );
+    assert!(report.contains("Orbit can repair these\n  workspace-convergence"));
+    assert!(report.contains("5 workspaces still use older copies of Orbit's files"));
+    assert!(report.contains("These need you\n  build-budget"));
+    assert!(report.contains("the drain may run 17 tasks, but this host can build 15 at once"));
+}
+
+#[test]
+fn short_report_healthy_is_a_single_line_with_or_without_deferred_checks() {
+    let row = short_doctor_warning(
+        "github-auth",
+        "Remote write access is unconfirmed".into(),
+        None,
+    );
+    assert_eq!(
+        doctor::short_report(std::slice::from_ref(&row), &["store-retention"]),
+        "orbit doctor: 1 check fine    1 check not run (store-retention, use --deep)"
+    );
 }

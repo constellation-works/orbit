@@ -7,7 +7,7 @@ use crate::output::common::wrap::display_width;
 
 const MAX_FINDING_WIDTH: usize = 100;
 
-pub(super) fn short_report(rows: &[WorkspaceDoctorResult], deferred: &[&str]) -> String {
+pub(crate) fn short_report(rows: &[WorkspaceDoctorResult], deferred: &[&str]) -> String {
     let findings = [WorkspaceDoctorStatus::Error, WorkspaceDoctorStatus::Warning]
         .into_iter()
         .flat_map(|status| rows.iter().filter(move |row| row.status == status))
@@ -146,6 +146,7 @@ fn fallback(check: &str, status: WorkspaceDoctorStatus) -> &'static str {
     match check {
         "automation-consumers" => "An automated reviewer needs attention",
         "build-budget" => "A drain can start more work than this host can build",
+        "claude-worker-token" => "Check Claude worker credentials and execution.env.pass",
         "config" => "Check the workspace or host configuration",
         "database" => "The database needs attention",
         "disk-space" => "This host is low on storage",
@@ -162,85 +163,5 @@ fn fallback(check: &str, status: WorkspaceDoctorStatus) -> &'static str {
         "workspace-convergence" => "Some workspaces need their Orbit files checked",
         _ if status == WorkspaceDoctorStatus::Error => "This check failed",
         _ => "Review this check",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use orbit_core::app::doctor::doctor_report_probes;
-
-    fn warning(name: &str, message: String, fix: Option<&str>) -> WorkspaceDoctorResult {
-        WorkspaceDoctorResult {
-            check_name: name.to_string(),
-            status: WorkspaceDoctorStatus::Warning,
-            message,
-            remediation: fix.map(str::to_string),
-            call: None,
-            duration_ms: 0,
-        }
-    }
-
-    #[test]
-    fn report_fits_each_registered_probe_and_requires_a_warning_next_step() {
-        for probe in doctor_report_probes() {
-            let message = "long detail without a short sentence ".repeat(20);
-            let mut row = warning(probe.name, message, None);
-            assert_eq!(
-                short_report(std::slice::from_ref(&row), &[]),
-                "orbit doctor: 1 check fine"
-            );
-            row.remediation = Some("Inspect the check and correct the named setting.".to_string());
-            let report = short_report(&[row], &[]);
-            let mut lines = report.lines().filter(|line| line.starts_with("  "));
-            let line = lines.next().expect("finding line");
-            assert!(
-                line.contains(probe.name) && display_width(line) <= 100,
-                "{line}"
-            );
-            assert!(lines.next().is_none(), "{report}");
-            assert!(report.contains("orbit doctor --check <name>"), "{report}");
-        }
-    }
-
-    #[test]
-    fn report_groups_actions_and_counts_deferred_checks() {
-        let repair = warning(
-            "workspace-convergence",
-            "5 of 14 registered workspace(s) have pending managed-artifact changes: a, b, c".into(),
-            Some("Run `orbit workspace sync --all` on this host."),
-        );
-        let build = warning(
-            "build-budget",
-            "run: Drain concurrency 17 exceeds host build slots 15. Change ORBIT_BUILD_SLOTS."
-                .into(),
-            Some("Lower the drain concurrency."),
-        );
-        let report = short_report(&[build, repair], &["store-retention"]);
-        assert!(report.starts_with("orbit doctor: 2 findings, 0 checks fine\n"));
-        assert!(
-            report
-                .lines()
-                .last()
-                .expect("footer")
-                .ends_with("1 check not run (store-retention, use --deep)")
-        );
-        assert!(report.contains("Orbit can repair these\n  workspace-convergence"));
-        assert!(report.contains("5 workspaces still use older copies of Orbit's files"));
-        assert!(report.contains("These need you\n  build-budget"));
-        assert!(report.contains("the drain may run 17 tasks, but this host can build 15 at once"));
-    }
-
-    #[test]
-    fn healthy_report_is_a_single_line_with_or_without_deferred_checks() {
-        let row = warning(
-            "github-auth",
-            "Remote write access is unconfirmed".into(),
-            None,
-        );
-        assert_eq!(
-            short_report(std::slice::from_ref(&row), &["store-retention"]),
-            "orbit doctor: 1 check fine    1 check not run (store-retention, use --deep)"
-        );
     }
 }

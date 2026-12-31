@@ -22,6 +22,7 @@ use crate::output::common::wrap::{Overflow, display_width, wrap_hanging, wrap_pr
 
 #[path = "doctor/short.rs"]
 mod short;
+pub(crate) use short::short_report;
 
 /// Which diagnostic rows `orbit doctor` renders.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -189,7 +190,7 @@ pub(crate) fn report_output(
         DoctorReportFilter::AllChecks => {
             full_report_blocks(&mut results, summary, failures, warnings)
         }
-        DoctorReportFilter::Findings => vec![Block::text(short::short_report(&results, deferred))],
+        DoctorReportFilter::Findings => vec![Block::text(short_report(&results, deferred))],
     };
 
     // Unlike `tool doctor`, a failed check exits nonzero
