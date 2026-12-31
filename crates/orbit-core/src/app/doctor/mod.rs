@@ -254,8 +254,8 @@ pub enum Outcome {
         cpu_source: String,
         /// The checks that ran, in report order.
         rows: Vec<WorkspaceDoctorResult>,
-        /// Number of deferred probes that did not run.
-        not_run: usize,
+        /// Names of probes deferred by the short report.
+        deferred: Vec<&'static str>,
     },
     /// The admission receipt storage.
     AdmissionReceipts {

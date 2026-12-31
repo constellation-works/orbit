@@ -1767,7 +1767,14 @@ fn doctor_shows_findings_by_default_and_keeps_full_reports() {
     assert_eq!(short.stdout, problems.stdout);
     let short = utf8(short.stdout);
     assert!(short.starts_with("orbit doctor: "), "{short}");
-    has(&short, "8 checks not run (--deep)");
+    assert!(
+        short
+            .lines()
+            .last()
+            .expect("report footer")
+            .ends_with("1 check not run (store-retention, use --deep)"),
+        "{short}"
+    );
     assert!(!short.contains("resource-throttle"), "{short}");
     #[cfg(unix)]
     {

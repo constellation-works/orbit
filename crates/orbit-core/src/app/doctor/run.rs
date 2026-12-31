@@ -93,7 +93,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
                     call: None,
                     duration_ms: 0,
                 }],
-                not_run: 0,
+                deferred: Vec::new(),
             });
         }
         Err(error) => return Err(error),
@@ -146,11 +146,11 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         super::retired_config::remove_retired_config_keys(runtime.base())
             .map(Repaired::RetiredConfigKeys)
     })?;
-    let (rows, not_run) = run_selected_probes(runtime, env, deep, host, quick);
+    let (rows, deferred) = run_selected_probes(runtime, env, deep, host, quick);
     Ok(Outcome::Report {
         cpu_source,
         rows,
-        not_run,
+        deferred,
     })
 }
 

@@ -60,8 +60,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("task-relations", |probe| {
         doctor_check_task_relations(probe.runtime.base())
     })
-    .slow()
-    .deep_only(),
+    .slow(),
     DoctorProbe::one("infra-blocked-tasks", |probe| {
         doctor_check_infra_blocked_tasks(probe.runtime.stored())
     }),
@@ -74,9 +73,8 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("routine-freshness", |probe| {
         doctor_check_routine_freshness(probe.runtime.base(), probe.host)
     })
-    .slow()
-    .deep_only(),
-    DoctorProbe::one("review", |probe| doctor_check_review(probe.runtime)).deep_only(),
+    .slow(),
+    DoctorProbe::one("review", |probe| doctor_check_review(probe.runtime)),
     DoctorProbe::one("council", |probe| doctor_check_council(probe.runtime)),
     DoctorProbe::one("forge-remote", |probe| {
         doctor_check_forge_remote(probe.runtime.base())
@@ -187,8 +185,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("worktree-reclaim", |probe| {
         doctor_check_worktree_reclaim(probe.runtime)
     })
-    .slow()
-    .deep_only(),
+    .slow(),
     DoctorProbe::many("task-bundles", |probe| {
         doctor_check_unpublished_bundle_dirs(probe.runtime.base()).into()
     })
@@ -385,10 +382,21 @@ impl DoctorProbe {
             host,
             operator_run: self.operator_run,
         };
-        match self.check {
+        let rows = match self.check {
             ProbeCheck::One(check) => vec![WorkspaceDoctorResult::timed(|| check(&probe))],
             ProbeCheck::Many(check) => WorkspaceDoctorResult::timed_many(|| check(&probe)),
+        };
+        if self.operator_run
+            && let Some(row) = rows.first()
+        {
+            tracing::debug!(
+                target: "orbit.doctor.probe",
+                check = self.name,
+                duration_ms = row.duration_ms,
+                "doctor check finished"
+            );
         }
+        rows
     }
 }
 

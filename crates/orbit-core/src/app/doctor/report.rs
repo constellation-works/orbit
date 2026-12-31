@@ -41,8 +41,7 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("state-directory-permissions", |probe| {
         state_directory_permissions_row(probe.runtime)
     })
-    .slow()
-    .deep_only(),
+    .slow(),
     DoctorProbe::one("git-protection", |probe| {
         git_protection_row(probe.runtime.base())
     })
@@ -64,8 +63,7 @@ const REPORT_PROBES: &[DoctorProbe] = &[
             probe.operator_run,
         )
     })
-    .slow()
-    .deep_only(),
+    .slow(),
     DoctorProbe::many("provider-limits", |probe| {
         provider_limit_rows(probe.runtime.host())
     }),
@@ -89,8 +87,7 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     DoctorProbe::many("browser-kit", browser_kit_rows).slow(),
     DoctorProbe::one("workspace-convergence", |probe| {
         DoctorWorkspaceConvergence(probe.runtime.base()).host_workspace_convergence_row()
-    })
-    .deep_only(),
+    }),
     DoctorProbe::one("build", |_| build_row()),
     DoctorProbe::one("host-labels", |probe| host_labels_row(probe.runtime.base())),
     DoctorProbe::one("standing-drain", |probe| {
@@ -297,11 +294,10 @@ pub(super) fn run_selected_probes(
     deep: bool,
     host: &dyn Host,
     quick: bool,
-) -> (Vec<WorkspaceDoctorResult>, usize) {
-    let probes = doctor_report_probes()
-        .filter(|probe| !(quick && probe.deep_only))
-        .collect::<Vec<_>>();
-    let not_run = doctor_report_probes().count() - probes.len();
+) -> (Vec<WorkspaceDoctorResult>, Vec<&'static str>) {
+    let (deferred, probes): (Vec<&DoctorProbe>, Vec<&DoctorProbe>) =
+        doctor_report_probes().partition(|probe| quick && probe.deep_only);
+    let deferred = deferred.into_iter().map(|probe| probe.name).collect();
     // Report positions in dispatch order; a stable sort keeps table order
     // within the slow and the cheap probes.
     let mut dispatch = (0..probes.len()).collect::<Vec<_>>();
@@ -318,7 +314,7 @@ pub(super) fn run_selected_probes(
             .iter()
             .flat_map(|probe| probe.for_operator().run(runtime, env, deep, host))
             .collect();
-        return (rows, not_run);
+        return (rows, deferred);
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut slots: Vec<Option<Vec<WorkspaceDoctorResult>>> = vec![None; probes.len()];
@@ -355,7 +351,7 @@ pub(super) fn run_selected_probes(
     for (index, rows) in finished {
         slots[index] = Some(rows);
     }
-    (slots.into_iter().flatten().flatten().collect(), not_run)
+    (slots.into_iter().flatten().flatten().collect(), deferred)
 }
 
 /// One row as `orbit doctor --json` and the dashboard's `/api/doctor` emit it.

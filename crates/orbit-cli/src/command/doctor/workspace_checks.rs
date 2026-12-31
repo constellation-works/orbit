@@ -75,7 +75,7 @@ impl DoctorCommand {
             misplaced.into_iter().chain([runtime]).collect(),
             self.report_filter(),
             self.check.as_deref(),
-            0,
+            &[],
         ))
     }
 
@@ -109,7 +109,7 @@ impl DoctorCommand {
         let Outcome::Report {
             cpu_source,
             rows,
-            not_run,
+            deferred,
         } = exec(
             core,
             Command::Report {
@@ -139,7 +139,7 @@ impl DoctorCommand {
             results,
             self.report_filter(),
             self.check.as_deref(),
-            not_run,
+            &deferred,
         )
     }
 }

@@ -139,7 +139,7 @@ pub(crate) fn report_output(
     mut results: Vec<WorkspaceDoctorResult>,
     filter: DoctorReportFilter,
     check: Option<&str>,
-    not_run: usize,
+    deferred: &[&str],
 ) -> Result<CommandOutput, OrbitError> {
     if let Some(check) = check {
         let row = results
@@ -189,7 +189,7 @@ pub(crate) fn report_output(
         DoctorReportFilter::AllChecks => {
             full_report_blocks(&mut results, summary, failures, warnings)
         }
-        DoctorReportFilter::Findings => vec![Block::text(short::short_report(&results, not_run))],
+        DoctorReportFilter::Findings => vec![Block::text(short::short_report(&results, deferred))],
     };
 
     // Unlike `tool doctor`, a failed check exits nonzero

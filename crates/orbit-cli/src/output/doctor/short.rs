@@ -7,7 +7,7 @@ use crate::output::common::wrap::display_width;
 
 const MAX_FINDING_WIDTH: usize = 100;
 
-pub(super) fn short_report(rows: &[WorkspaceDoctorResult], not_run: usize) -> String {
+pub(super) fn short_report(rows: &[WorkspaceDoctorResult], deferred: &[&str]) -> String {
     let findings = [WorkspaceDoctorStatus::Error, WorkspaceDoctorStatus::Warning]
         .into_iter()
         .flat_map(|status| rows.iter().filter(move |row| row.status == status))
@@ -37,10 +37,6 @@ pub(super) fn short_report(rows: &[WorkspaceDoctorResult], not_run: usize) -> St
         let plural = if count == 1 { "" } else { "s" };
         format!("orbit doctor: {count} finding{plural}, {fine} checks fine")
     };
-    if not_run > 0 {
-        let plural = if not_run == 1 { "" } else { "s" };
-        let _ = write!(text, ", {not_run} check{plural} not run (--deep)");
-    }
     if count > 0 {
         for (heading, group) in [
             ("Orbit can repair these", repairable),
@@ -55,6 +51,15 @@ pub(super) fn short_report(rows: &[WorkspaceDoctorResult], not_run: usize) -> St
             }
         }
         text.push_str("\n\nDetails: orbit doctor --check <name>    All checks: orbit doctor --all");
+    }
+    if !deferred.is_empty() {
+        let count = deferred.len();
+        let plural = if count == 1 { "" } else { "s" };
+        let names = deferred.join(", ");
+        let _ = write!(
+            text,
+            "    {count} check{plural} not run ({names}, use --deep)"
+        );
     }
     text
 }
@@ -182,11 +187,11 @@ mod tests {
             let message = "long detail without a short sentence ".repeat(20);
             let mut row = warning(probe.name, message, None);
             assert_eq!(
-                short_report(std::slice::from_ref(&row), 0),
+                short_report(std::slice::from_ref(&row), &[]),
                 "orbit doctor: 1 check fine"
             );
             row.remediation = Some("Inspect the check and correct the named setting.".to_string());
-            let report = short_report(&[row], 0);
+            let report = short_report(&[row], &[]);
             let mut lines = report.lines().filter(|line| line.starts_with("  "));
             let line = lines.next().expect("finding line");
             assert!(
@@ -211,10 +216,14 @@ mod tests {
                 .into(),
             Some("Lower the drain concurrency."),
         );
-        let report = short_report(&[build, repair], 8);
+        let report = short_report(&[build, repair], &["store-retention"]);
+        assert!(report.starts_with("orbit doctor: 2 findings, 0 checks fine\n"));
         assert!(
             report
-                .starts_with("orbit doctor: 2 findings, 0 checks fine, 8 checks not run (--deep)")
+                .lines()
+                .last()
+                .expect("footer")
+                .ends_with("1 check not run (store-retention, use --deep)")
         );
         assert!(report.contains("Orbit can repair these\n  workspace-convergence"));
         assert!(report.contains("5 workspaces still use older copies of Orbit's files"));
@@ -230,8 +239,8 @@ mod tests {
             None,
         );
         assert_eq!(
-            short_report(std::slice::from_ref(&row), 1),
-            "orbit doctor: 1 check fine, 1 check not run (--deep)"
+            short_report(std::slice::from_ref(&row), &["store-retention"]),
+            "orbit doctor: 1 check fine    1 check not run (store-retention, use --deep)"
         );
     }
 }

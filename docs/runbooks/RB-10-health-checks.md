@@ -57,13 +57,13 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 
 Only the `--fix-*` repairs, `--remove-graph`, and `doctor admission-receipts --compact` open the writable runtime.
 
-The default report shows one line per finding and counts checks deferred to `--deep`. A warning with no next step stays out of the short report. Run `orbit doctor --check <name>` for the full finding and its remedy, or `orbit doctor --all` to run all regular checks and print their table.
+The default report shows one line per finding and names the check deferred to `--deep`. A warning with no next step stays out of the short report. Run `orbit doctor --check <name>` for the full finding and its remedy, or `orbit doctor --all` to run all regular checks and print their table.
 
 ### Deep database checks and structured output
 
 Default database checks read only the header and schema ledger, without scanning data pages. Run `orbit doctor --deep` after a restore or when you suspect corruption. It runs deferred probes and adds SQLite `PRAGMA quick_check`, which reads the entire store and takes much longer on a cold cache.
 
-The short report defers `github-auth`, `review`, `routine-freshness`, `state-directory-permissions`, `store-retention`, `task-relations`, `workspace-convergence` and `worktree-reclaim`. Use `--deep` to include them in the short report or `--all` for their full rows.
+The short report defers `store-retention` alone. Use `--deep` to include it in the short report or `--all` for the full table.
 
 For machine-readable checks, `orbit doctor --json` and `--format json` run all regular checks and emit a top-level JSON array of check rows. Count rows with `status: "error"` as failures and `status: "warning"` as warnings.
 

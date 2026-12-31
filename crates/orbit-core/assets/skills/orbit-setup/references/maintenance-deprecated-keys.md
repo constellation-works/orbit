@@ -53,7 +53,7 @@ which backs up edited files and removes deprecated keys. Review `orbit doctor
 --problems` first: the repair also removes other retired, deprecated or unknown
 keys it reports.
 
-Then check `orbit doctor --problems` for any remaining `workflow.agent_corpus`
+Then check `orbit doctor` for any remaining `workflow.agent_corpus`
 entry and run `orbit config show --all` to confirm the config loads without that
 key's deprecation warning.
 

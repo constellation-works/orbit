@@ -22,7 +22,7 @@ orbit workspace list --json
 orbit --workspace my-project doctor
 ```
 
-Note the workspace's `ws_*` ID for audit filtering. Doctor lists findings and counts checks deferred to `--deep`.
+Note the workspace's `ws_*` ID for audit filtering. Doctor lists findings and names the check deferred to `--deep`.
 
 | Command | Use it for |
 |---|---|
