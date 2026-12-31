@@ -355,4 +355,232 @@ fn workspace_init_propagates_created_config_from_global_seed() {
     );
 }
 
+#[test]
+fn init_and_workspace_init_merge_customized_default_policy_unless_forced() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "init_and_workspace_init_merge_customized_default_policy_unless_forced",
+    ) {
+        return;
+    }
+
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    let global_root = temp.path().join("global/.orbit");
+    let workspace_root = temp.path().join("workspace/.orbit");
+    let env = orbit_common::Env::capture();
+
+    let policy_path = global_root.join("resources/policies/default.yaml");
+    let read_policy = |path: &Path| {
+        orbit_common::protocol::yaml::parse_policy_resource(
+            &fs::read_to_string(path).expect("read default policy"),
+            "default policy",
+        )
+        .expect("parse default policy")
+    };
+
+    init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+    )
+    .expect("seed global root");
+
+    // Simulate an older unchanged stock policy missing a shipped deny rule.
+    let mut stock = read_policy(&policy_path);
+    stock.spec.deny_read.retain(|rule| rule != "**/.env.*");
+    fs::write(
+        &policy_path,
+        serde_yaml::to_string(&stock).expect("serialize stock policy"),
+    )
+    .expect("write older stock policy");
+
+    let stock_refresh = init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            ..Default::default()
+        },
+    )
+    .expect("refresh unchanged stock policy");
+    assert_eq!(stock_refresh.refreshed_default_policies, 1);
+    assert!(
+        read_policy(&policy_path)
+            .spec
+            .deny_read
+            .iter()
+            .any(|rule| rule == "**/.env.*"),
+        "unchanged stock policy must receive missing shipped rules"
+    );
+
+    // Customize default.yaml with operator deny rules and a custom profile,
+    // while omitting one shipped rule to prove additive merge runs.
+    let mut custom = read_policy(&policy_path);
+    custom.spec.deny_read.retain(|rule| rule != "**/.env.*");
+    custom.spec.deny_modify.retain(|rule| rule != "**/.env.*");
+    custom.spec.deny_read.push("**/operator.secret".to_string());
+    custom.spec.deny_modify.push("**/operator.lock".to_string());
+    custom.spec.fs_profiles.insert(
+        "operator_custom".to_string(),
+        orbit_types::policy::FsProfile {
+            read: vec!["**".to_string()],
+            modify: vec!["notes/**".to_string()],
+        },
+    );
+    fs::write(
+        &policy_path,
+        serde_yaml::to_string(&custom).expect("serialize custom policy"),
+    )
+    .expect("write custom policy");
+
+    let global_refresh = init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            ..Default::default()
+        },
+    )
+    .expect("ordinary orbit init merges customized policy");
+    assert_eq!(global_refresh.refreshed_default_policies, 1);
+    let after_global = read_policy(&policy_path);
+    assert!(
+        after_global
+            .spec
+            .deny_read
+            .iter()
+            .any(|rule| rule == "**/operator.secret")
+    );
+    assert!(
+        after_global
+            .spec
+            .deny_modify
+            .iter()
+            .any(|rule| rule == "**/operator.lock")
+    );
+    assert!(
+        after_global
+            .spec
+            .fs_profiles
+            .contains_key("operator_custom")
+    );
+    assert!(
+        after_global
+            .spec
+            .deny_read
+            .iter()
+            .any(|rule| rule == "**/.env.*")
+    );
+    assert!(
+        after_global
+            .spec
+            .deny_modify
+            .iter()
+            .any(|rule| rule == "**/.env.*")
+    );
+
+    // Repeating ordinary init with all shipped rules present leaves it untouched.
+    let noop_refresh = init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            ..Default::default()
+        },
+    )
+    .expect("second ordinary init is a no-op for default policy");
+    assert_eq!(noop_refresh.refreshed_default_policies, 0);
+
+    // Remove a different shipped rule and run `orbit workspace init` without `--force`.
+    let mut before_ws = read_policy(&policy_path);
+    before_ws.spec.deny_modify.retain(|rule| rule != "**/*.env");
+    fs::write(
+        &policy_path,
+        serde_yaml::to_string(&before_ws).expect("serialize pre-workspace policy"),
+    )
+    .expect("write pre-workspace policy");
+
+    let ws_refresh = init_workspace_at_root(
+        &env,
+        &workspace_root,
+        InitOptions {
+            global_root_override: Some(global_root.clone()),
+            refresh_defaults: true,
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+    )
+    .expect("workspace init merges customized global policy");
+    assert_eq!(ws_refresh.refreshed_default_policies, 1);
+    let after_ws = read_policy(&policy_path);
+    assert!(
+        after_ws
+            .spec
+            .deny_read
+            .iter()
+            .any(|rule| rule == "**/operator.secret")
+    );
+    assert!(
+        after_ws
+            .spec
+            .deny_modify
+            .iter()
+            .any(|rule| rule == "**/operator.lock")
+    );
+    assert!(after_ws.spec.fs_profiles.contains_key("operator_custom"));
+    assert!(
+        after_ws
+            .spec
+            .deny_modify
+            .iter()
+            .any(|rule| rule == "**/*.env")
+    );
+
+    // `--force` still resets the policy to the shipped default.
+    let forced = init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            force: true,
+            refresh_defaults: true,
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+    )
+    .expect("forced init resets default policy");
+    assert_eq!(forced.refreshed_default_policies, 1);
+    let after_force = read_policy(&policy_path);
+    assert!(
+        !after_force
+            .spec
+            .deny_read
+            .iter()
+            .any(|rule| rule == "**/operator.secret")
+    );
+    assert!(
+        !after_force
+            .spec
+            .deny_modify
+            .iter()
+            .any(|rule| rule == "**/operator.lock")
+    );
+    assert!(!after_force.spec.fs_profiles.contains_key("operator_custom"));
+    assert!(
+        after_force
+            .spec
+            .deny_read
+            .iter()
+            .any(|rule| rule == "**/.env.*")
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
