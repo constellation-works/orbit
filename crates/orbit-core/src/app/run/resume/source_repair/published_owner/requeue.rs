@@ -17,6 +17,7 @@ use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::adoption::task_matches_preserved_publication;
 use crate::app::run::resume::source_repair::newest_delivery;
 use crate::app::run::resume::source_repair::observation::authenticated_checkpoint;
+use crate::app::run::resume::source_repair::requeue_route::blocked_handoff_pull_request;
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
 use crate::app::task::FinalRecoveryOutcome;
@@ -24,6 +25,15 @@ use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+
+/// Who reads a preserved publication, which decides how it is judged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PublicationReader {
+    Admission,
+    Settlement,
+    /// The one reader that also counts failure-handoff publications.
+    Pilot,
+}
 
 impl TaskPort<'_> {
     /// The task's newest `task_pr_pipeline` run when it is a conclusively stopped
@@ -291,21 +301,33 @@ pub(crate) fn published_resume(
     rt: &Run,
     task: &Task,
 ) -> Result<Option<PublishedResume>, OrbitError> {
-    preserved_publication(rt, task, false)
+    preserved_publication(rt, task, PublicationReader::Admission)
 }
 
 pub(crate) fn published_resume_for_settlement(
     rt: &Run,
     task: &Task,
 ) -> Result<Option<PublishedResume>, OrbitError> {
-    preserved_publication(rt, task, true)
+    preserved_publication(rt, task, PublicationReader::Settlement)
+}
+
+/// Whether `task`'s next run would still adopt a publication a requeue
+/// kept: one [`published_resume`] accepts, or a failure-handoff
+/// `[BLOCKED]` pull request. Reads durable records only.
+///
+/// Only the automatic pilot and its stale-feasibility hold ask this, so
+/// they leave the digested selectors and crew alone. A failure-handoff
+/// publication gets no lock bypass and no claim hold from it.
+pub(crate) fn has_kept_publication(rt: &Run, task: &Task) -> Result<bool, OrbitError> {
+    Ok(preserved_publication(rt, task, PublicationReader::Pilot)?.is_some())
 }
 
 fn preserved_publication(
     rt: &Run,
     task: &Task,
-    settling: bool,
+    reader: PublicationReader,
 ) -> Result<Option<PublishedResume>, OrbitError> {
+    let settling = reader == PublicationReader::Settlement;
     let Some(bound_id) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
@@ -368,7 +390,7 @@ fn preserved_publication(
     // crew/source match the current state. Explicit source repair uses its
     // separate authorization window [ORB-36057].
     if record.schema_version != 1
-        || record.failure_handoff
+        || (record.failure_handoff && reader != PublicationReader::Pilot)
         || !task_matches_preserved_publication(
             &task::get_task(rt.stored(), &task.id)?,
             &entries,
@@ -383,7 +405,12 @@ fn preserved_publication(
     {
         return Ok(None);
     }
-    let pull_request = read_run_state(rt.stored(), source_id)?.and_then(|state| {
+    let state = read_run_state(rt.stored(), source_id)?;
+    // Adoption refuses a failure-handoff record whose receipt is gone.
+    if record.failure_handoff && !state.as_ref().is_some_and(blocked_handoff_pull_request) {
+        return Ok(None);
+    }
+    let pull_request = state.and_then(|state| {
         state.pipeline.get("pr_open")?["pr_number"]
             .as_str()
             .map(str::to_string)

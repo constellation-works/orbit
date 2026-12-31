@@ -14,6 +14,8 @@ use orbit_types::task::{
 use orbit_types::workflow::RoutineDefinition;
 use serde_json::{Value, json};
 
+use super::failed_publication::drained_handoff_fixture;
+use super::handoff_requeue::{assert_next_run_resumes_the_published_candidate, requeue};
 use super::published_owner::{
     adopt, assert_readiness_ready, commit_push_and_reuse_pr, get_task, host, next,
     published_requeue,
@@ -655,5 +657,125 @@ pub(super) fn kept_delivery_still_holds_or_refuses_every_independent_pilot_and_p
         assert_held(&f, &f.task, "pilot_assessment_stale", true);
         assert_auto_pilot_selected(&f, &f.task, false);
         assert_routine_pending(&f, &f.task, false);
+    }
+}
+
+/// A backlog task requeued onto its failure-handoff pull request, assessed
+/// under older feasibility rules.
+fn old_pilot_on_requeued_failure_handoff() -> Fixture {
+    let (f, _) = drained_handoff_fixture();
+    requeue(&f, false).unwrap();
+    seed_old_feasibility_pilot(&f, &f.task, json!({}), &"8".repeat(64));
+    f
+}
+
+/// A requeued failure-handoff publication the next run would adopt stays off
+/// automatic pilots and stale feasibility holds, gets no published-resume lock
+/// bypass, and is adopted as it was. A finding, a changed task, a discard, a
+/// missing receipt or an unreadable record still holds it.
+pub(super) fn requeued_failure_handoffs_keep_pilots_off_only_while_adoptable() {
+    let f = old_pilot_on_requeued_failure_handoff();
+    let before = get_task(&f, &f.task);
+
+    assert_auto_pilot_selected(&f, &f.task, false);
+    assert_routine_pending(&f, &f.task, false);
+    let after = get_task(&f, &f.task);
+    assert_eq!(after.context_files, before.context_files);
+    assert_eq!(after.crew, before.crew);
+    assert_eq!(after.crew_source, before.crew_source);
+
+    let readiness = workspace_auto_readiness(&f.runtime, &[], None, 50, &[]).unwrap();
+    let row = readiness["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["task_id"] == f.task)
+        .unwrap();
+    assert_eq!(row["reason"], "ready", "{row}");
+    assert!(row["published_delivery"].is_null(), "{row}");
+
+    // Setup admits the task, so this also proves stale rules hold no dispatch.
+    assert_next_run_resumes_the_published_candidate(&f);
+    drop(f);
+
+    for case in [
+        "finding",
+        "discarded",
+        "plan",
+        "crew",
+        "complexity",
+        "context_files",
+        "receipt_gone",
+        "unreadable",
+    ] {
+        let f = old_pilot_on_requeued_failure_handoff();
+        let edit = |params: TaskUpdateParams| {
+            task::update_task_as_human(&f.runtime, &f.task, params, "human:fixture".into())
+                .unwrap();
+        };
+        match case {
+            "finding" => seed_old_feasibility_pilot(
+                &f,
+                &f.task,
+                json!({"assessment": {"duplicate_of": {
+                    "task_id": f.task,
+                    "evidence": "Covered by existing work.",
+                }}}),
+                &"9".repeat(64),
+            ),
+            "discarded" => edit(TaskUpdateParams {
+                discard_candidate: true,
+                ..Default::default()
+            }),
+            "plan" => edit(TaskUpdateParams {
+                plan: Some("Different plan not undone by the walk.".into()),
+                ..Default::default()
+            }),
+            "crew" => edit(TaskUpdateParams {
+                crew: Some(Some("fixture".into())),
+                ..Default::default()
+            }),
+            "complexity" => edit(TaskUpdateParams {
+                complexity: Some(TaskComplexity::Hard),
+                ..Default::default()
+            }),
+            "context_files" => edit(TaskUpdateParams {
+                context_files: Some(vec!["file:source.txt".into(), "file:extra.txt".into()]),
+                ..Default::default()
+            }),
+            "receipt_gone" => {
+                let mut state =
+                    orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
+                        .unwrap()
+                        .unwrap();
+                state.failure_activity_checkpoint = None;
+                orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
+                    .unwrap();
+            }
+            "unreadable" => f
+                .runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .with_transaction(|tx| {
+                    tx.connection()
+                        .execute(
+                            "UPDATE job_run_states SET pipeline_state_json = ?1 WHERE run_id = ?2",
+                            ["{corrupt", f.source.run_id.as_str()],
+                        )
+                        .unwrap();
+                    Ok(())
+                })
+                .unwrap(),
+            _ => unreachable!(),
+        }
+        let (reason, selected) = match case {
+            "finding" => ("pilot_duplicate", false),
+            "unreadable" => ("pilot_assessment_stale", false),
+            _ => ("pilot_assessment_stale", true),
+        };
+        assert_held(&f, &f.task, reason, false);
+        assert_auto_pilot_selected(&f, &f.task, selected);
+        assert_routine_pending(&f, &f.task, selected);
     }
 }

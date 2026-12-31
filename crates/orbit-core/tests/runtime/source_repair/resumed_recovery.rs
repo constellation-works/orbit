@@ -33,7 +33,7 @@ impl Resumed {
 /// commit step. The commit boundary of the time consulted only O and refused
 /// that HEAD; R's failure hook then pushed it and opened the PR.
 fn resumed_fixture() -> Resumed {
-    let mut f = Fixture::handoff();
+    let mut f = Fixture::handoff(false);
     let config = f.repo.join(".orbit/config.toml");
     let text = std::fs::read_to_string(&config).unwrap().replace(
         "[workflow]",

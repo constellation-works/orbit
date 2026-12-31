@@ -223,7 +223,8 @@ and the combined re-check-to-full rate.
 Dispatch fails closed as `pilot_assessment_stale` when description/criteria
 changed or the receipt predates shipped feasibility rules (except backlog tasks
 with a kept publication and no unresolved failed pilot). A fresh pilot or
-operator `no-pilot` clears it.
+operator `no-pilot` clears it. Kept: a requeued final-recovery publication or
+failure-handoff `[BLOCKED]` pull request that the next run would still adopt.
 
 Routine preparation, scheduled discovery and `--approve-proposed` drains queue
 a fresh pilot for outdated feasibility rules when no claim or kept publication

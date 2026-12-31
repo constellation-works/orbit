@@ -142,7 +142,7 @@ fn task_pilot_assessment_from_comments(
             let feasibility_stale = if super::feasibility::feasibility_rules_current(&audit) {
                 false
             } else if task.status == TaskStatus::Backlog && task.job_run_id.is_some() {
-                match TaskJob(run).has_published_resume(&task) {
+                match TaskJob(run).has_kept_publication(&task) {
                     Ok(true) => false,
                     Ok(false) => true,
                     Err(error) => {

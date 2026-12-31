@@ -19,6 +19,7 @@ use crate::app::run::escalation_triage_eligibility_json;
 use crate::app::run::footprint_held_settlement_source;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::handed_back_hold;
+use crate::app::run::has_kept_publication;
 use crate::app::run::held_refusal;
 use crate::app::run::job_run_stage;
 use crate::app::run::job_run_worktree;
@@ -27,7 +28,6 @@ use crate::app::run::newest_delivery_run;
 use crate::app::run::newest_single_task_delivery_run;
 use crate::app::run::observe_task_delivery;
 use crate::app::run::pr_auto_fix_spent;
-use crate::app::run::published_resume;
 use crate::app::run::read_run_state;
 use crate::app::run::read_run_state_json;
 use crate::app::run::read_run_states_exact;
@@ -237,8 +237,8 @@ impl TaskRunReadPort for TaskPort<'_> {
         Ok(Some(digest.finalize()))
     }
 
-    fn has_published_resume(&self, task: &Task) -> Result<bool, OrbitError> {
-        Ok(published_resume(self.0, task)?.is_some())
+    fn has_kept_publication(&self, task: &Task) -> Result<bool, OrbitError> {
+        has_kept_publication(self.0, task)
     }
 
     fn task_page_run_reads(&self, rows: &[TaskRow]) -> Result<TaskPageRunReads, OrbitError> {

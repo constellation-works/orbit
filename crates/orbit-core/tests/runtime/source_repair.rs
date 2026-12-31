@@ -199,6 +199,7 @@ use published_owner::{
 };
 use published_pilot::{
     kept_delivery_still_holds_or_refuses_every_independent_pilot_and_publication_guard,
+    requeued_failure_handoffs_keep_pilots_off_only_while_adoptable,
     stale_feasibility_rules_keep_pilots_off_kept_deliveries_and_adopt_pr,
 };
 use published_pull_hold::a_preserved_publication_is_held_from_claims_for_the_owner_run;
@@ -1276,6 +1277,7 @@ crate::scenario_table!(
     published_delivery_pilot_scenarios,
     stale_feasibility_rules_keep_pilots_off_kept_deliveries_and_adopt_pr,
     kept_delivery_still_holds_or_refuses_every_independent_pilot_and_publication_guard,
+    requeued_failure_handoffs_keep_pilots_off_only_while_adoptable,
 );
 
 crate::scenario_table!(
