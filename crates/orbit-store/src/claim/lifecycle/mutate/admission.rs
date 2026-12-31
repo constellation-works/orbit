@@ -156,6 +156,21 @@ impl TaskCoordination {
         self.mutate_execution_claim_inner(invocation, mutation_id, mutation, Some(&guard))
     }
 
+    /// Replay a dashboard approval before asking the forge for a new observation.
+    pub fn held_approval_receipt(
+        &self,
+        auth: &ClaimInvocation,
+        request_id: &str,
+        approval: &ClaimMutation,
+    ) -> Result<Option<ClaimMutationResult>, OrbitError> {
+        if !auth.operator || !matches!(approval, ClaimMutation::ApproveHeldPullRequest { .. }) {
+            return Err(invalid("expected an operator approval"));
+        }
+        let (id, input) = encode_claim_receipt_key(auth, request_id, approval)?;
+        self.boundary
+            .enter_ordinary(|| self.replay_claim_receipt(auth, approval, &id, &input))
+    }
+
     fn mutate_execution_claim_inner(
         &self,
         invocation: Option<&ClaimInvocation>,

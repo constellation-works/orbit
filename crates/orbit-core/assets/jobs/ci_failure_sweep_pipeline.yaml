@@ -69,7 +69,10 @@
 #   reported in `no_diagnostic` per run and job with its reason and evidence
 #   source; it files no task, starts no pilot, records no deferral, and does
 #   not fail the sweep (so repeated sweeps neither trip nor hold open the
-#   routine breaker). A snapshot holding only such failures reports
+#   routine breaker). Dependency-only waiters whose failed dependencies all
+#   lead to such jobs in the same run are reported in `folded` with the jobs
+#   they awaited. They also file no task, start no pilot and record no deferral.
+#   A snapshot holding only these failures and waiters reports
 #   `current_failures` and is not a CI pass. One that names no run — a repository
 #   or listing read — leaves the whole snapshot in doubt, so `file` files
 #   nothing and reports `deferred` (stage `collection_or_investigation`,

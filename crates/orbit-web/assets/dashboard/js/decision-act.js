@@ -35,7 +35,7 @@ export function isStaleDecisionRefusal(error) {
 }
 
 // One plain line describing why an answer to a closed request was refused.
-export function staleDecisionLine(error, requestState = "") {
+export function staleDecisionLine(error, requestState = "", supersededReason = "") {
   if (requestState === "answered" || /already answered/i.test(error?.message || "")) {
     return "This decision was already answered — nothing was applied.";
   }
@@ -43,16 +43,24 @@ export function staleDecisionLine(error, requestState = "") {
     return "This decision expired — nothing was applied.";
   }
   if (requestState === "superseded" || error?.code === "request_superseded") {
-    return "This decision was superseded — nothing was applied.";
+    const reason = typeof supersededReason === "string" ? supersededReason.trim() : "";
+    return reason
+      ? `This decision was withdrawn because ${reason} — nothing was applied.`
+      : "This decision was superseded — nothing was applied.";
   }
   return "This decision is no longer open — nothing was applied.";
 }
 
 // One plain line for a decision card whose request is no longer open.
-export function closedDecisionLine(state) {
+export function closedDecisionLine(state, supersededReason = "") {
   if (state === "answered") return "This decision was already answered.";
   if (state === "expired") return "This decision expired.";
-  if (state === "superseded") return "This decision was superseded.";
+  if (state === "superseded") {
+    const reason = typeof supersededReason === "string" ? supersededReason.trim() : "";
+    return reason
+      ? `This decision was withdrawn because ${reason}.`
+      : "This decision was superseded.";
+  }
   return "This decision is no longer open.";
 }
 
@@ -611,10 +619,13 @@ export function buildActAccount(request, { linkTask } = {}) {
     title: formatDateTime(value),
     text: relativeTime(value) || formatDateTime(value),
   });
+  const withdrawn = typeof request.superseded_reason === "string" ? request.superseded_reason.trim() : "";
   const meta = [
     "Asked by ", el("bdi", { text: asker }), ", as claimed",
     ...(request.raised_at ? [" · ", time(request.raised_at)] : []),
-    ...(request.expires_at ? [" · expires ", time(request.expires_at)] : []),
+    ...(withdrawn
+      ? [" · withdrawn because ", el("bdi", { text: withdrawn })]
+      : request.expires_at ? [" · expires ", time(request.expires_at)] : []),
   ];
   const council = councilNode(request);
   const exact = [accountNode(request, commandAbove), raiserNode(request)];

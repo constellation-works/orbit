@@ -6,7 +6,7 @@
 // again when it is pressed and answers for each: one refusal stops no other.
 
 import { captureWorkspaceVisit, el, refusalText, requestJson } from './common.js';
-import { bindItemNavLink, itemEndpoint } from './attention-actions.js';
+import { bindItemNavLink, itemEndpoint, linkHostFor } from './attention-actions.js';
 import { answerReadOnlyNote } from './decision-act.js';
 import { closedAnswerStatus, plural } from './for-you-words.js';
 
@@ -115,10 +115,12 @@ function pickNode(item, hooks) {
     hooks.redraw();
   });
   const id = item.refs.task_id;
-  const link = bindItemNavLink(el("a", { class: "for-you-meta mono", text: id }), `#tasks/${encodeURIComponent(id)}`, item);
+  const ref = linkHostFor(item) !== undefined
+    ? bindItemNavLink(el("a", { class: "for-you-meta mono", text: id }), `#tasks/${encodeURIComponent(id)}`, item)
+    : el("span", { class: "for-you-meta mono", text: id });
   return el("li", { class: "for-you-pick" }, [
     el("label", {}, [box, el("span", { text: item.task?.title || id })]),
-    link,
+    ref,
   ]);
 }
 

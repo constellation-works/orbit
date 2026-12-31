@@ -169,7 +169,7 @@ task is done does not reopen it, and the red-CI sweep handles it as it would any
 `ClaimMutation::SettleExternalMerge` carries an `observed` list. The store weighs the task's
 report against it in the commit that ends the claim, and refuses a non-empty list for
 revoked authority. `required_checks` and `bubblewrap_tests` come from
-`merged_landing_evidence`, which already applies the review, decision and check gates. It is
+the existing merged-head check reader, which already applies the review, decision and check gates. It is
 called only when the report owes one of those kinds, so a stopped handoff with no shortfall
 settles exactly as before. Where that function refuses because a check is missing or failed,
 the refusal names the criterion and the check. Slice 3 adds the matching `owed` state.
@@ -179,7 +179,7 @@ Two rules of the claim path stay in force:
 
 - **The claim's own review contract.** `check_external_merge_settlement` keeps calling
   `check_handoff_landing` for unrevoked authority. The review test inside
-  `merged_landing_evidence` is not enough by itself: it looks up the run in the owner's store,
+  the existing merged-head check reader is not enough by itself: it looks up the run in the owner's store,
   and a run from another machine may not be there.
 - **Operator approval.** An operator who approved the handoff already accepted its shortfall, so
   `CompleteLanding` holds nothing for it. External settlement follows `CompleteLanding`,

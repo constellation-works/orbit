@@ -20,6 +20,8 @@ pub enum MergeSettlementRefusalCode {
     /// The merged pull request head could not be verified against the
     /// published head, the reviewed head, or a clean base refresh.
     UnverifiedMergedHead,
+    /// An operator decision remains open after the delivery merged.
+    OpenOperatorDecision,
     /// Another settlement refusal kept the merged pull request from settling.
     SettlementRefused,
     /// No approval that counts names the merged head: an agent session's
@@ -36,6 +38,7 @@ impl MergeSettlementRefusalCode {
         match self {
             Self::UnmetCriteriaHeld => "unmet_criteria_held",
             Self::UnverifiedMergedHead => "unverified_merged_head",
+            Self::OpenOperatorDecision => "open_operator_decision",
             Self::SettlementRefused => "settlement_refused",
             Self::NotApproved => "not_approved",
             Self::ApprovalInsufficient => "approval_insufficient",

@@ -1,3 +1,7 @@
+use orbit_types::record::{NoticeClosedTask, NoticeEvidence, NoticeKind, NoticeScope};
+use orbit_types::task::{ExternalRef, TaskStatus};
+use std::cell::OnceCell;
+
 #[cfg(feature = "test-support")]
 use super::test_support;
 use super::{
@@ -7,14 +11,23 @@ use super::{
     Stored, TaskNoticePort, Utc, notice_row, parse_notice_row, refuse, resident,
 };
 use crate::app::notice::authority::resolve_notice_poster;
-use crate::app::notice::read::linked_done_tasks;
+use crate::app::notice::read::{LinkedTaskCache, linked_done_tasks, linked_done_tasks_cached};
+use crate::app::notice::{PullRequestRef, parse_notice_pull_request};
+use crate::app::task;
 
 /// The longest close reason.
 const MAX_CLOSE_REASON_CHARS: usize = 240;
 
+enum CloseGuard<'a> {
+    Revision,
+    LinkedDone,
+    LinkedPullRequest(&'a [NoticeEvidence]),
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum SystemNoticeCloseCause {
     LinkedTaskDone,
+    LinkedPullRequestTaskFinished(TaskStatus),
     ResidentMandateEnded,
     ResidentWarningResolved,
 }
@@ -23,6 +36,7 @@ impl SystemNoticeCloseCause {
     fn as_str(self) -> &'static str {
         match self {
             Self::LinkedTaskDone => "linked_task_done",
+            Self::LinkedPullRequestTaskFinished(_) => "linked_pull_request_task_finished",
             Self::ResidentMandateEnded => "resident_mandate_ended",
             Self::ResidentWarningResolved => "resident_warning_resolved",
         }
@@ -31,6 +45,9 @@ impl SystemNoticeCloseCause {
     fn record_cause(self) -> NoticeCloseCause {
         match self {
             Self::LinkedTaskDone => NoticeCloseCause::LinkedTaskDone,
+            Self::LinkedPullRequestTaskFinished(_) => {
+                NoticeCloseCause::LinkedPullRequestTaskFinished
+            }
             Self::ResidentMandateEnded => NoticeCloseCause::ResidentMandateEnded,
             Self::ResidentWarningResolved => NoticeCloseCause::ResidentWarningResolved,
         }
@@ -53,11 +70,23 @@ impl TaskPort<'_> {
         task_id: &str,
     ) -> Result<(), OrbitError> {
         let cause_name = cause.as_str();
+        let mut detail = serde_json::json!({ "task": task_id });
+        let task = match cause {
+            SystemNoticeCloseCause::LinkedPullRequestTaskFinished(status) => {
+                detail["task_status"] = serde_json::json!(status);
+                Some(NoticeClosedTask {
+                    id: task_id.to_string(),
+                    status,
+                })
+            }
+            _ => None,
+        };
         notice.closed = Some(NoticeClosed {
             at,
             by: NoticeAuthor::system(),
             reason: None,
             cause: cause.record_cause(),
+            task,
         });
         notice.status = EffectiveStatus::Closed;
         let event = NoticeEventRow {
@@ -68,21 +97,21 @@ impl TaskPort<'_> {
             poster_class: AuthorClass::System.as_str().to_string(),
             poster_crew: None,
             poster_task_id: None,
-            detail_json: serde_json::json!({ "task": task_id }).to_string(),
+            detail_json: detail.to_string(),
         };
-        let linked_done = matches!(cause, SystemNoticeCloseCause::LinkedTaskDone);
-        if commit_notice_close(
-            store,
-            &notice_row(&notice)?,
-            row.revision,
-            &event,
-            linked_done,
-        )?
-        .is_some()
+        let guard = match cause {
+            SystemNoticeCloseCause::LinkedTaskDone => CloseGuard::LinkedDone,
+            SystemNoticeCloseCause::LinkedPullRequestTaskFinished(_) => {
+                CloseGuard::LinkedPullRequest(&notice.evidence)
+            }
+            _ => CloseGuard::Revision,
+        };
+        if commit_notice_close(store, &notice_row(&notice)?, row.revision, &event, guard)?.is_some()
         {
             let mut audit = NoticeAudit::new("close", Some(row.id.clone()));
             audit.poster = Some(AuthorClass::System);
-            audit.detail = serde_json::json!({ "cause": cause_name, "task": task_id });
+            detail["cause"] = serde_json::json!(cause_name);
+            audit.detail = detail;
             audit.record(self.0, &Ok(row.id.clone()));
         }
         Ok(())
@@ -257,6 +286,7 @@ fn close_notice_unaudited(
         by: poster.author(),
         reason: Some(reason.to_string()),
         cause: NoticeCloseCause::Manual,
+        task: None,
     });
     notice.status = EffectiveStatus::Closed;
     let event = NoticeEventRow {
@@ -276,8 +306,13 @@ fn close_notice_unaudited(
     test_support::after_notice_close_snapshot();
     // The snapshot above can omit a corroboration that committed before
     // the write. The stored row is what the close returns.
-    let Some(stored) =
-        commit_notice_close(&store, &notice_row(&notice)?, row.revision, &event, false)?
+    let Some(stored) = commit_notice_close(
+        &store,
+        &notice_row(&notice)?,
+        row.revision,
+        &event,
+        CloseGuard::Revision,
+    )?
     else {
         return Err(OrbitError::Execution(format!(
             "notice {} changed while closing it; read it again",
@@ -306,9 +341,9 @@ pub(crate) fn materialize_notice_closures_for_done_task(rt: &Stored, task_id: &s
 /// transition writer covers links it can see; this covers the rest (a
 /// task already done when the notice was posted, a transition another
 /// workspace's runtime made). Reads already report these notices
-/// closed either way. Returns how many linked tasks it closed
-/// notices for. Also reconcile local resident warnings independently of
-/// cycle admission, even when the mandate is paused or disabled.
+/// closed either way. Returns the number of linked done tasks examined.
+/// Also reconcile PR warnings and other local resident warnings independently
+/// of cycle admission, even when the mandate is paused or disabled.
 pub fn run_notice_closure_tick(runtime: &Run) -> Result<usize, OrbitError> {
     let rt = runtime.stored();
     if rt.base().role().is_replica() {
@@ -320,12 +355,90 @@ pub fn run_notice_closure_tick(runtime: &Run) -> Result<usize, OrbitError> {
         .read()?
         .notice()
         .list(NoticeScopeFilter::Workspace(&workspace_id))?;
-    let done = linked_done_tasks(rt, &rows);
+    let mut linked = LinkedTaskCache::default();
+    reconcile_linked_pull_request_warnings(rt, &store, &rows, &mut linked)?;
+    let done = linked_done_tasks_cached(rt, &rows, &mut linked);
     for task_id in done.keys() {
         materialize_notice_closures(rt, task_id)?;
     }
     resident::reconcile(runtime, &store, &rows)?;
     Ok(done.len())
+}
+
+fn reconcile_linked_pull_request_warnings(
+    rt: &Stored,
+    store: &Store,
+    rows: &[NoticeRow],
+    linked: &mut LinkedTaskCache,
+) -> Result<(), OrbitError> {
+    let now = Utc::now();
+    let origin = OnceCell::new();
+    for row in rows.iter().filter(|row| {
+        row.closed_at.is_none()
+            && row.kind == NoticeKind::Warn.as_str()
+            && row.scope == NoticeScope::Workspace.as_str()
+            && row.linked_task_id.is_some()
+    }) {
+        let notice = parse_notice_row(row)?;
+        if notice.expires_soon(now) {
+            continue;
+        }
+        let Some(link) = &notice.linked_task else {
+            continue;
+        };
+        let evidence = notice
+            .evidence
+            .iter()
+            .filter(|item| item.kind == "pull_request")
+            .filter_map(|item| parse_notice_pull_request(&item.value));
+        let mut evidence = evidence.peekable();
+        if evidence.peek().is_none() {
+            continue;
+        }
+        let Some(task) = linked
+            .resolve(rt, &link.id)
+            .filter(|task| task.status.is_terminal())
+        else {
+            continue;
+        };
+        let Some(delivery) = &task.pull_request else {
+            continue;
+        };
+        let delivery_repository = || match &delivery.url {
+            Some(url) => parse_notice_pull_request(url).and_then(|reference| reference.repository),
+            None if link.workspace_id == notice.workspace.id => origin
+                .get_or_init(|| task::origin_repository(&rt.base().paths().repo_root))
+                .clone(),
+            None => None,
+        };
+        if !evidence.any(|reference| matches_delivery_pr(reference, delivery, delivery_repository))
+        {
+            continue;
+        }
+        let task_id = link.id.clone();
+        #[cfg(feature = "test-support")]
+        test_support::after_notice_close_snapshot();
+        TaskPort(rt).materialize_system_notice_close(
+            store,
+            row,
+            notice,
+            now,
+            SystemNoticeCloseCause::LinkedPullRequestTaskFinished(task.status),
+            &task_id,
+        )?;
+    }
+    Ok(())
+}
+
+fn matches_delivery_pr(
+    evidence: PullRequestRef,
+    delivery: &ExternalRef,
+    delivery_repository: impl FnOnce() -> Option<String>,
+) -> bool {
+    delivery.id.parse::<u64>() == Ok(evidence.number)
+        && evidence.repository.is_none_or(|named| {
+            delivery_repository().is_some_and(|actual| actual.eq_ignore_ascii_case(&named))
+        })
 }
 
 fn materialize_notice_closures(rt: &Stored, task_id: &str) -> Result<(), OrbitError> {
@@ -336,7 +449,7 @@ fn materialize_notice_closures(rt: &Stored, task_id: &str) -> Result<(), OrbitEr
     let now = Utc::now();
     let linked = store.read()?.notice().list_linked(task_id)?;
     for row in linked {
-        if !row.close_on_linked_done || requires_decision(&row) {
+        if !row.close_on_linked_done || needs_own_close_rule(&row) {
             continue;
         }
         let notice = parse_notice_row(&row)?;
@@ -360,16 +473,14 @@ fn materialize_notice_closures(rt: &Stored, task_id: &str) -> Result<(), OrbitEr
 /// The stored document is the base of the closed record, so a post that
 /// committed after the snapshot read without moving `revision` (a
 /// corroboration, an expiry renewal or a task-link edit) survives the close.
-/// With `requires_link`, the stored link must still close the notice on its
-/// done task as the snapshot saw it. Returns the stored closed row, or `None`
-/// when the notice is already closed, no longer at `expected_revision` or no
-/// longer has the link the closure relies on.
+/// The guard rechecks any conditions the closure relied on that might change
+/// within a revision. Returns the stored closed row, or `None` on a stale close.
 fn commit_notice_close(
     store: &Store,
     row: &NoticeRow,
     expected_revision: u32,
     event: &NoticeEventRow,
-    requires_link: bool,
+    guard: CloseGuard<'_>,
 ) -> Result<Option<NoticeRow>, OrbitError> {
     let Some(closed_at) = row.closed_at else {
         return Err(OrbitError::Store(format!(
@@ -386,10 +497,24 @@ fn commit_notice_close(
         if stored.closed_at.is_some() || stored.revision != expected_revision {
             return Ok(None);
         }
-        if requires_link
-            && (!stored.close_on_linked_done || stored.linked_task_id != row.linked_task_id)
-        {
-            return Ok(None);
+        match guard {
+            CloseGuard::LinkedDone => {
+                if !stored.close_on_linked_done || stored.linked_task_id != row.linked_task_id {
+                    return Ok(None);
+                }
+            }
+            CloseGuard::LinkedPullRequest(evidence) => {
+                let notice = parse_notice_row(&stored)?;
+                if stored.linked_task_id != row.linked_task_id
+                    || notice.kind != NoticeKind::Warn
+                    || notice.scope != NoticeScope::Workspace
+                    || notice.expires_soon(closed_at)
+                    || notice.evidence.as_slice() != evidence
+                {
+                    return Ok(None);
+                }
+            }
+            CloseGuard::Revision => {}
         }
         let record_json = closing_record_over_stored(&stored.record_json, &row.record_json)?;
         if !notices.close(&row.id, expected_revision, closed_at, &record_json)? {
@@ -435,17 +560,26 @@ fn closing_record_over_stored(stored_json: &str, closing_json: &str) -> Result<S
     })
 }
 
-// Older warnings could link a context task before decision evidence
-// took precedence. Guard both stored and effective linked-task closures.
-fn requires_decision(row: &NoticeRow) -> bool {
-    row.kind == "warn"
-        && row.author_class == "agent"
-        && row.author_task_id.as_ref().is_some_and(|id| {
-            row.dedupe_key
-                .starts_with(&orbit_types::record::resident_notice_key_prefix(id))
+// PR evidence needs the owner's proof. Older resident warnings could also
+// link a context task before decision evidence took precedence.
+fn needs_own_close_rule(row: &NoticeRow) -> bool {
+    if row.kind != NoticeKind::Warn.as_str() {
+        return false;
+    }
+    parse_notice_row(row).is_ok_and(|notice| {
+        notice.evidence.iter().any(|item| match item.kind.as_str() {
+            "pull_request" => notice.scope == NoticeScope::Workspace,
+            "decision" => {
+                notice.author.class == AuthorClass::Agent
+                    && notice.author.task_id.as_ref().is_some_and(|id| {
+                        notice
+                            .dedupe_key
+                            .starts_with(&orbit_types::record::resident_notice_key_prefix(id))
+                    })
+            }
+            _ => false,
         })
-        && parse_notice_row(row)
-            .is_ok_and(|notice| notice.evidence.iter().any(|item| item.kind == "decision"))
+    })
 }
 
 /// When a row's linked task became done, for its effective state.
@@ -456,5 +590,5 @@ pub(in crate::app::notice) fn linked_done_at(
     row.linked_task_id
         .as_ref()
         .and_then(|task| done.get(task).copied())
-        .filter(|_| !requires_decision(row))
+        .filter(|_| !needs_own_close_rule(row))
 }

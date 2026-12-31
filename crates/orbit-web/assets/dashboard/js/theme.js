@@ -1,41 +1,53 @@
 // Run before the stylesheet so a remembered theme applies on first paint.
 (() => {
   const key = "orbit.dashboard.theme";
-  const system = matchMedia("(prefers-color-scheme: light)");
   const root = document.documentElement;
   const scheme = document.querySelector('meta[name="color-scheme"]');
   let choice = "dark";
 
+  function remember() {
+    try {
+      localStorage.setItem(key, choice);
+    } catch {
+      // Storage may be disabled. The choice still holds for this tab.
+    }
+  }
+
   try {
     const saved = localStorage.getItem(key);
-    if (saved === "dark" || saved === "light" || saved === "system") choice = saved;
+    if (saved === "light" || saved === "dark") {
+      choice = saved;
+    } else if (saved === "system") {
+      // An earlier dashboard offered System. Keep the theme the system shows now.
+      choice = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      remember();
+    }
   } catch {
-    // Storage may be disabled. The picker still works for this tab.
+    // Storage may be disabled. The button still works for this tab.
   }
 
   function applyTheme() {
-    const active = choice === "system" ? (system.matches ? "light" : "dark") : choice;
-    if (root.dataset.theme === active) return;
-    root.dataset.theme = active;
-    scheme.content = active;
+    if (root.dataset.theme === choice) return;
+    root.dataset.theme = choice;
+    scheme.content = choice;
     document.dispatchEvent(new Event("orbit:theme-change"));
   }
 
+  // The name says what a press does. The button has no native tooltip (STD-07 R41).
+  function describe(toggle) {
+    const target = choice === "dark" ? "light" : "dark";
+    toggle.setAttribute("aria-label", `Switch to ${target} theme`);
+  }
+
   applyTheme();
-  system.addEventListener("change", () => {
-    if (choice === "system") applyTheme();
-  });
   document.addEventListener("DOMContentLoaded", () => {
-    const picker = document.getElementById("dashboard-theme");
-    picker.querySelector(`input[value="${choice}"]`).checked = true;
-    picker.addEventListener("change", (event) => {
-      choice = event.target.value;
+    const toggle = document.getElementById("dashboard-theme");
+    describe(toggle);
+    toggle.addEventListener("click", () => {
+      choice = choice === "dark" ? "light" : "dark";
       applyTheme();
-      try {
-        localStorage.setItem(key, choice);
-      } catch {
-        // Keep the current selection even when storage is unavailable.
-      }
+      remember();
+      describe(toggle);
     });
   });
 })();

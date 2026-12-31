@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
+use orbit_runtime::is_initialized_orbit_root;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -233,12 +234,24 @@ pub fn converge_host_workspaces(
 }
 
 /// Converge one selected checkout without the host-wide eligibility guards.
+///
+/// A selected checkout whose data directory is missing or uninitialized is
+/// refused, never skipped or bootstrapped: convergence only rewrites an
+/// initialized workspace, and the refusal happens before any write.
 pub fn sync_registered_workspace_checkout(
     global_root: &Path,
     workspace: &Workspace,
     checkout: &WorkspaceCheckout,
     mode: WorkspaceSyncMode,
 ) -> Result<WorkspaceManagedArtifactSyncReport, OrbitError> {
+    if !is_initialized_orbit_root(&checkout.orbit_dir) {
+        return Err(OrbitError::WorkspaceError(format!(
+            "workspace `{}` has no initialized Orbit data directory at {}; run `orbit workspace init` in {} first",
+            workspace.name,
+            checkout.orbit_dir.display(),
+            checkout.repo_root.display()
+        )));
+    }
     let machine_id = workspace_sync_machine_id(global_root)?;
     converge_checkout(global_root, &machine_id, workspace, checkout, mode)
 }

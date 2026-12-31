@@ -220,6 +220,11 @@ pub struct SourceRepairAdmission {
 }
 
 impl SourceRepairAdmission {
+    /// Reservation key for an operator's delivery recovery of a source run.
+    pub fn operator_resume_key(source_run_id: &str) -> String {
+        format!("operator-resume:{source_run_id}")
+    }
+
     /// Shared deadline for agent activities of a resident recovery leaf.
     pub fn resident_repair_deadline(&self) -> Option<DateTime<Utc>> {
         (self.authorizer_provenance == RESIDENT_SOURCE_REPAIR_PROVENANCE)

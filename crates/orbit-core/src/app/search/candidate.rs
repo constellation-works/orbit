@@ -129,12 +129,9 @@ fn accepted_task_page(
 /// whitespace, which may cross a chunk boundary
 /// (`split_field_task_ids`). Otherwise a fully covered store performs no
 /// bundle-document reads. Either way the whole search makes one index
-/// freshness pass. Coverage is a freshness
-/// claim as well as a field-shape claim: every task write that can
-/// change searchable text — ordinary updates and committed claim
-/// mutations alike (see `mutate_execution_claim_outcome`) — replaces
-/// the task's chunks from its settled row before returning, so a
-/// covered task's chunks hold its current text. When the status
+/// freshness pass. Coverage describes the fields in the last
+/// successful refresh. A saved task can have newer text while its
+/// search shard or SQLite is busy. When the status
 /// selection cannot be answered from the generated index (or there is
 /// no lexical index), the bundle matcher supplements every task as
 /// before. Neither source opens artifact payloads.

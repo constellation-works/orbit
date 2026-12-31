@@ -1,7 +1,7 @@
 // Orbit dashboard task-domain rendering and actions.
 // Pure vanilla JS, split into ES modules with no build step.
 
-import { findRegisteredHost, getHost, getRegisteredHosts, getServingHost, getUnownedReplicas, getWorkspace, hostWriteRefusal, isAggregateView, workspaceColor, workspacePickerIndex, onWorkspaceChange, panelCanRender, raiseMessageSlot, el, formatDate, formatDateTime, syncNodes, makeRowDisclosure, enableRovingRows, makeCopyButton, setBadgeDescription } from './common.js';
+import { findRegisteredHost, findRegisteredHostByMachineId, getHost, getServingHost, getUnownedReplicas, getWorkspace, hostWriteRefusal, isAggregateView, registeredHostToken, requestHostSwitch, workspaceColor, workspacePickerIndex, onWorkspaceChange, panelCanRender, raiseMessageSlot, el, formatDate, formatDateTime, syncNodes, makeRowDisclosure, enableRovingRows, makeCopyButton, setBadgeDescription } from './common.js';
 import { DRAIN_POOLS, backlogReadiness, drainReadinessFor, drainWaitSignature } from './drain-waits.js';
 import { elapsedLabel, runStartedAt, taskLockFiles } from './task-runtime.js';
 import { buildRiskRowPart, riskinessSignature } from './task-riskiness.js';
@@ -169,11 +169,9 @@ function executionIdentity(machine) {
 }
 
 function selectedExecutionHost() {
-  const selectedName = getHost() || getServingHost()?.name || "";
-  const row = selectedName
-    ? findRegisteredHost(selectedName)
-    : getRegisteredHosts().find((host) => host.local);
-  return { name: row?.name || selectedName, machine_id: row?.machine_id || "" };
+  const selector = getHost();
+  const row = selector ? findRegisteredHost(selector) : getServingHost();
+  return { name: row?.name || selector || "", machine_id: row?.machine_id || "" };
 }
 
 function runCellParts(task) {
@@ -348,25 +346,21 @@ function replicaOwner() {
       several: ownerIds.length > 1,
     };
   }
-  const owner = findRegisteredHost(ownerIds[0]);
+  const owner = findRegisteredHostByMachineId(ownerIds[0]);
   const name = owner ? owner.name : ownerIds[0];
   const selected = getHost();
   // The serving host's picker value is empty, so it is a switch target only
   // while a remote follower is selected. A remote owner is switchable from
   // any other host.
-  const switchable = Boolean(owner) && (owner.local ? Boolean(selected) : owner.name !== selected);
-  return { name, switchable, several: false };
+  const switchable = Boolean(owner) && (selected ? findRegisteredHost(selected) !== owner : !owner.local);
+  return { name, owner, switchable, several: false };
 }
 
-function showOnOwnerButton(name) {
-  const button = el("button", { class: "show-on-owner", type: "button", text: `Show on ${name}` });
+function showOnOwnerButton(owner) {
+  const button = el("button", { class: "show-on-owner", type: "button", text: `Show on ${owner.name}` });
   button.addEventListener("click", () => {
-    const picker = document.getElementById("host-select");
-    if (!picker) return;
-    const owner = findRegisteredHost(name);
-    // The serving host's option value is empty; remotes use their registered name.
-    picker.value = owner && owner.local ? "" : name;
-    picker.dispatchEvent(new Event("change"));
+    const currentOwner = findRegisteredHostByMachineId(owner.machine_id);
+    if (currentOwner) requestHostSwitch(registeredHostToken(currentOwner));
   });
   return button;
 }
@@ -715,7 +709,7 @@ export function renderTasks(tasks, context) {
     const emptyState = el("div", { class: "empty-state" }, [
       el("div", { class: "icon", text: "✧" }),
       el("div", { class: "text", text: replicaText }),
-      replica?.switchable ? showOnOwnerButton(replica.name) : null,
+      replica?.switchable ? showOnOwnerButton(replica.owner) : null,
     ]);
     syncTaskNotices([notice, ...buildFoldedStatusNotices(new Set(), context)].filter(Boolean));
     syncNodes(body, [emptyState]);

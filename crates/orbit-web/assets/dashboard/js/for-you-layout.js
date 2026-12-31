@@ -7,9 +7,9 @@ import { forYouSentence, spanText, stopsWork, waitedSeconds } from './for-you-wo
 
 const NARROW_LAYOUT = window.matchMedia("(max-width: 900px)");
 
-function rowKind(item) {
+export function rowKind(item) {
   if (["blocked", "claim_stale", "review_delivery_stalled", "delivery_stale_base", "act_failed"].includes(item.kind) ||
-      item.detail?.gate === "block_triage" || stopsWork(item)) return ["stopped", "Stopped"];
+      item.detail?.gate === "block_triage" || stopsWork(item)) return ["stopped", "Stops work"];
   if (item.kind === "act_open") return ["act", "Act request"];
   if (["review_waiting", "merge_settlement_refused"].includes(item.kind)) {
     return ["delivery", item.detail?.waiting_on === "completion_hold" ? "Merge" : "Approval"];
@@ -18,6 +18,11 @@ function rowKind(item) {
     return ["proposal", "Proposal"];
   }
   return ["decision", "Decision"];
+}
+
+export function stepKind(step) {
+  if (step.batch) return ["proposal", "Proposal"];
+  return rowKind(step.entries[0].lead);
 }
 
 function rowWords({ lead, hosts }, asOf = null) {
@@ -58,7 +63,7 @@ function rowContent({ label, task, title, place, age, ageTitle, idle, closes }) 
 
 export function oldQueueRow(entry, asOf) {
   const words = rowWords(entry, asOf);
-  const row = el("div", { class: `for-you-old for-you-row-${words.kind}` }, rowContent(words));
+  const row = el("div", { class: `for-you-old for-you-kind-${words.kind}` }, rowContent(words));
   row.dataset.key = `old:${entry.key}`;
   row.dataset.hash = JSON.stringify(words);
   return row;
@@ -113,6 +118,8 @@ export function drawQueue(frame, steps, { selection, folded, groupTitle, choose,
 
   for (const [index, step] of steps.entries()) {
     const section = groups[index];
+    const [kind] = stepKind(step);
+    section.className = `for-you-step for-you-kind-${kind}`;
     const isGroup = step.entries.length > 1;
     const open = !folded.has(step.key);
     const children = [];
@@ -122,24 +129,28 @@ export function drawQueue(frame, steps, { selection, folded, groupTitle, choose,
     };
     if (isGroup) {
       const title = groupTitle(step);
-      const header = queueButton(`group:${step.key}`, open, "for-you-step-toggle", [
+      const toggle = queueButton(`group:${step.key}`, open, "for-you-step-toggle", [
         el("span", { class: "for-you-chevron", "aria-hidden": "true" }),
         el("span", { text: title }),
       ], () => fold(step), [title, open]);
+      const batchSelected = step.batch && selection?.stepKey === step.key && selection.entryKey === null;
+      const bulk = step.batch
+        ? queueButton(`batch:${step.key}`, batchSelected, "for-you-step-bulk", [
+          `Start ${step.entries.length}`,
+        ], () => choose(step, null), [step.entries.length, batchSelected], detail.id)
+        : null;
+      const head = el("div", { class: "for-you-step-head" }, [toggle, bulk]);
+      head.dataset.key = `head:${step.key}`;
+      head.dataset.hash = JSON.stringify([title, open, step.batch ? step.entries.length : 0, batchSelected]);
       section.setAttribute("aria-label", title);
-      children.push(header);
+      children.push(head);
+      if (batchSelected && narrow) children.push(detail);
     } else section.removeAttribute("aria-label");
     if (open) {
-      if (step.batch) {
-        const selected = selection?.stepKey === step.key && selection.entryKey === null;
-        add(queueButton(`batch:${step.key}`, selected, "attention-row for-you-row-proposal", [
-          el("span", { class: "for-you-title", text: "Choose proposals to start" }),
-        ], () => choose(step, null), [selected], detail.id), selected);
-      }
       for (const entry of step.entries) {
         const words = rowWords(entry);
         const selected = selection?.stepKey === step.key && selection.entryKey === entry.key;
-        add(queueButton(`entry:${entry.key}`, selected, `attention-row for-you-row-${words.kind}`,
+        add(queueButton(`entry:${entry.key}`, selected, `attention-row for-you-kind-${words.kind}`,
           rowContent(words), () => choose(step, entry.key), [words, selected], detail.id), selected);
       }
     }
@@ -147,8 +158,15 @@ export function drawQueue(frame, steps, { selection, folded, groupTitle, choose,
   }
 
   const selected = steps[selectedIndex];
+  const selectedEntry = selected?.entries.find((entry) => entry.key === selection?.entryKey);
+  const selectedKind = selected
+    ? (selectedEntry ? rowKind(selectedEntry.lead)[0] : stepKind(selected)[0])
+    : "";
+  detail.className = selectedKind
+    ? `attention-detail for-you-detail for-you-kind-${selectedKind}`
+    : "attention-detail for-you-detail";
   const node = selected ? card(selected, selection.entryKey)
-    : el("p", { class: "for-you-detail-empty", text: "Select a request to see its details." });
+    : el("p", { class: "for-you-detail-empty", text: "No request selected" });
   if (!selected) node.dataset.key = "for-you-no-selection";
   syncNodes(detail, [node]);
   if (inDetail && active.isConnected && document.activeElement !== active) active.focus({ preventScroll: true });

@@ -95,6 +95,13 @@ pub struct ClaimRun {
     pub run_id: String,
 }
 
+/// Records prepared by the owner after independently verifying a delivery merge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedMergeClose {
+    pub evidence: orbit_types::workflow::handoff::ExternalMergeSettlementEvidence,
+    pub history: Vec<orbit_types::task::TaskHistoryEntry>,
+}
+
 /// Invocation authority supplied by trusted runtime composition, never tool JSON or env.
 /// SSH establishes owner access; these fields fence attempts, not destination caller ACLs.
 /// The adapter must derive this value from its managed invocation, including when the
@@ -109,6 +116,7 @@ pub struct ClaimInvocation {
     pub(crate) operator: bool,
     pub(crate) handoff_observation: Option<HandoffObservation>,
     pub(crate) provider_hold: Option<orbit_types::workflow::ProviderFailureHold>,
+    pub(crate) verified_merge_close: Option<VerifiedMergeClose>,
     pub(crate) attribution: ClaimAttribution,
     pub(crate) executor_host_os:
         std::collections::BTreeMap<String, orbit_types::task::ExecutorOsLimit>,
@@ -137,6 +145,7 @@ impl ClaimInvocation {
             operator: false,
             handoff_observation: None,
             provider_hold: None,
+            verified_merge_close: None,
             attribution: ClaimAttribution::default(),
             executor_host_os: Default::default(),
         }
@@ -152,6 +161,7 @@ impl ClaimInvocation {
             operator: true,
             handoff_observation: None,
             provider_hold: None,
+            verified_merge_close: None,
             attribution: ClaimAttribution::default(),
             executor_host_os: Default::default(),
         }
@@ -159,6 +169,14 @@ impl ClaimInvocation {
 }
 
 impl ClaimInvocation {
+    /// Trusted owner observation, never deserialized from a claim mutation.
+    pub fn with_verified_merge_close(mut self, close: VerifiedMergeClose) -> Self {
+        if self.operator {
+            self.verified_merge_close = Some(close);
+        }
+        self
+    }
+
     /// Supply the owner's current crew executor limits for release placement.
     pub fn with_executor_host_os(
         mut self,

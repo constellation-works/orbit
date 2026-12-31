@@ -86,6 +86,10 @@ pub(crate) mod unit;
 /// `test-support` feature. Enable it only from `[dev-dependencies]`.
 #[cfg(feature = "test-support")]
 pub mod test_support {
+    thread_local! {
+        static MERGE_CLOSE_PREFLIGHT: MergeCloseHook = const { std::cell::RefCell::new(None) };
+    }
+
     /// Review ledger operations for delivery fixtures that drive a reviewer directly.
     pub mod review_ledger {
         pub use crate::app::review::ledger::{
@@ -240,10 +244,10 @@ pub mod test_support {
     pub use crate::app::run::with_merge_quota_recovery_time;
     #[cfg(unix)]
     pub use crate::app::run::with_pipeline_worker_log_open_hook;
-    pub use crate::app::run::with_run_root_cause_write_hook;
     /// Stop a worker's startup observer around reaping and exit recording.
     pub use crate::app::run::{WorkerReapPhase, install_worker_reap_hook};
     pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
+    pub use crate::app::run::{with_before_quota_resume_hook, with_run_root_cause_write_hook};
     pub use crate::app::task::install_candidate_selection_checkpoint;
     pub use crate::app::task::with_artifact_put_after_write_hook;
     pub use crate::app::task::{
@@ -324,6 +328,19 @@ pub mod test_support {
     /// The workspace handle a fixture seeds and inspects directly, beneath
     /// the `Core` its server is given.
     pub type FixtureRuntime = crate::runtime::Run;
+
+    type MergeCloseHook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
+    /// Run a single fixture mutation between verified merge preflight and admission.
+    pub fn on_merge_close_preflight(action: impl FnOnce() + 'static) {
+        MERGE_CLOSE_PREFLIGHT.with(|slot| *slot.borrow_mut() = Some(Box::new(action)));
+    }
+
+    pub(crate) fn after_merge_close_preflight() {
+        if let Some(action) = MERGE_CLOSE_PREFLIGHT.with(|slot| slot.borrow_mut().take()) {
+            action();
+        }
+    }
 
     /// Whether a persisted CI sweep provides resolution evidence.
     pub fn has_ci_sweep_resolution(

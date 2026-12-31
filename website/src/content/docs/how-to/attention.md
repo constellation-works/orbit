@@ -80,7 +80,7 @@ the task's history. `detail.code` says why the merged PR did not settle the task
     When Orbit already recorded a managed delivery (where `--delivery-pr` is refused),
     approve the task with `orbit task update <task-id> --approve` in `review` (or recover
     an open `handed_off` claim with
-    `orbit task recover-claim <claim-id> --phase handed_off --status done`, or inspect
+    `orbit task recover-claim <claim-id> --phase handed_off --status done --reason '<reason>' --request '<key>'`, or inspect
     with `orbit task show <task-id>` outside `review`).
   - a missing review certificate (when named in the refusal reason): inspect the merged PR
     with `gh pr view <number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`.
@@ -118,7 +118,7 @@ the task's history. `detail.code` says why the merged PR did not settle the task
     certificate (when named in the refusal reason): use the same remedies as
     `approval_insufficient` above (for a recorded completion hold, approve with
     `orbit task update <task-id> --approve`, or recover an open `handed_off` claim with
-    `orbit task recover-claim <claim-id> --phase handed_off --status done`;
+    `orbit task recover-claim <claim-id> --phase handed_off --status done --reason '<reason>' --request '<key>'`;
     inspect and answer the decision using its request ID with
     `orbit decision show <request-id>` and `orbit decision answer <request-id> '<option>'`,
     then settle with `orbit task settle-merged <task-id>`; inspect the merged PR with

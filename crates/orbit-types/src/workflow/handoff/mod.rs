@@ -25,7 +25,7 @@ pub use clean_tree::{
 pub use delivery::{
     AcceptedHandoff, HandoffArtifactRef, HandoffAuthorization, HandoffAuthorizationSource,
     HandoffCandidate, HandoffDelivery, HandoffKnownRed, HandoffReview, HandoffReviewDisposition,
-    HandoffReviewEvidence, HandoffRevocation, HandoffValidationLog, TaskHandoff,
+    HandoffReviewEvidence, HandoffRevocation, HandoffValidationLog, HeldPullRequest, TaskHandoff,
 };
 pub use landing::{
     EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_CHECKS_OBSERVED_EVENT,

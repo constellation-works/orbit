@@ -134,7 +134,7 @@ A server's `--role` replaces `machine.mcp.role`, and `--toolset` replaces `machi
 ### How roles, toolsets and authority combine
 
 - **Core and defaults.** `orbit mcp serve --role <role>` serves the role's toolsets plus always-on `core` (workspace discovery). Without a role or extra toolsets, the default surface advertises task and artifact operations, friction, search, attention and workspace discovery.
-- **Operator profile.** `orbit mcp serve --operator` selects operator authority and the operator profile: `tasks-read`, `tasks-write`, `task-repair`, `decisions`, `runs`, `dispatch`, `routines`, `search`, `exec`, `plugins`, plus `orbit.resident.control` from `resident` (to pause, resume, stop or wake a mandate).
+- **Operator profile.** `orbit mcp serve --operator` selects operator authority and the operator profile: `tasks-read`, `tasks-write`, `task-repair`, `decisions`, `runs`, `dispatch`, `routines`, `search`, `exec`, `plugins`, plus `orbit.resident.control` from `resident` (to pause, resume, stop or wake a mandate) and `orbit.notice.list`, `orbit.notice.show` and `orbit.notice.close` from `notice` (to clear an outdated notice).
 - **Opt-in operator toolsets.** The rarely used `automation`, `codebase`, `pipelines`, `task-triage` and `ui` toolsets are opt-in via `--toolset` or `machine.mcp.toolsets`. An explicit `--role` can narrow the profile, and `orbit mcp init --operator` registers the matching launch.
 - **Managed workers.** A detached pipeline worker uses `core` plus its activity allowlist and admitted required or granted tools, ignoring host MCP settings.
 - **Visibility vs authority.** A role limits only what MCP lists and dispatches; it never grants authority. Operator-only tools still need operator capability under any role.

@@ -270,6 +270,7 @@ pub(super) fn accepted_landing(fx: &Fixture, host: DeliveryHost) -> AcceptedLand
             automatic_repair_spent: false,
             automatic_retries_spent: false,
             operator_approved: false,
+            approved_hold: None,
             owner_distributed_completion_done: false,
             earlier_recorded_pull_requests: Vec::new(),
             candidate: orbit_types::workflow::handoff::HandoffCandidate {
@@ -446,6 +447,91 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                     .count();
                 assert_eq!(held_entries, 1, "repeat adds no completion_held entry");
             });
+
+            // The operator saw the tag hold. A later rule must still run.
+            for (also_path, moved) in [(true, false), (false, true), (false, false)] {
+                in_fresh_row(sandbox, |row| {
+                    let (mut fx, host) = copied_new_setup(row);
+                    // The refresh fixture advances BASE after saving the old revision.
+                    if !moved {
+                        fx.base_sha = git(&fx.repo, &["rev-parse", BASE]);
+                    }
+                    fs::write(fx.forge.join("base-applied"), "current").unwrap();
+                    locked(&host.tasks)
+                        .get_mut(TASK_ID)
+                        .unwrap()
+                        .tags
+                        .push("security".into());
+                    let mut rules = vec![CompletionHoldRule {
+                        name: Some("sensitive".into()),
+                        paths: vec![],
+                        complexity_at_least: None,
+                        types: vec![],
+                        tags: vec!["security".into()],
+                    }];
+                    if also_path {
+                        rules.push(CompletionHoldRule {
+                            name: Some("protected-feature".into()),
+                            paths: vec!["src/**".into()],
+                            complexity_at_least: None,
+                            types: vec![],
+                            tags: vec![],
+                        });
+                    }
+                    host.set_completion_hold_rules(rules);
+                    let mut owner = accepted_landing(&fx, host);
+                    owner.context.owner_distributed_completion_done = true;
+                    assert!(matches!(
+                        run_land(&owner),
+                        Err(OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::CompletionHeld,
+                            ..
+                        })
+                    ));
+                    let history = owner.host.history(TASK_ID);
+                    let held = orbit_types::workflow::current_completion_hold(
+                        TaskStatus::Review,
+                        &history,
+                    )
+                    .unwrap();
+                    assert_eq!(held.rule, "sensitive");
+                    owner.context.approved_hold = Some(held.clone());
+                    let result = run_land(&owner);
+                    if also_path {
+                        assert!(
+                            matches!(
+                                &result,
+                                Err(OrbitError::DeliveryRefused {
+                                    refusal: DeliveryRefusal::CompletionHeld,
+                                    ..
+                                })
+                            ),
+                            "{result:?}"
+                        );
+                        let history = owner.host.history(TASK_ID);
+                        assert_eq!(
+                            orbit_types::workflow::current_completion_hold(
+                                TaskStatus::Review,
+                                &history
+                            )
+                            .unwrap()
+                            .rule,
+                            "protected-feature"
+                        );
+                    } else if moved {
+                        assert!(matches!(
+                            result,
+                            Err(OrbitError::DeliveryRefused {
+                                refusal: DeliveryRefusal::EvidenceStale,
+                                ..
+                            })
+                        ));
+                    } else {
+                        assert_eq!(result.unwrap()["phase"], "landed");
+                    }
+                    assert_eq!(fx.forge.join("merged").exists(), !also_path && !moved);
+                });
+            }
 
             // Non-matching rule on the same fixture lands as it does today.
             in_fresh_row(sandbox, |row| {
@@ -722,10 +808,9 @@ fn the_owner_landing_asks_its_holds_on_every_path() {
     );
 }
 
-/// A landing that finds the delivery already made by somebody, under a
-/// recorded hold, an open decision or a matching rule, stops and leaves the
-/// task open. An operator's approval answers the hold and the rule, never the
-/// decision.
+/// Under the operator's December 30, 2026 rule, an exact merged PR answers
+/// the hold and rule. An open decision still stops it, and a local branch
+/// move keeps all existing holds.
 #[test]
 fn a_delivery_made_by_somebody_else_keeps_the_holds() {
     use orbit_types::workflow::{CompletionHoldRule, DeliveryRefusal};
@@ -734,10 +819,10 @@ fn a_delivery_made_by_somebody_else_keeps_the_holds() {
         "accepted_landing::a_delivery_made_by_somebody_else_keeps_the_holds",
         |sandbox| {
             for (case, approved, refused) in [
-                ("merged, recorded hold", false, Some("release-freeze")),
+                ("merged, recorded hold", false, None),
                 ("merged, approved hold", true, None),
                 ("merged, open decision", true, Some("operator decision")),
-                ("merged, matching rule", false, Some("protected-feature")),
+                ("merged, matching rule", false, None),
                 ("merged, approved rule", true, None),
                 (
                     "branch moved, matching rule",

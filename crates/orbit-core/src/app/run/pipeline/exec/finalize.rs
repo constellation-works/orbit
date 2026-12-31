@@ -19,7 +19,8 @@ use crate::app::run::get_job_run_backend;
 use crate::app::run::log_best_effort;
 use crate::app::run::reconcile_resume_task_ownership;
 use crate::app::run::record::{
-    LiveRunSteps, RunStateCreation, finalize_job_run_transition, update_or_create_run_state,
+    LiveRunSteps, RunStateCreation, TerminalRunDetail, finalize_job_run_transition,
+    update_or_create_run_state,
 };
 use crate::app::run::record_held_deferral;
 use crate::app::run::stamp_run_starter;
@@ -172,6 +173,7 @@ pub(crate) fn finalize_v2_pipeline_run(
     // Commented on the delivery's tasks only once this worker's hold is the run's.
     let mut pr_open_quota = None;
     let mut pr_open_quota_recovery = PrOpenQuotaRecovery::Operator;
+    let mut clock_quota_hold = None;
     let final_state = match outcome {
         Ok(result) if result.evidence_hold.is_some() => {
             // Final summaries are best-effort for every outcome: a store
@@ -389,28 +391,11 @@ pub(crate) fn finalize_v2_pipeline_run(
                 if input.get(SOURCE_REPAIR_KEY).is_some() {
                     pr_open_quota_recovery = PrOpenQuotaRecovery::SourceRepair;
                 } else {
-                    match persist_pr_open_graphql_quota_hold(
-                        rt.stored(),
-                        run,
-                        input,
-                        PrOpenGraphqlQuotaHold {
-                            reset_epoch_seconds,
-                            held_at: finished_at,
-                            delivery_task_ids: delivery_task_ids.clone(),
-                        },
-                    ) {
-                        Ok(true) => {
-                            release_late_worker(rt, &run.run_id, finished_at);
-                            return Ok(());
-                        }
-                        Ok(false) => pr_open_quota_recovery = PrOpenQuotaRecovery::Clock,
-                        // The clock reads only the stored hold.
-                        Err(error) => log_best_effort(
-                            "persist pr_open quota hold",
-                            &run.run_id,
-                            Err::<(), _>(error),
-                        ),
-                    }
+                    clock_quota_hold = Some(PrOpenGraphqlQuotaHold {
+                        reset_epoch_seconds,
+                        held_at: finished_at,
+                        delivery_task_ids: delivery_task_ids.clone(),
+                    });
                 }
             }
             log_best_effort(
@@ -430,15 +415,37 @@ pub(crate) fn finalize_v2_pipeline_run(
             final_state
         }
     };
-    let transition = finalize_job_run_transition(
-        rt,
-        &run.run_id,
-        final_state,
-        finished_at,
-        duration_ms,
-        TaskReservationReleaseReason::RunTerminal,
-        None,
-    )?;
+    let finalize = |detail| {
+        finalize_job_run_transition(
+            rt,
+            &run.run_id,
+            final_state,
+            finished_at,
+            duration_ms,
+            TaskReservationReleaseReason::RunTerminal,
+            detail,
+        )
+    };
+    let transition = if let Some(hold) = &clock_quota_hold {
+        match finalize(Some(TerminalRunDetail::PrOpenQuotaHold(hold))) {
+            Ok(transition) => {
+                pr_open_quota_recovery = PrOpenQuotaRecovery::Clock;
+                transition
+            }
+            Err(error) => {
+                // The terminal write rolled back with the record. Preserve
+                // the hold for manual recovery if this worker still wins.
+                log_best_effort(
+                    "persist pr_open quota hold",
+                    &run.run_id,
+                    Err::<(), _>(error),
+                );
+                finalize(None)?
+            }
+        }
+    } else {
+        finalize(None)?
+    };
     // What follows belongs to whoever made the transition. Another writer may
     // have finished the run after the summary above, perhaps with the same
     // state, or deleted it: a late worker must not reclaim the worktree a
@@ -566,33 +573,6 @@ fn persist_v2_run_state(
             if options.write_legacy_summary_step && state.step_states.is_empty() {
                 state.record_step(0, final_state, Some(result.pipeline.clone()), None);
             }
-            Ok(())
-        },
-    )?;
-    Ok(already_ended)
-}
-
-/// Store the typed `pr_open` GraphQL quota hold on the run's pipeline state.
-/// `true` when the run had already ended, so nothing was stored.
-fn persist_pr_open_graphql_quota_hold(
-    rt: &Stored,
-    run: &JobRun,
-    input: &Value,
-    hold: PrOpenGraphqlQuotaHold,
-) -> Result<bool, OrbitError> {
-    let mut already_ended = false;
-    update_or_create_run_state(
-        rt,
-        &run.run_id,
-        &run.job_id,
-        Some(input),
-        RunStateCreation::CreateIfMissing,
-        &mut |run_state, state| {
-            already_ended = run_state.is_terminal();
-            if already_ended {
-                return Ok(());
-            }
-            state.pull_drain.pr_open_graphql_quota_hold = Some(hold.clone());
             Ok(())
         },
     )?;

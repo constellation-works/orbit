@@ -1,13 +1,40 @@
 //! Git-directory path resolution and throwaway indexes.
 
 use orbit_common::OrbitError;
+use orbit_exec::git::Command;
 use std::path::{Path, PathBuf};
 
-use super::{git_output, git_output_with_env};
+use super::command::git_output_bytes;
+use super::timeout::command_timeout;
 use crate::context::VcsEnvironment;
 
 /// Prefix of the unique directory a scratch index lives in.
 const SCRATCH_INDEX_DIR_PREFIX: &str = "orbit-scratch-index-";
+
+pub(crate) struct ScratchIndex<'a> {
+    process_env: &'a dyn VcsEnvironment,
+    workspace: &'a Path,
+    index: PathBuf,
+}
+
+impl ScratchIndex<'_> {
+    pub(crate) fn git_index_output(
+        &self,
+        args: &[&str],
+        stdin: Option<&[u8]>,
+    ) -> Result<String, OrbitError> {
+        let timeout_ms = command_timeout(args)?;
+        let stdout = Command::new(
+            self.process_env.command_inputs(),
+            self.workspace,
+            args,
+            timeout_ms,
+        )
+        .run_with_index(&self.index, stdin)?
+        .checked(self.workspace, args)?;
+        Ok(stdout.trim().to_owned())
+    }
+}
 
 /// Absolute path of `name` inside `workspace`'s Git directory.
 ///
@@ -18,11 +45,7 @@ pub(crate) fn git_path(
     workspace: &Path,
     name: &str,
 ) -> Result<PathBuf, OrbitError> {
-    let path = PathBuf::from(git_output(
-        process_env,
-        workspace,
-        &["rev-parse", "--git-path", name],
-    )?);
+    let path = git_rev_parse_path(process_env, workspace, &["--git-path", name])?;
     Ok(if path.is_absolute() {
         path
     } else {
@@ -30,9 +53,40 @@ pub(crate) fn git_path(
     })
 }
 
+/// Read a path from `git rev-parse`, removing only Git's line terminator.
+pub(in crate::executor::automation::vcs) fn git_rev_parse_path(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    query: &[&str],
+) -> Result<PathBuf, OrbitError> {
+    let mut args = vec!["rev-parse"];
+    args.extend_from_slice(query);
+    let mut printed = git_output_bytes(process_env, workspace, &args)?;
+    if printed.last() == Some(&b'\n') {
+        printed.pop();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+
+        Ok(PathBuf::from(std::ffi::OsString::from_vec(printed)))
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(printed)
+            .map(PathBuf::from)
+            .map_err(|error| {
+                OrbitError::Execution(format!(
+                    "git {} did not print a UTF-8 path: {error}",
+                    args.join(" ")
+                ))
+            })
+    }
+}
+
 /// Run `body` against a fresh, unique scratch index in `workspace`'s private
 /// Git directory, so the real index and any concurrent scratch index are
-/// untouched. `body` receives the environment that selects the index.
+/// untouched. `body` receives a handle that runs Git with that index.
 ///
 /// The index lives in a directory removed when the guard drops, on success,
 /// error or panic alike. A removal failure is logged: it never replaces
@@ -40,7 +94,7 @@ pub(crate) fn git_path(
 pub(crate) fn with_scratch_index<T>(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
-    body: impl FnOnce(&[(&str, &str)]) -> Result<T, OrbitError>,
+    body: impl FnOnce(&ScratchIndex<'_>) -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
     let git_dir = git_path(process_env, workspace, SCRATCH_INDEX_DIR_PREFIX)?;
     let parent = git_dir.parent().ok_or_else(|| {
@@ -59,8 +113,11 @@ pub(crate) fn with_scratch_index<T>(
             ))
         })?;
     // The index file itself must not pre-exist: Git rejects an empty one.
-    let index = dir.path().join("index").to_string_lossy().into_owned();
-    let result = body(&[("GIT_INDEX_FILE", index.as_str())]);
+    let result = body(&ScratchIndex {
+        process_env,
+        workspace,
+        index: dir.path().join("index"),
+    });
     let path = dir.path().to_path_buf();
     if let Err(error) = dir.close() {
         tracing::warn!(index = %path.display(), %error, "scratch index left behind");
@@ -77,23 +134,18 @@ pub(crate) fn working_tree_snapshot(
     paths: Option<&[String]>,
 ) -> Result<String, OrbitError> {
     with_scratch_index(process_env, workspace, |scratch| {
-        git_output_with_env(process_env, workspace, &["read-tree", "HEAD"], scratch)?;
+        scratch.git_index_output(&["read-tree", "HEAD"], None)?;
         match paths {
             Some(paths) => {
                 let mut args = vec!["--literal-pathspecs", "add", "--all", "--"];
                 args.extend(paths.iter().map(String::as_str));
-                git_output_with_env(process_env, workspace, &args, scratch)?;
+                scratch.git_index_output(&args, None)?;
             }
             None => {
-                git_output_with_env(
-                    process_env,
-                    workspace,
-                    &["add", "--all", "--", "."],
-                    scratch,
-                )?;
+                scratch.git_index_output(&["add", "--all", "--", "."], None)?;
             }
         }
-        git_output_with_env(process_env, workspace, &["write-tree"], scratch)
+        scratch.git_index_output(&["write-tree"], None)
     })
 }
 

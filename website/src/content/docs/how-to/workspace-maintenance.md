@@ -60,10 +60,12 @@ the installed binary's defaults. It keeps managed files you have edited and
 reports them as preserved. `--all` works from any directory and cannot be
 combined with `--workspace`.
 
-Without `--all`, `orbit workspace sync` syncs the current checkout only, and it
-does not check for live runs. It rewrites the workspace even while a drain or
-run is executing its managed definitions, so run it only once the workspace is
-idle.
+Without `--all`, `orbit workspace sync` syncs the current checkout only. To sync
+another registered workspace from any directory, use
+`orbit --workspace <name> workspace sync`; it refuses a checkout whose Orbit data
+directory is missing or not initialized. Neither form checks for live runs. It
+rewrites the workspace even while a drain or run is executing its managed
+definitions, so run it only once the workspace is idle.
 
 To see what would change without writing anything:
 

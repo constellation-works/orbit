@@ -15,11 +15,12 @@ use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{JobRunFinalization, JobRunStepParams, PendingJobRunCancellation};
 use orbit_types::identity::Crew;
 use orbit_types::workflow::{
-    JobRun, JobRunStartOutcome, JobRunState, JobRunStep, RunEvent, StepFailureCode,
+    JobRun, JobRunStartOutcome, JobRunState, JobRunStep, PrOpenGraphqlQuotaHold, RunEvent,
+    StepFailureCode,
 };
 
 use super::JobRuns;
-use super::state::compact_finished_state;
+use super::state::{compact_finished_state, write_pr_open_quota_hold};
 
 impl JobRuns {
     /// [ORB-10965] Apply a `Start` event to a run, atomically and
@@ -164,32 +165,24 @@ impl JobRuns {
         finished_at: DateTime<Utc>,
         duration_ms: Option<u64>,
     ) -> Result<JobRunFinalization, OrbitError> {
-        let mut outcome = JobRunFinalization::Missing;
-        self.update_run_and_state(run_id, |run| {
-            if run.state.is_terminal() {
-                outcome = JobRunFinalization::AlreadyTerminal(run.state);
-                return Ok(false);
-            }
-            let event = match state {
-                JobRunState::Success => RunEvent::Complete,
-                JobRunState::Failed => RunEvent::Fail,
-                JobRunState::Timeout => RunEvent::Timeout,
-                JobRunState::Cancelled => RunEvent::Cancel,
-                JobRunState::Interrupted => RunEvent::Interrupt,
-                JobRunState::Held => RunEvent::Hold,
-                other => {
-                    return Err(OrbitError::JobRunStateTransition(format!(
-                        "cannot finalize to non-terminal state: {other}"
-                    )));
-                }
-            };
-            run.state = run.state.try_transition(event)?;
-            run.finished_at = Some(finished_at);
-            run.duration_ms = duration_ms;
-            outcome = JobRunFinalization::Finalized;
-            Ok(true)
-        })?;
-        Ok(outcome)
+        self.finalize_run(run_id, state, finished_at, duration_ms, None)
+    }
+
+    /// Commit the held outcome and its quota record together. An error
+    /// writing the record rolls back the held outcome too.
+    pub fn finalize_job_run_with_pr_open_quota_hold(
+        &self,
+        run_id: &str,
+        duration_ms: Option<u64>,
+        hold: &PrOpenGraphqlQuotaHold,
+    ) -> Result<JobRunFinalization, OrbitError> {
+        self.finalize_run(
+            run_id,
+            JobRunState::Held,
+            hold.held_at,
+            duration_ms,
+            Some(hold),
+        )
     }
 
     /// `true` means the run exists, including a replay of its terminal
@@ -219,7 +212,7 @@ impl JobRuns {
         finished_at: DateTime<Utc>,
     ) -> Result<PendingJobRunCancellation, OrbitError> {
         let mut outcome = PendingJobRunCancellation::Missing;
-        self.update_run_and_state(run_id, |run| {
+        self.update_run_and_state(run_id, None, |run| {
             if run.state != JobRunState::Pending {
                 outcome = PendingJobRunCancellation::NotPending(run.state);
                 return Ok(false);
@@ -269,6 +262,42 @@ impl JobRuns {
         self.remove_run(run_id)
     }
 
+    fn finalize_run(
+        &self,
+        run_id: &str,
+        state: JobRunState,
+        finished_at: DateTime<Utc>,
+        duration_ms: Option<u64>,
+        quota_hold: Option<&PrOpenGraphqlQuotaHold>,
+    ) -> Result<JobRunFinalization, OrbitError> {
+        let mut outcome = JobRunFinalization::Missing;
+        self.update_run_and_state(run_id, quota_hold, |run| {
+            if run.state.is_terminal() {
+                outcome = JobRunFinalization::AlreadyTerminal(run.state);
+                return Ok(false);
+            }
+            let event = match state {
+                JobRunState::Success => RunEvent::Complete,
+                JobRunState::Failed => RunEvent::Fail,
+                JobRunState::Timeout => RunEvent::Timeout,
+                JobRunState::Cancelled => RunEvent::Cancel,
+                JobRunState::Interrupted => RunEvent::Interrupt,
+                JobRunState::Held => RunEvent::Hold,
+                other => {
+                    return Err(OrbitError::JobRunStateTransition(format!(
+                        "cannot finalize to non-terminal state: {other}"
+                    )));
+                }
+            };
+            run.state = run.state.try_transition(event)?;
+            run.finished_at = Some(finished_at);
+            run.duration_ms = duration_ms;
+            outcome = JobRunFinalization::Finalized;
+            Ok(true)
+        })?;
+        Ok(outcome)
+    }
+
     /// Read-modify-write a run row inside one transaction. `false` when the
     /// run does not exist.
     fn update_run(
@@ -294,6 +323,7 @@ impl JobRuns {
     fn update_run_and_state(
         &self,
         run_id: &str,
+        quota_hold: Option<&PrOpenGraphqlQuotaHold>,
         update: impl FnOnce(&mut JobRun) -> Result<bool, OrbitError>,
     ) -> Result<bool, OrbitError> {
         self.store.write(|tx| {
@@ -303,7 +333,11 @@ impl JobRuns {
             };
             if update(&mut run)? {
                 runs.put(&self.workspace_id, &run, None)?;
-                compact_finished_state(&runs, &self.workspace_id, run_id, run.state)?;
+                if let Some(hold) = quota_hold {
+                    write_pr_open_quota_hold(&runs, &self.workspace_id, &run, hold)?;
+                } else {
+                    compact_finished_state(&runs, &self.workspace_id, run_id, run.state)?;
+                }
             }
             Ok(true)
         })

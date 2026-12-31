@@ -64,7 +64,7 @@ import {
 import { answering, cardBody, forgetCards } from './for-you-cards.js';
 import { bodyCoversIncidents, restNode } from './for-you-closing.js';
 import { forgetGroup, groupBody, startingGroup, startsInAList, startStepSentence } from './for-you-group.js';
-import { drawQueue, focusQueueRow, newQueueFrame, oldQueueRow, onQueueLayoutChange } from './for-you-layout.js';
+import { drawQueue, focusQueueRow, newQueueFrame, oldQueueRow, onQueueLayoutChange, rowKind, stepKind } from './for-you-layout.js';
 import { closedAnswerStatus, forYouSentence, forYouStepSentence, plural, stopsWork } from './for-you-words.js';
 
 const $ = (id) => document.getElementById(id);
@@ -117,12 +117,16 @@ function linkButton(label, onPress) {
 
 function toldNode() {
   const { action } = told;
-  const lead = !action ? null
-    : action.hash ? el("a", { class: "for-you-link", text: action.label })
-      : linkButton(action.label, () => { void takeBack(told); });
-  if (action?.hash) bindItemNavLink(lead, action.hash, action.item);
+  let lead = null;
+  if (action?.hash) {
+    if (linkHostFor(action.item) !== undefined) {
+      lead = bindItemNavLink(el("a", { class: "for-you-link", text: action.label }), action.hash, action.item);
+    }
+  } else if (action) {
+    lead = linkButton(action.label, () => { void takeBack(told); });
+    lead.disabled = Boolean(told.busy);
+  }
   const node = lineNode("for-you-told", { ...told, role: told.tone === "bad" ? "alert" : "status" }, lead);
-  if (lead) lead.disabled = Boolean(told.busy);
   node.dataset.hash = JSON.stringify([told.head, told.text, told.tone, told.busy]);
   return node;
 }
@@ -454,7 +458,7 @@ function stepIsVisible(step) {
 }
 
 function firstSelection(step) {
-  return { stepKey: step.key, entryKey: step.batch ? null : step.entries[0].key };
+  return { stepKey: step.key, entryKey: step.entries[0].key };
 }
 
 /// Keep the entry by subject when a read moves it. Once an answer removes it,
@@ -472,7 +476,8 @@ function placeOpen(steps) {
     : step.entries.some((entry) => entry.key === previous.entryKey));
   if (matched !== undefined && matched >= 0) {
     const step = steps[matched];
-    selection = stepIsVisible(step) ? { ...previous, stepKey: step.key } : null;
+    selection = (previous.entryKey === null && step.batch) || stepIsVisible(step)
+      ? { ...previous, stepKey: step.key } : null;
     openStepAt = matched;
     return;
   }
@@ -654,11 +659,12 @@ function withLink(item, action = itemAction(item)) {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
   } else if (action.run) {
-    bindRunLink(link, action.run, { host: linkHostFor(item), workspace: item.workspace?.id || null });
+    const host = linkHostFor(item);
+    if (host !== undefined) bindRunLink(link, action.run, { host, workspace: item.workspace?.id || null });
   } else {
     bindItemNavLink(link, action.hash, item);
   }
-  return { ...action, node: link };
+  return link.hasAttribute("href") ? { ...action, node: link } : { label: "See more", open: true };
 }
 
 function stepTitle(step) {
@@ -671,6 +677,10 @@ function selectedCard(step, key) {
   const entry = step.entries.find((candidate) => candidate.key === key);
   const batch = entry == null && step.batch;
   const title = batch ? stepTitle(step) : forYouSentence(entry.lead, entry.hosts);
+  const [, kindLabel] = batch ? stepKind(step) : rowKind(entry.lead);
+  const taskId = !batch && entry.lead.kind !== "act_open" && entry.lead.kind !== "act_failed"
+    ? entry.lead.refs?.task_id : null;
+  const isActCard = !batch && entry.lead.kind === "act_open";
   const content = batch ? groupBody(step.entries.map(({ lead }) => lead), groupHooks) : [
     ...cardBody(entry.lead, withLink(entry.lead), itemHooksFor(entry.lead)),
     ...entry.others.map((item) => el("section", { class: "for-you-also" }, [
@@ -680,9 +690,11 @@ function selectedCard(step, key) {
   ];
   const node = el("section", { class: "for-you-card", tabindex: "-1", "aria-label": title }, [
     el("header", { class: "attention-detail-head for-you-detail-head" }, [
-      el("h3", { class: "attention-detail-kind", text: title }),
+      el("span", { class: "for-you-kind", text: kindLabel }),
+      taskId ? el("span", { class: "attention-ref mono", text: taskId }) : null,
       escCloseButton("Close this request (Esc)", { onClick: closeSelection }),
     ]),
+    isActCard ? null : el("h3", { class: "for-you-detail-title", text: title }),
     ...content,
   ]);
   const items = batch ? step.entries.map(({ lead }) => lead) : entry.items;

@@ -720,6 +720,14 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
             now,
         );
         let trigger = match case {
+            "clock" => Some(
+                "CREATE TRIGGER hold_requires_settled_run BEFORE UPDATE ON job_run_states \
+                 WHEN NEW.pipeline_state_json LIKE '%pr_open_graphql_quota_hold%' \
+                 AND OLD.pipeline_state_json NOT LIKE '%pr_open_graphql_quota_hold%' \
+                 AND (SELECT state FROM job_runs \
+                      WHERE workspace_id = NEW.workspace_id AND run_id = NEW.run_id) != 'held' \
+                 BEGIN SELECT RAISE(ABORT, 'run must be held first'); END;",
+            ),
             // The clock's record of the hold cannot be written.
             "hold not stored" => Some(
                 "CREATE TRIGGER hold_not_stored BEFORE UPDATE ON job_run_states \
@@ -781,7 +789,7 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
         };
         let settled = work();
         if case == "clock" {
-            // Settle the same run again, so that it notifies a second time.
+            // Replay the same held outcome to exercise comment deduplication.
             assert_eq!(settled, JobRunState::Held);
             fx.runtime
                 .stored()
@@ -817,6 +825,15 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
         if cancel_wins {
             assert_eq!(settled, JobRunState::Cancelled);
             assert!(held.is_empty(), "{held:?}");
+            let run = fx.jobs.get_job_run(&run_id).unwrap().unwrap();
+            assert!(
+                run.steps.iter().any(|step| {
+                    step.error_code.as_deref() == Some("terminal_outcome_conflict")
+                }),
+                "cancel must win during finalization, after the worker reports the hold"
+            );
+            let state = fx.jobs.read_run_state(&run_id).unwrap().unwrap();
+            assert_eq!(state.pull_drain.pr_open_graphql_quota_hold, None);
             continue;
         }
         let [comment] = held.as_slice() else {
@@ -841,6 +858,8 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
         if let Some(recorded_hold) = recorded_hold {
             assert_eq!(recorded_hold.reset_epoch_seconds, reset);
             assert_eq!(recorded_hold.delivery_task_ids, vec![fx.task_id.clone()]);
+            let run = fx.jobs.get_job_run(&run_id).unwrap().unwrap();
+            assert_eq!(Some(recorded_hold.held_at), run.finished_at);
         }
         let reset = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
             .unwrap()

@@ -174,7 +174,7 @@ pub(crate) fn decision_projection_key(rt: &Host) -> String {
     let mut tools = rt.allowlist_known_tool_names();
     tools.sort();
     orbit_common::security::release::sha256_hex(
-        json!(["decision-projection-v7", std::env::consts::OS, tools])
+        json!(["decision-projection-v8", std::env::consts::OS, tools])
             .to_string()
             .as_bytes(),
     )

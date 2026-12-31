@@ -193,6 +193,8 @@ pub enum DashboardWrite {
         handoff_id: String,
         /// Candidate and base commit the operator observed.
         expected: ExpectedCandidate,
+        /// The stopped attempt and hold, only for a dashboard approve-and-merge press.
+        held_pull_request: Option<Box<orbit_types::workflow::handoff::HeldPullRequest>>,
         /// Normalized replay key for this approval decision.
         request_id: String,
     },

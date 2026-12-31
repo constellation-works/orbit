@@ -427,12 +427,12 @@ pub(super) fn selected_diagnostic(failure: &CapturedFailure) -> Option<&str> {
 /// infrastructure matching.
 pub(super) fn split_no_diagnostic(
     failures: Vec<CapturedFailure>,
-) -> (Vec<CapturedFailure>, Vec<Value>) {
+) -> (Vec<CapturedFailure>, Vec<(CiFailureRow, Value)>) {
     let mut remaining = Vec::new();
     let mut no_diagnostic = Vec::new();
     for failure in failures {
         match no_diagnostic_entry(&failure) {
-            Some(entry) => no_diagnostic.push(entry),
+            Some(entry) => no_diagnostic.push((failure.row, entry)),
             None => remaining.push(failure),
         }
     }

@@ -140,6 +140,16 @@ pub(super) fn run_pre_admission_maintenance(
         },
     );
 
+    // A task settled by this pass can invalidate an act before the next read.
+    workspaces::each_workspace_in_tick(
+        discovered.entries.iter(),
+        deadline,
+        skipped_workspaces,
+        Some("sweep.act_withdrawal_failed"),
+        (&mut *timer, SweepStep::ActWithdrawal),
+        |_, runtime| task::withdraw_finished_task_acts(runtime, deadline),
+    );
+
     // Runs after settlement and landing, so a pull request that just landed
     // loses its label and cached waiting state in the same pass. Owner entries
     // only. Refreshes the cached waiting state even when no label is set,

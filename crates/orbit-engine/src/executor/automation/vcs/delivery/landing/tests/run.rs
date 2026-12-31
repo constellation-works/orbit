@@ -86,6 +86,7 @@ impl_test_host! {
 fn context(unresolved_merge_intent: Option<String>) -> HandoffLandingContext {
     HandoffLandingContext {
         operator_approved: false,
+        approved_hold: None,
         handoff_id: "handoff-1".into(),
         task_id: "ORB-1".into(),
         claim_id: "claim-1".into(),

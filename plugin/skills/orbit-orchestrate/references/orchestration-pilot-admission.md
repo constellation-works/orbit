@@ -66,14 +66,12 @@ pilot.
 Comments, plan and execution-summary updates, the pilot's own selector writes
 and a run's `context_files_widened` records queue nothing.
 
-Other material edits (title, plan, other selector edits) and policy edits never
-queue one through the routine; request it with `orbit.task.recover` action
-`repilot` (with `id` and owning `workspace`), raised as an `orbit` act via
-`orbit.decision` action `raise` (agent session), or `orbit task repilot <id>`
-or the update flag (operator shell).
-
-The update flag needs operator capability, and the task must stay in `proposed`
-or `backlog` through the update.
+Other title, plan, selector or policy edits need an explicit repilot. Agents
+raise an `orbit` act via `orbit.decision` action `raise` for `orbit.task.recover`
+action `repilot`, with `id` and owning `workspace`. Operators use
+`orbit task repilot <id>`, `orbit task update <id> --repilot` or
+`orbit.task.update` with `repilot: true`. For either update, the task must stay
+in `proposed` or `backlog`.
 
 An `--approve-proposed` drain queues a fresh pilot when a stale explicit/routine
 assessment's certified description/criteria or other material drifted; scheduled

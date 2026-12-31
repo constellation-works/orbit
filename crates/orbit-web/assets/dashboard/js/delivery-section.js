@@ -8,7 +8,7 @@
 
 import { clockStamp, el, formatDateTime, getWorkspace, hostWriteRefusal, openModalDialog, pinnedInfoHint, runHref } from './common.js';
 import { registeredMachineHost } from './distributed.js';
-import { SUBJECT, canEnd, claimActions, currentClaim, deliveryState, deliverySteps, readLandingEvidence, recoverTargets, sentence } from './delivery-state.js';
+import { SUBJECT, canEnd, claimActions, currentClaim, deliveryState, deliverySteps, heldVersion, readLandingEvidence, recoverTargets, sentence } from './delivery-state.js';
 import { buildProgressStrip } from './progress-strip.js';
 
 // --- words ------------------------------------------------------------------
@@ -55,6 +55,7 @@ const EVENTS = {
 };
 const APPROVALS = {
   not_authorized: ["waiting for approval", "warn", "Approving does not merge by itself. It lets Orbit land this exact version."],
+  held: ["waiting", "warn", "An operator must approve this version."],
   authorized: ["approved", "ok", "Recorded. Orbit lands this exact version under it."],
   revoked: ["withdrawn", "danger", "Final for this version. The task stays in review."],
   completed: ["used by the landing", "ok"],
@@ -294,6 +295,13 @@ function dialogFor(key, claim, run) {
       confirm: "Withdraw approval", problem: "Withdraw approval needs a reason.", tone: "revoke", submit,
     });
   }
+  if (claim.held_pull_request && recoverTargets(claim).includes("backlog")) {
+    return openActionDialog({
+      title: `Send ${subject} back?`, body: [el("p", { text: "This ends the attempt and returns the task to the backlog." })],
+      confirm: "Send back", problem: "Describe what should change.",
+      submit: (reason, _status, onAnswer) => submit(reason, "backlog", onAnswer),
+    });
+  }
   const targets = recoverTargets(claim);
   if (claim.phase === "failed") {
     return openActionDialog({
@@ -345,7 +353,11 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
     }
     buttons.push(retry);
   } else {
-    if (needs === "approve") offered("approve", "Approve for landing", "go");
+    if (claim.held_pull_request) {
+      offered("approve", "Approve and merge", "go");
+      if (url) buttons.push(externalLink(`Open ${subjectText(claim)}`, url, "delivery-button link"));
+      if (recoverTargets(claim).includes("backlog")) offered("end", "Send back…");
+    } else if (needs === "approve") offered("approve", "Approve for landing", "go");
     if (state.kind === "stopped" || state.kind === "uncertain") offered("retry", "Try landing again…");
     if (state.kind === "withdrawn") offered("end", "End this attempt…", "recover");
     if (state.kind === "failed") offered("end", "Move the task…");
@@ -368,6 +380,8 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
     el("span", { class: asks ? "delivery-mark" : "delivery-dot", "aria-hidden": "true" }),
     el("div", { class: "delivery-head" }, [
       el("h3", { id }, partsNodes(state.title, claim, pullRequest)),
+      claim.held_pull_request && !readFailed && offers.approve?.allowed
+        ? el("span", { text: "Orbit merges this version, then closes the task." }) : null,
       state.next ? el("span", {}, [state.next, state.nextHint ? hint(state.nextHint) : null]) : null,
     ]),
     el("div", { class: "delivery-rest" }, [
@@ -375,8 +389,11 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
         el("span", {}, runNodes(claim)),
         started ? el("span", { class: "delivery-started" }, ["started ", started]) : null,
       ])]),
-      state.why?.some(Boolean) && !(refusals.length && needs === "approve")
+      claim.held_pull_request ? el("p", { class: "delivery-meta", text: heldVersion(claim) }) : null,
+      state.why?.some(Boolean) && (claim.held_pull_request || !(refusals.length && needs === "approve"))
         ? el("p", { class: "delivery-why" }, partsNodes(state.why, claim, pullRequest)) : null,
+      claim.held_pull_request && !readFailed && offers.approve?.allowed
+        ? el("p", { class: "delivery-why", text: "You can withdraw it in Delivery until Orbit sends the merge." }) : null,
       readErrorLine,
       ...refusals.map((text) => el("p", { class: "delivery-why", text })),
       buttons.length ? el("div", { class: "delivery-buttons" }, buttons) : null,
@@ -470,7 +487,7 @@ function technicalDetail(claim, state) {
       line("Version", mono(`${shortCommit(candidate.candidate?.commit)} on base ${shortCommit(candidate.base?.commit)}`)),
       line("Delivered as", deliveredAs(claim)),
       heading("Approval and landing"),
-      line("Approval", status(wordsFor(APPROVALS, handoff.authority?.state))),
+      line("Approval", status(wordsFor(APPROVALS, claim.held_pull_request ? "held" : handoff.authority?.state))),
       line("Landing", status([words[0], words[1], note], landing.attempt ? `try ${landing.attempt}` : null)),
     );
   }
@@ -511,6 +528,7 @@ function factLines(claim) {
 /// the end, apart, the ones that cannot be undone.
 function buildFoot(claim, state, offers, press, told) {
   const inBox = new Set(["withdrawn", "failed"].includes(state.kind) ? ["end"] : []);
+  if (claim.held_pull_request && recoverTargets(claim).includes("backlog")) inBox.add("end");
   if (["stopped", "uncertain"].includes(state.kind)) inBox.add("retry");
   // The current attempt's approval is always in its box.
   if (state.kind !== "earlier") inBox.add("approve");

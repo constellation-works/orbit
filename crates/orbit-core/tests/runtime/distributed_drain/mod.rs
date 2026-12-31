@@ -979,8 +979,17 @@ impl Wire {
 
     fn accept_with_attribution(
         &self,
+        handoff: TaskHandoff,
+        attribution: orbit_store::contract::ClaimAttribution,
+    ) -> Result<(), OrbitError> {
+        self.accept_with_policy(handoff, attribution, None)
+    }
+
+    fn accept_with_policy(
+        &self,
         mut handoff: TaskHandoff,
         attribution: orbit_store::contract::ClaimAttribution,
+        owner_completion_authority: Option<String>,
     ) -> Result<(), OrbitError> {
         let required_commands = self
             .owner
@@ -1046,7 +1055,7 @@ impl Wire {
             footprint_widening: vec![],
             candidate: handoff.candidate.clone(),
             required_commands,
-            owner_completion_authority: None,
+            owner_completion_authority,
             review: None,
             known_red: vec![],
             light_delivery: Vec::new(),
@@ -1490,6 +1499,28 @@ fn follower_cli(runtime: &Run, provider: &str, command: &str) {
 const WORKER_WAIT_BUDGET: Duration = Duration::from_secs(5);
 
 /// The typed handoff a successful leaf records for its claim.
+/// Seed the legacy authorized completion at its store boundary. These
+/// fixtures exercise retained records and their consumers with no forge or Git
+/// objects. Verified owner landing itself is covered by the runtime merge tests.
+fn record_legacy_pr_completion(owner: &Run, context: &ClaimInvocation, handoff_id: String) {
+    let merge_commit = "e".repeat(40);
+    task::mutate_execution_claim(
+        owner.host(),
+        Some(context),
+        "legacy-landing-completion",
+        &ClaimMutation::CompleteLanding {
+            handoff_id,
+            evidence: json!({
+                "delivery": {"merge_commit": merge_commit, "pr_number": "42"},
+                "pull_request": 42,
+                "friction_resolution": {"commit": merge_commit, "pr_number": 42},
+            })
+            .to_string(),
+        },
+    )
+    .expect("the authorized legacy completion was recorded");
+}
+
 fn handoff(record: &LocalPullAdmission) -> TaskHandoff {
     let claim = record
         .receipt

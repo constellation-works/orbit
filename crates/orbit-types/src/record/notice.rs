@@ -2,6 +2,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
+use crate::task::TaskStatus;
+
 /// The dedupe-key prefix reserved for resident mandates: `resident:<mandate
 /// task id, lowercase>:`. Only that mandate's cycles and its control record
 /// write keys under it.
@@ -148,6 +150,7 @@ impl PostOutcome {
 pub enum NoticeCloseCause {
     Manual,
     LinkedTaskDone,
+    LinkedPullRequestTaskFinished,
     ResidentMandateEnded,
     ResidentWarningResolved,
 }
@@ -233,6 +236,15 @@ pub struct NoticeClosed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub cause: NoticeCloseCause,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<NoticeClosedTask>,
+}
+
+/// The linked task and its observed state when a PR warning was closed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeClosedTask {
+    pub id: String,
+    pub status: TaskStatus,
 }
 
 /// One fleet notice: the stored fields plus the read-time `status`.
@@ -267,6 +279,11 @@ pub struct Notice {
 }
 
 impl Notice {
+    /// Whether expiry is close enough for attention to raise the severity.
+    pub fn expires_soon(&self, now: DateTime<Utc>) -> bool {
+        (self.expires_at - now).num_seconds() <= 2 * 3600
+    }
+
     /// Whether this is a resident mandate's status line: the one info
     /// notice each cycle replaces. Status lines are shown with their
     /// resident, not among the notices that ask something of a reader.
@@ -313,6 +330,7 @@ impl Notice {
                 by: NoticeAuthor::system(),
                 reason: None,
                 cause: NoticeCloseCause::LinkedTaskDone,
+                task: None,
             });
             self.status = EffectiveStatus::Closed;
             return;

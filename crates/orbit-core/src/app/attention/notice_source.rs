@@ -33,8 +33,7 @@ fn notice_attention_severity(notice: &Notice, now: DateTime<Utc>) -> AttentionSe
         .linked_task
         .as_ref()
         .is_some_and(|linked| matches!(linked.status.as_deref(), Some("rejected" | "archived")));
-    let expiring_soon = (notice.expires_at - now).num_seconds() <= 2 * 3600;
-    if linked_terminal_not_done || expiring_soon {
+    if linked_terminal_not_done || notice.expires_soon(now) {
         match base {
             S::Low => S::Medium,
             S::Medium => S::High,

@@ -40,13 +40,11 @@ pub(super) struct DependencyIdentity {
     pub(super) job_id: Option<u64>,
 }
 
-/// A dependency-only waiter withheld because its named failed dependency
-/// (or a transitive dependency) escalated out of `current_failures` into
-/// `persistently_incomplete` / `landing_evidence_incomplete`.
-pub(super) struct IncompleteWaiter {
+/// A dependency-only waiter folded into jobs that have no eligible cluster.
+pub(super) struct HeldWaiter {
     pub(super) failure: CiFailureRow,
     pub(super) dependency_jobs: Vec<String>,
-    pub(super) leaf_jobs: Vec<String>,
+    pub(super) folded_into_jobs: Vec<String>,
 }
 
 pub(super) fn normalized_job_name(name: &str) -> String {
@@ -182,7 +180,7 @@ pub(super) fn split_waiters_of_deferred_leaves(
     complete: Vec<CapturedFailure>,
     deferred: &mut Vec<DeferredFailure>,
     evidence: &CiEvidenceSnapshot,
-) -> (Vec<CapturedFailure>, Vec<IncompleteWaiter>) {
+) -> (Vec<CapturedFailure>, Vec<HeldWaiter>) {
     let escalated_roots: Vec<&CiFailureRow> = evidence
         .persistently_incomplete
         .iter()
@@ -190,11 +188,11 @@ pub(super) fn split_waiters_of_deferred_leaves(
         .chain(evidence.landing_evidence_incomplete.iter().flatten())
         .collect();
     let mut candidates = complete;
-    let mut incomplete_waiters: Vec<IncompleteWaiter> = Vec::new();
+    let mut incomplete_waiters: Vec<HeldWaiter> = Vec::new();
     loop {
         let mut remaining = Vec::new();
         let mut held_deferred = Vec::new();
-        let mut held_incomplete: Vec<IncompleteWaiter> = Vec::new();
+        let mut held_incomplete = Vec::new();
         for failure in candidates {
             let Some(dependencies) = dependency_only_failed_jobs(&failure) else {
                 remaining.push(failure);
@@ -206,7 +204,7 @@ pub(super) fn split_waiters_of_deferred_leaves(
                 dependencies.iter().find(|dependency| {
                     deferred.iter().any(|entry| {
                         run_id_key(&entry.row).as_ref() == Some(run_id)
-                            && names_deferred_job(dependency, &entry.row)
+                            && names_failed_job(dependency, &entry.row)
                     })
                 })
             });
@@ -238,7 +236,7 @@ pub(super) fn split_waiters_of_deferred_leaves(
                         .chain(incomplete_waiters.iter().map(|item| &item.failure))
                         .any(|entry| {
                             run_id_key(entry).as_ref() == Some(run_id)
-                                && names_deferred_job(dependency, entry)
+                                && names_failed_job(dependency, entry)
                         })
                 })
             });
@@ -247,10 +245,10 @@ pub(super) fn split_waiters_of_deferred_leaves(
                     .iter()
                     .map(|dependency| dependency.job_name.clone())
                     .collect();
-                held_incomplete.push(IncompleteWaiter {
+                held_incomplete.push(HeldWaiter {
                     failure: failure.row,
                     dependency_jobs,
-                    leaf_jobs: vec![pending.job_name.clone()],
+                    folded_into_jobs: vec![pending.job_name.clone()],
                 });
                 continue;
             }
@@ -265,9 +263,61 @@ pub(super) fn split_waiters_of_deferred_leaves(
     }
 }
 
-/// Whether a deferred failure entry is the job a dependency record names: by
+/// Fold waiters for investigated failures with no concrete diagnostic. Every
+/// failed dependency must resolve to a no-diagnostic job or a waiter already
+/// folded into such jobs in the same run. Keep other waiters eligible for
+/// ordinary filing and repeat until every such chain has been folded.
+pub(super) fn split_waiters_of_no_diagnostic_leaves(
+    mut candidates: Vec<CapturedFailure>,
+    no_diagnostic: &[CiFailureRow],
+) -> (Vec<CapturedFailure>, Vec<HeldWaiter>) {
+    let mut folded: Vec<HeldWaiter> = Vec::new();
+    if no_diagnostic.is_empty() {
+        return (candidates, folded);
+    }
+    loop {
+        let mut remaining = Vec::new();
+        let before = folded.len();
+        for failure in candidates {
+            let Some(dependencies) = dependency_only_failed_jobs(&failure) else {
+                remaining.push(failure);
+                continue;
+            };
+            let all_without_diagnostics = run_id_key(&failure.row).is_some_and(|run_id| {
+                dependencies.iter().all(|dependency| {
+                    no_diagnostic
+                        .iter()
+                        .chain(folded.iter().map(|item| &item.failure))
+                        .any(|entry| {
+                            run_id_key(entry).as_ref() == Some(&run_id)
+                                && names_failed_job(dependency, entry)
+                        })
+                })
+            });
+            if all_without_diagnostics {
+                let dependency_jobs: Vec<_> = dependencies
+                    .into_iter()
+                    .map(|dependency| dependency.job_name)
+                    .collect();
+                folded.push(HeldWaiter {
+                    failure: failure.row,
+                    dependency_jobs: dependency_jobs.clone(),
+                    folded_into_jobs: dependency_jobs,
+                });
+            } else {
+                remaining.push(failure);
+            }
+        }
+        if folded.len() == before {
+            return (remaining, folded);
+        }
+        candidates = remaining;
+    }
+}
+
+/// Whether a failure row is the job a dependency record names: by
 /// job id when the record carries one, otherwise by name.
-fn names_deferred_job(dependency: &DependencyIdentity, entry: &CiFailureRow) -> bool {
+fn names_failed_job(dependency: &DependencyIdentity, entry: &CiFailureRow) -> bool {
     let entry_job = entry.failed_jobs.as_ref().and_then(|jobs| jobs.first());
     match dependency.job_id {
         Some(job_id) => {

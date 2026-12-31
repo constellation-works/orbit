@@ -62,15 +62,18 @@ pub use run::upgrade_handover;
 pub use stored::StateAccess;
 pub use stored::Stored;
 pub use stored::audit;
-pub use stored::job_runs::JobRuns;
+pub use stored::job_runs::{JobRuns, ResumeAdmission};
 pub use stored::recovery_authority;
 pub use stored::workspace;
 // `pub` for the runtime-less `orbit migrate --dry-run` inspection that moved
-// to `orbit-cmd` [ORB-10016].
+// to `orbit-cmd` [ORB-10016]. `is_initialized_orbit_root` is `pub` for
+// workspace sync, which refuses a selected checkout whose data directory is
+// not initialized.
 pub use base::path::resolve::{
     ResolvedOrbitRoots, WorkspaceRootHint, initialized_explicit_workspace_root,
-    resolve_bootstrap_roots_with_hint, resolve_initialize_roots_with_hint,
-    try_resolve_initialized_cwd_roots_with_hint, try_resolve_initialized_roots_with_hint,
+    is_initialized_orbit_root, resolve_bootstrap_roots_with_hint,
+    resolve_initialize_roots_with_hint, try_resolve_initialized_cwd_roots_with_hint,
+    try_resolve_initialized_roots_with_hint,
 };
 // `pub` for the runtime-less `orbit migrate --dry-run` inspection that moved
 // to `orbit-cmd` [ORB-10016].

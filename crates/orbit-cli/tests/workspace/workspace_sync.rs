@@ -1350,6 +1350,171 @@ fn workspace_init_refuses_checkout_and_name_collisions_without_writing() {
     );
 }
 
+fn selected_workspace_sync_uses_only_the_named_checkout() {
+    let home = tempdir().expect("home");
+    let first = home.path().join("first");
+    let second = home.path().join("second");
+    for (repo, name) in [(&first, "first"), (&second, "second")] {
+        git_repo::init(repo);
+        write_machine_identity(home.path());
+        orbit(repo, home.path())
+            .args(["workspace", "init", "--name", name])
+            .assert()
+            .success();
+    }
+    let missing = second.join(".orbit/auto_tasks/code-review.yaml");
+    std::fs::remove_file(&missing).expect("create pending change");
+    let second_root = std::fs::canonicalize(&second).expect("canonical second checkout");
+    let first_before = checkout_files(&first);
+    let second_before = checkout_files(&second);
+    for cwd in [&first, &home.path().to_path_buf()] {
+        let output = orbit(cwd, home.path())
+            .args([
+                "--workspace",
+                "second",
+                "workspace",
+                "sync",
+                "--check",
+                "--json",
+            ])
+            .assert()
+            .code(3)
+            .get_output()
+            .stdout
+            .clone();
+        let report: Value = serde_json::from_slice(&output).expect("report");
+        let local: Vec<_> = report["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|action| action["scope"] == "workspace_local")
+            .collect();
+        assert!(!local.is_empty(), "{report}");
+        for action in local {
+            assert!(
+                Path::new(action["path"].as_str().unwrap()).starts_with(&second_root),
+                "{action}"
+            );
+        }
+    }
+    assert_eq!(checkout_files(&second), second_before);
+    orbit(&first, home.path())
+        .args(["--workspace", "second", "workspace", "sync"])
+        .assert()
+        .success();
+    assert!(missing.exists());
+    assert_eq!(checkout_files(&first), first_before);
+    orbit(&first, home.path())
+        .args(["--workspace", "second", "workspace", "sync", "--all"])
+        .assert()
+        .failure();
+
+    let registry_path = home.path().join(".orbit/workspaces.json");
+    let mut registry: Value = serde_json::from_slice(&read(&registry_path)).unwrap();
+    let second_id = registry["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|workspace| workspace["name"] == "second")
+        .unwrap()["id"]
+        .clone();
+    registry["checkouts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|checkout| checkout["workspace_id"] != second_id);
+    std::fs::write(
+        &registry_path,
+        serde_json::to_vec_pretty(&registry).unwrap(),
+    )
+    .unwrap();
+    let first_before = checkout_files(&first);
+    let second_before = checkout_files(&second);
+    let registry_before = read(&registry_path);
+    for selector in ["missing-workspace", "second"] {
+        for check in [true, false] {
+            let mut cmd = orbit(&first, home.path());
+            cmd.args(["--workspace", selector, "workspace", "sync"]);
+            if check {
+                cmd.arg("--check");
+            }
+            cmd.assert()
+                .failure()
+                .stderr(predicates::str::contains(selector));
+        }
+    }
+    assert_eq!(checkout_files(&first), first_before);
+    assert_eq!(checkout_files(&second), second_before);
+    assert_eq!(read(&registry_path), registry_before);
+}
+
+#[test]
+fn workspace_sync_selected_checkout_refuses_an_uninitialized_data_directory() {
+    let home = tempdir().expect("home");
+    let first = home.path().join("first");
+    let second = home.path().join("second");
+    for (repo, name) in [(&first, "first"), (&second, "second")] {
+        git_repo::init(repo);
+        write_machine_identity(home.path());
+        orbit(repo, home.path())
+            .args(["workspace", "init", "--name", name])
+            .assert()
+            .success();
+    }
+    // The registered checkout's data directory is gone, and a stray write has
+    // recreated only a `state` directory: no config marks it initialized.
+    std::fs::remove_dir_all(second.join(".orbit")).expect("remove data directory");
+    std::fs::create_dir_all(second.join(".orbit/state")).expect("stray state directory");
+    let first_before = checkout_files(&first);
+    let second_before = checkout_files(&second);
+    for check in [true, false] {
+        let mut command = orbit(&first, home.path());
+        command.args(["--workspace", "second", "workspace", "sync"]);
+        if check {
+            command.arg("--check");
+        }
+        command
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains("second"));
+        assert_eq!(checkout_files(&second), second_before, "check={check}");
+        assert!(
+            !second.join(".orbit/auto_tasks").exists(),
+            "sync must not bootstrap a data directory (check={check})"
+        );
+    }
+    assert_eq!(checkout_files(&first), first_before);
+}
+
+#[test]
+fn workspace_sync_selected_checkout_hint_reruns_the_selected_workspace() {
+    let home = tempdir().expect("home");
+    let first = home.path().join("first");
+    let second = home.path().join("second");
+    for (repo, name) in [(&first, "first"), (&second, "second")] {
+        git_repo::init(repo);
+        write_machine_identity(home.path());
+        orbit(repo, home.path())
+            .args(["workspace", "init", "--name", name])
+            .assert()
+            .success();
+    }
+    std::fs::remove_file(second.join(".orbit/auto_tasks/code-review.yaml"))
+        .expect("create pending change");
+    // Run from the other checkout, so a bare rerun would target the wrong one.
+    let output = orbit(&first, home.path())
+        .args(["--workspace", "second", "workspace", "sync", "--check"])
+        .assert()
+        .code(3)
+        .get_output()
+        .stdout
+        .clone();
+    let report = String::from_utf8(output).expect("utf-8 report");
+    assert!(
+        report.contains("orbit --workspace second workspace sync"),
+        "the rerun hint must keep the selector: {report}"
+    );
+}
+
 /// Every file in a checkout, outside `.git` and the runtime's own
 /// `.orbit/state`, mapped to its bytes.
 fn checkout_files(repo: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
@@ -1444,4 +1609,9 @@ fn workspace_sync_contracts_2() {
         "CLI contract row"
     );
     workspace_init_refuses_checkout_and_name_collisions_without_writing();
+}
+
+#[test]
+fn workspace_sync_selected_checkout() {
+    selected_workspace_sync_uses_only_the_named_checkout();
 }

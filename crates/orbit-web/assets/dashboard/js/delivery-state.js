@@ -58,7 +58,7 @@ const landingState = (claim) => claim.handoff?.landing?.state || null;
 // The task can still hold a new landing after a later attempt stopped for a
 // different reason. An unresolved send can be retried to find its outcome.
 function standingHoldBlocksRetry(claim, hold) {
-  return Boolean(hold?.rule && claim.handoff?.authority?.operator_approved !== true &&
+  return Boolean(!claim.hold_approved && (claim.held_pull_request || claim.remaining_hold || hold?.rule) && claim.handoff?.authority?.operator_approved !== true &&
     !claim.unresolved_merge_intent);
 }
 
@@ -83,9 +83,9 @@ export function claimActions(claim, hold) {
   const uncertain = Boolean(claim.unresolved_merge_intent);
   return {
     approve: Boolean(claim.handoff && claim.phase === "handed_off" && !claim.landing_invalidated &&
-      authorityState(claim) === "not_authorized"),
+      (authorityState(claim) === "not_authorized" || claim.held_pull_request)),
     retry: landingRetryOffered(claim, hold),
-    withdraw: authorityState(claim) === "authorized" && !uncertain,
+    withdraw: !claim.held_pull_request && authorityState(claim) === "authorized" && !uncertain,
     // Only the owner can prove currency: a failed claim can survive a later
     // attempt, and its creation time does not make it the current one.
     end: claim.current === true && (claim.unsettled === true || claim.phase === "failed") && !uncertain,
@@ -152,12 +152,27 @@ const WAITS = {
   forge_observation_unavailable: { title: ["Waiting for GitHub to answer about ", SUBJECT], next: "Orbit looks again by itself." },
 };
 
+export function heldVersion(claim) {
+  const candidate = claim.handoff.candidate;
+  return `${candidate.candidate.commit.slice(0, 8)} → ${candidate.landing_branch}`;
+}
+
 function stoppedLanding(claim, evidence, hold) {
   const landing = claim.handoff.landing;
   if (claim.phase === "repair_pending") {
     return { kind: "repairing", tone: "active", title: ["Landing of ", SUBJECT, " stopped"], next: "Orbit is repairing it.", landing: "failed" };
   }
-  if (heldForPerson(claim, hold)) {
+  if (claim.held_pull_request) {
+    return {
+      kind: "held", tone: "warn", needs: "approve", title: [SUBJECT, " needs approval"],
+      why: holdReason(claim.held_pull_request.hold),
+    };
+  }
+  if (claim.remaining_hold) {
+    return { kind: "held", tone: "warn", needs: "person", title: ["Landing of ", SUBJECT, " stopped"],
+      why: holdReason(claim.remaining_hold), landing: "held" };
+  }
+  if (!claim.hold_approved && heldForPerson(claim, hold)) {
     return {
       kind: "held", tone: "warn", needs: "person", title: [SUBJECT, " is held for a person"],
       next: claim.handoff.candidate?.delivery?.kind === "pull_request"
@@ -178,7 +193,7 @@ function stoppedLanding(claim, evidence, hold) {
     if (landing.automatic_retries_spent === false && landingRetryOffered(claim, hold)) {
       return { kind: "waiting", tone: "active", title: ["Landing of ", SUBJECT, " waits"], next: "Orbit looks again by itself.", ...wait, landing: "active" };
     }
-    return { ...stopped, next: landing.automatic_retries_spent ? "Orbit has stopped trying by itself." : null, why: why(firstLine(evidence.reason)) };
+    return { ...stopped, next: landing.automatic_retries_spent ? "Orbit has stopped trying by itself." : null, why: why(firstLine(evidence.reason) || wait?.title?.[0]?.trim() || "The required checks have not cleared.") };
   }
   if (evidence?.check) {
     const failure = evidence.test
@@ -238,6 +253,7 @@ export function deliveryState(claim, { completion = null, hold = null } = {}) {
       why: [completion === "review" ? "This workspace asks a person to approve every landing." : "This work was submitted without an approval to land it."],
     };
   }
+  if (claim.hold_approved) return { kind: "landing", tone: "active", title: ["Orbit is merging ", SUBJECT], landing: "active" };
   return { kind: "landing", tone: "active", title: ["Landing ", SUBJECT], landing: "active" };
 }
 
@@ -259,8 +275,8 @@ export function deliverySteps(claim, state) {
   else if (state.kind === "ended") built = step("Ended", "cancelled");
   let approved = step("Approved", "pending");
   if (state.kind === "withdrawn" || authority === "revoked") approved = step("Withdrawn", "failed");
+  else if (claim.held_pull_request || state.kind === "approval") approved = step("Approval", "awaiting");
   else if (authority === "authorized" || landed) approved = step("Approved", "done");
-  else if (state.kind === "approval") approved = step("Approval", "awaiting");
   const landing = {
     done: step("Landing", "done"),
     active: step("Landing", "active"),

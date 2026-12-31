@@ -32,15 +32,15 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::external_merge_fixture;
 use close_skip_evidence::{
-    an_empty_policy_holds_settlement_on_every_reported_check,
-    an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check,
+    an_empty_policy_does_not_authenticate_unnamed_or_blank_checks,
+    an_empty_policy_still_checks_every_reported_context,
     an_unfinished_source_read_records_no_refusal_and_settles_later,
     close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,
-    existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
     scribe_1337_settles_once_across_authenticated_close_only_skips,
-    scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,
+    scribe_1343_closes_with_a_follow_up_without_macos_proof,
     scribe_1359_settles_across_close_skips_stamped_completed_before_started,
     unreported_checks_from_apply_configured_gates_are_not_overwritten,
+    verified_delivery_respects_decisions_and_candidate_identity,
 };
 use completion_wait::{
     a_base_moved_before_the_operator_merge_leaves_it_retryable,
@@ -469,6 +469,39 @@ fn footprint_held_publication_settles_through_both_entry_points() {
     }
 }
 
+fn a_claim_observation_arriving_after_preflight_prevents_settlement() {
+    let (f, _) = footprint_held_requeued_publisher();
+    let merged = external_merge(&f);
+    let runtime = runtime_with_merge(&f, Some(merged), None);
+    let run_id = "jrun-observed-claim";
+    external_merge_fixture::Fixture::insert_claim(&runtime, &f.task, run_id, "expired_running");
+    let writer = runtime.clone();
+    orbit_core::test_support::on_merge_close_preflight(move || {
+        writer
+            .stored()
+            .stores()
+            .tasks()
+            .record_leaf_observation(
+                &format!("claim-{run_id}"),
+                &orbit_store::contract::LeafObservation {
+                    machine_id: "machine-1".into(),
+                    run_id: run_id.into(),
+                    received_at: Utc::now(),
+                    memory_stalled_since: None,
+                },
+            )
+            .unwrap();
+    });
+    let error = task::settle_externally_merged_task(&runtime, &f.task).unwrap_err();
+    assert!(error.to_string().contains("claim"), "{error}");
+    assert_eq!(
+        task::get_task(runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Backlog
+    );
+    let after = task::inspect_task_execution_claims(runtime.stored(), &f.task).unwrap();
+    assert!(after[0].fresh_leaf_observation(Utc::now()).is_some());
+}
+
 fn footprint_held_publication_keeps_all_refusals() {
     for case in [
         "other_branch",
@@ -576,7 +609,27 @@ fn footprint_held_publication_keeps_all_refusals() {
             }
             _ => unreachable!(),
         }
-        assert_refused(&runtime_with_merge(&f, Some(merge), None), &f.task, case);
+        let runtime = runtime_with_merge(&f, Some(merge), None);
+        match case {
+            "owed_post_deploy" => {
+                task::settle_externally_merged_task(&runtime, &f.task).unwrap();
+                assert_follow_up(&runtime, &f.task);
+            }
+            "claim_repair_pending" => {
+                task::settle_externally_merged_task(&runtime, &f.task).unwrap();
+                assert_eq!(
+                    task::get_task(runtime.stored(), &f.task).unwrap().status,
+                    TaskStatus::Done
+                );
+                assert!(
+                    task::inspect_task_execution_claims(runtime.stored(), &f.task)
+                        .unwrap()
+                        .iter()
+                        .all(|record| !record.claim.phase.is_unsettled())
+                );
+            }
+            _ => assert_refused(&runtime, &f.task, case),
+        }
     }
 }
 
@@ -604,7 +657,7 @@ fn external_merge(f: &Fixture) -> MergedPullRequest {
     }
 }
 
-fn preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy() {
+fn preserved_backlog_with_a_shortfall_closes_with_one_follow_up() {
     let f = requeued_publisher();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
@@ -626,27 +679,22 @@ fn preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy() {
         .unwrap();
     let merge = external_merge(&f);
     let runtime = runtime_with_merge(&f, Some(merge), None);
-    let error = task::settle_externally_merged_task(&runtime, &f.task)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("criterion 2 partial") && error.contains("stays backlog"),
-        "{error}"
-    );
-    assert!(
-        error.contains(&format!(
-            "orbit task update {} --status in-progress",
-            f.task
-        )),
-        "{error}"
-    );
-    assert!(
-        !error.contains("approve the task") && !error.contains("held for review"),
-        "{error}"
+    task::settle_externally_merged_task(&runtime, &f.task).unwrap();
+    assert_follow_up(&runtime, &f.task);
+}
+
+fn assert_follow_up(runtime: &Run, task_id: &str) {
+    let history = task::get_task_history(runtime.stored(), task_id).unwrap();
+    assert_eq!(
+        task::get_task(runtime.stored(), task_id).unwrap().status,
+        TaskStatus::Done
     );
     assert_eq!(
-        task::get_task(runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Backlog
+        history
+            .iter()
+            .filter(|entry| entry.event == "merged_delivery_follow_up")
+            .count(),
+        1
     );
 }
 
@@ -686,13 +734,7 @@ fn a_requeued_publication_meets_a_partial_owed_to_its_merged_checks() {
     }
 }
 
-/// Each refused read leaves the sweep able to read the same merge again. The
-/// last case records an unmet-criteria hold: the policy requires no check and
-/// the head has reported none yet.
-fn a_requeued_publication_owing_checks_is_read_again_until_they_pass() {
-    let f = requeued_publisher();
-    report_partials(&f, json!([checks_partial()]));
-    let merge = external_merge(&f);
+fn a_requeued_publication_without_exact_check_proof_files_a_follow_up() {
     let cases: [(&str, CheckChange); 7] = [
         ("failed", |checks| {
             checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks);
@@ -715,26 +757,22 @@ fn a_requeued_publication_owing_checks_is_read_again_until_they_pass() {
         }),
     ];
     for (case, checks) in cases {
-        assert_refused(
-            &runtime_with_checks(&f, merge.clone(), checks),
-            &f.task,
-            case,
+        let f = requeued_publisher();
+        report_partials(&f, json!([checks_partial()]));
+        let runtime = runtime_with_checks(&f, external_merge(&f), checks);
+        let rows = task::settle_externally_merged_tasks(&runtime).unwrap();
+        assert_eq!(rows.len(), 1, "{case}");
+        assert_follow_up(&runtime, &f.task);
+        let history = task::get_task_history(runtime.stored(), &f.task).unwrap();
+        assert!(
+            !history
+                .iter()
+                .any(|entry| entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
         );
     }
-    let runtime = runtime_with_merge(&f, Some(merge), None);
-    assert_eq!(
-        task::settle_externally_merged_tasks(&runtime)
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        task::get_task(runtime.stored(), &f.task).unwrap().status,
-        TaskStatus::Done
-    );
 }
 
-fn passing_checks_leave_other_holds_on_a_requeued_publication() {
+fn passing_checks_leave_only_the_remaining_criteria_for_follow_up() {
     for case in ["ordinary partial", "beside an owed one", "post deploy"] {
         let f = requeued_publisher();
         let ordinary = json!({"criterion": 2, "status": "partial", "reason": "docs missing"});
@@ -750,7 +788,8 @@ fn passing_checks_leave_other_holds_on_a_requeued_publication() {
             }
         }
         let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
-        assert_refused(&runtime, &f.task, case);
+        task::settle_externally_merged_task(&runtime, &f.task).unwrap();
+        assert_follow_up(&runtime, &f.task);
     }
 }
 
@@ -840,53 +879,17 @@ fn a_requeued_publication_settles_after_its_context_is_released_or_held() {
     }
 }
 
-/// A requeue preserves the pull request, never a proof of its checks. Its
-/// merge settles the task only when the merged head passed them.
-fn a_requeued_publication_needs_its_required_checks_to_settle() {
-    needs_its_required_checks_and_no_open_decision(requeued_publisher);
+fn a_requeued_publication_still_needs_its_operator_decision() {
+    needs_no_open_decision(requeued_publisher);
 }
 
 /// The same holds when a busy footprint requeued the run that took the
 /// publication over.
-fn a_footprint_held_publication_needs_its_required_checks_to_settle() {
-    needs_its_required_checks_and_no_open_decision(|| footprint_held_requeued_publisher().0);
+fn a_footprint_held_publication_still_needs_its_operator_decision() {
+    needs_no_open_decision(|| footprint_held_requeued_publisher().0);
 }
 
-fn needs_its_required_checks_and_no_open_decision(requeued: impl Fn() -> Fixture) {
-    let f = requeued();
-    let merge = external_merge(&f);
-    let cases: [(&str, CheckChange); 4] = [
-        ("failed", |checks| {
-            checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks);
-        }),
-        ("unreported", |checks| {
-            checks.unreported_required_checks = std::mem::take(&mut checks.passed_required_checks);
-        }),
-        ("no passing check", |checks| {
-            checks.passed_required_checks.clear();
-        }),
-        ("another head", |checks| checks.head_sha = "0".repeat(40)),
-    ];
-    for (case, checks) in cases {
-        let runtime = runtime_with_checks(&f, merge.clone(), checks);
-        let error = task::settle_externally_merged_task(&runtime, &f.task)
-            .expect_err(case)
-            .to_string();
-        assert!(error.contains("required checks"), "{case}: {error}");
-        assert!(
-            error.contains(&format!(
-                "orbit task update {} --status in-progress",
-                f.task
-            )) && !error.contains("--approve"),
-            "{case}: {error}"
-        );
-        assert_refused(&runtime, &f.task, case);
-    }
-    task::settle_externally_merged_task(&runtime_with_merge(&f, Some(merge), None), &f.task)
-        .unwrap();
-    // One fixture holds the process environment at a time.
-    drop(f);
-
+fn needs_no_open_decision(requeued: impl Fn() -> Fixture) {
     let f = requeued();
     let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
     let open = DecisionRequest::new(
@@ -1219,7 +1222,13 @@ fn requeued_publication_keeps_its_lifecycle_and_completion_guards() {
             }).to_string())),
             _ => unreachable!(),
         }
-        assert_refused(&runtime_with_merge(&f, Some(merge), None), &f.task, case);
+        let runtime = runtime_with_merge(&f, Some(merge), None);
+        if case == "owed evidence" {
+            task::settle_externally_merged_task(&runtime, &f.task).unwrap();
+            assert_follow_up(&runtime, &f.task);
+        } else {
+            assert_refused(&runtime, &f.task, case);
+        }
     }
 }
 
@@ -1284,7 +1293,7 @@ fn changes_during_forge_lookup_refuse_the_settlement_write() {
     }
 }
 
-fn reviewer_binding_is_required_for_external_settlement() {
+fn reviewer_binding_authenticates_the_publication() {
     for case in [
         "valid",
         "missing",
@@ -1338,7 +1347,7 @@ fn reviewer_binding_is_required_for_external_settlement() {
         let runtime = runtime_with_merge(&f, Some(merge), None);
         let result = task::settle_externally_merged_task(&runtime, &f.task);
         if case == "valid" {
-            result.expect("matching reviewed publication settles");
+            result.unwrap_or_else(|error| panic!("{case}: {error}"));
             assert_eq!(
                 task::get_task(runtime.stored(), &f.task).unwrap().status,
                 TaskStatus::Done
@@ -1347,10 +1356,6 @@ fn reviewer_binding_is_required_for_external_settlement() {
             let error = result.expect_err(case).to_string();
             if matches!(case, "missing" | "unreadable" | "different") {
                 assert!(error.contains(&f.head), "{case}: {error}");
-                assert!(
-                    error.contains("orbit task settle-merged <task-id>"),
-                    "{case}: {error}"
-                );
                 let expected = match case {
                     "missing" => "missing or invalid tested_head",
                     "unreadable" => "review_validate evidence",
@@ -1409,10 +1414,11 @@ fn settlement_refuses_a_task_in_another_workspace() {
 
 crate::scenario_table!(
     published_settlement_scenarios,
-    reviewer_binding_is_required_for_external_settlement,
+    reviewer_binding_authenticates_the_publication,
     settlement_refuses_a_task_in_another_workspace,
     final_recovery_publication_settles_through_both_entry_points,
     footprint_held_publication_settles_through_both_entry_points,
+    a_claim_observation_arriving_after_preflight_prevents_settlement,
     footprint_held_publication_keeps_all_refusals,
     local_base_refresh_without_publication_checkpoint_stays_unsettled,
     the_operator_can_merge_during_the_exact_owners_check_wait,
@@ -1426,27 +1432,27 @@ crate::scenario_table!(
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
     scribe_1337_settles_once_across_authenticated_close_only_skips,
     an_unfinished_source_read_records_no_refusal_and_settles_later,
-    scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,
+    scribe_1343_closes_with_a_follow_up_without_macos_proof,
     scribe_1359_settles_across_close_skips_stamped_completed_before_started,
     close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,
-    existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
-    preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy,
+    verified_delivery_respects_decisions_and_candidate_identity,
+    preserved_backlog_with_a_shortfall_closes_with_one_follow_up,
     requeued_publication_requires_the_exact_forge_identity,
     requeued_publication_keeps_its_lifecycle_and_completion_guards,
     changes_during_forge_lookup_refuse_the_settlement_write,
-    an_empty_policy_holds_settlement_on_every_reported_check,
-    an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check,
+    an_empty_policy_still_checks_every_reported_context,
+    an_empty_policy_does_not_authenticate_unnamed_or_blank_checks,
     unreported_checks_from_apply_configured_gates_are_not_overwritten
 );
 
 crate::scenario_table!(
     published_settlement_after_system_changes,
     a_requeued_publication_settles_after_its_context_is_released_or_held,
-    a_requeued_publication_needs_its_required_checks_to_settle,
+    a_requeued_publication_still_needs_its_operator_decision,
     a_requeued_publication_meets_a_partial_owed_to_its_merged_checks,
-    a_requeued_publication_owing_checks_is_read_again_until_they_pass,
-    passing_checks_leave_other_holds_on_a_requeued_publication,
-    a_footprint_held_publication_needs_its_required_checks_to_settle,
+    a_requeued_publication_without_exact_check_proof_files_a_follow_up,
+    passing_checks_leave_only_the_remaining_criteria_for_follow_up,
+    a_footprint_held_publication_still_needs_its_operator_decision,
     a_twice_requeued_publication_settles_only_at_its_last_published_head,
     a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold,
     a_release_of_a_selector_no_recovery_added_hides_no_change,

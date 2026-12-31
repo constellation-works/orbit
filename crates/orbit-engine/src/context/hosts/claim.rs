@@ -50,6 +50,8 @@ pub struct ClaimExecutionContext {
 pub struct HandoffLandingContext {
     /// The current candidate-scoped landing authorization is an operator approval.
     pub operator_approved: bool,
+    /// A dashboard approval answers only this hold, never other operator gates.
+    pub approved_hold: Option<orbit_types::workflow::CompletionHold>,
     pub handoff_id: String,
     pub task_id: String,
     pub claim_id: String,

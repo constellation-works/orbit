@@ -4,6 +4,7 @@
 
 mod managed_run;
 mod posting;
+mod pull_request_closure;
 
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task;
@@ -33,6 +34,7 @@ use posting::{
     lost_reply_retries_preserve_editor_and_corroborator_state, post_parse_refusals_come_from_core,
     post_refuses_bad_evidence_type_long_title_and_placeholder_title,
 };
+use pull_request_closure::owner_sweep_closes_finished_pull_request_warnings;
 
 /// Synthetic worker credential. The macOS guard refuses `claude` unless
 /// `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` reaches the provider
@@ -1580,6 +1582,7 @@ crate::scenario_table!(
     list_limit_and_order_follow_the_shared_rules,
     list_uses_the_shared_default_limit,
     cross_workspace_linked_task_closes_on_read_and_in_the_closure_tick,
+    owner_sweep_closes_finished_pull_request_warnings,
     attention_pages_home_notices,
     attention_lists_notices_under_a_registry_id_that_differs_from_the_store_id,
     managed_run_notice_authority_preserves_fail_closed_rejections,

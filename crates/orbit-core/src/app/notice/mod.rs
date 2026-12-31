@@ -51,7 +51,8 @@ pub(crate) use limit::{BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS}
 pub use post::{NoticePostRawFields, NoticePostRequest, NoticePostResult};
 pub(crate) use post::{ResidentNoticeClient, post_resident_control_line};
 pub(crate) use read::{
-    list_notices, notice_linked_task, resident_status_line, resident_status_lines,
+    PullRequestRef, list_notices, notice_linked_task, parse_notice_pull_request,
+    resident_status_line, resident_status_lines,
 };
 pub(crate) use resident_port::NoticeResidentPort;
 
